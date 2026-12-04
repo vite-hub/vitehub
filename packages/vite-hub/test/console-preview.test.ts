@@ -43,7 +43,6 @@ describe("console preview", () => {
     ]
     expect(consolePublishPreviewUrl(previews, "a", "https://site.test")).toBe("https://site.test/pr/3/blog/a?vitehub-content-token=t")
     expect(consolePublishPreviewUrl(previews, "b", undefined)).toBe("https://site.test/pr/3/blog/b?vitehub-content-token=t")
-    // A Console on another origin cannot resolve a path, so it opens the pull request instead.
     expect(consolePublishPreviewUrl(previews, "a", undefined)).toBeUndefined()
     expect(consolePublishPreviewUrl([{ id: "a", url: "javascript:alert(1)" }], "a", undefined)).toBeUndefined()
     expect(consolePublishPreviewUrl(undefined, "a", "https://site.test")).toBeUndefined()

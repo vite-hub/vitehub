@@ -1,16 +1,8 @@
-/**
- * The Marker, as in Drop: ink over the page with one of four tips (a see-through marker, a pen, an arrow, or a text
- * label), then one screenshot of the screen with the ink on it, which a new comment carries as its attachment. The ink
- * draws in its own element, so the page's DOM does not change. It stays on the page, where it was drawn, while the
- * comment is written.
- */
-
 /** The tips, as Drop has them: each one's key and width in CSS pixels, a stroke's width or a label's font size. */
 export const markerTips = {
   marker: { label: "Marker", key: "B", width: 14 },
   pen: { label: "Pen", key: "P", width: 3 },
   arrow: { label: "Arrow", key: "A", width: 3 },
-  // 16 at the least, so a phone does not zoom in while the label is typed.
   text: { label: "Text", key: "T", width: 20 },
 } as const
 export type MarkerTip = keyof typeof markerTips
@@ -42,13 +34,9 @@ type Point = [number, number]
 const svgNamespace = "http://www.w3.org/2000/svg"
 const tipOf = (stroke: MarkerStroke): MarkerTip => stroke.tip ?? "marker"
 const widthOf = (stroke: MarkerStroke): number => markerTips[tipOf(stroke)].width
-/** A label's font. The SVG on the page, the canvas that measures it, and the screenshot use the same one. */
 const labelFont = `600 ${markerTips.text.width}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`
 const labelShadow = "0 1px 1.5px rgb(0 0 0 / 30%)"
 
-// While it draws, the layer covers the comment UI too (the overlay is 2147482999, and this host comes later in the page),
-// so a stroke can start on a pin or an area. The pill and its windows stay over it. Frozen, it goes under the comment UI,
-// so the box of the new comment is not inked. Each tip's width is a rule of its class, so no element carries a style.
 const styles = `:host{position:absolute;left:0;top:0;width:0;height:0;z-index:2147482999}
 :host([frozen]){z-index:2147482998}
 .layer{position:fixed;inset:0;touch-action:none}
@@ -78,7 +66,6 @@ export function markerPath(points: ReadonlyArray<Point>): string {
   return `${path}L${point(points[points.length - 1]!)}`
 }
 
-/** A hand-drawn arrow from `from` to `to`: the shaft bows a little unless it is straight, and the head is two strokes. */
 function arrowParts(from: Point, to: Point, straight = false) {
   const dx = to[0] - from[0]
   const dy = to[1] - from[1]
@@ -104,7 +91,6 @@ export function strokePath(stroke: MarkerStroke): string {
 let measurer: CanvasRenderingContext2D | null | undefined
 function textWidth(text: string): number {
   measurer ??= document.createElement("canvas").getContext("2d")
-  // A document without a canvas, as in tests, gets a close guess.
   if (!measurer) return text.length * markerTips.text.width * 0.55
   measurer.font = labelFont
   return measurer.measureText(text).width
@@ -135,7 +121,6 @@ export function labelInk(hex: string): string {
 export function markerBox(strokes: readonly MarkerStroke[]): MarkerBox | undefined {
   const boxes = strokes.flatMap((stroke): MarkerBox[] => {
     if (tipOf(stroke) === "text") {
-      // The label's shadow reaches 2px under it.
       const box = labelBox(stroke)
       return [{ left: box.left, top: box.top, width: box.width, height: box.height + 2 }]
     }
@@ -157,7 +142,6 @@ export function markerBox(strokes: readonly MarkerStroke[]): MarkerBox | undefin
   return { left, top, width: right - left, height: bottom - top }
 }
 
-/** A pointer at the tip: its size and color, see-through for the marker, with a dark ring so it shows on any page. */
 function tipCursor(tip: MarkerTip, color: string): string {
   if (tip === "arrow") return "crosshair"
   if (tip === "text") return "text"
@@ -181,7 +165,6 @@ function paintLabel(group: SVGGElement, stroke: MarkerStroke) {
   group.replaceChildren(rect, text)
 }
 
-/** Draws a stroke or a label into the layer's SVG. Colors are presentation attributes, so a page's CSP allows them. */
 function drawStroke(stroke: MarkerStroke, svg: SVGSVGElement): SVGElement {
   if (tipOf(stroke) === "text") {
     const group = document.createElementNS(svgNamespace, "g")
@@ -204,7 +187,6 @@ export function drawInk(context: CanvasRenderingContext2D, strokes: readonly Mar
     context.save()
     if (tipOf(stroke) === "text") {
       const box = labelBox(stroke)
-      // The shadow is in device pixels, so it follows the canvas's scale.
       const scale = context.getTransform().a
       context.shadowColor = "rgb(0 0 0 / 30%)"
       context.shadowBlur = 1.5 * scale
@@ -264,7 +246,6 @@ type Inked = MarkerStroke & { element: SVGElement }
  */
 export function startMarker(options: MarkerOptions): MarkerSession {
   const host = document.createElement("vitehub-marker")
-  // Anchors, page clicks, and the screenshot skip the overlay's own elements by this attribute.
   host.setAttribute("data-comments-ui", "")
   const shadow = host.attachShadow({ mode: "open" })
   const style = document.createElement("style")
@@ -333,8 +314,6 @@ export function startMarker(options: MarkerOptions): MarkerSession {
     input.focus({ preventScroll: true })
     if (label) input.select()
   }
-  // While a label is typed, its keys are its own: at the window's capture, before the page's shortcuts and the
-  // overlay's Marker keys. Enter or Esc puts it down, and Cmd or Ctrl Enter also finishes.
   const labelKey = (event: KeyboardEvent) => {
     if (!editor || event.composedPath()[0] !== editor.input) return
     event.stopPropagation()
@@ -364,7 +343,6 @@ export function startMarker(options: MarkerOptions): MarkerSession {
     if (editor && event.composedPath().includes(editor.input)) return
     if (event.button !== 0 || layer.hasAttribute("data-frozen")) return
     event.preventDefault()
-    // A press away from the label being typed puts it down, and does nothing else.
     if (editor) return commit()
     layer.setPointerCapture(event.pointerId)
     const tip = options.tip()
@@ -413,7 +391,6 @@ export function startMarker(options: MarkerOptions): MarkerSession {
         else edit(label, label)
         return
       }
-      // The caret goes where the press was: a little after the label's left edge, in its middle.
       return edit({ tip: "text", color, points: [[from[0] - Math.round(markerTips.text.width * 0.45), from[1]]], text: "" })
     }
     if (!current) return
@@ -421,14 +398,12 @@ export function startMarker(options: MarkerOptions): MarkerSession {
     current = undefined
     const from = stroke.points[0]!
     const to = stroke.points[stroke.points.length - 1]!
-    // An arrow this short is a slip.
     if (stroke.tip === "arrow" && Math.hypot(to[0] - from[0], to[1] - from[1]) < 10) return stroke.element.remove()
     strokes.push(stroke)
     options.onChange()
   }
   layer.addEventListener("pointerup", end)
   layer.addEventListener("pointercancel", end)
-  // The ink is in viewport pixels, so the page must not scroll under it.
   for (const type of ["wheel", "touchmove"]) layer.addEventListener(type, event => event.preventDefault(), { passive: false })
 
   return {
@@ -462,7 +437,6 @@ export function startMarker(options: MarkerOptions): MarkerSession {
   }
 }
 
-/** The page's own background, so the screenshot is not transparent where the page shows the canvas. */
 function pageBackground(): string {
   for (const element of [document.documentElement, document.body]) {
     const color = element ? getComputedStyle(element).backgroundColor : ""
@@ -471,16 +445,11 @@ function pageBackground(): string {
   return "#ffffff"
 }
 
-/** Whether an element contains absolute children: positioned, transformed, filtered, or contained. */
 function containsAbsolute(style: CSSStyleDeclaration): boolean {
   return style.position !== "static" || style.transform !== "none" || style.filter !== "none" || style.perspective !== "none"
     || /paint|layout|strict|content/.test(style.contain) || /transform|perspective|filter/.test(style.willChange)
 }
 
-/**
- * What an absolute element's position counts from in the copy of the page: the nearest ancestor that contains it, or one
- * whose parent is scrolled, since modern-screenshot moves that one with a transform. `undefined` is the picture's top left.
- */
 function containerOf(element: Element): Element | undefined {
   for (let node = element.parentElement; node && node !== document.documentElement; node = node.parentElement) {
     if (containsAbsolute(getComputedStyle(node))) return node
@@ -494,19 +463,11 @@ interface Pin {
   element: HTMLElement
   sticky: boolean
   rect: DOMRect
-  /** Where a sticky element would be if it did not stick. */
   from?: DOMRect
   left?: number
   top?: number
 }
 
-/**
- * modern-screenshot draws a copy of the page that is not scrolled, moved up by the scroll offset. A sticky header would
- * then sit where the page starts, and a fixed button would scroll away with the content. As in Drop's capture, this
- * records where each fixed and sticky element is on screen, and `apply` puts its copy there: a fixed one becomes
- * absolute at its place, and a sticky one becomes relative, moved from where it would be if it did not stick. Copies
- * reach the hook without their original, so the originals carry an attribute while the picture is taken.
- */
 function pinScreen(skip: (node: Node) => boolean) {
   const attribute = "data-vitehub-pin"
   const pins: Pin[] = []
@@ -519,7 +480,6 @@ function pinScreen(skip: (node: Node) => boolean) {
     if (rect.bottom <= 0 || rect.right <= 0 || rect.top >= innerHeight || rect.left >= innerWidth) continue
     pins.push({ element: node, sticky: style.position === "sticky", rect })
   }
-  // Where each sticky element would be: set static, measured, and put back before the browser paints.
   for (const pin of pins.filter(pin => pin.sticky)) {
     const saved = pin.element.getAttribute("style")
     pin.element.style.setProperty("position", "static", "important")
@@ -561,7 +521,6 @@ function pinScreen(skip: (node: Node) => boolean) {
       set("height", `${pin.rect.height}px`)
       set("margin", "0")
       set("box-sizing", "border-box")
-      // Its rect already includes any translate, as in a centered toast.
       for (const name of ["transform", "translate", "rotate", "scale"]) set(name, "none")
     },
     release() {
@@ -587,7 +546,6 @@ export function shareStyles(svg: SVGSVGElement): void {
       for (let index = 0; index < node.style.length; index++) {
         const property = node.style.item(index)
         const value = node.style.getPropertyValue(property)
-        // A longhand that a shorthand with var() sets has no value of its own, so that style stays on the element.
         if (!value) {
           body = undefined
           break

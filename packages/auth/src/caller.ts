@@ -39,7 +39,6 @@ export type AuthCallerResult<TRegistry = ViteHub.AuthRegistry> =
   | [error: AuthCallerError, data: undefined]
   | [error: undefined, data: AuthCaller<TRegistry>]
 
-// Keep published codes stable. The docs build writes a page for each code.
 const callerErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/auth/diagnostics",
   codes: {

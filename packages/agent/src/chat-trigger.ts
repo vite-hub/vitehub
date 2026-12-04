@@ -88,8 +88,6 @@ const durableChatErrorFallbackTimeoutMs = 30_000
 
 function defaultQuotaChatErrorFallback(args: Pick<AgentChatErrorHookArgs, "error" | "publicError">): string {
   const reset = args.publicError.details?.resetText
-  // Never surface arbitrary URLs embedded in serialized diagnostics. Providers
-  // may opt in by supplying an explicitly named usage link on the error object.
   const usageLink = (() => {
     if (!args.error || typeof args.error !== "object") return undefined
     const candidate = readAgentErrorProperty(args.error, "usageUrl")
@@ -136,7 +134,6 @@ export async function resolveChatErrorFallbackText<TRuntimeConfig extends AgentR
 ): Promise<string | undefined> {
   const originalText = await resolveChatErrorFallbackBody(options, args, callbackDelivered, resolveFallback)
   const text = originalText === undefined ? undefined : formatChannelCitationText(originalText)
-  // `consoleLink` applies to the default text and to custom `errorFallbackText` results.
   const consoleUrl = options?.consoleLink ? args.invocation?.consoleUrl : undefined
   return text && consoleUrl && !text.includes(consoleUrl) ? `${text}\n\nDetails: ${consoleUrl}` : text
 }
@@ -237,16 +234,12 @@ function durableChatErrorFallback<TRuntimeConfig extends AgentRuntimeConfig>(
   return effect
 }
 
-// Invocations whose Agent called skip_reply, with the reason it gave.
 const silentReplies = new WeakMap<AgentInvocationContextStore, string>()
-// Keep the decision in the serialized invocation input so durable Workflow
-// resumes in a fresh process still suppress the final reply.
 const silentReplyContextKey = "chat.final-reply.skipped"
 const skipReplyToolName = "skip_reply"
 
 function chatFinalReply<TRuntimeConfig extends AgentRuntimeConfig>() {
   const effect = defineFinishEffect<TRuntimeConfig>(async (context) => {
-    // The finish context spreads the Invocation runtime context, so it carries the delivery tracker.
     const delivery = agentChannelDeliveryTracker(context)
     const persistedSkip = await delivery?.getMarker?.(silentReplyContextKey)
     if (
@@ -257,7 +250,6 @@ function chatFinalReply<TRuntimeConfig extends AgentRuntimeConfig>() {
     const text = context.text?.trim()
     const mode = chatFinalReplyMode(context.input)
     const notices = chatFinalReplyNotices(context.input)
-    // Notices follow the final text. When the route already posted that text, they post alone.
     const reply = [mode === "pending" ? text : undefined, ...notices]
       .filter(Boolean)
       .join("\n\n")
@@ -491,7 +483,6 @@ function createChatMessageTrigger<TRuntimeConfig extends AgentRuntimeConfig>(
 }
 
 export function assertChatDeliveryOptions(options: AgentChatOptions): void {
-  // Manual delivery and a loading message both buffer the reply until the Invocation finishes.
   const bufferedDelivery = options.loading !== undefined || options.delivery === "manual"
   if (bufferedDelivery && (options.stream === true || options.commentary !== undefined)) {
     throw agentDiagnostics.AGENT_R0378({ message: "[vitehub] messages.delivery \"manual\" and messages.loading cannot be combined with messages.stream or messages.commentary." })
@@ -546,7 +537,6 @@ export function defineChatCapability<
       context.state.require("chat-history", { optional: true })
     },
     resolve(context) {
-      // Only an Invocation whose final reply ViteHub still has to post can finish silently.
       if (options.allowSilentReply !== true || chatFinalReplyMode(context.input.get()) !== "pending") return
       context.tools.add({
         [skipReplyToolName]: defineInternalTool({

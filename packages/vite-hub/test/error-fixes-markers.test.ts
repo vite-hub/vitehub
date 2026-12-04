@@ -8,7 +8,6 @@ import { viteHubErrorDiagnostics } from "../src/error-diagnostics.ts"
 
 import type { BlobStorage } from "@vite-hub/blob"
 
-/** The codes that replaced errors marked as internal invariants in the Console and Logs sources. */
 const codes = [
   "VITE_HUB_CONSOLE_ATTACHMENT_CLEANUP_QUARANTINED",
   "VITE_HUB_CONSOLE_AUTH_PLUGIN_MISSING",
@@ -22,7 +21,6 @@ const codes = [
 
 describe("vite-hub marked error codes", () => {
   it.each(codes)("%s has a fix and its own docs page", (code) => {
-    // Each code takes its own params. One object that has all of them fits every code.
     const create = viteHubErrorDiagnostics[code] as (params: { filter: "text", limit: "entries", source: "Logs", subject: "This value" }) => Error & { docs?: string, fix?: string }
     const error = create({ filter: "text", limit: "entries", source: "Logs", subject: "This value" })
     expect(error.message).toMatch(/\S/)

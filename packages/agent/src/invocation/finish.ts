@@ -71,7 +71,6 @@ import {
 import { agentInvocationScope, traceAgentInvocationChildFinish } from "./parent-scope.ts"
 import { withEagerStreamUsageExtensions } from "./stream-usage.ts"
 
-/** A structured result that `result.text` cannot carry, such as `driver.ask` answers: a plain object or an array. */
 function agentStructuredResult(result: unknown, text: string | undefined): unknown {
   if (text !== undefined || result === undefined) return undefined
   if (Array.isArray(result)) return result
@@ -170,7 +169,6 @@ export async function resolveFinishUsageRecord<
     return await resolveAgentUsageRecord(result, context.run)
   }
   catch {
-    // Core tracing is best-effort and must not change Agent output.
     return undefined
   }
 }
@@ -220,7 +218,6 @@ async function commitWorkspaceChanges<
   CALL_OPTIONS,
 >(context: InvocationRunContext<TRuntimeConfig, CALL_OPTIONS>): Promise<void> {
   if (!context.workspaceDefinition || !isWritableWorkspaceFacade(context.workspace)) return
-  // With no commit rule, a whole-tree diff has no consumer.
   if (workspaceAutoCommitDisabled(context.workspaceDefinition, context.workspaceAutoCommit)) return
 
   const diff = await context.workspace.diff()
@@ -265,7 +262,6 @@ export async function finishAgentInvocation<
   const outcomeFailed = outcome.status === "error"
   let failed = outcomeFailed
   let error = outcome.status === "error" ? outcome.error : undefined
-  // Preserve failure classification before teardown can observe a later cancellation request.
   if (outcomeFailed) invocationFailureWasCancelled(error, context.input.abortSignal)
   let result = outcome.status === "error" ? undefined : outcome.result
   let usage = outcome.status === "error" ? undefined : outcome.usage
@@ -460,7 +456,6 @@ export async function finishAgentInvocation<
             owner: "agent",
             phase: failed ? "error" : "finish",
           }, async () => {
-            // An Invocation that the hook starts, such as `runAgent()` in `agent:finish`, becomes a child of this one.
             outcomeHookResult = await runInAgentInvocationScope(agentInvocationScope(context), async () => failed
               // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
               ? await outcomeHook?.(await createAgentErrorHookEvent(hookFinishEvent, hookContext) as never)

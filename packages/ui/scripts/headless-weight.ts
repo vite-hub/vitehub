@@ -1,20 +1,3 @@
-// Measures what the headless parts cost an app with Reka UI and with ui-sdk, and applies the go or no-go gate for the
-// move to ui-sdk (W0.2 of the ViteHub UI plan).
-//
-//   node scripts/headless-weight.ts          (from packages/ui, or `pnpm run bench:headless`)
-//
-// It installs the pinned engines below into a folder in `os.tmpdir()` with `pnpm add --ignore-workspace`, so the
-// workspace lockfile does not change, and reuses that folder on the next run. For each engine and component, it writes
-// a Vue single-file component that mounts the component's main parts, and builds it with Vite as an app entry,
-// minified, with Vue external. A row is the gzip size (level 9) of the chunks that the entry loads up front: the entry
-// chunk and every chunk that it imports statically. Chunks that load with `import()` are in the lazy column and do not
-// count for the gate.
-//
-// The gate rule was fixed before the first measurement. NO-GO when either is true:
-//   1. The median ratio ui-sdk / Reka across the 9 components is above 2.0.
-//   2. Tabs, Collapsible, Toast, and Dialog in one entry with both engines cost more than 60 kB (60,000 bytes) gzip
-//      over the same entry with Reka alone. That is the interim state until the Nuxt UI exit removes Reka.
-// The exit status is 0 for GO and 1 for NO-GO.
 import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -295,7 +278,6 @@ const components: Component[] = [
   },
 ]
 
-// The Reka parts that ViteHub uses today, in packages/ui and the Console.
 const usedToday = ["Tabs", "Collapsible", "Toast", "Dialog"]
 
 interface Size {
@@ -356,7 +338,6 @@ function install() {
   }
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, "package.json"), `${JSON.stringify({ name: "vitehub-headless-weight", private: true, type: "module" }, null, 2)}\n`)
-  // Peers are listed above, so pnpm must not add the optional Nuxt peers of @ui-sdk/vue.
   const specs = Object.entries(engines).map(([name, version]) => `${name}@${version}`)
   const result = spawnSync("pnpm", ["add", "--ignore-workspace", "--save-exact", "--config.auto-install-peers=false", ...specs], { cwd: dir, stdio: "inherit" })
   if (result.status !== 0) {
@@ -389,7 +370,6 @@ function sfc(samples: Sample[]): string {
   ].join("\n")
 }
 
-// Builds one entry that mounts each component in its own app, and sums the chunks that the entry loads.
 async function measure(name: string, sources: string[]): Promise<Size> {
   const mounts = sources.map((source, index) => {
     writeFileSync(join(src, `${name}-${index}.vue`), source)
@@ -423,7 +403,6 @@ async function measure(name: string, sources: string[]): Promise<Size> {
       return
     }
     eager.add(chunk.fileName)
-    // External imports, like `vue`, have no chunk.
     for (const file of chunk.imports) {
       const imported = chunks.get(file)
       if (imported) {

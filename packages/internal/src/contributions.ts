@@ -100,7 +100,6 @@ async function flattenPlugins(value: unknown, plugins: object[], seen: Set<unkno
   }
   if (!isPlainObject(value) || seen.has(value)) return
   seen.add(value)
-  // Vite accepts promised plugin options. The `config` hook sees them unresolved.
   if (isThenable(value)) {
     await flattenPlugins(await value, plugins, seen)
     return
@@ -121,10 +120,7 @@ export async function flattenPluginOptions(plugins: readonly unknown[] | undefin
 
 function readModule(value: string): string | undefined {
   if (!/^file:/i.test(value)) return value
-  // `fileURLToPath` normalizes relative spellings such as `file:../x` to an
-  // absolute path, so validate the original URL form before converting it.
   const url = value.slice("file:".length)
-  // A relative file URL has no path. The caller reports it as a bad definition.module.
   return url.startsWith("/") ? fileURLToPath(`file:${url}`) : undefined
 }
 
@@ -178,8 +174,6 @@ export async function collectContributions(
     const list: readonly unknown[] = entries
     for (const entry of list) {
       const contribution = readContribution(entry, contributor, options, fail)
-      // Plugin and reason identify the provenance, not the Definition itself. Equivalent Definitions from
-      // composed plugin instances are one contribution; differing Definitions with one name remain a conflict.
       const { plugin: _plugin, reason: _reason, ...definitionIdentity } = contribution
       const identity = JSON.stringify(definitionIdentity)
       const existing = collected.get(contribution.name)
@@ -227,7 +221,6 @@ function readContribution(
 
   const base: CollectedContribution = { definition: { export: exportName, module }, name, plugin }
   if (reason !== undefined) base.reason = reason
-  // Owner fields cannot replace the shared fields.
   const fields = options.fields?.(entry, fail)
   return { ...fields, ...base }
 }

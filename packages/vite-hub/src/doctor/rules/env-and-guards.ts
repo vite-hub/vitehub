@@ -9,15 +9,12 @@ import type { AstNode, Resolver, ViteHubReference } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
 import { viteHubInventory } from "../inventory.ts"
 
-/** `vite-hub/env` and the alias that it replaced, so the rules also check apps that still import the alias. */
 const serverEnvModules = ["env", "#vitehub/env/server"]
 
-/** The export name when `reference` is one of `names` from `modules`. */
 function matchExport(reference: ViteHubReference | undefined, modules: readonly string[], names: readonly string[]): string | undefined {
   return reference && isExport(reference, modules, names) ? reference.name : undefined
 }
 
-/** True for a call of the ViteHub export `name`, or of a global with that name when nothing in scope binds it. */
 function isViteHubCall(r: Resolver, call: unknown, modules: readonly string[], name: string): boolean {
   const target = unwrap(call)
   if (!isNodeType(target, "CallExpression")) return false
@@ -27,11 +24,8 @@ function isViteHubCall(r: Resolver, call: unknown, modules: readonly string[], n
   return isIdentifier(callee, name) && !r.binding(callee)
 }
 
-// Server Env value paths.
-
 type EnvPath = { path: string[], sync: boolean }
 
-/** The property path from an object pattern to the identifier `name`, such as `["github", "token"]`. */
 function patternPath(pattern: unknown, name: string): string[] | undefined {
   const target = unwrap(pattern)
   if (isIdentifier(target, name)) return []
@@ -45,7 +39,6 @@ function patternPath(pattern: unknown, name: string): string[] | undefined {
   }
 }
 
-/** The identifiers that a binding pattern declares, in source order. */
 function patternBindings(pattern: unknown, into: { type: "Identifier", name: string }[] = []): { type: "Identifier", name: string }[] {
   const target = unwrap(pattern)
   if (isIdentifier(target)) into.push(target)
@@ -58,7 +51,6 @@ function patternBindings(pattern: unknown, into: { type: "Identifier", name: str
   return into
 }
 
-/** Resolves expressions that read Server Env: `useServerEnv()`, `await loadServerEnv()`, and names bound from them. */
 function envPaths(ctx: RuleContext): (node: unknown) => EnvPath | undefined {
   const r = resolver(ctx)
   function root(node: unknown, seen = new Set<unknown>()): EnvPath | undefined {
@@ -75,7 +67,6 @@ function envPaths(ctx: RuleContext): (node: unknown) => EnvPath | undefined {
       return base && property !== undefined ? { path: [...base.path, property], sync: base.sync } : undefined
     }
     if (isIdentifier(target)) {
-      // Follow the binding, not the spelling: a parameter or `catch (token)` with the same name is another value.
       const declaration = r.binding(target)?.declaration
       if (!isNodeType(declaration, "VariableDeclarator")) return
       if (isIdentifier(declaration.id)) return root(declaration.init, seen)
@@ -91,7 +82,6 @@ const coercingCalls = new Set(["String", "JSON.stringify", "Buffer.from", "encod
 const coercingOperators = new Set(["+", "==", "!="])
 const strictOperators = new Set(["===", "!=="])
 
-/** `value === undefined` and `value == null` test whether an optional secret is set. They read no value. */
 function isNullish(node: unknown): boolean {
   const target = unwrap(node)
   return isNodeType(target, "Literal") && target.value === null || isIdentifier(target, "undefined")
@@ -99,10 +89,6 @@ function isNullish(node: unknown): boolean {
 
 const logMethods = new Set(["debug", "error", "info", "log", "trace", "warn"])
 
-/**
- * True when the nearest call that receives the value is `console.*()` or a logger call such as `logger.info()`.
- * Converting calls such as `JSON.stringify()` pass the value on. Any other call, such as `fetch()`, uses it first.
- */
 function inLogCall(node: unknown): boolean {
   let current = parentOf(node)
   while (current && !isFunctionNode(current)) {
@@ -131,7 +117,6 @@ export const unsealSecretEnv: DoctorRule = createRule({
     const envPath = envPaths(ctx)
 
     function check(node: unknown, use: string, strict = false) {
-      // Logs should show `<redacted>`. That is the reason `SecretEnv` redacts itself.
       if (inLogCall(node)) return
       const found = envPath(node)
       if (!found) return
@@ -162,7 +147,6 @@ export const unsealSecretEnv: DoctorRule = createRule({
         if (callee && (coercingCalls.has(callee) || encodes)) for (const argument of callArguments(node)) check(argument, `\`${callee}()\``)
       },
       Property(node) {
-        // A header value: `{ headers: { Authorization: token } }` or `new Headers({ ... })`.
         const object = parentOf(node)
         const owner = semanticParent(object).parent
         const isHeaders = owner?.type === "Property" && propertyName(owner) === "headers"
@@ -173,8 +157,6 @@ export const unsealSecretEnv: DoctorRule = createRule({
   },
 })
 
-// Credentials in configuration and Definitions.
-
 const configFile = /(?:^|\/)(?:vite|nuxt)\.config\.[cm]?[jt]s$/
 const credentialSuffixes = ["secret", "secrets", "token", "password", "apikey", "privatekey"]
 
@@ -183,7 +165,6 @@ function isCredentialKey(key: string): boolean {
   return credentialSuffixes.some(suffix => normalized.endsWith(suffix))
 }
 
-/** `process.env.X` or `import.meta.env.X`, which a config file reads when it builds. */
 function isBuildEnvRead(node: unknown): boolean {
   const target = unwrap(node)
   if (!isNodeType(target, "MemberExpression")) return false
@@ -282,7 +263,6 @@ export const noLiteralCredentials: DoctorRule = createRule({
           emailOptions(callArguments(node)[0])
           return
         }
-        // `hubEnv({ server })` declares Server Env without an `env` key.
         if (isConfig && isViteHubCall(r, node, ["env/vite"], "hubEnv")) {
           serverEnvEntries(objectValue(callArguments(node)[0], "server"), "env.server")
           return
@@ -313,19 +293,14 @@ export const noLiteralCredentials: DoctorRule = createRule({
   },
 })
 
-// Async helpers.
-
 const promiseMethods = new Set(["then", "catch", "finally"])
 
-/** True when a variable that holds the promise is awaited somewhere in the file. */
-/** True when a promise in this position is read as its value: in a string, a comparison, a property, or a member read. */
 function readsPromiseAsValue(parent: AstNode, child: unknown): boolean {
   return ["TemplateLiteral", "BinaryExpression"].includes(parent.type)
     || parent.type === "Property" && parent.value === child
     || parent.type === "MemberExpression" && parent.object === child && !(isIdentifier(parent.property) && promiseMethods.has(parent.property.name))
 }
 
-/** True when a later use of the name that holds the promise reads it as its value. Returning or passing it on is fine. */
 function misusedLater(r: Resolver, target: { type: "Identifier", name: string }): boolean {
   const own = r.binding(target)
   if (!own) return false
@@ -420,9 +395,6 @@ export const loadProviderEnv: DoctorRule = createRule({
   },
 })
 
-// Rate Limit.
-
-/** True when `node` is a limiter from `createRateLimiter()`, directly or through a `const`. */
 function isRateLimiter(r: Resolver, node: unknown, seen = new Set<unknown>()): boolean {
   const target = unwrap(node)
   if (seen.has(target)) return false
@@ -473,7 +445,6 @@ export const checkRateLimitDecision: DoctorRule = createRule({
 })
 
 
-/** True when the call result is assigned to a name that is declared outside `handler`. */
 function isAssignedOutside(r: Resolver, call: unknown, handler: AstNode): boolean {
   let current = parentOf(call)
   while (current && current !== handler) {
@@ -503,7 +474,6 @@ export const rateLimiterAtModuleScope: DoctorRule = createRule({
         if (!isExport(r.callee(node), ["rate-limit/drivers/memory"], "memoryRateLimitDriver")) return
         let current = parentOf(node)
         while (current && !(isFunctionNode(current) && isRouteHandler(ctx, current))) current = parentOf(current)
-        // `limiter ??= createRateLimiter(...)` keeps one driver in a binding outside the handler.
         if (!current || isAssignedOutside(r, node, current)) return
         ctx.report(diagnostics.VHUB0009({
           why: "`memoryRateLimitDriver()` keeps its counters in the driver object. This route handler creates a new driver for each request, so every request starts at zero and the limit is never reached.",
@@ -513,8 +483,6 @@ export const rateLimiterAtModuleScope: DoctorRule = createRule({
     }
   },
 })
-
-// Auth, Connections, and Blob.
 
 const authRuntimeOptions = new Set(["baseURL", "secret", "secrets"])
 
@@ -572,7 +540,6 @@ export const noAgentConnectionActor: DoctorRule = createRule({
 
 const valibotObjectSchemas = new Set(["object", "looseObject", "strictObject", "objectWithRest"])
 
-/** True for `v.object(...)` or `object(...)` imported from `valibot`. */
 function isValibotObject(r: Resolver, call: { callee: unknown }): boolean {
   const callee = unwrap(call.callee)
   const root = chainRoot(callee)

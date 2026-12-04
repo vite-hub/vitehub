@@ -15,12 +15,10 @@ afterEach(async () => {
   process.env.PATH = path
   process.chdir(cwd)
   vi.unstubAllGlobals()
-  // Vite runs configResolved hooks concurrently, so other plugins can still write after a rejected resolveConfig().
   await Promise.all(roots.splice(0).flatMap(root => [root, `${root}.vite-cache`]).map(root => rm(root, { force: true, maxRetries: 10, recursive: true, retryDelay: 100 })))
 })
 
 export async function createProject(files: Record<string, string>): Promise<string> {
-  // Keep disposable files outside the package another build may copy, and link the dependencies that are only installed in the package.
   const cache = join(import.meta.dirname, "../../../../.cache")
   await mkdir(cache, { recursive: true })
   const root = await mkdtemp(join(cache, "content-cms-"))
@@ -65,7 +63,6 @@ export const server = [
   "",
 ].join("\n")
 
-/** The fixture is a plain Vite SSR app, so it leaves out the Nitro host that `vitehub()` includes (#2583). */
 function withoutIncludedNitro(pluginOptions: PluginOption[]): PluginOption[] {
   return pluginOptions.flatMap((option): PluginOption[] => {
     if (Array.isArray(option)) return [withoutIncludedNitro(option)]
@@ -76,7 +73,6 @@ function withoutIncludedNitro(pluginOptions: PluginOption[]): PluginOption[] {
 export function serverBuild(root: string, pluginOptions: PluginOption[]): InlineConfig {
   return {
     appType: "custom",
-    // Outside the app, so the build's copy of the app root does not race the dev server cleaning its dep cache.
     cacheDir: `${root}.vite-cache`,
     build: { outDir: "dist", rolldownOptions: { input: join(root, "src/server.ts") }, ssr: true },
     configFile: false,

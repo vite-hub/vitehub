@@ -3,7 +3,6 @@ import { applySpecStreamPatch, getByPath, parseSpecStreamLine, type SpecStreamLi
 import { diagnostic } from "./diagnostics.ts"
 import { type SpecValidation, validateSpec, type ValidateSpecOptions } from "./validate.ts"
 
-// A patch comes from the model. These keys would write to `Object.prototype` instead of the spec.
 const unsafeKeys = new Set(["__proto__", "constructor", "prototype"])
 
 function pointerProblem(name: string, pointer: unknown): string | undefined {
@@ -16,7 +15,6 @@ function patchProblem(patch: SpecStreamLine): string | undefined {
   const problem = pointerProblem("path", patch.path) ?? (patch.from === undefined ? undefined : pointerProblem("from", patch.from))
   if (problem) return problem
   if (patch.op === "move" && typeof patch.from === "string") {
-    // json-render treats both "" and "/" as the root pointer.
     const segments = (pointer: string) => pointer === "" || pointer === "/" ? [] : pointer.split("/").slice(1).map(segment => segment.replaceAll("~1", "/").replaceAll("~0", "~"))
     const from = segments(patch.from)
     const path = segments(patch.path)
@@ -48,14 +46,12 @@ export function specFromText(text: string, options: ValidateSpecOptions): SpecVa
     const problem = patchProblem(patch)
     if (problem) return { valid: false, diagnostics: [diagnostic("AGENT_UI_PATCH_INVALID", { line: index + 1, problem }, at)] }
     try {
-      // Copy the JSON value before inserting it, including when the destination is inside the source.
       const applied = patch.op === "copy" && patch.from
         ? { op: "add" as const, path: patch.path, value: structuredClone(getByPath(spec, patch.from)) }
         : patch
       applySpecStreamPatch(spec, applied)
     }
     catch (error) {
-      // json-render throws for a failed `test` and for a path through a value that is not an object.
       const message = error instanceof Error ? error.message : String(error)
       return { valid: false, diagnostics: [diagnostic("AGENT_UI_PATCH_INVALID", { line: index + 1, problem: message }, at)] }
     }

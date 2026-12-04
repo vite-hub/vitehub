@@ -15,7 +15,6 @@ interface Wrangler {
   workflows?: Array<{ binding: string, class_name: string, name: string }>
 }
 
-/** The part of a Cloudflare Workflow binding that this test reads. */
 interface WorkflowBinding {
   get(id: string): Promise<{ status(): Promise<{ error?: unknown, output?: unknown, status: string }> }>
 }
@@ -25,7 +24,6 @@ const agent = (name: string, runtime?: string) => [
   "",
   "export default defineAgent({",
   ...(runtime ? [`  runtime: ${runtime},`] : []),
-  // A Workflow Run returns JSON, so the Driver returns its reply instead of streaming it.
   `  driver: { run: () => "Hello from ${name}" },`,
   "})",
   "",
@@ -76,11 +74,9 @@ beforeAll(async () => {
   const files = (await readdir(server, { recursive: true })).filter(file => file.endsWith(".mjs"))
   wrangler = JSON.parse(await readFile(join(server, "wrangler.json"), "utf8")) as Wrangler
   worker = new Miniflare({
-    // The build writes today's date. The pinned workerd binary can be older.
     compatibilityDate: "2026-04-20",
     compatibilityFlags: [...new Set([...wrangler.compatibility_flags ?? [], "nodejs_compat"])],
     durableObjects: Object.fromEntries(wrangler.durable_objects.bindings.map(item => [item.name, item.class_name])),
-    // Wrangler uploads every chunk, so the Worker can import the lazy ones.
     modules: ["index.mjs", ...files.filter(file => file !== "index.mjs")].map(file => ({ path: join(server, file), type: "ESModule" as const })),
     modulesRoot: server,
     workflows: Object.fromEntries((wrangler.workflows ?? []).map(workflow => [workflow.binding, { className: workflow.class_name, name: workflow.name }])),
@@ -106,7 +102,6 @@ it.each([
   const started = await run(name)
   expect(started).toEqual({ id: expect.any(String) })
 
-  // The route started the same Workflow that the Agent's own routes use.
   const binding = getCloudflareWorkflowBindingName(name)
   expect(wrangler.workflows?.map(workflow => workflow.binding)).toContain(binding)
   const instance = await (await worker.getBindings<Record<string, WorkflowBinding>>())[binding]!.get(started.id as string)

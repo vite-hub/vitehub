@@ -1,5 +1,3 @@
-// The C4 check for `@vite-hub/agent/ui`: diagnostics of validateSpec(), the surface subsets, a layout with a Form
-// of @vite-hub/forms that checkForm() validates, and a server render with the default Vue components.
 import { JSONUIProvider, Renderer } from "@json-render/vue"
 import { checkForm } from "@vite-hub/forms"
 import { describe, expect, it } from "vitest"
@@ -15,14 +13,12 @@ const invite = z.object({
   role: z.enum(["admin", "member", "viewer"]),
   seats: z.number().int().min(1, "Pick 1 to 10.").max(10, "Pick 1 to 10."),
 })
-// A choice of numbers draws on a web page and in a chat modal, but an MCP elicitation takes only choices of text.
 const plan = z.object({ size: z.union([z.literal(1), z.literal(2)]) })
 const nested = z.object({ address: z.object({ city: z.string() }) })
 const catalog = defineCatalog(viteHubCatalogEntries, { forms: { invite, plan, nested } })
 
 const event = (name: string, context?: Record<string, unknown>) => ({ action: "event", params: { name, ...(context ? { context } : {}) } })
 
-/** An approval card with a job table, a list from state, tabs, and a Form of `invite`. */
 const layout: CatalogSpec = {
   version: 1,
   root: "root",
@@ -110,7 +106,6 @@ describe("validateSpec", () => {
 })
 
 describe("specFromText", () => {
-  // The model answers `catalogPrompt()` with one JSON patch on each line.
   const patches = [
     { op: "add", path: "/root", value: "card" },
     { op: "add", path: "/elements/card", value: { type: "Card", props: { title: "Deploy acme/web" }, children: ["approve"] } },
@@ -218,9 +213,7 @@ describe("surface subsets", () => {
   })
 
   it("refuses the parts that a surface cannot draw", () => {
-    // A chat card has no inputs and no tabs.
     expect(codes(layout, "chatCard")).toEqual(["AGENT_UI_COMPONENT_NOT_ON_SURFACE /elements/tabs/type", "AGENT_UI_COMPONENT_NOT_ON_SURFACE /elements/form/type"])
-    // A chat modal holds a form, not buttons or tables.
     const modal = one({ root: { type: "Stack", props: {}, children: ["note", "form"] }, note: { type: "Text", props: { text: "Who joins?" } }, form: layout.elements.form! }, { invite: {} })
     expect(codes(modal, "chatModal")).toEqual([])
     expect(codes(layout, "chatModal")).toContain("AGENT_UI_COMPONENT_NOT_ON_SURFACE /elements/approve/type")
@@ -304,7 +297,6 @@ describe("form and action regressions", () => {
   })
 
   it("submits untouched required booleans and preserves optional, defaulted, and explicit values", async () => {
-    // Mount the real provider and renderer; the SDK button checks link and disabled selectors.
     interface Node { type: string, props: Record<string, unknown>, children: Node[], parent?: Node, matches: (selector: string) => boolean }
     const node = (type: string): Node => {
       const el: Node = {

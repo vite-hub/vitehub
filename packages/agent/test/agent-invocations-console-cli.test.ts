@@ -28,7 +28,6 @@ interface ConsoleCall {
   url: string
 }
 
-/** A deployed Console that answers RPC calls with `reply`. */
 function deployedConsole(reply: (call: ConsoleCall) => unknown) {
   const calls: ConsoleCall[] = []
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {

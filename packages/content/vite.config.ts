@@ -5,9 +5,7 @@ export default defineConfig({
   pack: {
     ...packDefaults,
     deps: {
-      // Inline the pure Blob field schemas so Content does not import the server root when Blob is disabled.
       alwaysBundle: [/^@vite-hub\/internal/, /^@vite-hub\/blob$/],
-      // Let the consuming host resolve and deduplicate the Markdown preset.
       neverBundle: ["comark-ui", /^comark-ui\//, "@valibot/to-json-schema", /^@vite-hub\/blob\//, "@vite-hub/runtime", /^@vite-hub\/runtime\//, "@vite-hub/source", /^@vite-hub\/source\//, "@vite-hub/workspace", "comark-content", /^comark-content\//, "comark", /^comark\//, /^@tiptap\//, "@vite-hub/realtime", /^@vite-hub\/realtime\//, "@sqlite.org/sqlite-wasm", /^@sqlite\.org\/sqlite-wasm\//, "diff", "drizzle-orm", /^drizzle-orm\//, "vite", "yaml"],
       onlyBundle: false,
     },
@@ -18,10 +16,8 @@ export default defineConfig({
       "database": "src/database.ts",
       "editor": "src/editor.ts",
       "index": "src/index.ts",
-      // Markdown negotiation without the Content runtime, for the generated Markdown middleware.
       "markdown": "src/markdown-entry.ts",
       "operations": "src/operations.ts",
-      // The preview API without the Content runtime, for the generated preview plugin.
       "preview": "src/preview-entry.ts",
       "realtime": "src/realtime.ts",
       "runtime/console": "src/runtime/console.ts",
@@ -30,13 +26,11 @@ export default defineConfig({
       "vite": "src/vite.ts",
     },
     exports: {
-      // Generated code imports these modules by path. They are not public API.
       exclude: ["operations", "runtime/console"],
       customExports(exports) {
         const { "./sqlite-workerd": _workerd, ...entries } = exports
         return normalizePackageExports(Object.fromEntries(Object.entries(entries).map(([key, value]) => {
             if (String(value) !== value || !value.endsWith(".js")) return [key, value]
-            // Cloudflare Workers have no working Node SQLite, so `./sqlite` resolves to SQLite WASM there.
             if (key === "./sqlite") return [key, { types: "./dist/sqlite.d.ts", workerd: "./dist/sqlite-workerd.js", import: value }]
             return [key, { types: value.replace(/\.js$/, ".d.ts"), import: value }]
           })))

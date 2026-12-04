@@ -15,23 +15,6 @@ import { appOrigin, seeOther } from "./site-pages.ts"
 
 import type { ConsoleRequestEvent, ConsoleRoute } from "./request.ts"
 
-/**
- * `GET <base>/_vitehub` and `GET <base>/_vitehub/<page>`: the way into ViteHub from a page of the app. Where it goes
- * depends on the pill of the app:
- *
- * - An app with Comments has the pill. The browser comes back to the page with `?vitehub`, which opens the pill. On a
- *   development server, and for a browser with a good site cookie, the route goes to the page at once. Another visitor
- *   goes to `<base>/_vitehub/site?return=<page>`, which sends the browser through the ViteHub Console for a Site access
- *   token. See `siteEntryRoute`.
- * - An app without Comments that the ViteHub Console links has the Hosted Comments pill of the Console. The browser
- *   comes back to the page with `?vitehub`, which loads that pill. See `hostedCommentsEntryRoute`.
- * - Any other app has no pill. The browser goes to that page of the app in the ViteHub Console. See
- *   `consoleEntryRoute`. This is also the way on a development server, and in an app without Console keys.
- *
- * The route answers only on the origins of `vitehub({ publicUrl })`, when it is set. Another hostname of the same
- * deployment, such as a content origin, gets 404.
- */
-
 const entrySegment = /\/_vitehub(?=\/|$)/
 
 /**
@@ -83,7 +66,6 @@ export function siteEntryPage(value: string | null, base: string): string {
   catch {
     return "/"
   }
-  // The URL parser drops tabs and newlines, so a path such as `/\t/example.com` can become another origin.
   if (url.origin !== "https://app.invalid" || url.pathname.startsWith("//")) return "/"
   if (base && url.pathname !== base && !url.pathname.startsWith(`${base}/`)) return "/"
   const path = url.pathname.slice(base.length) || "/"

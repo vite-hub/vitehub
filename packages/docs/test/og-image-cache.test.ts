@@ -9,7 +9,6 @@ import { expect, it } from "vitest"
 import type { Nuxt, NuxtConfig } from "nuxt/schema"
 
 it("gives share images no runtime cache, so Nitro does not install lru-cache into the app", async () => {
-  // Inside the package, so Nuxt resolves the docs dependencies as an installed app does.
   const root = await mkdtemp(join(import.meta.dirname, ".tmp-og-image-cache-"))
   const docs = (await import(pathToFileURL(join(import.meta.dirname, "../dist/nuxt.js")).href)).default as never
   let nuxt: Awaited<ReturnType<typeof loadNuxt>> | undefined
@@ -23,7 +22,6 @@ it("gives share images no runtime cache, so Nitro does not install lru-cache int
       devtools: { enabled: false },
       modules: [
         [docs, { mcp: false, linkChecker: false, site: { name: "Lumen", url: "https://lumen.example.com" } }],
-        // Read the options Nitro resolved, after every module changed them.
         (_options: unknown, nuxt: Nuxt) => {
           nuxt.hook("nitro:init", (nitro) => {
             drivers = Object.values({ ...nitro.options.storage, ...nitro.options.devStorage }).map((mount: { driver?: string }) => mount.driver ?? "")
@@ -43,8 +41,6 @@ it("gives share images no runtime cache, so Nitro does not install lru-cache int
 }, 60_000)
 
 it("resolves the mocked-exports import of the share image mocks from this package", async () => {
-  // nuxt-og-image replaces optional server packages, such as `utf-8-validate` of `ws`, with virtual modules that import
-  // `mocked-exports/proxy`. A pnpm app does not depend on mocked-exports, so Nitro must not resolve it from the app.
   const root = await mkdtemp(join(import.meta.dirname, ".tmp-og-image-mocks-"))
   const docs = (await import(pathToFileURL(join(import.meta.dirname, "../dist/nuxt.js")).href)).default as never
   let nuxt: Awaited<ReturnType<typeof loadNuxt>> | undefined

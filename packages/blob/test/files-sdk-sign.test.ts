@@ -9,9 +9,6 @@ import { createDriver as createGcsDriver } from "../src/drivers/gcs.ts"
 import { createDriver as createS3Driver } from "../src/drivers/s3.ts"
 import { createBlobStorage } from "../src/storage.ts"
 
-// These tests use the real files-sdk adapters and provider SDKs. Signing is local, so no request leaves the process.
-// The GCS key is a fixed test-only key, and the provider SDKs load before the tests start. Generating a 2048-bit RSA key
-// and loading the GCS SDK inside a test took longer than the test timeout on a busy host.
 const gcsPrivateKey = readFileSync(new URL("./fixtures/gcs-service-account-key.pem", import.meta.url), "utf8")
 
 function s3Storage(publicBaseUrl?: string) {
@@ -93,7 +90,6 @@ describe("signed requests on files-sdk drivers", () => {
   })
 
   it("signs a GCS read and upload with a service account key", async () => {
-    // GCS derives expiry and start time separately, so crossing a second changes the signed lifetime.
     vi.useFakeTimers({ toFake: ["Date"] })
     vi.setSystemTime(new Date("2026-01-01T00:00:00Z"))
     try {

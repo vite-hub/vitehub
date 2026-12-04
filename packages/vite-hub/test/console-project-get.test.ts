@@ -52,7 +52,6 @@ describe("project.get", () => {
     expect(status).toBe(200)
     expect(value).toMatchObject({ name: "kv-app", protocol: 1, sections: ["kv"], vitehub: "0.0.0-preview-4f9c2e1" })
     expect(value?.operations).toEqual(expect.arrayContaining(["kv.get", "kv.list", "project.get", "sections.list"]))
-    // The Agents operations of `vite-hub` are registered, but the app has no Agents section.
     expect(value?.operations).not.toContain("status.get")
     expect(value?.operations).not.toContain("agents.list")
   })
@@ -165,7 +164,6 @@ describe("project.get", () => {
     const { value } = await project()
     expect(value?.navigation).toMatchObject({ projectName: "kv-app", sections: ["kv"] })
     expect(value?.navigation).toEqual(sections.value)
-    // `vitehub project info` reads the project, not the page.
     expect((await project({ [operationSurfaceHeader]: "cli" })).value).not.toHaveProperty("navigation")
   })
 

@@ -62,23 +62,15 @@ type AgentSharedSettings<
   TIntercept = never,
   TDataInput = TData,
 > = {
-  /** Run the built-in provider Driver inside this Sandbox. Each invocation opens a new Sandbox session. */
   sandbox?: AgentSandboxDefinition<TRuntimeConfig, CALL_OPTIONS, TContextValues>
-  /** Per-invocation token and cost limits. */
   budget?: AgentBudgetOptions
   health?: AgentHealthDescriptor
   capabilities?: TCapabilities
-  /**
-   * The Channels whose messages this Agent answers: names of Channels in `server/channels`, such as `['slack']`, or
-   * Channels defined inline by name, such as `{ slack: defineChannel({ adapter: slack() }) }`.
-   */
   channels?: AgentChannelInputs<TRuntimeConfig> | readonly string[]
   cli?: AgentDefinitionCliOptions
-  /** Standard Schema for Invocation `data`. ViteHub validates `data` before Capabilities, hooks, and the Driver run. */
   data?: StandardSchemaV1<TDataInput, TData>
   description?: string
   hooks?: AgentCapabilityHooks<TRuntimeConfig> & AgentHookObserverHooks & AgentInvocationHooks<TRuntimeConfig, CALL_OPTIONS, TContextValues, TOutput | TIntercept, AgentChannelMessage | undefined, TData>
-  /** Finishes the Invocation before the Driver runs when it returns a value other than `undefined`. */
   intercept?: AgentInterceptHandler<TRuntimeConfig, CALL_OPTIONS, TContextValues, TData, TIntercept>
   invoker?: AgentInvokerOptions<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues>
   invocations?: AgentInvocationsSetting

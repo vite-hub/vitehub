@@ -7,7 +7,6 @@ import { describe, expect, it } from "vitest"
 const runtime = fileURLToPath(new URL("../runtime/", import.meta.url))
 const design = readFileSync(join(runtime, "theme/design.css"), "utf8")
 const sharedUi = readFileSync(fileURLToPath(new URL("../../ui/styles.css", import.meta.url)), "utf8")
-// The ViteHub design system declares the colors. design.css adds layout and the grain on top of it.
 const theme = readFileSync(fileURLToPath(new URL("../../ui/theme.css", import.meta.url)), "utf8")
 
 function files(dir: string): string[] {
@@ -16,20 +15,16 @@ function files(dir: string): string[] {
 
 const sources = files(runtime).filter(file => /\.(?:vue|css|ts)$/.test(file)).map(file => readFileSync(file, "utf8"))
 
-// The value of a custom property in the rules of a stylesheet whose selector list names `selector`, such as `:root.dark`.
 function token(selector: string, name: string, css = design): string {
   let value = ""
   for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (!selectors!.replace(/\/\*[\s\S]*?\*\//g, "").split(",").map(part => part.trim().replace(":where(.vh-docs)", "")).includes(selector)) continue
     value = body!.match(new RegExp(`${name}:\\s*([^;]+);`))?.[1]?.trim() ?? value
   }
-  // A token that reads a shadcn/ui name, such as `--ui-bg: var(--background)`, takes the value of that name.
   const read = /^var\((--[\w-]+)\)$/.exec(value)?.[1]
   return read ? token(selector, read, css) : value
 }
 
-// Gray OKLCH (`oklch(L 0 0)`) to relative luminance. With no chroma, OKLab's L cubed is the linear luminance. A
-// translucent white (`rgb(255 255 255 / 5%)`), as the dark surfaces are, is blended over `page` in sRGB.
 function luminance(value: string, page?: string): number {
   const lightness = value.match(/^oklch\(([\d.]+) 0 0\)$/)?.[1]
   if (lightness) return Number(lightness) ** 3
@@ -49,11 +44,9 @@ function contrast(a: string, b: string, page: string): number {
 describe("docs design", () => {
   it("declares every --vh-* token that the shell reads", () => {
     const declared = new Set([...sources, sharedUi, theme].flatMap(source => [...source.matchAll(/(--vh-[\w-]+)\s*:/g)].map(match => match[1]!)))
-    // Vue binds some on the element in a template, as `'--vh-docs-logo': ...`, and scripts set others with `setProperty()`.
     for (const source of sources) {
       for (const match of source.matchAll(/'(--vh-[\w-]+)'\s*:|setProperty\("(--vh-[\w-]+)"/g)) declared.add((match[1] ?? match[2])!)
     }
-    // A read with a fallback, such as `var(--vh-code-panel-top, ...)`, works undeclared.
     const read = new Set(sources.flatMap(source => [...source.matchAll(/var\((--vh-[\w-]+)\s*\)/g)].map(match => match[1]!)))
 
     expect([...read].filter(name => !declared.has(name))).toEqual([])

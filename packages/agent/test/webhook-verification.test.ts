@@ -458,7 +458,6 @@ describe("bearer webhook signature", () => {
     return new Request("https://example.com", { body: "{}", headers, method: "POST" })
   }
 
-  /** A plain string is a secret value here, so it goes in a function: a `secret` string names a server variable. */
   function bearerRegistration(secretToken: unknown, secretHeader?: string) {
     const secret = typeof secretToken === "string" ? () => secretToken : secretToken
     return [{ channelId: "prefect", id: "prefect", provider: "prefect", signature: "bearer", secret: secret as never, ...(secretHeader ? { secretHeader } : {}) }]
@@ -509,7 +508,6 @@ describe("bearer webhook signature", () => {
         .rejects.toMatchObject({ statusCode: 401 })
       await expect(verifyAgentWebhookRequest(bearerRegistration("secret-token"), bearerRequest({ authorization: "secret-token" })))
         .rejects.toMatchObject({ statusCode: 401 })
-      // Each check hashes both values, also when the received token has another length or no scheme.
       expect(digest).toHaveBeenCalledTimes(4)
       expect(digest.mock.calls.every(([algorithm]) => algorithm === "SHA-256")).toBe(true)
     }
@@ -667,7 +665,6 @@ describe("channelAdapter() webhook registrations without verification", () => {
 
   it("answers 401 to an unsigned POST when a registration declares no verification", async () => {
     const { channelAdapter, invoke, triggers } = await intake()
-    // A hand-built Channel skips the define-time check, so the route must still fail closed.
     const response = await post({ ...channelAdapter("intake", { messages: false, triggers, webhooks: false }), webhooks: {} })
     expect(response.status).toBe(401)
     expect(await response.text()).toContain("declares no verification")

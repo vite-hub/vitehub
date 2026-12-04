@@ -91,8 +91,6 @@ function testFunction<T extends (...args: never[]) => unknown>(value: unknown, c
   return handler as T
 }
 
-// Vite merges each config hook result into the config it passed to the hook. Tests assert that merged config,
-// so a hook that returns entries the config already contains fails as a duplicate.
 function mergedConfigHook(hook: Plugin["config"]) {
   const handler = typeof hook === "function" ? hook : hook?.handler
   if (!handler) throw new TypeError("Expected the Workspace Vite config hook.")
@@ -352,7 +350,6 @@ describe("hubWorkspace", () => {
         noExternal: ["existing", "@vite-hub/workspace"],
       },
     })
-    // Node loads the package in the Nitro environment of `vite dev`. The registry plugin hands it the registry.
     expect(environmentHook("nitro", { consumer: "server" }, { command: "serve" })).toEqual({
       resolve: { dedupe: ["@vite-hub/workspace"] },
     })
@@ -485,7 +482,6 @@ describe("hubWorkspace", () => {
       env: { command: "build" | "serve", mode: string },
     ) => Promise<{ nitro?: { handlers?: Array<{ route?: string }> } }>
     const served = await config({ nitro: {}, root }, { command: "serve", mode: "development" })
-    // Only the middleware that drops the staged writes of a failed request.
     expect(served.nitro?.handlers ?? []).toEqual([{ handler: ownModule(import.meta.url, "runtime/request"), middleware: true, route: "/**" }])
   })
 
@@ -766,7 +762,6 @@ describe("hubWorkspace", () => {
 
     await load()
     const first = await modified()
-    // A running dev server watches these files. A CLI command loads the project again and must not rebuild it.
     await new Promise(resolve => setTimeout(resolve, 20))
     await load()
     expect(await modified()).toEqual(first)
@@ -797,7 +792,6 @@ describe("hubWorkspace", () => {
     })
 
     const pluginSource = await readFile(join(root, ".vitehub", "nitro", "workspace", "plugin.ts"), "utf8")
-    // Dev regenerates the plugin when definitions change, so it installs every hosted store.
     expect(pluginSource).toContain("installHostedGitHubWorkspaceStore()")
     expect(pluginSource).toContain("installHostedCloudflareArtifactsWorkspaceStore()")
     expect(pluginSource).toContain("installHostedVercelBlobWorkspaceRuntime()")
@@ -1133,7 +1127,6 @@ describe("hubWorkspace", () => {
 
     const pluginSource = await readFile(join(root, ".vitehub", "nitro", "workspace", "plugin.ts"), "utf8")
     expect(pluginSource).toContain(`import { setWorkspaceRuntimeRegistry } from ${JSON.stringify(ownModule(import.meta.url, "runtime/registry"))}`)
-    // The definition has no store, so it uses the GitHub runtime config. The build installs no other hosted store.
     expect(pluginSource).toContain(`import { configureHostedWorkspaceRuntime } from ${JSON.stringify(ownModule(import.meta.url, "hosted"))}`)
     expect(pluginSource).not.toContain("hosted-vercel-blob")
     expect(pluginSource).not.toContain("installHosted")
@@ -1156,7 +1149,6 @@ describe("hubWorkspace", () => {
     const userConfig: UserConfig & { nitro?: { plugins?: string[] } } = { root }
     await config(userConfig, { command: "build", mode: "production" })
 
-    // Nitro resolves a relative plugin against its own rootDir, which the Nitro Vite plugin sets to the Vite root.
     const [registered] = userConfig.nitro?.plugins ?? []
     expect(resolve(root, registered!)).toBe(join(root, "service", ".vitehub/nitro/workspace/plugin.ts"))
     await expect(readFile(resolve(root, registered!), "utf8")).resolves.toContain("setWorkspaceRuntimeRegistry")
@@ -1247,7 +1239,6 @@ describe("hubWorkspace", () => {
     ["a Node build", { preset: "node-server" }, "build", true],
   ] as const)("loads the Definitions in config only when it needs their stores: %s", async (_case, nitro, command, loads) => {
     const root = await createViteRoot()
-    // Loading a Definition runs app code, and its Nitro runtime imports print Nitro's stub warning outside Nitro.
     await writeFile(join(root, "src", "docs.workspace.ts"), [
       `globalThis.__vitehubWorkspaceDefinitionLoads = (globalThis.__vitehubWorkspaceDefinitionLoads ?? 0) + 1`,
       `export default { store: { binding: "DOCS_FILES", driver: "cloudflare" } }`,
@@ -2450,7 +2441,6 @@ describe("hubWorkspace", () => {
     const configResolved = plugin.configResolved as (config: { command: "build", mode: string, root: string }) => Promise<void>
     const closeBundle = plugin.closeBundle as { handler: () => Promise<void> }
     providerOutput.addVercelRuntimePackages.mockClear()
-    // The playground's `e2e` mode and its `VITEHUB_VITE_MODE` variable once turned this output off.
     vi.stubEnv("VITEHUB_VITE_MODE", "e2e")
 
     await configResolved({ command: "build", mode: "e2e", root })

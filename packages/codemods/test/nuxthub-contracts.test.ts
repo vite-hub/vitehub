@@ -128,7 +128,6 @@ it("keeps all discovered schema exports when the existing index is empty", async
   const barrel = run.result.edits.find(edit => edit.path === "server/databases/default/schema.js")?.after
   expect(barrel).toContain("export * from \"./schema/index\"")
   expect(barrel).toContain("export * from \"./schema/users\"")
-  // Node's ESM loader needs extensions; the generated app resolves them through Vite.
   await writeFile(join(directory, "server/databases/default/schema.js"), barrel!.replaceAll('"./schema/index"', '"./schema/index.mjs"').replaceAll('"./schema/users"', '"./schema/users.mjs"'))
   const tables = await import(pathToFileURL(join(directory, "server/databases/default/schema.js")).href)
   expect(tables.users).toEqual({ name: "users" })

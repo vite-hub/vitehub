@@ -56,7 +56,6 @@ describe("Babysitter check waits", () => {
   });
 
   it("keeps waiting through an empty review and its no-findings verdict", async () => {
-    // A review bot submits an empty comment-only review, then edits it to its verdict.
     const review = { id: 11, state: "COMMENTED", body: "", user: { login: "review-bot[bot]" } };
     expect(shouldKeepWaiting(await parked(s => { s.reviews["11"] = review }), "pending", policy)).toBe(true);
     const verdict = { ...review, body: "> ✅ No new issues found.\n\n**Reviewed changes**\n\nOne commit." };
@@ -104,7 +103,6 @@ describe("Babysitter check waits", () => {
     expect(hasPendingChecks(snapshot, policy)).toBe(false);
     expect(wakeReasons(snapshot, "pending", policy)).toEqual([]);
     snapshot.wait!.defer = "checks";
-    // Nothing runs on the head, so a deferral wakes even while the required-check policy reads pending.
     expect(wakeReasons(snapshot, "pending", policy)).toEqual(["gates-settled"]);
     expect(wakeReasons(snapshot, "passed", policy)).toEqual(["gates-settled"]);
   });
@@ -131,10 +129,8 @@ describe("Babysitter check waits", () => {
     expect(wakeReasons(await deferred(feedback), "pending", policy)).toEqual([]);
     expect(wakeReasons(await deferred(s => { settled(s); s.checks["check_run:3"] = { id: 3, name: "review-bot", head_sha: head, status: "in_progress", app: { id: 6 } } }), "passed", policy)).toEqual([]);
     expect(wakeReasons(await deferred(s => { s.pr!.mergeable_state = "dirty" }), "pending", policy)).toEqual(["merge-conflict"]);
-    // A fast failure waits for the checks that still run, so one pass sees every result.
     expect(wakeReasons(await deferred(failed), "pending", policy)).toEqual([]);
     expect(wakeReasons(await deferred(s => { failed(s); settled(s) }), "failed", policy)).toEqual(["new-failure"]);
-    // The deferral recorded no assessment, so it wakes without new evidence once the checks stop.
     expect(wakeReasons(await deferred(s => { feedback(s); settled(s) }), "passed", policy)).toEqual(["gates-settled"]);
     expect(wakeReasons(await deferred(settled), "unknown", policy)).toEqual(["gates-settled"]);
   });
@@ -146,24 +142,20 @@ describe("Babysitter check waits", () => {
     });
     expect(checksStillRunning(await running("2026-10-18T11:29:00Z"), now)).toBe(true);
     expect(checksStillRunning(await running("2026-10-18T03:59:00Z"), now)).toBe(false);
-    // A Workers Builds check run can stay in progress for good.
     expect(checksStillRunning(await running("2026-10-18T11:45:00Z", { id: 5, slug: "cloudflare-workers-and-pages" }), now)).toBe(true);
     expect(checksStillRunning(await running("2026-10-18T11:29:00Z", { id: 5, slug: "cloudflare-workers-and-pages" }), now)).toBe(false);
-    // A queued check without a start time still runs.
     expect(checksStillRunning(await parked(s => { s.checks = { "check_run:1": { id: 1, name: "ci", head_sha: head, status: "queued", app: { id: 5 } } } }), now)).toBe(true);
     expect(checksStillRunning(await parked(), now)).toBe(false);
   });
 
   it("keeps waiting for a check run that waits up to a day for a runner", async () => {
     const now = Date.parse("2026-11-07T10:00:00Z");
-    // GitHub sets a queued run's started_at when it creates the run. vitehub#3514 had this at 09:50.
     const queued = (status: string, startedAt: string) => parked(s => {
       s.checks = { "check_run:1": { id: 1, name: "package tests (agent 1/3)", head_sha: head, status, started_at: startedAt, app: { id: 15368, slug: "github-actions" } } };
     });
     expect(checksStillRunning(await queued("queued", "2026-11-07T08:41:29Z"), now)).toBe(true);
     expect(checksStillRunning(await queued("waiting", "2026-11-07T07:00:00Z"), now)).toBe(true);
     expect(checksStillRunning(await queued("queued", "2026-11-06T09:59:00Z"), now)).toBe(false);
-    // A pending commit status has no GitHub limit and keeps the half-hour one.
     expect(checksStillRunning(await parked(s => { s.checks = {}; s.statuses = { preview: { id: 1, sha: head, context: "preview", state: "pending", created_at: "2026-11-07T09:29:00Z" } } }), now)).toBe(false);
   });
 
@@ -204,7 +196,6 @@ describe("Babysitter check waits", () => {
 describe("Babysitter review push budget", () => {
   const budget: BabysitterWaitPolicy = { ...policy, reviewPushBudget: 2 };
   const bot = { login: "pullfrog[bot]", type: "Bot" };
-  // A PR that spent its budget parks with the automated-review state it has seen.
   const spent = (update: (snapshot: Snapshot) => void = () => {}, count = 2) => parked(s => {
     s.reviewPushBudget = { count, heads: [head] };
     s.wait = { headSha: head, ...createCheckWait(s, budget) };
@@ -215,7 +206,6 @@ describe("Babysitter review push budget", () => {
     expect(wakeReasons(await spent(s => { s.comments["20"] = { id: 20, body: "Consider renaming this.", user: bot } }), "pending", budget)).toEqual([]);
     expect(wakeReasons(await spent(s => { s.reviews["21"] = { id: 21, state: "CHANGES_REQUESTED", body: "Rename it.", user: bot } }), "pending", budget)).toEqual([]);
     expect(wakeReasons(await spent(s => { s.checks["check_run:3"] = { id: 3, name: "review-bot", head_sha: head, status: "completed", conclusion: "failure", app: { id: 6 } } }), "pending", budget)).toEqual([]);
-    // GraphQL names an App author by its login and a Bot typename.
     expect(wakeReasons(await spent(s => { s.threads = [{ id: "T2", isResolved: false, comments: [{ id: 22, body: "Nit", author: { login: "pullfrog", __typename: "Bot" } }] }] }), "pending", budget)).toEqual([]);
   });
 
@@ -256,7 +246,6 @@ describe("Babysitter review push budget", () => {
     expect(checksStillRunning(await running(2), now)).toBe(true);
     expect(wakeReasons(await running(1), "passed", budget)).toEqual([]);
     expect(wakeReasons(await running(2), "passed", budget)).toEqual(["gates-settled"]);
-    // CI that still runs keeps holding the deferral.
     const ci = await spent(s => { s.checks = { "check_run:3": review, "check_run:4": { ...review, id: 4, name: "ci" } }; s.wait = { ...s.wait!, defer: "checks", knownFailures: [] } });
     expect(checksStillRunning(ci, now, budget)).toBe(true);
   });
@@ -266,7 +255,6 @@ describe("Babysitter review push budget", () => {
     const open = await parked(s => { s.checks = {}; s.threads = [thread]; s.wait = { headSha: head, ...createCheckWait(s, policy) } });
     expect(wakeReasons(open, "pending", policy)).toEqual(["unresolved-thread"]);
     expect(wakeReasons(open, "pending", { ...policy, ignoreAssessedBotThreads: true })).toEqual([]);
-    // A held P0 or P1 decline waits for a person.
     expect(wakeReasons(open, "pending", { ...policy, heldThreads: new Set(["T2"]) })).toEqual([]);
     const person = await parked(s => { s.checks = {}; s.threads = [{ ...thread, comments: [...thread.comments, { id: 23, body: "Why?", author: { login: "maintainer", __typename: "User" } }] }]; s.wait = { headSha: head, ...createCheckWait(s, policy) } });
     expect(wakeReasons(person, "pending", { ...policy, ignoreAssessedBotThreads: true })).toEqual(["unresolved-thread"]);
@@ -289,7 +277,6 @@ describe("Babysitter review push budget", () => {
     expect(reviewPushBudgetWork(await clean(s => { s.threads = [{ id: "T3", isResolved: false, comments: [{ id: 24, body: "Why?", author: { login: "maintainer", __typename: "User" } }] }] }), budget, new Set())).toEqual(["unresolved-thread"]);
     expect(reviewPushBudgetWork(await clean(s => { s.comments["20"] = { id: 20, body: "**P1 · Class: lost MAIL_KEY.**", user: bot } }), budget, new Set())).toEqual(["feedback"]);
     expect(reviewPushBudgetWork(await clean(s => { s.comments["20"] = { id: 20, body: "**P1 · Class: lost MAIL_KEY.**", user: bot }; s.reviewPushBudget = { count: 4, heads: [head] } }), budget, new Set())).toEqual([]);
-    // Someone else moved the head after the budget ran out.
     expect(reviewPushBudgetWork(await clean(s => { s.reviewPushBudget = { count: 2, heads: ["b".repeat(40)] } }), budget, new Set())).toEqual(["new-head"]);
   });
 });
@@ -308,11 +295,9 @@ describe("Babysitter daily pass budget", () => {
   });
 
   it("exempts any conflict and one assessment of a green head once per head", async () => {
-    // A conflict beside a failing optional check or an open thread cannot clear without a pass either.
     const conflicted = await parked(s => { s.pr!.mergeable_state = "dirty"; s.threads = [{ id: "T1", isResolved: false, comments: [] }] });
     expect(dailyPassExemption(conflicted, "pending", undefined)).toBe(`conflict:${head}`);
     expect(dailyPassExemption(conflicted, "pending", { passes: [], exemptions: [`conflict:${head}`] })).toBeUndefined();
-    // A green head with only an optional check failing needs one pass to assess it before it merges.
     const green = await parked();
     expect(dailyPassExemption(green, "passed", undefined)).toBe(`assessment:${head}`);
     expect(dailyPassExemption(green, "passed", { passes: [], exemptions: [`assessment:${head}`] })).toBeUndefined();
@@ -335,7 +320,6 @@ describe("Babysitter conflict-only repairs", () => {
 
   it("needs no model pass when the conflict is the only work", async () => {
     expect(conflictOnlyBlockers(await conflicting(), { state: "passed", inheritedCheckIds: [] }, policy, new Set())).toEqual([]);
-    // Bot threads that a person never joined stay settled, and assessed feedback needs no new pass.
     const comment = { id: 9, body: "Please fix", user: { login: "reviewer" } };
     const assessed = await conflicting(s => { s.comments["9"] = comment });
     expect(conflictOnlyBlockers(assessed, { state: "pending", inheritedCheckIds: [] }, policy, new Set(feedbackFingerprints(assessed, policy)))).toEqual([]);
@@ -348,7 +332,6 @@ describe("Babysitter conflict-only repairs", () => {
     expect(conflictOnlyBlockers(await conflicting(s => { s.threads = [{ id: "T1", isResolved: false, comments: [human] }] }), { state: "passed", inheritedCheckIds: [] }, policy, new Set())).toEqual(["unresolved-thread"]);
     expect(conflictOnlyBlockers(await conflicting(s => { s.threads = [{ id: "T1", isResolved: false, comments: [human] }] }), { state: "passed", inheritedCheckIds: [] }, { ...policy, heldThreads: new Set(["T1"]) }, new Set())).toEqual([]);
     expect(conflictOnlyBlockers(await conflicting(s => { s.humanFeedbackGeneration = s.generation }), { state: "passed", inheritedCheckIds: [] }, policy, new Set())).toEqual(["human-feedback"]);
-    // Required lint passes, but the optional build fails because of the PR: the model has work.
     const build = await conflicting(s => {
       s.checks = {
         "check_run:1": { id: 1, name: "lint", head_sha: head, status: "completed", conclusion: "success", app: { id: 5 } },
@@ -357,7 +340,6 @@ describe("Babysitter conflict-only repairs", () => {
     });
     expect(failureKeys(build)).toEqual(["2:failure"]);
     expect(conflictOnlyBlockers(build, { state: "passed", inheritedCheckIds: [] }, policy, new Set())).toEqual(["failed-check"]);
-    // The same failure on the base is the base's work.
     expect(conflictOnlyBlockers(build, { state: "passed", inheritedCheckIds: [2] }, policy, new Set())).toEqual([]);
     expect(conflictOnlyBlockers(await conflicting(s => { s.attempts = 1 }), { state: "passed", inheritedCheckIds: [] }, policy, new Set())).toEqual(["unfinished-pass"]);
   });

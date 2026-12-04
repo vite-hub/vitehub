@@ -8,17 +8,14 @@ export interface LearnFacts {
 export interface LearnEntry {
   title: string;
   description: string;
-  /** The section of the docs, such as `Queue`. */
   product: string;
   icon: string | null;
   to: string;
-  /** The docs page, for a runnable tutorial that opens on Learn. */
   page: string;
   steps: number;
   minutes: number;
 }
 
-/** A group of quickstarts with the primitive that they teach. */
 export interface LearnQuickstartGroup {
   product: string;
   icon: string | null;
@@ -26,18 +23,13 @@ export interface LearnQuickstartGroup {
 }
 
 export interface LearnCatalog {
-  /** Tutorials that run beside a live workspace on their `layout: learn` page. */
   browser: LearnEntry[];
-  /** Complete projects on the reader's machine. */
   projects: LearnEntry[];
-  /** Short quickstarts, one group per docs section, in docs order. */
   quickstarts: LearnQuickstartGroup[];
 }
 
-/** Sorts the tutorial pages of the docs into the groups of the Learn page. */
 export function buildLearnCatalog(input: {
   sections: readonly DocsSection<DocsAppPage>[]
-  /** The `layout: learn` pages, in the order to take them: `path` runs the steps of the docs page `lesson`. */
   runnable: readonly { path: string, lesson: string }[]
   facts: Readonly<Record<string, LearnFacts>>
 }): LearnCatalog {
@@ -69,7 +61,6 @@ export function buildLearnCatalog(input: {
   return catalog;
 }
 
-/** Keeps the quickstart groups and entries whose text has every word of the query. */
 export function filterQuickstarts(groups: readonly LearnQuickstartGroup[], query: string): LearnQuickstartGroup[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [...groups];
@@ -82,7 +73,6 @@ export function filterQuickstarts(groups: readonly LearnQuickstartGroup[], query
   });
 }
 
-/** "3 steps · About 10 min" */
 export function learnMeta(entry: Pick<LearnEntry, "steps" | "minutes">): string {
   const parts = entry.steps ? [`${entry.steps} ${entry.steps === 1 ? "step" : "steps"}`] : [];
   return [...parts, `About ${entry.minutes} min`].join(" · ");

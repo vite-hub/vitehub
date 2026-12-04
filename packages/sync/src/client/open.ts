@@ -1,5 +1,3 @@
-// The stores of the browser: one per Sync name and subset, shared by every caller of the page. `createSync()` and
-// `useSync()` check their options and call `openSync()`.
 import { syncLiveRoute, syncRoute } from "../protocol.ts"
 import { setKnownUser } from "./account.ts"
 import { createBrowserEnvironment, postClear } from "./environment.ts"
@@ -27,17 +25,12 @@ interface SharedStore {
 }
 
 const shared = new Map<string, SharedStore>()
-// Destroyed stores that still send their writes, with their store id. `clearSync()` must stop them too. One id can
-// have several, when a page opens and closes the same subset again.
 const draining = new Map<SyncStoreWithReset<SyncRow>, string>()
 let memoryStorage: SyncStorage | undefined
 let indexedDBStorage: SyncStorage | undefined
-// The storages whose stored writes this page sends, with the fetch of the last `createSync()` that used each one.
 const senders = new Map<SyncStorage, typeof fetch>()
-// The live stream of this tab, for each `fetch` and live route. Every store of the tab shares it.
 const streams = new Map<typeof fetch, Map<string, SyncLive>>()
 const defaultFetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
-// The open stores of the page, so an optimistic action can change the stores of another name with `local.sync(name)`.
 const page: SyncPage = { stores: new Set(), version: 0 }
 
 const idleState: SyncState<never> = Object.freeze({ rows: Object.freeze([]), status: "idle", complete: false, error: null, queued: 0, failures: Object.freeze([]), persisted: false, live: false })
@@ -69,15 +62,10 @@ function liveOf(baseURL: string | undefined, fetch: typeof globalThis.fetch): Sy
   return live
 }
 
-/**
- * Sends the writes that `storage` keeps for stores that are not open, such as a subset that the page left before its
- * writes went out. Each one gets a store that stops when its writes are sent.
- */
 async function sendStored(storage: SyncStorage): Promise<void> {
   const ids = await storage.queuedIds().catch(() => [])
   for (const id of ids) {
     if (shared.has(id) || [...draining.values()].includes(id)) continue
-    // The id keeps the original route and the subset, even when the HTTP route changes.
     const split = id.indexOf("?")
     const storedRoute = split < 0 ? id : id.slice(0, split)
     const nameStart = storedRoute.lastIndexOf("/")
@@ -103,7 +91,6 @@ async function sendStored(storage: SyncStorage): Promise<void> {
   }
 }
 
-/** On the first `createSync()` of a storage, and each time the network comes back, sends its writes of closed stores. */
 function startSending(storage: SyncStorage, fetch: typeof globalThis.fetch): void {
   const first = !senders.has(storage)
   if (!senders.size) {
@@ -115,7 +102,6 @@ function startSending(storage: SyncStorage, fetch: typeof globalThis.fetch): voi
   if (first) void sendStored(storage)
 }
 
-/** The store on the server: no request, no timer, no rows. */
 // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- The owning openSync call supplies registry types; this SSR store returns no rows or action results.
 function createIdleStore<TRow, TArgs>(): SyncStore<TRow, TArgs> {
   const browserOnly = () => {

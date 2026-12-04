@@ -81,13 +81,10 @@ interface RequestInitWithDuplex extends RequestInit {
 
 type HeadersInput = ConstructorParameters<typeof Headers>[0]
 
-/** Where Better Auth returns after one sign-in that a guard starts. */
 type AuthSignInURLs = Pick<AuthProviderSignIn, "callbackURL" | "errorCallbackURL">
 
-/** A provider sign-in with the page that Better Auth returns to. */
 type AuthProviderSignIn = AuthSignInConfiguration & { callbackURL?: string }
 
-/** The provider sign-in of `access`, which returns to `afterSignIn`. A sign-in page has none: the page signs in. */
 function providerSignIn(options: AuthRuntimeOptions & Record<string, unknown>): AuthProviderSignIn | undefined {
   const access = (options as { access?: AuthAccessConfiguration }).access
   const signIn = access?.signIn
@@ -96,10 +93,6 @@ function providerSignIn(options: AuthRuntimeOptions & Record<string, unknown>): 
     : undefined
 }
 
-/**
- * The Headers init of a host request. A Headers-like object without `Symbol.iterator`, from another
- * Fetch implementation, gives its fields through `entries()`, not through its own properties.
- */
 function headersInit(headers: AuthRequest["headers"]): HeadersInput {
   const value: unknown = headers
   if (typeof value !== "object" || value === null || typeof Reflect.get(value, Symbol.iterator) === "function") return headers as HeadersInput
@@ -114,8 +107,6 @@ function toRequest(request: AuthRequest): Request {
   const init: RequestInitWithDuplex = {
     method: request.method,
   }
-  // Preserve conversion failures instead of silently dropping authentication
-  // headers such as cookies, authorization, or content type.
   init.headers = new Headers(headersInit(request.headers))
   if (request.signal instanceof AbortSignal) init.signal = request.signal
   if (request.body) {
@@ -151,7 +142,6 @@ export function handleAuthRequest(
   event: ViteHubContext = authRequestEvent(input),
 ): Promise<Response> {
   const request = unwrapAuthRequest(input)
-  // Better Auth limits requests per client IP. It gets the address that the host reports for the request.
   const address = eventClientAddress(event)
   const resolved = resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) })
   const auth = requestProvider(definition, resolved)
@@ -163,10 +153,6 @@ export function handleAuthRequest(
   })
 }
 
-/**
- * With a provider in `access.signIn`, the Auth route also answers `GET <basePath>/sign-in` and `GET <basePath>/sign-out`, so a link
- * can sign in or out and come back to `?redirect=`. Better Auth has no GET endpoint at these paths.
- */
 function handleSignInRoute(
   auth: ViteHubAuth,
   options: AuthRuntimeOptions & Record<string, unknown>,
@@ -181,7 +167,6 @@ function handleSignInRoute(
   if (path !== `${basePath}/sign-in` && path !== `${basePath}/sign-out`) return
   const headers = new Headers(headersInit(request.headers))
   const query = url.searchParams.get("redirect")
-  // Like the Nuxt page guard's `?redirect=`, the path is below `app.baseURL`.
   const redirect = query === null ? undefined : appPath(query)
   if (redirect === null) {
     return Promise.resolve(textResponse("The redirect must be a path of this site, such as /docs.", 400))
@@ -189,12 +174,10 @@ function handleSignInRoute(
   const appRoot = resolveAuthMountPath("/")
   const destination = redirect === undefined ? undefined : `${appRoot}${redirect.slice(1)}`
   if (path === `${basePath}/sign-out`) {
-    // A sign-out link on another site could end the session. Browsers send `none` for a typed URL or a bookmark.
     const site = headers.get("sec-fetch-site")
     if (site !== null && site !== "same-origin" && site !== "none") {
       return Promise.resolve(textResponse("A sign-out from another site is not allowed.", 403))
     }
-    // A browser that prefetches or prerenders a sign-out link must not end the session before a click.
     if (/prefetch/i.test(`${headers.get("sec-purpose") ?? ""} ${headers.get("purpose") ?? ""}`)) {
       return Promise.resolve(textResponse("A prefetch does not sign out.", 403))
     }
@@ -217,7 +200,6 @@ async function startSignIn(
         status: 302,
       })
     : await createSignInResponse(auth, options, signIn, address)
-  // The session cookies first: when they clear a stale session, the new OAuth state cookie must come after them.
   const sent = new Headers()
   for (const cookie of setCookies) sent.append("set-cookie", cookie)
   response.headers.forEach((value, name) => {
@@ -232,12 +214,7 @@ function textResponse(text: string, status: number): Response {
   return new Response(text, { headers: { "cache-control": "no-store", "content-type": "text/plain; charset=utf-8" }, status })
 }
 
-/**
- * A path of this app, such as `/docs?tab=a`, URL-encoded for a `Location` header, or `null` for another value.
- * `//host` and `/\\host` open another site, so they are not paths.
- */
 function appPath(value: string): string | null {
-  // URL parsing removes tabs and line breaks, which can turn an app path into an external URL.
   // eslint-disable-next-line no-control-regex
   if (!value.startsWith("/") || /^\/[/\\]/.test(value) || /[\u0000-\u001F\u007F]/.test(value)) return null
   const url = new URL(value, "http://app.invalid")
@@ -333,7 +310,6 @@ export async function signOut(input: AuthRequestInput, options: AuthSignOutOptio
 
 async function endSession(auth: Pick<ViteHubAuth, "api">, requestHeaders: AuthRequest["headers"], redirectTo: string | undefined): Promise<Response> {
   const result = await auth.api.signOut({ asResponse: true, headers: requestHeaders, body: { callbackURL: redirectTo } })
-  // Better Auth answers 400 when the request has no session. It clears the cookies then too.
   if (!result.ok && result.status !== 400) return result
   const headers = new Headers({ "cache-control": "no-store" })
   for (const cookie of readSetCookies(result.headers)) headers.append("set-cookie", cookie)
@@ -347,10 +323,8 @@ function wantsHtml(request: Pick<Request, "headers" | "method">): boolean {
   return request.method === "GET" && request.headers.get("accept")?.includes("text/html") === true
 }
 
-/** The stable code of an Auth refusal, in `data.code` of the error body. */
 type AuthRefusalCode = "SIGNED_OUT" | "FORBIDDEN"
 
-// The inline guards read the code of a text refusal from here, so their HTTPError carries it too.
 const refusalCodes = new WeakMap<Response, string>()
 
 function refusal(response: Response, code: AuthRefusalCode): Response {
@@ -358,20 +332,12 @@ function refusal(response: Response, code: AuthRefusalCode): Response {
   return response
 }
 
-/**
- * A refusal in H3's JSON error format, the same body that `requireAuth()` and H3 errors send. The phrase also goes on
- * the status line.
- */
 function createRefusalResponse(code: AuthRefusalCode): Response {
   const status = code === "SIGNED_OUT" ? 401 : 403
   const statusText = code === "SIGNED_OUT" ? "Unauthorized" : "Forbidden"
   return refusal(Response.json({ status, statusText, message: `${statusText}.`, data: { code } }, { status, statusText }), code)
 }
 
-/**
- * A text 403 for an HTML request. The phrase on the status line is also the `statusText` of the error that the inline
- * guards throw.
- */
 function createTextRefusalResponse(text: string, code: AuthRefusalCode): Response {
   return refusal(new Response(text, {
     headers: { "content-type": "text/plain; charset=utf-8" },
@@ -380,7 +346,6 @@ function createTextRefusalResponse(text: string, code: AuthRefusalCode): Respons
   }), code)
 }
 
-/** Better Auth's refusal of the credentials of the request, such as an invalid key of the API Key plugin. */
 function createProviderRefusalResponse(provider: AuthenticationRefusal): Response {
   const response = authenticationRefusalResponse(provider)
   if (provider.code) refusalCodes.set(response, provider.code)
@@ -417,7 +382,6 @@ async function createSignInResponse(
   // SAFETY: The request resolver supplies baseURL from the runtime configuration or request origin.
   const origin = new URL(options.baseURL as string).origin
   const basePath = resolveAuthMountPath(normalizeAuthBasePath(typeof options.basePath === "string" ? options.basePath : undefined))
-  // Better Auth limits sign-ins per client address, so the request carries the address that the host reports.
   const response = await auth.handler(setRequestClientAddress(new Request(`${origin}${basePath}/sign-in/social`, {
     body: JSON.stringify({
       callbackURL: signIn.callbackURL,
@@ -447,8 +411,6 @@ async function createSignInResponse(
   return new Response(null, { headers, status: 302 })
 }
 
-// Every guard of one request shares one session lookup. Like reusableAccessChecks, the key is the Request of the
-// Standard Context, so H3 middleware, the Fetchable route, and handler guards of one request share it.
 const sessionReads = new WeakMap<object, WeakMap<AuthDefinition, Promise<RequestSessionRead>>>()
 
 interface RequestSessionRead {
@@ -458,7 +420,6 @@ interface RequestSessionRead {
 
 async function readSession(input: AuthRequestInput, auth: ViteHubAuth, headers: Headers, query?: { disableCookieCache: true }): Promise<RequestSessionRead> {
   const { refusal, session, setCookies } = await getAuthenticationSession(auth, query ? { headers, query } : { headers })
-  // Before any check, so a refusal or an error of an authorize callback sends the cookies too.
   prepareSessionCookies(input, setCookies)
   return { refusal, session }
 }
@@ -509,10 +470,6 @@ function logRefusal(input: AuthRequestInput, response: Response): void {
 
 const nativeResponseClone = Object.getOwnPropertyDescriptor(Response.prototype, "clone")?.value
 
-/**
- * A Response of this runtime with an own `then` would be assimilated as a thenable by the host that awaits it.
- * Send a native clone instead, so the rejection still reaches the client as a Response.
- */
 function sendableRuntimeResponse(value: Response, request: Pick<Request, "headers" | "method">): Response {
   if (!Object.prototype.hasOwnProperty.call(value, "then")) return value
   try {
@@ -523,17 +480,12 @@ function sendableRuntimeResponse(value: Response, request: Pick<Request, "header
   }
 }
 
-/**
- * Only `true` grants access. A Response of this runtime is sent as the rejection. Every other value gets `deny()`, `403` by default.
- */
 async function runAccessAuthorize<TContext extends Pick<AuthAccessAuthorizationContext, "request">>(
   authorize: (context: TContext) => unknown,
   context: TContext,
   deny: () => Response = () => createForbiddenResponse(context.request),
 ): Promise<{ response?: Response }> {
   const result: unknown = authorize(context)
-  // Check for a Response before any thenable handling. A Response may expose an own `then` property, but it must
-  // still be treated as a Response rather than assimilated as a promise.
   if (isRuntimeResponse(result)) return { response: sendableRuntimeResponse(result, context.request) }
 
   const resolved: unknown = await result
@@ -653,7 +605,6 @@ export function withAnonymousAuthorization<TInput extends AuthRequestInput, TRes
     const authorization: CoreAuthorization | AuthAnonymousAuthorization = session
       ? checkedAuthorization(request, session.session, session.user)
       : Object.freeze({ request, session: null, user: null })
-    // `false` keeps the status that withAuthorization() returns for the same caller.
     const deny = session ? undefined : () => createRefusalResponse("SIGNED_OUT")
     type Event = TInput & ViteHubContext
     const context = { ...authorization, event: authRequestEvent(input) } as GuardContext<Event> | AnonymousAccessAuthorizationContext<Event>
@@ -725,11 +676,6 @@ export function withAuthorization<TInput extends AuthRequestInput, TResult>(
   }
 }
 
-/**
- * The `HTTPError` that an inline guard throws for a rejection `Response`. It keeps the status and headers, such as
- * `location` and `set-cookie` of a sign-in redirect. JSON object fields stay in the error body; other JSON values
- * become `data`. Text becomes the error message, with H3's JSON content type.
- */
 async function rejectionError(response: Response, code = refusalCodes.get(response)): Promise<HTTPError> {
   const headers = new Headers(response.headers)
   headers.delete("content-length")
@@ -761,7 +707,6 @@ async function rejectionError(response: Response, code = refusalCodes.get(respon
 
 async function requireCheck(input: AuthRequestInput, check: Promise<AuthCheck>): Promise<CoreAuthorization> {
   const { authorization, response } = await check
-  // A plain Fetch host gets the cookies on a copy of the refusal, so keep the code of the original.
   if (response) throw await rejectionError(sendSessionCookies(input, response), refusalCodes.get(response))
   return authorization
 }
@@ -839,7 +784,6 @@ export function authMiddleware<TInput extends AuthRequestInput>(
   }
 }
 
-// One answer per request and Definition, so middleware and the handler share it.
 const callerReads = new WeakMap<object, WeakMap<AuthDefinition, Promise<AuthCallerResult<unknown>>>>()
 
 /**
@@ -870,7 +814,6 @@ export function requireCaller(event: AuthRequestInput, definition: AuthDefinitio
   let read = reads.get(definition)
   if (!read) {
     read = readCaller(event, definition)
-    // A failed read is not kept, so a later call reads again.
     read.catch(() => reads.delete(definition))
     reads.set(definition, read)
   }
@@ -883,8 +826,6 @@ async function readCaller(event: AuthRequestInput, definition: AuthDefinition): 
   if (token) {
     const auth = authForRequest(request, authRequestEvent(event), definition)
     const { options } = await auth.$context
-    // An MCP access token is a JWT of MCP OAuth, by the rule of `verifyMcpRequest()`. Another bearer token is Better
-    // Auth's, such as a session token of `bearer()`.
     if (isJwsToken(token) && mcpOAuthResources(options.plugins).length) {
       const { verifyAppAccessToken } = await import("../mcp-token.ts")
       const url = new URL(request.url)
@@ -906,7 +847,6 @@ async function readCaller(event: AuthRequestInput, definition: AuthDefinition): 
   return [undefined, Object.freeze({ kind: "browser", session: session.session as CoreAuthorization["session"], user: session.user as AuthCallerUser })]
 }
 
-// One session read per request, however many abilities the handler checks.
 const abilitySessions = new WeakMap<object, Promise<AuthAuthorization | AuthAnonymousAuthorization>>()
 
 function readAbilityAuthorization(input: AuthRequestInput): Promise<AuthAuthorization | AuthAnonymousAuthorization> {
@@ -918,7 +858,6 @@ function readAbilityAuthorization(input: AuthRequestInput): Promise<AuthAuthoriz
         ? checkedAuthorization(request, session.session, session.user) as AuthAuthorization
         : Object.freeze({ request, session: null, user: null })
     })
-    // A failed read is not kept, so a later check reads again.
     pending.catch(() => abilitySessions.delete(input))
     abilitySessions.set(input, pending)
   }
@@ -956,8 +895,6 @@ export async function can<const Name extends AbilityName>(event: AuthRequestInpu
   return checkAbility(abilities, authorization.user, name, args) === null
 }
 
-// Middleware records success for an opted-in guard; that guard also lets later middleware reuse its check. The key is
-// the Request of the Standard Context, so an H3 middleware and the Fetchable route of one request share the check.
 const reusableAccessChecks = new WeakMap<object, WeakMap<AuthDefinition, Map<string, boolean>>>()
 
 async function checkAuthAccessRequest(

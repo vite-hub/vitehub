@@ -16,7 +16,6 @@ type PackageExports = Record<string, { import?: string }>
 const exportsOf = (root: string): PackageExports => JSON.parse(readFileSync(join(root, "package.json"), "utf8")).exports
 const viteHubExports = exportsOf(packageRoot)
 const agentExports = exportsOf(agentRoot)
-// A static `import` or `export ... from` that is not type-only, or a dynamic `import()` with a literal specifier.
 const valueImport = /^(?:import|export)\s+(?!type\s)(?:[^;"']*?\sfrom\s+)?["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/gm
 
 function withoutComments(code: string): string {
@@ -28,10 +27,8 @@ function exportSource(root: string, exports: PackageExports, subpath: string): s
   return target ? join(root, target.replace(/^\.\/dist\//, "src/").replace(/\.js$/, ".ts")) : undefined
 }
 
-/** The source file of a relative, `vite-hub/*`, `@vite-hub/agent/*`, or `@vite-hub/internal/*` specifier. */
 function sourceFile(specifier: string, importer?: string): string | undefined {
   if (specifier.startsWith(`${packageRoot}/`)) return specifier.replace(`${packageRoot}/dist/`, `${packageRoot}/src/`).replace(/\.js$/, ".ts")
-  // The generated plugin imports `@vite-hub/agent/invocations/app` by the path that vite-hub resolves.
   if (specifier.startsWith(`${agentRoot}/dist/`)) {
     const subpath = Object.entries(agentExports).find(([, target]) => target.import && join(agentRoot, target.import) === specifier)?.[0]
     return subpath ? exportSource(agentRoot, agentExports, subpath) : undefined
@@ -42,10 +39,6 @@ function sourceFile(specifier: string, importer?: string): string | undefined {
   if (specifier.startsWith("@vite-hub/internal/")) return join(internalSource, `${specifier.slice("@vite-hub/internal/".length)}.ts`)
 }
 
-/**
- * The files and packages that the default journal plugin can load through static and dynamic imports. A bundler
- * keeps every one of them in the output, and workerd compiles every module of a Worker when an isolate starts.
- */
 function journalGraph(code: string): { files: Set<string>, packages: Set<string> } {
   const files = new Set<string>()
   const packages = new Set<string>()
@@ -63,7 +56,6 @@ function journalGraph(code: string): { files: Set<string>, packages: Set<string>
   return { files, packages }
 }
 
-/** The journal plugin that the Agent Invocations Vite plugin generates for a host and command. */
 async function generatedPlugin(options: { command: "build" | "serve", d1?: string, databaseUrl?: string, host: string }): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "vitehub-journal-libsql-"))
   try {

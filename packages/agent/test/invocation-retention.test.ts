@@ -23,7 +23,6 @@ describe("Invocation observation retention", () => {
     const directory = await mkdtemp(join(tmpdir(), "vitehub-long-invocation-"))
     const url = `file:${join(directory, "invocations.sqlite")}`
     const output = "source evidence\n".repeat(8000)
-    // This checks retention across reopen, not the speed of hundreds of SQLite writes.
     const observations = { maxCount: 512, maxStringLength: 256 * 1024, maxBytes: 2 * 1024 * 1024, flushTimeoutMs: 60_000 }
     try {
       const invocations = defineAgentInvocations({ content: "content", observations, store: createLibsqlAgentInvocationStore({ url }) })
@@ -55,7 +54,6 @@ describe("Invocation observation retention", () => {
       for (const visibility of ["private", "redacted"]) {
         expect(saved?.observations.find(event => event.name === visibility)?.payload).toEqual({ visibility })
       }
-      // A new store applies the record's limits to recoverable writes after restart.
       const recovered = await reopenedStore.update(saved!.id, {
         timestamp: saved!.updatedAt,
         observation: {

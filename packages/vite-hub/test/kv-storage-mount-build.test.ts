@@ -23,7 +23,6 @@ async function freePort(): Promise<number> {
   return address.port
 }
 
-// The route uses `useStorage()` as a third-party Nuxt module does, and `kv` to check that both see the same store.
 const probeRoute = `
 import { useStorage } from "nitro/storage"
 import { kv } from "vite-hub/kv"

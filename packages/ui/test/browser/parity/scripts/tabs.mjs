@@ -1,5 +1,3 @@
-// The fixture: buttons "Before" and "After" around a tablist "Surfaces" with the tabs Files, Terminal and Preview.
-// Files is selected, and each panel reads "<tab> panel".
 const press = key => page => page.keyboard.press(key);
 
 export default [

@@ -62,14 +62,11 @@ export function createSyncHandler(options: SyncRuntimeOptions): { fetch: (reques
   }
   const db = () => selectDatabase(options.db())
   const all = Object.fromEntries(definitions)
-  // One services object for every definition: its `db` function is the key of the live streams of each table and of
-  // the triggers that this process checked, also when two definitions sync one table.
   const services: SyncLiveServices = { db, definitions: all, ...(options.session ? { identify: options.session } : {}) }
   Reflect.set(globalThis, installedKey, { names: [...definitions.keys()].sort(), definition: name => definitions.get(name), db } satisfies InstalledSync)
   return {
     async fetch(request) {
       const segments = new URL(request.url).pathname.split("/").filter(Boolean)
-      // A definition named "sync" has the route `.../_vitehub/sync/sync`.
       if (segments.at(-2) === "_vitehub" && segments.at(-1) === "sync") return await handleSyncLiveRequest(request, services)
       const segment = segments.at(-1) ?? ""
       let name = segment

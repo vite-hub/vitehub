@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { loadDatabaseTableNames } from "../src/internal/schema-tables.ts"
 
-// Drizzle fails to load once, as an import can fail when a dependency is reinstalled during development.
 const drizzle = vi.hoisted(() => ({ failures: 1 }))
 
 vi.mock("drizzle-orm/sqlite-core", async (importOriginal) => {

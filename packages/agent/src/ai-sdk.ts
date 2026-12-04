@@ -437,7 +437,6 @@ async function resolveModelAttachments(messages: Message[], options: AiSdkAttach
   const isHistorical = (message: Message, messageIndex: number) => currentMessageId !== undefined
     && (currentMessageId === null ? messageIndex !== currentMessageIndex : message.id !== currentMessageId)
   const resolvedParts = new Map<AttachmentPart, AttachmentPart | undefined>()
-  // Current attachments use the byte budget first. History attachments use what remains.
   for (const historical of [false, true]) {
     for (const [messageIndex, message] of messages.entries()) {
       if (message.role !== "user" || isHistorical(message, messageIndex) !== historical) continue
@@ -449,7 +448,6 @@ async function resolveModelAttachments(messages: Message[], options: AiSdkAttach
           resolvedParts.set(part, resolved.part)
           continue
         }
-        // A history attachment is optional context. A failed read or a full budget drops only that attachment.
         if ((!part.data && !part.fetchData) || remainingBytes <= 0) continue
         try {
           const resolved = await resolveModelAttachmentPart(part, remainingBytes)
@@ -858,7 +856,6 @@ const defaultToolInputSchemaJson = {
   type: "object",
 } as const
 
-// AI SDK reads only Error.message for failed tools. Preserve the original diagnostic as cause.
 function withToolDiagnosticMessages(tools: AgentToolSet | undefined): AgentToolSet | undefined {
   if (!tools) return tools
   return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
@@ -1018,7 +1015,6 @@ function createUsageCapture(executionBudget?: ExecutionBudget) {
   return {
     async onEnd(event: unknown) {
       capture(event)
-      // Some AI SDK model adapters only report usage on the final callback.
       const record = typeof event === "object" && event !== null ? event as { totalUsage?: unknown, usage?: unknown } : undefined
       if (record?.totalUsage !== undefined) accountEvent(event, record.totalUsage, true)
       else if (!modelCallObserved) accountEvent(event, capturedUsage)
@@ -1308,10 +1304,6 @@ function openAgentSteering(context: AgentAdapterRunContext): ModelSteering | und
   return steering
 }
 
-/**
- * Call settings whose `prepareCall` and `prepareStep` send a model that they return to the AI emulator. The AI SDK
- * calls the returned model instead of the Agent model, so `VITEHUB_MODELS=emulate` must apply to it too.
- */
 function withEmulatedModelOverrides(settings: Record<string, unknown>, context: AgentModelResolverContext, emulatedModels: readonly unknown[]): Record<string, unknown> {
   const wrap = (prepare: unknown) => typeof prepare === "function"
     ? async (...args: unknown[]) => {
@@ -1434,7 +1426,6 @@ async function createAgent(
   const instrumentedDriverModel = instrumentations.length
     ? await instrumentModel(model, instrumentations, { ...runtime, context: context.context, invoker: context.invoker, model, run: context.runtime.run })
     : model
-  // A Capability can replace the model. With VITEHUB_MODELS=emulate, the replacement goes to the emulator too.
   const observedModel = emulated && instrumentedDriverModel !== model
     ? await emulatedModelOverride(instrumentedDriverModel, modelContext)
     : instrumentedDriverModel
@@ -1508,7 +1499,6 @@ async function createAgent(
         middleware: executionBudgetMiddleware(executionBudget, typeof settings.maxRetries === "number" ? settings.maxRetries : undefined),
       })
     : observedModel
-  // The model wrapper owns retries; SDK retries would bypass or multiply accounting.
   const budgetedSettings = context.executionBudgetActive ? { ...settings, maxRetries: 0 } : settings
   const convertedOutputSchema = context.output && context.nativeStructuredOutput !== false ? agentOutputJsonSchema(context.output.schema) : undefined
   const outputSchema = convertedOutputSchema?.type === "object" ? convertedOutputSchema : undefined
@@ -1569,8 +1559,6 @@ async function createAgent(
         }
         catch (error) {
           if (isExecutionBudgetExceededError(error)) {
-            // The budget aborts its shared signal when the limit is exceeded. Re-throw
-            // so AI SDK cannot turn the repair into a successful tool call.
             throw error
           }
           context.input.abortSignal?.throwIfAborted()
@@ -1584,12 +1572,10 @@ async function createAgent(
     : typeof execution?.repairToolCall === "function"
       ? execution.repairToolCall
       : configuredRepairToolCall
-  // The built-in repair spends its own retry before its model call.
   const repairToolCall = execution?.repairToolCall === false
     ? undefined
     : customRepairToolCall
       ? async (input: Parameters<ToolCallRepairFunction<ToolSet>>[0]) => {
-          // A caller-provided repair callback still spends the shared Invocation budget.
           context.executionBudget?.recordRetry()
           // SAFETY: Repair selection admits only callable AI SDK repair callbacks.
           return await (customRepairToolCall as ToolCallRepairFunction<ToolSet>)(input)
@@ -1863,7 +1849,6 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         steering?.close()
         throw error
       }) as StreamTextResult<ToolSet, never, never>
-      // The model loop is over once the stream settles its finish reason, with or without an error.
       if (steering) void Promise.resolve(streamed.finishReason).then(steering.close, steering.close)
       const result = withResolvedModelMetadata(withCapturedUsage(streamed, usageCapture), model) as StreamTextResult<ToolSet, never, never>
       return withWorkspaceFallbackStreamResult(result, model as never, context, fallback, fallbackCapture?.evidence)

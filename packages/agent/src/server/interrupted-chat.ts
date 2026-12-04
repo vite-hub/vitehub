@@ -33,8 +33,6 @@ import { chatErrorHookArgs } from "./chat-delivery.ts"
 import type { Adapter, Message as ChatSdkMessage, StateAdapter, Thread } from "chat"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 
-// Inline chat invocations live only in this process. Persist each inbound message so
-// the next process can tell the thread about a restart and retry the work once.
 export interface InlineChatInvocation {
   interrupted: boolean
   persisted: Promise<void>
@@ -167,7 +165,6 @@ export function registerInlineChatInvocation(options: {
   }
   if (runId && typeof serialize === "function") {
     entry.persisted = updateInterruptedChatIndex(state, keyPrefix, (records) => {
-      // Once the retry is persisted, it owns recovery even if this process restarts again.
       if (interruptedChatRetryAttempt(message.id) > 0) {
         for (const [previousRunId, previous] of Object.entries(records)) {
           if (previous.agentName === agentName && previous.channelId === registration.channelId && previous.threadId === message.threadId && `${previous.message.id}${interruptedChatRetrySuffix}` === message.id) delete records[previousRunId]
@@ -242,7 +239,6 @@ export async function resumeInterruptedChatInvocation(options: {
   const summary = await Promise.resolve()
     .then(async () => await invocations?.getSummary?.(await agentInvocationId(record.runId, agentName)))
     .catch(() => undefined)
-  // The previous process finished the work after all.
   if (isRuntimeRecord(summary) && summary.status === "completed") return true
   const message = Message.fromJSON(record.message)
   const thread = chat.thread(record.threadId)
@@ -252,7 +248,6 @@ export async function resumeInterruptedChatInvocation(options: {
     const recorder = transcriptRecorders.get(chat)
     let userKey = record.transcriptUserKey
     if (recorder && userKey === undefined) {
-      // Records from older hosts did not retain the identity resolved during inbound dispatch.
       try {
         userKey = chatOptions?.identity
           ? await chatOptions.identity({ adapter: adapter.name, author: message.author, message })
@@ -273,7 +268,6 @@ export async function resumeInterruptedChatInvocation(options: {
     id: `${record.message.id}${interruptedChatRetrySuffix}`,
     text: `${interruptedChatRetryNote}\n\n${record.message.text ?? ""}`,
   })
-  // A new message id gives the retry a new run id; deduplicate: false keeps Chat from dropping it.
   try {
     await chat.processMessage(adapter, record.threadId, retry, { deduplicate: false, waitUntil })
     return true
@@ -301,7 +295,6 @@ export async function isInterruptedChatRecord(
     return await agentInvocationClaimState(invocations, await agentInvocationId(record.runId, agentName)) !== "held"
   }
   catch (error) {
-    // Keep the start time test, so a journal failure does not stop the recovery of the other records.
     console.error("[vitehub] Interrupted chat invocation claim check failed. The start time decides.", error)
     return true
   }

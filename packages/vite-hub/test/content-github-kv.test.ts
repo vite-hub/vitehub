@@ -37,7 +37,6 @@ async function pluginNames(root: string, options: Record<string, unknown> = {}) 
   return { config, names: config.plugins.map(plugin => plugin.name) }
 }
 
-/** The code that the Content plugin adds at the top of `server/content.ts` on the server. */
 async function contentPrelude(plugins: readonly Plugin[], root: string) {
   const content = plugins.find(plugin => plugin.name === "@vite-hub/content/vite")!
   const { handler } = content.transform as { handler: (this: unknown, code: string, id: string) => Promise<{ code: string } | undefined> }

@@ -2,7 +2,6 @@ import { normalizeWorkspaceSourceMetadata } from "@vite-hub/workspace/source-met
 import { isRuntimeRecord } from "./runtime-type.ts"
 import type { WorkspaceSource, WorkspaceSourceInput } from "@vite-hub/workspace"
 
-/** The skill roots that a Source can hold, relative to the Source. */
 const sourceSkillRoots = [".agents/skills", ".codex/skills", ".claude/skills"] as const
 
 const sourceSkillsKeyPrefix = "__vitehubSourceSkills:"
@@ -12,7 +11,6 @@ export function isSourceSkillsOf(key: string, sourceKey: string): boolean {
   return key.startsWith(`${sourceSkillsKeyPrefix}${sourceKey}:`)
 }
 
-/** True when a Source binding sets `skills: false`, at any binding level. */
 function skillsDisabled(source: unknown): boolean {
   if (!isRuntimeRecord(source)) return false
   if (Object.hasOwn(source, "skills") && source.skills === false) return true
@@ -72,7 +70,6 @@ export function withSourceSkills(sources: Record<string, WorkspaceSourceInput>):
   return result
 }
 
-/** Rebase subset keys so each generated mount owns only one Skill directory. */
 function skillDirectorySource(source: WorkspaceSource, root: string): WorkspaceSource {
   const prefix = `${root}/`
   return {

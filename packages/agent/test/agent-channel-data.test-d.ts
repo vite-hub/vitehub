@@ -9,8 +9,6 @@ defineAgent({
   channels,
   driver: { run: () => "ok" },
   intercept: ({ data }) => {
-    // Channel messages are available at runtime only for Channel-triggered runs.
-    // Direct runs and trigger-produced input.data remain unknown here.
     expectTypeOf(data).toEqualTypeOf<unknown>()
     return undefined
   },

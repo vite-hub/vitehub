@@ -68,7 +68,6 @@ export const WorkspaceSteps = defineComponent({
     const UDropdownMenu = useUIComponent("UDropdownMenu");
     const nav = ref<HTMLElement | null>(null);
 
-    // An arrow is disabled at the first and last step. Focus then goes to the other arrow, or to the menu.
     function move(index: number, other: string) {
       go(index);
       keepFocus(() => nav.value, controls => controls.find(control => control.matches(other)) ?? controls[0]);

@@ -8,14 +8,12 @@ import { ada, anchor, commentsMigration, createD1LimitedDatabase, grace } from "
 import type { Client } from "@libsql/client"
 import type { CommentsDatabase, NewMessage } from "../src/operations-core/store.ts"
 
-// Each write gets its own millisecond, so the newest-activity order does not fall back to random IDs.
 beforeEach(() => {
   let now = Date.UTC(2026, 0, 1)
   vi.spyOn(Date, "now").mockImplementation(() => now += 1_000)
 })
 afterEach(() => vi.restoreAllMocks())
 
-/** A store whose database counts its calls to libSQL. Each call is one round trip, such as one D1 request. */
 async function countedStore() {
   const client = createClient({ url: ":memory:" })
   await client.executeMultiple(commentsMigration)
@@ -80,8 +78,6 @@ it("removes threads before messages in transactions so an interleaved reply cann
     const store = createCommentsStore(db)
     const first = await store.createThread(thread("Delete this"))
     const other = await store.createThread({ ...thread("Keep this"), scope: "other" })
-    // Inject a reply at the message-deletion boundary, using the same thread-existence guard as addMessage.
-    // This reproduces the Postgres interleaving without relying on scheduler timing.
     await client.execute(`CREATE TRIGGER interleaved_reply AFTER DELETE ON vitehub_comment_messages BEGIN
       INSERT INTO vitehub_comment_messages (id, thread_id, body, author_id, mentions, attachments, created_at)
       SELECT 'racing-reply', OLD.thread_id, 'Concurrent reply', 'grace', '[]', '[]', 1

@@ -464,9 +464,6 @@ describe("Channel instructions", () => {
         executionBudget: budget,
       } as never)
 
-      // AI SDK reports tokens, so the adapter charges the documented four-byte
-      // estimate per token for both input and output, in addition to the
-      // serialized prompt and generated content charged by the middleware.
       expect(budget.snapshot().usage.inputBytes - controlBudget.snapshot().usage.inputBytes).toBe(12)
       expect(budget.snapshot().usage.outputBytes - controlBudget.snapshot().usage.outputBytes).toBe(4)
     }

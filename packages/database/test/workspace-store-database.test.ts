@@ -14,8 +14,6 @@ import { resolveWorkspaceStoreTarget } from "../../workspace/src/storage/target.
 import { createBlobStorage } from "../../blob/src/storage.ts"
 import { createDriver } from "../../blob/src/drivers/fs.ts"
 
-// The build gives the `history` Database a migrations folder outside `server/databases/history/` (as for a contributed
-// Definition) and relations that include a contributed table. A Definition alone knows neither.
 const migrationsDir = "vendor/history/migrations"
 vi.mock("#vitehub/database/databases", async () => {
   const { defineRelations } = await import("drizzle-orm")
@@ -51,7 +49,6 @@ beforeAll(async () => {
   const history = await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8")
   const folder = join(root, migrationsDir, "20260901000000_history")
   await mkdir(folder, { recursive: true })
-  // Drizzle Kit 1.0 separates statements with a breakpoint line.
   const statements = [...history.split(";").filter(statement => statement.trim()), "CREATE TABLE contributed_notes (id integer PRIMARY KEY, workspace text NOT NULL)"]
   await writeFile(join(folder, "migration.sql"), statements.join(";\n--> statement-breakpoint\n"))
 })
@@ -65,14 +62,12 @@ afterAll(async () => {
 it("gives the Workspace store the database of the build, with its migrations folder and merged relations", async () => {
   const mode = enableViteHubTestMode({ root })
   await mode.reset()
-  // `databases.history` is the entry that `useDatabase("history")` returns. This test has no generated registry types.
   const database = vi.fn(() => databases.history!.db)
   const store = createBlobDatabaseWorkspaceStore({
     blob: createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") })),
     database,
     workspace: "site",
   })
-  // A Workspace Definition module creates the store while the build loads it without the app's Databases.
   expect(database).not.toHaveBeenCalled()
 
   const revision = await store.history.commit({ files: { "guide.md": { content: "hello", path: "guide.md" } }, ifHead: null })
@@ -82,7 +77,6 @@ it("gives the Workspace store the database of the build, with its migrations fol
   const target = await resolveWorkspaceStoreTarget(store) as Extract<BlobDatabaseWorkspaceStoreTarget, { dialect: "sqlite" }>
   expect(target).toMatchObject({ dialect: "sqlite" })
   expect(target.database).toBe(databases.history!.db)
-  // The contributed relation exists only in the relations that the build merged.
   await target.database.run(sql`INSERT INTO contributed_notes (id, workspace) VALUES (1, (SELECT workspace FROM workspace_history_workspaces))`)
   const notes = Reflect.get(databases.history!.db.query, "notes") as { findFirst: (options: { with: { owner: true } }) => Promise<unknown> }
   await expect(notes.findFirst({ with: { owner: true } })).resolves.toMatchObject({ id: 1, owner: { deleted: false } })

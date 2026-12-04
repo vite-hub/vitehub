@@ -19,7 +19,6 @@ export const SYNC_VITE_PLUGIN_NAME = "@vite-hub/sync/vite"
 /** The route of every Sync definition, below the app base. */
 export const syncRouteBase = "/_vitehub/sync"
 
-/** The generated declaration of `ViteHubSyncMap`. `.vitehub/types.d.ts` references every file of `.vitehub/types`. */
 const typesEntry = ".vitehub/types/sync.d.ts"
 
 const extensions = [".ts", ".mts", ".js", ".mjs"]
@@ -149,7 +148,6 @@ export function hubSync(options: HubSyncOptions = {}): Plugin & { vitehub: { dat
     name: SYNC_VITE_PLUGIN_NAME,
     enforce: "pre",
     vitehub: {
-      // `vitehub sync` and MCP read the definitions and the change log through these operations.
       operations: () => usesSync({ projectRoot: projectRoot ?? process.cwd(), ...(serverDirs ? { serverDirs } : {}) })
         ? [{ export: "syncOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).syncOperations, module: imports.operations }]
         : [],
@@ -158,7 +156,6 @@ export function hubSync(options: HubSyncOptions = {}): Plugin & { vitehub: { dat
         if (options.database === false || !usesSync({ projectRoot: root, ...(serverDirs ? { serverDirs } : {}) })) return []
         const targets = new Set<string | undefined>()
         for (const definition of discoverSync(root, serverDirs)) {
-          // A definition is not a Vite config, so Vite's advice about config files does not apply to it.
           const loaded = await loadConfigFromFile({ command: "build", mode: "production" }, definition.file, root, "error")
           const options: unknown = Reflect.get(Object(loaded?.config), "options")
           const database: unknown = Reflect.get(Object(options), "database")
@@ -198,8 +195,6 @@ export function hubSync(options: HubSyncOptions = {}): Plugin & { vitehub: { dat
         ])
         const { mount } = viteHubPageToolsBase(config)
         const kit = createNitroServerKit(Reflect.get(config, "nitro"))
-        // Not lazy: the handler installs the definitions when the server starts, so the operations work before the
-        // first Sync request.
         kit.addHandler({ handler, lazy: false, route: `${mount}${syncRouteBase}/**` })
         Reflect.set(config, "nitro", kit.config)
         await installStandaloneOperationRpc(config, env?.command ?? "build", imports.operations)

@@ -39,7 +39,6 @@ interface AuthSourceParts {
 
 interface DefinitionObjectBody extends AuthSourceParts {
   callback: boolean
-  /** Local names of `authDatabase` imported from the Auth database module. */
   authDatabase: ReadonlySet<string>
 }
 
@@ -75,7 +74,6 @@ function readAuthDatabaseImports(module: ScannedModule): Set<string> {
   return names
 }
 
-/** The plugin factories whose tables `authDatabase()` adds, by the module that exports them. */
 const authSchemaPluginImports: Readonly<Record<string, Readonly<Record<string, AuthSchemaPlugin>>>> = {
   "better-auth/plugins": { admin: "admin", anonymous: "anonymous", lastLoginMethod: "lastLoginMethod", phoneNumber: "phoneNumber", twoFactor: "twoFactor", username: "username" },
   "@better-auth/api-key": { apiKey: "apiKey" },
@@ -86,16 +84,11 @@ function pluginFactoriesOf(source: string): Readonly<Record<string, AuthSchemaPl
   return authSchemaPluginImports[source.startsWith("better-auth/plugins/") ? "better-auth/plugins" : source]
 }
 
-// Vite's default `resolve.extensions`, in its order.
 const viteExtensions = [".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"]
 const typeScriptSources: Readonly<Record<string, readonly string[]>> = { ".js": [".ts", ".tsx"], ".jsx": [".tsx"], ".mjs": [".mts"], ".cjs": [".cts"] }
 
 const isFile = (file: string): boolean => existsSync(file) && statSync(file).isFile()
 
-/**
- * The file of a relative import, resolved in the order Vite uses: the file itself, the TypeScript source of a `.js`
- * path, the path with each extension, then the `index` file of the folder.
- */
 function resolveLocalModule(importer: string, specifier: string): string | undefined {
   const path = resolve(dirname(importer), specifier)
   if (isFile(path)) return path
@@ -115,16 +108,11 @@ function staticMemberName(member: Extract<Node, { type: "MemberExpression" }>): 
 }
 
 interface ModuleBindings {
-  /** Top-level declarations by local name. */
   declarations: Map<string, Node[]>
-  /** Value imports from local modules, by local name. `*` is a namespace import. */
   imports: Map<string, { file: string, imported: string }>
-  /** Local names and re-exports, by export name. */
   exports: Map<string, { local: string } | { file: string, imported: string } | { plugin: AuthSchemaPlugin | undefined }>
-  /** The local modules of `export * from`. */
   exportAll: string[]
   exportAllFactories: Array<Readonly<Record<string, AuthSchemaPlugin>>>
-  /** The plugin factories that the module imports, by local name. */
   pluginFactories: Map<string, AuthSchemaPlugin>
   pluginNamespaces: Map<string, Readonly<Record<string, AuthSchemaPlugin>>>
 }
@@ -132,7 +120,6 @@ interface ModuleBindings {
 function addBoundNames(pattern: Node, names: string[]): void {
   walk(pattern, (node) => {
     if (node.type === "Identifier") names.push(node.name)
-    // A default value is an expression, not a bound name.
     if (node.type === "AssignmentPattern") {
       addBoundNames(node.left, names)
       return false
@@ -387,9 +374,6 @@ function readConfiguredPluginFields(
   return fields
 }
 
-/**
- * The schema contributions reached from the registered plugins, including plugins returned by local helpers.
- */
 function readDefinitionSchemaPlugins(definition: ScannedModule, scan: ScanContext, options: Expression, body: ObjectExpression): Pick<AuthSourceParts, "plugins" | "pluginFields"> {
   const plugins: AuthSchemaPlugin[] = []
   const modules = new Map<string, ScannedModule>([[definition.file, definition]])
@@ -461,7 +445,6 @@ function readReturnedObject(callback: Expression): ObjectExpression | undefined 
   return value?.type === "ObjectExpression" ? value : undefined
 }
 
-/** The value of a top-level `const name = value`, exported or not. */
 function topLevelConstValue(module: ScannedModule, name: string): Expression | undefined {
   for (const statement of module.program.body) {
     const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
@@ -472,11 +455,6 @@ function topLevelConstValue(module: ScannedModule, name: string): Expression | u
   }
 }
 
-/**
- * The exported `defineAuth()` call: `export default defineAuth(...)`, or `export default auth` after a top-level
- * `const auth: AuthDefinition<...> = defineAuth(...)`. A composite TypeScript project needs that annotation when it
- * cannot write the inferred type of the Definition (TS7056), as with the Better Auth `apiKey()` plugin.
- */
 function exportedDefineAuthCall(module: ScannedModule): CallExpression | undefined {
   const exported = defaultExportExpression(module)
   const call = exported?.type === "Identifier" ? topLevelConstValue(module, exported.name) : exported
@@ -514,7 +492,6 @@ function readDefinitionObjectBody(file: string, scan: ScanContext): DefinitionOb
   return returned === undefined ? undefined : { authDatabase, body: returned, callback: true, file, pluginCalls: readPluginCalls(module, returned), ...readDefinitionSchemaPlugins(module, { ...scan, ownsTables: Boolean(readAuthDatabaseCall(returned, authDatabase)) }, options, returned) }
 }
 
-/** Owned tables must have the same target in every request and in the build-time contribution. */
 function assertAuthDatabasePlacement(options: Expression, body: ObjectExpression | undefined, names: ReadonlySet<string>): void {
   const calls: CallExpression[] = []
   walk(options, (node) => {
@@ -654,7 +631,6 @@ function readAuthAccessPublicConfig(body: ObjectExpression | undefined): string[
   })
 }
 
-/** `access.signIn` and `access.afterSignIn`, which the Nuxt page guard reads at build time, like `basePath`. */
 function readAuthAccessSignInConfig(body: ObjectExpression | undefined): Pick<ResolvedAuthViteConfig["access"], "afterSignIn" | "signIn"> {
   const access = objectLiteral(readObjectPropertyValue(body, "access"))
   if (!access) return {}
@@ -676,7 +652,6 @@ function readAuthAccessSignInConfig(body: ObjectExpression | undefined): Pick<Re
   return resolved
 }
 
-/** The build reads only the first return of a callback, so access.pages in any other branch would go unguarded. */
 function assertOneReturnWithPages(options: Expression): void {
   if (options.type !== "ArrowFunctionExpression" || options.body.type !== "BlockStatement") return
   const returned: (Expression | null | undefined)[] = []
@@ -696,14 +671,12 @@ function assertOneReturnWithPages(options: Expression): void {
   }
 }
 
-/** `access.pages`, which the Nuxt module turns into route rules at build time, like `access.signIn`. */
 function readAuthAccessPagesConfig(body: ObjectExpression | undefined): Pick<ResolvedAuthViteConfig["access"], "pages"> {
   if (!hasObjectProperty(body, "access")) return {}
   const expression = readObjectPropertyValue(body, "access")
   const unwrapped = expression && unwrapExpression(expression)
   if (unwrapped?.type === "Identifier" && unwrapped.name === "undefined") return {}
   const access = objectLiteral(unwrapped)
-  // A variable, a call, a spread or a computed key can hide `pages` from the build, while the Definition has it at runtime.
   if (!access || readObjectEntries(access).some(entry => !entry.key)) {
     throw authErrorDiagnostics.AUTH_PAGE_ROUTES_INVALID({ message: "`defineAuth()` access must be an inline object with only static keys, without a spread, so that the build can read access.pages." })
   }
@@ -714,13 +687,11 @@ function readAuthAccessPagesConfig(body: ObjectExpression | undefined): Pick<Res
   if (!object || entries.some(entry => !entry.key)) {
     throw authErrorDiagnostics.AUTH_PAGE_ROUTES_INVALID({ message: "`defineAuth()` access.pages must be an inline object literal with string keys, such as `{ '/dashboard/**': 'user' }`." })
   }
-  // A value that is not a literal reads as `undefined`, which the check reports with its key.
   const pages = Object.fromEntries(entries.map(({ key, value }) => [key, value && staticValue(value)]))
   assertAuthPages(pages)
   return { pages }
 }
 
-/** `components.prefix`, which the Nuxt module reads at build time to name `<AuthPermission>`, like `basePath`. */
 function readAuthComponentsConfig(body: ObjectExpression | undefined): ResolvedAuthViteConfig["components"] {
   if (!hasObjectProperty(body, "components")) return
   const components = objectLiteral(readObjectPropertyValue(body, "components"))
@@ -731,7 +702,6 @@ function readAuthComponentsConfig(body: ObjectExpression | undefined): ResolvedA
   return { prefix }
 }
 
-/** The `authDatabase()` call of the `database` option, or undefined for any other value. */
 function readAuthDatabaseCall(body: ObjectExpression | undefined, authDatabase: ReadonlySet<string>): CallExpression | undefined {
   const value = readObjectPropertyValue(body, "database")
   const expression = value && unwrapExpression(value)
@@ -775,10 +745,6 @@ function staticOptionFieldDeclarations(source: AuthSourceParts, rootDir: string)
   })
 }
 
-/**
- * The Database that gets the Better Auth tables (the name that `authDatabase()` receives, `"default"` without one), and
- * the plugins and additional fields that add tables and columns: those of the Definition, then those of each part.
- */
 function readAuthTablesConfig(definition: DefinitionObjectBody, extensions: readonly AuthExtensionParts[], rootDir: string): ResolvedAuthViteConfig["tables"] {
   const { authDatabase, body } = definition
   const call = readAuthDatabaseCall(body, authDatabase)
@@ -812,7 +778,6 @@ function readAuthTablesConfig(definition: DefinitionObjectBody, extensions: read
   const additionalFields = Object.keys(mergedFields).length ? mergedFields : undefined
   const uuidIds = readAuthGenerateId(body) === "uuid"
   const schema: AuthSchemaOptions = { ...(plugins.length ? { plugins } : {}), ...(additionalFields ? { additionalFields } : {}), ...(uuidIds ? { generateId: "uuid" } : {}) }
-  // Report a field that a plugin or a core table already has with another type now, not when the schema loads.
   const specs = resolveAuthTableSpecs(schema)
   for (const written of sources.flatMap(source => source.pluginFields)) {
     const missing = written.fields.filter(({ model, field }) => Object.hasOwn(specs, model) && !Object.hasOwn(specs[model]!.fields, field)).map(({ model, field }) => `${model}.${field}`)
@@ -845,17 +810,12 @@ function summarizeAuthSource(source: AuthSourceParts, rootDir: string): AuthSour
   return { file: source.file, name: relativeDefinitionFile(rootDir, source.file), plugins: source.pluginCalls, fields: [...new Set([...additional, ...written])] }
 }
 
-/** Reports `true`, `false`, or an object literal with only `keys`: the removed placement forms, which create no storage. */
 function isPlacementLiteral(expression: Expression | undefined, keys: ReadonlySet<string>): boolean {
   if (readStaticBooleanLiteral(expression) !== undefined) return true
   const object = objectLiteral(expression)
   return object !== undefined && readObjectEntries(object).every(entry => keys.has(entry.key))
 }
 
-/**
- * `database` and `secondaryStorage` take Better Auth adapters only. A static Definition can hold only `authDatabase()` or
- * `"memory"`.
- */
 function assertAuthStorageConfig(body: ObjectExpression | undefined, callback: boolean, authDatabase: ReadonlySet<string>): void {
   const database = readObjectPropertyValue(body, "database")
   if (hasObjectProperty(body, "database") && !readAuthDatabaseCall(body, authDatabase) && staticString(database) !== "memory") {
@@ -871,10 +831,6 @@ function assertAuthStorageConfig(body: ObjectExpression | undefined, callback: b
   }
 }
 
-/**
- * Whether the Auth Definition of the project keeps users in the app Database with `authDatabase()`. ViteHub turns the
- * Database on for it, as it does for Connections.
- */
 interface AuthDiscovery {
   projectRoot?: string
   serverDirs?: readonly string[]

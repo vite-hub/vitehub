@@ -86,7 +86,6 @@ export function bindMessageChannelInstructions(
   if (instructions) messageChannelInvocationInstructions.set(context, instructions)
 }
 
-/** The built-in guidance of a Channel, then the instructions that the app set with `instructions`. */
 function channelInstructions(channel: object): string | undefined {
   const value = channel as { [messageChannelInstructions]?: string, instructions?: unknown }
   const own = typeof value.instructions === "string" ? value.instructions.trim() : ""

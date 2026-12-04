@@ -147,7 +147,6 @@ describe("definitionFeaturesRootPlugin", () => {
     const plugin = definitionFeaturesRootPlugin({}, { projectRoot: workingDirectory })
     const configResolved = plugin.configResolved as (config: ResolvedConfig) => void
     expect(() => configResolved({ root } as ResolvedConfig)).toThrow(expect.objectContaining({ code: "VITE_HUB_DEFINITION_ROOT_MISMATCH" }))
-    // A key makes the feature independent of the folder.
     const keyed = definitionFeaturesRootPlugin({ auth: false }, { projectRoot: workingDirectory })
     expect(() => (keyed.configResolved as (config: ResolvedConfig) => void)({ root } as ResolvedConfig)).not.toThrow()
   })

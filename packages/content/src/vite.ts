@@ -40,14 +40,9 @@ export interface HubContentOptions {
 }
 
 interface InternalContentOptions extends HubContentOptions {
-  /** The module that exports `kv`. `vitehub()` sets `vite-hub/kv`, which every app lists. Defaults to `@vite-hub/kv`. */
   kvImport?: string
 }
 
-/**
- * Prefix of the modules that hold Content snapshots: `<prefix><instance>` is the index, `<prefix><instance>:<n>` a shard
- * of parsed documents. `\0` keeps other plugins away.
- */
 const SNAPSHOT_ID = "\0vitehub-content-snapshot:"
 const SNAPSHOT_ID_PATTERN = /^\0vitehub-content-snapshot:/
 
@@ -86,17 +81,14 @@ export async function buildContentSnapshotModules(options: {
   importBase?: string
   alias?: NonNullable<UserConfig["resolve"]>["alias"]
 }): Promise<{ snapshots: Record<string, BuiltContentSnapshot>, warnings: string[] }> {
-  // A module id inside the project, so `importBase` resolves from the app as the generated Content routes do.
   const entry = join(options.projectRoot, ".vitehub/content/snapshots.build.mjs")
   const code = [
     `import content from ${JSON.stringify(pathToFileURL(options.file).href)}`,
     `import { buildContentSnapshots } from ${JSON.stringify(options.importBase ?? "@vite-hub/content")}`,
-    // The parse runs while the module loads: the runner closes when runnerImport() returns.
     "export default await buildContentSnapshots(content)",
   ].join("\n")
   const file = relativeDefinitionFile(options.projectRoot, options.file)
   try {
-    // `vite` is an optional peer. The build runs inside Vite, so it is installed there.
     const { runnerImport } = await import("vite")
     const { module } = await runnerImport<{ default: { snapshots: Record<string, BuiltContentSnapshot>, skipped: Record<string, string> } }>(entry, {
       configFile: false,
@@ -143,7 +135,6 @@ export function usesGitHubSources(input: { projectRoot: string, serverDirs?: rea
   if (files.length !== 1) return false
   const file = files[0]!
   const source = readFileSync(file, "utf8")
-  // Vite asks once per plugin while it filters them, so parse each version of the file once.
   if (lastGitHubCheck?.file !== file || lastGitHubCheck.source !== source) {
     lastGitHubCheck = { file, source, uses: importsGitHubSource(source, file, parse) }
   }
@@ -152,7 +143,6 @@ export function usesGitHubSources(input: { projectRoot: string, serverDirs?: rea
 
 function importsGitHubSource(source: string, file: string, parse: typeof parseAst): boolean {
   try {
-    // The same rule that adds the GitHub push webhook route.
     return inspectContentModule(parse(source, { lang: /\.[cm]?ts$/.test(file) ? "ts" : "js" })).github
   }
   catch {
@@ -174,9 +164,7 @@ export function hubContent(options: HubContentOptions = {}): ContentVitePlugin {
   let alias: NonNullable<UserConfig["resolve"]>["alias"]
   let kvEnabled = false
   const discover = () => findContentEntry({ projectRoot: projectRoot ?? process.cwd(), serverDirs })
-  // One parse per build: a Vite environment, or a Nitro build outside Vite. A watch build parses again on each rebuild.
   const snapshotsByBuild = new WeakMap<object, Promise<BuiltSnapshots | undefined>>()
-  // Each build gets new commit cache keys, because plugin options in closures do not change the parser hash.
   const build = randomUUID()
 
   async function registerKV(code: string, id: string): Promise<string> {
@@ -209,7 +197,6 @@ export function hubContent(options: HubContentOptions = {}): ContentVitePlugin {
     const [name = "", shard] = id.slice(SNAPSHOT_ID.length).split(":")
     const snapshot = built?.snapshots[name]
     if (!snapshot) return
-    // Gzipped JSON in base64: a host compiles the module by its gzip size, and the server decodes it on first use.
     const gzip = (text: string) => JSON.stringify(gzipSync(text, { level: 9 }).toString("base64"))
     if (shard !== undefined) return `export default ${gzip(snapshot.shards[Number(shard)]!)}`
     const shards = snapshot.shards.map((_, number) => `() => import(${JSON.stringify(`${SNAPSHOT_ID}${name}:${number}`)}).then(module => module.default)`)
@@ -259,10 +246,8 @@ export function hubContent(options: HubContentOptions = {}): ContentVitePlugin {
       async handler(code, id) {
         const environment = this.environment
         if (!environment || environment.config.consumer !== "server") return
-        // Apps without KV import none of its runtime.
         let registration = await registerKV(code, id)
         if (environment.config.command === "build") registration += await registerSnapshots(environment, code, id, message => this.warn(message))
-        // Lines before the module body, so `defineContent()` below receives them.
         return registration ? { code: registration + code, map: null } : undefined
       },
     },
@@ -277,8 +262,6 @@ export function hubContent(options: HubContentOptions = {}): ContentVitePlugin {
       },
     },
     vitehub: {
-      // The Console, `vitehub content`, and agents run these. The app imports them through `vite-hub`.
-      // An app without server/content.ts has no Content to operate on, so it contributes nothing.
       operations: async () => {
         const file = await discover()
         if (!file) return []
@@ -358,7 +341,6 @@ function isAstNode(value: unknown): value is AstNode {
   return value !== null && Object(value) === value && !Array.isArray(value)
 }
 
-/** Whether a parsed module calls a member named `publishDue`, such as `content.publishDue()`, anywhere. */
 function callsPublishDue(node: unknown): boolean {
   if (Array.isArray(node)) return node.some(callsPublishDue)
   if (!isAstNode(node)) return false
@@ -376,7 +358,6 @@ function callsPublishDue(node: unknown): boolean {
  * Schedule Definition file itself. Returns undefined when no file calls it.
  */
 export async function findContentPublishRunner(schedules: readonly string[]): Promise<string | undefined> {
-  // `vite` is an optional peer. Discovery runs inside Vite, so it is installed there.
   const { parseAst } = await import("vite")
   for (const file of schedules) {
     let source: string
@@ -386,7 +367,6 @@ export async function findContentPublishRunner(schedules: readonly string[]): Pr
     catch {
       continue
     }
-    // A file without the name cannot call it, so most files skip the parse.
     if (!source.includes("publishDue")) continue
     try {
       if (callsPublishDue(parseAst(source, { lang: /\.[cm]?ts$/.test(file) ? "ts" : "js" }))) return file
@@ -397,10 +377,6 @@ export async function findContentPublishRunner(schedules: readonly string[]): Pr
   }
 }
 
-/**
- * What the Content editor lacks, read without running the app. Scheduled publishes need a Schedule Definition that calls
- * `content.publishDue()`; without one, schedules never publish and only turn overdue.
- */
 async function inspectContentSetup(options: ContentConsoleOptions): Promise<ViteHubConsoleDocumentSetup> {
   if (options.scheduling === false) return {}
   if (options.schedules && await findContentPublishRunner(options.schedules)) return {}
@@ -414,11 +390,6 @@ async function inspectContentSetup(options: ContentConsoleOptions): Promise<Vite
   }
 }
 
-/**
- * Finds the Content module when it may define document collections or imports `github()`. Discovery reads the
- * `defineContent()` call without running it; anything it cannot follow, such as options imported from another file,
- * counts as maybe.
- */
 async function findContentConsoleEntry(options: ContentConsoleOptions): Promise<string | undefined> {
   const file = await findContentEntry(options)
   if (!file) return

@@ -22,7 +22,6 @@ vi.mock("better-auth", () => ({
 }))
 
 const definition = defineAuth({ appName: "ViteHub" })
-// Each test sends its own request: guards of one request share one session lookup.
 let request: Request
 const protectedAction = vi.fn((_input: unknown, _authorization: AuthAuthorization<unknown>) => "protected")
 

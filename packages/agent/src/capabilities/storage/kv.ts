@@ -27,7 +27,6 @@ export function kv(options: KVCapabilityOptions = {}): AgentCapabilityDefinition
   return defineCapability({ id: "kv", mode, requires: [{ primitive: "kv" }], tools: kvTools(mode, options, scope) })
 }
 
-// Match unstorage: discard the query, normalize separators, and trim the root separator.
 function normalizeKVKey(key: string): string {
   return (key.split("?")[0] || "").replace(/[/\\]/g, ":").replace(/:+/g, ":").replace(/^:|:$/g, "")
 }
@@ -57,7 +56,6 @@ function scopeNote(scope: string | undefined): string {
   return scope === undefined ? "" : ` Every key must start with "${scope}:".`
 }
 
-/** Returns the prefix to list. Inside a scope, the prefix must be the scope or a prefix under it. */
 function scopedKVListPrefix(prefix: string, scope: string | undefined): string {
   if (scope === undefined) return prefix
   const normalized = normalizeKVKey(prefix)

@@ -63,7 +63,6 @@ describe("collections with several globs", () => {
     await content.publish()
     expect((await pages.list()).items.map(item => item.id).sort()).toEqual(["news/launch", "posts/2026/hello"])
     expect(await pages.get("news/launch")).toMatchObject({ data: { title: "Launch" } })
-    // A path outside every glob is not a document of the collection.
     await expect(pages.save("press/note", { data: { title: "No" }, body: "" })).rejects.toMatchObject({ code: "CONTENT_DOCUMENT_OUTSIDE_COLLECTION", message: expect.stringContaining("outside collection") })
     await expect(pages.save("news/deep/note", { data: { title: "No" }, body: "" })).rejects.toMatchObject({ code: "CONTENT_DOCUMENT_OUTSIDE_COLLECTION" })
   })
@@ -220,7 +219,6 @@ describe("content.resolve()", () => {
     { kind: "malformed", text: "---\ntitle: [unclosed\n---\n", ref: "draft", readable: false },
   ] as const)("matches read eligibility for $kind files on $ref with a url function, including collisions", async ({ text, ref, readable }) => {
     const workspace = await historyWorkspace(cleanup)
-    // Existing files can predate Content's validation hook or the current field schema.
     await useWorkspace(workspace as never, { mode: "write" }).history.commit({
       ref,
       ifHead: null,
@@ -241,7 +239,6 @@ describe("content.resolve()", () => {
     expect((await first.list({ ref })).items.map(item => item.id)).toEqual(readable ? ["only", "same"] : [])
     if (readable) await expect(first.get("same", { ref })).resolves.toMatchObject({ issues: expect.any(Array) })
     else await expect(first.get("same", { ref })).rejects.toMatchObject({ code: "CONTENT_INVALID" })
-    // Reads call url too, so count only the calls made while building the resolve() index.
     url.mockClear()
     await expect(content.resolve("/same", { ref })).resolves.toEqual({ collection: readable ? "first" : "second", id: "same" })
     await expect(content.resolve("/only", { ref })).resolves.toEqual(readable ? { collection: "first", id: "only" } : null)
@@ -255,13 +252,11 @@ describe("content.resolve()", () => {
     cleanup.push(() => content.dispose())
     await content.collection("cafes").save("café", { data: { title: "Café" }, body: "" })
     await content.publish()
-    // Saves call url too, so count from the first resolve().
     const before = url.mock.calls.length
     await expect(content.resolve("/cafe/caf%C3%A9")).resolves.toEqual({ collection: "cafes", id: "café" })
     await expect(content.resolve("/cafe/caf%E9")).resolves.toBeNull()
     await expect(content.resolve("/cafe/café?x=1")).resolves.toEqual({ collection: "cafes", id: "café" })
     expect(url.mock.calls.length - before).toBe(1)
-    // A new revision builds the map again.
     await content.collection("cafes").save("tea", { data: { title: "Tea" }, body: "" })
     await content.publish()
     const saved = url.mock.calls.length
@@ -281,7 +276,6 @@ describe("content.resolve()", () => {
     cleanup.push(() => content.dispose())
     for (const id of ["broken", "fine", "other"]) await content.collection("pages").save(id, { data: { title: id }, body: "" })
     await content.publish()
-    // Saves return the url, so it starts to throw only after them.
     failing = true
     await expect(content.resolve("/fine")).resolves.toEqual({ collection: "pages", id: "fine" })
     await expect(content.resolve("/broken")).resolves.toBeNull()
@@ -290,7 +284,6 @@ describe("content.resolve()", () => {
     expect(warn.mock.calls[0]![0]).toContain("failed for document \"broken\"")
   })
 
-  /** A Workspace that counts the files each revision view reads, and a fresh Content runtime over it after `seed`. */
   async function counted(collections: () => Record<string, ReturnType<typeof documents>>, seed: (content: ReturnType<typeof defineContent>) => Promise<void>) {
     const reads: string[] = []
     const workspace = await historyWorkspace(cleanup, {
@@ -311,7 +304,6 @@ describe("content.resolve()", () => {
     const writer = defineContent({ workspace, collections: collections(), logger: false })
     await seed(writer)
     writer.dispose()
-    // A new runtime has no cached text, so every read below reaches the store.
     const content = defineContent({ workspace, collections: collections(), logger: false })
     cleanup.push(() => content.dispose())
     reads.length = 0

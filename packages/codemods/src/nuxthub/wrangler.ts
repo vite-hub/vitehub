@@ -14,7 +14,6 @@ export function findWranglerFile(cwd: string): string | undefined {
 
 type ResourceKind = "d1_databases" | "kv_namespaces" | "r2_buckets"
 
-/** One binding entry of a Wrangler config, with its string fields. */
 interface Resource {
   kind: ResourceKind
   fields: Record<string, string>
@@ -25,7 +24,6 @@ function lineAt(code: string, index: number): number {
   return code.slice(0, index).split("\n").length
 }
 
-/** Removes comments and trailing commas from JSONC, outside strings. */
 function stripJsonc(code: string): string {
   let output = ""
   for (let index = 0; index < code.length; index++) {
@@ -79,7 +77,6 @@ function readJsonResources(code: string): Resource[] | undefined {
   return resources
 }
 
-/** Reads `[[d1_databases]]`, `[[kv_namespaces]]`, and `[[r2_buckets]]` tables with plain `key = "value"` lines. */
 function readTomlResources(code: string): Resource[] {
   const resources: Resource[] = []
   let current: Resource | undefined
@@ -105,7 +102,6 @@ function readTomlResources(code: string): Resource[] {
 /** ViteHub options that keep using the Cloudflare KV namespaces and R2 bucket of a Wrangler config. */
 export type CloudflareResourceOptions = Partial<Record<"kv" | "cache" | "blob", Record<string, string>>>
 
-/** A template's all-zero ID names no resource. */
 const placeholderId = /^[0-]+$/
 
 /** Reads the KV namespace IDs and the R2 bucket name that the ViteHub options need to keep the existing resources. */
@@ -124,7 +120,6 @@ export async function readCloudflareResourceOptions(cwd: string, file: string | 
   return options
 }
 
-/** Removes `migrations_table: "_hub_migrations"` from a JSON or JSONC Wrangler config. */
 function removeJsonMigrationsTable(code: string): string {
   let output = code
   for (let match = /"migrations_table"\s*:\s*"_hub_migrations"/.exec(output); match; match = /"migrations_table"\s*:\s*"_hub_migrations"/.exec(output)) {
@@ -135,7 +130,6 @@ function removeJsonMigrationsTable(code: string): string {
       to += after[0].length
     }
     else {
-      // The last property: remove the comma before it.
       let before = from
       while (before > 0 && /\s/.test(output[before - 1] ?? "")) before--
       if (output[before - 1] === ",") from = before - 1

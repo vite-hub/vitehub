@@ -91,7 +91,6 @@ export default defineChannel({
       names: ["VITEHUB_AGENT_INVOCATIONS_DATABASE_AUTH_TOKEN"], required: false, secret: true, hasDefault: false, owners,
     })
     expect(entries.every(entry => !entry.required)).toBe(true)
-    // The Discord Gateway route is off by default.
     expect(names(agentDeploymentEnv(normalizeAgentOptions({}), { host: "cloudflare" }))).toEqual(["VITEHUB_AGENT_INVOCATIONS_DATABASE_URL", "VITEHUB_AGENT_INVOCATIONS_DATABASE_AUTH_TOKEN", "AI_GATEWAY_API_KEY"])
   })
 

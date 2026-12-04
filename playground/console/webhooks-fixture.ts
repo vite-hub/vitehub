@@ -3,14 +3,6 @@ import type { WebhookDelivery } from "../../packages/webhooks/src/database.ts"
 import type { MemberEndpointRow } from "../../packages/webhooks/src/operations.ts"
 import type { WebhookInfo } from "../../packages/webhooks/src/runtime.ts"
 
-/**
- * Synthetic webhooks of `server/webhooks/` for the Webhooks page. They answer the `webhooks.*` operations in memory, as
- * the operations of an app with three webhooks do: `t3` with a 30 minute debounce, `slack-alerts` without a secret, and
- * `billing` without a URL. Send now and Send test mark the delivery sent at once. A restart resets them.
- *
- * Four members connected an agent from Send: Ana and Tom with T3 Code, Mei with Claude Code, and Sam with Codex, whose
- * endpoint Ana disabled. The playground user is Tom, so Redeliver shows only on Tom's member deliveries.
- */
 const minute = 60_000
 const start = Date.now()
 

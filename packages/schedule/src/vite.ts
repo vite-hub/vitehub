@@ -987,7 +987,6 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
   let viteRoot: string | undefined
   let contributions: CollectedScheduleContribution[] = []
   let command: "build" | "serve" | undefined
-  // Set by the `config` hook too, because the Nuxt Nitro-only replay can skip this plugin's configResolved.
   let leaseDatabase = false
   const processStorageOptions = (hasPlugin: (name: string) => boolean) => {
     leaseDatabase = hasPlugin(databaseVitePluginName)
@@ -1269,8 +1268,6 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
   }
   inspectable.api = { deploymentEnv: context => scheduleDeploymentEnv(discoverRegistrySchedules().length, context) }
   inspectable.vitehub = {
-    // Only the process runtime runs schedules in the server. Other hosts trigger them from their own cron. The generated
-    // runtime keeps its leases in the Default Database when the app has the Database plugin.
     durability: () => options.runtime?.driver === "process"
       ? [{
           export: "scheduleDurability",

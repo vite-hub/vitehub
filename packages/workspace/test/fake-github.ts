@@ -3,7 +3,6 @@ import { createHash, createHmac } from "node:crypto"
 
 import { createTarGz } from "../../source/test/sources/fixtures/github.ts"
 
-/** One file of a fake commit tree. `path` is from the repository root. */
 export interface FakeTreeEntry {
   mode: string
   path: string
@@ -24,11 +23,8 @@ export interface FakeRequest {
   body?: Record<string, unknown>
   headers: Headers
   method: string
-  /** The GraphQL operation name, for `POST /graphql`. */
   operation?: string
-  /** The decoded path. */
   path: string
-  /** The path as sent, with its percent encoding. */
   rawPath: string
   search: URLSearchParams
 }
@@ -40,12 +36,10 @@ export interface CommitOnBranchInput {
   message: { body?: string, headline: string }
 }
 
-/** Changes for `FakeGitHub.commit()`: content, `null` to delete, or content with a mode. */
 export type FakeChanges = Record<string, string | Uint8Array | null | { content: string | Uint8Array, mode: string }>
 
 const zeroOid = "0".repeat(40)
 
-/** A full commit sha for a readable test label. Forges accept only full shas as commit ids. A full sha stays as it is. */
 export function fakeSha(label: string): string {
   return /^[0-9a-f]{40}$/.test(label) ? label : createHash("sha1").update(label).digest("hex")
 }
@@ -64,7 +58,6 @@ export function textSha(content: string): string {
   return gitBlobSha(textBytes(content))
 }
 
-/** The text of a base64 `createCommitOnBranch` addition. */
 export function additionText(contents: string): string {
   return Buffer.from(contents, "base64").toString("utf8")
 }
@@ -81,10 +74,6 @@ function failure(status: number, message: string): Response {
   return json({ message }, { status })
 }
 
-/**
- * A fake of the GitHub REST and GraphQL endpoints that the Workspace GitHub Store and history use.
- * Install `fake.fetch` as the global `fetch`.
- */
 export function createFakeGitHub(options: { owner?: string, repo?: string, etags?: boolean } = {}) {
   const owner = options.owner ?? "onmax"
   const repo = options.repo ?? "repo"
@@ -94,19 +83,15 @@ export function createFakeGitHub(options: { owner?: string, repo?: string, etags
   const branches = new Map<string, string>()
   const trees = new Map<string, FakeTreeEntry[]>()
   const requests: FakeRequest[] = []
-  /** `headRepo` names the fork that a pull request comes from. Without it, the head branch is in this repository. */
   const pulls: Array<{ base: string, body: string | null, draft: boolean, head: string, headRepo?: string, labels?: string[], merged: boolean, number: number, state: "closed" | "open", title: string }> = []
   const overrides: Array<(request: FakeRequest) => Response | undefined> = []
-  /** The comments of issues and pull requests, by `issue` number, in the order GitHub lists them. */
   const comments: Array<{ body: string, id: number, issue: number, user: string }> = []
-  /** Requests that GitHub answered with `304 Not Modified`, as it does for a matching `If-None-Match`. */
   const notModified: FakeRequest[] = []
   let commitIndex = 0
   let deliveryIndex = 0
   let treeIndex = 0
 
   const state = {
-    /** The tarball body. Without it, the tarball has the files of the commit that the request names. */
     archive: undefined as Uint8Array | undefined,
     archiveFailures: 0,
     defaultBranch: "main",
@@ -200,7 +185,6 @@ export function createFakeGitHub(options: { owner?: string, repo?: string, etags
     return result
   }
 
-  /** Every commit that `sha` reaches, through all parents. */
   function reachable(sha: string): Set<string> {
     const seen = new Set<string>()
     const queue = [sha]
@@ -213,7 +197,6 @@ export function createFakeGitHub(options: { owner?: string, repo?: string, etags
     return seen
   }
 
-  /** The nearest commit that both reach, walking back from `ours`. */
   function mergeBase(ours: string, theirs: string): string | undefined {
     const theirAncestors = reachable(theirs)
     const queue = [ours]
@@ -227,7 +210,6 @@ export function createFakeGitHub(options: { owner?: string, repo?: string, etags
     }
   }
 
-  /** The tree that results from taking the changes of `theirs` since `ancestor` onto `ours`. Null on a conflict. */
   function mergeTrees(ancestor: string | undefined, ours: string, theirs: string): FakeTreeEntry[] | null {
     const shaOf = (tree: FakeTreeEntry[]) => new Map(tree.map(entry => [entry.path, entry]))
     const before = shaOf(ancestor ? commits.get(ancestor)!.tree : [])
@@ -247,7 +229,6 @@ export function createFakeGitHub(options: { owner?: string, repo?: string, etags
     return merged
   }
 
-  /** Merge `head` into `base`: a three-way merge of whole files. It reports a conflict when both changed the same file. */
   function mergeBranches(base: string, head: string, message: string): { conflict: true } | { sha: string } | { upToDate: true } {
     const ours = branches.get(base)!
     const theirs = branches.get(head)!
@@ -276,7 +257,6 @@ export function createFakeGitHub(options: { owner?: string, repo?: string, etags
     }
   }
 
-  /** The paths whose blob differs between two trees. */
   function treeChanges(before: FakeTreeEntry[], after: FakeTreeEntry[]): Map<string, "added" | "modified" | "removed"> {
     const old = new Map(before.map(entry => [entry.path, entry.sha]))
     const next = new Map(after.map(entry => [entry.path, entry.sha]))
@@ -286,7 +266,6 @@ export function createFakeGitHub(options: { owner?: string, repo?: string, etags
     return changes
   }
 
-  /** `history(first: 1, path: $pN)` for every `pN` variable, as GitHub answers aliased fields on a commit. */
   function fileHistory(variables: Record<string, unknown>): Response {
     const head = commits.get(String(variables.sha))
     if (!head) return json({ data: { repository: { object: null } } })
@@ -363,7 +342,6 @@ export function createFakeGitHub(options: { owner?: string, repo?: string, etags
     return failure(400, `Unknown GraphQL operation ${request.operation}`)
   }
 
-  /** The tarball of a commit, as GitHub serves it: every file under one `owner-repo-sha/` folder. */
   function archive(ref: string): Response {
     if (state.archive) return new Response(state.archive.slice())
     const commit = resolve(ref)
@@ -379,7 +357,6 @@ export function createFakeGitHub(options: { owner?: string, repo?: string, etags
   function route(request: FakeRequest, url: URL): Response {
     const { method, path } = request
     if (path === "/graphql" && method === "POST") return graphql(request)
-    // An anonymous archive comes from codeload, as `/<owner>/<repo>/tar.gz/<ref>`.
     if (url.host === "codeload.github.com" && method === "GET") {
       const ref = path.match(new RegExp(`^/${owner}/${repo}/tar\\.gz/(?<ref>.+)$`))?.groups?.ref
       return ref ? archive(ref) : failure(404, "Not Found")
@@ -391,16 +368,13 @@ export function createFakeGitHub(options: { owner?: string, repo?: string, etags
     }
     if (rest.startsWith("/compare/") && method === "GET") {
       const [leftRef, rightRef] = rest.slice("/compare/".length).split("...")
-      // GitHub compares branch names and SHAs.
       const left = leftRef && resolve(leftRef)?.sha
       const right = rightRef && resolve(rightRef)?.sha
       if (!left || !right) return failure(404, "Not Found")
       const base = mergeBase(left, right)
       if (!base) return failure(404, `No common ancestor between ${leftRef} and ${rightRef}.`)
       const status = left === right ? "identical" : base === right ? "behind" : base === left ? "ahead" : "diverged"
-      // GitHub lists the files that changed from the merge base to the head, at most 300.
       const files = [...treeChanges(commits.get(base)!.tree, commits.get(right)!.tree)].slice(0, 300).map(([filename, change]) => ({ filename, status: change }))
-      // GitHub lists the commits from the merge base to the head, oldest first, one page of `per_page` (default 250).
       const known = reachable(base)
       const between = [...reachable(right)].filter(sha => !known.has(sha)).map(sha => commits.get(sha)!).reverse()
       const perPage = Number(url.searchParams.get("per_page") || "250")
@@ -444,7 +418,6 @@ export function createFakeGitHub(options: { owner?: string, repo?: string, etags
       const base = pull && branches.get(pull.base)
       const head = pull && branches.get(pull.head)
       if (!pull || !base || !head) return failure(404, "Not Found")
-      // GitHub lists the files that changed from the merge base to the head commit of the pull request.
       const from = mergeBase(base, head) ?? base
       return page([...treeChanges(commits.get(from)!.tree, commits.get(head)!.tree)].map(([filename, status]) => ({ filename, status })), url)
     }
@@ -471,7 +444,6 @@ export function createFakeGitHub(options: { owner?: string, repo?: string, etags
     if (rest === "/commits" && method === "GET") {
       const head = resolve(url.searchParams.get("sha") || state.defaultBranch)
       if (!head) return failure(404, "Not Found")
-      // GitHub lists the commits that changed `path`, a file or a folder.
       const path = url.searchParams.get("path")
       const touches = (commit: FakeCommit) => {
         const before = new Map((commits.get(commit.parents[0] ?? "")?.tree ?? []).map(entry => [entry.path, entry.sha]))
@@ -483,7 +455,6 @@ export function createFakeGitHub(options: { owner?: string, repo?: string, etags
     if (/^\/commits\/[^/]+\/pulls$/.test(rest) && method === "GET") {
       const commit = resolve(rest.slice("/commits/".length, -"/pulls".length))
       if (!commit) return failure(422, "No commit found")
-      // GitHub lists the pull requests whose head branch contains the commit. It does not list a fork pull request here.
       return page(pulls.filter(pull => {
         const head = branches.get(pull.head)
         return !pull.headRepo && head !== undefined && reachable(head).has(commit.sha)
@@ -493,7 +464,6 @@ export function createFakeGitHub(options: { owner?: string, repo?: string, etags
       const ref = rest.slice("/commits/".length)
       const commit = resolve(ref)
       if (!commit) return failure(422, `No commit found for SHA: ${ref}`)
-      // GitHub lists the files that the commit changed from its first parent, at most 300.
       const files = [...treeChanges(commits.get(commit.parents[0] ?? "")?.tree ?? [], commit.tree)].slice(0, 300).map(([filename, change]) => ({ filename, status: change }))
       return json({ ...restCommit(commit), files })
     }
@@ -504,7 +474,6 @@ export function createFakeGitHub(options: { owner?: string, repo?: string, etags
     if (rest.startsWith("/contents/") && method === "GET") {
       const commit = resolve(url.searchParams.get("ref") || state.defaultBranch)
       let entry = commit?.tree.find(item => item.path === rest.slice("/contents/".length))
-      // GitHub answers a symlink path with the file that it points at.
       if (entry?.mode === "120000") {
         const target = new TextDecoder().decode(blobs.get(entry.sha))
         const base = entry.path.split("/").slice(0, -1).join("/")
@@ -601,7 +570,6 @@ export function createFakeGitHub(options: { owner?: string, repo?: string, etags
     }
     const response = route(request, url)
     if (!options.etags || method !== "GET" || response.status !== 200 || !response.headers.get("content-type")?.includes("json")) return response
-    // GitHub sends an ETag with each JSON answer and answers a request that sends it back with 304.
     const text = await response.text()
     const etag = `W/"${createHash("sha1").update(text).digest("hex")}"`
     if (request.headers.get("if-none-match") === etag) {
@@ -620,23 +588,18 @@ export function createFakeGitHub(options: { owner?: string, repo?: string, etags
     notModified,
     requests,
     state,
-    /** The head of `branch`. */
     head: (branch = "main") => branches.get(branch),
-    /** The files at the head of `branch`. */
     tree: (branch = "main") => commits.get(branches.get(branch) ?? "")?.tree ?? [],
-    /** Set a branch head for tests that model an external commit. */
     setBranch(branch: string, label: string, tree: FakeTreeEntry[] = []) {
       const sha = fakeSha(label)
       if (!commits.has(sha)) addCommit({ message: "external change", parents: [], sha, tree })
       else commits.get(sha)!.tree = tree
       branches.set(branch, sha)
     },
-    /** Add a file to the head commit of `branch` in place, as if the commit always had it. */
     seed(path: string, content: string | Uint8Array, mode = "100644", branch = "main") {
       const commit = commits.get(branches.get(branch)!)!
       commit.tree = applyChanges(commit.tree, { [path]: { content, mode } })
     },
-    /** Move `branch` to a new commit with `changes`, as another writer would. `author` sets the commit author. */
     commit(branch: string, changes: FakeChanges, input: { author?: FakeCommit["author"], message?: string, sha?: string } = {}) {
       const parent = branches.get(branch)
       const commit = addCommit({
@@ -649,25 +612,15 @@ export function createFakeGitHub(options: { owner?: string, repo?: string, etags
       branches.set(branch, commit.sha)
       return commit.sha
     },
-    /** Point `branch` at the head of `from`, as `git branch <branch> <from>` or a fast-forward merge would. */
     branch(branch: string, from: string) {
       const sha = branches.get(from)
       if (!sha) throw new Error(`The fake has no branch ${from}.`)
       branches.set(branch, sha)
       return sha
     },
-    /** Answer the requests that `respond` matches before the fake does. */
     respond(respond: (request: FakeRequest) => Response | undefined) {
       overrides.push(respond)
     },
-    /**
-     * The webhook request that GitHub sends for the last push to `branch`, signed with `secret` in
-     * `X-Hub-Signature-256`. `event: "ping"` sends the ping of a new webhook instead.
-     */
-    /**
-     * A signed webhook delivery of the branch head. `commits` are the push payload's commits with their `added`,
-     * `modified`, and `removed` paths; `before` and `forced` override the payload fields.
-     */
     webhook(url: string, secret: string, input: { before?: string, branch?: string, commits?: Array<{ added?: string[], modified?: string[], removed?: string[] }>, event?: "ping" | "push" | (string & {}), forced?: boolean, repo?: string, signature?: string } = {}) {
       const branch = input.branch ?? "main"
       const after = branches.get(branch) ?? null
@@ -692,26 +645,14 @@ export function createFakeGitHub(options: { owner?: string, repo?: string, etags
         headers: { "content-type": "application/json", "x-github-delivery": `delivery-${++deliveryIndex}`, "x-github-event": event, "x-hub-signature-256": signature },
       })
     },
-    /** The pull requests that were opened. */
     pulls,
-    /** The comments of issues and pull requests. Push one to model a comment that a person wrote. */
     comments,
-    /** Every branch name. */
     branchNames: () => [...branches.keys()],
-    /**
-     * Open a pull request for branches that exist, as a person would. `fork` names the repository of the head branch:
-     * GitHub serves the commits of a fork pull request through the base repository too.
-     */
     openPull(head: string, base: string, title: string, options: { fork?: string, labels?: string[] } = {}) {
       const pull = { base, body: null, draft: false, head, ...(options.fork ? { headRepo: options.fork } : {}), labels: options.labels ?? [], merged: false, number: pulls.length + 1, state: "open" as const, title }
       pulls.push(pull)
       return pull.number
     },
-    /**
-     * Merge a pull request the way GitHub does. `merge` makes a merge commit, `squash` one commit with the branch's
-     * changes, and `rebase` replays each commit of the branch on the base. Only a merge commit keeps the branch's
-     * commits in the history of the base.
-     */
     mergePullRequest(number: number, method: "merge" | "rebase" | "squash" = "merge") {
       const pull = pulls.find(entry => entry.number === number)!
       const ours = branches.get(pull.base)!
@@ -726,7 +667,6 @@ export function createFakeGitHub(options: { owner?: string, repo?: string, etags
         branches.set(pull.base, addCommit({ message: `${pull.title} (#${number})`, parents: [ours], tree }).sha)
       }
       else {
-        // The commits of the branch since the base, oldest first, each replayed as the changes it made.
         const stop = mergeBase(ours, theirs)
         const chain: FakeCommit[] = []
         for (let current = commits.get(theirs); current && current.sha !== stop; current = current.parents[0] ? commits.get(current.parents[0]) : undefined) chain.unshift(current)
@@ -742,9 +682,7 @@ export function createFakeGitHub(options: { owner?: string, repo?: string, etags
       pull.state = "closed"
       pull.merged = true
     },
-    /** Requests that write: every method but GET, except the GraphQL repository lookup. */
     writes: () => requests.filter(request => request.method !== "GET" && request.operation !== "RepositoryId"),
-    /** The `createCommitOnBranch` inputs that the fake received. */
     commitInputs: () => requests.filter(request => request.operation === "CreateCommitOnBranch")
       .map(request => (request.body as { variables: { input: CommitOnBranchInput } }).variables.input),
   }

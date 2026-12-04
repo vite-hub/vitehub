@@ -47,7 +47,6 @@ describe("operations", () => {
     const refused = await runOperation(registry, "demo.write", {}, readOnly)
     expect(refused).toMatchObject({ code: "INTERNAL_R0023", ok: false, status: 403 })
     expect(refused.ok === false && refused.message).toContain("read-only")
-    // The full grant wins, and a grant of another section does not help.
     expect(await runOperation(registry, "demo.write", {}, context(["demo:read", "demo"]))).toMatchObject({ ok: true })
     expect(await runOperation(registry, "demo.greet", { name: "Ada" }, context(["other:read"]))).toMatchObject({ code: "INTERNAL_R0023", ok: false })
   })
@@ -92,7 +91,6 @@ describe("operations", () => {
     const write = defineOperation({ ...scoped, kind: "write", name: "demo.save" })
     const registry = createOperationRegistry([{ operations: [read, write] }])
     expect(operationSection(read, { store: "media" })).toBe("demo:media")
-    // A scope that reads like a read-only grant, or that has a separator, needs the whole section.
     expect(operationSection(read, { store: "read" })).toBe("demo")
     expect(operationSection(read, { store: "a:b" })).toBe("demo")
 
@@ -114,7 +112,6 @@ describe("operations", () => {
     expect(await runOperation(registry, "demo.store", { store: "private" }, context(["demo:read"]))).toMatchObject({ ok: true })
     expect(await runOperation(registry, "demo.save", { store: "private" }, context(["demo:read"]))).toMatchObject({ ok: false, status: 403 })
 
-    // Tool lists show a scoped operation when one scope is granted. The call checks its scope again.
     expect(operationListed(media.access, write, write)).toBe(true)
     expect(operationListed(mediaRead.access, write, write)).toBe(false)
     expect(operationListed(mediaRead.access, read, read)).toBe(true)
@@ -240,7 +237,6 @@ describe("operations", () => {
     expect(operationToolName("content.publish")).toBe("content_publish")
     expect(operationToolName("a-b.c d/é")).toBe("a-b_c_d__")
     const dotted = defineOperation({ ...greet, name: "content.publish", section: "content" })
-    // defineOperation() allows one dot and no underscore, so only an unchecked definition can collide.
     const underscored = { ...greet, name: "content_publish", section: "content" }
     try {
       createOperationRegistry([{ operations: [dotted, underscored] }])

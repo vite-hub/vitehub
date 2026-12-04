@@ -617,7 +617,6 @@ function agentTelemetryCapabilityError(capabilityId: string, cause: unknown) {
   return Object.assign(agentDiagnostics.AGENT_R0890({ cause, message: `[vitehub] Capability "${capabilityId}" telemetry export failed.` }), { capabilityId })
 }
 
-/** The Capability id of an `AGENT_R0890` telemetry export error. */
 function telemetryCapabilityId(error: unknown): string | undefined {
   return isRuntimeRecord(error) && error.code === "AGENT_R0890" && typeof error.capabilityId === "string" ? error.capabilityId : undefined
 }

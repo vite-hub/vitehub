@@ -18,7 +18,6 @@ function mountButton(props: CopyButtonProps & Listeners, slots: Record<string, (
 }
 
 const announcement = () => document.querySelector("[data-slot=live-announcer]");
-/** The Lucide icon that the button shows, such as `copy`, `check`, or `loader-circle`. The old icon stays while it leaves. */
 const icon = (wrapper: ReturnType<typeof mountButton>) =>
   wrapper.findAll("[data-slot=copy-button-icon]").at(-1)?.classes().find((name) => name.startsWith("lucide-"))?.slice("lucide-".length);
 
@@ -43,7 +42,6 @@ describe("CopyButton", () => {
     expect(button.attributes()).toMatchObject({ "aria-label": "Copy", "data-size": "sm", "data-variant": "ghost" });
     expect(icon(wrapper)).toBe("copy");
     expect(wrapper.find("[data-slot=copy-button-label]").exists()).toBe(false);
-    // The live region exists before the first copy, so the first announcement is read.
     expect(announcement()?.getAttribute("aria-live")).toBe("polite");
   });
 
@@ -150,7 +148,6 @@ describe("CopyButton", () => {
       await expect(copy(() => Promise.resolve("after a refusal"))).resolves.toBe(true);
       expect(execCommand).toHaveBeenCalledWith("copy");
       expect(copied).toEqual(["without a clipboard", "after a refusal"]);
-      // The hidden text area is gone, and focus is back where it was.
       expect(document.querySelector("textarea")).toBeNull();
       expect(document.activeElement).toBe(trigger);
 
@@ -241,14 +238,12 @@ describe("CopyButton", () => {
     await flushPromises();
 
     await wrapper.get("button").trigger("click");
-    // The text is ready, so the click writes the string at once, with no loading icon.
     expect(writeText).toHaveBeenCalledWith("# Page");
     expect(wrapper.get("button").attributes("disabled")).toBeUndefined();
     await flushPromises();
     expect(load).toHaveBeenCalledOnce();
     expect(wrapper.get("button").attributes("data-copied")).toBe("");
 
-    // A click uses the loaded text once. The next one loads again.
     await wrapper.get("button").trigger("click");
     await flushPromises();
     expect(load).toHaveBeenCalledTimes(2);
@@ -264,7 +259,6 @@ describe("CopyButton", () => {
     await wrapper.get("button").trigger("focus");
     expect(load).toHaveBeenCalledOnce();
     await wrapper.get("button").trigger("click");
-    // The click starts the write with the text that focus started to load.
     expect(write).toHaveBeenCalledOnce();
     expect(load).toHaveBeenCalledOnce();
     resolve("# Page");

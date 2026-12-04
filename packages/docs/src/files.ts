@@ -2,13 +2,11 @@ import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join, relative, sep } from "node:path"
 import { gzipSync } from "node:zlib"
 
-/** A folder of Markdown files that the server reads by name, such as the content folder or the raw copies. */
 interface DocsFileStore {
   name: string
   dir: string
 }
 
-/** Where each file sits in the unpacked bytes: `index[store][file]` is `[start, end]`. */
 type DocsFilesIndex = Record<string, Record<string, [number, number]>>
 
 /** What `#docs/files` exports in a production build. */
@@ -28,7 +26,6 @@ export interface DocsDevFiles {
 /** What `#docs/files` exports. */
 export type DocsFiles = DocsPackedFiles | DocsDevFiles
 
-/** The Markdown files of a folder, without dot files or dot folders, as Nitro's server assets list them. */
 function markdownFiles(dir: string): string[] {
   if (!existsSync(dir)) return []
   return readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -38,10 +35,6 @@ function markdownFiles(dir: string): string[] {
     .sort()
 }
 
-/**
- * Packs the Markdown files of every store into one gzip stream. `order` lists `[store, file]` pairs to put first. Gzip
- * finds repeats only in the last 32 KB, so a page next to its raw copy packs a third smaller than the two folders apart.
- */
 function packDocsFiles(stores: DocsFileStore[], order: Array<[store: string, file: string]> = []): DocsPackedFiles {
   const files = new Map(stores.map(store => [store.name, new Map(markdownFiles(store.dir).map(file => [file, join(store.dir, file)]))]))
   const sequence: Array<[string, string, string]> = []
@@ -95,6 +88,5 @@ export function docsDevFilesModule(stores: DocsFileStore[], { nitroInVite }: { n
 /** The source of `#docs/files` for a production build. */
 export function docsFilesModule(stores: DocsFileStore[], order?: Array<[store: string, file: string]>): string {
   const { index, packed } = packDocsFiles(stores, order)
-  // `JSON.parse` of a string parses faster than an object literal of the same size.
   return `export default { index: JSON.parse(${JSON.stringify(JSON.stringify(index))}), packed: ${JSON.stringify(packed)} }\n`
 }

@@ -91,7 +91,6 @@ function openLibsql(config: { authToken?: string, url: string }, target: string)
     dialect: "sqlite",
     run: async (script) => {
       const results: SqlStatementResult[] = []
-      // libSQL runs one statement per call, so split at semicolons outside of quotes and comments.
       for (const statement of splitSqlStatements(script)) {
         const result = await client.execute(statement)
         const columns = [...result.columns]
@@ -120,7 +119,6 @@ function openD1(query: D1Query, target: string): SqlConnection {
       }
       return results
     },
-    // D1 runs the statements of one query as one batch, which commits together.
     runInTransaction: async (statements) => {
       await query(["PRAGMA defer_foreign_keys = ON", ...statements].map(statement => `${statement.replace(/;\s*$/, "")};`).join("\n"))
     },
@@ -150,7 +148,6 @@ function openPostgres(target: Extract<ExportTarget, { kind: "postgres" }>, optio
     close: async () => sql.end({ timeout: 5 }),
     dialect: "postgresql",
     run: async (script) => {
-      // The simple query protocol runs several statements in one call and returns one result for each.
       const result = await sql.unsafe(script).simple() as unknown as PostgresResult | PostgresResult[]
       const results = "command" in result ? [result as PostgresResult] : result as PostgresResult[]
       return results.map(readPostgresResult)
@@ -167,7 +164,6 @@ function openPostgres(target: Extract<ExportTarget, { kind: "postgres" }>, optio
 async function openPglite(path: string, projectRoot: string, description: string): Promise<SqlConnectionResult> {
   let PGlite: typeof import("@electric-sql/pglite").PGlite
   try {
-    // `vitehub database migrate` loads PGlite from the project too.
     ({ PGlite } = createRequire(join(projectRoot, "package.json"))("@electric-sql/pglite") as typeof import("@electric-sql/pglite"))
   }
   catch {
@@ -206,18 +202,12 @@ export async function planDrop(connection: SqlConnection, migrationsSchema?: str
   return connection.dialect === "sqlite" ? await planSqliteDrop(connection) : await planPostgresDrop(connection, migrationsSchema)
 }
 
-/**
- * SQLite: every table and view in `main`, except SQLite and Cloudflare internal tables and FTS shadow tables, which go
- * with their virtual table. Drizzle's `__drizzle_migrations` and Wrangler's `d1_migrations` ledgers are tables too.
- */
 async function planSqliteDrop(connection: SqlConnection) {
   const [tableList, objects] = await connection.run("PRAGMA table_list; SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view') ORDER BY rowid;")
   const shadow = new Set(tableList!.rows.filter(row => row.schema === "main" && row.type === "shadow").map(row => String(row.name)))
   const drop = objects!.rows
     .map(row => ({ name: String(row.name), type: String(row.type) }))
     .filter(object => !/^(?:sqlite_|_cf_)/i.test(object.name) && !shadow.has(object.name))
-  // DROP TABLE performs an implicit DELETE, including immediate SET NULL/DEFAULT actions.
-  // Remove children first so those actions cannot violate constraints on selected tables.
   const tables = drop.filter(object => object.type === "table")
   const references = await Promise.all(tables.map(async table => {
     const [result] = await connection.run(`PRAGMA foreign_key_list(${quoteIdentifier(table.name)})`)
@@ -240,11 +230,6 @@ async function planSqliteDrop(connection: SqlConnection) {
 
 const systemSchemas = "n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_%'"
 
-/**
- * Postgres: the tables, views, sequences, and enum types that the current user owns, in every schema but the system ones, then the
- * schemas that are left empty, except `public`. Drizzle's ledger lives in the `drizzle` schema. Objects of other roles,
- * such as the `auth` and `storage` tables of Supabase, stay.
- */
 async function planPostgresDrop(connection: SqlConnection, migrationsSchema?: string) {
   const [relations, types] = await connection.run(`
     SELECT n.nspname AS schema, c.relname AS name, c.relkind AS kind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -259,12 +244,9 @@ async function planPostgresDrop(connection: SqlConnection, migrationsSchema?: st
   const keyword = { f: "FOREIGN TABLE", m: "MATERIALIZED VIEW", p: "TABLE", r: "TABLE", S: "SEQUENCE", v: "VIEW" } as const
   const drops = relations!.rows.map(row => ({ keyword: keyword[String(row.kind) as keyof typeof keyword], name: `${quoteIdentifier(String(row.schema))}.${quoteIdentifier(String(row.name))}`, schema: String(row.schema) }))
   const enums = types!.rows.map(row => ({ name: `${quoteIdentifier(String(row.schema))}.${quoteIdentifier(String(row.name))}`, schema: String(row.schema) }))
-  // Keep the confirmation in a stable order; execution below retries owned dependencies without CASCADE.
   const rank = (drop: { keyword: string }) => drop.keyword.includes("VIEW") ? 0 : drop.keyword === "SEQUENCE" ? 2 : 1
   const ordered = drops.toSorted((left, right) => rank(left) - rank(right))
   const schemas = [...new Set([...drops, ...enums].map(object => object.schema))].filter(schema => schema !== "public" && schema !== migrationsSchema)
-  // Drop tables together so mutual foreign keys among selected tables do not block a reset.
-  // Other dependencies (including chains of views) are retried, but never cascaded.
   const commands = [...new Set(ordered.map(drop => drop.keyword))].map(keyword =>
     `DROP ${keyword} IF EXISTS ${ordered.filter(drop => drop.keyword === keyword).map(drop => drop.name).join(", ")}`)
   commands.push(...enums.map(type => `DROP TYPE IF EXISTS ${type.name}`))
@@ -306,14 +288,11 @@ async function planPostgresDrop(connection: SqlConnection, migrationsSchema?: st
           pending := remaining;
         END LOOP;
       END ${delimiter}`,
-      // Drizzle Kit writes `CREATE SCHEMA` without `IF NOT EXISTS`, so the next migrate needs the schema gone. The DO
-      // block keeps a schema that still has objects of another role, instead of failing the transaction.
       ...schemas.map(schema => `DO $$ BEGIN DROP SCHEMA ${quoteIdentifier(schema)}; EXCEPTION WHEN dependent_objects_still_exist OR insufficient_privilege THEN NULL; END $$`),
     ],
   }
 }
 
-/** Prints a cell: `NULL`, bytes as `x'..'` hex, objects as JSON, and the rest as text on one line. */
 function formatCell(value: unknown): string {
   if (value === null || value === undefined) return "NULL"
   if (value instanceof Date) return value.toISOString()

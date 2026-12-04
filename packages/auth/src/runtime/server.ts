@@ -1,5 +1,3 @@
-// Generated startup code imports this module. Keep it free of Better Auth imports: `@vite-hub/auth/server` loads
-// Better Auth, and startup code imports it only when a request needs an Auth instance.
 import { canonicalAccessPath, resolveAccessRoutePath } from "../application-path.ts"
 import { authErrorDiagnostics } from "../error-diagnostics.ts"
 import { routedToAccessHandler } from "../own-access.ts"
@@ -74,7 +72,6 @@ export function createAuthAccessRouteMatcher(
     authorize: route.authorize === true,
     role: route.role === true,
     method: route.method?.toUpperCase(),
-    // Request URLs keep the application base path, so match each route below it.
     ...resolveAccessRoutePath(route.route),
   }))
   const exceptions = publicRoutes.map(route => resolveAccessRoutePath(route))
@@ -82,12 +79,10 @@ export function createAuthAccessRouteMatcher(
   return (input) => {
     if (routedToAccessHandler(input)) return []
     const request = unwrapAuthRequest(input)
-    // Match the path that the Nitro router reads.
     const pathname = canonicalAccessPath(new URL(request.url).pathname)
     if (exceptions.some(rule => matchesPath(rule, pathname))) return []
     const method = request.method.toUpperCase()
     return rules
-      // H3 runs a GET handler for a HEAD request, so a GET rule also guards HEAD.
       .filter(rule => (!rule.method || rule.method === method || (rule.method === "GET" && method === "HEAD")) && matchesPath(rule, pathname))
       .map(rule => ({ index: rule.index, authorize: rule.authorize, role: rule.role }))
   }

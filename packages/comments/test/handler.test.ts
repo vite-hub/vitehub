@@ -50,7 +50,6 @@ function fakeContent(options: { can?: boolean, fail?: Error } = {}) {
 }
 
 async function setup(input: { user?: CommentsUser | null, options?: DefineCommentsOptions, content?: ReturnType<typeof fakeContent>, session?: CommentsHandlerOptions["session"], build?: CommentsHandlerOptions["build"], database?: CommentsDatabase } = {}) {
-  // Each test names its policy; the default policy has tests of its own.
   const comments = await createComments({ identify: () => input.user === undefined ? { id: "ada", name: "Ada" } : input.user, authorize: () => true, ...input.options }, input.database)
   const app = new H3().all("/_vitehub/comments/**", createCommentsHandler({
     comments,
@@ -67,7 +66,6 @@ async function setup(input: { user?: CommentsUser | null, options?: DefineCommen
     const response = await app.fetch(new Request(`${origin}/_vitehub/comments${path}`, { ...init, headers, body: init.json === undefined ? init.body : JSON.stringify(init.json) }))
     return { response, body: await response.json() as { data?: any, error?: { code: string, why: string, fix?: string } } }
   }
-  /** A route that answers a file, not JSON. */
   const fetchFile = (path: string, headers: HeadersInit = {}) => app.fetch(new Request(`${origin}/_vitehub/comments${path}`, { headers }))
   return { comments, call, fetchFile }
 }
@@ -188,7 +186,6 @@ describe("Comments API", () => {
     const people = [{ id: "grace", name: "Grace", role: "member" }]
     type Person = CommentsUser & { role?: string, share?: string }
 
-    /** Drop's shape: members by session, share-link readers by token, guests by name, strangers signed in but not shared with. */
     async function app() {
       const identify = ({ event }: CommentsIdentifyContext): Person | null => {
         const who = event["~standard"].req.headers.get("x-test-person")
@@ -200,7 +197,6 @@ describe("Comments API", () => {
       const authorize = vi.fn(({ user, action }: { user: Person | null, action: string }) => {
         if (user?.role === "member") return true
         if (user?.share === "abc") return action === "read"
-        // Guests may read and write as themselves.
         return user === null && (action === "read" || action === "write")
       })
       const readAttachment = vi.fn(async () => new Blob(["png"], { type: "image/png" }))
@@ -230,7 +226,6 @@ describe("Comments API", () => {
       const { call, fetchFile, readAttachment } = await app()
       const headers = { "x-test-person": "stranger" }
       expect((await call("/people?q=gr&page=/", { headers })).response.status).toBe(403)
-      // Attachments answer 404 to people who may not read them, so a key does not tell that the file exists.
       expect((await fetchFile(`/attachments/${key}`, headers)).status).toBe(404)
       expect(readAttachment).not.toHaveBeenCalled()
     })
@@ -417,7 +412,6 @@ describe("Comments API", () => {
     expect(session.body.data).toMatchObject({ subject: { kind: "drop", id: "abc" }, revision: 3, can: { read: true, comment: true } })
     expect(urls).toEqual(["http://site.test/d/abc object"])
     expect(checked).toContainEqual({ kind: "drop", id: "abc" })
-    // Other pages keep the default page subject.
     expect((await call("/session?page=/pricing")).body.data).toMatchObject({ subject: { kind: "page", id: "/pricing" }, can: { read: false } })
 
     const context = { url: "http://site.test/d/abc?token=secret" }
@@ -425,7 +419,6 @@ describe("Comments API", () => {
     expect(created.response.status).toBe(200)
     expect(created.body.data).toMatchObject({ subject: { kind: "drop", id: "abc" }, revision: 3, context: { url: "http://site.test/d/abc" } })
 
-    // The overlay may not start a thread on a subject that `page` did not give for its page.
     for (const json of [
       { subject: { kind: "page", id: "/d/abc" }, anchor, context, body: "Page" },
       { subject: { kind: "drop", id: "xyz" }, anchor, context, body: "Other drop" },
@@ -433,24 +426,18 @@ describe("Comments API", () => {
       const refused = await call("/threads", { method: "POST", json })
       expect([refused.response.status, refused.body.error?.code]).toEqual([400, "COMMENTS_INVALID_INPUT"])
     }
-    // The error names the subject that the page maps to.
     const other = await call("/threads", { method: "POST", json: { subject: { kind: "drop", id: "xyz" }, anchor, context, body: "Other drop" } })
     expect(other.body.error?.why ?? JSON.stringify(other.body.error)).toContain("drop:abc")
-    // The revision that the overlay read stays when it is not newer than the page subject's: a new version came out
-    // while the person typed. A newer one becomes the page subject's.
     const read = await call("/threads", { method: "POST", json: { subject: { kind: "drop", id: "abc" }, anchor, context, body: "Read on 2", revision: 2 } })
     expect(read.body.data).toMatchObject({ subject: { kind: "drop", id: "abc" }, revision: 2 })
     const ahead = await call("/threads", { method: "POST", json: { subject: { kind: "drop", id: "abc" }, anchor, context, body: "Ahead", revision: 9 } })
     expect(ahead.body.data).toMatchObject({ subject: { kind: "drop", id: "abc" }, revision: 3 })
     expect((await call("/threads?subjectKind=drop&subjectId=abc")).body.data).toHaveLength(3)
-    // A create with a page and no page context starts on the subject and the revision that the page maps to.
     const byPage = await call("/threads", { method: "POST", json: { page: "/d/abc", anchor, body: "From the API" } })
     expect(byPage.body.data).toMatchObject({ subject: { kind: "drop", id: "abc" }, revision: 3 })
     await call(`/threads/${encodeURIComponent(byPage.body.data.id)}`, { method: "DELETE" })
-    // `?page=` lists the threads of the subject that the page maps to, as the overlay sees them.
     expect((await call("/threads?page=/d/abc")).body.data.map((thread: { subject: unknown }) => thread.subject)).toEqual(Array.from({ length: 3 }, () => ({ kind: "drop", id: "abc" })))
 
-    // Field edits check the policy on the subject of the page.
     expect((await call(`/fields?page=/d/abc&field=${encodeURIComponent("about#hero.title")}`)).response.status).toBe(200)
     expect((await call(`/fields?page=/pricing&field=${encodeURIComponent("about#hero.title")}`)).response.status).toBe(403)
   })
@@ -490,7 +477,6 @@ describe("Comments API", () => {
     const comments = await createComments({ identify: () => ({ id: "ada" }), authorize: () => true, people: { byIds: async () => [{ id: "grace", name: "Grace" }], search: async () => [] }, onMention })
     const waitUntil = vi.fn()
     const handler = createCommentsHandler({ comments, realtime: false })
-    // srvx puts the host's waitUntil on the Request.
     const request = Object.assign(new Request(`${origin}/_vitehub/comments/threads`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ page: "/", body: "@Grace", mentions: ["grace"] }) }), { waitUntil })
     const response = await handler.fetch(request)
     expect(response.status).toBe(200)

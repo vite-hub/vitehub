@@ -32,7 +32,6 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-/** A Workspace on the Blob + Database Store, as the Workspace history tests use. */
 async function historyWorkspace(beforeBatch?: (database: ReturnType<typeof drizzle>, fresh: () => ReturnType<typeof createBlobDatabaseWorkspaceStore>) => void) {
   const root = await mkdtemp(join(tmpdir(), "vitehub-content-"))
   cleanup.push(() => rm(root, { recursive: true, force: true }))
@@ -47,7 +46,6 @@ async function historyWorkspace(beforeBatch?: (database: ReturnType<typeof drizz
   return name
 }
 
-/** A second Store instance over the same Database and Blob, like another server process. */
 const fields = {
   title: z.string().min(1),
   date: z.coerce.date(),
@@ -194,7 +192,6 @@ describe("document collections", { timeout: 30_000 }, () => {
     const draft = await posts.save("bad", { data: { title: 1, date: "not a date" } })
     expect(draft).toMatchObject({ id: "bad", data: { title: 1, date: "not a date" }, issues: [expect.objectContaining({ field: "title" }), expect.objectContaining({ field: "date" })] })
     expect(await posts.status("bad")).toMatchObject({ state: "draft", issues: 2 })
-    // The draft reads and lists with its issues; published reads stay strict.
     expect(await posts.get("bad", { ref: "draft" })).toMatchObject({ issues: [expect.objectContaining({ field: "title" }), expect.objectContaining({ field: "date" })] })
     expect((await posts.list({ ref: "draft" })).items).toEqual([expect.objectContaining({ id: "bad", issues: expect.any(Array) })])
     const error = await rejection(content.publish({ expect: [{ collection: "posts", id: "bad", digest: draft.digest }] }))
@@ -205,7 +202,6 @@ describe("document collections", { timeout: 30_000 }, () => {
     expect(error.message).toContain("- posts/bad: title:")
     expect(error.message).toContain("- posts/bad: date:")
     expect(await posts.get("bad")).toBeNull()
-    // Fixing the fields clears the issues and lets it publish.
     const fixed = await posts.save("bad", hello, { ifDigest: draft.digest })
     expect(fixed.issues).toBeUndefined()
     expect((await posts.status("bad"))?.issues).toBeUndefined()
@@ -248,17 +244,14 @@ describe("document collections", { timeout: 30_000 }, () => {
   it("validates every Workspace writer through the plugin hook", async () => {
     const { posts, workspace } = await setup()
     const facade = useWorkspace(workspace as never, { mode: "write" })
-    // Writers outside the draft get full field validation, published included.
     await expect(facade.fs.writeFile("posts/agent.md" as never, "---\ntitle: 3\n---\nBody")).rejects.toMatchObject({ code: "CONTENT_INVALID" })
     await expect(facade.history.commit({ ref: "published", ifHead: null, changes: { put: { "posts/raw.md": "---\ndate: nope\n---\n" } } }))
       .rejects.toMatchObject({ code: "CONTENT_INVALID", details: { id: "raw" } })
-    // The draft takes fields in progress, but not a file without an object of fields.
     await facade.history.commit({ ref: "draft", ifHead: null, changes: { put: { "posts/raw.md": "---\ndate: nope\n---\n" } } })
     expect(await posts.get("raw", { ref: "draft" })).toMatchObject({ issues: expect.any(Array) })
     const head = await facade.history.head({ ref: "draft" })
     await expect(facade.history.commit({ ref: "draft", ifHead: head!.id, changes: { put: { "posts/list.md": "---\n- a\n- b\n---\n" } } }))
       .rejects.toMatchObject({ code: "CONTENT_INVALID", details: { id: "list" } })
-    // Paths outside the collection and valid documents pass.
     await facade.fs.writeFile("notes/free.md" as never, "anything")
     await facade.history.commit({ ref: "draft", ifHead: head!.id, changes: { put: { "posts/raw.md": "---\ntitle: Raw\ndate: 2026-01-01\n---\nBody" } } })
     expect(await posts.get("raw", { ref: "draft" })).toMatchObject({ data: { title: "Raw", tags: [] }, body: "Body" })
@@ -273,7 +266,6 @@ describe("document collections", { timeout: 30_000 }, () => {
     await expect(facade.history.commit({ ref: "published", ifHead: published!.id, changes: { delete: ["posts/hello.md"] } }))
       .rejects.toMatchObject({ code: "CONTENT_R0013", message: expect.stringContaining("only through content.publish()") })
     expect(await posts.get("hello")).toMatchObject({ id: "hello" })
-    // A deletion on the draft is remove(): it stays published until publish() publishes it.
     const draft = await facade.history.head({ ref: "draft" })
     await facade.history.commit({ ref: "draft", ifHead: draft!.id, changes: { delete: ["posts/hello.md"] } })
     expect(await posts.status("hello")).toMatchObject({ state: "deleted" })
@@ -285,13 +277,11 @@ describe("document collections", { timeout: 30_000 }, () => {
     const { posts, workspace } = await setup()
     const facade = useWorkspace(workspace as never, { mode: "write" })
     await expect(facade.fs.mkdir("posts/folder.md" as never)).rejects.toMatchObject({ code: "CONTENT_INVALID", details: { id: "folder" } })
-    // Folders that hold documents are not documents themselves.
     await facade.fs.mkdir("posts/2026" as never, { recursive: true })
     const binary = new Uint8Array([0xff, 0xfe, 0x00, 0x80])
     await expect(facade.fs.writeFile("posts/blob.md" as never, binary)).rejects.toMatchObject({ code: "CONTENT_INVALID", message: expect.stringContaining("not UTF-8 text") })
     await expect(facade.history.commit({ ref: "draft", ifHead: null, changes: { put: { "posts/blob.md": binary } } }))
       .rejects.toMatchObject({ code: "CONTENT_INVALID", details: { id: "blob" } })
-    // UTF-8 bytes are text: a valid document passes, and the draft still takes fields in progress.
     const bytes = new TextEncoder().encode("---\ntitle: Bytes\ndate: 2026-01-01\n---\nBody")
     await facade.history.commit({ ref: "draft", ifHead: null, changes: { put: { "posts/bytes.md": bytes } } })
     expect(await posts.get("bytes", { ref: "draft" })).toMatchObject({ data: { title: "Bytes" } })
@@ -412,7 +402,6 @@ describe("document collections", { timeout: 30_000 }, () => {
     expect(result.documents).toEqual([{ collection: "posts", id: "hello", change: "add" }])
     expect(await posts.status("other")).toMatchObject({ state: "draft" })
 
-    // A draft saved after review is not published, and nothing else is either.
     const edited = await posts.save("other", { ...hello, data: { ...hello.data, title: "Edited after review" } })
     const conflict = await rejection(content.publish({ expect: reviewed }))
     expect(isWorkspaceConflict(conflict)).toBe(true)
@@ -423,7 +412,6 @@ describe("document collections", { timeout: 30_000 }, () => {
     expect(conflict.message).toContain("posts/other")
     expect(await posts.get("other")).toBeNull()
 
-    // Documents that already match published are skipped.
     expect(await content.publish({ expect: [helloDraft!, { collection: "posts", id: "other", digest: edited.digest }] })).toMatchObject({
       documents: [{ collection: "posts", id: "other", change: "add" }],
     })
@@ -469,7 +457,6 @@ describe("document collections", { timeout: 30_000 }, () => {
     const { content, posts } = await setup()
     const saved = await posts.save("hello", hello)
     await content.publish()
-    // The draft still holds the document, so expecting it deleted conflicts.
     await expect(content.publish({ expect: [{ collection: "posts", id: "hello", digest: null }] })).rejects.toMatchObject({
       code: "WORKSPACE_CONFLICT",
       details: { documents: [{ collection: "posts", id: "hello", expected: null, actual: saved.digest }] },
@@ -480,7 +467,6 @@ describe("document collections", { timeout: 30_000 }, () => {
       { collection: "posts", id: "hello", change: "delete" },
     ])
     expect(await posts.get("hello")).toBeNull()
-    // A deletion of a document that was never published publishes nothing.
     expect(await content.publish({ expect: [{ collection: "posts", id: "never", digest: null }] })).toEqual({ revision: null, documents: [] })
 
     const entry = { collection: "posts", id: "hello", digest: null }
@@ -510,7 +496,6 @@ describe("document collections", { timeout: 30_000 }, () => {
     expect(await posts.status("hello")).toMatchObject({ state: "changed" })
     expect((await content.revisions("posts", "hello")).revisions[0]).toMatchObject({ id: restored.revision, metadata: { content: { action: "restore" } } })
 
-    // Without a document, revisions() lists the Content revisions of every collection on one ref.
     const recent = await content.revisions()
     expect(recent.revisions.map(revision => revision.id)).toEqual([restored.revision, second.revision, expect.any(String), first.revision])
     expect(recent.revisions[2]).toMatchObject({ metadata: { content: { action: "save", documents: [{ collection: "posts", id: "other" }] } } })
@@ -554,7 +539,6 @@ describe("document collections", { timeout: 30_000 }, () => {
     const { revision: published } = await content.publish({ collection: "posts", ids: ["first"] })
     const edited = await posts.save("first", { ...hello, body: "Edited" })
     const updatedAt = (page: { items: Array<{ id: string, updatedAt: string | null }> }) => Object.fromEntries(page.items.map(item => [item.id, item.updatedAt]))
-    // This answer is cached, and the next walk stops at it.
     expect(updatedAt(await posts.list({ ref: "draft" }))).toEqual({ first: edited.updatedAt, second: second.updatedAt })
     const facade = useWorkspace(workspace as never, { mode: "write" })
     const head = await facade.history.head({ ref: "draft" })
@@ -569,7 +553,6 @@ describe("document collections", { timeout: 30_000 }, () => {
     expect(updatedAt(await posts.list())).toEqual({ first: published!.createdAt })
     expect((await posts.get("second", { ref: "draft" }))?.updatedAt).toBe(expected.second)
 
-    // Another runtime walks the history cold and reaches the same answer.
     const other = defineContent({ workspace, collections: { posts: documents({ path: "posts/**/*.md", fields }) }, logger: false })
     cleanup.push(() => other.dispose())
     expect(updatedAt(await other.collection("posts").list({ ref: "draft" }))).toEqual(expected)
@@ -600,7 +583,6 @@ describe("document collections", { timeout: 30_000 }, () => {
     await posts.save("react", { data: { title: "React", date: "2026-01-03", tags: ["react"] } })
     await content.publish({ collection: "posts", ids: ["vue"] })
     await posts.save("draft-only", { data: { title: "Draft", date: "2026-01-04", tags: ["vue"] } })
-    // A Content collection does not choose its route access. The caller must.
     expect(() => defineCollectionHandler(posts)).toThrow(expect.objectContaining({ code: "SOURCE_COLLECTION_ACCESS_REQUIRED" }))
     const app = new H3().get("/posts", defineCollectionHandler({ ...posts, access: "public" }))
     const response = await app.request("/posts?tags=vue")
@@ -702,7 +684,6 @@ describe("document collections", { timeout: 30_000 }, () => {
         title: { type: "string", minLength: 1 },
         date: { type: "string", format: "date-time" },
         tags: { type: "array", items: { type: "string" }, default: [] },
-        // A plain Valibot field projects without a wrapper.
         summary: { type: "string" },
       },
       required: ["title", "date"],
@@ -922,7 +903,6 @@ describe("document collections", { timeout: 30_000 }, () => {
     expect(content.collection("posts").components).toEqual({
       "field-note": { kind: "block", props: { title: { type: "string" }, icon: { type: "image", store: "media" }, guide: { type: "file", default: "guides/train.pdf" } } },
     })
-    // Content stores the body as written: the served URL or the pathname that the picker wrote.
     const body = "::field-note{title=\"Book about 90 days ahead\" icon=\"/media/icons/train.webp\" guide=\"guides/train.pdf\"}\nBook early.\n::\n"
     await content.collection("posts").save("trains", { data: { title: "Trains", date: "2026-11-01" }, body })
     expect((await content.collection("posts").get("trains", { ref: "draft" }))?.body).toBe(body)

@@ -47,7 +47,6 @@ function channelDeliveryEffectHandlers<TRuntimeConfig extends AgentRuntimeConfig
   channel: AgentChannelDefinition<TRuntimeConfig>,
   intent: Pick<AgentChannelDeliveryEffectIntent, "kind">,
 ): readonly AgentChannelDeliveryEffectHandler<TRuntimeConfig>[] {
-  // A Channel message method also handles delivery intents of the same name, such as `event.reply()`.
   const method = channel.message?.methods?.[intent.kind]
   if (method) {
     return [async ({ effect, finish: _finish, ...context }) => {
@@ -74,8 +73,6 @@ export async function channelMessageData<TRuntimeConfig extends AgentRuntimeConf
 ): Promise<unknown> {
   const stored = context.get(channelMessageContextKey)
   const schema = channel.message?.data
-  // Direct runAgent() delivery has no inbound Channel message to validate. The
-  // delivery method still handles event.reply(), while event.message remains undefined.
   if (stored === undefined && !validateMissing) return
   return schema
     ? await parseStandardSchema(schema, stored, `Channel "${channelId}" message data`)
@@ -89,7 +86,6 @@ function channelMessageMethodHandler<TRuntimeConfig extends AgentRuntimeConfig>(
   return (typeof method === "function" ? method : method.handler) as (context: AgentChannelMessageContext<TRuntimeConfig>, ...args: unknown[]) => unknown
 }
 
-/** Restore reply artifacts that intent creation moved out of the reply input. */
 function channelMessageIntentInput(intent: AgentChannelDeliveryEffectIntent): unknown {
   if (intent.kind !== "reply" || !intent.artifacts?.length || isAsyncIterable(intent.payload)) return intent.payload
   if (typeof intent.payload === "string") return { artifacts: intent.artifacts, markdown: intent.payload }
@@ -98,7 +94,6 @@ function channelMessageIntentInput(intent: AgentChannelDeliveryEffectIntent): un
   return input
 }
 
-/** Readable call text for the trace, such as `label({"add":["Receipts"]})`. */
 function channelMessageCallContent(name: string, args: readonly unknown[]): string {
   const text = args.map((arg) => {
     try {
@@ -373,7 +368,6 @@ export async function applyChannelDeliveryEffectIntents<
   }
 }
 
-/** A dry run reads a streamed reply so the trace can show the text that was not sent. */
 async function dryRunDeliveryIntent(intent: AgentChannelDeliveryEffectIntent): Promise<AgentChannelDeliveryEffectIntent> {
   if (!isAsyncIterable(intent.payload)) return intent
   let text = ""

@@ -28,8 +28,6 @@ export const consoleSectionsPath = "/_vitehub/api/sections"
 const navigationRequests = new Map<string, Promise<ConsoleNavigation | undefined>>()
 const navigationSubscribers = new Map<string, Set<(navigation: ConsoleNavigation) => void>>()
 const navigationErrors = new Map<string, unknown>()
-// The last navigation of each base, so a subscriber that comes after a load or a seed, such as the router of
-// `main.js`, still gets it.
 const navigationValues = new Map<string, ConsoleNavigation>()
 
 /** Read an untrusted `sections.list` answer. Unknown sections and fields are left out. */

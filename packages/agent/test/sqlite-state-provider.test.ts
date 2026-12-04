@@ -226,7 +226,6 @@ describe("SQLite Agent State Provider", () => {
 
   it.each(["wal", "delete"] as const)("rejects a VFS that silently retains a different journal mode than %s", async journalMode => {
     const { url } = await createState()
-    // A real memory VFS returns 'memory' even when PRAGMA requests WAL.
     const opened = createClient({ url: "file::memory:" })
     const close = vi.spyOn(opened, "close")
     const factory = vi.mocked(createClient).mockReturnValueOnce(opened)
@@ -250,7 +249,6 @@ describe("SQLite Agent State Provider", () => {
     const reader = await client.transaction("read")
     await reader.execute("SELECT value FROM test_agent_state_cache")
     const upgraded = createLibsqlAgentState({ url, tablePrefix: "test_agent_state_" })
-    // Hold the rollback-journal snapshot beyond the ordinary write retry budget.
     const release = new Promise<void>((resolve, reject) => setTimeout(() => {
       void reader.rollback().then(resolve, reject)
     }, 350))

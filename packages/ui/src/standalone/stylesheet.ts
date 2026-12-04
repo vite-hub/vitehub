@@ -9,7 +9,6 @@ export function pruneStylesheet(css: string, used: ReadonlySet<string>): string 
   return pruneBlock(css, used);
 }
 
-/** The end of the string that starts at `start`, or of the comment, or `start` itself. */
 function skipLiteral(css: string, start: number): number {
   const char = css[start];
   if (char === "\"" || char === "'") {
@@ -24,7 +23,6 @@ function skipLiteral(css: string, start: number): number {
   return start;
 }
 
-/** The index of the first `stops` character at this level, from `start`, or the end of the text. */
 function scan(css: string, start: number, stops: string): number {
   let depth = 0;
   let index = start;
@@ -59,7 +57,6 @@ function pruneBlock(css: string, used: ReadonlySet<string>): string {
     index = close + 1;
     const head = prelude.trim();
     if (head.startsWith("@")) {
-      // Rules inside `@media`, `@layer`, `@supports`, and `@container` are pruned. A block left empty goes too.
       if (/^@(?:media|layer|supports|container)\b/.test(head)) {
         const inner = pruneBlock(body, used);
         if (inner.trim()) output += `${prelude}{${inner}}`;
@@ -84,7 +81,6 @@ function splitSelectors(prelude: string): string[] {
   return selectors;
 }
 
-/** Whether every `vh-*` class and `data-slot` value outside parentheses is a word of the build. */
 function canMatch(selector: string, used: ReadonlySet<string>): boolean {
   let top = "";
   let depth = 0;

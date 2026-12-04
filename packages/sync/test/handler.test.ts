@@ -34,7 +34,6 @@ async function setup(options: Partial<DefineSyncOptions<typeof todos>> = {}) {
 const insert = (id: string, value: Partial<Todo>): SyncMutation => ({ id, op: "insert", value })
 const update = (id: string, key: string, patch: Partial<Todo>): SyncMutation => ({ id, op: "update", key, patch })
 const remove = (id: string, key: string): SyncMutation => ({ id, op: "delete", key })
-/** The fields of a held pull that a push or an incremental pull sends. */
 const as = (held: { scope: string, version: string, account: string }) => ({ scope: held.scope, version: held.version, account: held.account })
 
 describe("pull", () => {
@@ -101,7 +100,6 @@ describe("pull", () => {
     const alice = await app.start("alice")
     await app.push("alice", { ...as(alice), mutations: [insert("m1", { id: "a1", title: "Milk" })] })
     expect((await app.pull("alice", { ...as(alice), cursor: 0, scope: "an-old-scope" })).body.reset).toBe(true)
-    // A cursor from another Database, newer than every change here.
     expect((await app.pull("alice", { cursor: 9999, ...as(alice) })).body.reset).toBe(true)
   })
 
@@ -125,7 +123,6 @@ describe("pull", () => {
     expect(body).toMatchObject({ reset: false, more: false })
     expect(body.rows).toHaveLength(150)
 
-    // 520 rows that server code wrote, with a few of another owner in between.
     await app.db.insert(todos).values(Array.from({ length: 520 }, (_, index) => ({ id: `s${String(index).padStart(3, "0")}`, ownerId: index % 50 === 0 ? "bob" : "alice", title: "y" })))
     const first = (await app.pull("alice", { cursor: body.cursor, ...as(alice) })).body
     expect(first).toMatchObject({ reset: false, more: true })
@@ -227,7 +224,6 @@ describe("push", () => {
   })
 
   it("checks a write again when a write at the same time changed the row that `write` saw", async () => {
-    // Two updates that each pass alone, and fail together: a locked title on a done row.
     let waiting: (() => void)[] = []
     let hold = true
     const app = await setup({
@@ -265,7 +261,6 @@ describe("push", () => {
     const first = await app.push("alice", { ...as(alice), mutations: [insert("m1", { id: "a1", title: "Milk" }), update("m2", "a1", { title: "Oat milk" })] })
     expect(first.body.results.map(result => result.status)).toEqual(["applied", "applied"])
     await app.push("alice", { ...as(alice), mutations: [update("m3", "a1", { title: "Soy milk" })] })
-    // The first push again, as a client does when it never got the answer.
     const retry = await app.push("alice", { ...as(alice), mutations: [insert("m1", { id: "a1", title: "Milk" }), update("m2", "a1", { title: "Oat milk" })] })
     expect(retry.status).toBe(200)
     expect(retry.body.results).toEqual([{ id: "m1", status: "duplicate" }, { id: "m2", status: "duplicate" }])
@@ -366,7 +361,6 @@ describe("push", () => {
   it("writes nothing for a push of another account", async () => {
     const app = await setup()
     const bob = await app.start("bob")
-    // Writes that a client queued while Bob was signed in, sent after Alice signed in.
     const { status, body } = await app.push("alice", { ...as(bob), mutations: [insert("m1", { id: "b1", title: "Bob's note" })] })
     expect(status).toBe(409)
     expect(body.code).toBe("SYNC_ACCOUNT_CHANGED")
@@ -382,7 +376,6 @@ describe("push", () => {
     await app.push("bob", { ...as(bob), mutations: [insert("m1", { id: "b1", title: "Bob's" })] })
     const { body } = await app.push("alice", { ...as(alice), mutations: [update("m2", "b1", { title: "Mine" }), remove("m3", "b1"), insert("m4", { id: "b1", title: "Take over" })] })
     expect(body.results[0]).toMatchObject({ status: "rejected", error: { code: "SYNC_NOT_FOUND" } })
-    // A delete of a row that the caller cannot see changes nothing, like a delete of a missing row.
     expect(body.results[1]).toEqual({ id: "m3", status: "applied" })
     expect(body.results[2]).toMatchObject({ status: "rejected", error: { code: "SYNC_KEY_EXISTS" } })
     expect(await app.rows()).toEqual([{ id: "b1", ownerId: "bob", title: "Bob's", done: false }])
@@ -450,7 +443,6 @@ describe("push", () => {
     expect((await app.db.select().from(syncMutations)).map(row => row.id)).toEqual(["m4"])
 
     expect((await app.pull("alice", { cursor: old, ...as(alice) })).body).toMatchObject({ reset: true, rows: [{ id: "a2", done: true }] })
-    // A client that saw the removed delete keeps pulling incrementally.
     expect((await app.pull("alice", { cursor: current, ...as(alice) })).body).toMatchObject({ reset: false, rows: [{ id: "a2", done: true }] })
   })
 })

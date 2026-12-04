@@ -56,7 +56,6 @@ describe("generated Blob store types", () => {
         skipLibCheck: true,
         strict: true,
         target: ts.ScriptTarget.ESNext,
-        // Use the distribution's real barrel without building it.
         paths: { "vite-hub/blob": [resolve(import.meta.dirname, "../../vite-hub/src/blob.ts")] },
       })
       expect(ts.getPreEmitDiagnostics(program).map(diagnostic => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"))).toEqual([])

@@ -20,7 +20,6 @@ import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { installAgentServerEnv } from "../src/internal/builtin-env.ts"
 import { codexConfigArg } from "../src/internal/codex-launch-args.ts"
 
-// A credential read fails the test: an emulated run must not read a key, a Codex sign-in, or a ChatGPT grant.
 const credentialRead = (what: string) => new Error(`An emulated run read the credential ${what}.`)
 const secretNames = /(?:API_KEY|ACCESS_TOKEN|AUTH_TOKEN)$/
 const originalEnv = process.env
@@ -50,7 +49,6 @@ afterEach(() => {
 })
 
 function providerRuntime(fixedThreadId?: string) {
-  // runAgent() picks the thread ID, so the events use the one that the run starts.
   let threadId = fixedThreadId ?? ""
   providerRuntimes.push({
     attachmentsDirectory: `/tmp/attachments-${crypto.randomUUID()}`,
@@ -65,7 +63,6 @@ function providerRuntime(fixedThreadId?: string) {
     respondToRequest: vi.fn(async () => undefined),
     respondToUserInput: vi.fn(async () => undefined),
     sendTurn: vi.fn(async () => {
-      // The run removes its temporary root after the turn. Read the model catalog while Codex would read it.
       const path = /model_catalog_json=\\"([^"\\]+)\\"/.exec(String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs))?.[1]
       seen.catalog = path ? await readFile(path, "utf8") : undefined
       return { threadId, turnId: "turn-1" }
@@ -119,7 +116,6 @@ describe("provider Drivers with VITEHUB_MODELS=emulate", () => {
       expect(launchArgs).toContain(codexConfigArg(value.slice(0, value.indexOf("=")), value.slice(value.indexOf("=") + 1)))
     }
     for (const feature of ["multi_agent", "multi_agent_v2", "goals", "apps", "plugins"]) expect(launchArgs).toContain(`--disable ${feature}`)
-    // Codex applies the last override, so the emulator wins over a model provider in providerSettings.launchArgs.
     expect(launchArgs.lastIndexOf("model_provider=")).toBeGreaterThan(launchArgs.indexOf('model_provider="openai"'))
     expect(JSON.parse(seen.catalog ?? "{}")).toMatchObject({ models: [{ slug: "vitehub-emulator", visibility: "hide" }] })
     expect(seen.catalog).not.toContain("apply_patch_tool_type")
@@ -152,7 +148,6 @@ describe("provider Drivers with VITEHUB_MODELS=emulate", () => {
     const agent = defineAgent({
       name: "emulated",
       runtime: false,
-      // A Capability with a prepare hook makes the Invocation check provider readiness first.
       capabilities: [defineCapability({ id: "setup", prepare: vi.fn() })],
       driver: codexDriver({ model: "gpt-5.5", ...driver(read) }),
     })
@@ -187,10 +182,8 @@ describe("provider Drivers with VITEHUB_MODELS=emulate", () => {
 
     const options = createProviderRuntime.mock.lastCall?.[0]
     const launchArgs = String(options?.settings?.launchArgs)
-    // The runtime prefers T3CODE_CODEX_LAUNCH_ARGS over settings, so both carry the complete list.
     expect(options?.environment?.T3CODE_CODEX_LAUNCH_ARGS).toBe(launchArgs)
     expect(launchArgs).toContain("-c hide_agent_reasoning=true")
-    // Codex applies `--disable` over `--enable` and `-c features.<name>=true`.
     expect(launchArgs.indexOf("--disable multi_agent ")).toBeGreaterThan(launchArgs.indexOf("--enable multi_agent"))
     expect(launchArgs).toContain("--disable multi_agent_v2")
   })

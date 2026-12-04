@@ -45,7 +45,6 @@ afterAll(async () => {
   await worker?.dispose()
 })
 
-/** One server process: a services object, as `createSyncHandler()` makes once. */
 function processOf<TTable, TRow, TArgs>(definition: SyncDefinition<TTable, TRow, TArgs>, name = "issues", definitions?: SyncServices["definitions"]) {
   const route = `/_vitehub/sync/${name}`
   const services: SyncServices = {
@@ -83,7 +82,6 @@ it("captures every write on a local D1 with triggers, also after a migration add
   const a = await server.pull(alice)
   const b = await server.pull(bob)
 
-  // Writes of server code, not through Sync.
   await db.insert(issues).values([{ id: "i1", teamId: "a", title: "From a job" }, { id: "i2", teamId: "b", title: "Other team" }])
   const added = await server.pull(alice, held(a))
   expect(added).toMatchObject({ reset: false, rows: [{ id: "i1", title: "From a job" }], deleted: [] })
@@ -92,26 +90,22 @@ it("captures every write on a local D1 with triggers, also after a migration add
   expect(moved).toMatchObject({ reset: false, rows: [], deleted: ["i1"] })
   expect((await server.pull(bob, held(b))).rows.map(row => row.id).sort()).toEqual(["i1", "i2"])
 
-  // Writes through Sync keep their ledger and their per-write refusals on D1.
   const pushed = await server.push(alice, a.account, [{ id: "m1", op: "insert", value: { id: "i3", teamId: "a", title: "Pushed" } }, { id: "m2", op: "insert", value: { id: "i4", teamId: "a" } }])
   expect(pushed.results).toEqual([{ id: "m1", status: "applied" }, { id: "m2", status: "rejected", error: expect.objectContaining({ code: "SYNC_INVALID", message: expect.stringContaining("NOT NULL") }) }])
   expect((await server.push(alice, a.account, [{ id: "m1", op: "insert", value: { id: "i3", teamId: "a", title: "Pushed" } }])).results).toEqual([{ id: "m1", status: "duplicate" }])
   const pushedPull = await server.pull(alice, held(moved))
   expect(pushedPull).toMatchObject({ reset: false, rows: [{ id: "i3" }], deleted: [] })
 
-  // A migration adds a column. The old triggers keep working.
   await d1.prepare("ALTER TABLE `issues` ADD COLUMN `label` text").run()
   await d1.prepare("INSERT INTO `issues` (`id`, `team_id`, `title`, `label`) VALUES ('i5', 'a', 'Bug', 'bug')").run()
   expect(await server.pull(alice, held(pushedPull))).toMatchObject({ reset: false, rows: [{ id: "i5" }] })
 
-  // The next deploy uses the column as a subset. Its triggers follow the column.
   const next = processOf(defineSync({ table: labeled, where: ({ user }) => user ? { teamId: teamsOf(user) } : false, subsets: ["label"] }))
   const bugs = await next.pull(alice, { where: { label: "bug" } })
   expect(bugs.rows.map(row => row.id)).toEqual(["i5"])
   await drizzle(d1).update(labeled).set({ label: "feature" }).where(eq(labeled.id, "i5"))
   expect(await next.pull(alice, held(bugs, { label: "bug" }))).toMatchObject({ reset: false, rows: [], deleted: ["i5"] })
 
-  // A migration can drop a column that the triggers do not read.
   await d1.prepare("ALTER TABLE `issues` DROP COLUMN `done`").run()
   await d1.prepare("DELETE FROM `issues` WHERE `id` = 'i2'").run()
   const { results } = await d1.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name").all()
@@ -121,7 +115,6 @@ it("captures every write on a local D1 with triggers, also after a migration add
 it("applies an action that reads 60 rows of two definitions on D1, which allows 100 parameters in a statement", async () => {
   await d1.batch(["cards", "notes"].map(table => d1.prepare(`CREATE TABLE \`${table}\` (\`id\` text PRIMARY KEY NOT NULL, \`team_id\` text NOT NULL, \`count\` integer DEFAULT 0 NOT NULL)`)))
   const ids = Array.from({ length: 30 }, (_, index) => `k${index}`)
-  // One parameter for all rows: D1 refuses a statement with more than 100.
   await d1.batch(["cards", "notes"].map(table => d1.prepare(`INSERT INTO \`${table}\` (\`id\`, \`team_id\`) SELECT value, 'a' FROM json_each(?)`).bind(JSON.stringify(ids))))
   const db = drizzle(d1)
   const noteSync = defineSync({ table: notes, where: ({ user }) => user ? { teamId: teamsOf(user) } : false })
@@ -129,7 +122,6 @@ it("applies an action that reads 60 rows of two definitions on D1, which allows 
     table: cards,
     where: ({ user }) => user ? { teamId: teamsOf(user) } : false,
     actions: {
-      /** Counts each card and each note of `ids`, from the rows as the action read them. */
       bump: async ({ get, update, sync }, { ids: keys }: { ids: string[] }) => {
         for (const key of keys) {
           const card = await get(key)
@@ -146,7 +138,6 @@ it("applies an action that reads 60 rows of two definitions on D1, which allows 
   expect(pushed.results).toEqual([{ id: "b1", status: "applied" }])
   expect((await db.select().from(cards)).every(row => row.count === 1)).toBe(true)
   expect((await db.select().from(notes)).every(row => row.count === 1)).toBe(true)
-  // Each read of the action is a request to the local D1, which is slow on a busy machine.
 }, 30_000)
 
 it("streams a change of 50 stores on D1, where one batch of 200 statements pulls them all", async () => {
@@ -164,7 +155,6 @@ it("streams a change of 50 stores on D1, where one batch of 200 statements pulls
   const events = readEvents(response)
   expect(await events.next(5000)).toMatchObject({ event: "open" })
 
-  // Server code writes a row in each team. The next check pulls the 50 stores in one batch of 200 statements.
   await d1.prepare("INSERT INTO `tickets` (`id`, `team_id`, `title`) SELECT 'x-' || value, value, 'New' FROM json_each(?)").bind(JSON.stringify(teams)).run()
   const streamed = new Set<unknown>()
   while (streamed.size < teams.length) {

@@ -30,7 +30,6 @@ test('webhook evidence stays durable without model passes until host policy chan
   assert.equal(await inbox.wake(observed, wait.evidenceKey), false)
   assert.equal((await inbox.claim(1)).length, 0)
   assert.deepEqual((await inbox.summary())[0]!.wait, { ...wait, headSha: 'a' })
-  // The host maps a required-check completion to changed policy evidence.
   await terminalCheck(inbox, 'required', 'failure')
   assert.equal(await inbox.wake(observed, 'required:failed;feedback:none'), false)
   assert.equal(await inbox.wake((await inbox.get(repository, 7))!, 'required:failed;feedback:none'), true)
@@ -103,7 +102,6 @@ test('persisted waits are validated by both snapshot readers', async t => {
   db.prepare('UPDATE vitehub_babysitter_pull_requests SET value=? WHERE repository=? AND number=?')
     .run(JSON.stringify({ ...snapshot, wait: { ...snapshot.wait, reason: '' } }), repository, 7)
   await assert.rejects(async () => inbox.get(repository, 7))
-  // Queue-wide reads skip the invalid row instead of failing for every PR.
   assert.deepEqual(await inbox.all(), [])
 })
 

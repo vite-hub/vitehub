@@ -45,7 +45,6 @@ describe("Console usage projection", () => {
       ...record.observations,
     ] };
     expect(invocationUsage(priced)?.cost).toEqual({ display: "~$0.75", estimated: true, source: "models.dev", usd: "0.75" });
-    // One usage observation without a cost leaves the cost unknown, not partial.
     const partial = { ...priced, observations: [usageObservation({ "usage.hasCost": false }), ...priced.observations] };
     expect(invocationUsage(partial)?.cost).toBeUndefined();
   });

@@ -212,7 +212,6 @@ describe("Agent Invocations", () => {
   ])("redacts bounded custom authorization headers: %s", async (prefix, credential, suffix) => {
     const invocations = defineAgentInvocations({
       content: "content",
-      // Every character also emits a tool event. Keep the complete test trace.
       observations: { maxCount: 1024 },
       store: createMemoryAgentInvocationStore(),
     })
@@ -221,7 +220,6 @@ describe("Agent Invocations", () => {
       driver: { async run(context) {
         for (const character of [padding, ...(prefix + credential + suffix)]) {
           await context.traceLog?.append({ name: "agent.message.delta", type: "run", attributes: { "message.id": "custom-auth", "message.content": character } })
-          // Force each retained header fragment through an intervening-event flush.
           await context.traceLog?.append({ name: "tool.call", type: "run", attributes: {} })
         }
         return "done"
@@ -1156,7 +1154,6 @@ describe("Agent Invocations", () => {
         store: {
           ...memory,
           update(id, input, claimId) {
-            // Fail the first late write so persistLateObservation retries the redacted observation.
             if (input.observation?.attributes?.["late"] === true && observationWrites++ === 0) return undefined
             return memory.update(id, input, claimId)
           },
@@ -1474,7 +1471,6 @@ describe("Agent Invocations", () => {
       const completed = await invocations.getByRunId(`finalizer-race-${backend}`)
       expect(completed?.status).toBe("completed")
       rejectFailed = false
-      // The losing finalizer retains its bounded retry under runtime custody.
       await vi.advanceTimersByTimeAsync(60_000)
       await Promise.all(recoveryTasks)
       const settled = await invocations.getByRunId(`finalizer-race-${backend}`)
@@ -2592,7 +2588,6 @@ describe("Agent Invocations", () => {
     expect(valueOf).not.toHaveBeenCalled()
   })
 
-  // Node.js 22 structuredClone() turns a File into a Blob, so the payload stays private there.
   it.skipIf(nodeMajor < 24)("serializes public Blob, File, and boxed primitive payload values before persistence", async () => {
     const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
     const journal = await bindAgentInvocations(invocations, runtime("remaining-structured-public-payload"))
@@ -3836,7 +3831,6 @@ describe("Agent Invocations", () => {
   })
 
   it("bounds a saturated pending queue containing only outcome evidence", async () => {
-    // Admission bounds are independent of wall-clock store timeout recovery.
     vi.useFakeTimers()
     try {
       let releaseActive!: () => void
@@ -3957,7 +3951,6 @@ describe("Agent Invocations", () => {
   })
 
   it("requeues an in-flight earliest fatal observation when its write fails", async () => {
-    // This test covers retry ordering and the count limit, not the wall-clock flush deadline.
     vi.useFakeTimers({ toFake: ["Date"] })
     try {
       let releaseFatal!: () => void
@@ -5274,7 +5267,6 @@ describe("Agent Invocations", () => {
     const store: AgentInvocationStore = {
       ...memory,
       async update(id, input, claimId) {
-        // A D1 primary in another region needs several round trips for one update.
         if (input.status === "running") await new Promise(resolve => setTimeout(resolve, 1_200))
         return memory.update(id, input, claimId)
       },
@@ -5292,7 +5284,6 @@ describe("Agent Invocations", () => {
     let attempts = 0
     const open = vi.fn(async () => {
       attempts++
-      // A lazy journal loads its driver and creates tables on first use, which can take longer than one operation.
       await new Promise(resolve => setTimeout(resolve, 100))
       if (attempts === 1) throw new Error("first open failed")
     })
@@ -6033,7 +6024,6 @@ describe("Agent Invocations", () => {
   it("applies the SQLite count limit only on sampled prunes", async () => {
     const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-sampled-retention-"))
     const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
-    // 200 records sample the count limit on 1 in 2 prunes.
     const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: 200 })
     const timestamp = new Date().toISOString()
     const terminalCount = async () => Number((await client.execute(`SELECT count(*) AS count FROM vitehub_agent_invocations

@@ -18,13 +18,8 @@ import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from 
 import type { Dialect, HubDatabaseOptions } from "./config.ts"
 import type { MigrationsMove, SchemaMove } from "./database.ts"
 
-/**
- * The Drizzle ORM and Kit versions that `@vite-hub/database` accepts. Not `^1.0.0-rc.5`: Drizzle publishes snapshot
- * builds such as `1.0.0-rc.5-ab785fc`, which that range allows and which sort above the release.
- */
 const drizzleRange = "1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"
 
-/** The command that runs a package binary, from the install command. */
 function runner(installCommand: string): string {
   if (installCommand.startsWith("pnpm")) return "pnpm"
   if (installCommand.startsWith("yarn")) return "yarn"
@@ -56,7 +51,6 @@ function dataFollowUps(run: string, input: { database?: DatabasePlan, migrations
         ? { message: `Run \`${run} nuxt build\`, then record the baseline on D1 with \`${run} wrangler d1 migrations apply <database-name> --remote --config .output/server/wrangler.json\`. Check first with \`migrations list\` that only the baseline is pending. For the local SQLite copy, run \`${run} vitehub database migrate\`.` }
         : { message: `Record the baseline with \`${run} vitehub database migrate\`. Run it a second time to check that it applies nothing.` },
     )
-    // NuxtHub applied migrations during the build, except on D1. ViteHub never migrates during the build.
     if (input.database.migrationsDuringBuild && !input.d1) {
       followUps.push(postgres
         ? { message: `NuxtHub applied migrations during the build. After you verify the migration history, you can turn startup migrations back on for your Node server. On other hosts, run \`${run} vitehub database migrate\` before each deploy. See https://vitehub.dev/docs/database/migrations#migrate-when-the-server-starts.` }
@@ -65,7 +59,6 @@ function dataFollowUps(run: string, input: { database?: DatabasePlan, migrations
   }
   if (input.kv) {
     const base = input.cloudflare ? `.vitehub/data/kv-cloudflare/${input.kvBinding}` : ".vitehub/data/kv"
-    // Quote the path because a configured binding may contain shell metacharacters.
     const path = `'${base.replaceAll("'", "'\\''")}'`
     followUps.push({ message: `Copy the local KV data for ${input.cloudflare ? "Node development without a Cloudflare binding" : "the Node fs-lite driver"}: \`mkdir -p ${path} && cp -R .data/kv/. ${path}/\`.${input.cloudflare ? " Binding-backed development (for example workerd) reads the binding instead; import the keys into that development namespace with Wrangler. Repeat the copy if you change vitehub.kv.binding." : ""}` })
   }

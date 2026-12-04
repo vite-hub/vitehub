@@ -90,7 +90,6 @@ interface ParsedDevArgs {
   help: boolean
   message?: string
   payload?: Record<string, unknown>
-  /** `--input`: the Agent Trigger payload as JSON, or `@file` to read it from a file. */
   input?: string
   timeout?: number
   trigger?: string
@@ -824,7 +823,6 @@ function assistantMessage(text: string, index: number): UIMessageLike {
   }
 }
 
-/** The Agent Dev Loop endpoint rejects every request except discovery without the private token. */
 async function devTokenHeaders(target: AgentDevTarget): Promise<Record<string, string>> {
   const token = await readWorkspaceDevToken(target.root, target.tokenOptions)
   return token ? { [workspaceDevTokenHeader]: token } : {}
@@ -1307,7 +1305,6 @@ export function createAgentCliContributor(options?: false | AgentCliContributorO
     {
       description: "Show the AI emulator that answers Agent models under VITEHUB_MODELS=emulate: its rules and recent calls.",
       name: "emulator",
-      // The emulator reader loads the gateway package, so only this command imports it.
       run: async (args, context) => await (await import("./internal/agent-emulator-cli.ts")).runAgentEmulatorCli(args, context),
       usage: "vitehub agent emulator [--url <url>] [--json]",
     },

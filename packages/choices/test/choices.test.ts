@@ -11,7 +11,6 @@ const suppliers = toOptions([{ code: "S1", name: "Vak Supply" }, { code: "S2", n
   value: item => item.code,
 })
 
-/** A word gateway whose `ask()` calls you can read: `ask.mock.calls[0]` is `[state, questions, options]`. */
 function spiedGateway() {
   const gateway = wordGateway()
   return { ask: vi.spyOn(gateway, "ask"), gateway }
@@ -58,7 +57,6 @@ describe("defineChoices().resolve()", () => {
 
   it("sets confidence to 0 when the model chooses \"(none)\"", async () => {
     const [, selection] = await forecast().resolve("something else")
-    // The gateway is sure of "(none)", but "(none)" is not an option, so nothing has a probability to report.
     expect(selection?.chart).toMatchObject({ confidence: 0, value: null })
     expect(selection?.chart.ranked.map(item => item.value).sort()).toEqual(["bar", "line"])
   })
@@ -166,7 +164,6 @@ describe("defineChoices() with a model", () => {
 
     const [error, selection] = await inbox.resolve("the queue tab crashes")
     expect(error).toBeUndefined()
-    // The model says 0.9 for Console. The selection reports that probability, not the 0.8 margin over Docs.
     expect(selection?.project).toMatchObject({ confidence: expect.closeTo(0.9, 5), value: "console" })
     expect(JSON.stringify(prompts[0])).toContain("Console: Runs, queues, and logs.")
   })
@@ -249,7 +246,6 @@ describe("defineChoices() with infer", () => {
 })
 
 describe("defineChoices().resolve() onUsage", () => {
-  /** A TypeSafe API that answers every question it gets: "none" for a choice that has it, else the first label. */
   function jevFetch() {
     return vi.fn<typeof globalThis.fetch>(async (_url, init) => {
       const { questions } = JSON.parse(String(init?.body)) as { questions: Record<string, { criteria?: Record<string, unknown>, type: string }> }
@@ -270,7 +266,6 @@ describe("defineChoices().resolve() onUsage", () => {
     const onUsage = vi.fn()
     const [error] = await choices.resolve("supplier 7", { onUsage })
     expect(error).toBeUndefined()
-    // 100 options of a multiple group are 101 questions, more than one 60 KB request.
     const sent = fetch.mock.calls.map(([, init]) => Object.keys(JSON.parse(String(init?.body)).questions).length)
     expect(sent.reduce((sum, count) => sum + count, 0)).toBe(101)
     expect(sent.length).toBeGreaterThan(1)

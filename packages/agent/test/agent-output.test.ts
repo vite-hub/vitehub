@@ -1354,9 +1354,7 @@ describe("agent output helpers", () => {
     const response = new Response("locked")
     const reader = response.body?.getReader()
     await expect(async () => {
-      for await (const _event of streamAgentOutputToEvents(response)) {
-        // Consume the generator until the locked-body failure is raised.
-      }
+      for await (const _event of streamAgentOutputToEvents(response)) {}
     }).rejects.toThrow()
     reader?.releaseLock()
   })

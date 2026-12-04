@@ -136,7 +136,6 @@ async function githubPullRequestTriggerEvent<TRuntimeConfig extends AgentRuntime
   const reviewState = githubPullRequestReviewState(payload)
   let head = pullRequest?.head
   if (!head?.sha) {
-    // Comment deliveries do not include the head commit.
     try {
       const { pullRequest: read } = await readGitHubPullRequest(app, context, command.repository, command.issueNumber, command.installationId)
       if (isRuntimeRecord(read.head)) head = read.head
@@ -175,7 +174,6 @@ async function githubPullRequestTriggerEvent<TRuntimeConfig extends AgentRuntime
   }
 }
 
-/** Runs the `githubPullRequestTrigger()` that matched a delivery. A `Response` finishes the delivery; input starts the Agent. */
 async function runGitHubPullRequestTrigger<TRuntimeConfig extends AgentRuntimeConfig>(
   context: AgentChannelTriggerContext<TRuntimeConfig>,
   pullRequestTriggers: Record<string, GitHubPullRequestTriggerOptions<TRuntimeConfig>>,
@@ -183,7 +181,6 @@ async function runGitHubPullRequestTrigger<TRuntimeConfig extends AgentRuntimeCo
   readEvent: () => Promise<GitHubPullRequestTriggerEvent>,
 ): Promise<Response | GitHubPullRequestTriggerInput> {
   if (!Object.hasOwn(pullRequestTriggers, command.trigger)) return ignored(`pull request trigger "${command.trigger}" no longer exists`)
-  // The Channel delivery journal records which trigger ran and how it answered.
   const delivery = agentChannelDeliveryTracker(context)
   const record = (event: Omit<AgentChannelDeliveryEventInput, "trigger">) => delivery?.event({ ...event, trigger: command.trigger }).catch(() => undefined)
   await record({ type: "trigger.started" })
@@ -209,7 +206,6 @@ async function runGitHubPullRequestTrigger<TRuntimeConfig extends AgentRuntimeCo
   }
 }
 
-/** The command whose request is the trigger's `prompt`, when it returned one. */
 function githubPullRequestTriggerRequest(command: GitHubPullRequestCommand, input: GitHubPullRequestTriggerInput | undefined): GitHubPullRequestCommand {
   return input?.prompt ? { ...command, body: input.prompt } : command
 }
@@ -497,7 +493,6 @@ export function githubEventTriggers<TRuntimeConfig extends AgentRuntimeConfig>(
           return invocation
         }
         let payload = inputPayloadOrBody(input)
-        // GitHub only: Forge payloads do not mark the Agent's own pushes as bot pushes.
         const branchEvent = options.reconcile && !services
           ? pullRequestBranchEvent(maybeString(inputGithubFacts(input)?.event) || (isRuntimeRecord(payload?.pull_request) ? "pull_request" : undefined), payload)
           : undefined
@@ -566,7 +561,6 @@ export function githubEventTriggers<TRuntimeConfig extends AgentRuntimeConfig>(
           if (isResponse(result)) return result
           triggerInput = result
         }
-        // A queued trigger reads the pull request when it runs, not when GitHub delivers the event.
         const metadata = command.trigger && ownership ? {} : await githubPullRequestMetadata(app, context, command, options, payload, services)
         const pullRequestContext = githubPullRequestRunContext(command, {
           ...options,

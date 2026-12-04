@@ -4,7 +4,6 @@ import { join, resolve } from "node:path"
 
 import { expect, it, vi } from "vitest"
 
-// Nitro prerenders with a second Rolldown build that has no Vite plugins. KV must still give it the app's config.
 it("prerenders a Nuxt route that uses KV with the configured store", async () => {
   const cache = resolve(import.meta.dirname, "../../../.cache")
   await mkdir(cache, { recursive: true })
@@ -49,7 +48,6 @@ export default {
     }
 
     await expect(readFile(join(root, ".output/public/probe"), "utf8")).resolves.toBe("prerendered")
-    // Without the config, the prerender falls back to the default fs-lite folder.
     expect(existsSync(join(root, ".data/prerender-kv"))).toBe(true)
     const output = messages.join("\n")
     expect(output).not.toContain("#vitehub/kv/config")

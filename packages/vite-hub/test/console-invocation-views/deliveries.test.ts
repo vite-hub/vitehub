@@ -36,7 +36,6 @@ describe("Agent Invocation channel deliveries", () => {
       expect(invocationActivityTitle(invocationActivities(value)[0]!)).toBe(title);
       expect(invocationActivities(value)[0]?.status).toBe("failed");
       const row = show(value).get('[data-kind="delivery"]');
-      // The captured reply stays visible as the row body, outside the collapsed details.
       const body = row.find(".vh-invocation-delivery__body");
       expect(body.exists() ? body.text() : undefined).toBe(content);
       if (content) expect(body.element.parentElement).toBe(row.element);
@@ -99,7 +98,6 @@ describe("Agent Invocation channel deliveries", () => {
       await openWork(wrapper);
       const deliveries = receipts(wrapper);
       expect(deliveries.map(item => item.get(".vh-invocation-event__title").text())).toEqual(["Status updated", "Reply sent"]);
-      // A status update stays in the work log; the reply receipt keeps no second copy of the answer.
       expect(deliveries[0]!.get(".vh-invocation-delivery__body").text()).toBe("Working on it.");
       expect(deliveries[1]!.text()).not.toContain("412 kcal");
       expect(wrapper.get('[data-kind="system"] .vh-invocation-event__title').text()).toBe("Configured meal-logger with 2 capabilities");
@@ -114,7 +112,6 @@ describe("Agent Invocation channel deliveries", () => {
         message("assistant", "Done."),
       ]));
       expect(wrapper.text()).toContain("Done.");
-      // A delivered reply that differs from the answer is what the user saw, so it stays outside the collapsed work.
       const answers = deliveredContent === "Done." ? ["Done."] : [deliveredContent, "Done."];
       expect(messageBodies(wrapper, "assistant")).toEqual(answers);
       expect(messageAuthors(wrapper).slice(1)).toEqual(answers.map(() => "Assistant"));

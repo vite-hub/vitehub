@@ -31,9 +31,6 @@ function splitCombinedSetCookie(value: string | null): string[] {
     if (value.slice(index, index + 8).toLowerCase() === "expires=") inExpires = true
     if (inExpires && character === ";") inExpires = false
     if (character !== ",") continue
-    // A cookie boundary is a comma followed by a cookie name and equals sign.
-    // Check this before the Expires state so dates without a trailing semicolon
-    // still allow the next cookie to be forwarded separately.
     const remainder = value.slice(index + 1)
     if (/^\s*[!#$%&'*+.^_`|~0-9A-Za-z-]+=/.test(remainder)
       && isKnownCookieAttribute(value.slice(start, index), /^\s/.test(remainder))) {
@@ -53,9 +50,6 @@ function isKnownCookieAttribute(cookie: string, hasBoundaryWhitespace: boolean):
   if (!attributes?.length) return true
   const known = new Set(["expires", "max-age", "domain", "path", "samesite", "secure", "httponly", "partitioned", "priority"])
   if (!attributes.every(attribute => known.has(attribute.slice(1).trim().split(/[=\s]/, 1)[0]!.toLowerCase()))) return false
-  // A comma without whitespace can be part of a value-bearing attribute
-  // (for example, `Path=/a,x=1`). Keep it intact unless the attribute is a
-  // flag, where compact combined-cookie boundaries are unambiguous.
   const lastAttribute = attributes.at(-1)!.slice(1).trim()
   const lastSemicolon = cookie.lastIndexOf(";")
   if (lastSemicolon >= 0 && cookie.slice(lastSemicolon + 1).includes(",") && !/^expires\s*=/i.test(lastAttribute)) return false

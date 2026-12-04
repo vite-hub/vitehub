@@ -171,7 +171,6 @@ it.each(["preparation", "provider-preparation", "provider"] as const)("signals i
     expect(onInputHandoff).not.toHaveBeenCalled()
     if (stage === "provider") {
       event.onDispatch?.()
-      // A recovery Workflow can reuse the event without taking input ownership again.
       event.onDispatch?.()
     }
     throw failure

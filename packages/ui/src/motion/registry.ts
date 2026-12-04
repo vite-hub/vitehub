@@ -11,7 +11,6 @@ export const motionStateAttributes = [
   "data-state",
   "data-checked",
   "data-open",
-  // A native `<details>` opens and closes with its `open` attribute.
   "open",
   "data-leaving",
 ] as const;

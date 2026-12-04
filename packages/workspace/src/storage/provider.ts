@@ -109,7 +109,6 @@ export function resolveGitHubWorkspaceStore(
   assertNoGitHubRepositoryKey(config)
   const branch = gitHubWorkspaceOption(config.branch)
     ?? readEnv(env, "VITEHUB_WORKSPACE_GITHUB_BRANCH")
-  // An empty root is the repository root.
   const root = config.root === "" ? "" : gitHubWorkspaceOption(config.root)
     ?? readEnv(env, "VITEHUB_WORKSPACE_GITHUB_ROOT")
   return {
@@ -128,13 +127,11 @@ export function resolveGitHubWorkspaceStore(
   }
 }
 
-// `BLOB_STORE_ID` marks a project connected to a store through Vercel OIDC.
 export function hasVercelWorkspaceBlobEnv(env: Record<string, string | undefined>): boolean {
   return Boolean(readEnv(env, "BLOB_STORE_ID", "BLOB_READ_WRITE_TOKEN"))
 }
 
 const workspaceStoreDrivers = new Set<unknown>(["cloudflare", "github", "local", "memory", "vercel"])
-/** Driver names that ViteHub renamed to the host name. */
 const renamedWorkspaceStoreDrivers = new Map([["cloudflare-artifacts", "cloudflare"], ["vercel-blob", "vercel"]])
 
 export function normalizeWorkspaceStoreOptions(
@@ -148,7 +145,6 @@ export function normalizeWorkspaceStoreOptions(
   const env = input.env || process.env
   const hosting = input.hosting || ""
 
-  // A `root` once made a Store without `driver` a local Store, so the former `provider` key would pick it silently.
   if (store && Object.hasOwn(store, "provider") && store.driver === undefined) {
     // SAFETY: An app config without types still passes the former `provider` key.
     const provider = (store as { provider?: unknown }).provider

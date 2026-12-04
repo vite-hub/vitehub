@@ -25,7 +25,6 @@ const hostWorkspaceSchema = v.union([
   v.object({ paths: v.array(v.string()), repository: v.string(), revision: v.string() }),
   v.object({ content: v.string(), path: v.string(), provenance: v.optional(v.object({ source: sourceLabelSchema })), revision: v.string(), size: v.number() }),
 ])
-/** The ref that a session's files are compared with. */
 const baseRef = "main"
 
 async function consoleInvocationWorkspaceHandler(event: ConsoleRequestEvent): Promise<WorkspaceDescriptor | WorkspaceFileResponse> {
@@ -36,7 +35,6 @@ async function consoleInvocationWorkspaceHandler(event: ConsoleRequestEvent): Pr
   const requestedRef = stringValue(url.searchParams.get("ref"))
   const requestedRevision = stringValue(url.searchParams.get("revision"))
   const historyRequested = url.searchParams.get("history") === "1"
-  // A host that inspects Workspaces itself owns the snapshot of each invocation.
   const inspect = getAgentHostWorkspaceInspector(agentHostWorkspaceRoute)
   if (inspect && !requestedRevision && !historyRequested) {
     const response = await inspect(id, path ?? undefined)
@@ -50,7 +48,6 @@ async function consoleInvocationWorkspaceHandler(event: ConsoleRequestEvent): Pr
     .map(entry => v.safeParse(configurationSchema, entry.attributes?.["vitehub.agent.configuration"]))
     .find(result => result.success)
   const recorded = configuration?.success ? configuration.output.workspace : undefined
-  // A run that recorded the revision of its files opens that revision. The mounted files are only a fallback.
   const revisionId = requestedRevision ?? recorded?.revision
   if (!recorded) throw failure(404, "This run did not record its Workspace. Open a newer run to inspect its mounted files.")
   const name = recorded.name

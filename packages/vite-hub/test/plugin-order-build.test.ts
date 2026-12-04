@@ -7,7 +7,6 @@ import { join, resolve } from "node:path"
 import { createBuilder, resolveConfig } from "vite"
 import { describe, expect, it } from "vitest"
 
-// Generated server modules also import the package, so use one built module graph for request grants.
 import { vitehub } from "vite-hub"
 import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts"
 import { operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
@@ -107,7 +106,6 @@ describe("Plugin order with the Nitro Vite plugin", () => {
   ])("fails with a coded error when Nitro has %s", async (_name, config) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-plugin-order-"))
     try {
-      // A Nitro version with such a hook leaves ViteHub no way to run it later exactly once.
       const nitroInit = { name: "nitro:init", config } as never
       await expect(resolveConfig({ configFile: false, plugins: [nitroInit, vitehub({ host: "node" })], root }, "build"))
         .rejects.toMatchObject({ code: "VITE_HUB_R0135", message: expect.stringContaining("Put vitehub() before nitro()") })

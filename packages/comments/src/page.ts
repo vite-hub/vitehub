@@ -42,7 +42,6 @@ export function normalizeCommentPage(path: string): string {
 
 /** The Realtime document id of the presence room of a page: `pages/<hash>`, a safe Workspace path for any page. */
 export function commentRoom(page: string): string {
-  // Two FNV-1a passes with different seeds: 64 bits, so page rooms do not collide in practice.
   let a = 0x811C9DC5
   let b = 0x01000193 ^ 0x5BD1E995
   for (let index = 0; index < page.length; index++) {

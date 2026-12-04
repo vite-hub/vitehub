@@ -20,7 +20,6 @@ function stream() {
   return { get output() { return output }, write: (chunk: string | Uint8Array) => { output += String(chunk) } }
 }
 
-/** Sends a CLI `fetch` through the dev server middlewares, as Vite would. */
 function middlewareFetch(handlers: Connect.NextHandleFunction[]): typeof fetch {
   return async (input, init) => {
     const url = new URL(String(input))

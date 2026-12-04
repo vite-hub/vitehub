@@ -172,7 +172,6 @@ describe("agent capability runtime", () => {
       prepare: undefined,
       subset: () => files(ref, content, [".agents/skills/deploy/SKILL.md"]),
     })
-    // A Source with `materialize: "none"` gets Skill Sources mounted inside it, such as `portal/.agents/skills`.
     const sources = withSourceSkills({ portal: source("main", "support", "none") })
     expect(Object.keys(sources).filter(key => key !== "portal").length).toBeGreaterThan(0)
     const definition = defineWorkspace({ store: { driver: "memory" }, sources })
@@ -1024,7 +1023,6 @@ describe("agent capability runtime", () => {
       expect(write).not.toHaveBeenCalled()
       await expect(workspace.fs.exists(".agents/skills/agent-browser/SKILL.md")).resolves.toBe(false)
       const driver = { kind: "provider", provider: "codex", launch }
-      // Agent Invocations pass the Driver wrapped with its runtime metadata.
       for (const agentDriver of [driver, { driver }]) {
         for (const capability of [browser(), browser({ runtime: "external" })]) {
           const external = await resolveAgentCapabilities({ capabilities: [capability] }, runtime(), {}, workspace as never, "write", {
@@ -2739,7 +2737,6 @@ describe("agent capability runtime", () => {
   it("runs model-backed capability lifecycle once per agent run", async () => {
     vi.doMock("ai", () => ({
       jsonSchema: vi.fn(schema => schema),
-      // This SDK double executes fixture responses without invoking a language model.
       wrapLanguageModel: ({ model }: { model: unknown }) => model,
       ToolLoopAgent: class {
         async generate() {
@@ -2773,7 +2770,6 @@ describe("agent capability runtime", () => {
   it("does not close model-backed capability contexts twice when cleanup fails", async () => {
     vi.doMock("ai", () => ({
       jsonSchema: vi.fn(schema => schema),
-      // This SDK double executes fixture responses without invoking a language model.
       wrapLanguageModel: ({ model }: { model: unknown }) => model,
       ToolLoopAgent: class {
         async generate() {
@@ -2808,7 +2804,6 @@ describe("agent capability runtime", () => {
   it("does not run invocation-scoped capability phases during agent resolution", async () => {
     vi.doMock("ai", () => ({
       jsonSchema: vi.fn(schema => schema),
-      // This SDK double executes fixture responses without invoking a language model.
       wrapLanguageModel: ({ model }: { model: unknown }) => model,
       ToolLoopAgent: class {
         async generate() {

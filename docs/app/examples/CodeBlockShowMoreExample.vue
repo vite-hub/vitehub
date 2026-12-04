@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { useHighlightedCode } from "@vite-hub/ui";
 
-// The closing script tag is escaped so the SFC parser does not end this block early.
 const code = `<script setup lang="ts">
 import { Chat } from "@ai-sdk/vue";
 import { ref } from "vue";

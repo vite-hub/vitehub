@@ -159,7 +159,6 @@ export function babysitterModelAdmission(accepting: boolean, snapshot: Pick<Snap
   return accepting && !(snapshot.progressBudget?.exhausted && snapshot.progressBudget.head === snapshot.pr?.head?.sha);
 }
 
-/** Sums the cached per-invocation maxima for a budget window. */
 function sumInvocationInputTokens(usage: Map<string, { updatedAt: number; tokens: number }>, since: number): number {
   let total = 0;
   for (const entry of usage.values()) if (entry.updatedAt >= since) total += entry.tokens;

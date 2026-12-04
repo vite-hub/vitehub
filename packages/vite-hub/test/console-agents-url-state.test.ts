@@ -42,7 +42,6 @@ afterEach(() => {
 })
 
 async function mountAgents(path: string) {
-  // Nothing loads, so the page keeps the route of the test.
   mocks.request.mockImplementation(() => new Promise(() => {}))
   const router = createRouter({
     history: createMemoryHistory(),

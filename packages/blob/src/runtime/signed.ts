@@ -7,7 +7,6 @@ import { blob } from "./storage.ts"
 
 type RouteRequest = Request & { context?: { params?: { _?: string } } }
 
-// Nitro exposes its raw catch-all on the Request. A direct Fetchable call reads the path after the route.
 function signedPath(request: RouteRequest): string {
   const param = request.context?.params?._
   if (param !== undefined) return param
@@ -62,8 +61,6 @@ export async function handleSignedBlobRequest(request: Request): Promise<Respons
  * without Standard Context. A direct call can use its `fetch`.
  */
 const signedRoute: EventHandlerWithFetch = defineHandler((event) => {
-  // H3 adds the headers that middleware set before this route over the returned Response. A signed link expires,
-  // so drop an earlier Cache-Control and keep the private policy of `serve()`.
   event.res.headers.delete("cache-control")
   return handleSignedBlobRequest(event.req)
 })

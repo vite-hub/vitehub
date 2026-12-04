@@ -1,5 +1,3 @@
-// The fixture: buttons "Before" and "After" around a collapsible. Its trigger is the button "Show details", and its
-// content holds the text "Trace details" and the button "Copy trace". It starts closed.
 const press = key => page => page.keyboard.press(key);
 const clickTrigger = page => page.getByRole("button", { name: "Show details" }).click();
 

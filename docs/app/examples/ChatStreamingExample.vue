@@ -17,7 +17,6 @@ const status = ref<ChatStatus>("ready");
 let timeout: ReturnType<typeof setTimeout> | undefined;
 let interval: ReturnType<typeof setInterval> | undefined;
 
-// Simulate the states that `useChat()` reports while a response streams.
 function streamReply() {
   if (status.value !== "ready") return;
   status.value = "submitted";

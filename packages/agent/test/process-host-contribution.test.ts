@@ -28,7 +28,6 @@ afterEach(async () => {
 
 const workerSource = `import { defineAgent } from "vite-hub/agent"\nimport { worker } from "@acme/host/worker"\nexport default defineAgent({ extends: worker })\n`
 
-/** A project with a package that declares `./worker` as a process host subpath in package.json. */
 async function hostPackageRoot(prefix: string) {
   const root = await mkdtemp(join(tmpdir(), prefix))
   roots.push(root)
@@ -391,7 +390,6 @@ describe("generated process hosts", () => {
     expect(await readFile(join(root, ".vitehub/agent/process-hosts-plugin.ts"), "utf8")).toContain("setTimeout(() => host.start(), 0)")
     expect(await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")).toContain("export const agentProcessHostState = () => chatStateFromLibsql()")
     expect(await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")).toContain('"journalMode":"delete"')
-    // The drain and health routes are Fetchables. Run them with a stub host.
     const host = { health: async () => ({ agents: {}, status: "healthy" }), status: () => "accepting" }
     for (const [file, body] of [["process-hosts-drain.ts", { status: "accepting" }], ["process-hosts-health.ts", { agents: {}, status: "healthy" }]] as const) {
       const source = await readFile(join(root, ".vitehub/agent", file), "utf8")

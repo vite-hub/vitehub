@@ -298,8 +298,6 @@ export async function githubPullRequestMetadata<TRuntimeConfig extends AgentRunt
   }
   catch (error) {
     const reason = error instanceof Error && error.message ? error.message : "unknown"
-    // The pull request Workspace checks out the head SHA, so the run cannot continue without it.
-    // Only an already admitted delivery is retried by the webhook queue.
     if (githubPullRequestWorkspacePolicy(options).enabled) {
       const tokenReason = tokenError === undefined ? "" : ` (the GitHub App token request failed first: ${tokenError instanceof Error ? tokenError.message : String(tokenError)})`
       throw agentDiagnostics.AGENT_R0370({
@@ -474,7 +472,6 @@ export async function githubPullRequestMatchesFilter<TRuntimeConfig extends Agen
   const value = githubPullRequestFilterContext(payload)
   const needsAuthor = services?.kind === "gitlab" && Boolean(filter?.author || options.when) && !value.author
   if (!matchesGitHubPullRequestFilter(value, { ...filter, ...(needsAuthor ? { author: undefined } : {}), base: undefined, head: undefined, draft: undefined, fork: undefined })) return false
-  // Comment webhooks only include a PR link. Fetch PR-only fields when needed.
   if ((services || !isRuntimeRecord(payload.pull_request)) && payload.issue?.pull_request
     && (filter?.base || filter?.head || filter?.draft || filter?.fork || options.when || needsAuthor)) {
     const repository = value.repository
@@ -496,7 +493,6 @@ export async function githubPullRequestMatchesFilter<TRuntimeConfig extends Agen
       }
       catch {
         // Missing metadata fails configured PR-only rules below. Callbacks still
-        // receive webhook-native fields, with unavailable PR-only fields undefined.
       }
     }
   }

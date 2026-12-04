@@ -1,4 +1,3 @@
-// The root entry and the generated access middleware import this module. Keep it free of Better Auth imports.
 import { ownAccessHandlerMeta, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
 import { isRecord } from "@vite-hub/internal/object"
 

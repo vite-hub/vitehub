@@ -162,7 +162,6 @@ it("copies only the published sources that deployment files name, without dotenv
   ])
   await expect(readFile(bundleFile, "utf8")).resolves.toContain("./.vitehub/workflow/sources/0/app/server/agents/review/workspace")
 
-  // A bundle that names the whole app root still does not deploy dotenv files.
   const rootBundleFile = join(rootDir, "root-deployment", "index.mjs")
   const rootSourcesDir = join(rootDir, "root-deployment", "sources")
   await mkdir(dirname(rootBundleFile), { recursive: true })
@@ -1316,7 +1315,6 @@ it.each(["installed", "pnpm"])("reads installed dependencies in place when the p
   ])
   const aliases = { "vite-hub/runtime": runtime }
 
-  // Workflow requests the project root and its server directory beside the alias targets.
   const retained = await retainProviderOutputSources({
     artifactDir: join(rootDir, ".vitehub", "workflow-generations", "one", "sources"),
     paths: [...providerOutputAliasSources(aliases, [rootDir]), rootDir, join(rootDir, "server"), handler],
@@ -1479,7 +1477,6 @@ it("retains modules that a generated registry imports through its symlinked gene
     writeFile(join(generationDir, "sandbox-task-definitions", "analyze.mjs"), "export default { name: \"analyze\" }\n"),
   ])
   await symlink(generationDir, runtimeDir, process.platform === "win32" ? "junction" : "dir")
-  // Nuxt gives Vite the `app` folder as its root, so the project's `.vitehub` folder is outside the configured root.
   const appDir = join(rootDir, "app")
   await mkdir(appDir)
   await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: "app", private: true, type: "module" }))

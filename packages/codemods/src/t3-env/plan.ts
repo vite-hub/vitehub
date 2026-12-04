@@ -23,7 +23,6 @@ export interface T3Plan {
   followUps: Array<{ key?: string, message: string }>
 }
 
-/** Runs the schema on a missing value: optional schemas pass, and a schema with a default returns it. */
 async function validateMissing(schema: unknown): Promise<{ passes: boolean, value?: unknown }> {
   const standard = isRecord(schema) ? schema["~standard"] : undefined
   const validate = isRecord(standard) ? standard.validate : undefined
@@ -50,8 +49,6 @@ export function envPathOf(key: string, section: EnvField["section"]): string {
 
 /** Plans one Env declaration for each `createEnv()` key. */
 export async function planT3Env(options: T3EnvOptions, cwd: string): Promise<T3Plan> {
-  // JSON Schema describes value shapes. Parser compatibility needs manual review for every schema,
-  // including libraries and wrappers that schemaIssues() does not recognize.
   const plan: T3Plan = {
     fields: [],
     followUps: [{ message: 'Check every migrated variable with missing and invalid values before using the app. Env uses its own parsers; the original coercion, catch() fallbacks, refinements, and transforms are not preserved. For example, z.coerce.boolean() reads "false" as true, while env.boolean() returns false. Keep equivalent parsing and invalid-value fallback handling where code reads a value.' }],
@@ -117,7 +114,6 @@ export async function planT3Env(options: T3EnvOptions, cwd: string): Promise<T3P
         field.default = defaultValue
       }
       const issues = schemaIssues(schema).get("") ?? []
-      // Env rejects an empty required value, so min(1) on a required string needs no follow-up.
       const constraints = [...constraintNotes(leaf).filter(note => !(note === "minimum length 1" && field.required)), ...issues]
       if (constraints.length) {
         follow(`${key}: Env does not keep ${constraints.join(", ")}. Check the value where code reads it, or use envSchema() with a .env.example for length, range, integer, and URL checks.`)

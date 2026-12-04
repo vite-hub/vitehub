@@ -16,7 +16,6 @@ function stream(parts: unknown[]) {
   return { stream: new ReadableStream({ start(controller) { for (const part of parts) controller.enqueue(part); controller.close() } }) }
 }
 
-// The model asks for one refund when the person asks for it. Else, and after a tool result or a refusal, it answers with text.
 function scriptedModel(prompts: Prompt[], refundCalls: number) {
   return {
     async doStream(options: { prompt: Prompt }) {

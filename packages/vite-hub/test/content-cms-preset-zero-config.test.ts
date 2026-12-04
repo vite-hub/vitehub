@@ -8,7 +8,6 @@ import { describe, expect, it } from "vitest"
 import { vitehub } from "../src/index.ts"
 import { contentDefinition, createProject, path, runCli, server, serverBuild, type RunResult } from "./support/content-cms.ts"
 
-// Own file, so its Workspace and Database runtime state does not mix with content-cms-preset.test.ts.
 describe("Content cms preset with only server/content.ts and vitehub({ host })", () => {
   it("turns on Workspace, Database, and Blob and uses the implicit default Database", async () => {
     const root = await createProject({
@@ -16,7 +15,6 @@ describe("Content cms preset with only server/content.ts and vitehub({ host })",
       "server/content.ts": contentDefinition,
       "src/server.ts": server,
     })
-    // The default libSQL file and Blob directory are relative to the working directory, as when the app runs.
     process.chdir(root)
     const zeroConfig = () => vitehub({ host: "node" })
     process.env.PATH = `${join(import.meta.dirname, "../node_modules/.bin")}${delimiter}${path}`

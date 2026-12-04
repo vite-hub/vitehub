@@ -671,7 +671,6 @@ async function observeRetainedWorkspaceRevision(workspace: Workspace, options?: 
     return { revision: revision.id, files: new Map(entries.filter(entry => entry.type === "file").map(entry => [entry.path, entry])) }
   }
   catch {
-    // Optional revision metadata must not prevent a Session from opening.
     return undefined
   }
 }
@@ -951,8 +950,6 @@ async function materializeWorkspace(
   if (revision && await materializer?.currentRevision({ abortSignal: options?.abortSignal }) !== revision.revision) {
     throw workspaceConflict(`[vitehub] Workspace revision changed while this Session materialized: ${revision.revision}.`)
   }
-  // Setup callbacks and host writes can change bytes, even without changing their size.
-  // Capture the opening baseline from the host after setup has completed.
   const snapshot = captureSnapshot
     ? options?.writeBack === false
       ? await createSnapshotFromEntries(entries, "host-open")
@@ -1031,7 +1028,6 @@ export async function createHostedWorkspaceSession(
       materializedExcludedState = await captureExcludedHostState(host, root, excludedWriteBackPaths, options.abortSignal)
   }
   catch (error) {
-    // The caller deletes a disposable target, so restoring it only repeats the full copy.
     if (attachedState || !setupMutatedHost || options.disposableTarget) throw error
     try {
       host.detachAbortSignal?.()
@@ -1048,7 +1044,6 @@ export async function createHostedWorkspaceSession(
     throw error
   }
   let baseline = materialization.snapshot
-  // Only revision materializers provide the publication conflict checks below.
   let baseRevision = resolveWorkspaceRevisionMaterializer(workspace) ? materialization.revision : undefined
   const excludedState = attachedState
     ? existingExcludedState
@@ -1258,7 +1253,6 @@ export async function createHostedWorkspaceSession(
       abortSignal?.throwIfAborted()
       host.detachAbortSignal?.()
       if (options.disposableTarget) {
-        // close() never writes to the Workspace. It only restores the target, which the caller deletes.
         closed = true
         return
       }

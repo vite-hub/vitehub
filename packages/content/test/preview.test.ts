@@ -45,7 +45,6 @@ async function historyWorkspace() {
   return name
 }
 
-/** One published post whose draft has a different title, plus a draft-only post. */
 async function setup() {
   vi.stubEnv("VITEHUB_CONTENT_KEY", key)
   const workspace = await historyWorkspace()
@@ -63,7 +62,6 @@ async function setup() {
   return { content, posts }
 }
 
-/** Enable preview on a throwaway request and return the Cookie header a browser would send. */
 async function previewCookie(content: Pick<Awaited<ReturnType<typeof setup>>["content"], "preview">, options?: { maxAge?: number }) {
   const { setCookie } = await content.preview.enable(new Request("https://site.test/_vitehub"), options)
   return setCookie.split(";", 1)[0]!
@@ -73,7 +71,6 @@ function tokenOf(cookie: string): string {
   return cookie.slice(contentPreviewCookieName.length + 1)
 }
 
-/** The frontmatter title of a `/api/content/get` response. */
 async function titleOf(response: Response): Promise<unknown> {
   const body: unknown = await response.json()
   return Reflect.get(Object(Reflect.get(Object(body), "data")), "title")
@@ -83,7 +80,6 @@ function contentApp(content: Awaited<ReturnType<typeof setup>>["content"]) {
   return new H3().all("/api/content/**", defineContentHandler(content))
 }
 
-/** The form a preview frame posts, for `token`, with `title` on screen for posts/hello. */
 function frameForm(token: string, title = "On screen"): string {
   return new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify({ token, document: { collection: "posts", id: "hello", data: { title } } }) }).toString()
 }
@@ -203,13 +199,11 @@ describe("content preview", { timeout: 30_000 }, () => {
     const run = vi.spyOn(content.preview, "run")
     const app = new H3()
       .get("/blog/hello", async event => {
-        // Route rule headers, such as an swr rule's, must not make a draft response public.
         event.res.headers.set("cache-control", "s-maxage=60")
         return { bypass: shouldBypassCache(), title: (await posts.get("hello"))?.data.title }
       })
       .get("/posts", defineCollectionHandler({ ...posts, access: "public" }))
       .all("/api/content/**", defineContentHandler(content))
-    // The shape of a Nitro 3 app: plugins may replace the fetch entry before presets read it.
     const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app }
     defineContentPreviewPlugin(content)(nitroApp)
 
@@ -255,7 +249,6 @@ describe("content preview", { timeout: 30_000 }, () => {
     const load = vi.fn(async () => content)
     defineContentPreviewPlugin(load)(nitroApp)
 
-    // The generated plugin passes a loader, so a server without preview requests never loads server/content.ts.
     expect(await (await nitroApp.fetch(new Request("https://site.test/blog/hello"))).json()).toEqual({ bypass: false, title: "Published" })
     expect(shouldBypassCache()).toBe(false)
     expect(load).not.toHaveBeenCalled()
@@ -324,7 +317,6 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect(response.status).toBe(200)
     expect(response.headers.get("cache-control")).toBe("private, no-store")
     expect(response.headers.get("x-robots-tag")).toBe("noindex, nofollow")
-    // The draft-only post "new" stays out of the list: the token signs "hello" only.
     expect(await response.json()).toEqual({
       url: "https://site.test/blog/hello",
       method: "GET",
@@ -335,7 +327,6 @@ describe("content preview", { timeout: 30_000 }, () => {
       published: "Published",
       stored: "Draft",
     })
-    // The same form without a document renders the stored draft of "hello".
     expect(await (await frame({ token })).json()).toMatchObject({ get: "Draft", list: ["Draft"] })
     expect((await posts.get("hello", { ref: "draft" }))?.data.title).toBe("Draft")
     expect((await posts.get("hello"))?.data.title).toBe("Published")
@@ -423,37 +414,31 @@ describe("content preview", { timeout: 30_000 }, () => {
     const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app }
     defineContentPreviewPlugin(content)(nitroApp)
     const { token } = await content.preview.sign({ collection: "posts", id: "hello" })
-    // A browser does not send the fragment.
     const frame = (url: string, headers: Record<string, string> = {}) => nitroApp.fetch(new Request(url.startsWith("/") ? `https://site.test${url}` : url.split("#", 1)[0]!, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin", origin: "https://site.test", cookie: "prefs=1", ...headers },
       body: frameForm(token),
     }))
 
-    // A locale redirect: a 307 to its Location with the next hop. The page saw a GET with the browser's own cookies.
     const first = await frame(`/blog/old?${contentPreviewFrameParameter}`)
     expect(first.status).toBe(307)
     expect(first.headers.get("location")).toBe(`https://site.test/en/blog/hello?${contentPreviewFrameParameter}=1`)
     expect(first.headers.get("cache-control")).toBe("private, no-store")
     expect(seen).toEqual([{ url: "https://site.test/blog/old", method: "GET", cookie: "prefs=1", type: null, frame: "hello" }])
-    // A relative canonical redirect keeps its query as it is written and its fragment, and every Set-Cookie unchanged.
     const second = await frame(first.headers.get("location")!)
     expect(second.status).toBe(307)
     expect(second.headers.get("location")).toBe(`https://site.test/blog/hello?q=a%20b&flag&${contentPreviewFrameParameter}=2#top`)
     expect(second.headers.getSetCookie()).toEqual(["session=abc; Path=/; HttpOnly", "__Host-id=1; Secure; Path=/", "admin=; Path=/admin; Expires=Thu, 01 Jan 1970 00:00:00 GMT"])
     expect(await second.text()).toBe("")
-    // The browser posts the form again: the last page renders the document on screen, with the query it was given.
     const last = await frame(second.headers.get("location")!, { cookie: "prefs=1; session=abc" })
     expect(last.status).toBe(200)
     expect(await last.json()).toEqual({ get: "On screen" })
     expect(seen.at(-1)).toEqual({ url: "https://site.test/blog/hello?q=a%20b&flag", method: "GET", cookie: "prefs=1; session=abc", type: null, frame: "hello" })
-    // No URL of the chain holds the token or the document.
     for (const location of [first, second].map(response => response.headers.get("location")!)) {
       expect(location).not.toContain(token)
       expect(location).not.toContain("On%20screen")
     }
 
-    // Another origin, scheme, or port, a scheme that is not HTTP, and a Location that is not valid get the error page.
     for (const [path, message] of [
       ["/blog/away", "https://other.test, which is another site"],
       ["/blog/http", "http://site.test, which is another site"],
@@ -468,9 +453,7 @@ describe("content preview", { timeout: 30_000 }, () => {
       expect(refused.headers.get("cache-control")).toBe("private, no-store")
       expect(await refused.text()).toContain(message)
     }
-    // X-Forwarded-Host is not this origin: the form never goes there.
     expect((await frame(`/blog/away?${contentPreviewFrameParameter}`, { "x-forwarded-host": "other.test" })).status).toBe(502)
-    // A loop stops at the sixth redirect, whatever hop the browser comes with.
     const hops: number[] = []
     let next = `/blog/loop?${contentPreviewFrameParameter}`
     for (;;) {
@@ -483,10 +466,8 @@ describe("content preview", { timeout: 30_000 }, () => {
       next = response.headers.get("location")!
     }
     expect(hops).toEqual([307, 307, 307, 307, 307, 502])
-    // A status that a browser does not follow is not a redirect.
     expect((await frame(`/blog/not-modified?${contentPreviewFrameParameter}`)).status).toBe(304)
 
-    // Outside a frame the same request keeps the ordinary redirect.
     const outside = await nitroApp.fetch(new Request("https://site.test/en/blog/hello", { headers: { cookie: "prefs=1" } }))
     expect(outside.status).toBe(302)
     expect(outside.headers.get("location")).toBe("../../blog/hello?q=a%20b&flag#top")
@@ -497,7 +478,6 @@ describe("content preview", { timeout: 30_000 }, () => {
     const { content } = await setup()
     const render = vi.fn(async (_request: Request) => {
       const response = new Response(null, { status: 302, headers: { location: "/blog/hello", "set-cookie": "locale=en; Path=/" } })
-      // Older Fetch hosts expose a combined Set-Cookie header without this newer method.
       Object.defineProperty(response.headers, "getSetCookie", { value: undefined })
       return response
     })
@@ -528,7 +508,6 @@ describe("content preview", { timeout: 30_000 }, () => {
     cleanup.push(() => content.dispose())
     const posts = content.collection("posts")
     const pages = content.collection("pages")
-    // A: the post the editor may read. B: another post. C: a page in another collection. Each has a private draft.
     await posts.save("a", { data: { title: "A published" }, body: "A" })
     await posts.save("b", { data: { title: "B published" }, body: "B" })
     await pages.save("c", { data: { title: "C published" }, body: "C" })
@@ -586,7 +565,6 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect(await posted.json()).toEqual({ ...published, a: "A on screen", posts: ["A on screen", "B published"], page: ["a", "b"] })
     expect(await (await frame({ token })).json()).toEqual({ ...published, a: "A draft", posts: ["A draft", "B published"], page: ["a", "b"] })
 
-    // A forged document for B or C is refused whole, and its token does not reveal their stored drafts either.
     for (const document of [
       { collection: "posts", id: "b", data: { title: "Forged" } },
       { collection: "posts", id: "b-unpublished", data: { title: "Forged" } },
@@ -595,13 +573,10 @@ describe("content preview", { timeout: 30_000 }, () => {
     ]) {
       expect((await frame({ token, document })).status).toBe(403)
     }
-    // A form field other than `document` carries nothing into the page.
     expect(await (await frame({ token, documents: [{ collection: "posts", id: "b", data: { title: "Forged" } }] })).json()).toMatchObject({ a: "A draft", b: "B published" })
-    // A token signed for B cannot be moved to A by editing its document part.
     const other = (await content.preview.sign({ collection: "posts", id: "b" })).token.split(".")
     const moved = [other[0], other[1], token.split(".")[2], other[3]].join(".")
     expect((await frame({ token: moved })).status).toBe(403)
-    // A frame token in the preview cookie previews nothing.
     expect(await titleOf(await contentApi.request("/api/content/get/posts/a", { headers: { cookie: `${contentPreviewCookieName}=${token}` } }))).toBe("A published")
   })
 
@@ -669,19 +644,15 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect((await post(field({ token: "garbage" }))).status).toBe(403)
     expect((await post("not a form")).status).toBe(403)
     expect((await post(field({ token, document: { collection: "posts", id: "hello", data: [] } }))).status).toBe(403)
-    // A server-wide cookie token is not a frame token, and a frame token is not a cookie token.
     expect((await post(field({ token: cookieToken }))).status).toBe(403)
     expect((await post(field({ token: `v1.${expires}.${signature}` }))).status).toBe(403)
     expect((await post(field({ token }), { "sec-fetch-site": "cross-site" })).status).toBe(403)
     expect((await post(field({ token }), { origin: "https://evil.test" })).status).toBe(403)
-    // A cookie does not stand in for the form token.
     expect((await post(field({}), { cookie: await previewCookie(content) })).status).toBe(403)
     expect(handler).not.toHaveBeenCalled()
     expect((await post(field({ token }), { "sec-fetch-site": "same-origin" })).status).toBe(200)
-    // A Web Request has a full URL, so a forwarded protocol does not change the origin it is checked against.
     expect((await post(field({ token }), { "sec-fetch-site": "same-origin", origin: "https://site.test", "x-forwarded-proto": "http" })).status).toBe(200)
     expect((await post(field({ token }), { "sec-fetch-site": "same-origin", origin: "http://site.test", "x-forwarded-proto": "http" })).status).toBe(403)
-    // The parameter on a GET grants nothing.
     const page = await nitroApp.fetch(new Request(`https://site.test/blog/hello?${contentPreviewFrameParameter}`))
     expect(page.headers.get("cache-control")).toBeNull()
     vi.useFakeTimers({ now: Date.now() + 3601_000, toFake: ["Date"] })
@@ -695,7 +666,6 @@ describe("content preview", { timeout: 30_000 }, () => {
     defineContentPreviewPlugin(content)(nitroApp)
     const { token } = await content.preview.sign({ collection: "posts", id: "hello" })
     const form = (body: string) => new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify({ token, document: { collection: "posts", id: "hello", data: { title: "On screen" }, body } }) }).toString()
-    /** A body that streams `chunks` one pull at a time, and records how far it was read. */
     function stream(chunks: Uint8Array[], options: { fail?: boolean } = {}) {
       const read = { pulls: 0, cancelled: false }
       const body = new ReadableStream<Uint8Array>({
@@ -715,36 +685,29 @@ describe("content preview", { timeout: 30_000 }, () => {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin", ...headers },
       body,
-      // A streamed request body needs `duplex`.
       duplex: "half",
     }))
     const kib = (count: number) => new Uint8Array(count * 1024).fill(0x61)
 
-    // Chunked, without Content-Length: 40 chunks of 64 KiB stop after 1 MiB, and the rest is cancelled.
     const chunked = stream(Array.from({ length: 40 }, () => kib(64)))
     expect((await post(chunked.body)).status).toBe(403)
     expect(chunked.read.pulls).toBeLessThanOrEqual(18)
     expect(chunked.read.cancelled).toBe(true)
-    // A small declared length is not trusted.
     const dishonest = stream(Array.from({ length: 40 }, () => kib(64)))
     expect((await post(dishonest.body, { "content-length": "10" })).status).toBe(403)
     expect(dishonest.read.pulls).toBeLessThanOrEqual(18)
     expect(dishonest.read.cancelled).toBe(true)
-    // The limit counts bytes, not characters: 400 Ki of "é" is 800 KiB of text, and its form encoding is 2.4 MiB.
     const multibyte = new TextEncoder().encode(form("é".repeat(400 * 1024)))
     expect(multibyte.byteLength).toBeGreaterThan(1024 * 1024)
     expect("é".repeat(400 * 1024).length).toBeLessThan(1024 * 1024)
     expect((await post(stream([multibyte]).body)).status).toBe(403)
-    // A valid form under the limit renders, also when it arrives in many small chunks.
     const valid = new TextEncoder().encode(form("a".repeat(900 * 1024)))
     expect(valid.byteLength).toBeLessThan(1024 * 1024)
     const pieces = Array.from({ length: Math.ceil(valid.byteLength / 4096) }, (_, index) => valid.subarray(index * 4096, (index + 1) * 4096))
     const response = await post(stream(pieces).body)
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ method: "GET" })
-    // A broken body is refused, and the request does not throw.
     expect((await post(stream([kib(1), kib(1), kib(1)], { fail: true }).body)).status).toBe(403)
-    // A form from another site is refused before any of its body is read.
     const foreign = stream([new TextEncoder().encode(form("x"))])
     expect((await post(foreign.body, { "sec-fetch-site": "cross-site" })).status).toBe(403)
     expect(foreign.read).toEqual({ pulls: 0, cancelled: true })
@@ -813,10 +776,6 @@ describe("content preview", { timeout: 30_000 }, () => {
   })
 })
 
-/**
- * Posts A and B and page C, each published and then changed in the draft, plus drafts that were never published. A
- * Nitro 3 app with a page that reads them every way, `/api/content/**`, and a nested request with the same cookie.
- */
 async function publishedSite() {
   vi.stubEnv("VITEHUB_CONTENT_KEY", key)
   const workspace = await historyWorkspace()
@@ -853,15 +812,12 @@ async function publishedSite() {
       c: (await pages.get("c"))?.data.title,
       posts: (await posts.list()).items.map(item => item.data.title),
       hub: (await content.get("/posts/b"))?.data.title,
-      // A route that runs preview itself, and a nested request with the browser's cookie, such as SSR data fetching.
       run: await content.preview.run(event, async () => (await pages.get("c"))?.data.title),
       nested: await titleOf(await nitroApp.fetch(new Request("https://site.test/api/content/get/posts/b", { headers: { cookie } }))),
     }))
-    // A locale redirect to a relative path, then a canonical redirect that keeps its own query and fragment.
     .get("/en", () => redirect("old"))
     .get("/old", () => redirect("/page?lang=en#top", 301))
     .get("/canonical", () => redirect("https://SITE.test/page"))
-    // A fetch() response has immutable headers.
     .get("/frozen", () => Response.redirect("https://site.test/page", 307))
     .get("/away", () => redirect("https://other.test/page?x=1"))
     .all("/api/content/**", defineContentHandler(content))
@@ -880,9 +836,7 @@ describe("published reads with a whole-site preview cookie", { timeout: 30_000 }
     expect(await response.json()).toEqual({ ...published, url: marked })
     expect(response.headers.get("cache-control")).toBe("private, no-store")
     expect(response.headers.get("x-robots-tag")).toBe("noindex, nofollow")
-    // The cookie stays as it is: nothing clears or replaces it.
     expect(response.headers.get("set-cookie")).toBeNull()
-    // The same cookie on a request without the parameter previews the whole site, as before.
     expect(await (await nitroApp.fetch(new Request("https://site.test/page", { headers: { cookie } }))).json()).toEqual({ ...drafts, url: "https://site.test/page" })
     expect(shouldBypassCache()).toBe(false)
   })
@@ -892,23 +846,18 @@ describe("published reads with a whole-site preview cookie", { timeout: 30_000 }
     const api = (referer: string) => nitroApp.fetch(new Request("https://site.test/api/content/get/posts/b", { headers: { cookie, referer } }))
     expect(await titleOf(await api(`https://site.test/page?${contentPreviewPublishedParameter}`))).toBe("B published")
     expect(await titleOf(await api("https://site.test/page"))).toBe("B draft")
-    // Another origin cannot change what this site reads.
     expect(await titleOf(await api(`https://other.test/page?${contentPreviewPublishedParameter}`))).toBe("B draft")
-    // A percent-encoded parameter name still counts.
     expect(await titleOf(await api(`https://site.test/page?${encodeURIComponent(contentPreviewPublishedParameter).replaceAll("-", "%2D")}`))).toBe("B published")
   })
 
   it("keeps redirects of a published request published, and leaves redirects of the cookie session as they are", async () => {
     const { cookie, nitroApp, drafts, published } = await publishedSite()
     const marked = contentPreviewPublishedParameter
-    /** Follows redirects as a browser does: the cookie on every hop, and the Location resolved against the last URL. */
     async function follow(url: string, headers: Record<string, string> = {}) {
       const locations: Array<string | null> = []
       for (;;) {
-        // A browser does not send the fragment.
         const response = await nitroApp.fetch(new Request(url.split("#", 1)[0]!, { headers: { cookie, ...headers } }))
         if (response.status < 300 || response.status >= 400) return { locations, url, body: await response.json() }
-        // Draft and published redirects alike depend on the cookie, so no cache keeps them.
         expect(response.headers.get("cache-control")).toBe("private, no-store")
         locations.push(response.headers.get("location"))
         url = new URL(response.headers.get("location")!, url).href
@@ -923,11 +872,8 @@ describe("published reads with a whole-site preview cookie", { timeout: 30_000 }
     expect((await follow(`https://site.test/canonical?${marked}`)).locations).toEqual([`https://SITE.test/page?${marked}`])
     const frozen = await follow(`https://site.test/frozen?${marked}`)
     expect(frozen).toMatchObject({ locations: [`https://site.test/page?${marked}`], body: { ...published, url: `https://site.test/page?${marked}` } })
-    // A fetch() from the published page is published by its Referer, and so is the page it redirects to.
     expect(await follow("https://site.test/old", { referer: `https://site.test/page?${marked}` })).toMatchObject({ locations: [`/page?lang=en&${marked}#top`], body: published })
-    // Another host gets the redirect unchanged.
     expect(await follow(`https://site.test/away?${marked}`)).toEqual({ locations: ["https://other.test/page?x=1"], url: "https://other.test/page?x=1", body: undefined })
-    // The same cookie without the parameter previews the destination, with the redirects unchanged.
     expect(await follow("https://site.test/en")).toEqual({
       locations: ["old", "/page?lang=en#top"],
       url: "https://site.test/page?lang=en#top",
@@ -944,7 +890,6 @@ describe("published reads with a whole-site preview cookie", { timeout: 30_000 }
       body: new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify({ token, document: { collection: "posts", id: "a", data: { title: "A on screen" }, body: "A typed" } }) }),
     }))
     expect(response.status).toBe(200)
-    // Only A is a draft. B and C, the nested request, and the route's own preview.run() stay published.
     expect(await response.json()).toEqual({ ...published, url: "https://site.test/page", a: "A on screen", aBody: "A typed", posts: ["A on screen", "B published"] })
   })
 
@@ -958,7 +903,6 @@ describe("published reads with a whole-site preview cookie", { timeout: 30_000 }
     ]) {
       expect(await (await nitroApp.fetch(new Request(url))).json()).toEqual({ ...published, url })
     }
-    // A POST with the parameter and a forged form is no frame: without a token it gets 403.
     const forged = await nitroApp.fetch(new Request(`https://site.test/page?${contentPreviewPublishedParameter}&${contentPreviewFrameParameter}`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" },

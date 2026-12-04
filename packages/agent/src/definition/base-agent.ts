@@ -134,7 +134,6 @@ export function agentRequiresWritableWorkspace(options: {
     .some(channel => capabilitiesRequireWritableWorkspace(channel.capabilities))
 }
 
-/** Check Agent Sandbox combinations that cannot run the provider inside the Sandbox. */
 function validateAgentSandbox(
   sandbox: unknown,
   driver: { readonly credentialProfile?: unknown, readonly credentials?: unknown, readonly kind: string, readonly gateway?: unknown, readonly launch?: unknown, readonly toolchain?: unknown },
@@ -221,7 +220,6 @@ export function defineBaseAgent<
     driverKind: driver.kind,
     hasWorkspace: false,
   })
-  // Capabilities and Channels that contribute a Workspace reach this point through createWorkspaceAgentDefinition.
   if (driver.kind === "provider") assertProviderExecutionOptions(driver.provider, { ...driver, sandbox })
   if (sandbox !== undefined) validateAgentSandbox(sandbox, driver, { hasWorkspace: Boolean(workspace) })
   const modelGateway = driver.kind === "model" ? driver.gateway : undefined
@@ -264,7 +262,6 @@ export function defineBaseAgent<
             toolchain: driver.toolchain,
             workspaceWrite: driver.workspaceWrite,
           })).catch((error: unknown) => {
-            // A failed load lets the next Invocation try again.
             providerAdapter = undefined
             throw error
           }))

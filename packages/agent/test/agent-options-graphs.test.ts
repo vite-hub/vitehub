@@ -344,7 +344,6 @@ it.each(["resizable", "growable"] as const)("preserves %s buffers and view lengt
   const fixedData = new DataView(buffer, 2, 6)
   Object.defineProperty(buffer, "view", { value: tracking })
   Object.defineProperty(tracking, "self", { value: tracking })
-  // Application properties must not hide the backing store's actual resizing behavior.
   Object.defineProperty(buffer, kind, { value: false })
   const options = { buffer, tracking, fixed, trackingData, fixedData }
   const configure = vi.fn((_options: typeof options) => defineAgent({ driver: codexDriver() }))

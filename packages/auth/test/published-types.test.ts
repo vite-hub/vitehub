@@ -15,7 +15,6 @@ const workspaceRoot = resolve(packageRoot, "../..")
 const fixtureRoot = join(packageRoot, "fixtures", "published-types")
 const tsc = resolve(workspaceRoot, "node_modules/typescript/bin/tsc")
 const childProcessTimeout = 15_000
-// A fresh consumer resolves and links hundreds of packages, even with a warm store.
 const installTimeout = 120_000
 const packedPackages = await packedWorkspacePackages(workspaceRoot, [
   "agent",

@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest"
 import { consoleImageUrl, consoleSeoFallbacks, consoleSeoField, consoleTruncate } from "../src/console/runtime/client/documents.ts"
 import { describeConsoleSchemaFields } from "../src/console/runtime/client/schema-form.ts"
 
-// The schema Content builds for a posts collection with `seo: seo({ image: image() })`.
 const posts = {
   type: "object",
   properties: {
@@ -39,7 +38,6 @@ describe("Console SEO panel model", () => {
 
   it("previews images and long text as search results show them", () => {
     expect(consoleImageUrl("https://cdn.test/og.png")).toBe("https://cdn.test/og.png")
-    // A Blob reference has no URL of its own; the media library resolves it with the served route of the project.
     expect(consoleImageUrl({ pathname: "og/hello world.png" })).toBeUndefined()
     expect(consoleImageUrl({})).toBeUndefined()
     expect(consoleTruncate("Hello, Content: documents, drafts, and publishing", 30)).toBe("Hello, Content: documents,…")

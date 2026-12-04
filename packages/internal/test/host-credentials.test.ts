@@ -31,7 +31,6 @@ describe.skipIf(process.platform === "win32")("host credentials", () => {
     const bin = join(dir, "wrangler")
     writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${fakeWrangler}" "$@"\n`)
     chmodSync(bin, 0o755)
-    // Project lookup must also use the fixture when the runner exposes Wrangler via NODE_PATH.
     installLocalWrangler()
   }
 
@@ -42,7 +41,6 @@ describe.skipIf(process.platform === "win32")("host credentials", () => {
     writeFileSync(join(pkg, "cli.mjs"), `import ${JSON.stringify(pathToFileURL(fakeWrangler).href)}\n`)
   }
 
-  // HOME points at the empty tmp dir, so no real login can leak into a test.
   function env(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
     return { FAKE_WRANGLER_LOG: log, HOME: dir, PATH: dir, ...extra }
   }

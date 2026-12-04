@@ -4,8 +4,6 @@ import { consoleState } from "../../internal.ts"
 import type { ConsoleProjectBuild } from "./project.ts"
 import type { ConsoleSectionId } from "../sections.ts"
 
-// The generated Console Nitro plugin imports its setters from this entry. It leaves out the access checks and
-// Realtime access of the sections module, which load on the first Console request.
 export { installConsoleAccess } from "./access-policy.ts"
 export { installConsoleDevelopment } from "./development.ts"
 export { installConsoleRuntime } from "./runtime.ts"

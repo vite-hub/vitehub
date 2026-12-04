@@ -29,7 +29,6 @@ function renderExportName(name: string) {
   return /^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name)
 }
 
-/** Imports a contribution from a generated file: absolute files relative to it, package specifiers as written. */
 function contributionImportPath(file: string, contribution: ResolvedDatabaseContribution) {
   const { module } = contribution.definition
   return isAbsolute(module) ? createImportPath(file, module) : module
@@ -60,21 +59,17 @@ export function renderMergedRelations(database: string, schemaExpression: string
   return `mergeDatabaseRelations(${JSON.stringify(database)}, ${schemaExpression}, [${parts}]${contributedSchemas.length ? `, [${contributedSchemas.join(", ")}]` : ""})`
 }
 
-/** Variables of the schema sources of a Definition. One source keeps the `single` name. */
 function schemaSourceVariables(definition: DiscoveredDatabaseDefinition, single: string, prefix: string) {
   return definition.schemaSources.length === 1 ? [single] : definition.schemaSources.map((_, index) => `${prefix}${index}`)
 }
 
 interface SchemaPart {
-  /** Expression that evaluates to the schema object. */
   expression: string
   owner: string
   schema: LoadedDatabaseSchema
-  /** Expression of the object that holds each table. Defaults to `expression`. */
   tableSources?: Map<string, string>
 }
 
-// drizzle-kit finds tables through named exports, so each table gets one.
 function createTableExports(parts: SchemaPart[]) {
   let index = 0
   return parts.flatMap(part => part.schema.tableNames.flatMap((tableName) => {
@@ -99,7 +94,6 @@ function renderGeneratedDrizzleSchema(file: string, definition: DiscoveredDataba
     ...contributions.map((contribution, index) => renderContributionImport(file, contribution, `contributedSchema_${index}`)),
     ...relationContributions.map(({ contribution, variable }) => renderContributionRelationsImport(file, contribution, variable)),
     "",
-    // Nuxt layers merge in order, so the application wins a key.
     ...layered ? [`const definitionSchema = { ${sourceVariables.map(variable => `...${variable}.schema`).join(", ")} }`] : [],
     ...createTableExports(parts),
     `export const schema = ${parts.length > 1 ? `{ ${parts.map(part => `...${part.expression}`).join(", ")} }` : parts[0]!.expression}`,
@@ -120,14 +114,9 @@ async function writeGeneratedDrizzleSchema(config: ResolvedDBViteConfig, definit
       schema: await loadContributedDatabaseSchema(contribution, file, options),
     }))),
   ])
-  // A failed contribution is intentionally omitted in non-strict mode. Its module cannot be imported by the
-  // generated schema, while the fallback warning already explains that its tables are unavailable.
-  // A Definition source that cannot load here stays: the host resolves its aliases and Nuxt auto-imports when it
-  // imports the generated schema, and the fallback lists the keys of its literal `schema: { ... }` object.
   const activeContributions = loadedContributions.filter(item => item.schema.loaded)
   const sourceVariables = schemaSourceVariables(definition, "databaseDefinition", "schemaSource_")
   const contributed = activeContributions.map(item => item.schema)
-  // Each table comes from the layer source that wins its key, so drizzle-kit sees every table once.
   const tableSources = new Map<string, string>()
   sources.forEach((source, index) => {
     for (const key of source.keys) tableSources.set(key, `${sourceVariables[index]}.schema`)
@@ -149,18 +138,12 @@ async function writeGeneratedDrizzleSchema(config: ResolvedDBViteConfig, definit
   await writeFileIfChanged(file, renderGeneratedDrizzleSchema(file, definition, parts, activeContributions.map(item => item.contribution)))
 }
 
-/**
- * Drizzle Kit connects to a Postgres Database like `vite dev`: with the URL, else with the PG* variables, else to the
- * PGlite folder. `driver: "pglite"` always uses the folder, and a server `driver` never does. The preamble goes before
- * `export default`.
- */
 function renderPostgresKitConfig(database: ResolvedDrizzleDatabaseConfig): { entries: string[], preamble: string[] } {
   const pglite = `{ driver: "pglite", dbCredentials: { url: ${JSON.stringify(localPgliteDir(database.name))} } }`
   if (database.driver === "pglite") return { entries: [`  ...${pglite},`], preamble: [] }
   const literal = typeof database.connection?.url === "string" ? database.connection.url.trim() : undefined
   if (literal) return { entries: ["  dbCredentials: {", `    url: ${JSON.stringify(literal)},`, "  },"], preamble: [] }
   const url = literal === undefined ? renderConfigValueExpression(database.connection?.url) : undefined
-  // Without a URL, Drizzle Kit needs `host` and `database`. Its Postgres driver reads the other PG* variables.
   const server = `postgresEnv ? { dbCredentials: { host: process.env["PGHOST"], database: process.env["PGDATABASE"] } } : ${database.driver ? "{}" : pglite}`
   return {
     entries: [`  ...(${url ? `url ? { dbCredentials: { url } } : ` : ""}${server}),`],
@@ -205,7 +188,6 @@ function renderJitiAlias(alias: Record<string, string> | undefined) {
 
 function renderGeneratedDrizzleConfig(file: string, config: ResolvedDBViteConfig, alias: Record<string, string> | undefined, databaseNames = config.databaseNames) {
   if (databaseNames.length > 1) {
-    // One Drizzle config has one set of credentials and one migrations folder, so each Database needs its own.
     const configs = databaseNames.map(name => relative(config.rootDir, config.generatedDrizzleConfigFilesByDatabase[name]!)).join(", ")
     return renderManyDatabasesDrizzleConfig(configs)
   }
@@ -235,8 +217,6 @@ function renderGeneratedDrizzleConfig(file: string, config: ResolvedDBViteConfig
   ].join("\n")
 }
 
-// The registry lists the relation parts, and `@vite-hub/database` merges them. A module augmentation cannot
-// reference the exports of its module, and an `import()` would fail when only one of the two package names resolves.
 function renderRelationsType(contributionTypes: readonly string[], variables: readonly string[]) {
   return `[${[...contributionTypes, ...variables.map(variable => `typeof ${variable}.relations`)].join(", ")}]`
 }
@@ -281,13 +261,10 @@ function renderGeneratedDatabaseTypes(file: string, config: ResolvedDBViteConfig
       ...contribution.relations ? [renderContributionRelationsImport(file, contribution, `contributionRelations_${index}_${contributionIndex}`, true)] : [],
     ]),
   ])
-  // A later layer source replaces a key. Contributed tables never share a key with the Definition, so the
-  // intersection equals the merged schema.
   const schemaType = (definition: DiscoveredDatabaseDefinition, index: number) => [
     renderSchemaType(variables[index]!),
     ...(loadedContributions.get(definition.name) ?? []).map((_, contributionIndex) => `typeof contribution_${index}_${contributionIndex}`),
   ].join(" & ")
-  // Contributed relations come first and the application last, as in the generated schema module.
   const relationsType = (definition: DiscoveredDatabaseDefinition, index: number) => renderRelationsType(
     (loadedContributions.get(definition.name) ?? []).flatMap((contribution, contributionIndex) =>
       contribution.relations ? [`typeof contributionRelations_${index}_${contributionIndex}`] : []),
@@ -337,31 +314,16 @@ export async function removeGeneratedDatabaseTypes(rootDir: string) {
   await writeFileIfChanged(generatedTypesFile, "export {}\n")
 }
 
-/**
- * The nearest `tsconfig.json` of the app. A Nuxt app's `tsconfig.json` can extend `./.nuxt/tsconfig.json`, which
- * `nuxt prepare` writes after this generation runs, such as in the `postinstall` of a fresh install. That config has no
- * `paths` to inherit yet, and the host aliases come from `alias`.
- */
 function readInheritedTsconfig(dir: string): ReturnType<typeof getTsconfig> {
   try {
     return getTsconfig(dir)
   }
   catch (error) {
-    // get-tsconfig throws "File '<extends>' not found." for an `extends` file that does not exist.
     if (error instanceof Error && /^File '.+' not found\.$/.test(error.message)) return null
     throw error
   }
 }
 
-/**
- * Drizzle Kit 1.0.0-rc.5 loads the generated schema with jiti and takes import aliases only from the `paths` of the
- * `tsconfig.json` nearest to the schema. A Nuxt 5 root `tsconfig.json` has only project references, so a Definition
- * that imports `~~/server/tables` or `#layers/...` loads in `vite dev` but not in `vitehub database generate`. This file
- * sits beside the generated schema and configs and gives Drizzle Kit the aliases of the host. `files: []` keeps
- * TypeScript out.
- * Drizzle Kit 1.0.0-rc.6 reads the nearest `tsconfig.json` of each module instead, so the generated configs also set
- * `JITI_ALIAS`, which jiti reads when Drizzle Kit loads the schema after the config.
- */
 async function writeGeneratedAliasTsconfig(dir: string, alias: Record<string, string> | undefined) {
   const file = join(dir, "tsconfig.json")
   const entries = hostAliases(alias)
@@ -369,8 +331,6 @@ async function writeGeneratedAliasTsconfig(dir: string, alias: Record<string, st
     await rm(file, { force: true })
     return
   }
-  // Start above our own generated file, including when rewriting an existing generation.
-  // The matcher preserves the base of paths inherited through extends, with or without baseUrl.
   const inherited = readInheritedTsconfig(dirname(dir))
   const matchPaths = inherited && createPathsMatcher(inherited)
   const paths: Record<string, string[]> = Object.fromEntries(
@@ -378,14 +338,12 @@ async function writeGeneratedAliasTsconfig(dir: string, alias: Record<string, st
   )
   for (const [key, target] of entries) {
     paths[key] = [target]
-    // A folder alias such as `~~` or `#layers/auth` also maps the files below it.
     if (!/\.[cm]?[jt]sx?$/.test(target)) paths[`${key}/*`] = [`${target.replace(/\/+$/, "")}/*`]
   }
   await writeFileIfChanged(file, `${JSON.stringify({ compilerOptions: { paths }, files: [] }, null, 2)}\n`)
 }
 
 async function finishArtifactWrites(writes: Promise<void>[]) {
-  // Callers serialize generations on this promise, so even a failed generation must finish its sibling writes.
   for (const result of await Promise.allSettled(writes)) {
     if (result.status === "rejected") throw result.reason
   }

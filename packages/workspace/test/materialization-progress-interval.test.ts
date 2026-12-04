@@ -21,7 +21,6 @@ it("does not report every file when the progress observer is slower than the rep
     onProgress(event) {
       if (event.status !== "updating") return
       reported.push(event.files ?? 0)
-      // An observer that takes longer than the 1 s interval, such as a contended Invocation journal.
       now += 2_000
     },
   })

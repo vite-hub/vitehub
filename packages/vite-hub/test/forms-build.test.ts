@@ -14,11 +14,8 @@ import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts
 import { createProject, path, runCli } from "./support/content-cms.ts"
 import { operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
 
-// The generated handler passes `getStandardContext` as the Forms context, so its result must fit. The client address
-// is in `runtime`.
 const _standardContext: NonNullable<Parameters<typeof createFormsHandler>[0]["context"]> = getStandardContext
 
-// Own file: it chdirs into the fixture, because the default libSQL file is relative to the working directory.
 describe("Forms in a built Nitro 3 app", () => {
   it("fails the build when Database is off and a form stores submissions", async () => {
     const root = await createProject({
@@ -49,7 +46,6 @@ describe("Forms in a built Nitro 3 app", () => {
         "})",
         "",
       ].join("\n"),
-      // Reads the inbox from server code, the way the Console and app routes do.
       "server/routes/inbox.get.ts": [
         "import { installedForms } from 'vite-hub/forms/runtime'",
         "export default { fetch: async () => Response.json((await installedForms()!.inbox.list())[1]) }",
@@ -58,7 +54,6 @@ describe("Forms in a built Nitro 3 app", () => {
     })
     process.chdir(root)
     process.env.PATH = `${join(import.meta.dirname, "../node_modules/.bin")}${delimiter}${path}`
-    // No `database` option: `server/forms/` turns it on.
     const port = await freePort()
     const publicUrl = `http://127.0.0.1:${port}`
     const app = () => vitehub({ console: true, host: "node", publicUrl })
@@ -78,7 +73,6 @@ describe("Forms in a built Nitro 3 app", () => {
     const { nitro } = (await import("nitro/vite" as string)) as { nitro: () => unknown }
     const builder = await createBuilder({ cacheDir: `${root}.vite-cache`, logLevel: "silent", plugins: [app(), nitro() as never], root } as never)
     await builder.buildApp()
-    // `server/forms/` alone turns the Forms section of the Console on.
     const consolePlugin = await readFile(resolveGeneratedConsoleApp(root), "utf8")
     expect(consolePlugin).toMatch(/installConsoleSections\([^)]*"forms"/)
     expect(consolePlugin).toContain('"operation":"forms.list"')
@@ -92,7 +86,6 @@ describe("Forms in a built Nitro 3 app", () => {
         if (!body.ok) throw new Error(`${operation} failed: ${body.code} ${body.message}`)
         return body.value
       }
-      // The handler installs the inbox when the server starts, so server code reads it before any submission.
       expect(await (await server.fetch("/inbox")).json()).toEqual([])
       expect(await call("forms.list", {})).toEqual([])
       const send = (body: unknown, headers: Record<string, string> = {}) => server.fetch("/_vitehub/forms/contact", {
@@ -100,7 +93,6 @@ describe("Forms in a built Nitro 3 app", () => {
         headers: { "content-type": "application/json", referer: "http://localhost/pricing", ...headers },
         method: "POST",
       })
-      // Authorization can read the bounded host request, and a refusal leaves all three rate-limit attempts.
       const denied = await send({ email: "ada@example.com", message: "Denied" })
       expect(denied.status).toBe(401)
       const created = await send({ email: "ada@example.com", message: "Hello" })
@@ -118,13 +110,11 @@ describe("Forms in a built Nitro 3 app", () => {
       const inbox = await (await server.fetch("/inbox")).json() as Array<{ id: string, data: unknown, page: string | null, status: string }>
       expect(inbox).toEqual([expect.objectContaining({ id, data: { email: "ada@example.com", message: "Hello" }, status: "open" })])
 
-      // The Console lists, reads, and marks the same submissions through the forms operations.
       expect(await call("forms.get", { id })).toMatchObject({ id, form: "contact" })
       expect(await call("forms.mark", { id, status: "done" })).toMatchObject({ id, status: "done" })
       expect(await call("forms.list", { status: "open" })).toEqual([])
       expect(await call<Array<{ id: string }>>("forms.list", { status: "done" })).toEqual([expect.objectContaining({ id })])
 
-      // `vitehub forms` runs the same operations from the command line.
       vi.stubEnv(`VITEHUB_CONSOLE_PRIVATE_KEY_${ci.key.name}`, ci.key.privateKey)
       onTestFinished(() => {
         vi.unstubAllEnvs()

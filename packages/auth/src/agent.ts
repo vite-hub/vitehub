@@ -18,9 +18,6 @@ import type { AuthenticationSessionSnapshot } from "./session.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import { isRecord } from "@vite-hub/internal/object"
 
-// The server module loads Better Auth. Agent routes import this module at startup, so load the server on first use.
-// One shared import also keeps Vitest module mocks in place for concurrent first calls. A failed import lets the next
-// call try again.
 let server: Promise<typeof import("./internal/server.ts")> | undefined
 const loadServer = () => server ??= import("./internal/server.ts").catch((error: unknown) => {
   server = undefined
@@ -209,7 +206,6 @@ async function defaultAuthenticatedSource(
       disableRefresh: true,
     },
   })
-  // Without a refresh, Better Auth only deletes the cookies of an ended session. The Agent route sends them like a guard.
   prepareSessionCookies(context.request, setCookies)
   if (refusal) throw authenticationRefusalError(refusal)
   return session

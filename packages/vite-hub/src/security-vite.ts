@@ -85,8 +85,6 @@ export interface ResolvedSecurity extends SecurityPolicy {
 /** The resolved policy, or `undefined` when `security` adds nothing. */
 export function resolveSecurityPolicy(options: SecurityOptions = {}): ResolvedSecurity | undefined {
   const headers = resolveSecurityHeaders(options.headers ?? true)
-  // The defaults are for built output. `Strict-Transport-Security` never goes to `vite dev`: a browser that gets it on a
-  // local name refuses http there for a year.
   const devHeaders = options.headers === undefined ? [] : headers.filter(([name]) => name.toLowerCase() !== "strict-transport-security")
   const maxBodySize = options.maxBodySize === undefined ? undefined : parseByteSize(options.maxBodySize)
   if (headers.length === 0 && maxBodySize === undefined) return
@@ -136,7 +134,6 @@ export function addSecurityHeadersToVercelConfig(config: { routes?: VercelRoute[
   const hit = routes.findIndex(candidate => candidate.handle === "hit")
   if (hit >= 0) routes.splice(hit + 1, 0, route)
   else {
-    // `error` is the last phase. The `hit` phase goes before it.
     const error = routes.findIndex(candidate => candidate.handle === "error")
     routes.splice(error >= 0 ? error : routes.length, 0, { handle: "hit" }, route)
   }
@@ -165,7 +162,6 @@ export function securityHeadersNitroModule(headers: SecurityPolicy["headers"]): 
         await writeFile(file, `${JSON.stringify(addSecurityHeadersToVercelConfig(config, headers), null, 2)}\n`, "utf8")
         return
       }
-      // Both presets write `_headers` to the public directory without the base URL.
       const publicDir = nitro.options.output.publicDir.replace(/\/+$/, "")
       const base = nitro.options.baseURL.replace(/\/+$/, "")
       const file = join(base && publicDir.endsWith(base) ? publicDir.slice(0, -base.length) : publicDir, "_headers")

@@ -39,7 +39,6 @@ const observation = (sequence: number, name: string, attributes: Record<string, 
 
 const app = "https://agent.example.com"
 
-/** The Console of a deployed app. It lists every record on one page and answers each detail request. */
 function appConsole(records: Summary[], observations: Record<string, Observation[]> = {}) {
   const details: string[] = []
   const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
@@ -48,7 +47,6 @@ function appConsole(records: Summary[], observations: Record<string, Observation
       details.push(input.id)
       return operationRpcResponse(init?.body, { ok: true, value: { invocation: records.find(record => record.id === input.id), observations: observations[input.id] ?? [] } })
     }
-    // The Console has no status filter, so the CLI filters the records.
     return operationRpcResponse(init?.body, { ok: true, value: { invocations: records } })
   })
   return { details, fetch: fetch as unknown as typeof globalThis.fetch }

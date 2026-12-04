@@ -71,8 +71,6 @@ describe("built-in Channel discovery", () => {
 
   it.each(["-", "+", "*", "/", "%", "**", "<", "<=", ">", ">=", "==", "===", "!=", "!==", "<<", ">>", ">>>", "^", "in", "instanceof", "&&", "||", "??"])("rejects runtime %s after Channel option assertions", (operator) => {
     for (const assertion of ["as", "satisfies"]) {
-      // The parser reads `<` after a plain type name as the start of type arguments, so `{} as Type < value` does
-      // not parse. TypeScript also rejects `<` and `<<` there.
       for (const type of operator.startsWith("<") ? ["Options<Runtime>"] : ["TelegramChannelOptions", "Options<Runtime>"]) {
         expect(uses(`
           import { telegram } from "vite-hub/channels/adapters"
@@ -1038,7 +1036,6 @@ describe("built-in Channel discovery", () => {
       }
       expect(declared.telegram?.botToken).toEqual({ names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true, description: expect.any(String) })
       expect(declared.teams?.appPassword).toEqual({ names: ["TEAMS_APP_PASSWORD"], required: true, secret: true, description: expect.any(String) })
-      // The Teams SDK sends to the service URL of each conversation, so TEAMS_API_URL only pins a gateway or emulator.
       expect(declared.teams?.apiUrl).toEqual({ names: ["TEAMS_API_URL"], required: false, secret: false, description: expect.any(String) })
     }
     finally {
@@ -1280,7 +1277,6 @@ describe("JavaScript Channel Env discovery", () => {
   })
 })
 
-// Each test imports the Channels module again after resetting mocks.
 describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
   afterEach(() => {
     vi.doUnmock("#vitehub/env/server")
@@ -1303,7 +1299,6 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     { code: "ERR_LOAD_URL", message: "Failed to load url #vitehub/env/server (resolved id: #vitehub/env/server) in /app/agent.mjs. Does the file exist?", missing: true },
     { code: "ERR_LOAD_URL", message: "Failed to load url missing-provider (resolved id: missing-provider) in /app/#vitehub/env/server/generated.mjs. Does the file exist?", missing: false },
   ])("falls back only for the missing generated Env specifier: $message", ({ code, message, missing }) => {
-    // Native imports preserve loader errors. Vitest wraps errors thrown by mock factories.
     const stdout = execFileSync(process.execPath, ["--input-type=module", "--eval", `
       import { registerHooks } from "node:module"
       registerHooks({ resolve(specifier, context, next) {
@@ -1356,7 +1351,6 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     })
     const { channelEnvValue: readChannelEnv } = await import("../src/channel-env.ts")
 
-    // Vitest wraps the error that a mock factory throws.
     await expect(readChannelEnv("telegram", "botToken", {})).rejects.toThrow("error when mocking a module")
     await expect(readChannelEnv("telegram", "botToken", {})).resolves.toBe("server-token")
   })

@@ -47,7 +47,6 @@ export function createCommentVisibility(options: CommentVisibilityOptions = {}):
   let only: readonly string[] = [];
   let leaving: string[] = [];
   const timers = new Set<ReturnType<typeof setTimeout>>();
-  // Each flash has a timer while it runs, or the time that is left while the reader is on it.
   const flashTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const flashEnds = new Map<string, number>();
   const flashPaused = new Map<string, number>();
@@ -65,7 +64,6 @@ export function createCommentVisibility(options: CommentVisibilityOptions = {}):
   function update(): void {
     const before = only;
     only = visibility === "hidden" ? [...new Set([...(opened ? [opened] : []), ...flashed])] : [];
-    // A mark leaves with a pop-out only while comments stay hidden. Hiding all of them at once is the reader's choice.
     const gone = visibility === "hidden" ? before.filter(id => !only.includes(id)) : [];
     leaving = visibility === "hidden" ? [...leaving.filter(id => !only.includes(id)), ...gone.filter(id => !leaving.includes(id))] : [];
     for (const id of gone) {
@@ -129,7 +127,6 @@ export function createCommentVisibility(options: CommentVisibilityOptions = {}):
     },
     flash(id) {
       if (visibility !== "hidden") return;
-      // A second flash of the same thread starts its time again.
       runFlash(id, flashMs);
       if (!flashed.includes(id)) {
         flashed = [...flashed, id];

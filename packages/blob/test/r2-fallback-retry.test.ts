@@ -3,7 +3,6 @@ import { afterEach, expect, it, vi } from "vitest"
 import { blob } from "../src/runtime/storage.ts"
 import { setBlobRuntimeConfig } from "../src/runtime/state.ts"
 
-// The R2 HTTP driver fails to load once, as an import can fail during a development rebuild.
 const r2 = vi.hoisted(() => ({ failures: 1 }))
 
 vi.mock("../src/drivers/cloudflare.ts", () => {

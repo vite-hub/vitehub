@@ -90,13 +90,10 @@ export function createInvocationRuntimeContext<TRuntimeConfig extends AgentRunti
   callerContext: Partial<AgentRuntimeContextInput> | undefined,
   schedule?: ScheduleRunContextLike,
 ): { context: AgentRuntimeContext<TRuntimeConfig>, flushWaitUntil: () => Promise<void> } {
-  // Inside a running host, an Invocation, such as one a Schedule starts, gets the runtime capabilities
-  // that the generated routes give Agents. Capabilities from the caller override them key by key.
   const hostCapabilities = agentHostCapabilities()
   const capabilities = hostCapabilities
     ? { ...hostCapabilities, ...callerContext?.capabilities }
     : callerContext?.capabilities
-  // The Schedule owns Invocation work even when the caller also provides a host lifetime.
   const hostWaitUntil = schedule?.waitUntil ?? callerContext?.waitUntil
   const runtime = createRuntimeContext({
     ...callerContext,

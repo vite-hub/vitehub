@@ -5,7 +5,6 @@ import { getStandardContext } from "@vite-hub/runtime"
 
 import { browserErrorMaxBytes } from "../browser-error-limits.ts"
 
-/** Reports from one address in one minute, per server process. */
 const perMinute = 20
 
 const kinds = new Set(["error", "unhandledrejection", "chunk", "vue", "nuxt", "handled"])
@@ -36,10 +35,6 @@ export interface BrowserErrorReport {
   stack?: string
 }
 
-/**
- * The query and hash of each URL in a text: `?` or `#` after a path, and what follows. They hold searches and OAuth
- * codes. "Why?" keeps its `?` because no `/` comes before it.
- */
 const urlQuery = /[?#](?<=\/[^\s"'`<>()?#]*[?#])[^\s"'`<>()]+/g
 
 function cut(value: string, max: number): string {
@@ -95,11 +90,6 @@ export function parseBrowserErrorReport(body: unknown): BrowserErrorReport | und
   }
 }
 
-/**
- * A request from a page of this app: `Sec-Fetch-Site` is `same-origin` when the browser sends it, and `Origin` is the
- * origin of the request. Other sites and clients without `Origin` get 403. The check only stops other sites: a script
- * outside a browser can send any header.
- */
 function sameOrigin(request: Request): boolean {
   const site = request.headers.get("sec-fetch-site")
   if (site && site !== "same-origin") return false
@@ -111,7 +101,6 @@ function clientAddress(request: Request): string {
   return runtime?.clientAddress ?? (runtime?.cloudflare ? request.headers.get("cf-connecting-ip") : null) ?? "unknown"
 }
 
-/** Counts reports for each address in fixed one-minute windows, in this server process. */
 function minuteLimit(now: () => number): (key: string) => number | undefined {
   const windows = new Map<string, { count: number, resetAt: number }>()
   return (key) => {
@@ -127,10 +116,6 @@ function minuteLimit(now: () => number): (key: string) => number | undefined {
   }
 }
 
-/**
- * Write the report into the request's wide event at its level, so it goes through the redaction, sampling, and drains
- * of the app's Evlog setup, next to the server's own events. Without Evlog, the server console gets it.
- */
 function logReport(request: Request, report: BrowserErrorReport): void {
   const { kind, path, level, action, fields, droppedFields, name, message, stack } = report
   const log = requestLog(request)
@@ -149,10 +134,6 @@ function logReport(request: Request, report: BrowserErrorReport): void {
   log.error(error, { browserError })
 }
 
-/**
- * The body as text, or `undefined` when it passes the byte limit. It stops reading and cancels the body at the limit, so a
- * body without `Content-Length` cannot make the server hold more than that.
- */
 async function readBoundedText(request: Request): Promise<string | undefined> {
   if (!request.body) return ""
   const reader = request.body.getReader()

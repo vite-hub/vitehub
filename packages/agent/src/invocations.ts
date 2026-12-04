@@ -44,10 +44,8 @@ const MAX_USAGE_RECORD_CALLS = 4_096
 const MAX_OBSERVATION_DEPTH = 4
 const MAX_AGENT_CONFIGURATION_DEPTH = 64
 const MAX_OBSERVATION_VALUE_ITEMS = 256
-// A message history and the trigger message have their own budget, apart from the other attributes.
 const MAX_INPUT_MESSAGES = 256
 const MAX_INPUT_MESSAGE_ITEMS = 16_384
-// A history message, its parts, a part's data, and a data field such as the `modelText` of a Channel message header.
 const MAX_INPUT_MESSAGE_DEPTH = 8
 const INPUT_MESSAGES_STRING_LENGTH_FACTOR = 4
 const MAX_AGENT_CONFIGURATION_ITEMS = 32 * 1024
@@ -265,9 +263,7 @@ export interface AgentInvocationStore {
 export type AgentInvocationDeleteOutcome = "deleted" | "not-found" | "not-terminal"
 
 interface AgentInvocationStorePruneOptions {
-  /** Report the selected record IDs without deleting them. */
   dryRun?: boolean
-  /** ISO timestamp. Selects terminal records last updated before this time. */
   updatedBefore?: string
 }
 
@@ -394,25 +390,15 @@ interface AgentInvocationBindOptions {
   cancellationDriver?: AgentInvocationCancellationDriver
   deferClaim?: boolean
   executionMode?: AgentInvocationRecord["executionMode"]
-  /**
-   * A Workflow attempt of an Agent turn. A record that an earlier attempt left `running` may have started its Driver,
-   * so this attempt does not start the Driver again, even when the earlier claim has expired. See {@link AgentInvocationJournal.driverInterrupted}.
-   */
   driverAtMostOnce?: boolean
-  /** Overrides the configured enforcement for this run. Channel replay passes `"strict"`. */
   enforcement?: AgentInvocationsOptions["enforcement"]
   terminalTakeover?: boolean
-  /** Reopens the record when an earlier attempt of the same run left it `failed`. */
   reopenFailed?: boolean | "retry-pending"
-  /** The queue or Channel can retry this failure. */
   retryPending?: boolean | ((error: unknown) => boolean)
   requireNew?: boolean
-  /** Binds only an existing record; queue cleanup must not recreate deleted records. */
   existingOnly?: boolean
   replaceClaimToken?: string
-  /** Requires the claimed record to have this stable identity. */
   expectedTraceId?: string
-  /** Requires the existing-only bind to use this observed store generation. */
   expectedCursor?: string
   recoverPending?: boolean
 }
@@ -426,11 +412,6 @@ interface BoundAgentInvocations extends AgentInvocations {
   [agentInvocationClaimStateSymbol](id: string): Promise<AgentInvocationClaimState>
 }
 
-/**
- * `held`: a live run in this or another process holds the journal claim.
- * `free`: the claim is absent or expired.
- * `missing`: the journal has no record with this id.
- */
 type AgentInvocationClaimState = "free" | "held" | "missing"
 
 export const exclusiveAgentInvocation: unique symbol = Symbol("vitehub.exclusiveAgentInvocation")
@@ -600,7 +581,6 @@ function isStringRecord(value: unknown): value is Record<string, unknown> {
 function normalizeAnnotations(input: AgentRunMetadata["annotations"]): Record<string, AgentInvocationAnnotationValue> | undefined {
   if (!input || typeof input !== "object") return
   const annotations: Record<string, AgentInvocationAnnotationValue> = {}
-  // Reserve capacity for framework identity and execution metadata before user annotations.
   const reserved = new Set([pendingAgentInvocationAnnotation, workflowDispatchAttemptedAnnotation, "vitehub.channel.key", "vitehub.channel.thread", "triggeredBy"])
   const entries = Object.entries(input)
   for (const [key, value] of [...entries.filter(([key]) => reserved.has(key)), ...entries.filter(([key]) => !reserved.has(key))]) {
@@ -718,7 +698,6 @@ function isArrayBufferView(value: unknown): value is ArrayBufferView {
   }
 }
 
-// An AggregateError from another realm, or a subclass with its own name, still has its `errors` array.
 function isAggregateErrorValue(value: Error): value is AggregateError {
   return isInstance(value, AggregateError) || isArray((value as Partial<AggregateError>).errors)
 }
@@ -769,7 +748,6 @@ function normalizedTimestamp(value: Date | string): string {
 
 interface ObservationBudget {
   collectionItems?: number
-  /** Set when the item or string budget, not a per-value limit, cut a value. */
   exhausted?: boolean
   items: number
   maxDepth?: number
@@ -1111,11 +1089,6 @@ function boundedObservationValue(
     }))
 }
 
-/**
- * Bounds a message history with its own budget, newest message first, so the messages next to the trigger survive.
- * Each message is kept whole or left out together with every earlier message. The newest message is always kept,
- * shortened when it alone fills the budget. `omitted` counts the earlier messages that were left out.
- */
 function boundedInputMessages(
   messages: readonly unknown[],
   maxStringLength: number,
@@ -1167,7 +1140,6 @@ function boundedObservationAttributeValue(
   builtIns?: ReadonlyMap<object, BoundedObservationBuiltIn>,
 ): unknown {
   if (key === "input.trigger.message") {
-    // The message that started the run is stored whole, apart from the history and the other attributes.
     const triggerBudget: ObservationBudget = {
       items: MAX_INPUT_MESSAGE_ITEMS,
       collectionItems: MAX_INPUT_MESSAGE_ITEMS,
@@ -1180,7 +1152,6 @@ function boundedObservationAttributeValue(
     return message
   }
   if (key === "message.content") {
-    // Message chunks can fill the capture limit without consuming identity metadata space.
     const contentBudget = { ...budget, stringLength: maxStringLength }
     const content = boundedObservationValue(value, contentBudget, 0, maxStringLength, builtIns)
     budget.items = contentBudget.items
@@ -1188,8 +1159,6 @@ function boundedObservationAttributeValue(
     return content
   }
   if (key === "usage.record") {
-    // Per-response accounting nests model calls, usage partitions, and pricing evidence.
-    // Keep it intact without raising limits for arbitrary tool payloads.
     const usageBudget: ObservationBudget = {
       items: MAX_USAGE_RECORD_ITEMS,
       collectionItems: MAX_USAGE_RECORD_CALLS,
@@ -1214,12 +1183,10 @@ function boundedObservationAttributeValue(
   return configuration
 }
 
-/** Compare visible history fields without serializing the unbounded input. */
 function sameVisibleMessageText(value: unknown, bounded: unknown): boolean {
   try {
     if (!Array.isArray(value) || !Array.isArray(bounded) || value.length !== bounded.length) return false
     const stringField = (record: unknown, key: string) => isRuntimeRecord(record) && typeof record[key] === "string" ? record[key] : undefined
-    // Matching lengths limit traversal to the history retained by the value budget.
     return bounded.every((message: unknown, index) => {
       const original: unknown = value[index]
       const content = stringField(original, "content")
@@ -1290,7 +1257,6 @@ function boundedObservation(
   }
   const recordedTruncation = observation.attributes?.[AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE] === true
   const recordedAttributes = observation.attributes?.[AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE]
-  // A flag without names stays unnamed: this pass cannot tell what an earlier pass cut.
   const unnamedTruncation = recordedTruncation && !Array.isArray(recordedAttributes)
   const truncatedAttributes = new Set<string>(Array.isArray(recordedAttributes)
     ? recordedAttributes.filter(key => typeof key === "string").map(key => boundedString(key)!)
@@ -1306,11 +1272,9 @@ function boundedObservation(
         ...Object.fromEntries(ordinaryAttributes
           .slice(0, ordinaryAttributeLimit)
         .flatMap(([key, value]): Array<[string, unknown]> => {
-          // Run IDs compose channel thread IDs. Keep them whole so the flag reports content loss, not identity length.
           const maxStringLength = key === "vitehub.agent.configuration" || key === "agent.run.id" || isTraceContentAttributeKey(key) ? limits.maxStringLength : MAX_METADATA_STRING_LENGTH
           if ((key === "input.messages" || key === "input.prompt") && Array.isArray(value)) {
             const history = boundedInputMessages(value, maxStringLength, builtIns)
-            // Input histories often lose only hidden part data. Name that apart from message text.
             if (history.truncated) truncatedAttributes.add(sameVisibleMessageText(value, history.messages) ? `${key}.parts` : key)
             return [
               [key, history.messages],
@@ -1390,13 +1354,11 @@ function assertInvocationId(id: string): void {
   }
 }
 
-// A string from a query string compares as text in SQLite and returns no observations, so reject it before the store reads.
 function assertAfterSequence(afterSequence: unknown): void {
   if (afterSequence === undefined || (typeof afterSequence === "number" && Number.isSafeInteger(afterSequence) && afterSequence >= 0)) return
   throw agentDiagnostics.AGENT_R1039({ value: afterSequence })
 }
 
-/** Selects the observations that the read options ask for. Returns undefined when the options select every observation. */
 function observationFilter(options?: AgentInvocationGetOptions): ((observation: TraceEventLogEntry) => boolean) | undefined {
   const names = options?.observationNames && new Set(options.observationNames)
   const afterSequence = options?.afterSequence
@@ -1587,7 +1549,6 @@ function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
 
 function namedTruncationAttributes(attributes: TraceEventLogEntry["attributes"], dropped: readonly string[]) {
   const recorded = attributes?.[AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE]
-  // Preserve unknown earlier losses rather than presenting a partial list as complete.
   if (attributes?.[AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE] === true && !Array.isArray(recorded)) return {}
   return {
     [AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE]: [...new Set([
@@ -1597,7 +1558,6 @@ function namedTruncationAttributes(attributes: TraceEventLogEntry["attributes"],
   }
 }
 
-// Bound encoded storage size after privacy filtering and value normalization.
 export function byteBoundedObservations(values: readonly TraceEventLogEntry[], limits: Required<AgentInvocationObservationOptions>): { observations: readonly TraceEventLogEntry[], truncated: boolean } {
   const maxBytes = limits.maxBytes
   const encoder = new TextEncoder()
@@ -1607,7 +1567,6 @@ export function byteBoundedObservations(values: readonly TraceEventLogEntry[], l
     serialized = JSON.stringify(observations)
   }
   catch {
-    // Custom stores can contain cloneable values such as BigInt and cycles.
     observations = values.map((observation) => {
       try { JSON.stringify(observation); return observation }
       catch { return boundedObservation(observation, undefined, limits) }
@@ -1663,7 +1622,6 @@ export function byteBoundedObservations(values: readonly TraceEventLogEntry[], l
       size = encoder.encode(JSON.stringify(candidate)).byteLength
       const usageRecord = candidate.attributes?.["usage.record"]
       if (bytes + size + (retained.length ? 1 : 0) > maxBytes && isRuntimeRecord(usageRecord)) {
-        // Keep canonical totals before dropping bulky per-call and raw evidence.
         const { calls: _calls, raw: _raw, ...summary } = usageRecord
         candidate = { ...candidate, attributes: {
           ...candidate.attributes,
@@ -1672,7 +1630,6 @@ export function byteBoundedObservations(values: readonly TraceEventLogEntry[], l
         } }
         size = encoder.encode(JSON.stringify(candidate)).byteLength
         if (bytes + size + (retained.length ? 1 : 0) > maxBytes) {
-          // Arbitrary details and response metadata must not displace measured totals.
           const usage = summary.usage
           const cost = summary.cost
           const scalarUsage = isRuntimeRecord(usage)
@@ -1961,7 +1918,6 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore {
       return "deleted"
     },
     prune(options) {
-      // The memory store has no configured retention, so only an explicit cutoff selects records.
       const ids = options.updatedBefore === undefined
         ? []
         : [...records.values()]
@@ -2100,7 +2056,6 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
   if (!Number.isSafeInteger(storeTimeoutMs) || storeTimeoutMs < 1 || storeTimeoutMs > 60_000) {
     throw agentDiagnostics.AGENT_R0624({ message: "[vitehub] Agent Invocations storeTimeoutMs must be an integer between 1 and 60000." })
   }
-  // A lazy store opens once, outside the bound of the operation that comes first.
   let opening: Promise<void> | undefined
   let storeReady = false
   const storeOpen = options.store.open
@@ -2175,14 +2130,12 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
     },
     async [agentInvocationClaimStateSymbol](id) {
       if (!await publicStore(() => store.getSummary(id))) return "missing"
-      // The store gives the claim only when it is absent or expired. A live run renews its claim before it expires.
       const claimId = `probe_${globalThis.crypto.randomUUID()}`
       const claimTask = Promise.resolve().then(() => store.claim(id, claimId, CLAIM_LEASE_MS))
       try {
         if (!await publicStore(() => claimTask)) return "held"
       }
       catch (error) {
-        // Timing out does not cancel the store operation. Release a late claim by its unique probe id.
         void claimTask.then(owned => owned ? publicStore(() => store.release(id, claimId)) : undefined).catch(() => undefined)
         throw error
       }
@@ -2193,7 +2146,6 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       context: AgentRuntimeContext<TRuntimeConfig>,
       bindOptions: AgentInvocationBindOptions = {},
     ): Promise<AgentInvocationJournal<TRuntimeConfig>> {
-      // An Invocation started inside another one's Driver or hook joins that trace unless it has its own.
       const parentTrace = context.trace ? undefined : parentInvocationTrace()
       if (parentTrace) context = { ...context, trace: parentTrace }
       const runId = context.run?.runId || createInvocationId()
@@ -2306,7 +2258,6 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         if (!unregisterCancellation || finished || cancellation.signal.aborted) return
         const summary = await boundedStore(() => store.getSummary(recordId))
         if (initial && (summary === storeOperationTimedOut || summary === undefined)) {
-          // A best-effort run reads the request again at the next poll.
           if (!strict) {
             warnUnconfirmed("cancellation check")
             return
@@ -2325,11 +2276,8 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         if (finished || claimHandedOff || !ownsRecord || heartbeat !== undefined) return
         const generation = heartbeatGeneration
         heartbeat = setInterval(() => {
-          // A timer callback may already be queued when handoff stops the interval.
-          // Do not enqueue a renewal after ownership handoff has begun.
           if (heartbeat === undefined || generation !== heartbeatGeneration || claimHandedOff || finished || !ownsRecord) return
           heartbeatRenewal = heartbeatRenewal.then(() => {
-            // The callback may have passed the guard before handoff fenced this generation.
             if (generation !== heartbeatGeneration || claimHandedOff || finished || !ownsRecord) return
             return renew()
           }).catch(() => undefined)
@@ -2364,8 +2312,6 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
                 boundToTerminalRecord = finished
                 workflowDispatchAllowed = result.created || reopenFailed || (result.record.status === "pending" && result.record.annotations?.[pendingAgentInvocationAnnotation] === true)
                 createdNew = result.created
-                // startedAt survives terminal transitions and error redaction. A failed Workflow
-                // attempt that reached running must not enter the reused-terminal dispatch path.
                 driverInterrupted = bindOptions.driverAtMostOnce === true && !result.created
                   && (result.record.status === "running" || (result.record.status === "failed" && result.record.startedAt !== undefined))
                 created = true
@@ -2417,7 +2363,6 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         const claim = await boundedStore(() => claimTask)
         if (claim !== true && claim !== false) {
           claimUncertain = true
-          // An execution that never started must not leave a late claim blocking recovery.
           void claimTask.then(owned => owned ? store.release(recordId, attemptId) : undefined, () => store.release(recordId, attemptId)).catch(() => {}).finally(() => pendingClaimIds.delete(attemptId))
         } else {
           pendingClaimIds.delete(attemptId)
@@ -2432,8 +2377,6 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           claimUncertain = false
         }
         else if (claim === false) {
-          // A confirmed ownership loss remains a conflict even if a later
-          // renewal is unavailable. Do not let uncertainty reopen dispatch.
           claimConflict = true
         }
         claimUnavailable = claim !== true && claim !== false
@@ -2446,8 +2389,6 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           }, claimId))
           const reopened = await boundedStore(() => reopenTask!)
           if (!reopened || reopened === storeOperationTimedOut) {
-            // A timed-out write may still commit. Keep it and reconcile on the next renewal;
-            // until then neither best-effort nor strict execution may dispatch.
             if (reopened !== storeOperationTimedOut) reopenTask = undefined
             startHeartbeat()
             return false
@@ -2455,7 +2396,6 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           reopenTask = undefined
           reopenFailed = false
           readCancellationRequest(reopened)
-          // A store that keeps the record failed runs this attempt as a reuse of the terminal record.
           if (terminalStatus(reopened.status)) {
             finished = true
             boundToTerminalRecord = true
@@ -2465,26 +2405,17 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             return false
           }
         }
-        // Best-effort may dispatch while the running state is still being
-        // retried. If that retry confirms that this claim was lost, stop the
-        // active Driver instead of allowing it to overlap the replacement
-        // owner. Unavailable results remain best-effort and keep retrying.
-        // A confirmed claim loss must stop an active Driver even when the
-        // running state was already persisted. Otherwise a replacement owner
-        // can overlap this invocation after renewal reports the lost claim.
         if (claim === false && driverDispatched && !finished) requestCancellation()
         if (ownsRecord) {
           const latest = await boundedStore(() => store.getSummary(recordId))
           if (latest && latest !== storeOperationTimedOut) {
             readCancellationRequest(latest)
-            // Only this finalizer's acknowledged terminal write permits subsequent cleanup metadata.
             if (terminalStatus(latest.status) && (!finishing || !terminalWriteCommitted)) {
               finished = true
               if (!terminalWriteCommitted) {
                 boundToTerminalRecord = true
                 requestCancellation()
                 stopCancellationPolling()
-                // A custom callback can continue after abort, so retain its warning until it returns.
                 if (!cancelNotEnforcedBy) stopWatchingCancellation()
               }
             }
@@ -2643,9 +2574,6 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           await write(async () => {
             if (boundToTerminalRecord || Date.now() >= deadline || !await ensureCreated(Math.min(storeTimeoutMs, Math.max(0, deadline - Date.now())))) return
             const recoveryStore = <T>(operation: () => MaybePromise<T>) => boundedStore(operation, Math.min(storeTimeoutMs, Math.max(0, deadline - Date.now())))
-            // A timed-out claim continues in the store. Wait for its settlement and
-            // cleanup before issuing another replacement claim, otherwise the late
-            // operation could overwrite a newer recovery lease.
             if (recoveryClaimSettled) {
               const remaining = Math.max(0, deadline - Date.now())
               if (remaining <= 0) return
@@ -2655,22 +2583,16 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
               ])
               if (Date.now() >= deadline) return
             }
-            // Recovery attempts can overlap after a bounded wait times out. Keep each
-            // attempt's lease identity separate so late cleanup cannot release a newer
-            // attempt that reused the invocation claim id.
             const recoveryClaimId = createInvocationClaimId("recovery_")
             const claimToken = await recoveryStore(() => store.getClaimToken(recordId))
             if (claimToken === storeOperationTimedOut) return
             const claimOptions: { replaceClaimToken?: string } = {}
             if (claimToken !== undefined) claimOptions.replaceClaimToken = claimToken
             const claimTask = Promise.resolve().then(() => store.claim(recordId, recoveryClaimId, CLAIM_LEASE_MS, {
-              // Replace only the lease observed immediately before this attempt.
-              // A late claim must not overwrite a newer recovery actor's lease.
               ...claimOptions,
             }))
             const claimed = await recoveryStore(() => claimTask)
             if (claimed === storeOperationTimedOut) {
-              // The claim may still create a lease after the bounded wait. Release it when it settles.
               recoveryClaimSettled = claimTask
                 .then(owned => owned ? store.release(recordId, recoveryClaimId) : undefined, () => undefined)
                 .then(() => {}, () => {})
@@ -2706,7 +2628,6 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       const observe = (entry: TraceEventLogEntry) => {
         if (entry.attributes?.["vitehub.auxiliary.kind"] === "title"
           && (entry.name === "agent.message.delta" || entry.name === "vitehub.agent.configured")) return
-        // Redact once here: every streamed persistence path, including late recovery, starts from this observation.
         const observation = redact(entry)
         if (!observation) return
         const capabilityId = observationCapabilityId(observation)
@@ -2756,7 +2677,6 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           return attempted === true || attempted === false ? attempted : undefined
         },
         async handoffClaim(options = {}) {
-          // Fence callbacks that entered the interval before it was stopped.
           heartbeatGeneration++
           stopHeartbeat()
           await heartbeatRenewal
@@ -2839,15 +2759,10 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             .filter(observation => !pendingOutcomeKeys.has(observationPersistenceKey(observation)))
             .map(observationPersistenceKey)
           pendingObservations.length = 0
-          // A Workflow attempt that stopped before its Driver because the running state was not written leaves the
-          // record pending: `running` would tell the retry that the Driver started, and a failure is not an outcome,
-          // since the Workflow retries the turn. The recovery Workflow records the failure when no attempt is left.
           const stoppedBeforeDriver = bindOptions.driverAtMostOnce === true && runningRequested && !runningPersisted && !driverDispatched
           if (runningRequested && !runningPersisted && !stoppedBeforeDriver) {
             runningPersisted = await update({ cancelNotEnforcedBy: cancelNotEnforcedBy ?? null, cancelWarningPending: cancellationDriver?.enforced === false && !driverDispatched, cancelWarningOwnerId: cancellationOwnerId, status: "running", timestamp: new Date().toISOString() })
           }
-          // A queue stop is an interruption, not an outcome. The queue runs the delivery again under
-          // this run ID, so keep the record open for that run. A cancellation request still wins.
           const outcome: Pick<AgentInvocationStoreUpdateInput, "status"> = (status === "cancelled" && !cancellation.signal.aborted && isWebhookQueueStop(error))
             || (status === "failed" && stoppedBeforeDriver)
             ? {}
@@ -2900,7 +2815,6 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             stopHeartbeat()
             if (ownsRecord) await write(() => boundedStore(() => store.release(recordId, claimId)))
             ownsRecord = false
-            // A failure with a retry pending is not the end of the Invocation: the retry reports its own outcome.
             if (finishInput.status === "failed" && !finishInput.retryPending) {
               await emitRunFailed({ event: "invocation.failed", agent: agentName ?? null, invocationId: recordId, error: toRunFailedError(failure ?? "The Agent Invocation failed."), failedAt: finishInput.timestamp })
             }
@@ -2966,25 +2880,14 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             return runningPersisted
           }
           if (await markRunning()) return true
-          // The update can lose a confirmed claim after its renewal but before
-          // the store write. Revalidate before allowing best-effort dispatch;
-          // a confirmed loss aborts the invocation, while an unavailable
-          // renewal remains eligible for best-effort recovery.
           if (claimConfirmed && !claimUnavailable) await renew()
           if (cancellation.signal.aborted) return false
           const latest = await boundedStore(() => store.getSummary(recordId))
-          // A best-effort run may start without the running state, so it must
-          // still observe a cancellation request that the store returned.
           if (!strict && latest && latest !== storeOperationTimedOut) readCancellationRequest(latest)
-          // A reused terminal record is intentionally immutable, but the new
-          // execution still runs its lifecycle hooks and Driver. Treat that
-          // case as ready; a strict active record whose update failed must
-          // remain blocked until the recovery retry succeeds.
           if (!reopenFailed && latest && latest !== storeOperationTimedOut && terminalStatus(latest.status) && !latest.cancelRequestedAt) return true
           if (strict && cancellationDriver?.enforced === false && !cancellationWarningPrepared && latest && latest !== storeOperationTimedOut && !terminalStatus(latest.status)) {
             throw agentDiagnostics.AGENT_R0973({ message: "[vitehub] Initial custom Driver cancellation state could not be persisted." })
           }
-          // A Workflow attempt never starts its Driver without the running state, so nothing waits for this write.
           if (runningRetry || bindOptions.driverAtMostOnce) return false
           runningRetry = (async () => {
             const deadline = Date.now() + TERMINAL_RETRY_TIMEOUT_MS
@@ -3002,10 +2905,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           return false
         },
         startsUnconfirmed() {
-          // Only a store answer stops a best-effort run: another owner holds the claim, or a cancellation request was read.
           const conflict = claimConflict || (!ownsRecord && !claimUnavailable)
-          // A Workflow retry reads `running` as "the Driver may have started". A Driver that started on a `pending`
-          // record would run again on that retry, so a Workflow attempt fails instead.
           if (reopenFailed || strict || conflict || cancellation.signal.aborted || bindOptions.driverAtMostOnce) return false
           warnUnconfirmed("running state")
           return true
@@ -3015,9 +2915,6 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           return !strict || ownsRecord
         },
         driverStarted() {
-          // Keep the final ownership check adjacent to the dispatch marker.
-          // A renewal can confirm a claim loss after the caller's check but
-          // before this boundary is reached; do not start the Driver then.
           if (driverInterrupted || reopenFailed || cancellation.signal.aborted || claimConflict) return false
           if (finished || finishing || driverDispatched) return true
           driverDispatched = true
@@ -3027,8 +2924,6 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             const deadline = Date.now() + TERMINAL_RETRY_TIMEOUT_MS
             while (!finished && !finishing) {
               if (await update({ cancelNotEnforcedBy, cancelWarningPending: false, status: "running", timestamp: new Date().toISOString() })) return
-              // The write may race a claim replacement. Revalidate after the
-              // failed write so a confirmed loss cancels the active Driver.
               if (claimConfirmed && !claimUnavailable) await renew()
               if (cancellation.signal.aborted) return
               if (Date.now() >= deadline) return
@@ -3058,15 +2953,12 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         async watchCancellation(driver) {
           if (finished || finishing) return
           if (unregisterCancellation) {
-            // Re-read durable state when a caller checks immediately before Driver dispatch.
-            // The initial watch can race a cancellation written after `running()`.
             await cancellationRegistration
             await pollCancellationRequest()
             return
           }
           cancellationDriver = driver
           unregisterCancellation = registerAgentInvocationCancellation(store, recordId, { abort: requestCancellation, driver: () => driverDispatched ? driver : undefined, ownerId: cancellationOwnerId })
-          // A lost lease stops writes, but the stale Driver still needs journal cancellation.
           cancellationPolling = setInterval(() => { void pollCancellationRequest().catch(() => undefined) }, CLAIM_RENEW_INTERVAL_MS)
           unrefTimer(cancellationPolling)
           cancellationRegistration = pollCancellationRequest(true)
@@ -3148,13 +3040,10 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         return result
       }
       const timestamp = new Date().toISOString()
-      // Persist before reading status: a queued retry can reopen and dispatch during that read.
-      // Stores atomically cancel retryable failures and ignore requests on other terminal records.
       const flagged = await cancellationStore(() => store.update(id, { cancelRequestedAt: timestamp, timestamp }))
       let current = await cancellationStore(() => store.getSummary(id)) ?? flagged
       if (!current) return missingResult
       if (terminalStatus(current.status)) return terminalResult(current, local)
-      // The matching local owner can verify dispatch, including cancellation during setup.
       const warningOwnerId = current.cancelWarningOwnerId
       const ownerNotEnforcedBy = warningOwnerId === undefined
         ? undefined
@@ -3170,8 +3059,6 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           status: current.status,
         }
       }
-      // Lease availability and a pending record cannot prove that no Driver started.
-      // The durable request is terminalized by an execution owner that observes it.
       current = await cancellationStore(() => store.getSummary(id))
       if (!current) return missingResult
       const verificationDeadline = Date.now() + CANCELLATION_VERIFICATION_TIMEOUT_MS
@@ -3199,7 +3086,6 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       assertInvocationId(id)
       assertAfterSequence(options?.afterSequence)
       const record = await publicStore(() => store.get(id, options))
-      // A store may ignore the read options, so filter its result again.
       const filter = observationFilter(options)
       if (!record || !filter) return record
       return { ...record, observations: record.observations.filter(filter) }

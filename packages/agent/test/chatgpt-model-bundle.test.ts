@@ -21,9 +21,7 @@ const chatgptAgent = [
   `export default defineAgent({ driver: { model: "gpt-6.1-sol", gateway: chatgpt() } })`,
 ]
 
-// Bundles one server entry with the Agent plugin and returns the emitted server code.
 async function bundle(source: string[], plugins: Plugin[] = [], agentOptions?: AgentOptions): Promise<string> {
-  // Inside the package, so the generated runtime capability imports resolve as they do in an application.
   const cache = resolve(import.meta.dirname, "../node_modules/.cache")
   await mkdir(cache, { recursive: true })
   const root = await mkdtemp(join(cache, "chatgpt-model-bundle-"))
@@ -41,7 +39,6 @@ async function bundle(source: string[], plugins: Plugin[] = [], agentOptions?: A
       minify: false,
       outDir,
       ssr: entry,
-      // Other packages stay external. @ai-sdk/openai goes through the Agent plugin, then into the output.
       rolldownOptions: { external: id => id !== "@ai-sdk/openai" && !id.startsWith(".") && !isAbsolute(id) && !id.startsWith("file:") && !id.startsWith("\0") },
     },
   })
@@ -51,8 +48,6 @@ async function bundle(source: string[], plugins: Plugin[] = [], agentOptions?: A
 }
 
 it("bundles @ai-sdk/openai for the ChatGPT model only when the application enables Connections", async () => {
-  // The ChatGPT model reads its plan credential through Connections. Without them it stops with AGENT_R1016
-  // before it loads @ai-sdk/openai, so the package only adds Worker size and startup work.
   const withoutConnections = await bundle(chatgptAgent)
   expect(withoutConnections).not.toContain("ai-sdk-openai/")
   expect(withoutConnections).toContain("The ChatGPT model needs Connections")
@@ -60,7 +55,6 @@ it("bundles @ai-sdk/openai for the ChatGPT model only when the application enabl
   const withConnections = await bundle(chatgptAgent, [{ name: "@vite-hub/connections/vite" }])
   expect(withConnections).toContain("ai-sdk-openai/")
 
-  // vitehub() without Connections gives Agents `connections: false`.
   const disabledConnections = await bundle(chatgptAgent, [], { runtimeCapabilityImports: { connections: false } } as AgentOptions)
   expect(disabledConnections).not.toContain("ai-sdk-openai/")
 }, 120_000)

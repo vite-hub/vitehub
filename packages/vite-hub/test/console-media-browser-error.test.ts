@@ -20,7 +20,6 @@ const tabs = defineComponent({
   setup: (props, { slots }) => () => h("div", { role: "tablist" }, props.items.map((item: { label: string }) => h("button", { role: "tab" }, slots.default?.({ item }) ?? item.label))),
 })
 
-// UEmpty as ConsoleState uses it: the title, the description, and the body.
 const empty = defineComponent({
   props: { description: String, title: String },
   setup: (props, { attrs, slots }) => () => h("div", attrs, [h("h2", props.title), slots.description?.() ?? props.description, slots.body?.(), slots.actions?.()]),

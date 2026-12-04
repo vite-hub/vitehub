@@ -1,4 +1,3 @@
-// The link of the Console segment in the page tools pill. It has no DOM code, so tests run it in Node.
 import { parseContentField } from "@vite-hub/content/client"
 import { hostedConsoleUrl } from "@vite-hub/runtime"
 

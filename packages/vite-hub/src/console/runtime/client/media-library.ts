@@ -4,8 +4,6 @@ import { ConsoleRequestError, requestConsole } from "./request"
 import { projectRequest, resolveProjectUrl } from "./project"
 import { consoleRpcHeader } from "../rpc"
 
-// These types mirror the media library contract in `server/media.ts`.
-
 export interface ConsoleMediaFocal {
   x: number
   y: number
@@ -141,7 +139,6 @@ export function consoleMediaBase(documentsBase: string): string {
   return documentsBase.replace(/\/documents$/, "/media")
 }
 
-/** The part of the browser `XMLHttpRequest` that uploads use. The Console types build without the DOM library. */
 interface ConsoleUploadRequest {
   open(method: string, url: string): void
   readonly response: unknown
@@ -154,7 +151,6 @@ interface ConsoleUploadRequest {
   readonly upload: { addEventListener(type: "progress", listener: (event: { lengthComputable: boolean, loaded: number, total: number }) => void): void }
 }
 
-/** Base64 of a file. Chunks keep each `String.fromCharCode()` call below the argument limit of the engine. */
 async function fileBase64(file: Blob): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer())
   let binary = ""
@@ -162,15 +158,10 @@ async function fileBase64(file: Blob): Promise<string> {
   return btoa(binary)
 }
 
-/**
- * Sends one `media.upload` call with XMLHttpRequest, which reports upload progress and fetch does not. The file travels
- * as base64 in the JSON body of the Console RPC.
- */
 async function uploadRequest(input: Record<string, string>, options: ConsoleMediaUploadOptions): Promise<unknown> {
   const { url, headers } = projectRequest(operationRpcPath, { "content-type": "application/json", [consoleRpcHeader]: "1" })
   const outcome = await callOperationRpc("media.upload", input, body => sendUpload(url, headers, body, options))
   if (outcome.ok) return outcome.value
-  // Host middleware answers with the diagnostic body and no birpc reply.
   const failure = outcome.error ?? (outcome.answer.body instanceof Object && !Array.isArray(outcome.answer.body) ? outcome.answer.body : undefined)
   const message: unknown = failure ? Reflect.get(failure, "message") : undefined
   const code: unknown = failure ? Reflect.get(failure, "code") : undefined
@@ -247,8 +238,6 @@ export function createConsoleMediaClient(base: string, section: string): Console
     },
   }
 }
-
-// Display helpers
 
 /** The URL that serves a pathname on the project, or undefined when the store is not served. */
 export function consoleMediaUrl(served: string | null | undefined, pathname: string): string | undefined {

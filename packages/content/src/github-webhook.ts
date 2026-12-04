@@ -14,21 +14,17 @@ export const contentGitHubWebhookRoute = "/_vitehub/content/github"
 /** The name of the Queue that prewarms the pages of a push, when the app has ViteHub Queue. */
 export const contentPrewarmQueueName = "vitehub-content-prewarm"
 
-/** GitHub puts at most this many commits in a push payload. A push with more lists only some of its files. */
 const pushCommitLimit = 2048
 
-/** The fields of a GitHub `push` payload that Content reads. */
 interface PushPayload {
   ref: string
   before: string | null
   after: string | null
   deleted: boolean
-  /** The repository paths that the commits changed, or undefined when the payload cannot list them all. */
   paths: string[] | undefined
   repository: { full_name: string, default_branch?: string }
 }
 
-/** The added, modified, and removed paths of every commit, or undefined for a forced or cut push. */
 function pushedPaths(value: object): string[] | undefined {
   const commits: unknown = Reflect.get(value, "commits")
   if (Reflect.get(value, "forced") === true || !Array.isArray(commits) || commits.length >= pushCommitLimit) return
@@ -47,7 +43,6 @@ function pushedPaths(value: object): string[] | undefined {
 function readPush(text: string, contentType: string | null): PushPayload | undefined {
   let value: unknown
   try {
-    // A webhook with the content type `application/x-www-form-urlencoded` sends the JSON in the `payload` field.
     value = JSON.parse(contentType?.includes("x-www-form-urlencoded") ? new URLSearchParams(text).get("payload") ?? "" : text)
   }
   catch {
@@ -125,7 +120,6 @@ export function defineContentGitHubWebhookHandler(content: { sources: ContentSou
       if (!runtime || !match.sources.length) return Response.json({ ignored: `No github() Source follows ${push.ref}.` })
       const work = Promise.all(match.sources.map(name => runtime.deliver(name, { id: delivery, sha: push.after })))
       const pushed: ContentPushedChanges | undefined = push.paths ? { before: push.before, after: push.after, paths: push.paths } : undefined
-      // A moved head prewarms its changed pages, so their first reads are warm.
       const prewarm = async (name: string, { before, sha, headVersion }: ContentHeadMove) => {
         const jobs = (await runtime.changed(name, before, sha, pushed)).map(key => ({ source: name, sha, key, headVersion }))
         const send = options.prewarm
@@ -139,7 +133,6 @@ export function defineContentGitHubWebhookHandler(content: { sources: ContentSou
       }
       const waitUntil = getStandardContext(request).waitUntil
       if (waitUntil) {
-        // After the response, a moved head also computes its page dates, so no feed or sitemap request waits for them.
         const after = work.then(deliveries => Promise.all(deliveries.map(({ delivery, transition }, index) => delivery.result === "moved" && transition
           ? Promise.all([runtime.moved(match.sources[index]!), prewarm(match.sources[index]!, transition)])
           : undefined)))
@@ -147,7 +140,6 @@ export function defineContentGitHubWebhookHandler(content: { sources: ContentSou
         return Response.json({ sources: match.sources }, { status: 202 })
       }
       const deliveries = await work
-      // A failed prewarm leaves the pages cold. The head has moved, so the delivery still succeeded.
       await Promise.all(deliveries.map(({ delivery, transition }, index) => delivery.result === "moved" && transition
         ? prewarm(match.sources[index]!, transition)
         : undefined))

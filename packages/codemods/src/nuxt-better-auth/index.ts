@@ -22,13 +22,11 @@ import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from 
 import type { LayerConfig } from "./layers.ts"
 import type { AuthRouteRule } from "./pages.ts"
 
-/** The Better Auth range that ViteHub Auth supports. */
 const betterAuthRange = "^1.7.15"
 const scripts = "{ts,mts,js,mjs}"
 const ignored = ["**/node_modules/**", "**/.nuxt/**", "**/.output/**", "**/dist/**", "**/.vitehub/**"]
 const guide = "https://vitehub.dev/docs/auth/protect-pages"
 
-/** Module options and what ViteHub does with each. `redirects.login` and `redirects.guest` move. */
 const optionFollowUps: Record<string, string> = {
   "redirects.authenticated": "ViteHub does not navigate after signIn() or signUp(). Call navigateTo() after the call returns without an error.",
   "redirects.logout": "Pass the page to signOut({ redirectTo }) from useUserSession().",
@@ -49,7 +47,6 @@ interface ConfigPlan {
   removals: Node[]
 }
 
-/** The module options of one config: the `auth` key and the inline options of its `modules` entry. */
 function moduleOptions(layer: LayerConfig, block: (message: string) => void): Array<{ object: ObjectExpression, property?: Node }> {
   const options: Array<{ object: ObjectExpression, property?: Node }> = []
   const file = posix.join(layer.dir, layer.config.fileName)
@@ -64,7 +61,6 @@ function moduleOptions(layer: LayerConfig, block: (message: string) => void): Ar
   return options
 }
 
-/** Reads `routeRules` and `nitro.routeRules` entries with `auth`, and plans their removal. */
 function readRouteRules(layer: LayerConfig, plan: ConfigPlan, block: (message: string) => void): AuthRouteRule[] {
   const { config } = layer
   const style = detectStyle(config.code, config.program)
@@ -138,7 +134,6 @@ function readRouteRules(layer: LayerConfig, plan: ConfigPlan, block: (message: s
   return rules
 }
 
-/** True when the app has a ViteHub Database, or a NuxtHub one that the nuxthub codemod moves. */
 function hasDatabase(config: NuxtConfigFile): boolean {
   const option = findViteHubOption(config, "database")
   if (option) return literalValue(option.value) !== false
@@ -190,7 +185,6 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
   const layers = await readLayers(cwd, rootConfig, dependencyRoot, block)
   const plans = new Map<LayerConfig, ConfigPlan>(layers.map(layer => [layer, { layer, removals: [] }]))
 
-  // Module options.
   const redirects: { signIn?: string, afterSignIn?: string } = {}
   let database = false
   for (const layer of layers) {
@@ -238,7 +232,6 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
               block(`${file}:${line(value)}: auth.${name} must be a literal app path, such as '/sign-in'. Migrate the redirect by hand.`)
               continue
             }
-            // The app wins over its layers.
             redirects[name === "redirects.login" ? "signIn" : "afterSignIn"] ??= literal
             continue
           }
@@ -249,7 +242,6 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
     }
   }
 
-  // Route rules.
   const rules = layers.flatMap(layer => readRouteRules(layer, plans.get(layer)!, block))
   for (const [index, rule] of rules.entries()) {
     for (const other of rules.slice(index + 1)) {
@@ -264,7 +256,6 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
   const publicRoutes = rules.filter(rule => rule.server && rule.isPublic && accessRoutes.some(route => pathMatches(route, rule.pattern))).map(rule => rule.pattern)
   if (accessRoutes.some(route => pathMatches(route, "/api/auth"))) publicRoutes.push("/api/auth/**")
 
-  // Pages.
   const style = detectStyle(rootConfig.code, rootConfig.program)
   const typescript = existsSync(join(cwd, "tsconfig.json"))
   const matched = new Set<AuthRouteRule>()
@@ -294,7 +285,6 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
     if (!matched.has(rule)) block(`${rule.file}:${rule.line}: The auth rule of ${rule.pattern} matches no page file. Migrate it by hand. See ${guide}.`)
   }
 
-  // Auth Definitions.
   const targetScripts = "{ts,mts,cts,js,mjs,cjs}"
   for (const layer of layers) {
     const patterns = [`server/auth.${targetScripts}`]
@@ -343,7 +333,6 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
   }
   if (!servers && !serverBlocked) block(`No server/auth.config.ts with defineServerAuth() could be moved, so nothing was migrated. Create server/auth.ts with defineAuth() from vite-hub/auth, then run the codemod again.${followUps.length ? `\n${followUps.map(entry => `  ${entry.file}${entry.line ? `:${entry.line}` : ""} ${entry.message}`).join("\n")}` : ""}`)
 
-  // Server helpers and client composables.
   const edited = new Map(edits.map(edit => [edit.path, edit]))
   for (const layer of layers) {
     const base = join(cwd, layer.dir)
@@ -375,7 +364,6 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
   if (blockers.length === 1) throw codemodError(blockers[0]!)
   if (blockers.length) throw codemodError(`The codemod found ${blockers.length} blockers and changed nothing:\n${blockers.map((blocker, index) => `  ${index + 1}. ${blocker}`).join("\n")}`)
 
-  // nuxt.config of the app and its layers.
   let host: string | undefined
   let hostNote: string | undefined
   for (const layer of layers) {
@@ -393,14 +381,12 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
     }
     else if (layer.listsModule) removeModuleEntry(editor, config, moduleName)
     editor.removeUnusedBindings()
-    // A removed root property between two blank lines leaves one of them.
     const output = editor.output.toString()
     const after = config.code.includes("\n\n\n") ? output : output.replace(/\n{3,}/g, "\n\n")
     if (after !== config.code) edits.unshift({ path: posix.join(layer.dir, config.fileName), before: config.code, after })
     if (layer.dir === "." && hostNote) followUps.unshift({ file: config.fileName, line: createLineResolver(after)(["vitehub", "host"]), message: hostNote })
   }
 
-  // Secrets and URLs in env files. The codemod never reads or prints a value.
   for (const file of (await glob([".env", ".env.*"], { cwd, dot: true })).sort()) {
     const lines = (await readText(cwd, file)).split("\n")
     lines.forEach((text, index) => {
@@ -431,7 +417,6 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
   }
 }
 
-/** Detects the module in the app config, a local layer config, or package.json. */
 async function detect({ cwd, dependencyRoot = cwd }: CodemodContext) {
   const found = await detectNuxtModule(cwd, moduleName)
   if (found) return found

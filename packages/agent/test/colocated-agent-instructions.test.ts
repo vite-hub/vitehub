@@ -180,7 +180,6 @@ describe("colocated Agent instructions", () => {
       const loaded = await loadViteAgent(server, { name: "support", handler })
       expect(configure).toHaveBeenCalledOnce()
       expect(loaded?.agent.invocations).toBe(explicit ? original : resolveDefaultAgentInvocations())
-      // The Agent package applies the journal itself, so the loader does not load the vite-hub facade.
       expect(ssrLoadModule).not.toHaveBeenCalledWith("vite-hub/agent")
     }
     finally {
@@ -292,7 +291,6 @@ describe("colocated Agent instructions", () => {
       else expect(sources).not.toHaveProperty("__vitehubAgentInstructions")
       expect(Reflect.get(loaded.default, Symbol.for("vitehub.baseAgentDriver"))).toMatchObject({ kind: "provider" })
       if (sourceConfiguration === "override") {
-        // The normalized Provider Driver always has an `instructions` key; it stays unset here.
         expect((Reflect.get(loaded.default, Symbol.for("vitehub.baseAgentDriver")) as { instructions?: unknown } | undefined)?.instructions).toBeUndefined()
       }
       else {

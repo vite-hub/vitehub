@@ -48,7 +48,6 @@ export async function startAiEmulator(seed: AiEmulatorSeed): Promise<AiEmulator>
     const address = server.address() as AddressInfo
     const url = `http://${address.address}:${address.port}`
     const runtime = createServer(aiPlugin, { baseUrl: url, port: address.port })
-    // seedFromConfig validates the whole seed before it changes the store, so a rejected seed keeps the current one.
     const reseed = (next: AiEmulatorSeed) => {
       try {
         seedFromConfig(runtime.store, url, next)

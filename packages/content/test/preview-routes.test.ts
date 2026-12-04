@@ -56,10 +56,8 @@ describe("parseContentPreviewPath()", () => {
     ["/tree/feat/x/-/docs/kv", { route: "tree", ref: "feat/x", path: "/docs/kv", prefix: "/tree/feat/x/-" }],
     ["/tree/vitehub/content/-/", { route: "tree", ref: "vitehub/content", path: "/", prefix: "/tree/vitehub/content/-" }],
     ["/tree/vitehub/content/-", { route: "tree", ref: "vitehub/content", path: "/", prefix: "/tree/vitehub/content/-" }],
-    // The first `-` part ends the ref. A later one belongs to the page path.
     ["/tree/feat/x/-/a/-/b", { route: "tree", ref: "feat/x", path: "/a/-/b", prefix: "/tree/feat/x/-" }],
     ["/tree/feat/x/-/docs/kv/", { route: "tree", ref: "feat/x", path: "/docs/kv/", prefix: "/tree/feat/x/-" }],
-    // The page path stays encoded, as the app gets it in production.
     ["/tree/feat/x/-/docs/a%20b", { route: "tree", ref: "feat/x", path: "/docs/a%20b", prefix: "/tree/feat/x/-" }],
     ["/tree/feat%2Dx/-/docs", { route: "tree", ref: "feat-x", path: "/docs", prefix: "/tree/feat-x/-" }],
     [`/blob/${sha}/docs/kv`, { route: "blob", ref: sha, path: "/docs/kv", prefix: `/blob/${sha}` }],
@@ -70,10 +68,8 @@ describe("parseContentPreviewPath()", () => {
     ["/treehouse/x", null],
     ["/tree/", null],
     ["/tree/-/docs", null],
-    // An encoded `/` cannot hide in a ref or a page part.
     ["/tree/feat%2Fx/-/docs", null],
     ["/pr/12/docs%2F..%2Fsecret", null],
-    // Traversal: a dot part, plain or encoded, never reaches the app.
     ["/tree/../etc", null],
     ["/tree/main/-/%2e%2e/secret", null],
     ["/tree/main/-/docs/%2E", null],
@@ -83,7 +79,6 @@ describe("parseContentPreviewPath()", () => {
     ["/tree/.hidden/-/docs", null],
     ["/tree/a..b/-/docs", null],
     ["/tree/feat/x.lock/-/docs", null],
-    // Each commit view has one URL shape.
     ["/tree/pr/12/-/docs", null],
     [`/tree/${sha}/-/docs`, null],
     ["/blob/9c1e4f0/docs", null],
@@ -105,14 +100,12 @@ describe("rewriteContentLinks()", () => {
     expect(result.nodes).toEqual([["p", {}, ["a", { href: "/pr/12/next", external: true }, "Next"], ["a", { href: "#install" }, "Section"], ["a", { href: "//cdn.example/x" }, "CDN"], ["a", { href: "/pr/12/done", external: true }, "Done"]]])
     expect(result.date).toBe(date)
     expect(rewriteContentLinks(result, "/pr/12")).toBe(result)
-    // The cached document stays as it was.
     expect(body.nodes[0]![2]).toEqual(["a", { href: "/next" }, "Next"])
     const unchanged = { nodes: [["a", { href: "https://example.com" }, "x"]] }
     expect(rewriteContentLinks(unchanged, "/pr/12")).toBe(unchanged)
   })
 })
 
-/** The repository: `main` is published, `feat/open` has an open pull request, and the draft branch is private. */
 function repository() {
   fake.commit("main", { "guide.md": page("Guide"), "next.md": page("Next"), "index.md": page("Home") })
   const published = fake.head("main")!
@@ -149,7 +142,6 @@ function server(options: { previews?: boolean | { source: string }, sources?: Re
 
 type Server = ReturnType<typeof server>
 
-/** A page route as an app writes it: read the document of the path, and show what `current()` says. */
 function app(content: Server, seen: Request[] = []) {
   return async (request: Request): Promise<Response> => {
     seen.push(request)
@@ -184,7 +176,6 @@ describe("content.sources.route()", () => {
     const { preview } = json()
     expect(preview).toMatchObject({ source: "docs", ref: `pr/${pulls.open}`, kind: "pull", sha: open, route: "pr", prefix: `/pr/${pulls.open}`, path: "/guide", url: "https://docs.example/guide" })
     expect(preview?.pull).toMatchObject({ number: pulls.open, head: "feat/open", fork: false })
-    // The same server outside the preview reads the published head.
     expect(JSON.stringify(await content.get("/guide"))).not.toContain("feat/open")
     expect(content.sources.current()).toBeNull()
   })
@@ -194,7 +185,6 @@ describe("content.sources.route()", () => {
     const content = server()
     const { text } = await serve(content, `https://docs.example/pr/${pulls.open}/guide`)
     expect(hrefs(text)).toEqual([`/pr/${pulls.open}/next`, "#install", `/pr/${pulls.open}/`, "https://example.com/next", "//cdn.example/next"])
-    // The production read keeps its links.
     expect(hrefs(JSON.stringify(await content.get("/guide")))).toContain("/next")
   })
 
@@ -234,7 +224,6 @@ describe("content.sources.route()", () => {
     const content = server()
     const answer = async (path: string) => {
       const { response, text, seen } = await serve(content, `https://docs.example${path}`)
-      // The app gets the request as it came, so it answers as for any path it does not know.
       expect(new URL(seen[0]!.url).pathname).toBe(new URL(path, "https://docs.example").pathname)
       return { status: response.status, headers: [...response.headers], text }
     }
@@ -245,7 +234,6 @@ describe("content.sources.route()", () => {
       `/pr/${pulls.fork}/guide`,
       `/blob/${forkSha}/guide`,
       "/pr/999/guide",
-      // URL parsing resolves an encoded dot part before Content sees it.
       "/tree/main/-/%2e%2e/guide",
       "/pr/1/docs%2F..%2Fguide",
       "/no-such-page",
@@ -272,16 +260,13 @@ describe("content.sources.route()", () => {
     expect(cookie).toMatch(new RegExp(`^${contentRefTokenParameter}=${token.replaceAll(".", "\\.")}; Path=${prefix}; Max-Age=(\\d+); HttpOnly; SameSite=Lax; Secure$`))
     expect(Number(/Max-Age=(\d+)/.exec(cookie)![1])).toBeGreaterThan(3500)
     expect(response.headers.get("cache-control")).toBe("private, no-store")
-    // A data request of the page, such as Nuxt's `$fetch`, sends the cookie and no query.
     const sent = { headers: { cookie: cookie.split(";", 1)[0]! } }
     const data = await serve(content, `https://docs.example${prefix}/next`, sent)
     expect(data.response.status).toBe(200)
     expect(data.text).toContain('"title":"Next"')
     expect(data.response.headers.get("set-cookie")).toBeNull()
-    // The cookie opens only the ref it was signed for.
     const other = await serve(content, `https://docs.example/pr/${pulls.fork}/guide`, sent)
     expect(other.response.status).toBe(404)
-    // Without the cookie, the draft branch stays private.
     expect((await serve(content, `https://docs.example${prefix}/next`)).response.status).toBe(404)
   })
 
@@ -316,13 +301,11 @@ describe("content.sources.route()", () => {
     const prefix = `/tree/${draftBranch}/-`
     const { text } = await serve(content, `https://docs.example${prefix}/guide?${query}`)
     expect(hrefs(text)).toEqual([`${prefix}/next?${query}`, "#install", `${prefix}/?${query}`, "https://example.com/next", "//cdn.example/next"])
-    // A reader without a preview cookie follows the link.
     const next = await serve(content, `https://docs.example${prefix}/next?${query}`)
     expect(next.response.status).toBe(200)
     expect(next.text).toContain('"title":"Next"')
     const moved = await serve(content, `https://docs.example${prefix}/old?${query}`)
     expect(moved.response.headers.get("location")).toBe(`${prefix}/guide?from=old&${query}`)
-    // A public ref adds no token.
     expect(hrefs((await serve(content, `https://docs.example/pr/${pulls.open}/guide`)).text)[0]).toBe(`/pr/${pulls.open}/next`)
   })
 
@@ -477,7 +460,6 @@ describe("defineContentPreviewRoutesPlugin()", () => {
     let resume!: () => void
     const pending = new Promise<void>((resolve) => { resume = resolve })
     const plugins: Array<(app: typeof nitroApp) => void | Promise<void>> = config.plugins!.map(id => id === "async.mjs" ? () => pending : typeof id === "string" && id.endsWith("/preview-routes.mjs") ? defineContentPreviewRoutesPlugin(content) : () => {})
-    // Use Nitro's actual startup gate with the generated plugin order.
     const { initAsyncPlugins } = await import(new URL("./dist/runtime/internal/async-plugins.mjs", import.meta.resolve("nitro/package.json")).href)
     for (const [index, plugin] of plugins.entries()) {
       const result = plugin(nitroApp)
@@ -499,9 +481,7 @@ describe("defineContentPreviewRoutesPlugin()", () => {
     const { pulls } = repository()
     const content = server()
     const h3 = { fetch: async (request: Request) => await app(content)(request) }
-    // Nitro's fetch entry calls h3.fetch() on each request.
     const nitroApp = { h3, fetch: (request: Request) => nitroApp.h3.fetch(request) }
-    // An earlier async plugin lets the Node server take the entry before this plugin runs.
     const captured = nitroApp.fetch
     defineContentPreviewRoutesPlugin(content)(nitroApp)
     const response = await captured(new Request(`https://docs.example/pr/${pulls.open}/guide`))
@@ -517,7 +497,6 @@ describe("defineContentPreviewRoutesPlugin()", () => {
     const seen: unknown[] = []
     const nitroApp = {
       fetch: async (request: Request) => {
-        // Nuxt reads the app config while it renders, and sends it to the browser as JSON.
         seen.push({ path: new URL(request.url).pathname, app: JSON.parse(JSON.stringify(app)) })
         return new Response("ok")
       },
@@ -526,9 +505,7 @@ describe("defineContentPreviewRoutesPlugin()", () => {
     await nitroApp.fetch(new Request(`https://docs.example/pr/${pulls.open}/guide`))
     await nitroApp.fetch(new Request("https://docs.example/guide"))
     await nitroApp.fetch(new Request("https://docs.example/tree/feat/open/-/guide"))
-    // A denied ref reaches the app unchanged, with the app base.
     await nitroApp.fetch(new Request(`https://docs.example/pr/${pulls.fork}/guide`))
-    // A base set at runtime, such as with NUXT_APP_BASE_URL, and a CDN for the assets.
     app.baseURL = "/portal/"
     app.cdnURL = "https://cdn.example/"
     await nitroApp.fetch(new Request(`https://docs.example/pr/${pulls.open}/portal/guide`))

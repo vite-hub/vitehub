@@ -10,7 +10,6 @@ const registry = vi.hoisted((): Record<string, () => Promise<unknown>> => ({}))
 vi.mock("#vitehub/agent/registry", () => ({ default: registry, loadAgentHost: async () => {} }))
 vi.mock("../src/internal/ai-sdk-runtime.ts", () => ({
   loadAiSdk: async () => ({
-    // This SDK double executes fixture responses without invoking a language model.
     wrapLanguageModel: ({ model }: { model: unknown }) => model,
     ToolLoopAgent: class {
       async generate(...args: unknown[]) {
@@ -60,7 +59,6 @@ function tokenHeaders(token = devToken, serverId = devServerId): Record<string, 
   return { [agentInvocationsDevHeader]: "1", [agentInvocationsDevTokenServerHeader]: serverId, [workspaceDevTokenHeader]: token }
 }
 
-/** Calls the handler as the generated Nitro handler does, with the project root and the server ID. */
 async function cancelRequest(body: unknown, headers: Record<string, string> = tokenHeaders()): Promise<Response> {
   return await handleAgentInvocationsDevRequest(devRequest(body, headers), { rootDir: devRoot, serverId: devServerId })
 }
@@ -107,7 +105,6 @@ describe("Agent Invocations Nitro dev handler", () => {
       await hook.call({} as never, { root, command: "serve", plugins: [], build: { outDir: "dist" }, resolve: { alias: [] }, server: { port: 5173 } } as never)
       const source = await readFile(join(root, ".vitehub/agent/invocations-dev-handler.ts"), "utf8")
       expect(source).not.toContain("defineEventHandler")
-      // Execute the generated route with its real owner handler to verify the authorization boundary.
       const route: { fetch: (request: Request) => Promise<Response> } = new Function("handleViteHubDevRequest", source.replace(/^import .*\n/gm, "").replace("export default", "return"))(handleAgentInvocationsDevRequest)
       const body = { id: "ainv_missing", operation: "cancel" }
       expect((await route.fetch(devRequest(body))).status).toBe(403)
@@ -145,7 +142,6 @@ describe("Agent Invocations Nitro dev handler", () => {
       await generate({ server: { port: 5173 } })
       const devServerFiles = await snapshot()
       expect(Object.keys(devServerFiles)).toContain("invocations-dev-handler.ts")
-      // The dev server watches these files, so a rewrite with the same bytes still rebuilds it.
       await new Promise(resolve => setTimeout(resolve, 20))
       await generate({ server: {}, vitehubCliDiscovery: true })
       expect(await snapshot()).toEqual(devServerFiles)

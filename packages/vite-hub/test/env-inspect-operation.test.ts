@@ -12,7 +12,6 @@ import { operationRpcBody, operationRpcResponseResult } from "../../internal/tes
 
 const canary = "canary-41d8e2-never-in-a-response"
 
-// The Env plugin generates this module for the app. Here it inspects a fixed registry, as the generated module does.
 vi.mock("../../env/dist/runtime/server-env.js", () => ({
   inspectServerEnv: () => inspectServerEnv({
     token: { required: true, schema: { kind: "string" }, secret: true, source: { kind: "env", label: "env:RPC_TOKEN", name: "RPC_TOKEN", serializable: true } },

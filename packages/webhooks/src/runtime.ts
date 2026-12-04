@@ -572,7 +572,6 @@ export interface WebhookDeliveryActionOptions {
   resolveCaller?: () => Promise<MemberCaller | undefined>
 }
 
-/** The member endpoint of a member delivery, when `caller` owns it. Throws the error that the action returns. */
 async function ownedMemberEndpoint(installed: InstalledWebhooks, delivery: WebhookDelivery, options: WebhookDeliveryActionOptions) {
   const id = delivery.webhook.slice(memberWebhookPrefix.length)
   const endpoint = await installed.endpoints?.find(id)

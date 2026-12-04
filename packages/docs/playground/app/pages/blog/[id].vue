@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import { contentField } from "vite-hub/content/client"
 
-// One published post. In the Console preview it is the draft on screen.
 const route = useRoute()
 const id = String(route.params.id)
 const { data: post } = await useFetch(`/api/blog/${encodeURIComponent(id)}`, { key: `blog:${id}` })
 if (!post.value) throw createError({ statusCode: 404, statusMessage: "Post not found", fatal: true })
 
-// `contentField()` marks the elements that render a field, so Comments and the Console find the document behind them.
 const field = (name: string) => contentField("blog", id, name)
 
 useSeoMeta({ title: post.value.title, ogTitle: post.value.title, description: post.value.description, ogDescription: post.value.description, ogType: "article" })

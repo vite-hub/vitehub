@@ -13,7 +13,6 @@ import * as askRuntime from "../src/internal/ask-runtime.ts"
 
 type FakeQuestions = Record<string, { criteria?: Record<string, unknown>, type: string }>
 
-/** A fake TypeSafe API: no network. It receives SDK questions; each choice answers with its first label. */
 const askJev = vi.hoisted(() => vi.fn(async (_state: unknown, questions: FakeQuestions, _options?: unknown): Promise<Record<string, unknown>> =>
   Object.fromEntries(Object.entries(questions).map(([name, question]) => {
     const labels = Object.keys(question.criteria ?? {})

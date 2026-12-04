@@ -40,7 +40,6 @@ const defaultLimit = 200
 const maximumLimit = 500
 const maximumSuggestions = 10
 const minimumQuery = 2
-/** Threads that `authorize` checks at once. */
 const authorizeConcurrency = 16
 
 const thousandths = v.pipe(v.number(), v.minValue(0), v.maxValue(1_000))
@@ -80,7 +79,6 @@ const page = v.pipe(
   v.description("A path such as /pricing, or a full URL of the page."),
   v.transform(pagePathOf),
   v.check(isPagePath, 'A page is an app path that starts with one "/", such as "/pricing", without "?" or "#", or a full http(s) URL of the page.'),
-  // The key of a page has no trailing slash, as the overlay stores it.
   v.transform(path => path.length > 1 ? path.replace(/\/+$/, "") : path),
 )
 const cursor = v.strictObject({ id: v.pipe(v.string(), v.minLength(1), v.maxLength(100)), updatedAt: v.number() })
@@ -126,12 +124,6 @@ export interface CommentsCaller {
   waitUntil?: (task: Promise<unknown>) => void
 }
 
-/**
- * Operations run only after the Console admitted the call to the `comments` section, so `authorize` gets
- * `console: true`. With `identify`, the app names the user from the request of the call, as in the overlay API, and
- * `authorize` decides; a call without a request, such as an agent's, has no user. Without `identify`, the user is the
- * Console's, and the default policy trusts it.
- */
 async function caller(context: OperationContext): Promise<CommentsCaller> {
   const runtime = await commentsRuntime()
   const actor = actorOf(context.actor)
@@ -154,7 +146,6 @@ interface Target {
   thread?: CommentThread
 }
 
-/** Asks the policy, with the thread and its subject, or the subject a thread would start on. */
 async function permitted(who: CommentsCaller, action: CommentAction, target: Target = {}): Promise<boolean> {
   return can(who.runtime, { action, user: who.user, ...(who.actor ? { actor: who.actor } : {}), ...(who.console ? { console: true } : {}), ...target }, who.gate)
 }
@@ -163,9 +154,7 @@ async function allow(who: CommentsCaller, action: CommentAction, target?: Target
   if (!(await permitted(who, action, target))) throw deniedError(who.runtime, action, who.user, who.gate)
 }
 
-/** The signed-in user, else the guest of the request, which only a policy that lets anonymous people write gets this far. */
 function author(who: CommentsCaller): CommentUser {
-  // A user without a name shows its email, else "Someone".
   if (who.user) return personOf(authorOf(who.user))
   const guest = who.request ? guestFromHeaders(who.request.headers) : undefined
   if (!guest) throw fail(commentsErrorDiagnostics.COMMENTS_R0012(), 401)
@@ -181,13 +170,8 @@ function checkOutboxAccount(who: CommentsCaller): void {
 
 const guestLimits = new WeakMap<CommentsRuntime, ReturnType<typeof createClientRateLimit>>()
 
-/**
- * Counts one write of a guest against `defineComments({ rateLimit })`, by the address of the request. Signed-in people
- * and Agents are not limited. Call it after the policy allowed the write, so a refused write uses no budget.
- */
 async function limitGuest(who: CommentsCaller): Promise<void> {
   const policy = who.runtime.definition.rateLimit
-  // A guest names itself in the headers of a request, so a call without one has no guest to limit.
   if (!policy || !who.request || who.actor || (who.user && who.user.guest !== true)) return
   let limit = guestLimits.get(who.runtime)
   if (!limit) {
@@ -197,7 +181,6 @@ async function limitGuest(who: CommentsCaller): Promise<void> {
   const decision = await limit(who.request, `guest:${clientAddressKey(who.request, getStandardContext(who.request))}`, policy)
   if (decision.allowed) return
   const { retryAfter } = decision
-  // `retryAfter` gives the Comments API its `retry-after` header.
   throw Object.assign(fail(commentsErrorDiagnostics.COMMENTS_GUEST_RATE_LIMITED({ retryAfter }), 429), { retryAfter })
 }
 
@@ -205,7 +188,6 @@ function writeOptions(who: CommentsCaller) {
   return { console: who.console, gate: who.gate, user: who.user, ...(who.request ? { request: who.request } : {}), ...(who.waitUntil ? { waitUntil: who.waitUntil } : {}) }
 }
 
-/** A thread that does not exist and one that the caller may not read look the same: not found. */
 async function load(who: CommentsCaller, threadIdValue: string): Promise<CommentThread> {
   const found = await who.runtime.store.getById(threadIdValue)
   if (!found || !(await permitted(who, "read", { thread: found }))) throw fail(commentsErrorDiagnostics.COMMENTS_R0002({ id: threadIdValue }), 404)
@@ -282,10 +264,6 @@ export const commentInputSchemas = {
   users: usersInput,
 } as const
 
-/**
- * The threads of a list that the caller may read, and how many threads the policy left out on the way. Threads the
- * caller may not read are left out, so it asks again after them until the page is full or the threads end.
- */
 async function readableThreads(input: CommentListQuery, who: CommentsCaller): Promise<{ threads: CommentThread[], hidden: number }> {
   const limit = input.limit ?? defaultLimit
   const readable: CommentThread[] = []
@@ -295,7 +273,6 @@ async function readableThreads(input: CommentListQuery, who: CommentsCaller): Pr
     const threads = await who.runtime.store.list({ ...input, limit, ...(before ? { before } : {}), ...(who.user ? { userId: who.user.id } : {}) })
     const allowed = await mapLimit(threads, authorizeConcurrency, thread => permitted(who, "read", { thread }).catch(() => false))
     for (const [index, thread] of threads.entries()) {
-      // Count only up to the last thread returned, so a caller that pages on from it counts each thread once.
       if (readable.length === limit) break
       if (allowed[index]) readable.push(thread)
       else hidden++
@@ -308,7 +285,6 @@ async function readableThreads(input: CommentListQuery, who: CommentsCaller): Pr
 
 const resolveNext = "After you make the change that a thread asks for, resolve it with comments.resolve and a reply that says what changed, such as the commit or a link. Resolve every thread that you handled in one call: { threads: [{ threadId, reply }] }. Open threads stay on the page."
 
-/** Threads that one search reads from the store at a time. */
 const searchBatch = maximumLimit
 
 /** A short list of page threads, for an Agent: `comments.threads`. */
@@ -331,7 +307,6 @@ export const commentActions = {
     const status = input.status ?? "open"
     const limit = input.limit ?? 25
     const search = input.search?.toLowerCase()
-    // A search reads larger pages, since it keeps only the threads whose comments contain the text.
     const batch = search ? searchBatch : limit
     const found: CommentThread[] = []
     let hidden = 0
@@ -361,11 +336,9 @@ export const commentActions = {
     return (await withForge(who, [found]))[0]!
   },
 
-  /** `context` is the page context that the overlay read and its transport checked. */
   async create(input: CommentCreateInput & { context?: CommentContext }, who: CommentsCaller): Promise<CommentThread> {
     checkOutboxAccount(who)
     const canRead = (thread: CommentThread) => permitted(who, "read", { thread })
-    // A retry gets the first thread even when the caller lost write access since the first call.
     const earlier = await earlierThread(who.runtime, input)
     if (earlier) return retried(earlier, { author: author(who), subject: input.subject }, canRead)
     await allow(who, "read", { subject: input.subject })
@@ -374,11 +347,9 @@ export const commentActions = {
     return createThread(who.runtime, { ...input, author: author(who), ...(who.actor ? { actor: who.actor } : {}) }, { ...writeOptions(who), canRead })
   },
 
-  /** `allowResolved`: the operations keep a reply box on resolved threads, and a reply keeps the thread resolved. */
   async reply(input: CommentReplyInput, who: CommentsCaller, options: { allowResolved?: boolean } = {}): Promise<{ thread: CommentThread, message: CommentMessage }> {
     checkOutboxAccount(who)
     const found = await load(who, input.threadId)
-    // A retry gets the first message even when the caller lost write access or the thread was resolved since then.
     const earlier = await earlierReply(found, input.requestId)
     if (earlier) return retriedReply(found, earlier, author(who))
     await allow(who, "write", { thread: found })
@@ -395,11 +366,9 @@ export const commentActions = {
 
   async edit(input: CommentEditInput, who: CommentsCaller): Promise<CommentThread> {
     const found = await load(who, input.threadId)
-    // An Agent edits only when the policy lets it write. Authors who are people always edit their own messages.
     if (who.actor) await allow(who, "write", { thread: found })
     const target = found.messages.find(entry => entry.id === input.messageId)
     if (!target) throw fail(commentsErrorDiagnostics.COMMENTS_R0003({ messageId: input.messageId }), 404)
-    // Nobody else edits a message, and a guest id proves nothing.
     if (!who.user || who.user.guest === true || target.author.guest || target.author.id !== who.user.id) throw fail(commentsErrorDiagnostics.COMMENTS_R0004(), 403)
     return editMessage(who.runtime, found, target.id, { body: input.body, ...(input.mentions ? { mentions: input.mentions } : {}) }, writeOptions(who))
   },
@@ -409,8 +378,6 @@ export const commentActions = {
     const target = input.messageId === undefined ? undefined : found.messages.find(entry => entry.id === input.messageId)
     if (input.messageId !== undefined && !target) throw fail(commentsErrorDiagnostics.COMMENTS_R0003({ messageId: input.messageId }), 404)
     const deletesThread = !target || target.id === found.messages[0]?.id
-    // People delete their own messages with `write`, and a thread only when every message in it is theirs. Everything
-    // else, every Agent, and every guest needs the `delete` action. A guest id never proves ownership.
     const ownerId = who.user && !who.actor && who.user.guest !== true ? who.user.id : undefined
     const owns = ownerId !== undefined && (deletesThread ? found.messages.every(entry => !entry.author.guest && entry.author.id === ownerId) : !target.author.guest && target.author.id === ownerId)
     if (owns) await allow(who, "write", { thread: found })
@@ -480,12 +447,10 @@ export const commentActions = {
     return resolved
   },
 
-  /** `minimum`: the shortest query that gets suggestions. The operations ask for two characters. */
   async users(input: CommentUsersInput, who: CommentsCaller, options: { minimum?: number } = {}): Promise<CommentUser[]> {
     const thread = input.threadId === undefined ? undefined : await load(who, input.threadId)
     const target = thread ? { thread } : input.subject ? { subject: input.subject } : {}
     await allow(who, "read", target)
-    // Only people who can write mention anyone, so only they get suggestions.
     await allow(who, "write", target)
     const query = input.query.trim()
     if (query.length < (options.minimum ?? minimumQuery)) return []
@@ -502,7 +467,6 @@ export const commentActions = {
     return storeAttachment(who.runtime, input, who.user)
   },
 
-  /** The file of an attachment key, for a caller who may read a thread whose messages list it. */
   async attachment(input: { key: string }, who: CommentsCaller): Promise<CommentsAttachmentBody> {
     const thread = await attachmentThread(who.runtime, input.key, candidate => permitted(who, "read", { thread: candidate }))
     return readAttachment(who.runtime, input.key, { thread, user: who.user })
@@ -524,7 +488,6 @@ const threads = defineOperation({
   kind: "read",
   name: "comments.threads",
   run: async (input, context): Promise<CommentThreadsPage> => commentActions.threads(input, await caller(context)),
-  // After `run`, so TypeScript infers the output from `run` before it types `format`.
   mcp: {
     format: ({ status, threads, note }) => commentThreadsText(threads, status, note ?? ""),
     title: "List ViteHub Comments threads",
@@ -559,7 +522,6 @@ const reply = defineOperation({
   input: replyInput,
   kind: "write",
   name: "comments.reply",
-  // The comment UI keeps a reply box on resolved threads. A reply keeps the thread resolved.
   run: async (input, context): Promise<CommentThread> => (await commentActions.reply(input, await caller(context), { allowResolved: true })).thread,
   mcp: { format: thread => `Replied to thread ${thread.id}.`, title: "Reply to a comment thread" },
   section: "comments",
@@ -622,7 +584,6 @@ const upload = defineOperation({
   description: "Store a file to attach to a comment. Pass the returned key in `attachments` of comments.create or comments.reply.",
   input: uploadInput,
   kind: "write",
-  // Base64 of the largest file, and the rest of the call.
   maxRequestBytes: Math.ceil(maximumAttachmentBytes / 3) * 4 + 4_096,
   mcp: false,
   name: "comments.upload",
@@ -650,11 +611,8 @@ const session = defineOperation({
   name: "comments.session",
   run: async (input, context) => {
     const who = await caller(context)
-    // A visitor who is not signed in gets no answer from the policy: the overlay asks on every page view, so the policy
-    // does not run for each anonymous one, and nothing about the app leaks.
     if (!who.user) return { canRead: false, canWrite: false, user: null }
     if (input.threadId) {
-      // Load through the same read policy as each mutation, then report its action and operation-access checks.
       const found = await load(who, input.threadId)
       const can = (action: CommentAction) => permitted(who, action, { thread: found }).catch(() => false)
       const [write, resolve, remove] = await Promise.all([can("write"), can("resolve"), can("delete")])
@@ -678,7 +636,6 @@ const session = defineOperation({
         user: personOf(who.user),
       }
     }
-    // A policy that cannot answer without a thread says no.
     const allowed = (action: CommentAction) => permitted(who, action, input.subject ? { subject: input.subject } : {}).catch(() => false)
     const [canRead, canWrite] = await Promise.all([allowed("read"), allowed("write")])
     return { canRead, canWrite: canRead && canWrite && operationAccessAllows(context.access, "comments", { kind: "write" }), user: personOf(who.user) }

@@ -1,7 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest"
 
-// Import only narrow modules. This file must not load `sources/mcp-resources.ts`
-// before the inferred Source resolves, like a bundle that drops unused exports.
 import { defineWorkspace } from "../src/core/define.ts"
 import { resetWorkspaceRegistry, useRegisteredWorkspace } from "../src/core/registry.ts"
 import { registerWorkspace } from "../src/test.ts"
