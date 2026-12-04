@@ -3,14 +3,7 @@ import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 const unsupported = () => kvErrorDiagnostics.KV_VALUE_UNSUPPORTED()
 
 export function isUint8Array(value: unknown): value is Uint8Array {
-  try {
-    if (!ArrayBuffer.isView(value)) return false
-    const tagGetter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)?.get
-    return Boolean(tagGetter && Reflect.apply(tagGetter, value, []) === "Uint8Array")
-  }
-  catch {
-    return false
-  }
+  return ArrayBuffer.isView(value) && Object.prototype.toString.call(value) === "[object Uint8Array]"
 }
 
 export function kvValueType(value: unknown): string {
@@ -37,23 +30,15 @@ function inspectValue(value: unknown, seen = new WeakSet<object>()): unknown {
   }
   seen.add(value)
   try {
-    const ownKeys = Reflect.ownKeys(value)
-    const dataKeys = Array.isArray(value) ? ownKeys.filter(key => key !== "length") : ownKeys
-    const descriptors = dataKeys.map(key => Object.getOwnPropertyDescriptor(value, key))
-    if (descriptors.some(descriptor => !descriptor?.enumerable || !("value" in descriptor))) {
-      throw unsupported()
-    }
+    const hidden = Object.getOwnPropertyNames(value).length - Object.keys(value).length - (Array.isArray(value) ? 1 : 0)
+    if (hidden !== 0 || Object.getOwnPropertySymbols(value).length) throw unsupported()
     if (Array.isArray(value)) {
-      if (dataKeys.length !== value.length || dataKeys.some(key => typeof key !== "string" || String(Number(key)) !== key || !Number.isInteger(Number(key)) || Number(key) < 0 || Number(key) >= value.length)) {
-        throw unsupported()
-      }
-      return Array.from({ length: value.length }, (_, index) => inspectValue(Object.getOwnPropertyDescriptor(value, String(index))?.value, seen))
+      if (Object.keys(value).length !== value.length) throw unsupported()
+      return value.map(item => inspectValue(item, seen))
     }
     const prototype: unknown = Object.getPrototypeOf(value)
-    if (prototype !== Object.prototype && prototype !== null || Object.getOwnPropertySymbols(value).length) {
-      throw unsupported()
-    }
-    return Object.fromEntries(dataKeys.map(key => [key, inspectValue(Object.getOwnPropertyDescriptor(value, key)?.value, seen)]))
+    if (prototype !== Object.prototype && prototype !== null) throw unsupported()
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, inspectValue(item, seen)]))
   }
   finally { seen.delete(value) }
 }
@@ -65,7 +50,7 @@ export function inspectKVValue(value: unknown): { encoding?: "base64", type: str
     return { type: kvValueType(value), value: inspectValue(value) }
   }
   catch (error) {
-    if (Reflect.get(Object(error), "code") === "KV_VALUE_UNSUPPORTED") return
+    if (error instanceof Error && "code" in error && error.code === "KV_VALUE_UNSUPPORTED") return
     throw error
   }
 }

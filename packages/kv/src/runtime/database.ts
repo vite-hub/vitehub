@@ -96,10 +96,10 @@ async function runStatement(value: unknown, database: string, sql: string, param
  * per request.
  */
 export function kvSqlClientFromDatabase(db: object, database: string): KVSqlClient {
-  const client = (): unknown => Reflect.get(db, "$client")
+  const client = (): unknown => "$client" in db ? db.$client : undefined
   const kind = sqlClient(client())?.kind
   if (!kind) throw kvErrorDiagnostics.KV_DATABASE_UNAVAILABLE({ database, problem: "unsupported" })
-  const isPostgresDatabase = typeof Reflect.get(db, postgresConnectionUrl) === "function"
+  const isPostgresDatabase = postgresConnectionUrl in db && typeof db[postgresConnectionUrl] === "function"
   const postgresql = isPostgresDatabase || kind === "postgres.js" || kind === "node-postgres-or-pglite"
   return {
     dialect: postgresql ? "postgresql" : "sqlite",
@@ -123,7 +123,7 @@ function decodeCursor(cursor: string | undefined): string | undefined {
   if (!cursor) return undefined
   try {
     const value: unknown = JSON.parse(decodeURIComponent(cursor))
-    const after: unknown = typeof value === "object" && value !== null ? Reflect.get(value, "after") : undefined
+    const after: unknown = typeof value === "object" && value !== null && "after" in value ? value.after : undefined
     if (typeof after === "string") return after
   }
   catch {}
@@ -289,12 +289,10 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
       )
       return rows.length > 0
     },
-    // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- This implements the caller-typed driver read, like getItem().
-    async getAndDeleteItem<T = unknown>(key: string): Promise<T | null> {
+    async getAndDeleteItem(key) {
       const [row] = await query(`delete from ${table} where namespace = ? and "key" = ? returning value, ${live} as live`, [namespace, key])
       if (!row || !(row.live === true || Number(row.live) === 1)) return null
-      // SAFETY: The KV runtime decodes the stored text into the caller's type, as it does for getItem().
-      return String(row.value) as T
+      return String(row.value)
     },
     async incrementItem(key, ttl) {
       const ms = ttlMilliseconds(ttl)
