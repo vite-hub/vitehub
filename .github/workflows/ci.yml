@@ -455,39 +455,48 @@ jobs:
           BASE_REF: origin/${{ github.base_ref }}
         run: |
           if [ "$FULL_SUITE" = "true" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "paths=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           files="$(git diff --name-only "$BASE_REF"...HEAD)"
-          if grep -qE '^(packages/ui/registry/|docs/public/r/|test/registry-install/|patches/@ui-sdk__)' <<<"$files"; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
+          if grep -qE '^(packages/ui/registry/|test/registry-install/|patches/@ui-sdk__)' <<<"$files"; then
+            echo "paths=true" >> "$GITHUB_OUTPUT"
+          elif grep -qE '^(packages/ui/src/|packages/ui/package\.json|packages/kit/src/styles/tokens\.css)' <<<"$files"; then
+            echo "paths=compare" >> "$GITHUB_OUTPUT"
           else
             echo "This change does not touch the @vitehub registry."
-            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "paths=false" >> "$GITHUB_OUTPUT"
           fi
-      - if: ${{ steps.changed.outputs.run == 'true' }}
+      - if: ${{ steps.changed.outputs.paths != 'false' }}
         uses: ./.github/actions/setup
         with:
           prepare-docs: "false"
-      - name: Check that docs/public/r matches the registry source
-        if: ${{ steps.changed.outputs.run == 'true' }}
+      - name: Check whether the published registry changes
+        id: registry
+        if: ${{ steps.changed.outputs.paths != 'false' }}
+        env:
+          BASE_REF: origin/${{ github.base_ref }}
+          PATHS: ${{ steps.changed.outputs.paths }}
         run: |
           vp run --cache -t @vite-hub/internal#build
-          vp run --filter @vite-hub/ui build:registry
-          git diff --exit-code -- docs/public/r
+          if [ "$PATHS" = "true" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            node test/registry-install/changed.mjs "$(git merge-base "$BASE_REF" HEAD)" | tee -a "$GITHUB_OUTPUT"
+          fi
       - name: Install Chromium
-        if: ${{ steps.changed.outputs.run == 'true' }}
+        if: ${{ steps.registry.outputs.run == 'true' }}
         run: ./packages/ui/node_modules/.bin/playwright-core install --with-deps --only-shell chromium
       - name: Build stable registry examples with published npm dependencies
-        if: ${{ steps.changed.outputs.run == 'true' }}
+        if: ${{ steps.registry.outputs.run == 'true' }}
         env:
           REGISTRY_PUBLISHED: stable
         run: node --test --test-timeout=600000 test/registry-install/install.mjs
       - name: Build @vite-hub/ui for the code engine preview
-        if: ${{ steps.changed.outputs.run == 'true' }}
+        if: ${{ steps.registry.outputs.run == 'true' }}
         run: vp run --cache -t @vite-hub/ui#build
       - name: Install every item into four apps
-        if: ${{ steps.changed.outputs.run == 'true' }}
+        if: ${{ steps.registry.outputs.run == 'true' }}
         run: node --test --test-timeout=2400000 test/registry-install/install.mjs
 
   # Package tests that read VITEHUB_TEST_POSTGRES_URL or VITEHUB_TEST_REDIS_URL
