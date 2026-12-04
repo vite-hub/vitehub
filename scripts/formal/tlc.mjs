@@ -6,6 +6,8 @@ import { basename, dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 
+import { parse } from "./parse.mjs"
+
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 const tla = {
   version: "1.7.4",
@@ -82,24 +84,6 @@ function checkJava() {
   if (result.error || result.status !== 0) throw new Error("TLC needs Java 11 or later on the PATH. Install a JDK, such as `apt install default-jre-headless`.")
 }
 
-function parse(output, exitCode) {
-  const count = (pattern) => {
-    const match = output.match(pattern)
-    return match ? Number(match[1].replaceAll(/[.,]/g, "")) : undefined
-  }
-  const violations = [...output.matchAll(/^Error: (?:Invariant|Action property|Temporal property) (\S+) is violated/gm)].map(match => match[1])
-  const holds = output.includes("Model checking completed. No error has been found.")
-  const result = holds && exitCode === 0
-    ? "holds"
-    : violations.length ? `violated: ${violations.join(", ")}` : `failed (exit ${exitCode})`
-  return {
-    result,
-    states: count(/^([\d.,]+) states generated/m),
-    distinct: count(/states generated, ([\d.,]+) distinct states found/m),
-    depth: count(/^The depth of the complete state graph search is (\d+)/m),
-  }
-}
-
 function runTlc(jar, spec, workers) {
   const meta = mkdtempSync(join(tmpdir(), "vitehub-tlc-"))
   const library = [...new Set(spec.sources.filter(source => source.endsWith(".tla")).map(source => join(repo, dirname(source))))]
@@ -145,7 +129,7 @@ async function main() {
   const all = findSpecs().map(readSpec)
   const named = positionals.map(path => relative(repo, resolve(path)))
   for (const path of named) if (!all.some(spec => spec.path === path)) throw new Error(`${path} is not a .tla file with a .cfg file next to it.`)
-  let specs = named.length ? all.filter(spec => named.includes(spec.path)) : all
+  let specs = named.length ? all.filter(spec => named.includes(spec.path)) : all.filter(spec => !spec.path.includes("/fixtures/"))
   if (values.since) specs = selectChanged(specs, values.since)
   if (values.list) {
     for (const spec of specs) console.log(spec.path)
@@ -165,6 +149,7 @@ async function main() {
     const row = await runTlc(jar, spec, workers)
     rows.push({ spec: spec.path, ...row })
     if (row.result !== "holds") console.log(row.output)
+    if (row.changed.length) console.error(`${spec.path}: TLC warning, ${row.changed.join(", ")} changed while specified as UNCHANGED. Remove the variable from UNCHANGED or from the assignment.`)
   }
   const report = table(rows)
   console.log(`\nTLC ${tla.version}, ${workers} workers\n\n${report}`)
