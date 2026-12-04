@@ -5,4 +5,4 @@ Files to change (0):
   none
 
 Manual follow-ups (1):
-  1. Run the codemod in the app that extends this layer. The app sets hub, so its report lists the schema and the NuxtHub imports of this layer.
+  1. Run the codemod in the app that extends this layer. Check its report for the layer's schema. The report lists NuxtHub imports in layers named by package. Check imports in layers named by relative path by hand.

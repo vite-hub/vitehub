@@ -85,6 +85,18 @@ describe("nuxthub", () => {
     expect(result.edits.find(edit => edit.path === "nuxt.config.ts")?.after).toContain("vitehub")
   })
 
+  it.each([
+    ["$production", "$production: { hub: { kv: true } }", /\$production:\s*\{\s*vitehub:\s*\{\s*kv: true/],
+    ["$env.staging", "$env: { staging: { hub: { kv: true } } }", /\$env:\s*\{\s*staging:\s*\{\s*vitehub:\s*\{\s*kv: true/],
+  ])("migrates a peer-only app with hub under %s", async (_, scope, migrated) => {
+    const cwd = await app("peer-env-app", {
+      "nuxt.config.ts": `export default defineNuxtConfig({ modules: ['@nuxthub/core'], ${scope} })\n`,
+      "package.json": JSON.stringify({ peerDependencies: { "@nuxthub/core": "^0.10.0" } }),
+    })
+    const { result } = await runCodemod("nuxthub", { cwd, dryRun: true })
+    expect(result.edits.find(edit => edit.path === "nuxt.config.ts")?.after).toEqual(expect.stringMatching(migrated))
+  })
+
   it.each([undefined, "^0.45.4", "^1.0.0-rc.4", "^1.0.0-rc.5", "1.0.0-rc.5", "^1.0.0"])("selects a supported Drizzle version from %s", async (version) => {
     const directory = await app(`drizzle-${version ?? "missing"}`, {
       "nuxt.config.ts": "export default defineNuxtConfig({ modules: ['@nuxthub/core'], hub: { db: 'sqlite' } })\n",

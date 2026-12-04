@@ -1,12 +1,10 @@
-import { findProperty } from "@vite-hub/internal/ast"
-
 import packageJson from "../../package.json" with { type: "json" }
 import { detectNuxtModule, readDependencies } from "../shared/detect.ts"
 import { readNuxtConfig } from "../shared/nuxt-config.ts"
 import { nuxtServerLayout } from "../shared/nuxt-server-layout.ts"
 import { allowsNuxt5 } from "../shared/nuxt-version.ts"
 import { editPackageJson } from "../shared/package-json.ts"
-import { appFeatures, editConfig, moduleName, readDatabaseOptions, readHub } from "./config.ts"
+import { appFeatures, editConfig, hasHubSetting, moduleName, readDatabaseOptions, readHub } from "./config.ts"
 import { findLayerSchemas, movePostgresMigrations, moveSchema } from "./database.ts"
 import { findRedisKVSource } from "./kv-env.ts"
 import { rewriteSources } from "./sources.ts"
@@ -78,7 +76,7 @@ function dataFollowUps(run: string, input: { database?: DatabasePlan, migrations
 }
 
 async function isLayer(cwd: string, config: NuxtConfigFile): Promise<boolean> {
-  if (findProperty(config.root, "hub") || (await readDependencies(cwd)).has(moduleName)) return false
+  if (hasHubSetting(config.root) || (await readDependencies(cwd)).has(moduleName)) return false
   return (await readDependencies(cwd, ["peerDependencies"])).has(moduleName)
 }
 
@@ -88,7 +86,7 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
     return {
       summary: `this folder is a Nuxt layer: ${moduleName} is only a peer dependency and ${config.fileName} has no hub key. Nothing changed.`,
       edits: [],
-      followUps: [{ message: "Run the codemod in the app that extends this layer. The app sets hub, so its report lists the schema and the NuxtHub imports of this layer." }],
+      followUps: [{ message: "Run the codemod in the app that extends this layer. Check its report for the layer's schema. The report lists NuxtHub imports in layers named by package. Check imports in layers named by relative path by hand." }],
       notes: [],
       nextSteps: [],
     }
