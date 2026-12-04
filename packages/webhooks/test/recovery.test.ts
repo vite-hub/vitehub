@@ -48,7 +48,7 @@ it("reschedules an early recovery wake until the interrupted claim expires", asy
   }
 })
 
-it.fails("keeps a stale claim from marking a newer revision sent", async () => {
+it("keeps a stale claim from marking a newer revision sent", async () => {
   const client = createClient({ url: ":memory:" })
   await client.executeMultiple(`${webhooksTables.join(";\n")};`)
   const store = createDrizzleWebhookStore(drizzle({ client }))
