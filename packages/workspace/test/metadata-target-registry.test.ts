@@ -38,7 +38,6 @@ describe("Workspace metadata target", () => {
     await expect(resolveWorkspaceMetadataTarget(core)).resolves.toMatchObject({ workspaceName: "support" })
     await expect(resolveWorkspaceMetadataTarget(writable)).resolves.toMatchObject({ workspaceName: "support" })
     await expect(listMaterializedWorkspaceEntries(readonly)).resolves.toEqual([])
-    // The Source mount stays read-only, and no raw writer reached the Store.
     await expect(writable.fs.writeFile("docs/guide.md", "forged")).rejects.toThrow("read-only")
     await expect(store.stat("docs/guide.md")).resolves.toBeUndefined()
   })
@@ -66,7 +65,6 @@ describe("Workspace metadata target", () => {
     await store.setMeta!("app:state", { ok: true })
     registerWorkspace("support", defineWorkspace({ store }))
     const writable: WritableWorkspaceFacade = useWorkspace("support", { mode: "write" })
-    // A new facade, as the Agent access capability creates one.
     const readonly = useWorkspace("support")
     const target: ReadonlyWorkspaceFacade = { fs: readonly.fs, tools: readonly.tools, history: readonly.history }
     forwardWorkspaceMetadataView(writable, target, entries => entries.filter(entry => entry.path.startsWith("docs")))
@@ -80,7 +78,6 @@ describe("Workspace metadata target", () => {
     ])
     await expect(resolveWorkspaceStoreTarget(view)).resolves.toEqual({ provider: "memory" })
 
-    // A source without a target gives nothing.
     const empty: ReadonlyWorkspaceFacade = { fs: { ...readonly.fs }, tools: readonly.tools, history: readonly.history }
     forwardWorkspaceMetadataView({}, empty)
     await expect(resolveWorkspaceMetadataTarget(empty)).resolves.toBeUndefined()

@@ -23,6 +23,7 @@ import type { SetupMissing } from "./envelope.ts"
 import type { PnpmBuildsChange } from "./install.ts"
 import type { SetupProject } from "./project.ts"
 import type { SetupStatus } from "./status.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 export { shellQuote } from "./status.ts"
 
@@ -144,10 +145,6 @@ function setPath(target: Record<string, JsonValue>, path: readonly string[], val
   const next: Record<string, JsonValue> = isRecord(child) ? { ...child } : {}
   setPath(next, rest, value)
   target[key] = next
-}
-
-export function isRecord(value: JsonValue | undefined): value is { readonly [key: string]: JsonValue } {
-  return !!value && typeof value === "object" && !Array.isArray(value)
 }
 
 /** Reads the arguments. Throws `CLI_R0003` for an unknown flag, feature, or option. */

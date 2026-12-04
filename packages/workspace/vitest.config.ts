@@ -32,7 +32,6 @@ export default defineConfig({
           name: "history",
           include: ["test/history.test.ts"],
           fileParallelism: false,
-          // Miniflare needs the other files to finish before history starts.
           sequence: { groupOrder: 1 },
         },
       },

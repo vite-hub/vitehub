@@ -72,7 +72,6 @@ describe("operation RPC over birpc", () => {
     })
     expect(outcome).toEqual({ ok: true, value: { name: "test.echo", input: { text: "hi" } }, answer: { body: expect.any(Object), status: 200 } })
     expect(sent).toEqual([{ m: "test.echo", a: [{ text: "hi" }], t: "q", i: expect.any(String) }])
-    // birpc writes the method first, so a server can read the name and its byte limit from the first bytes.
     expect(Object.keys(sent[0]!)[0]).toBe("m")
   })
 

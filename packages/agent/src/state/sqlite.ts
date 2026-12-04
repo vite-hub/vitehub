@@ -166,7 +166,6 @@ function isSqliteBusy(error: unknown): boolean {
   while (current && typeof current === "object") {
     // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
     if ((current as { code?: unknown }).code === "SQLITE_BUSY") return true
-    // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
     current = (current as { cause?: unknown }).cause
   }
   return false
@@ -185,9 +184,6 @@ async function retrySqliteBusy<T>(operation: () => Promise<T>, timeoutMs?: numbe
 }
 
 async function migrateSqliteTables({ execute: driver, tables, transaction }: Parameters<AgentStateSqlDialect["migrate"]>[0]): Promise<void> {
-  // A current database does not need a write transaction just to read its
-  // schema version. Keeping reconnects read-only avoids holding a libSQL
-  // statement open while a large on-disk database is being opened.
   let currentVersion = 0
   try {
     const rows = await execute(driver, `SELECT COALESCE(MAX(version), 0) as version FROM ${tables.schemaVersion}`)
@@ -401,7 +397,6 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
     const ttlMs = this.preserveTranscripts && transcript ? undefined : options?.ttlMs || undefined
     await this.transaction(async (tx) => {
       await this.sql(tx, `DELETE FROM ${this.tables.lists} WHERE ${this.expiredList()}`, [key, key])
-      // The new row carries the expiry of the whole list, so an append writes one row, not the list.
       await this.sql(tx, `INSERT INTO ${this.tables.lists} (key, value, expires_at) VALUES (?, ?, ${ttlMs ? this.dialect.time : "NULL"})`, [
         key,
         JSON.stringify(value),
@@ -430,10 +425,6 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
     await this.cleanupExpiredStateIfDue()
     return await this.transaction(async (tx) => {
       const hostNow = Date.now()
-      // Admission preserves actively leased work, so an older debounced row may
-      // become superseded only after its lease expires. Finalize it before the
-      // candidate query excludes superseded rows, otherwise it can remain
-      // permanently non-terminal.
       await this.sql(
         tx,
         `UPDATE ${this.tables.webhookQueue} AS candidate
@@ -516,7 +507,6 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
         async (tx) =>
           await this.sql(
             tx,
-            // Postgres does not infer the types of selected parameters from the target columns.
             `INSERT INTO ${this.tables.webhookQueue} (
           scope, delivery_id, value, concurrency_group, concurrency_key, concurrency_limit,
           lease_ttl_ms, status, enqueued_at, available_at, attempts, lease_token, lease_expires_at
@@ -578,8 +568,6 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
       const delivery = this.parseWebhook(current[0].value)
       if (!delivery.failure || delivery.failure.notificationStarted) return []
       delivery.failure.notificationStarted = true
-      // Fence dispatch permanently, but retain the lease so finalization can
-      // recover even when no state write succeeds after the callback.
       return await this.sql(tx, `UPDATE ${this.tables.webhookQueue}
         SET status = 'notifying', value = ?
         WHERE scope = ? AND delivery_id = ? AND status IN ('running', 'steering') AND lease_token = ?
@@ -737,9 +725,6 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
   private async insertWebhookDelivery(tx: SqliteAgentStateExecutor, delivery: AgentWebhookQueueDelivery, absoluteAvailableAt = false): Promise<boolean> {
     const debounceKey = delivery.debounceKey
     if (debounceKey) {
-      // A newer delivery permanently supersedes older deliveries with the same key.
-      // Finalize queued work at admission. Active work keeps its lease; an expired
-      // active lease is safe to finalize so it cannot remain orphaned forever.
       await this.sql(
         tx,
         `UPDATE ${this.tables.webhookQueue}
@@ -1157,8 +1142,6 @@ function libsqlExecute(client: Pick<LibsqlAgentStateClient, "execute">): SqliteA
   return async (statement, args = []) => await client.execute({ args, sql: statement })
 }
 
-// Local libSQL clients can leave native statements busy when independent writers
-// contend. Coordinate Agent State transactions across adapters for the same database.
 const libsqlWriteTails = new Map<string | LibsqlAgentStateClient, Promise<void>>()
 
 async function serializeLibsqlWrite<T>(key: string | LibsqlAgentStateClient | undefined, run: () => Promise<T>): Promise<T> {
@@ -1178,7 +1161,6 @@ async function serializeLibsqlWrite<T>(key: string | LibsqlAgentStateClient | un
 
 function libsqlFilePath(url: string | undefined): string | undefined {
   if (!url || !/^file:/i.test(url)) return
-  // libSQL accepts relative file: paths, which the standard URL parser does not.
   const path = /^file:\/\//i.test(url)
     ? fileURLToPath(url)
     : decodeURIComponent(url.slice(5).split(/[?#]/, 1)[0]!)
@@ -1189,8 +1171,6 @@ function libsqlFilePath(url: string | undefined): string | undefined {
 function libsqlSharedMemoryKey(url: string | undefined): string | undefined {
   if (!url || !/^file:/i.test(url)) return
   const [path, query] = url.slice(5).split("?", 2)
-  // libSQL accepts percent-encoded paths and query parameters. SQLite uses
-  // the last cache parameter when it occurs more than once.
   if (decodeURIComponent(path!) === ":memory:" && new URLSearchParams(query).getAll("cache").at(-1) === "shared") {
     return "file::memory:?cache=shared"
   }
@@ -1212,17 +1192,11 @@ export function createLibsqlAgentState(options: LibsqlAgentStateOptions): ViteHu
       const directory = dirname(filePath)
       if (directory && directory !== ".") await mkdir(directory, { recursive: true })
     }
-    // A WebContainer cannot load native libSQL. SQLite WASM keeps the file in memory and writes it after each commit, so it has no WAL to configure.
     if (filePath && isWebContainer()) return createWasmSqliteClient({ url: options.url! }) as LibsqlAgentStateClient
     const { createClient } = await import("@libsql/client")
-    // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
     const opened = createClient({ authToken: options.authToken, url: options.url! }) as LibsqlAgentStateClient
     if (filePath) {
       try {
-        // A retained read snapshot must not block queue and lease commits.
-        // Configure only owned persistent files, leaving supplied clients and
-        // remote databases under their caller's connection policy.
-        // Give legacy readers a startup window to release the exclusive mode-change lock.
         const requested = options.journalMode === "delete" ? "delete" : "wal"
         const result = await retrySqliteBusy(async () => await opened.execute(`PRAGMA journal_mode = ${requested.toUpperCase()}`), 30_000)
         const actual = rows(result)[0]?.journal_mode
@@ -1275,9 +1249,6 @@ export function createLibsqlAgentState(options: LibsqlAgentStateOptions): ViteHu
         }
         const connected = client
         return await serializeLibsqlWrite(writeKey, async () => {
-          // WAL with synchronous NORMAL syncs at checkpoints instead of on every commit; a commit still
-          // survives a process crash. The setting is per connection and cannot change inside a transaction,
-          // so it is set on the pooled connection the transaction borrows next.
           if (synchronousNormal) await connected.execute("PRAGMA synchronous = NORMAL")
           const transaction = await connected.transaction("write")
           try {

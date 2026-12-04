@@ -1,5 +1,4 @@
 <script setup lang="ts">
-// Published posts of the `blog` collection, newest first.
 const { data: posts } = await useFetch("/api/blog", { key: "blog" })
 
 useSeoMeta({ title: "Blog", description: "Releases, engineering notes, and guides from the Lumen team." })

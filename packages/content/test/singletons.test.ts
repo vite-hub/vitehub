@@ -36,7 +36,6 @@ async function temporaryRoot(): Promise<string> {
   return root
 }
 
-/** A Workspace on the Blob + Database Store, as the Workspace history tests use. */
 async function historyWorkspace(): Promise<string> {
   const root = await temporaryRoot()
   const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
@@ -110,7 +109,6 @@ describe("document formats", () => {
   ])("stores %s as diff-friendly text and reads it back", (format, text) => {
     expect(renderDocumentFile(data, "", format)).toBe(text)
     expect(parseDocumentFile(text, format)).toEqual({ frontmatter: data, body: "" })
-    // A second round trip is byte for byte the same.
     expect(renderDocumentFile(data, "", format)).toBe(renderDocumentFile((parseDocumentFile(text, format) as { frontmatter: Record<string, unknown> }).frontmatter, "", format))
   })
 
@@ -153,13 +151,11 @@ describe("singletons", { timeout: 30_000 }, () => {
     expect(await settings.get()).toBeNull()
     expect(await settings.status()).toBeNull()
 
-    // Fields are stored in definition order whatever order the writer sends.
     const first = await settings.save({ data: { social: site.social, theme: site.theme, title: site.title, description: site.description } }, { ifDigest: null })
     expect(first).toMatchObject({ collection: "settings", id: "settings", path: "settings.json", body: "", data: site })
     expect((await settings.raw({ ref: "draft" }))?.text).toBe(`${JSON.stringify(site, null, 2)}\n`)
     expect(await settings.status()).toEqual({ collection: "settings", id: "settings", state: "draft", draft: first.digest, published: null })
 
-    // A draft saved after review is not published.
     const reviewed = first.digest
     const second = await settings.save({ data: { ...site, title: "ViteHub 2" } }, { ifDigest: reviewed })
     await expect(content.publish({ expect: [{ collection: "settings", digest: reviewed }] })).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT" })
@@ -167,7 +163,6 @@ describe("singletons", { timeout: 30_000 }, () => {
     expect(published.documents).toEqual([{ collection: "settings", id: "settings", change: "add" }])
     expect(await settings.get()).toMatchObject({ data: { title: "ViteHub 2" }, digest: second.digest })
 
-    // Draft revisions, newest first: the second save, then the first.
     const { revisions } = await content.revisions("settings")
     expect(revisions.map(revision => revision.message)).toEqual(["Save settings/settings", "Save settings/settings"])
     const restored = await settings.restore(revisions[1]!.id)
@@ -205,7 +200,6 @@ describe("singletons", { timeout: 30_000 }, () => {
       details: { issues: expect.arrayContaining([expect.objectContaining({ field: "name" }), expect.objectContaining({ field: "links", path: [0, "url"] })]) },
     })
     expect(await rejection(settings.save({ data: site, body: "# Hi" }))).toMatchObject({ code: "CONTENT_INVALID", details: { issues: [{ path: ["body"], message: expect.stringContaining("JSON documents have no body") }] } })
-    // An invalid field is a draft in progress: stored, with its issues.
     expect(await settings.save({ data: { ...site, social: ["nope"] } })).toMatchObject({ issues: [expect.objectContaining({ field: "social", path: [0] })] })
   })
 
@@ -250,7 +244,6 @@ describe("singletons", { timeout: 30_000 }, () => {
       theme?: { accent: string, dark: boolean } | undefined
     }> | null>()
     expectTypeOf(settings.status).returns.resolves.toEqualTypeOf<ContentDocumentStatus | null>()
-    // Generic code calls the id methods of any collection without narrowing, as Agents and the CLI do.
     type Any = ReturnType<typeof content.collections>[number]
     expectTypeOf<Any["get"]>().toBeCallableWith("settings", { ref: "draft" })
     expectTypeOf<Any["save"]>().toBeCallableWith("settings", { data: {} }, { ifDigest: null })

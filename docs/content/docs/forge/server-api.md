@@ -11,11 +11,15 @@ Import `useForge()` and `checkForge()` from `vite-hub/forge`. It re-exports `@vi
 | Call | Returns |
 | --- | --- |
 | `useForge({ forge, baseUrl, env, fetch, userAgent, conditionalRequests })` | The Forge of this deployment. `forge` defaults to `"github"`. `env` defaults to the active Cloudflare bindings, then `process.env`. `userAgent` defaults to `vitehub` on every host. On Cloudflare Workers, the `forges` library sends no `User-Agent` of its own, and GitHub refuses a request without one. Throws `FORGE_MISSING_ENV` or `FORGE_INVALID_ENV` when the env cannot work. |
-| `checkForge({ forge, baseUrl, env })` | Checks the same env and sends no request. Returns `[undefined, { kind, auth }]` when local configuration is valid, else `[error, undefined]` with `FORGE_MISSING_ENV` or `FORGE_INVALID_ENV`. It checks the base URL and verifies that the inline or file-based GitHub App private key can sign. It does not check that the forge accepts the credentials. |
+| `checkForge({ forge, baseUrl, env })` | Checks the same env and sends no request. Returns `[undefined, { kind, auth, user }]` when local configuration is valid, where `user` says whether `forge.user` is set,, else `[error, undefined]` with `FORGE_MISSING_ENV` or `FORGE_INVALID_ENV`. It checks the base URL and verifies that the inline or file-based GitHub App private key can sign. It does not check that the forge accepts the credentials. |
 | `forge.kind`, `forge.auth`, `forge.baseUrl` | The Forge, `"app"` or `"token"`, and the API base. |
 | `forge.token({ repository, installation, refresh, minLifetime, signal })` | `[error, { token, expiresAt }]`. With a GitHub App, an installation token for `installation`, such as `installation.id` of a webhook delivery, else for the owner of `repository` (see [Installations](/docs/forge/configure#installations)), or for `VITEHUB_GITHUB_INSTALLATION_ID` without `repository`. |
 | `forge.provider({ repository, installation, refresh, minLifetime, signal })` | `[error, provider]`, a `forges` provider that sends `token()`. A GitHub provider has `graphql()`. |
 | `forge.app({ signal })` | `[error, { id, slug, login, email }]` of the GitHub App. Throws `FORGE_NOT_APP` with a token. |
+| `forge.user` | GitHub App user-to-server tokens, to act as a person who authorized the App. `undefined` unless the Forge is GitHub and `VITEHUB_GITHUB_CLIENT_ID` and `VITEHUB_GITHUB_CLIENT_SECRET` are set. See [Act as a person](#act-as-a-person). |
+| `forge.user.authorizeUrl({ redirectUri, state })` | The GitHub page that asks the person to authorize the App. On GitHub Enterprise Server, the web host of the API base. |
+| `forge.user.exchange({ code, redirectUri, signal })`, `forge.user.refresh({ refreshToken, signal })` | `[error, { token, expiresAt, refreshToken, refreshTokenExpiresAt, login, id }]`. `login` and `id` come from `GET /user` with the new token. The expiries are `undefined` when the App has user token expiry off. Errors are `FORGE_USER_AUTH_FAILED` and `FORGE_REQUEST_FAILED`. |
+| `forge.user.provider({ token })` | A `forges` GitHub provider that sends the user token. |
 
 `baseUrl` is the API base for GitHub Enterprise Server, or the instance root for GitLab, Forgejo, and Gitea. A cancelled call rejects with the abort reason.
 
@@ -24,7 +28,7 @@ Import `useForge()` and `checkForge()` from `vite-hub/forge`. It re-exports `@vi
 Use `checkForge()` on a Setup page or before a job, so a missing key shows its fix instead of a thrown error.
 
 ```ts [server/api/setup.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { checkForge } from 'vite-hub/forge'
 
 export default defineEventHandler(async () => {
@@ -39,7 +43,7 @@ export default defineEventHandler(async () => {
 `provider()` returns a [`forges`](https://forges.link) client that sends the installation token of the repository:
 
 ```ts [server/api/issues.post.ts]
-import { defineEventHandler, HTTPError } from 'h3'
+import { defineEventHandler, HTTPError } from 'nitro/h3'
 import { useForge } from 'vite-hub/forge'
 
 export default defineEventHandler(async () => {
@@ -86,6 +90,51 @@ export async function botLogin() {
   return app.login
 }
 ```
+
+## Act as a person
+
+With the client ID and secret of the GitHub App, `forge.user` gets a token that acts as a person. A review or comment uses their name, not the App's.
+
+Before redirecting to `authorizeUrl()`, generate a random `state` and save it in the current browser session on the server. In the callback, use a session function that reads and deletes the saved state in one operation. It must return `undefined` if the state expired or was already used.
+
+```ts [server/utils/github-callback.ts]
+import { getQuery, HTTPError } from 'nitro/h3'
+import { useForge } from 'vite-hub/forge'
+import type { H3Event } from 'h3'
+
+export async function exchangeGitHubCode(
+  event: H3Event,
+  takeSessionState: (event: H3Event) => Promise<string | undefined>,
+) {
+  const user = useForge().user
+  if (!user) throw new HTTPError({ status: 404 })
+  const { code, state } = getQuery(event)
+  if (typeof code !== 'string' || !code || typeof state !== 'string' || !state) {
+    throw new HTTPError({ status: 400 })
+  }
+  const expectedState = await takeSessionState(event)
+  if (state !== expectedState) throw new HTTPError({ status: 400 })
+  const [error, grant] = await user.exchange({ code, redirectUri: 'https://app.example.com/api/github/callback' })
+  if (error) throw new HTTPError({ status: 400, message: error.why })
+  return grant
+}
+```
+
+Use the same redirect URI in `authorizeUrl()` and `exchange()`. Keep the grant on the server. Use the stored user token to call the API as that person:
+
+```ts
+import { useForge } from 'vite-hub/forge'
+
+export async function approveReview(token: string) {
+  const user = useForge().user
+  if (!user) throw new Error('GitHub user authorization is not configured.')
+  return user.provider({ token }).request('POST', '/repos/acme/web/pulls/1/reviews', {
+    body: { event: 'APPROVE', body: 'Looks good.' },
+  })
+}
+```
+
+A user token expires after 8 hours when the App has user token expiry on. Trade the refresh token for a new one with `refresh({ refreshToken })`. GitHub revokes the old refresh token, so store the new one. GitHub answers a wrong code or refresh token with HTTP 200 and an `error` field, and `forge.user` returns it as `FORGE_USER_AUTH_FAILED`.
 
 ## Use GitLab, Forgejo, or Gitea
 

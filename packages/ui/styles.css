@@ -8,8 +8,6 @@
 @import "./theme-focus-ring.css";
 /* Comment pins, areas, and highlights. The ViteHub pill and Drop's page frame load the same file without a framework. */
 @import "./comment-marks.css" layer(components);
-/* CommentSend, the Send segment of a comment pill. The ViteHub pill loads the same file in its toolbar. */
-@import "./comment-send.css" layer(components);
 /* The registry items. shadcn-vue installs the same files, and the build inlines them into dist/styles.css. */
 @import "./registry/status/status.css";
 @import "./registry/copy-button/copy-button.css";

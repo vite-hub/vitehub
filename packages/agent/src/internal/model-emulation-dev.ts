@@ -9,7 +9,6 @@ interface DevModelEmulatorLogger {
   info: (message: string) => void
 }
 
-/** The emulation setting of one app, by Vite root, and the dev servers of that app that are live. */
 interface DevApp {
   seed: AgentModelsEmulateSeed | undefined
   key: string | undefined
@@ -32,14 +31,12 @@ function setEnv(values: Record<string, string | undefined>): void {
   }
 }
 
-/** Sorts object keys at every depth, so two equal seeds give one key. Arrays keep their order, because rule order selects the reply. */
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical)
   if (!value || typeof value !== "object") return value
   return Object.fromEntries(Object.keys(value).sort().map(name => [name, canonical((value as Record<string, unknown>)[name])]))
 }
 
-/** Runs one change of the shared state at a time, so a start, a reseed, and a stop never overlap. */
 function serialized<T>(task: () => Promise<T>): Promise<T> {
   const run = queue.then(task, task)
   queue = run.catch(() => undefined)

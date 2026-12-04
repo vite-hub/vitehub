@@ -1,13 +1,4 @@
 #!/usr/bin/env node
-// Parity crawler for the docs site. It records every URL that the site serves to people and to agents, so a change
-// to how the site loads content can show that no page changed.
-//
-//   node docs/scripts/parity.mjs crawl <base-url> <out-dir> [--site https://vitehub.dev] [--concurrency 8]
-//   node docs/scripts/parity.mjs compare <before-dir> <after-dir> [--lines 12]
-//
-// `crawl` writes `<out-dir>/snapshot.json` (status, content type, redirect target, and hash per URL) and
-// `<out-dir>/bodies/<hash>.txt` (the normalized body that the hash covers). `compare` prints added, removed, and
-// changed entries, and exits with 1 when there is a difference or either crawl is incomplete.
 
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
@@ -25,11 +16,7 @@ const { positionals, values } = parseArgs({
   },
 })
 
-// Crawl
-
-/** Files that the site serves as they are built. They are not content, and their names change with each build. */
 const ASSET_PATH = /^\/(?:_nuxt|_ipx|_docs|_fonts|og|__og-image__)\/|\.(?:png|jpe?g|webp|avif|gif|svg|ico|woff2?|ttf|otf|css|js|mjs|map|wasm|mp4|webm|zip|tgz|pdf)$/i
-/** Requests that are not pages: they need a body, a session, or a query. */
 const SKIP_PATH = /^\/(?:mcp|api\/(?!_docs\/))|^\/_vitehub\b/
 
 async function crawl(baseInput, outDir) {
@@ -52,7 +39,6 @@ async function crawl(baseInput, outDir) {
 
   const accept = { html: "text/html,application/xhtml+xml", markdown: "text/markdown", any: "*/*" }
 
-  /** Turn a link from any body into a site path, or null when it leaves the site. */
   function sitePath(link, from = "/") {
     let url
     try {
@@ -81,7 +67,6 @@ async function crawl(baseInput, outDir) {
     enqueue(key, () => fetchPath(key, path, accept[mode]))
   }
 
-  /** A docs page: its HTML and every agent copy of it. */
   function enqueuePage(path) {
     path = path.length > 1 ? path.replace(/\/+$/, "") : path
     if (pages.has(path) || ASSET_PATH.test(path) || SKIP_PATH.test(path)) return
@@ -112,7 +97,6 @@ async function crawl(baseInput, outDir) {
     discover(path, type, text)
   }
 
-  /** Find more URLs in a body. Each format links in its own way. */
   function discover(path, type, text) {
     if (type.includes("xml")) {
       for (const [, loc] of text.matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/g)) {
@@ -149,9 +133,7 @@ async function crawl(baseInput, outDir) {
       })
       return
     }
-    // Markdown and plain text: llms.txt, llms-full.txt, sitemap.md, robots.txt, raw pages.
     for (const [, link, bare] of text.matchAll(/\]\(([^)\s]+)\)|(?:^|\s)(https?:\/\/[^\s)>"'`]+)/gm)) {
-      // A relative link resolves against the file that holds it; a bare URL loses the punctuation that ends its sentence.
       const target = sitePath(link ?? bare.replace(/[.,;:!?]+$/, ""), path)
       if (!target) continue
       const page = /^\/raw(\/.*)\.md$/.exec(target)
@@ -202,7 +184,6 @@ async function crawl(baseInput, outDir) {
       await job.run()
     }
     catch (error) {
-      // A busy local server can drop a connection or answer with a plain error text. Try again before recording it.
       if (attempt < 2) return runJob(job, attempt + 1)
       failures++
       record(job.key, { status: 0, type: "fetch/error" }, String(error?.cause?.code ?? error?.message ?? error))
@@ -210,7 +191,6 @@ async function crawl(baseInput, outDir) {
     if (++done % 250 === 0) console.error(`  ${done} done, ${queue.length} queued`)
   }
 
-  /** Run queued jobs, a few at a time, until none is left. A job can queue more jobs. */
   async function drain() {
     const running = new Set()
     while (queue.length || running.size) {
@@ -223,16 +203,13 @@ async function crawl(baseInput, outDir) {
   }
 
   const started = Date.now()
-  // The sitemap first, so the site origin is known before other bodies link to it.
   enqueueGet("/sitemap.xml")
   await drain()
   for (const path of ["/", "/robots.txt", "/sitemap.md", "/llms.txt", "/llms-full.txt", "/api/_docs/search.json", "/openapi.json", "/.well-known/api-catalog", "/.well-known/mcp/server-card.json"]) enqueueGet(path)
   enqueuePage("/")
-  // A missing page answers with a 404 body for people and one for agents.
   enqueueGet("/__parity__/missing-page", "html")
   enqueueGet("/__parity__/missing-page", "markdown")
 
-  // The MCP server lists its pages; list-pages is a source of pages too.
   let initialized = false
   await runJob({ key: "MCP initialize", run: async () => {
     const init = await mcp("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "vitehub-docs-parity", version: "1" } }, 1)
@@ -276,8 +253,6 @@ async function crawl(baseInput, outDir) {
   if (!complete) console.error(`Incomplete crawl: ${failures} failed requests${truncated ? `; request limit (${limit}) reached, URLs were skipped` : ""}. Snapshot is diagnostic only; retry the crawl${truncated ? " with a higher --limit" : ""}.`)
   return complete ? 0 : 1
 
-  // Normalization. Keep what a reader or an agent gets; drop what changes with each build.
-
   function normalize(text, type, path) {
     if (type.includes("html")) return normalizeHtml(text)
     if (type.includes("json") || path.endsWith(".json")) {
@@ -293,7 +268,6 @@ async function crawl(baseInput, outDir) {
     let out = text.split(origin).join("{origin}")
     if (site && site !== origin) out = out.split(site).join("{origin}")
     return out
-      // Build assets have a content hash in their name.
       .replace(/\/_nuxt\/[^\s"'`)<>\\]+/g, "/_nuxt/{asset}")
       .replace(/\/_fonts\/[^\s"'`)<>\\]+/g, "/_fonts/{asset}")
       .replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})\b/g, "{time}")
@@ -422,8 +396,6 @@ function walkStrings(value, visit) {
   else if (value && typeof value === "object") for (const item of Object.values(value)) walkStrings(item, visit)
 }
 
-// Compare
-
 async function compare(beforeDir, afterDir) {
   const before = JSON.parse(await readFile(join(beforeDir, "snapshot.json"), "utf8"))
   const after = JSON.parse(await readFile(join(afterDir, "snapshot.json"), "utf8"))
@@ -473,7 +445,6 @@ async function body(dir, hash) {
   return existsSync(file) ? readFile(file, "utf8") : null
 }
 
-/** The changed middle of two bodies, after their shared first and last lines. */
 function bodyDiff(a, b, maxLines) {
   if (a === null || b === null) return "      (body not stored)"
   const left = a.split("\n")

@@ -7,7 +7,6 @@ import { registrySourceStyles } from "../ui/registry/source-styles.ts"
 import { standaloneUI } from "../ui/src/standalone/vite.ts"
 
 export default defineConfig({
-  // Tests that mount the comments overlay build its parts the way the overlay build does.
   plugins: [registrySourceStyles(), vue(), standaloneUI()],
   resolve: {
     alias: [

@@ -53,7 +53,7 @@ export default defineAuth({
 Call the Better Auth admin API from server code. Better Auth checks that the session in the headers is an `admin`:
 
 ```ts [server/routes/api/roles.post.ts]
-import { defineHandler, readValidatedBody } from 'h3'
+import { defineHandler, readValidatedBody } from 'nitro/h3'
 import * as v from 'valibot'
 import { useAuth } from 'vite-hub/auth/server'
 

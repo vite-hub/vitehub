@@ -15,7 +15,6 @@ import type { DocsPage } from "../types.ts"
 
 type ContentSource = Extract<NonNullable<Parameters<typeof defineContent>[0]>["sources"], object>[string]
 
-/** One docs folder as a Content Source, from the production bundle or development server assets. */
 function bundledPages(base: string): ContentSource {
   const read = (key: string) => readDocsFile(base, key)
   return {
@@ -40,7 +39,6 @@ function docsSiteUrl(config: { site: { url: string }, appBase: string }): string
   return `${config.site.url}${config.appBase.replace(/\/+$/, "")}`
 }
 
-/** The agent copy of a page from its file. The `rawMarkdown` option runs at build time, and the build keeps each page that it changed. */
 async function docsPageCopy(page: DocsPage, text: string, siteUrl: string): Promise<DocsMarkdownCopy> {
   const rewritten = await readDocsFile("docs-agent", `${docsContentSource(page)}/${page.file}`)
   return docsAgentCopy(manifest, page, rewritten === null ? text : String(rewritten), siteUrl, agent.report)
@@ -104,7 +102,6 @@ export function docsMarkdownContent(raw = false): ContentMarkdownRuntime {
  */
 export function docsContent(): DocsContent {
   const config = useRuntimeConfig().public.docs
-  // The public origin with the app base, such as `https://docs.example.com/portal`. Empty keeps links relative.
   const siteUrl = docsSiteUrl(config)
   if (content?.siteUrl === siteUrl) return content.runtime
   const pages = docsAgentPages(manifest)

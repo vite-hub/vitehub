@@ -82,7 +82,6 @@ describe("useConsoleQuery", () => {
     await vi.waitFor(() => expect(router.currentRoute.value.query).toEqual({ embed: "1", q: "boo" }))
     expect(replace).toHaveBeenCalledTimes(3)
     expect(push).not.toHaveBeenCalled()
-    // Spaces that do not change the URL do not navigate, and stay in the input.
     state.q.value = "boo  "
     expect(replace).toHaveBeenCalledTimes(3)
     state.row.value = "r1"

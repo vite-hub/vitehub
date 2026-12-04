@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { defineSchedule } from "../src/definition.ts"
 import { discoverScheduleDefinitions, discoverStartableScheduleDefinitions } from "../src/discovery.ts"
 import { scheduleIdempotencyKey } from "../src/runtime/date.ts"
-import { getScheduleRunStore, resetScheduleRuntime } from "../src/runtime/state.ts"
+import { getScheduleRunStore, resetScheduleRuntime, setProcessScheduleRuntimeInstallation } from "../src/runtime/state.ts"
 import { createMemoryStartedScheduleStore, installStartedSchedules, runStartedSchedules } from "../src/runtime/started.ts"
 import { cancelSchedule, getSchedule, listSchedules, startSchedule } from "../src/started.ts"
 
@@ -81,6 +81,27 @@ describe("discovery of Definitions without cron", () => {
 })
 
 describe("startSchedule()", () => {
+  it("waits for the first Process Runtime before writing a started Schedule", async () => {
+    installReminder()
+    let finishInstall!: () => void
+    setProcessScheduleRuntimeInstallation(new Promise<void>(resolve => { finishInstall = resolve }))
+    const started = startSchedule("reminder", { at: new Date() })
+    const beforeInstall = await listSchedules()
+    finishInstall()
+
+    expect(beforeInstall).toEqual([undefined, []])
+    expect(await started).toMatchObject([undefined, { name: "reminder" }])
+  })
+
+  it("returns the Process Runtime install error without writing a started Schedule", async () => {
+    installReminder()
+    const cause = new Error("runtime did not install")
+    setProcessScheduleRuntimeInstallation(Promise.reject(cause))
+
+    expect(await startSchedule("reminder", { at: new Date() })).toMatchObject([{ cause, code: "SCHEDULE_RUNTIME_INSTALL_FAILED" }, undefined])
+    expect(await listSchedules()).toEqual([undefined, []])
+  })
+
   it("returns SCHEDULE_STORE_MISSING when the server installed no store", async () => {
     const [error] = await startSchedule("reminder", { at: new Date() })
     expect(error?.code).toBe("SCHEDULE_STORE_MISSING")

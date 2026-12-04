@@ -53,7 +53,6 @@ export function createBrowserEnvironment<Message>(options: BrowserEnvironmentOpt
     lead(name, task) {
       const controller = new AbortController()
       const run = () => controller.signal.aborted ? Promise.resolve() : task(controller.signal)
-      // Without Web Locks, as on a LAN address over HTTP, each tab leads.
       const locks = navigator.locks
       if (locks) locks.request(name, { signal: controller.signal }, run).catch(() => undefined)
       else void run()
@@ -61,7 +60,6 @@ export function createBrowserEnvironment<Message>(options: BrowserEnvironmentOpt
     },
     post(message) {
       if (channel) channel.postMessage(message)
-      // A stopped store still tells the other stores of the page and the other tabs about the writes that it stored.
       else postOnce(options.channel, message)
     },
     receive(listener) {

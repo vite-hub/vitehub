@@ -34,12 +34,10 @@ it("finds a deleted path and distinguishes it from a path with no history", asyn
   ]))
 })
 
-/** Requests by shape, such as `GET /commits` or `GET /git/trees/:sha`. */
 function shapes(): string[] {
   return fake.requests.map(request => `${request.method} ${request.path.replace(/^\/repos\/onmax\/repo/, "").replace(/[0-9a-f]{40}/g, ":sha")}`)
 }
 
-/** A memory KV store with the shape of ViteHub KV. */
 function memoryKV(): WorkspaceKV & { values: Map<string, unknown> } {
   const values = new Map<string, unknown>()
   return {
@@ -64,7 +62,6 @@ describe("GitHub history reads", () => {
     expect(listed.revisions[0]).toMatchObject({ ref: "published", message: "Edit 29" })
     expect(listed.revisions[0]).not.toHaveProperty("files")
     expect(shapes()).toEqual(["GET /commits/heads/main", "GET /commits"])
-    // The page starts at the head commit, so it names a commit and never changes.
     expect(fake.requests[1]!.search.get("sha")).toBe(fake.head("main"))
   })
 
@@ -87,7 +84,6 @@ describe("GitHub history reads", () => {
     vi.setSystemTime(Date.now() + 10_000)
     expect(await store.head({ ref: "published" })).toEqual(first)
     expect(fake.notModified.map(request => request.path)).toEqual(["/repos/onmax/repo/commits/heads/main"])
-    // A moved branch is a new answer.
     fake.commit("main", { "docs/new.md": "new\n" })
     vi.setSystemTime(Date.now() + 10_000)
     expect((await store.head({ ref: "published" }))?.id).toBe(fake.head("main"))
@@ -101,7 +97,6 @@ describe("GitHub history reads", () => {
     const head = fake.head("main")!
     if (ancestor) fake.commit("main", { "docs/new.md": "new\n" })
     const first = history()
-    // Content opens the head that head() returned, so the ref of the commit is known.
     await first.head({ ref: "published" })
     const files = ancestor ? [] : await (await first.open(head)).list("", { recursive: true })
     await first.list({ ref: "published", cursor: `published:after:${head}` })
@@ -114,7 +109,6 @@ describe("GitHub history reads", () => {
     if (!ancestor) expect(await (await second.open(head)).list("", { recursive: true })).toEqual(files)
     await second.list({ ref: "published", cursor: `published:after:${head}` })
     expect(shapes()).toEqual([])
-    // The page of revisions, plus the tree for a head cursor or the ancestry proof for an older cursor.
     expect(readGitHubReadStats().kv - before.kv).toBe(2)
   })
 

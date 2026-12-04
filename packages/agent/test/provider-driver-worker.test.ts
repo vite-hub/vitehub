@@ -16,7 +16,6 @@ afterAll(async () => {
   await Promise.all(roots.map(root => rm(root, { force: true, recursive: true })))
 })
 
-// Bundles one Agent against the published dist and returns the emitted server code.
 async function bundleAgent(imports: string, driver: string): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "vitehub-agent-provider-bundle-"))
   roots.push(root)
@@ -34,7 +33,6 @@ async function bundleAgent(imports: string, driver: string): Promise<string> {
       minify: false,
       outDir,
       ssr: entry,
-      // Package imports stay external, so a retained provider runtime import shows up as its specifier.
       rolldownOptions: { external: id => !id.startsWith(".") && !isAbsolute(id) && !id.startsWith("file:") && !id.startsWith("\0") },
     },
   })
@@ -45,7 +43,6 @@ async function bundleAgent(imports: string, driver: string): Promise<string> {
 
 function generateBundle(moduleIds: string[]) {
   const plugin = hubAgent()
-  // SAFETY: hubAgent defines generateBundle as a callable Vite hook; it reads only the output chunks.
   return (plugin.generateBundle as (...args: unknown[]) => void).call({}, {}, {
     "index.mjs": { type: "chunk", moduleIds },
     "style.css": { type: "asset" },
@@ -73,9 +70,7 @@ describe("provider Agent Drivers", () => {
   })
 
   it("fails provider Driver calls that reach the Worker runtime", async () => {
-    // SAFETY: The Worker module throws before it reads any option.
     expect(() => createProviderAgentAdapter({} as never)).toThrow(expect.objectContaining({ code: "AGENT_R0928" }))
-    // SAFETY: The Worker module throws before it reads any option or context.
     expect(() => inspectAgentProvider({} as never, {} as never)).toThrow(/require a Node\.js host/)
   })
 })

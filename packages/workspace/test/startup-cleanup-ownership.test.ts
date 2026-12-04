@@ -33,7 +33,6 @@ it.each(cases)("retires deleted startup ownership before identical content is re
     sources: { startup: custom({ materialize: "startup", mount, files: [{ path: "shared.md", content: "same" }] }) },
   }
   await materializeWorkspaceSources(definition, store)
-  // Remove the Source, then recreate an unowned file with identical bytes.
   const empty: WorkspaceDefinition = { name: definition.name, sources: {
     startup: custom({ materialize: "startup", mount, files: [] }),
   } }
@@ -137,7 +136,6 @@ it.each(cases)("revalidates startup cleanup after mutation admission with anothe
   await materializeWorkspaceSources({ name: "first", sources: {} }, store, {}, {
     isCurrent: () => true,
     async mutate(operation) {
-      // Another Source finishes while cleanup waits for mutation admission.
       write.resolve()
       await second
       return await operation()

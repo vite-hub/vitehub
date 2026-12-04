@@ -135,8 +135,6 @@ function canonicalConfigurationValue(value: unknown): unknown {
     .map(([key, child]) => [key, canonicalConfigurationValue(child)]))
 }
 
-// Keep the key private to this runtime. Secret-bearing fingerprints are comparable
-// within the runtime without exposing a deterministic oracle for credential guesses.
 let configurationFingerprintKey: ReturnType<typeof crypto.subtle.importKey> | undefined
 
 export async function agentTelemetryConfigurationFingerprint(
@@ -146,22 +144,16 @@ export async function agentTelemetryConfigurationFingerprint(
   const facts = {
     ...value,
     capabilities: value.capabilities?.map(({ inspection: _inspection, ...capability }) => capability),
-    // Tool labels and icons are display metadata and do not change Agent behavior.
     ...(value.tools ? { tools: value.tools.map(({ icon: _icon, label: _label, ...tool }) => tool) } : {}),
   }
   const serialized = JSON.stringify(canonicalConfigurationValue(facts))
   const redacted = JSON.stringify(canonicalConfigurationValue(redactConfigurationValue(facts)))
   const bytes = new TextEncoder().encode(serialized)
-  // Free-form instructions and tool metadata may carry secrets that the text
-  // redactor cannot recognize; keep their fingerprints runtime-scoped.
   const freeForm = JSON.stringify({
     instructions: value.instructions,
     tools: facts.tools,
     metadata: "metadata" in value ? value.metadata : undefined,
   })
-  // Public free-form configuration (for example ordinary instructions) keeps
-  // a stable digest; only text that looks credential-bearing needs the private
-  // runtime-scoped discriminator when the redactor did not recognize it.
   const containsFreeFormSecrets = /(?:api[_-]?key|access[_-]?token|password|secret|credential|authorization|bearer|private[_-]?key)/i.test(freeForm)
   const containsSecrets = serialized !== redacted || containsFreeFormSecrets
   let digest: ArrayBuffer
@@ -281,7 +273,6 @@ export async function observeAgentWorkspaceRevision(workspace: ReadonlyWorkspace
     return await workspace.history.head()
   }
   catch {
-    // Optional Console metadata must not change Invocation execution.
     return undefined
   }
 }

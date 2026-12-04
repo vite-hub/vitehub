@@ -6,11 +6,6 @@ import { docsAppPath } from "../../navigation.ts"
 
 import type { ContentMiddleware } from "@vite-hub/content/markdown"
 
-/**
- * The Markdown copy of each app page that is not a docs page, at its URL plus `.md` and for `Accept: text/markdown`.
- * Content converts the HTML that Nitro renders for the same request. nuxt-agent-discovery answers the docs pages first.
- * Content loads on the first request that asks for Markdown or gets an HTML page.
- */
 const markdown = defineContentMarkdownHandler(
   () => import("../content.ts").then(module => module.docsMarkdownContent()),
   { render: request => serverFetch(request) },

@@ -87,7 +87,6 @@ const NITRO_REQUEST_STATS_MIDDLEWARE = ".vitehub/nitro/database/request-stats.mj
 const NITRO_DEV_REGISTRY_PLUGIN = ".vitehub/nitro/database/dev-registry.mjs"
 const HOSTED_RUNTIME_DIR = ".vitehub/database"
 const DB_REGISTRY_ENTRY_PATTERN = /(?:^|\/)(?:@vite-hub\/database|database)\/dist\/runtime\/registry\.js$/
-// The Database root, directly or through the `vite-hub/database` facade that the framework aliases to a file.
 const DB_ROOT_ENTRY_PATTERN = /(?:^|\/)(?:(?:@vite-hub\/database|database)\/dist\/index|vite-hub\/dist\/database)\.js$/
 
 export interface DBVitePluginAPI {
@@ -108,11 +107,9 @@ interface DBCliContributingPlugin {
   }
 }
 
-/** The Nitro surface that the database plugin reads and extends on a Cloudflare host. */
 interface DatabaseNitroHooks {
   hook(name: "build:before", callback: () => void): void
   hook(name: "compiled", callback: () => Promise<void>): void
-  /** `@vite-hub/bundle` calls it when it writes the report of the server build. */
   hook(name: "vitehub:bundle:rules", callback: (rules: DatabaseBundleStartupRule[]) => void): void
 }
 
@@ -153,7 +150,6 @@ function importsDatabaseRoot(id: string) {
   return id === "@vite-hub/database" || id === "vite-hub/database" || DB_ROOT_ENTRY_PATTERN.test(normalize(id))
 }
 
-/** True for a Database Definition or one of its schema sources. */
 function isDefinitionModule(config: ResolvedDBViteConfig, importer: string) {
   const file = normalize(importer.split("?")[0]!)
   return config.definitions.some(definition =>
@@ -179,7 +175,6 @@ function renderSchemaModule(config: ResolvedDBViteConfig | undefined) {
   ].join("\n")
 }
 
-/** `dev` is true only for `vite dev`, where a Definition's `remote` switch applies. */
 function renderDatabasesModule(config: ResolvedDBViteConfig | undefined, dev: boolean, localLimits?: "d1") {
   if (!config?.databaseNames.length) {
     return "export const databases = {}\nexport default databases\n"
@@ -202,8 +197,6 @@ function renderDatabasesModule(config: ResolvedDBViteConfig | undefined, dev: bo
   ].join("\n"))
 
   return [
-    // `runtime/d1` imports no libSQL client: `runtime/hosted` would add `@libsql/client/http`, which a local app does not use
-    // and a WebContainer's `@libsql/client` does not export.
     ...(usesSqlite(config) ? [`import { ${dev ? "resolveDevRemoteConfig, " : ""}resolveRuntimeCloudflareConfig } from ${JSON.stringify(resolveRuntimeModule(computePackageDir(import.meta.url), "runtime/d1"))}`] : []),
     ...imports,
     ...renderPostgresRuntimeImports(config, module => resolveRuntimeModule(computePackageDir(import.meta.url), module), dev),
@@ -216,7 +209,6 @@ function renderDatabasesModule(config: ResolvedDBViteConfig | undefined, dev: bo
   ].join("\n")
 }
 
-/** Evaluate the same Definitions and precedence as the Database runtime, without opening a connection. */
 function renderDatabaseDurabilityModule(config: ResolvedDBViteConfig, dev: boolean) {
   const safeConfig: ResolvedDBViteConfig = {
     ...config,
@@ -264,7 +256,6 @@ function renderNitroRequestStatsMiddleware() {
   ].join("\n")
 }
 
-// Under `vitehub()`, the dev server config names the host, and Nitro has none.
 function devServerTargetsCloudflare(config: ResolvedConfig | undefined): boolean {
   if (config?.command !== "serve") return false
   return resolveHost({ hosting: getDeploymentHost(config), nitro: Reflect.get(config, "nitro") }) === "cloudflare"
@@ -295,8 +286,6 @@ function moduleGraphContainsFile(server: Pick<ViteDevServer, "moduleGraph">, ent
     if (module.id && normalizeModulePath(module.id) === changedFile) return true
     pending.push(...module.importedModules)
   }
-  // For an unloaded changed file, Vite may provide an affected importer node but
-  // no module node for the file. Walk those nodes' importers to find the entry.
   const importerSearch: ModuleNode[] = [...affected]
   const importerVisited = new Set<ModuleNode>()
   while (importerSearch.length) {
@@ -338,7 +327,6 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
   let contributedTablesChecked: Promise<void> | undefined
   let runtimeConfig: ResolvedDBViteConfig | undefined
   let configReady: Promise<void> | undefined
-  // `vite dev` writes the generated schemas in the background. The Database virtual modules wait for them.
   let generatedArtifacts: Promise<unknown> = Promise.resolve()
   let serverDirs: string[] | undefined
   let contributions: CollectedDatabaseContributions = { definitions: [], tables: [], uses: [] }
@@ -360,7 +348,6 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
   }
 
   function databaseServerDirs(database = resolvedOptions(), root = databaseRoot(database)) {
-    // The Database Nuxt bridge pins `projectRoot` and forwards the server directories of the application and its layers.
     if (database && "nuxtServerDirs" in database) {
       // SAFETY: Only the Database Nuxt bridge sets `nuxtServerDirs`, and it always sets a string array.
       return (database as NuxtDatabaseViteOptions).nuxtServerDirs
@@ -398,15 +385,9 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     for (const file of contributionFiles) await collectSourceDependencies(file, require, contributionDependencyFiles)
     contributionDirectories = new Set()
     for (const file of contributionFiles) {
-      // Keep the fallback directory check local to the contribution entry.
-      // Transitive imports are covered by the module-graph traversal below;
-      // walking broad ancestors (such as the project root) causes unrelated
-      // edits to regenerate the database during development.
       contributionDirectories.add(dirname(file))
     }
     const refresh = refreshRuntimeConfig()
-    // `vite dev` lists the tables of each Definition in a worker thread and starts meanwhile. The Database virtual
-    // modules wait for the generated schemas. A failure shows now and again on that import.
     if (config.command === "serve") {
       refresh.catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error)
@@ -430,11 +411,9 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     do {
       generation = generatedArtifacts
       await generation
-      // A hot update may have queued another generation while this load was waiting.
     } while (generation !== generatedArtifacts)
   }
 
-  // `vitehub database generate` passes `strict` so a Definition that cannot load fails instead of dropping tables.
   async function refreshRuntimeConfig(options: { strict?: boolean } = {}) {
     if (!resolved) return
     runtimeConfig = resolveDBViteConfig(resolvedOptions(), databaseRoot(), {
@@ -446,8 +425,6 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     const config = runtimeConfig
     const root = databaseRoot()
     const schemaOptions = { ...tableNameOptions(options.strict), dev: resolved.command === "serve" }
-    // Keep all shared artifact writes in order, including removal when Database is disabled. A failed generation
-    // still rejects its waiting imports, but must not prevent a later refresh from recovering.
     generatedArtifacts = generatedArtifacts.catch(() => {}).then(() => config
       ? writeGeneratedDatabaseArtifacts(config, schemaOptions)
       : removeGeneratedDatabaseTypes(root))
@@ -455,8 +432,6 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     return runtimeConfig
   }
 
-  // Nitro writes `wrangler.json` from its own options, so a Cloudflare Nitro build needs the D1 and Hyperdrive bindings there.
-  // Wrangler resolves `migrations_dir` from that file, so migration SQL is copied beside it.
   function mergeNitroCloudflareD1Bindings() {
     if (!nitroOptions || !runtimeConfig || getHostingProvider(nitroOptions.preset) !== "cloudflare") return
     const database = resolvedOptions()
@@ -490,8 +465,6 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     return path.split(sep).join("/")
   }
 
-  // Workers reuse the env object across requests. This middleware gives each request its own scope,
-  // so the Postgres runtime creates one client per request.
   function installNitroPostgresRequestScope() {
     if (!nitroOptions || !runtimeConfig || !(usesPostgres(runtimeConfig) || usesD1ReadReplication(runtimeConfig)) || getHostingProvider(nitroOptions.preset) !== "cloudflare") return
     const handler = writeNitroModule(NITRO_REQUEST_SCOPE_MIDDLEWARE, renderNitroRequestScopeMiddleware())
@@ -499,7 +472,6 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     if (!handlers.some(item => item.handler === handler)) handlers.unshift({ handler, middleware: true, route: "/**" })
   }
 
-  // Each request's database calls go on its evlog wide event (`database`), whatever the host.
   function installNitroRequestStats() {
     if (!nitroOptions || !runtimeConfig) return
     if (getHostingProvider(nitroOptions.preset) === "cloudflare") {
@@ -513,15 +485,12 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     if (!handlers.some(item => item.handler === handler)) handlers.unshift({ handler, middleware: true, route: "/**" })
   }
 
-  // `ensureMigrations()` applies these. A Cloudflare or Vercel build applies migrations from the deployment, so it ships none.
   function renderViteShippedMigrationsModule() {
     const provider = resolved?.command === "build" ? resolveHostedProvider(resolved, nitroOptions) : undefined
     if (provider) return `export default ${JSON.stringify({ allowDataLoss: false, databases: {}, unsupported: `The build targets ${provider}.` })}\n`
     return renderShippedMigrationsModule(runtimeConfig, resolveMigrateOnStart(resolvedOptions()))
   }
 
-  // In `vite dev`, Node loads Agent, Workspace, and Connections itself, and their Database calls reach a copy of this
-  // package without the app's Databases. Loading the registry through Vite at startup shares its Databases with that copy.
   function installNitroDevRegistry() {
     if (!nitroOptions?.dev || !runtimeConfig) return
     const plugin = writeNitroModule(NITRO_DEV_REGISTRY_PLUGIN, "import \"@vite-hub/database/runtime/registry\"\n\nexport default function viteHubDatabaseDevRegistry() {}\n")
@@ -561,8 +530,6 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     if (!plugins.includes(plugin)) plugins.push(plugin)
   }
 
-  // A Cloudflare build reaches each Database through D1, or through a remote libSQL URL. Without such a URL, the Worker
-  // ships no libSQL client. Development and other hosts keep local SQLite.
   function bundlesLibsql() {
     if (resolved?.command !== "build" || resolveHostedProvider(resolved, nitroOptions) !== "cloudflare") return true
     return runtimeConfig ? usesRemoteLibsql(runtimeConfig) : false
@@ -596,11 +563,9 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
         installNitroDevRegistry()
         installNitroMigrateOnStart()
         installNitroPostgresShutdown()
-        // Keep the feature hook surface when Nitro augments Vite's Plugin type.
         const hooks: DatabaseNitroHooks = nitro.hooks
         updateMigrateOnDeploy = installMigrateOnDeploy({ hooks, options: nitro.options }, () => {
           const database = resolvedOptions()
-          // In Nuxt the Database module installs it.
           if (!database || !database.migrateOnDeploy || "nuxtHostResource" in database || !runtimeConfig) return
           return {
             bindings: nitroMigrations.map(item => item.binding),
@@ -702,13 +667,10 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     },
     buildStart() {
       const database = resolvedOptions()
-      // Production output has no PGlite. Under Nuxt, the module checks this in `nitro:config`.
       if (resolved?.command === "build" && runtimeConfig && !(database && "nuxtHostResource" in database)) {
         const databases = pgliteDatabases(runtimeConfig)
         if (databases.length) throw databaseErrorDiagnostics.DATABASE_PGLITE_IN_BUILD({ databases })
       }
-      // Fail before bundling: without a D1 resource or a remote URL, the server bundle falls back to the Node libSQL client
-      // and a local file. Under Nuxt the module checks this, where it can see an alias that the app sets.
       if (resolved && runtimeConfig && !(database && "nuxtHostResource" in database) && !shouldSkipViteProviderBuild(resolved.command)) {
         const provider = resolveHostedProvider(resolved, nitroOptions)
         assertDrizzlePostgresHost(runtimeConfig, provider)
@@ -729,7 +691,6 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       if (!runtimeConfig) return
 
       const changedFile = normalizeModulePath(context.file)
-      // Definitions and contributed table modules can import the changed file.
       const isDatabaseUpdate = [...runtimeConfig.definitions.map(definition => definition.handler), ...contributionDependencyFiles].some(file =>
         normalizeModulePath(file) === changedFile
         || moduleGraphContainsFile(context.server, file, changedFile, context.modules),
@@ -738,8 +699,6 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
 
       await refreshRuntimeConfig()
 
-      // Vite only soft-invalidates the importers of a changed file and keeps their old code.
-      // The refresh rewrites the generated schemas, so they must load again from disk.
       for (const id of [
         RESOLVED_DB_VIRTUAL_SCHEMA_ID,
         RESOLVED_DB_VIRTUAL_DATABASES_ID,
@@ -751,13 +710,10 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
         if (module) context.server.moduleGraph.invalidateModule(module)
       }
     },
-    // Queue and Workflow still bundle their own host functions. They alias `@vite-hub/database/runtime/registry`
-    // to this hosted runtime module, so Database calls in those functions use the same Definitions.
     async buildEnd(error) {
       const resetRuntimeContribution = () => {
         providerOutput?.resetRuntimeContributions(siblingRuntimeGenerations.get(this), "database")
       }
-      // Only a failed build resets the environment's generation: other plugins' Provider Output shares it.
       if (error) {
         resetRuntimeContribution()
         await siblingRuntimeGenerations.reset(this, providerOutput, error)
@@ -803,7 +759,6 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
         if (id === DB_LIBSQL_IMPORT) return bundlesLibsql() ? undefined : resolveRuntimeModule(computePackageDir(import.meta.url), "runtime/libsql-disabled")
         const virtualId = resolveDatabaseVirtualId(id)
         if (virtualId) return virtualId
-        // The registry imports each Definition, so a Definition must load defineDatabase() without the registry.
         if (importer && runtimeConfig && importsDatabaseRoot(id) && isDefinitionModule(runtimeConfig, importer)) {
           return resolveRuntimeModule(computePackageDir(import.meta.url), "definition")
         }

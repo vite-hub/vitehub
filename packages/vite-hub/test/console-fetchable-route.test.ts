@@ -26,7 +26,6 @@ describe("Fetchable Console routes", () => {
 
   it("preserves an access Response created before the host replaces the global constructor", async () => {
     const rejection = new Response("Sign in", { headers: { "www-authenticate": "Bearer" }, status: 401 })
-    // A server can replace the global Response after an integration captures the native constructor.
     class ServerResponse extends Response {}
     vi.stubGlobal("Response", ServerResponse)
     installConsoleAccess({ mode: "open", authorize: () => rejection })

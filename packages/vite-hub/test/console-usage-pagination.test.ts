@@ -54,7 +54,6 @@ it.each(["journal", "custom"] as const)(
       const cursor = String(first.cursor);
       expect(cursor).not.toMatch(/^\d+$/);
 
-      // Backfilled records can enter before the page boundary. Normal new completions are after the fixed cutoff.
       await insert("zz-backfill");
       await insert("zz-later", "2026-09-05T12:00:01.000Z");
       const nextOptions = { ...options, now: "2026-09-07T12:00:00.000Z", cursor };
@@ -74,7 +73,6 @@ it.each(["journal", "custom"] as const)(
       });
       expect(second.cursor).toBeUndefined();
 
-      // Removing both a seen row and the boundary row must not shift the next page.
       await client.execute(
         `DELETE FROM vitehub_agent_invocations WHERE id IN ('session-54', 'session-05', 'session-02')`,
       );

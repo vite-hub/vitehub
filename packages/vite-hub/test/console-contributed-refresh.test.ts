@@ -12,7 +12,6 @@ it("replaces stored descriptors and document pages in the active route", async (
     history: createMemoryHistory(),
     routes: [{ name: "vitehub-console", path: "/", component }],
   })
-  // Exercise the entry's route registration with the real router, without mounting the browser entry.
   const source = readFileSync(new URL("../src/console/runtime/client/main.js", import.meta.url), "utf8")
   const start = source.indexOf("const contributedRoutes")
   const end = source.indexOf("subscribeConsoleNavigation(sectionsBase, addContributedRoutes);")
@@ -25,7 +24,6 @@ it("replaces stored descriptors and document pages in the active route", async (
   apply({ id: "inventory", label: "Inventory", view: { kind: "operation-view", operation: "inventory.old" } })
   await router.push("/inventory?sort=name#row")
   apply({ id: "inventory", label: "Inventory", view: { kind: "operation-view", operation: "inventory.new" } })
-  // Await the replacement navigation scheduled by reconciliation.
   await new Promise(resolve => setTimeout(resolve, 0))
   expect(router.currentRoute.value.fullPath).toBe("/inventory?sort=name#row")
   expect(router.currentRoute.value.matched[0]!.props.default).toMatchObject({

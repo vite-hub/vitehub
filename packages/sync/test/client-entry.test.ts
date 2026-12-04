@@ -58,7 +58,6 @@ describe("createSync in the browser", () => {
     const write = list.insert({ title: "Milk" })
     write.then(undefined, () => undefined)
     await until(() => list.getState().status === "offline")
-    // The page leaves the list while offline, and shows another table.
     list.destroy()
     open(server.fetch)
     server.offline = false
@@ -117,7 +116,6 @@ describe("createSync in the browser", () => {
     write.then(undefined, () => undefined)
     await until(() => posts === 1)
     first.destroy()
-    // The page shows the list again, and leaves it again, while the first push waits.
     createSync("todos", { fetch, interval: false, where: { listId: "l3" } }).destroy()
     await clearSync()
     server.user = null

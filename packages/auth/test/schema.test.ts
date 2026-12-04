@@ -4,6 +4,7 @@ import { passkey } from "@better-auth/passkey"
 import { stripe } from "@better-auth/stripe"
 import { getAuthTables } from "better-auth/db"
 import { getTableName } from "drizzle-orm"
+import type { SQL } from "drizzle-orm"
 import { admin, anonymous, jwt, lastLoginMethod, organization, phoneNumber, twoFactor, username } from "better-auth/plugins"
 import Stripe from "stripe"
 import { PgDialect, getTableConfig as getPostgresTableConfig } from "drizzle-orm/pg-core"
@@ -12,8 +13,9 @@ import postgresJs from "postgres"
 import { getTableConfig as getSqliteTableConfig } from "drizzle-orm/sqlite-core"
 import { describe, expect, it } from "vitest"
 
-import { authPluginSchemas, authPostgresRelations, authPostgresSchema, authSqliteRelations, authSqliteSchema, authTableSpecs, createAuthPostgresSchema, createAuthRelations, createAuthSqliteSchema, resolveAuthTableSpecs } from "../src/schema.ts"
+import { authPluginSchemas, authPostgresSchema, authSqliteSchema, authTableSpecs, createAuthPostgresSchema, createAuthSqliteSchema, resolveAuthTableSpecs } from "../src/schema.ts"
 import { authTableNames } from "../src/table-names.ts"
+import { authSqlName } from "../src/table-specs.ts"
 import { assertAuthDatabaseNames } from "../src/database-schema-options.ts"
 
 import type { BetterAuthOptions } from "better-auth"
@@ -21,7 +23,6 @@ import type { AuthSchemaPlugin, AuthTableField, AuthTableSpec } from "../src/sch
 
 const shippedPlugins = () => [jwt(), oauthProvider({ consentPage: "/sign-in", loginPage: "/sign-in" }), organization(), passkey()]
 
-/** Better Auth's tables for `options`, in the shape of `authTableSpecs`. */
 function betterAuthTables(options: BetterAuthOptions = { plugins: shippedPlugins(), rateLimit: { storage: "database" } }): Record<string, AuthTableSpec> {
   const tables = getAuthTables(options)
   return Object.fromEntries(Object.entries(tables).map(([model, table]) => {
@@ -57,9 +58,7 @@ describe("Auth tables", () => {
   })
 
   it("match Better Auth's tables for jwt(), oauthProvider(), organization(), and passkey()", () => {
-    // A Better Auth upgrade that changes these tables fails here. Update `authTableSpecs` in src/schema.ts.
     const expected = betterAuthTables()
-    // Better Auth omits this storage flag, but Postgres needs bigint for unsigned 32-bit counters.
     const expectedPasskey = expected.passkey!
     expectedPasskey.fields = { ...expectedPasskey.fields, counter: { ...expectedPasskey.fields.counter!, bigint: true } }
     expect(normalized(authTableSpecs)).toEqual(normalized(expected))
@@ -98,6 +97,26 @@ describe("Auth tables", () => {
     }
   })
 
+  it("makes each Postgres ID and each reference to one `uuid` for `generateId: \"uuid\"`, as Better Auth's schema generator does", () => {
+    const options = { generateId: "uuid", plugins: ["admin", "apiKey", "stripe", "twoFactor"] } as const
+    const specs = resolveAuthTableSpecs(options)
+    const postgres = createAuthPostgresSchema(options)
+    const sqlite = createAuthSqliteSchema(options)
+    for (const [model, spec] of Object.entries(specs)) {
+      const columns = Object.fromEntries(getPostgresTableConfig(postgres[model as keyof typeof postgres]).columns.map(column => [column.name, column]))
+      expect(columns.id).toMatchObject({ primary: true, hasDefault: true })
+      expect(new PgDialect().sqlToQuery(columns.id!.default as SQL).sql, model).toBe("gen_random_uuid()")
+      const expected = Object.fromEntries([["id", "uuid"], ...Object.entries(spec.fields).filter(([, field]) => field.type === "string").map(([key, field]) => [authSqlName(key), field.references?.field === "id" ? "uuid" : "text"])])
+      expect(Object.fromEntries(Object.keys(expected).map(name => [name, columns[name]!.getSQLType()])), model).toEqual(expected)
+      expect(getSqliteTableConfig(sqlite[model as keyof typeof sqlite]).columns.filter(column => column.name === "id" || column.name.endsWith("_id")).map(column => column.getSQLType()), model).not.toContain("uuid")
+    }
+    expect(postgres.session.userId.getSQLType()).toBe("uuid")
+    expect(postgres.twoFactor.userId.getSQLType()).toBe("uuid")
+    expect(postgres.oauthAccessToken.refreshId.getSQLType()).toBe("uuid")
+    expect(postgres.oauthAccessToken.clientId.getSQLType()).toBe("text")
+    expect(authPostgresSchema.user.id.getSQLType()).toBe("text")
+  })
+
   it("stores monthly API-key durations as JavaScript numbers in both dialects", () => {
     const postgres = createAuthPostgresSchema({ plugins: ["apiKey"] }).apikey
     const sqlite = createAuthSqliteSchema({ plugins: ["apiKey"] }).apikey
@@ -113,7 +132,6 @@ describe("Auth tables", () => {
     }
   })
 
-  // Each plugin with every option that adds a table or a column turned on.
   const pluginFactories: Record<AuthSchemaPlugin, () => NonNullable<BetterAuthOptions["plugins"]>[number]> = {
     admin: () => admin(),
     anonymous: () => anonymous(),
@@ -126,11 +144,9 @@ describe("Auth tables", () => {
   }
 
   it.each(Object.keys(pluginFactories) as AuthSchemaPlugin[])("match Better Auth's tables and columns for %s()", (plugin) => {
-    // A Better Auth upgrade that changes a plugin's tables fails here. Update `authPluginSchemas` in src/table-specs.ts.
     const core = betterAuthTables({})
     const expected = betterAuthTables({ plugins: [pluginFactories[plugin]()] })
     if (plugin === "apiKey") {
-      // Millisecond durations can exceed Postgres's signed 32-bit integer range.
       const apikey = expected.apikey!
       apikey.fields = {
         ...apikey.fields,
@@ -183,60 +199,6 @@ describe("Auth tables", () => {
       expect(Object.fromEntries(Object.entries(schema).map(([key, table]) => [key, getTableName(table)]))).toEqual(authTableNames)
     }
   })
-
-  it("builds Drizzle v1 relations for core, plugin, and additional reference fields", () => {
-    for (const [schema, relations] of [[authSqliteSchema, authSqliteRelations], [authPostgresSchema, authPostgresRelations]] as const) {
-      expect(relations.session.table).toBe(schema.session)
-      expect(Object.keys(relations.session.relations).sort()).toEqual(["oauthAccessTokens", "oauthRefreshTokens", "user"])
-      expect(Object.keys(relations.user.relations).sort()).toEqual([
-        "accounts",
-        "invitations",
-        "members",
-        "oauthAccessTokens",
-        "oauthClients",
-        "oauthConsents",
-        "oauthRefreshTokens",
-        "passkeys",
-        "sessions",
-      ])
-      expect(Object.keys(relations.member.relations).sort()).toEqual(["organization", "user"])
-      expect(Object.keys(relations.oauthClientResource.relations).sort()).toEqual(["oauthClient", "oauthResource"])
-    }
-
-    const options = {
-      plugins: ["twoFactor"] as const satisfies AuthSchemaPlugin[],
-      additionalFields: {
-        session: {
-          invitedBy: { type: "string", references: { model: "user", field: "id" } },
-        },
-      } as const,
-    }
-    const extendedSchema = createAuthSqliteSchema(options)
-    const extendedRelations = createAuthRelations(extendedSchema, options)
-    expect(extendedRelations.twoFactor.table).toBe(extendedSchema.twoFactor)
-    expect(Object.keys(extendedRelations.twoFactor.relations)).toEqual(["user"])
-    expect(Object.keys(extendedRelations.user.relations)).toContain("twoFactors")
-    expect(Object.keys(extendedRelations.session.relations)).toEqual(expect.arrayContaining(["user", "invitedByUser"]))
-    expect(Object.keys(extendedRelations.user.relations)).toEqual(expect.arrayContaining(["sessions", "sessionsByInvitedBy"]))
-
-    const collidingOptions = { additionalFields: { user: { accounts: { type: "string" } } } } as const
-    const collidingSchema = createAuthSqliteSchema(collidingOptions)
-    const collidingRelations = createAuthRelations(collidingSchema, collidingOptions)
-    expect(Object.keys(collidingRelations.user.relations)).not.toContain("accounts")
-    expect(Object.keys(collidingRelations.user.relations)).toContain("sessions")
-  })
-
-  it("decodes both legacy double-encoded and fresh SQLite JSON and array values", () => {
-    const redirectUris = authSqliteSchema.oauthClient.redirectUris
-    const metadata = authSqliteSchema.oauthClient.metadata
-    expect(redirectUris.mapFromDriverValue(JSON.stringify(JSON.stringify(["http://localhost/cb"])))).toEqual(["http://localhost/cb"])
-    expect(redirectUris.mapFromDriverValue(JSON.stringify(["http://localhost/cb"]))).toEqual(["http://localhost/cb"])
-    expect(redirectUris.mapToDriverValue(["http://localhost/cb"])).toBe(JSON.stringify(["http://localhost/cb"]))
-    expect(metadata.mapFromDriverValue(JSON.stringify(JSON.stringify({ plan: "pro" })))).toEqual({ plan: "pro" })
-    expect(metadata.mapFromDriverValue(JSON.stringify({ plan: "pro" }))).toEqual({ plan: "pro" })
-    expect(metadata.mapFromDriverValue(JSON.stringify("null"))).toBeNull()
-    expect(metadata.mapFromDriverValue(JSON.stringify("plain-text"))).toBe("plain-text")
-  })
 })
 
 it("adds the admin() columns only for an Auth Definition that calls admin()", () => {
@@ -254,4 +216,19 @@ it("preserves NOT NULL on optional existing Auth fields", () => {
     indexes: [], uniques: [], foreignKeys: [],
   } })
   expect(getSqliteTableConfig(schema.user).columns.find(column => column.name === "role")?.notNull).toBe(true)
+})
+
+it("keeps existing users unbackfilled when adding a nullable unique field", () => {
+  const schema = createAuthSqliteSchema({ additionalFields: { user: { code: { type: "string", unique: true, defaultValue: "default" } } } }, { user: {
+    columns: {}, indexes: [], uniques: [], foreignKeys: [],
+  } })
+  const user = getSqliteTableConfig(schema.user)
+  expect(user.columns.find(column => column.name === "code")).toMatchObject({ default: undefined, notNull: false })
+  expect(user.indexes.find(index => index.config.name === "user_code_uidx")?.config.unique).toBe(true)
+})
+
+it("uses bigint elements for a Postgres number array marked bigint", () => {
+  const schema = createAuthPostgresSchema({ additionalFields: { user: { counters: { type: "number[]", bigint: true } } } })
+  expect(schema.user.counters?.getSQLType()).toBe("bigint")
+  expect(schema.user.counters?.dimensions).toBe(1)
 })

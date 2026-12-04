@@ -1,10 +1,3 @@
-// The pictures of a comment in Chromium: the stack of a comment box, and the mosaic of a message with its preview. It
-// runs the page `motion/attachments.html`, which renders `CommentComposer` and `CommentReply`, and reads what each frame
-// draws.
-//
-// Run: node --test test/browser/motion-attachments.browser.mjs (or pnpm --filter @vite-hub/ui test:motion)
-//
-// Record mode: MOTION_SHOTS=<dir> also saves screenshots of the stack, the fan, the mosaic, and the preview.
 import assert from "node:assert/strict"
 import { mkdirSync } from "node:fs"
 import { createRequire } from "node:module"
@@ -52,7 +45,6 @@ async function open(query = "", width = 900) {
   return { context, errors, page }
 }
 
-/** Picks `count` pictures with the file button of the comment box, as a person does. */
 async function pick(page, from, count) {
   await page.evaluate(async ({ from, count }) => {
     const input = document.querySelector("[data-test=composer] input[type=file]")
@@ -63,7 +55,6 @@ async function pick(page, from, count) {
   }, { from, count })
 }
 
-/** The boxes of the stack's cards on each frame, for `frames` frames after `start` runs in the page. */
 async function traceCards(page, start, frames = 70) {
   return page.evaluate(async ({ start, frames }) => {
     await new Function(`return (${start})()`)()
@@ -138,11 +129,9 @@ describe("the stack of a comment box", () => {
     })
     const first = frames[0]
     assert.equal(first.length, 3)
-    // The newest card starts near the attach button, to the right of its place in the stack.
     const rest = frames.at(-1)[2]
     assert.ok(first[2].x > rest.x + 8, `the new card starts at ${first[2].x}, its place is ${rest.x}`)
     assert.ok(Math.abs(first[2].x - attach.x) < Math.abs(rest.x - attach.x))
-    // It lands, and the motion layer removes what it wrote.
     assert.deepEqual(frames.at(-1).map(card => card.translate), ["", "", ""])
     assert.equal(await page.locator("[data-slot=comment-image-stack-count]").innerText(), "3")
     assert.deepEqual(await page.evaluate(() => window.files()), ["Screenshot 1.png", "Screenshot 2.png", "Screenshot 3.png"])
@@ -167,7 +156,6 @@ describe("the stack of a comment box", () => {
     assert.ok(fanned.every(card => card.bottom <= box.y), "the fan sits above the box")
     assert.ok(fanned[1].left > fanned[0].left && fanned[2].left > fanned[1].left, "the cards sit side by side")
     if (shots) await page.screenshot({ path: join(shots, "fan.png"), clip: { x: box.x - 20, y: box.y - 110, width: box.width + 40, height: box.height + 130 } })
-    // The fan travels: on the frame after the pointer leaves, a card is drawn between its two places.
     const frames = await traceCards(page, async () => {
       const stack = document.querySelector("[data-slot=comment-image-stack]")
       stack.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse" }))
@@ -188,7 +176,6 @@ describe("the stack of a comment box", () => {
     await page.waitForTimeout(500)
     await page.locator("button[aria-label='Remove Screenshot 1.png']").click()
     assert.deepEqual(await page.evaluate(() => window.files()), ["Screenshot 2.png"])
-    // The removed card folds away as a copy of itself; the one left is the card without the copy's mark.
     await page.locator("[data-slot=comment-image-stack-card]:not([data-motion-ghost]) .vh-image-preview").focus()
     await page.keyboard.press("Escape")
     assert.equal(await page.locator("[data-slot=comment-image-stack]").getAttribute("data-fanned"), null)
@@ -243,7 +230,6 @@ describe("the mosaic of a message", () => {
     })
     const start = opening.find(box => box.scale)
     assert.ok(start, "the picture travels")
-    // It starts on its tile, and lands larger with nothing written.
     assert.ok(Math.abs(start.x + start.width / 2 - (tile.x + tile.width / 2)) < 40, `it starts at ${start.x}, the tile is at ${tile.x}`)
     assert.ok(start.width < opening.at(-1).width / 2)
     assert.equal(opening.at(-1).scale, "")
@@ -254,7 +240,6 @@ describe("the mosaic of a message", () => {
     await page.waitForTimeout(400)
     assert.match(await page.locator(".vh-image-gallery__count").innerText(), /2\s*of 6/)
     await page.keyboard.press("Escape")
-    // The picture flies back to the second tile, and the dialog closes when it lands.
     await page.waitForTimeout(80)
     assert.equal(await page.locator(".vh-image-gallery").count(), 1)
     await page.waitForSelector(".vh-image-gallery", { state: "detached", timeout: 3000 })

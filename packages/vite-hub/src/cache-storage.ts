@@ -16,10 +16,8 @@ export type CacheOptions =
 
 type CacheDriver = Exclude<CacheOptions["driver"], "kv">
 
-/** `{ driver: "kv" }` mounts the KV package's unstorage driver by file path. It runs over `kv` from `vite-hub/kv`. */
 type KVCacheMount = { driver: string, base: string }
 
-/** A Nitro storage mount. `driver` is the unstorage driver name. */
 type CacheMount =
   | { driver: "cloudflare-kv-binding", binding: string }
   | { driver: "deno-kv", base: string }
@@ -38,7 +36,6 @@ export interface ResolvedCacheStorage {
 const defaultCacheBase = ".vitehub/data/cache"
 const defaultCloudflareCacheBinding = "CACHE"
 
-// Each driver needs a runtime that only one host provides.
 const cacheDriverHosts: Record<CacheDriver, ViteHubHost> = {
   cloudflare: "cloudflare",
   "deno-kv": "deno",
@@ -53,7 +50,6 @@ const hostCacheDrivers: Partial<Record<ViteHubHost, CacheDriver>> = {
   vercel: "vercel",
 }
 
-/** Unstorage driver names that ViteHub renamed to the host name. `npx @vite-hub/codemods driver-key` moves them. */
 const renamedCacheDrivers = new Map([["cloudflare-kv-binding", "cloudflare"], ["vercel-runtime-cache", "vercel"]])
 
 function trimmed(value: unknown): string | undefined {
@@ -84,10 +80,8 @@ function readCacheDriver(cache: true | CacheOptions, host: ViteHubHost): CacheDr
 
 /** Resolve `cache` into Nitro storage mounts for one host. */
 export function resolveCacheStorage(cache: true | CacheOptions, host: ViteHubHost, kvCacheDriver?: string): ResolvedCacheStorage {
-  // KV runs on every host, so this driver needs `kv` instead of a host.
   if (isPlainObject(cache) && cache.driver === "kv") {
     if (!kvCacheDriver) throw viteHubErrorDiagnostics.CACHE_KV_DISABLED()
-    // A base that normalizes to empty would leave the cache keys unprefixed, so clearing the cache would clear the whole store.
     const base = trimmed(cache.base)
     const mount: KVCacheMount = { base: base && /[^:/\\]/.test(base.split("?")[0]!) ? base : "nitro-cache", driver: kvCacheDriver }
     return { devStorage: mount, storage: mount }
@@ -119,7 +113,6 @@ export function resolveCacheStorage(cache: true | CacheOptions, host: ViteHubHos
 /** Add the cache mounts to a Nitro config without replacing a `cache` mount that the application set. */
 export function applyCacheStorage(nitro: Record<string, unknown>, cache: ResolvedCacheStorage): Record<string, unknown> {
   const storage = isPlainObject(nitro.kv) ? { ...nitro.kv } : {}
-  // Nitro 3 still reads the deprecated `storage` option, so keep a `cache` mount that the application set there.
   storage.cache ??= isPlainObject(nitro.storage) ? nitro.storage.cache : undefined
   storage.cache ??= cache.storage
   const next: Record<string, unknown> = { ...nitro, kv: storage }

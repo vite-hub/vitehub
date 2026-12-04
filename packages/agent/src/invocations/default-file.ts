@@ -1,4 +1,3 @@
-// Node-only file handling of the default journal. It loads only for a local SQLite file, so a Worker never imports it.
 import { mkdirSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"

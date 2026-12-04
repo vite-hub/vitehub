@@ -18,7 +18,6 @@ import type { DocsPageResponse } from "../src/page.ts"
 const fixtures = resolve(import.meta.dirname, "fixtures/content")
 const getItem = vi.fn(async (key: string) => readFileSync(resolve(fixtures, key), "utf8"))
 
-/** A Content runtime with one draft per id. `frame` is the document that a Console preview frame signs. */
 const state: { active: boolean, frame?: { collection: string, id: string }, drafts: Map<string, DocsContentDocument> } = { active: false, drafts: new Map() }
 const get = vi.fn(async (id: string) => state.drafts.get(id) ?? null)
 const content: DocsContentRuntime = {
@@ -30,7 +29,6 @@ const content: DocsContentRuntime = {
   collection: () => ({ get }),
 }
 
-// Development has no packed files, so the handlers read each file on its own.
 vi.mock("#docs/files", () => ({ default: { read: (_store: string, file: string) => getItem(file) } }))
 vi.mock("#docs/manifest", async () => {
   const { createDocsManifest } = await import("../src/manifest.ts")
@@ -55,7 +53,6 @@ function text(response: DocsPageResponse): string {
   return JSON.stringify(response.document.nodes)
 }
 
-// Exercise the component's client-navigation branch with the real page endpoint, without building a Nuxt app.
 const componentSource = readFileSync(resolve(import.meta.dirname, "../runtime/app/components/DocsPage.vue"), "utf8")
 const componentScript = transpileModule(compileScript(parse(componentSource).descriptor, { id: "docs-page" }).content.replaceAll("import.meta.client", "true"), {
   compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ESNext },
@@ -133,7 +130,6 @@ describe("page route with Content drafts", () => {
     expect(cacheControl).toBe("private, no-store")
     expect(text(body)).toContain("The edited text.")
     expect(body.document.toc).toEqual([])
-    // Dotted keys reach the page like the build reads them.
     expect(body.page).toMatchObject({ id: "index", path: "/docs/kv", file: "docs/kv/index.md", sourceTitle: "KV draft", title: "KV (draft)", order: 1 })
     expect(body.section).toBe("kv")
     expect(body.next).not.toBeNull()
@@ -144,7 +140,6 @@ describe("page route with Content drafts", () => {
     state.frame = { collection: "docs", id: "docs/kv/index" }
     expect(text((await request("/docs/kv")).body)).toContain("The edited text.")
 
-    // Other pages that the frame page loads stay published.
     const other = await request("/docs/kv/api")
     expect(other.cacheControl).toBeNull()
     expect(getItem).toHaveBeenCalledWith("docs/kv/api.md")
@@ -216,7 +211,6 @@ describe("page route with Content drafts", () => {
           state.drafts.set(id, { id, url: path, data: { title: "Draft page", layout: draft }, body: "Draft content.\n" })
         }
         const expected = article ? ownsApp ? "default" : "docs-article" : "docs"
-        // Published pages hydrate the layout selected by middleware; previews may change it after rendering.
         const initial = isHydrating && !draft ? expected : "docs"
         const { route, setPageLayout, ready, render } = await navigate(path, initial, isHydrating, ownsApp)
 

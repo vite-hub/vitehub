@@ -21,7 +21,6 @@ describe("Nuxt hosted Database module preparation", () => {
     const hooks: Array<(config: Record<string, unknown>) => void | Promise<void>> = []
     try {
       await mkdir(dirname(definition), { recursive: true })
-      // Cloudflare needs a D1 resource and Vercel a hosted connection for each Definition. Without one, the Vite build removes the hosted runtime.
       const cloudflare = provider === "cloudflare" ? `cloudflare: { databaseId: "db-id", databaseName: "db" },` : `connection: { url: "libsql://db.example" },`
       await writeFile(definition, `export default defineDatabase({ ${name === "default" ? "" : `name: ${JSON.stringify(name)},`} ${cloudflare} schema: {} })\n`)
       await hubDatabase({ projectRoot: "service" })(undefined, {
@@ -38,7 +37,6 @@ describe("Nuxt hosted Database module preparation", () => {
       expect(runtime).toContain("createHostedDrizzleDb(")
       if (provider === "cloudflare") expect(runtime).toMatch(/runtime\/d1\.(?:js|ts)"/)
       expect(runtime).toContain(`[${JSON.stringify(name)}]: {`)
-      // Generated schema imports must exist when Nitro first resolves the alias.
       const schemaImport = /import schema_0, \{ relations as relations_0 \} from "([^"]+)"/.exec(runtime)?.[1]
       expect(schemaImport).toBeTruthy()
       const schema = await readFile(resolve(dirname(runtimeFile), schemaImport!), "utf8")
@@ -47,7 +45,6 @@ describe("Nuxt hosted Database module preparation", () => {
 
       const explicit = { alias: { "@vite-hub/database/runtime/registry": "/custom/database.mjs", "#vitehub/database/definition-defaults": "/custom/defaults.mjs" }, preset }
       for (const hook of hooks) await hook(explicit)
-      // Without a remote libSQL URL, the hosted Definition runtime reaches D1 only.
       expect(explicit.alias).toEqual({
         "@vite-hub/database/runtime/registry": "/custom/database.mjs",
         "#vitehub/database/definition-defaults": "/custom/defaults.mjs",

@@ -1,4 +1,3 @@
-// Browser-safe media helpers. Server media APIs live on `blob.media` from `@vite-hub/blob`.
 export { probeImage } from "./media/probe.ts"
 export type { ImageProbe, ImageProbeFormat } from "./media/probe.ts"
 export { responsiveImage } from "./media/responsive.ts"

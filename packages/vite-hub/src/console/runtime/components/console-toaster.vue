@@ -1,17 +1,11 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { createToaster, Toast, ToastAction, ToastClose, ToastRegion, ToastTitle } from "@ui-sdk/vue/toast";
 import { watch } from "vue";
 
 import { useConsoleToast } from "../client/toast";
 import Icon from "./console-icon.vue";
 
-/**
- * Renders Console toasts at the bottom right (Geist toast material: 12px radius, menu shadow, 420px wide). The motion
- * layer of `@vite-hub/ui/motion` moves them: a toast comes in from the bottom edge, and the others make room. The kit
- * pauses the timer while the pointer or focus is on a toast and while the window is in the background. F8 focuses the
- * region. The Console list in `client/toast.ts` stays the source: each new toast goes to the kit toaster, and a toast
- * that closes leaves the list.
- */
 const { remove, toasts } = useConsoleToast();
 const toaster = createToaster();
 const shown = new Set<number>();
@@ -27,7 +21,6 @@ watch(toasts, (list) => {
       title: toast.title,
       duration: toast.duration,
       type: toast.error ? "error" : "default",
-      // The toast closes when the action starts, as before, so a slow action does not hold it open.
       action: action && { label: action.label, onAction: () => { void action.onClick(); } },
       onDismiss: () => {
         shown.delete(toast.id);
@@ -35,7 +28,6 @@ watch(toasts, (list) => {
       },
     });
   }
-  // A toast that left the list, such as the oldest of four, closes here too.
   for (const id of shown) {
     if (current.has(id)) continue;
     shown.delete(id);
@@ -62,12 +54,12 @@ watch(toasts, (list) => {
         <ToastTitle class="min-w-0 flex-1 py-1" />
         <ToastAction>
           <template #render="{ props }">
-            <UButton v-bind="props" variant="outline" size="xs" :label="toast.action?.label" />
+            <Button v-bind="props" data-variant="outline" data-size="xs"><span data-slot="label">{{ toast.action?.label }}</span></Button>
           </template>
         </ToastAction>
         <ToastClose>
           <template #render="{ props }">
-            <UButton v-bind="props" variant="ghost" size="xs" icon="i-lucide-x" aria-label="Dismiss" class="text-muted" />
+            <Button v-bind="props" aria-label="Dismiss" class="text-muted" data-variant="ghost" data-size="xs" data-square><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
           </template>
         </ToastClose>
       </Toast>

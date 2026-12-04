@@ -1,3 +1,4 @@
+import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { invariantError } from "@vite-hub/internal/invariant"
 import { is, sql, type SQL } from "drizzle-orm"
 import { PgAsyncDatabase } from "drizzle-orm/pg-core/async/db"
@@ -88,13 +89,12 @@ async function runBatch(database: RuntimeDatabase, queries: readonly SQL[]): Pro
   const [first, ...rest] = queries
   if (!first) return []
   const statements = queries.map(query => sqliteDialect.sqlToQuery(query))
-  // `$client` is the raw binding or session, so count the batch in the request's database stats here.
   const raw = d1Client(database.$client)
   const client = raw && trackD1Database(raw)
   if (client) {
     const results = await client.batch(statements.map(statement => client.prepare(statement.sql).bind(...statement.params)))
     return results.map(result => {
-      if (!isRecord(result)) throw agentDiagnostics.AGENT_INVOCATIONS_DATABASE_DRIVER_UNSUPPORTED({ need: "a D1 batch driver that returns results" })
+      if (!isRuntimeRecord(result)) throw agentDiagnostics.AGENT_INVOCATIONS_DATABASE_DRIVER_UNSUPPORTED({ need: "a D1 batch driver that returns results" })
       const rows = Reflect.get(result, "results")
       if (!Array.isArray(rows)) throw agentDiagnostics.AGENT_INVOCATIONS_DATABASE_DRIVER_UNSUPPORTED({ need: "a D1 batch driver that returns rows" })
       return rows
@@ -108,13 +108,9 @@ async function runBatch(database: RuntimeDatabase, queries: readonly SQL[]): Pro
 }
 
 function d1Client(value: unknown): RuntimeD1Client | undefined {
-  if (!isRecord(value) || typeof Reflect.get(value, "prepare") !== "function" || typeof Reflect.get(value, "batch") !== "function") return
+  if (!isRuntimeRecord(value) || typeof Reflect.get(value, "prepare") !== "function" || typeof Reflect.get(value, "batch") !== "function") return
   // SAFETY: The runtime shape check verifies the D1 prepare and batch methods used by this adapter.
   return value as unknown as RuntimeD1Client
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
 }
 
 function invocationDatabase(database: RuntimeDatabase): InvocationDatabase {
@@ -142,10 +138,6 @@ function invocationDatabase(database: RuntimeDatabase): InvocationDatabase {
   }
 }
 
-/**
- * The journal client when the Database runs on Postgres. The dialect decides, not the shape of `$client`: a Postgres
- * Database that the journal cannot use fails, so its Invocations never fall back to SQLite calls.
- */
 function postgresClient(database: RuntimeDatabase, name: string) {
   return is(database, PgAsyncDatabase) ? agentInvocationPostgresClient(database.$client, name) : undefined
 }
@@ -165,7 +157,7 @@ export function databaseChatStreamSql(name = "default"): ChatStreamSql {
   if (postgres) return cachedChatStreamSql(postgres, () => postgresChatStreamSql(postgres))
   const client = database.$client
   const all = database.all.bind(database)
-  return cachedChatStreamSql(isRecord(client) ? client : database, () => ({
+  return cachedChatStreamSql(isRuntimeRecord(client) ? client : database, () => ({
     dialect: "sqlite",
     query: async (text, params = []) => statementResult(await all(statementSql(text, params))).results,
   }))
@@ -183,10 +175,9 @@ export function createDatabaseAgentInvocationStore(options: DatabaseAgentInvocat
     ...storeOptions,
     async database() {
       const runtimeDatabase = runtime()
-      // Runtime proxies can change drivers between requests; validate each operation before any writes.
       for (const rows of await runBatch(runtimeDatabase, [sql`SELECT 1 AS vitehub_probe`])) statementResult(rows)
       const client = runtimeDatabase.$client
-      const identity = isRecord(client) ? client : runtimeDatabase
+      const identity = isRuntimeRecord(client) ? client : runtimeDatabase
       let adapter = adapters.get(identity)
       if (!adapter) {
         adapter = invocationDatabase(runtimeDatabase)
@@ -196,19 +187,16 @@ export function createDatabaseAgentInvocationStore(options: DatabaseAgentInvocat
     },
   })
   const { migrate: _migrate, ...postgresOptions } = storeOptions
-  // Created on the first Postgres operation, so a tablePrefix that only SQLite accepts does not fail a SQLite Database.
   let postgres: Required<Omit<AgentInvocationStore, "open">> | undefined
   const postgresStore = () => postgres ??= createPostgresAgentInvocationStore({
     ...postgresOptions,
     database: name,
     client() {
       const client = postgresClient(runtime(), name)
-      // Internal invariant: the driver was Postgres when this store was created.
       if (!client) throw invariantError(`Database "${name}" changed from Postgres to another driver.`)
       return client
     },
   })
-  // A runtime proxy resolves its driver per request, so each operation picks the store for the current client.
   const store = (): Required<Omit<AgentInvocationStore, "open">> => postgresClient(runtime(), name) ? postgresStore() : sqlite
   return {
     claim: async (...args) => await store().claim(...args),

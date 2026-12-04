@@ -7,19 +7,6 @@ import type { ViteHubContext } from "./standard-context.ts"
 
 export type MaybePromise<T> = T | Promise<T>
 
-function captureWebAssemblyModule(): { constructor: unknown, exports: unknown } {
-  const namespace = Object.getOwnPropertyDescriptor(globalThis, "WebAssembly")?.value
-  const constructor: unknown = typeof namespace === "object"
-    ? Object.getOwnPropertyDescriptor(namespace, "Module")?.value
-    : undefined
-  const exports: unknown = typeof constructor === "function"
-    ? Object.getOwnPropertyDescriptor(constructor, "exports")?.value
-    : undefined
-  return { constructor, exports }
-}
-
-const webAssemblyModule = /* @__PURE__ */ captureWebAssemblyModule()
-
 declare global {
   namespace ViteHub {
     interface AuthRegistry {}
@@ -426,67 +413,23 @@ function isCryptoKey(value: unknown): boolean {
   return typeof CryptoKeyConstructor === "function" && value instanceof CryptoKeyConstructor
 }
 
+interface WebAssemblyIntrinsics {
+  Memory?: new (descriptor: { initial: number, maximum: number, shared: boolean }) => { buffer: ArrayBufferLike }
+  Module?: (abstract new (...args: never[]) => object) & { exports: (module: object) => unknown }
+}
+
+function webAssembly(): WebAssemblyIntrinsics | undefined {
+  // SAFETY: Node, Bun, Deno, workerd, and browsers define this standard global with the declared members.
+  return (globalThis as { WebAssembly?: WebAssemblyIntrinsics }).WebAssembly
+}
+
 function isWebAssemblyModule(value: unknown): boolean {
-  if (!value || typeof value !== "object") return false
-  const { constructor, exports } = webAssemblyModule
-  if (typeof constructor !== "function") return false
-  if (value instanceof constructor) return true
+  const Module = webAssembly()?.Module
+  if (!value || typeof value !== "object" || !Module) return false
+  if (value instanceof Module) return true
   try {
-    if (typeof exports !== "function") return false
-    Reflect.apply(exports, constructor, [value])
+    Module.exports(value)
     return true
-  }
-  catch {
-    return false
-  }
-}
-
-function captureFunctionToString() {
-  return Function.prototype.toString
-}
-
-const intrinsicFunctionToString = /* @__PURE__ */ captureFunctionToString()
-
-function checkNativeFunctionToString(): boolean {
-  try {
-    if (Object.prototype.hasOwnProperty.call(intrinsicFunctionToString, "prototype")) return false
-    if (intrinsicFunctionToString.name !== "toString" || intrinsicFunctionToString.length !== 1) return false
-    if (intrinsicFunctionToString.call(intrinsicFunctionToString).replace(/\s+/g, " ") !== "function toString() { [native code] }") return false
-    function probe() { return 1 }
-    if (intrinsicFunctionToString.call(probe) !== "function probe() { return 1 }") return false
-    const namedProbes = [
-      function ArrayBuffer() {},
-      function SharedArrayBuffer() {},
-      function DataView() {},
-      function Memory() {},
-    ]
-    for (const namedProbe of namedProbes) {
-      if (intrinsicFunctionToString.call(namedProbe).includes("[native code]")) return false
-    }
-    const getterProbe = Object.getOwnPropertyDescriptor(
-      { get byteLength() { return 0 } },
-      "byteLength",
-    )?.get
-    if (!getterProbe || intrinsicFunctionToString.call(getterProbe).includes("[native code]")) return false
-    try {
-      intrinsicFunctionToString.call(null)
-      return false
-    }
-    catch {
-      return true
-    }
-  }
-  catch {
-    return false
-  }
-}
-
-const nativeFunctionToString = /* @__PURE__ */ checkNativeFunctionToString()
-
-function isNativeBufferOperation(value: unknown, name: string): value is (...args: never[]) => unknown {
-  if (!nativeFunctionToString || typeof value !== "function") return false
-  try {
-    return intrinsicFunctionToString.call(value).replace(/\s+/g, " ") === `function ${name}() { [native code] }`
   }
   catch {
     return false
@@ -495,59 +438,11 @@ function isNativeBufferOperation(value: unknown, name: string): value is (...arg
 
 function captureSharedBufferByteLength(): (() => unknown) | undefined {
   try {
-    let sample: unknown
-    const constructor = Object.getOwnPropertyDescriptor(globalThis, "SharedArrayBuffer")?.value
-    if (isNativeBufferOperation(constructor, "SharedArrayBuffer")) {
-      sample = Reflect.construct(constructor, [0])
-    }
-    else {
-      const namespace = Object.getOwnPropertyDescriptor(globalThis, "WebAssembly")?.value
-      if (!isRuntimeObject(namespace)) return
-      const memoryConstructor = Object.getOwnPropertyDescriptor(namespace, "Memory")?.value
-      if (!isNativeBufferOperation(memoryConstructor, "Memory")) return
-      const memory = Reflect.construct(memoryConstructor, [{ initial: 0, maximum: 1, shared: true }])
-      const memoryBuffer = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(memory), "buffer")?.get
-      if (!isNativeBufferOperation(memoryBuffer, "get buffer")) return
-      sample = memoryBuffer.call(memory)
-    }
-    if (!isRuntimeObject(sample)) return
-    const getter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(sample), "byteLength")?.get
-    if (!isNativeBufferOperation(getter, "get byteLength")) return
-    if (getter.call(sample) !== 0) return
-    const receiverProbes: object[] = [{}, Object.create(null)]
-    for (const receiver of receiverProbes) {
-      try {
-        getter.call(receiver)
-        return
-      }
-      catch {}
-    }
-    return getter
-  }
-  catch {
-    return
-  }
-}
-
-function captureOrdinaryBufferOperations(): {
-  byteLength: () => unknown
-  dataView: (...args: never[]) => unknown
-} | undefined {
-  try {
-    const arrayBuffer = Object.getOwnPropertyDescriptor(globalThis, "ArrayBuffer")?.value
-    const dataView = Object.getOwnPropertyDescriptor(globalThis, "DataView")?.value
-    if (!isNativeBufferOperation(arrayBuffer, "ArrayBuffer") || !isNativeBufferOperation(dataView, "DataView")) return
-    const sample = Reflect.construct(arrayBuffer, [0])
-    const byteLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(sample), "byteLength")?.get
-    if (!isNativeBufferOperation(byteLength, "get byteLength") || byteLength.call(sample) !== 0) return
-    Reflect.construct(dataView, [sample, 0, 0])
-    try {
-      Reflect.construct(dataView, [{}, 0, 0])
-      return
-    }
-    catch {
-      return { byteLength, dataView }
-    }
+    const Memory = webAssembly()?.Memory
+    const sample = typeof SharedArrayBuffer === "function"
+      ? new SharedArrayBuffer(0)
+      : Memory && new Memory({ initial: 0, maximum: 1, shared: true }).buffer
+    return sample ? Object.getOwnPropertyDescriptor(Object.getPrototypeOf(sample), "byteLength")?.get : undefined
   }
   catch {
     return
@@ -555,42 +450,12 @@ function captureOrdinaryBufferOperations(): {
 }
 
 const sharedBufferByteLength = /* @__PURE__ */ captureSharedBufferByteLength()
-const ordinaryBufferOperations = /* @__PURE__ */ captureOrdinaryBufferOperations()
 
 function isSharedArrayBuffer(value: unknown): boolean {
-  if (!value || typeof value !== "object") return false
-  if (sharedBufferByteLength) {
-    try {
-      if (ordinaryBufferOperations) {
-        Reflect.construct(ordinaryBufferOperations.dataView, [value, 0, 0])
-      }
-      return typeof sharedBufferByteLength.call(value) === "number"
-    }
-    catch {
-      return false
-    }
-  }
-  if (!ordinaryBufferOperations) {
-    try {
-      const prototype = Object.getPrototypeOf(value)
-      if (prototype === Object.prototype) return false
-      const tag = Object.getOwnPropertyDescriptor(prototype, Symbol.toStringTag)?.value
-      const byteLength = Object.getOwnPropertyDescriptor(prototype, "byteLength")?.get
-      return tag === "SharedArrayBuffer" && typeof byteLength === "function"
-    }
-    catch {
-      return true
-    }
-  }
+  if (!sharedBufferByteLength || !value || typeof value !== "object") return false
   try {
-    Reflect.construct(ordinaryBufferOperations.dataView, [value, 0, 0])
-    try {
-      ordinaryBufferOperations.byteLength.call(value)
-      return false
-    }
-    catch {
-      return true
-    }
+    sharedBufferByteLength.call(value)
+    return true
   }
   catch {
     return false
@@ -600,10 +465,7 @@ function isSharedArrayBuffer(value: unknown): boolean {
 function containsSharedArrayBuffer(value: unknown, seen = new Set<object>()): boolean {
   if (!value || typeof value !== "object") return false
   if (isSharedArrayBuffer(value)) return true
-  // SAFETY: The runtime guard below verifies this optional host constructor before instantiation checks.
-  const WebAssemblyMemory = (globalThis as typeof globalThis & {
-    WebAssembly?: { Memory?: abstract new (...args: never[]) => { buffer: ArrayBufferLike } }
-  }).WebAssembly?.Memory
+  const WebAssemblyMemory = webAssembly()?.Memory
   if (WebAssemblyMemory && value instanceof WebAssemblyMemory) {
     return isSharedArrayBuffer(value.buffer)
   }
@@ -1356,48 +1218,12 @@ export function createRuntimeWaitUntilController(options: {
 
 const capabilityHandles = new WeakSet<object>()
 
-function isProxy(value: object): boolean | undefined {
-  try {
-    const getBuiltinModule = (globalThis as {
-      process?: { getBuiltinModule?: (name: string) => { types?: { isProxy?: (value: object) => boolean } } | undefined }
-    }).process?.getBuiltinModule
-    const detector = getBuiltinModule?.("node:util")?.types?.isProxy
-    return detector ? detector(value) : undefined
-  }
-  catch {
-    return undefined
-  }
-}
-
 function isCapabilityHandle(value: unknown): value is CapabilityHandle {
   if (typeof value !== "object" || value === null) return false
   if (capabilityHandles.has(value)) return true
-  const proxy = isProxy(value)
-  if (proxy === true) return false
-  try {
-    const descriptors = Object.getOwnPropertyDescriptors(value)
-    const kind = descriptors.kind
-    const implementation = descriptors.value
-    if (!kind || !Object.hasOwn(kind, "value") || typeof kind.value !== "string"
-      || !implementation || !Object.hasOwn(implementation, "value")) {
-      return false
-    }
-
-    if (Object.getPrototypeOf(value) === null) return false
-
-    let prototype = Object.getPrototypeOf(value)
-    while (prototype !== null) {
-      if (Object.getOwnPropertyDescriptor(prototype, "kind")
-        || Object.getOwnPropertyDescriptor(prototype, "value")) {
-        return false
-      }
-      prototype = Object.getPrototypeOf(prototype)
-    }
-    return true
-  }
-  catch {
-    return false
-  }
+  const kind = Object.getOwnPropertyDescriptor(value, "kind")
+  const implementation = Object.getOwnPropertyDescriptor(value, "value")
+  return !!kind && "value" in kind && typeof kind.value === "string" && !!implementation && "value" in implementation
 }
 
 export function hasCapability(context: RuntimeHostContext, name: string): boolean {

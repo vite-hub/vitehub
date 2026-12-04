@@ -8,18 +8,11 @@ import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 import type { BlobErrorCode, BlobStorage, MediaFocalPoint, MediaRecord, MediaUpdate } from "@vite-hub/blob"
 import type { Result } from "@vite-hub/runtime"
 
-/**
- * The media library of a document editor section. Blob owns storage: every change runs through `blob.media` of the Blob
- * Store that `blob.serve` serves, so the files the library shows are the files a site can serve. The section owner
- * decides who may do what with its `mediaAccess` action, and finds the documents that use a file with `references`.
- */
-
 /** The media actions that one Console request may call. */
 export const consoleMediaActionNames = ["createFolder", "get", "info", "list", "move", "moveFolder", "remove", "removeCropReplacement", "removeFolder", "update", "usage"] as const
 
 export type ConsoleMediaActionName = (typeof consoleMediaActionNames)[number]
 
-/** Largest JSON request of a media action, and largest file of one upload. */
 import { maximumConsoleMediaRequestBytes, maximumConsoleMediaUploadBytes } from "../../console/runtime/server/limits.ts"
 export { maximumConsoleMediaRequestBytes, maximumConsoleMediaUploadBytes }
 
@@ -27,10 +20,6 @@ const listLimit = 200
 const searchScanLimit = 5_000
 const searchResultLimit = 60
 const maximumBulk = 100
-/**
- * Folders that ViteHub writes in the store root. `_vitehub/` is Blob's reserved namespace, which `media.list()` already
- * hides. `vitehub/` holds Workspace history when a Blob + Database Workspace Store shares the served store.
- */
 const hiddenRootFolders = new Set(["vitehub"])
 
 export type ConsoleMediaType = "image" | "video" | "audio" | "document" | "other"
@@ -93,7 +82,6 @@ function textList(value: unknown, name: string): string[] {
   return [...new Set(value.map(entry => text(entry, name)))]
 }
 
-/** `posts/2026/` → `posts/2026`. */
 function folderPath(value: string): string {
   return value.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")
 }
@@ -167,13 +155,11 @@ function isHiddenFolder(folder: string): boolean {
   return hiddenRootFolders.has(root.toLowerCase())
 }
 
-/** Pathnames under `_vitehub/` or a hidden root folder, which the library never shows. */
 function isReservedPath(pathname: string): boolean {
   const root = pathname.split("/", 1)[0]!.toLowerCase()
   return root === "_vitehub" || hiddenRootFolders.has(root)
 }
 
-/** Turns a Blob failure into a Console failure with a status the library shows. */
 function unwrap<T>(result: Result<T, BlobErrorCode>): T {
   const [error, value] = result
   if (!error) return value
@@ -182,7 +168,6 @@ function unwrap<T>(result: Result<T, BlobErrorCode>): T {
   throw error
 }
 
-/** Blob input diagnostics, such as a reserved pathname or an invalid crop, describe the request. */
 async function blobCall<T>(call: () => Promise<Result<T, BlobErrorCode>>): Promise<T> {
   try {
     return unwrap(await call())
@@ -200,10 +185,8 @@ function joinUrl(base: string, route: string): string {
   return `${head}/${tail}/`.replace(/^\/\//, "/")
 }
 
-/** The served Blob Store, or `default` when `blob.serve` is off. */
 async function mediaStore(): Promise<{ served: string | null, storage: BlobStorage, store: string }> {
   const inspection = getConsoleBlob()
-  // Blob is an optional peer. The Console RPC route loads this module in apps without it.
   const { getBlobRuntimeConfig } = await import("@vite-hub/blob/runtime/state")
   const config = await getBlobRuntimeConfig().catch(() => false as const)
   const serve = config ? config.serve : undefined
@@ -236,7 +219,6 @@ function focalPoint(value: unknown, name: string): MediaFocalPoint | null | unde
   return { x: value.x, y: value.y }
 }
 
-/** A name that does not exist yet in the folder: `cover.jpg`, then `cover-2.jpg`, `cover-3.jpg`, … */
 async function freePathname(storage: BlobStorage, folder: string, name: string): Promise<string> {
   const dot = name.lastIndexOf(".")
   const stem = dot > 0 ? name.slice(0, dot) : name
@@ -263,9 +245,6 @@ async function withUploadLock<T>(storage: BlobStorage, folder: string, task: () 
 
 async function list(context: MediaContext, input: Record<string, unknown>): Promise<ConsoleMediaListing> {
   const rawFolder = folderPath(optionalText(input.folder, "folder") ?? "")
-  // Reserved namespaces are hidden from Media. Preserve the established list
-  // contract by treating a direct query for one as an empty result, while other
-  // operations continue to reject reserved paths through mediaPath().
   if (rawFolder && isReservedPath(rawFolder)) {
     return { access: context.access, folder: rawFolder, folders: [], hasMore: false, items: [], served: context.served, store: context.store }
   }
@@ -278,8 +257,6 @@ async function list(context: MediaContext, input: Record<string, unknown>): Prom
   const matches = (file: ConsoleMediaFile) => (!type || consoleMediaType(file.contentType) === type) && (!search || file.name.toLowerCase().includes(search))
   const base = { access: context.access, folder, served: context.served, store: context.store }
   if (search) {
-    // Search file names in every folder below this one. Raw listings avoid a record read per scanned file; only the
-    // matches load their media records.
     const found: string[] = []
     let scanned = 0
     let next: string | undefined
@@ -324,7 +301,6 @@ async function update(context: MediaContext, input: Record<string, unknown>): Pr
     const value = input[key]
     if (value === undefined) continue
     if (value !== null && String(value) !== value) throw failure(400, "MEDIA_INPUT", `${key} must be a string or null.`)
-    // An empty field removes the text.
     patch[key] = value === null || !value.trim() ? null : value
   }
   const focal = focalPoint(input.focal, "focal")
@@ -360,7 +336,6 @@ function bulkFailure(pathname: string, error: unknown): BulkFailure {
   return { message: error instanceof Error ? error.message : "The change failed.", pathname }
 }
 
-/** Moves files into a folder, or renames one file when `to` is a pathname. */
 async function move(context: MediaContext, input: Record<string, unknown>): Promise<{ failed: BulkFailure[], moved: ConsoleMediaFile[] }> {
   requireAccess(context, "manage")
   if (!Array.isArray(input.moves) || !input.moves.length || input.moves.length > maximumBulk) {
@@ -390,8 +365,6 @@ async function remove(context: MediaContext, input: Record<string, unknown>): Pr
   requireAccess(context, "manage")
   const removed: string[] = []
   const failed: BulkFailure[] = []
-  // Validate the complete request before starting the partial-failure loop. An escaping or reserved pathname is
-  // invalid input, not an item-level Blob failure.
   const pathnames = textList(input.pathnames, "pathnames").map(raw => mediaPath(raw, "pathname"))
   for (const pathname of pathnames) {
     try {
@@ -410,8 +383,6 @@ async function createFolder(context: MediaContext, input: Record<string, unknown
   const rawParent = folderPath(optionalText(input.parent, "parent") ?? "")
   const parent = rawParent ? mediaPath(rawParent, "parent") : ""
   const rawName = text(input.name, "name")
-  // Check the client pathname before URL-safe normalization, which otherwise strips a leading "../" and silently
-  // redirects the write into the root.
   mediaPath(joinPath(parent, rawName), "name")
   const name = consoleMediaName(rawName)
   if (!name) throw failure(400, "MEDIA_INPUT", "Name the folder with letters or digits.")
@@ -471,7 +442,6 @@ export async function runConsoleMediaAction(section: string, action: unknown, in
 const tooLarge = () => failure(413, "MEDIA_TOO_LARGE", `Files must be smaller than ${maximumConsoleMediaUploadBytes / 1024 / 1024} MB.`)
 const base64Pattern = /^[A-Za-z0-9+/]*={0,2}$/
 
-/** The file of one upload, decoded from base64 after its size is checked, so an oversized file is never allocated. */
 function uploadedFile({ contentType, data, filename }: Pick<ConsoleMediaUploadInput, "contentType" | "data" | "filename">): File {
   if (data.length % 4 !== 0 || !base64Pattern.test(data)) throw failure(400, "MEDIA_INPUT", "The file data is not valid base64.")
   const size = data.length / 4 * 3 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0)

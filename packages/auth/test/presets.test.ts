@@ -86,7 +86,6 @@ describe("stateless() conflicts", () => {
   })
 })
 
-/** Collects cookies from responses like a browser, so later requests send them back. */
 function cookieJar() {
   const cookies = new Map<string, string>()
   return {
@@ -104,10 +103,8 @@ function cookieJar() {
   }
 }
 
-/** The provider account that the mocked GitHub and Discord APIs return. Each test sets it before it signs in. */
 const providerAccount = { email: "octo@example.com", id: "42" }
 
-/** Answers the GitHub and Discord token and user endpoints, so the OAuth callback runs without a network. */
 function mockProviders() {
   const realFetch = globalThis.fetch
   const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } })
@@ -123,7 +120,6 @@ function mockProviders() {
   })
 }
 
-/** Runs the browser side of a social sign-in: start, follow the provider redirect, and return the session cookies. */
 async function signInWith(handle: (request: Request) => Promise<Response>, provider: "discord" | "github") {
   const jar = cookieJar()
   const signIn = await handle(new Request(`${origin}/api/auth/sign-in/social`, {
@@ -152,8 +148,6 @@ describe("stateless() sessions without a database", () => {
     Object.assign(providerAccount, { email: "octo@example.com", id: "42" })
   })
 
-  // Each request resolves the callback and creates a new Better Auth instance with an empty in-memory store,
-  // so every request below runs like a fresh process or another replica.
   const definition = defineAuth(({ requestOrigin }) => ({
     baseURL: requestOrigin,
     preset: stateless({ maxAge: "7d" }),
@@ -175,8 +169,6 @@ describe("stateless() sessions without a database", () => {
   it("signs in with a social provider and reads the session on a fresh instance", async () => {
     mockProviders()
     const jar = await signInWith(handle, "github")
-    // HTTPS adds the __Secure- prefix. The session data and the provider account are encrypted cookies.
-    // `vitehub_session` is the marker that tells the page a session exists.
     expect(jar.names().sort()).toEqual([
       "__Secure-better-auth.account_data",
       "__Secure-better-auth.session_data",
@@ -184,7 +176,6 @@ describe("stateless() sessions without a database", () => {
       "vitehub_session",
     ])
 
-    // Simulate a restart: drop every cached instance, then read the session over HTTP and through the server API.
     resetAuth()
     const session = await handleAuthRequest(definition, new Request(`${origin}/api/auth/get-session`, {
       headers: { cookie: jar.header() },
@@ -197,7 +188,6 @@ describe("stateless() sessions without a database", () => {
     expect(replicaSession?.user.email).toBe("octo@example.com")
     expect(replicaSession?.session.expiresAt.getTime()).toBeGreaterThan(Date.now() + 6 * 86_400_000)
 
-    // The cookie carries the session, so an instance with another secret cannot read it.
     const otherSecret = createAuth(defineAuth(() => ({
       baseURL: origin,
       preset: stateless({ maxAge: "7d" }),
@@ -218,7 +208,6 @@ describe("stateless() sessions without a database", () => {
     providerAccount.id = "43"
     expect(await readUserId(await signInWith(handle, "github"))).not.toBe(first)
 
-    // Discord account 42 is a different person from GitHub account 42.
     providerAccount.id = "42"
     const discord = await readUserId(await signInWith(handle, "discord"))
     expect(discord).toBe(await statelessUserId("discord", "42"))

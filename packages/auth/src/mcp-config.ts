@@ -1,6 +1,7 @@
 import { isRecord } from "@vite-hub/internal/object"
 
 export const mcpRegistrationPluginId = "vitehub-mcp-registration"
+export const mcpConsentClaim = "vitehub_consent_id"
 
 /**
  * The resources of MCP OAuth: the Better Auth `oauthProvider()` with `resources` and JWT access tokens of `jwt()`, from

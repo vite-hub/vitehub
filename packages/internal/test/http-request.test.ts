@@ -32,8 +32,6 @@ describe("HTTP request", () => {
 
   it("normalizes native Blob bodies without reading bytes or shadowed properties", async () => {
     const body = new Blob(["test"], { type: "text/plain" })
-    // Simulate a Blob crossing a realm boundary: its internal slots remain
-    // valid, while the local constructor check no longer applies.
     Object.setPrototypeOf(body, null)
     Object.defineProperty(body, "arrayBuffer", { value: () => Promise.reject(new Error("shadowed")) })
     Object.defineProperty(body, "type", { value: "application/evil" })

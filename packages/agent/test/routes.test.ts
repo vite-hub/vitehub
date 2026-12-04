@@ -8,7 +8,6 @@ describe("agent route paths", () => {
   })
 })
 
-// Only literal enclosing fallbacks may share the framework-reserved namespace.
 it.each([
   "/_vitehub/**:rest", "/_vitehub/**rest", "/_vitehub/:...rest", "/_vitehub/:rest(.*)", "/_vitehub/agent/:path(.*)",
   "/_vitehub/:section/**", "/:section/**", "/_vitehub/*/**",
@@ -39,7 +38,6 @@ it.each(["/_vitehub/**", "/**"])("allows enclosing %s only for the reserved dev 
   expect(() => validateAgentStaticRoute("/_vitehub/agent/invocations/dev", [{ route }])).toThrow(/route conflicts/)
 })
 
-// Nitro scans server/routes/[...path].get.ts as /:path(.*). Its router matches the static dev route first.
 it.each(["/:path(.*)", "/[...path]", "/**:path"])("allows the application fallback %s at the root only for the reserved dev route", (route) => {
   expect(validateAgentStaticRoute("/_vitehub/agent/invocations/dev", [{ route }], "development invocation", "/_vitehub/agent")).toBe("/_vitehub/agent/invocations/dev")
   expect(() => validateAgentStaticRoute("/_vitehub/agent/invocations/dev", [{ route }])).toThrow(/route conflicts/)

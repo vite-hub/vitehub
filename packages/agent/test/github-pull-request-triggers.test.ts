@@ -13,7 +13,6 @@ import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 
 const cleanups: Array<() => Promise<void>> = []
 
-/** The Channel delivery journal events of the delivery with this `x-github-delivery`, without timestamps and IDs. */
 async function journal(state: Awaited<ReturnType<typeof stateFile>>, deliveryId: string) {
   const deliveries = await readAgentChannelDeliveries(state)
   const delivery = deliveries.find(item => item.sourceId === deliveryId)
@@ -52,7 +51,6 @@ function reviewerAgent(invoke: Invoke, options: { app?: Pick<GitHubAppOptions, "
   const agent = defineAgent({
     channels: {
       github: github({
-        // SAFETY: This fixture supplies the Fetch-compatible mock used for GitHub requests.
         app: { apiBaseUrl: "https://api.github.test", fetch: fetcher as typeof fetch, token: "app-token", ...options.app },
         pullRequest: { reconcile: { events: [] }, reply: false, workspace: false },
         triggers: {
@@ -73,7 +71,6 @@ function reviewerAgent(invoke: Invoke, options: { app?: Pick<GitHubAppOptions, "
 }
 
 function serve(agent: unknown, state: Awaited<ReturnType<typeof stateFile>>) {
-  // SAFETY: The route fixture uses this Agent's declared GitHub webhook.
   const handler = createChannelWebhookRouteHandler(agent as never)
   const routeOptions = { agentName: "reviewer", webhookState: state }
   const stop = handler.resume(routeOptions)
@@ -169,7 +166,6 @@ describe("GitHub pull request triggers", { timeout: 30_000 }, () => {
     const { agent, calls } = reviewerAgent(() => ignored("sent to T3"))
     const { send } = serve(agent, state)
 
-    // The PR author's own review, a PR by someone else, and a review state the trigger does not list.
     await expect((await send("own", "pull_request_review", review(56, { actor: "onmax" }))).json()).resolves.toMatchObject({ reason: "not_command" })
     await send("other-author", "pull_request_review", review(57, { author: "mona" }))
     await send("dismissed", "pull_request_review", review(58, { state: "dismissed" }))
@@ -345,7 +341,6 @@ describe("GitHub pull request triggers", { timeout: 30_000 }, () => {
       channels: {
         github: github({
           activity: true,
-          // SAFETY: This fixture supplies the Fetch-compatible mock used for GitHub requests.
           app: { apiBaseUrl: "https://api.github.test", fetch: (async () => Response.json([])) as typeof fetch, identity: { login: "quiver-bot[bot]" }, token: "app-token" },
           pullRequest: {
             workspace: { mount: "portal" },

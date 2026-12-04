@@ -9,7 +9,6 @@ import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
 type ConfigHandler = (this: unknown, config: UserConfig, env: ConfigEnv) => unknown
 interface Held { handler: ConfigHandler | undefined, hook: Plugin["config"], plugin: Plugin, selected: boolean }
 
-// Nitro reads `config.nitro` once, in the `config` hook of `nitro:init`. The other two share its context, so all three move together.
 const nitroConfigPlugins = ["nitro:init", "nitro:env", "nitro:main"]
 const marker = "vite-hub/nitro-order"
 
@@ -52,7 +51,6 @@ export function nitroOrderPlugins(): Plugin[] {
           const next: Held[] = []
           for (const plugin of nitro) {
             const handler = handlerOf(plugin.config)
-            // Such a hook can already have run. Check Vite's resolved selection before rejecting it.
             if (typeof plugin.config === "object" && plugin.config.order === "pre") {
               early.push(plugin)
               continue
@@ -60,7 +58,6 @@ export function nitroOrderPlugins(): Plugin[] {
             next.push({ handler, hook: plugin.config, plugin, selected: false })
           }
           for (const entry of next) {
-            // Vite has already evaluated `apply`. Only hooks it actually invokes may be replayed.
             entry.plugin.config = () => { entry.selected = true }
           }
           held = next
@@ -84,7 +81,6 @@ export function nitroOrderPlugins(): Plugin[] {
           let delta: UserConfig = {}
           let current = config
           try {
-            // Finalize Workflow bindings after application config hooks and before Nitro reads its config once.
             if (env.command === "build" && pending.some(entry => entry.selected && entry.plugin.name === "nitro:init")) {
               const projectRoot = Reflect.get(config, VITEHUB_PROJECT_ROOT)
               for (const plugin of await flatten(config.plugins)) {

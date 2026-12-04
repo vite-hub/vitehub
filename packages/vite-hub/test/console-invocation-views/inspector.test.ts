@@ -12,7 +12,6 @@ import { clipboard, delivery, event, invocation, message, runSummary, setupGroup
 const later = (seconds: number) => new Date(Date.parse(timestamp) + seconds * 1_000).toISOString();
 const inspect = (value: AgentInvocationView, props: Record<string, unknown> = {}) => mount(AgentInvocationInspector, { props: { invocation: value, ...props } });
 
-/** A meal-logging run with a configured Agent, two tool calls and two deliveries. */
 function mealLog(): AgentInvocationView {
   return invocation([
     event("vitehub.agent.configured", { "vitehub.agent.configuration": { agent: { name: "meal-logger" }, capabilities: [{ id: "db" }, { id: "transcribe" }], tools: [{ name: "db_query" }] } }),

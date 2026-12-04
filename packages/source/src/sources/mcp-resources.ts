@@ -10,6 +10,7 @@ import type { AnnotationsSchema, BlobResourceContentsSchema, ResourceContentsSch
 import type { StreamableHTTPClientTransportOptions } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js"
 import { sourceErrorDiagnostics } from "../error-diagnostics.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 export interface McpResourcesRequestOptions {
   maxTotalTimeout?: number
@@ -327,10 +328,6 @@ function isIgnoredBeforeContentRead(
 }
 
 type McpRecord = Record<PropertyKey, unknown>
-
-function isRecord(value: unknown): value is McpRecord {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 function isMcpString(value: unknown): value is string {
   return typeof value === "string"

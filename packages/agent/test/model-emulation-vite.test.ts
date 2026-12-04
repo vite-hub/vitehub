@@ -22,7 +22,6 @@ const servers: ViteDevServer[] = []
 
 beforeEach(() => {
   for (const name of names) vi.stubEnv(name, undefined)
-  // Without the emulator, a model run needs a real provider: it has no key, and the gateway override cannot connect.
   vi.stubEnv("AI_GATEWAY_API_KEY", undefined)
   vi.stubEnv("EMULATE_BASE_URL", "http://localhost:9")
 })
@@ -39,7 +38,6 @@ type WranglerVars = { vars?: Record<string, unknown> }
 type Wrangler = WranglerVars & { env?: Record<string, WranglerVars> }
 type Nitro = { options: { dev: boolean, devServer: { runner?: string }, cloudflare?: { wranglerEnv?: string, wrangler?: Wrangler } } }
 
-/** The runner that Nitro's miniflare dev server uses, from Nitro's own dependencies. */
 interface MiniflareRunner {
   waitForReady: (timeout?: number) => Promise<void>
   fetch: (input: string) => Promise<Response>
@@ -47,10 +45,8 @@ interface MiniflareRunner {
 }
 type MiniflareRunnerClass = new (options: { name: string, data: { entry: string }, miniflare: unknown, wrangler: Wrangler, wranglerEnv?: string, wranglerModule: string }) => MiniflareRunner
 
-/** Runs a Worker in Miniflare with the inline Wrangler config, as Nitro's miniflare dev runner does, and returns its env values. */
 async function workerEnv(root: string, wrangler: Wrangler, wranglerEnv?: string): Promise<Record<string, unknown>> {
   const nitroRequire = createRequire(createRequire(import.meta.url).resolve("nitro/package.json"))
-  // SAFETY: env-runner is a dependency of Nitro, not of this package, so its types are not in scope here.
   const { MiniflareEnvRunner } = await import(pathToFileURL(nitroRequire.resolve("env-runner/runners/miniflare")).href) as { MiniflareEnvRunner: MiniflareRunnerClass }
   const entry = join(root, "worker.mjs")
   await writeFile(entry, "export default { fetch: (request, env) => Response.json({ VITEHUB_MODELS: env.VITEHUB_MODELS, VITEHUB_EMULATE_URL: env.VITEHUB_EMULATE_URL, VITEHUB_DEV_MODEL_FALLBACK_URL: env.VITEHUB_DEV_MODEL_FALLBACK_URL, TOP: env.TOP, LOCAL: env.LOCAL }) }\n")
@@ -79,7 +75,6 @@ function isAgentOptions(value: AgentModelsOptions["emulate"] | AgentOptions): va
   return typeof value === "object" && !("rules" in value)
 }
 
-/** A real dev server with an inline plugin, so `server.restart()` reuses the plugin instance, as `createServer()` callers do. */
 async function devServer(emulate: AgentModelsOptions["emulate"] | AgentOptions, root?: string) {
   const info = vi.fn<(message: string) => void>()
   const plugin = hubAgent(isAgentOptions(emulate) ? emulate : { models: { emulate } })
@@ -102,7 +97,6 @@ async function ask(url: string, prompt: string): Promise<string> {
   return body.choices[0]!.message.content
 }
 
-/** An Invocation of a model Driver Agent, as the dev runtime runs it. It reads the switch from process.env. */
 async function invoke(prompt: string): Promise<string | undefined> {
   const agent = defineAgent({ runtime: false, driver: { model: "openai/gpt-5.1" } })
   const [error, result] = await runAgent(agent, { prompt })
@@ -166,7 +160,6 @@ it("replaces the rules and the reset seed when a restart changes them", async ()
   expect((await fetch(`${url}/_ai/reset`, { method: "POST" })).ok).toBe(true)
   expect(await ask(url, "hello")).toBe("Reply B.")
 
-  // A second restart with the same seed changes nothing.
   await server.restart()
   expect(await ask(url, "hello")).toBe("Budget used.")
 }, 60_000)
@@ -231,7 +224,6 @@ it.each([
 }, 60_000)
 
 it.each(["serve", "build"] as const)("does not start or validate the emulator when only a %s config resolves", async (command) => {
-  // SAFETY: The rule is invalid on purpose, so a start or a validation would throw.
   const plugin = hubAgent({ models: { emulate: { rules: [{ id: "broken" }] } as unknown as AgentModelsEmulateSeed } })
   await resolveConfig(inline(await app(), plugin), command)
   expect(process.env.VITEHUB_MODELS).toBeUndefined()
@@ -239,9 +231,7 @@ it.each(["serve", "build"] as const)("does not start or validate the emulator wh
 }, 30_000)
 
 it("does not start the emulator for an environment that a CLI creates from a discovery config", async () => {
-  // `vitehub env inspect` creates an SSR environment from a discovery config to load modules.
   const config = await resolveConfig({ ...inline(await app(), hubAgent({ models: { emulate: hello } })), vitehubCliDiscovery: true } as InlineConfig, "serve")
-  // SAFETY: Vite's WebSocket type has a private brand. As in the Env CLI, a headless hot channel stands in for it.
   const ws = { ...createServerHotChannel(), clients: new Set() } as unknown as WebSocketServer
   const environment = await config.environments.ssr!.dev.createEnvironment("ssr", config, { ws })
   await environment.init()
@@ -336,10 +326,8 @@ it("names the missing optional packages", async () => {
 }, 30_000)
 
 it("names a rule that the emulator rejects and leaves nothing running", async () => {
-  // SAFETY: The rule is invalid on purpose; the emulator validates the seed at startup.
   await expect(devServer({ rules: [{ id: "broken" }] } as unknown as AgentModelsEmulateSeed)).rejects.toMatchObject({ code: "AGENT_EMULATOR_RULES_INVALID" })
   expect(process.env.VITEHUB_MODELS).toBeUndefined()
-  // The failed server holds no share, so a valid app starts on its own.
   await devServer(hello)
   expect(await invoke("hello")).toBe("Hi from the rule.")
 }, 30_000)

@@ -2,9 +2,7 @@ import { consoleAgentInvokerProfiles, getConsoleAgentDefinition, getConsoleAgent
 import { getConsoleInvocations } from "../../console/runtime/server/invocations.ts"
 
 interface ConsoleAgentsResult {
-  /** Agents registered in this application. */
   agents: readonly string[]
-  /** Agent names recorded in invocation history. This includes Agents that are no longer registered. */
   invocationAgents: readonly string[]
   invocation?: Record<string, { profiles: ReturnType<typeof consoleAgentInvokerProfiles> }>
 }

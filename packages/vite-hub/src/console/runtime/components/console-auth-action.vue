@@ -5,6 +5,7 @@ import type {
   AuthConsoleMutation,
   AuthConsoleValue,
 } from "@vite-hub/auth/console";
+import { Button } from "@ui-sdk/vue/button";
 import { computed, ref, watch } from "vue";
 import { changeAuthConsole } from "../client/auth-management";
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
@@ -18,7 +19,6 @@ const props = defineProps<{
   field?: AuthConsoleField;
   value?: AuthConsoleValue;
   name?: string;
-  /** Seconds that an impersonation session lasts. */
   duration?: number;
 }>();
 const emit = defineEmits<{ close: []; changed: [action: AuthConsoleAction] }>();
@@ -33,10 +33,6 @@ const destructive = computed(() =>
     props.action ?? "",
   ),
 );
-/**
- * Dialog copy for each action. A destructive action asks a question and says what happens to the user, as the other
- * Console confirmations do. The submit button names the action, and its pending label says that it runs.
- */
 const copy = computed(() => {
   const user = props.name ?? "the user";
   const User = props.name ?? "The user";
@@ -85,7 +81,6 @@ watch(
   },
 );
 const toast = useConsoleToast();
-/** The toast after an action succeeds. Impersonation opens the app instead, so it has none. */
 function doneTitle(action: AuthConsoleAction): string | undefined {
   switch (action) {
     case "ban":
@@ -226,14 +221,22 @@ async function submit() {
         </UFormField>
         <p v-if="error" role="alert" class="text-sm text-error">{{ error }}</p>
         <div class="flex justify-end gap-2">
-          <UButton variant="ghost" :disabled="pending" @click="emit('close')"
-            >Cancel</UButton
-          ><UButton
-            type="submit"
-            :color="destructive ? 'error' : 'primary'"
+          <Button
+            data-variant="ghost"
+            data-size="sm"
             :disabled="pending"
-            >{{ pending ? copy.pending : copy.submit }}</UButton
+            @click="emit('close')"
           >
+            Cancel
+          </Button><Button
+            data-variant="solid"
+            :data-color="destructive ? 'error' : 'primary'"
+            data-size="sm"
+            type="submit"
+            :disabled="pending"
+          >
+            {{ pending ? copy.pending : copy.submit }}
+          </Button>
         </div>
       </form>
     </template>

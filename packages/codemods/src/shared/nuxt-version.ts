@@ -3,6 +3,7 @@ import { intersects, lt, minVersion, parse, Range, satisfies, subset, validRange
 import { codemodError, codemodsErrorDiagnostics } from "../error-diagnostics.ts"
 import { readDependencies } from "./detect.ts"
 import { readPnpmCatalogVersion } from "./pnpm-catalog.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 export const nuxtNightlyRange = "npm:nuxt-nightly@5x"
 
@@ -14,10 +15,6 @@ const firstNuxt5 = "5.0.0-0"
 const sections = ["dependencies", "devDependencies"] as const
 
 type Manifest = Record<string, unknown>
-
-function isRecord(value: unknown): value is Manifest {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 function admitsNuxt5(range: string): boolean {
   if (intersects(range, ">=5.0.0")) return true

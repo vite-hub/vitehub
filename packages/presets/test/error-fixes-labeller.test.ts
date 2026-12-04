@@ -40,7 +40,6 @@ function inbox(options: Record<string, unknown>) {
 
 it("gives each Labeller code a fix and its own docs page", () => {
   for (const code of codes) {
-    // SAFETY: Each code reads only the params that its `why` names; the loop checks the static fields.
     const error = (presetsErrorDiagnostics[code] as (params: { message: string }) => Error & { fix?: string, docs?: string })({ message: "m" })
     expect(error.fix, code).toMatch(/\S/)
     expect(error.docs, code).toBe(`https://vitehub.dev/docs/presets/diagnostics/${code.toLowerCase()}`)
@@ -70,7 +69,6 @@ it("reports a regex pattern with repetition with a code and a fix", () => {
 })
 
 it("reports cleanupLabeller() on another Agent with a code and a fix", async () => {
-  // SAFETY: cleanupLabeller() checks at runtime that the Agent extends labeller.
   await expect(cleanupLabeller(defineAgent({ driver: { run: () => "ok" } }) as never)).rejects.toMatchObject({
     code: "PRESETS_LABELLER_CLEANUP_AGENT_INVALID",
     fix: expect.stringContaining("extends: labeller"),

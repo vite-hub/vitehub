@@ -17,7 +17,7 @@ function stream() {
 const now = new Date("2026-10-08T12:00:00.000Z")
 const daysAgo = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString()
 
-interface Observation { attributes?: Record<string, unknown>, name: string, sequence: number, timestamp: string }
+interface Observation { attributes?: Record<string, unknown>, name: string, sequence: number, timestamp: string, type: "run" }
 
 function summary(id: string, options: { agentName?: string, createdAt?: string, origin?: string, status?: string } = {}) {
   const createdAt = options.createdAt ?? daysAgo(1)
@@ -35,11 +35,10 @@ function summary(id: string, options: { agentName?: string, createdAt?: string, 
 
 type Summary = ReturnType<typeof summary>
 
-const observation = (sequence: number, name: string, attributes: Record<string, unknown>): Observation => ({ attributes, name, sequence, timestamp: now.toISOString() })
+const observation = (sequence: number, name: string, attributes: Record<string, unknown>): Observation => ({ attributes, name, sequence, timestamp: now.toISOString(), type: "run" })
 
 const app = "https://agent.example.com"
 
-/** The Console of a deployed app. It lists every record on one page and answers each detail request. */
 function appConsole(records: Summary[], observations: Record<string, Observation[]> = {}) {
   const details: string[] = []
   const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
@@ -48,10 +47,8 @@ function appConsole(records: Summary[], observations: Record<string, Observation
       details.push(input.id)
       return operationRpcResponse(init?.body, { ok: true, value: { invocation: records.find(record => record.id === input.id), observations: observations[input.id] ?? [] } })
     }
-    // The Console has no status filter, so the CLI filters the records.
     return operationRpcResponse(init?.body, { ok: true, value: { invocations: records } })
   })
-  // SAFETY: The mock implements the fetch call shape that the CLI uses.
   return { details, fetch: fetch as unknown as typeof globalThis.fetch }
 }
 
@@ -169,7 +166,6 @@ describe("vitehub agent invocations export", () => {
       if (operation === "invocations.get") return operationRpcResponse(init?.body, { ok: true, value: { invocation: summary(input.id, { status: input.id === "a" ? "running" : "cancelled" }), observations: [] } })
       return operationRpcResponse(init?.body, { ok: true, value: pages.shift() })
     })
-    // SAFETY: The mock implements the fetch call shape that the CLI uses.
     const result = await run(["export", "--url", app], fetch as unknown as typeof globalThis.fetch)
 
     expect(lines(result.stdout).map(line => line.id)).toEqual(["a", "b"])
@@ -185,7 +181,6 @@ describe("vitehub agent invocations export", () => {
     [["export", "ainv_1"], "Unexpected argument: ainv_1."],
   ])("rejects %j", async (args, message) => {
     const fetch = vi.fn()
-    // SAFETY: The mock is never called; the arguments fail first.
     const result = await run(args, fetch as unknown as typeof globalThis.fetch)
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain(message)

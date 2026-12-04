@@ -2,7 +2,7 @@
 
 ViteHub is an open source server layer for the UnJS ecosystem: server primitives and portable Agents that run the same on every Vite host. Keep each contract clear enough that a developer or an Agent can use it without learning the internal machinery first.
 
-Before you design, change, review, or document anything here, read the [ViteHub Dev skill](.agents/skills/vitehub-dev/SKILL.md). It explains how we decide. [CONTRIBUTING.md](CONTRIBUTING.md) has the procedures and commands.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the procedures and commands. [.agents/README.md](.agents/README.md) lists the area docs: read the doc of an area, such as `packages/workspace`, before you change it.
 
 ## How we work
 
@@ -48,7 +48,13 @@ Use the web platform before JavaScript, and JavaScript before a dependency.
 
 ## Comments
 
-Write no comments. Name the code so it needs none, and file an issue for a workaround. The `vitehub/no-comments` lint rule keeps only comments that a tool reads, such as `// SAFETY:` and `@ts-expect-error`, and JSDoc on exported API in `packages/*/src`. When the rule fails, or when you touch a file that has comments, use the [delete-comment skill](.agents/skills/delete-comment/SKILL.md).
+Write comments in three places only. The `vitehub/no-comments` rule deletes the rest.
+
+- **Module contract.** A module in `packages/*/src` can start with one block comment before the imports: what the module owns, the invariants its callers rely on, and what it does not do. Write one for each new module and each module you split. Maximum 30 lines, no history.
+- **Empty `catch`.** Only on cleanup and close paths, with one line inside that says why the error does not matter. On other paths, log the error, return it, or throw it again.
+- **`// SAFETY:`** above a type assertion in `packages/*/src`, with a reason true for that line only. Do not repeat a reason in a file. Write none in tests. If you need a reason twice, put the assertion in one typed helper.
+
+JSDoc on exported API and comments that a tool reads, such as `@ts-expect-error`, stay. When the rule fails, list the comments with `node scripts/lint/delete-comments.mjs --list <paths>`, delete them with `node scripts/lint/delete-comments.mjs <paths>`, then lower the counts with `node scripts/lint/update-comment-baseline.mjs`.
 
 ## Diagnostic codes
 
@@ -73,7 +79,8 @@ Read the nearest package README. Trace a contract change from configuration thro
 Automated reviewers read this section. The Babysitter fixes P0 and P1 findings and declines most P2 findings, so a finding below that bar only adds a review round.
 
 - Report defects only: P0 (security hole, data loss, broken main path) and P1 (real bug on a supported path, broken documented contract). Do not post style, naming, wording or cleanup comments.
-- Post a P2 (edge case, missing test, docs gap) only when the fix is small and inside the PR's scope. A case that needs forged or hostile runtime objects is P2 at most. Code that the PR did not change is "Pre-existing" and P2 at most.
+- Post a P2 (edge case, missing test, docs gap) only when the fix is small and inside the PR's scope. Code that the PR did not change is "Pre-existing" and P2 at most.
+- A case that needs a forged or hostile runtime object is not a finding. Examples: a fake `Request`, a Proxy, a getter that throws, a patched prototype. Report such a case only when the value comes from outside the process (request body, webhook payload, file, model output, user configuration) and the code does not parse it at that boundary. Do not ask for a guard against input that no caller produces.
 - Name the bug class and list every instance in the diff in one comment, so the author fixes the class once.
 - On a re-review, review only the commits since your last review. Do not repeat a finding that is already on the PR, and do not report a new case of a class that is already reported.
 - When the new commits only merge the base branch, report nothing unless the merge changed lines that the PR adds or changes.

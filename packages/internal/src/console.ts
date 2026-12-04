@@ -341,8 +341,6 @@ export type ViteHubConsoleSectionContent =
   | { kind: "record-table", records: readonly ViteHubConsoleRecord[] }
   | { collections: readonly ViteHubConsoleDocumentCollection[], kind: "document-editor", setup?: ViteHubConsoleDocumentSetup }
 
-// Document editor contract. Every value crosses the Console RPC boundary as JSON.
-
 /** What the signed-in user may do with one collection, as the owner policy decides. */
 export interface ViteHubConsoleDocumentAccess {
   read: boolean
@@ -812,6 +810,12 @@ export interface ViteHubConsoleDocumentPreview {
   token: string
   /** ISO timestamp. */
   expiresAt: string
+  /**
+   * The entity tag of the stored draft, such as `W/"sha256-…"`. A frame form with `If-None-Match` of this tag gets `304`
+   * while the draft stays the same and `204` with a new tag when it changes.
+   */
+  etag?: string
+  singleton?: true
 }
 
 /** The document that a page of the site shows, from the `resolve` action. */
@@ -939,7 +943,6 @@ export function readViteHubConsoleActionFailure(error: unknown): ViteHubConsoleA
 const sectionIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const runtimeModulePattern = /^@vite-hub\/[a-z0-9-]+(?:\/[a-z0-9-]+)*$/
 
-/** An owner package specifier, or the absolute path of an owner module from `ownModule()`. */
 function isRuntimeModule(module: string): boolean {
   return runtimeModulePattern.test(module) || /^(?:\/|[A-Za-z]:[\\/])/.test(module)
 }
@@ -1002,7 +1005,6 @@ const operationNamePattern = /^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/
 
 /** A checked copy of an operation view that only holds JSON. */
 export function describeOperationView(view: ViteHubConsoleOperationView, section = ""): ViteHubConsoleOperationView {
-  // The list and each row action call an operation by name.
   for (const operation of [view.operation, ...(view.actions ?? []).map(action => action.operation)]) {
     if (String(operation) !== operation || !operationNamePattern.test(operation)) {
       throw invariantError(`A Console operation view needs an operation name such as "comments.list"; received ${JSON.stringify(operation)}.`)

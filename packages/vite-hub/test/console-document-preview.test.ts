@@ -8,11 +8,6 @@ import ConsoleDocumentPreview from "../src/console/runtime/components/console-do
 import type { ConsoleDocumentPreview as PreviewToken, ConsoleDocumentsClient } from "../src/console/runtime/client/documents"
 import type { ConsolePreviewDocument } from "../src/console/runtime/client/preview"
 
-const UButton = defineComponent({
-  props: { label: String, loading: Boolean },
-  setup: props => () => h("button", { "data-loading": props.loading ? "" : undefined }, props.label),
-})
-// The happy-dom environment provides the document. Browser types stay local to this test.
 const document: { body: { innerHTML: string }, querySelector(selector: string): unknown } = Reflect.get(globalThis, "document")
 interface SubmittedForm { target: string, isConnected: boolean, querySelector(selector: string): { value: string } | null }
 const formPrototype: { submit(): void } = Reflect.get(Reflect.get(globalThis, "HTMLFormElement"), "prototype")
@@ -25,7 +20,7 @@ const UTabs = defineComponent({
     h("button", { role: "tab", "aria-selected": String(item.value === props.modelValue), onClick: () => emit("update:modelValue", item.value) }, item.label ?? item.name))),
 })
 
-const stubs = { UBadge: true, UButton, UTabs, UTooltip: { template: "<slot />" }, UIcon: true }
+const stubs = { UBadge: true, UTabs, UTooltip: { template: "<slot />" }, UIcon: true }
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -41,7 +36,6 @@ const expiresAt = () => new Date(Date.now() + 15 * 60_000).toISOString()
 const tokenOf = (token: string): PreviewToken => ({ parameter: "vitehub-content-preview", token, expiresAt: expiresAt() })
 const post = (title: string): ConsolePreviewDocument => ({ collection: "posts", id: "hello", data: { title }, body: "# Hi" })
 
-/** The forms the preview submitted into its frames: which frame, and what they posted. */
 const submitted: Array<{ target: string, value: unknown, connected: boolean }> = []
 afterEach(() => {
   submitted.splice(0)
@@ -50,7 +44,6 @@ afterEach(() => {
   document.body.innerHTML = ""
 })
 
-/** Mounts the preview. `tokens` answers its token requests in order, before the first render asks. */
 function setup(tokens: Array<Promise<PreviewToken>>, view: "draft" | "published" = "draft", textFields: string[] = []) {
   vi.spyOn(formPrototype, "submit").mockImplementation(function (this: SubmittedForm) {
     const input = this.querySelector("input")
@@ -59,7 +52,6 @@ function setup(tokens: Array<Promise<PreviewToken>>, view: "draft" | "published"
   const preview = vi.fn<(collection: string, id: string) => Promise<PreviewToken>>()
   for (const token of tokens) preview.mockReturnValueOnce(token)
   const client = { preview } as unknown as ConsoleDocumentsClient
-  // What the editor binds: the view as a v-model, the document on screen, and a reload counter.
   const state = reactive({ view, reloads: 0, document: post("First") })
   const Host = defineComponent(() => () => h(ConsoleDocumentPreview, {
     client,
@@ -79,7 +71,6 @@ function setup(tokens: Array<Promise<PreviewToken>>, view: "draft" | "published"
   return { wrapper, preview, state }
 }
 
-/** The frames in the page, as the person sees them. */
 function frames(wrapper: ReturnType<typeof setup>["wrapper"]) {
   return wrapper.findAll("iframe").map(frame => ({
     name: frame.attributes("name")!,
@@ -88,16 +79,14 @@ function frames(wrapper: ReturnType<typeof setup>["wrapper"]) {
   }))
 }
 
-/** Loads a frame the way a browser reports it: its own page, then a load event. */
 async function load(wrapper: ReturnType<typeof setup>["wrapper"], name: string) {
   const element = wrapper.get(`iframe[name="${name}"]`).element
-  // A page on another origin: the preview still shows the frame, it only cannot instrument it.
   Object.defineProperty(element, "contentWindow", { configurable: true, value: { location: { href: "https://site.test/blog/hello", origin: "https://elsewhere.test" } } })
   element.dispatchEvent(new Event("load"))
   await flushPromises()
 }
 
-const loading = (wrapper: ReturnType<typeof setup>["wrapper"]) => wrapper.get('[aria-label="Reload the preview"]').attributes("data-loading") !== undefined
+const loading = (wrapper: ReturnType<typeof setup>["wrapper"]) => wrapper.get('[aria-label="Reload the preview"]').attributes("aria-busy") === "true"
 
 describe("Console document preview renders", () => {
   it("drops a draft render whose token arrives after the switch to Published", async () => {
@@ -160,7 +149,6 @@ describe("Console document preview renders", () => {
     vi.advanceTimersByTime(350)
     await flushPromises()
     expect(submitted.map(entry => entry.value)).toEqual([{ token: "token", document: post("Second") }])
-    // The shown page stays until the new one loads.
     expect(frames(wrapper).map(frame => frame.visible)).toEqual([true, false])
     await load(wrapper, frames(wrapper)[1]!.name)
     expect(frames(wrapper)).toHaveLength(1)
@@ -192,7 +180,6 @@ describe("Console document preview renders", () => {
     await flushPromises()
     const [frame] = frames(wrapper)
     expect(submitted).toHaveLength(1)
-    // The page the site answers when a redirect leaves it: same origin, so the preview reads its message.
     const element = wrapper.get(`iframe[name="${frame!.name}"]`).element
     const page = new (Reflect.get(globalThis, "DOMParser") as new () => { parseFromString(html: string, type: string): unknown })()
       .parseFromString('<!doctype html><html><head><meta name="vitehub-content-preview-error" content="The page redirects to https://other.test, which is another site."></head><body></body></html>', "text/html")

@@ -1,0 +1,6 @@
+{
+  "packages/database/src/cli.ts": 1800,
+  "packages/database/src/config.ts": 1200,
+  "packages/database/src/nuxt.ts": 1100,
+  "packages/database/src/runtime/migrate-on-start.ts": 1300
+}

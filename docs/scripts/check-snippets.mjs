@@ -1,10 +1,3 @@
-// Type-checks every TypeScript code block in the docs and in the package READMEs against the built
-// workspace packages. Build them first: `corepack pnpm exec vp run build`.
-//
-// Each page is a small project: a block with a file label, such as ```ts [server/db/schema.ts], is written
-// at that path, so the other blocks of the page can import it. A block that is an excerpt of a larger file
-// must say so with `fragment` in its fence meta: ```ts [server/agents/support.ts] fragment. A block that shows a
-// mistake on purpose names the errors it must fail with: ```ts [server/auth.ts] fails=TS2769.
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -33,7 +26,6 @@ function packageRoots() {
     .sort()
 }
 
-/** Docs pages resolve imports from `docs/`, and a README from its own package. */
 export function snippetSources() {
   const docs = listMarkdown(join(docsRoot, "content/docs")).map(file => ({ file, root: docsRoot }))
   const readmes = packageRoots()
@@ -57,7 +49,6 @@ export function extractBlocks(markdown, languages = fenceLanguages) {
       end++
     }
     if (languages.has(language)) {
-      // READMEs name the file in a first-line comment, such as `// server/workflows/onboard-user/index.ts`.
       const label = /\[(.+)\]/.exec(info)?.[1] ?? /^\/\/ (\S+\.(?:[cm]?ts|tsx))$/.exec(body[0] ?? "")?.[1]
       const meta = info.replace(/\[.+\]/, "").split(/\s+/).filter(Boolean)
       const fails = meta.find(entry => entry.startsWith(`${failsMarker}=`))?.slice(failsMarker.length + 1).split(",").map(code => Number(code.replace(/^TS/, "")))
@@ -84,7 +75,6 @@ const options = {
   types: ["node", "vite/client"],
 }
 
-/** Untyped Env aliases for checks without generated declarations. */
 const ambientFiles = [join(packagesRoot, "env/dist/virtual-module.d.ts")]
 const nuxtModules = {
   "@nuxt/ui": "ui",
@@ -95,7 +85,6 @@ const nuxtModules = {
 }
 const appDeclarations = [
   {
-    // The ViteHub plugin includes this H3 augmentation in `.vitehub/types.d.ts`.
     code: `import type {} from "vite-hub/_internal/runtime/internal/h3"\nexport {}\n`,
     file: join(docsRoot, ".snippets/standard-context.d.ts"),
   },
@@ -105,7 +94,6 @@ const appDeclarations = [
       `  const component: import("vue").DefineComponent`,
       `  export default component`,
       `}`,
-      // `vite/client` types a `?raw` import as the text of the file.
       `declare module "*?raw" {`,
       `  const text: string`,
       `  export default text`,
@@ -125,7 +113,6 @@ const appDeclarations = [
     file: join(docsRoot, ".snippets/cloudflare-workers.d.ts"),
   },
   {
-    // `hubAuth()` writes this declaration for the stable Auth alias that manual hosts mount.
     code: [
       `declare module "#vitehub/auth/server" {`,
       `  export * from "@vite-hub/auth/server"`,
@@ -135,11 +122,9 @@ const appDeclarations = [
     file: join(docsRoot, ".snippets/vitehub-auth-server.d.ts"),
   },
   {
-    // Nuxt writes these options into `.nuxt/types/modules.d.ts` for the modules that an app installs.
     code: [
       `declare module "@nuxt/schema" {`,
       `  interface NuxtConfig {`,
-      // A module's options are the first parameter of its setup function, whichever `@nuxt/schema` it uses.
       ...Object.entries(nuxtModules).map(([module, key]) => `    ${key}?: typeof import("${module}").default extends (options: infer O, ...rest: never[]) => unknown ? Partial<O> | false : never`),
       `  }`,
       `}`,
@@ -149,7 +134,6 @@ const appDeclarations = [
   },
 ]
 
-/** Nuxt declares `defineNuxtConfig()` globally in `nuxt.config.ts`, and `defineAppConfig()` in `app.config.ts`. */
 function withAppGlobals(snippet) {
   const appConfig = /(^|\/)app\.config\.ts$/.test(snippet.label ?? "") && !/^import\b[^\n]*\bdefineAppConfig\b/m.test(snippet.code)
   if (appConfig) return `${snippet.code}\ndeclare var defineAppConfig: typeof import("nuxt/app").defineAppConfig\n`
@@ -158,7 +142,6 @@ function withAppGlobals(snippet) {
   return `${snippet.code}\ndeclare var defineNuxtConfig: typeof import("nuxt/config").defineNuxtConfig\n`
 }
 
-/** Lists the blocks of every page as virtual files, one folder per page. */
 export function collectSnippets(sources = snippetSources()) {
   const snippets = []
   for (const source of sources) {
@@ -168,7 +151,6 @@ export function collectSnippets(sources = snippetSources()) {
     const fixtures = extractBlocks(markdown, new Set(["dotenv"]))
       .filter(block => block.label && !block.fragment)
       .map(({ code, label }) => ({ code, label }))
-    // `hubEmail()` types `email.send({ template })` from the templates under `server/emails`.
     const emailTemplates = extractBlocks(markdown, new Set(["md"]))
       .filter(block => !block.fragment && /^server\/emails\/.+\.md$/.test(block.label ?? ""))
       .map(({ code, label }) => ({ code, name: label.slice("server/emails/".length, -".md".length) }))
@@ -184,10 +166,6 @@ export function collectSnippets(sources = snippetSources()) {
   return snippets
 }
 
-/**
- * `hubAuth()` registers the rules of `shared/abilities.ts` in `.vitehub/types/auth.d.ts`.
- * A snippet program can register one rules file.
- */
 function abilitiesDeclarations(snippets) {
   const rules = snippets.filter(snippet => snippet.label === "shared/abilities.ts" && isAppFile(snippet))
   if (rules.length > 1) throw new Error(`Only one page can show shared/abilities.ts. Found: ${rules.map(snippet => snippet.page).join(", ")}`)
@@ -201,15 +179,10 @@ function abilitiesDeclarations(snippets) {
     `export {}`,
   ].join("\n")]]
 }
-/** A whole file of the page's app. Excerpts and examples of mistakes are not part of it. */
 const isAppFile = snippet => !snippet.fragment && !snippet.fails
 
 const workflowStepFile = /(?:^|\/)workflows\/(.+)\/(\d+[.-]?[^/]*\.m?ts)$/
 
-/**
- * The declarations that ViteHub writes to `.vitehub/` for the files of one page: the registries of the
- * Definitions that the page shows, and the step types of each folder Workflow whose numbered step files it shows.
- */
 export async function generatedDeclarations(pageSnippets) {
   const workflows = new Map()
   for (const snippet of pageSnippets) {
@@ -219,7 +192,6 @@ export async function generatedDeclarations(pageSnippets) {
     definition.steps.push(snippet.file)
     workflows.set(match[1], definition)
   }
-  // The `index.ts` that the page shows types the payload of the Workflow in `WorkflowRegistry`.
   for (const snippet of pageSnippets) {
     const index = /(?:^|\/)workflows\/(.+)\/index\.m?ts$/.exec(snippet.label ?? "")
     const definition = index && isAppFile(snippet) ? workflows.get(index[1]) : undefined
@@ -232,10 +204,6 @@ export async function generatedDeclarations(pageSnippets) {
   return [...declarations, { code: createWorkflowTypes(file, [...workflows.values()], "@vite-hub/workflow"), file }]
 }
 
-/**
- * A file below `server/<directory>/` is one Definition named after its path, and `<name>/index.ts` is named after
- * its folder. Elsewhere, `src/<name>.<kind>.ts` defines `<name>`.
- */
 function definitionName(directory, kind) {
   const server = new RegExp(`^server/${directory}/(.+)\\.(?:[cm]?ts|tsx)$`)
   const suffix = new RegExp(`^(?:src/)?(.+)\\.${kind}\\.[cm]?ts$`)
@@ -244,7 +212,6 @@ function definitionName(directory, kind) {
     let name = serverPath?.replace(/\/index$/i, "") ?? suffix.exec(label)?.[1]
     if (serverPath && (kind === "channel" || kind === "connection")) name = name.replace(new RegExp(`\\.${kind}$`, "i"), "")
     const names = name ? [name] : []
-    // Queue discovery also scans suffix files below server/queues from the project root.
     if (serverPath && kind === "queue") {
       const suffixName = suffix.exec(label)?.[1]
       if (suffixName) names.push(suffixName)
@@ -253,7 +220,6 @@ function definitionName(directory, kind) {
   }
 }
 
-/** Source names a Collection after its relative file path and imports the export matching the filename. */
 async function collectionNames(label, code) {
   const name = /^server\/collections\/(.+)\.[cm]?ts$/.exec(label)?.[1]
   if (!name) return []
@@ -265,7 +231,6 @@ async function collectionNames(label, code) {
 async function channelNames(label, code, pageSnippets) {
   const names = definitionName("channels", "channel")(label)
   if (!names.length || !label.startsWith("server/channels/")) return names
-  // Owner discovery reserves an indexed folder for one Channel before classifying its modules.
   const indexFolder = /^server\/channels\/(.+)\/index\.(?:[cm]?ts|tsx)$/i
   if (pageSnippets.some((snippet) => {
     const indexLabel = snippet.label?.replace(/^\/+/, "") ?? ""
@@ -278,48 +243,36 @@ async function channelNames(label, code, pageSnippets) {
 
 const globalModules = name => entries => ["declare global {", `  interface ${name} {`, ...entries.map(([key, path]) => `    ${key}: typeof import(${path})`), "  }", "}", "export {}"]
 
-/**
- * The registries that ViteHub generates from the Definitions of an app, in the form that each package writes them.
- * A page shows the Definitions that its other blocks use by name, such as `sendQueue('welcome-email')`.
- */
 const registries = [
   {
-    // @vite-hub/queue: src/registry-types.ts
     definitions: definitionName("queues", "queue"),
     render: entries => [`import "@vite-hub/queue"`, `declare module "@vite-hub/queue" {`, "  interface QueueRegistry {", ...entries.map(([key, path]) => `    ${key}: typeof import(${path}).default`), "  }", "}"],
     type: "queue",
   },
-  // @vite-hub/channels, @vite-hub/connections, and @vite-hub/browser: `renderRegistryTypes()` in src/vite.ts
   { definitions: channelNames, render: globalModules("ViteHubChannelDefinitionModules"), type: "channels" },
   { definitions: definitionName("connections", "connection"), render: globalModules("ViteHubConnectionDefinitionModules"), type: "connections" },
   { definitions: definitionName("browsers", "browser"), render: globalModules("ViteHubBrowserDefinitionModules"), type: "browser" },
   {
-    // @vite-hub/auth: `renderAuthAmbientTypes()` in src/vite.ts. `server/auth.ts` or `server.auth.ts` is the Auth Definition of the app.
     definitions: label => /^(?:server\/auth(?:\/index)?|server\.auth)\.[cm]?ts$/.test(label) ? ["definition"] : [],
     render: entries => ["declare global {", "  namespace ViteHub {", "    interface AuthRegistry {", ...entries.map(([key, path]) => `      ${key}: typeof import(${path}).default`), "    }", "  }", "}", "export {}"],
     type: "auth",
   },
   {
-    // @vite-hub/source: `writeSourceArtifacts()` names each file under server/sources by its relative path.
     definitions: label => [/^server\/sources\/(.+)\.[cm]?ts$/.exec(label)?.[1]].filter(Boolean),
     render: entries => ["declare global {", "  interface ViteHubSourceMap {", ...entries.map(([key, path]) => `    ${key}: typeof import(${path}).default`), "  }", "}", "export {}"],
     type: "source",
   },
   {
-    // @vite-hub/source: `writeCollectionArtifacts()` in src/vite.ts only registers route-enabled Collections.
     definitions: collectionNames,
     render: entries => ["declare global {", "  interface ViteHubCollectionMap {", ...entries.map(([key, path, name]) => `    ${key}: typeof import(${path})[${JSON.stringify(name.split("/").at(-1))}]`), "  }", "}", "export {}"],
     type: "collections",
   },
   {
-    // @vite-hub/webhooks: `renderWebhooksTypes()` in src/vite.ts. One file of `server/webhooks/` is one webhook.
     definitions: label => [/^server\/webhooks\/([a-z0-9][a-z0-9-]*)\.[cm]?ts$/.exec(label)?.[1]].filter(Boolean),
     render: entries => [`import "@vite-hub/webhooks"`, `declare module "@vite-hub/webhooks" {`, "  interface WebhookRegistry {", ...entries.map(([key, path]) => `    ${key}: typeof import(${path}).default`), "  }", "}"],
     type: "webhooks",
   },
   {
-    // @vite-hub/database: src/internal/generated.ts. `src/database.ts` defines the `default` Database.
-    // Server Definitions use `server/databases/<name>.ts` or `server/databases/<name>/index.ts`.
     definitions: (label) => {
       if (label === "src/database.ts") return ["default"]
       const name = /^server\/databases\/([^/]+)(?:\/index)?\.[cm]?ts$/.exec(label)?.[1] ?? /^(?:src\/)?(.+)\.database\.[cm]?ts$/.exec(label)?.[1]
@@ -350,7 +303,6 @@ async function registryDeclarations(pageSnippets) {
     if (!definitions.size) continue
     const file = join(pageSnippets[0].pageRoot, `.vitehub/${registry.type}.d.ts`)
     const entries = [...definitions].map(([name, handler]) => {
-      // Bundler resolution finds extensionless .ts/.tsx files, but .mts/.cts imports need their extension.
       const path = relative(dirname(file), handler).replace(/\.tsx?$/, "")
       return [JSON.stringify(name), JSON.stringify(path.startsWith(".") ? path : `./${path}`), name]
     })
@@ -359,10 +311,6 @@ async function registryDeclarations(pageSnippets) {
   return declarations
 }
 
-/**
- * The template types that `hubEmail()` writes to `.vitehub/types/email-templates.d.ts` and `.vitehub/types/email.d.ts`,
- * from `renderEmailTemplateTypes()` of the built Email package, for the `server/emails/*.md` blocks of the page.
- */
 async function emailTemplateDeclarations(pageSnippets) {
   const templates = pageSnippets[0].emailTemplates ?? []
   if (!templates.length) return []
@@ -378,7 +326,6 @@ async function emailTemplateDeclarations(pageSnippets) {
 const configFile = /(?:^|\/)(?:vite|nuxt)\.config\.m?ts$/
 const envTypesFile = ".vitehub/types/env.d.ts"
 
-/** The Vite plugins of a config, flattened as Vite flattens them. */
 async function vitePlugins(plugins) {
   const plugin = await plugins
   if (!Array.isArray(plugin)) return plugin ? [plugin] : []
@@ -391,11 +338,6 @@ function mergeEnv(target, declarations) {
   }
 }
 
-/**
- * The Env types that ViteHub writes to `.vitehub/types/env.d.ts` from the `env` options of the page's
- * `vite.config.ts` and `nuxt.config.ts` blocks. Node runs each config from `packages/vite-hub`, so it imports what
- * an app installs, and the Env plugin of `vitehub()` writes the types.
- */
 async function envDeclarations(pageSnippets) {
   const configs = pageSnippets.filter(snippet => isAppFile(snippet) && configFile.test(snippet.label ?? "") && /\benv\s*:|\bhubEnv\s*\(/.test(snippet.code))
   if (!configs.length) return []
@@ -404,7 +346,6 @@ async function envDeclarations(pageSnippets) {
   const directory = mkdtempSync(join(packagesRoot, "vite-hub/.snippet-config-"))
   globalThis.defineNuxtConfig ??= config => config
   try {
-    // Configs such as `envSchema(new URL('./.env.example', import.meta.url))` need the page's shown fixture.
     for (const fixture of pageSnippets[0].fixtures ?? []) {
       const file = resolve(directory, fixture.label)
       if (!file.startsWith(`${directory}${sep}`)) continue
@@ -420,12 +361,10 @@ async function envDeclarations(pageSnippets) {
         if (typeof config === "function") config = await config({ command: "serve", mode: "development", isSsrBuild: false, isPreview: false })
       }
       catch {
-        // Only excluded blocks may be skipped; a failed app config must not leave a partial Env contract.
         return []
       }
       mergeEnv(env, config.env)
       const configPlugins = await vitePlugins(config.plugins)
-      // Nuxt configures the same plugin, including providers and runtime imports.
       const nuxtEnv = [config.vitehub?.env, ...(config.modules ?? [])
         .filter(module => Array.isArray(module) && module[0] === "vite-hub/nuxt")
         .map(module => module[1]?.env)].filter(Boolean)
@@ -450,7 +389,6 @@ async function envDeclarations(pageSnippets) {
   }
 }
 
-/** The Env types of an app without Env options, for the pages that show none. */
 export function defaultEnvDeclarations() {
   return envTypes(join(docsRoot, ".snippets"), {}, [])
 }
@@ -463,7 +401,6 @@ async function envTypes(pageRoot, env, plugins) {
   const root = mkdtempSync(join(tmpdir(), "vitehub-snippet-env-"))
   let code
   try {
-    // Each config is one app. Only a config that sets `providers` accepts the provider values of the page.
     for (const [index, plugin] of plugins.toReversed().entries()) {
       try {
         await plugin.api.prepareTypes(env, root)
@@ -478,7 +415,6 @@ async function envTypes(pageRoot, env, plugins) {
   finally {
     rmSync(root, { force: true, recursive: true })
   }
-  // With Env on, Auth types the `env` of `defineAuth()` as the Server Env, in `.vitehub/types/auth.d.ts`.
   const authEnv = [
     `import type { ServerEnv } from "#vitehub/env/server"`,
     "declare global {",
@@ -508,23 +444,15 @@ async function envTypes(pageRoot, env, plugins) {
   ]
 }
 
-/**
- * The installed files that the programs read, parsed once. Each page with generated declarations gets its own
- * program, and TypeScript binds a shared file only once.
- */
 const installedSourceFiles = new Map()
-/** Module resolutions from installed files and from the roots that a snippet's bare imports resolve from. */
 const installedResolutions = new Map()
 
-/** Type-checks the snippets and returns the diagnostics of each one that fails. */
 export function checkSnippets(snippets, declarations = [], oldProgram = undefined) {
   const virtualFiles = new Map([
     ...[...appDeclarations, ...declarations].map(declaration => [declaration.file, declaration.code]),
     ...abilitiesDeclarations(snippets),
     ...snippets.map(snippet => [snippet.file, withAppGlobals(snippet)]),
   ])
-  // A page can show one file several times as it grows. A relative import gets the last full version of the
-  // file that the page shows above the importing block, and a later version imports as if it were at its label.
   const versions = new Map()
   const labelFiles = new Map()
   for (const snippet of snippets) {
@@ -560,13 +488,9 @@ export function checkSnippets(snippets, declarations = [], oldProgram = undefine
     }
     return sourceFile
   }
-  // A docs snippet gets the packages of a ViteHub app first, such as h3 v2, then those of the docs site.
-  // A snippet may also import any package that the workspace installs, such as `zod`.
   const appRoot = join(packagesRoot, "vite-hub/__snippet.ts")
   const singletons = new Set(["vite"])
   const fallbackRoots = [docsRoot, ...packageRoots()].map(root => join(root, "__snippet.ts"))
-  // `@nuxt/schema` resolves from the Nuxt that `nuxt/config` resolves to, so the module options in
-  // `appDeclarations` extend the `NuxtConfig` that `defineNuxtConfig()` checks.
   const nuxtRoot = [appRoot, ...fallbackRoots].map(root => ts.resolveModuleName("nuxt/package.json", root, options, host).resolvedModule).find(Boolean)
   const schemaRoot = nuxtRoot && join(dirname(realpathSync(nuxtRoot.resolvedFileName)), "__snippet.ts")
   const resolveModuleName = (text, root) => {
@@ -583,8 +507,6 @@ export function checkSnippets(snippets, declarations = [], oldProgram = undefine
       return { ...resolved, resolvedModule: { ...resolved.resolvedModule, resolvedFileName: shownVersion(file, containingFile) } }
     }
     const bare = !/^[./~#]/.test(text)
-    // An app installs one Vite. The workspace links one per set of peer versions, and the package
-    // declarations would otherwise compare plugins of two Vite copies.
     if (singletons.has(text.split("/")[0])) return resolveModuleName(text, appRoot)
     const roots = !virtualFiles.has(containingFile) || !bare
       ? [containingFile]
@@ -613,7 +535,6 @@ export function checkSnippets(snippets, declarations = [], oldProgram = undefine
       diagnostics = [{ code: 0, file: sourceFile, messageText: `TypeScript crashed: ${String(error).split("\n")[0]}`, start: 0 }]
     }
     if (snippet.fails) {
-      // A mistake on purpose passes when it fails with exactly the errors that its marker names.
       const codes = new Set(diagnostics.map(diagnostic => diagnostic.code))
       const missing = snippet.fails.filter(code => !codes.has(code))
       diagnostics = diagnostics.filter(diagnostic => !snippet.fails.includes(diagnostic.code))
@@ -636,13 +557,8 @@ export function snippetId(snippet) {
   return `${snippet.page}#${createHash("sha256").update(snippet.code.trim()).digest("hex").slice(0, 12)}`
 }
 
-/**
- * Blocks that failed when this check started. Each package fixes its own entries and removes them; the
- * check fails when a listed block passes or changes, so the list only shrinks.
- */
 export const baselinePath = join(docsRoot, "scripts/check-snippets.baseline.json")
 
-/** Records every diagnostic, independent of checkout path, page line numbers, and diagnostic order. */
 export function baselineEntry({ snippet, diagnostics }) {
   const checkout = `${repoRoot.replaceAll("\\", "/")}/`
   const error = diagnostics.map(diagnostic => `TS${diagnostic.code} ${diagnostic.message.replaceAll("\\", "/").replaceAll(checkout, "")}`).sort().join("\n")
@@ -673,7 +589,6 @@ export function updateBaseline(failures, path = baselinePath) {
   return true
 }
 
-/** Expected-error assertions always fail on a mismatch, even if a baseline once listed them. */
 export function checkBaseline(failures, baseline) {
   const entries = failures.filter(({ snippet }) => !snippet.fails).map(baselineEntry)
   return { entries, ...compareBaseline(failures, baseline) }
@@ -681,8 +596,6 @@ export function checkBaseline(failures, baseline) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const snippets = collectSnippets()
-  // A page with generated declarations, such as Workflow step types, gets its own program, because two pages
-  // can define the same Workflow name. The other pages share one program.
   const shared = []
   const separate = []
   for (const pageSnippets of Map.groupBy(snippets, snippet => snippet.page).values()) {
@@ -690,7 +603,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (declarations.length) separate.push({ declarations, pageSnippets })
     else shared.push(...pageSnippets)
   }
-  // A page without Env options gets the Env types of an app without them.
   const defaultEnv = await defaultEnvDeclarations()
   const withEnv = declarations => declarations.some(declaration => declaration.file.endsWith(`/${envTypesFile}`)) ? declarations : [...declarations, ...defaultEnv]
   const sharedCheck = checkSnippets(shared, defaultEnv)

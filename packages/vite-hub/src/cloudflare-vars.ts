@@ -54,7 +54,6 @@ export async function addCloudflareVars(serverDir: string, vars: CloudflareServe
   const withVars = (target: Record<string, unknown>): Record<string, unknown> => {
     const explicit = isRecord(target.vars) ? target.vars : {}
     const hasExplicit = (name: string) => Object.hasOwn(explicit, name) && explicit[name] !== undefined && explicit[name] !== ""
-    // An explicit fallback must not be shadowed by an automatic canonical name.
     const protectedNames = new Set<string>()
     const candidates: [string, string][] = []
     for (const { names, binding } of vars) {

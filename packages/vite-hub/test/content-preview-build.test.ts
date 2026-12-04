@@ -14,7 +14,6 @@ import { cachedRouteRules, contentKey, contentModule, contentRoutes, createHisto
 
 describe("Content preview in a built Nitro 3 app", () => {
   it("keeps preview requests out of the swr route cache, and lets the browser post a preview frame form through redirects", async () => {
-    // The real path: on macOS the temporary directory is a symlink, and generated route paths must match Vite's root.
     const root = await realpath(await mkdtemp(join(tmpdir(), "vitehub-content-preview-nitro-")))
     try {
       await linkFixtureModules(root)
@@ -82,7 +81,6 @@ describe("Content preview in a built Nuxt app", () => {
           ``,
         ].join("\n")],
         ["app/app.vue", `<template><NuxtPage /></template>\n`],
-        // A Nuxt page that reads Content during SSR through a server route, the way Nuxt pages usually do.
         ["app/pages/post.vue", [
           `<script setup lang="ts">`,
           `const { data } = await useFetch("/api/post")`,
@@ -91,7 +89,6 @@ describe("Content preview in a built Nuxt app", () => {
           `<template><h1>{{ data?.title }}</h1></template>`,
           ``,
         ].join("\n")],
-        // A Nuxt page that redirects during SSR, the way a locale or sign-in middleware does.
         ["app/pages/redirecting.vue", [
           `<script setup lang="ts">`,
           `definePageMeta({ middleware: () => navigateTo("/post?from=middleware") })`,
@@ -116,8 +113,6 @@ describe("Content preview in a built Nuxt app", () => {
       try {
         await expectPreviewBypassesCache(server, expect)
 
-        // Whole-page preview: the SSR render and its /api/post request read the draft, and the swr page cache
-        // neither stores nor serves a preview render.
         const cookie = (await server.fetch("/preview", { method: "POST" })).headers.get("set-cookie")!.split(";", 1)[0]!
         const page = async (preview: boolean) => {
           const response = await server.fetch("/post", preview ? { headers: { cookie } } : undefined)
@@ -128,7 +123,6 @@ describe("Content preview in a built Nuxt app", () => {
         expect((await page(true)).title).toBe("Draft")
         expect((await page(false)).title).toBe("Published")
 
-        // Concurrent preview and public requests stay isolated.
         const reads = await Promise.all(Array.from({ length: 16 }, async (_, index) => {
           const preview = index % 2 === 0
           const response = await server.fetch("/api/post", preview ? { headers: { cookie } } : undefined)
@@ -136,10 +130,7 @@ describe("Content preview in a built Nuxt app", () => {
         }))
         for (const read of reads) expect(read.title).toBe(read.preview ? "Draft" : "Published")
 
-        // Preview frames.
         const token = await expectFrameRedirects(server, expect)
-        // A route rule redirect and an SSR middleware redirect land on the Nuxt page, which reads Content through
-        // /api/post, with the document on screen.
         for (const [path, location] of [["/old-post", "/post"], ["/redirecting", "/post?from=middleware"]]) {
           const framed = await followFrame(server, path, token)
           expect(framed.locations).toEqual([`http://127.0.0.1:${server.port}${location}${location.includes("?") ? "&" : "?"}vitehub-content-preview=1`])

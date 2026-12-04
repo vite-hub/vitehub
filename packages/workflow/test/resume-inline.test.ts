@@ -25,7 +25,6 @@ afterEach(() => {
 })
 
 it("says that signals are unsupported in vite dev, where every run is inline", async () => {
-  // SAFETY: resumeWorkflow() only checks that a dev recorder is installed.
   setWorkflowDevRecorder({} as WorkflowDevRecorder)
   setWorkflowRuntimeRegistry({
     welcome: async () => ({ default: { handler: async () => "inline", native: async () => "native" } }),

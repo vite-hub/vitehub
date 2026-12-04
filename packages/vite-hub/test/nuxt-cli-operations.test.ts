@@ -44,7 +44,6 @@ async function createProject(name: string): Promise<string> {
   return root
 }
 
-/** The plugins that `nuxt.options.vite` holds after the ViteHub module ran in CLI discovery, as `loadNuxt()` leaves them. */
 async function nuxtPlugins(root: string): Promise<PluginOption[]> {
   const nuxt = {
     hook() {},
@@ -62,7 +61,6 @@ async function nuxtPlugins(root: string): Promise<PluginOption[]> {
   return nuxt.options.vite.plugins
 }
 
-/** Run the CLI as it runs in a Vite project (`vite.config.ts`) or a Nuxt project (`nuxt.config.ts`). */
 async function cli(framework: "nuxt" | "vite", args: string[]) {
   const root = await createProject(framework)
   const plugins = framework === "vite" ? [vitehub({ agent: true, console: true, env: false, host: "node" })] : await nuxtPlugins(root)
@@ -74,7 +72,6 @@ async function cli(framework: "nuxt" | "vite", args: string[]) {
     cwd: root,
     loadConfig: async (_directory, command) => framework === "vite"
       ? { ...await resolve(command), vitehubConfigResolved: true }
-      // A Nuxt project has no Vite config of its own. The CLI then reads the plugins of the Nuxt Vite config.
       : { plugins: [], root },
     loadNuxtViteConfig: async (_directory, command) => framework === "nuxt" ? await resolve(command) : undefined,
     stderr: { write: chunk => (stderr += String(chunk), true) },
@@ -83,7 +80,6 @@ async function cli(framework: "nuxt" | "vite", args: string[]) {
   return { exitCode, stderr, stdout }
 }
 
-// The Console is on, as in an app that the Console inspects.
 it.each(["vite", "nuxt"] as const)("finds the Console operation commands in a %s project", async (framework) => {
   const result = await cli(framework, ["skills", "--help"])
 

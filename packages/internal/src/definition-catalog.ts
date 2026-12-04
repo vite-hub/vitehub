@@ -1,16 +1,15 @@
-import type { Dirent } from "node:fs"
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 
 import { basename, dirname, relative, resolve } from "pathe"
 
 import { generatedDirSegments } from "./build/paths.ts"
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
+import { listSourceTreeFiles } from "./source-files.ts"
 
 const sourceFilePattern = /\.(?:c|m)?[jt]sx?$/i
 const declarationFilePattern = /\.d\.(?:c|m)?[jt]sx?$/i
 const testFilePattern = /\.(?:test|spec)\.(?:c|m)?[jt]sx?$/i
-const ignoredDirs = new Set(["node_modules", "dist", ".output", ".nuxt", ".vercel", ".git", ".vitehub"])
 
 export interface DiscoveredDefinition {
   handler: string
@@ -79,51 +78,12 @@ export function createSuffixDefinitionSource<TDefinition extends DiscoveredDefin
   }
 }
 
-function readDirEntries(root: string): Dirent[] {
-  try {
-    return readdirSync(root, { withFileTypes: true })
-  }
-  catch (error) {
-    // SAFETY: Node filesystem failures expose their stable error code through ErrnoException.
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return []
-    }
-    throw error
-  }
-}
-
 export function isGitRepositoryDirectory(directory: string): boolean {
   return existsSync(resolve(directory, ".git"))
 }
 
 export function listMatchingFiles(root: string, predicate: (name: string) => boolean, options: { includeHidden?: boolean } = {}): string[] {
-  const files: string[] = []
-  for (const entry of readDirEntries(root)) {
-    const absolute = resolve(root, entry.name)
-    if (entry.isDirectory() && !entry.isSymbolicLink()) {
-      if (isGitRepositoryDirectory(absolute)) {
-        continue
-      }
-      if (entry.name.startsWith(".")) {
-        continue
-      }
-      if (ignoredDirs.has(entry.name)) {
-        continue
-      }
-      files.push(...listMatchingFiles(absolute, predicate, options))
-      continue
-    }
-
-    if (entry.name.startsWith(".") && !options.includeHidden) {
-      continue
-    }
-
-    if (entry.isFile() && predicate(entry.name)) {
-      files.push(absolute)
-    }
-  }
-
-  return files.sort()
+  return listSourceTreeFiles(root, predicate, options)
 }
 
 /** A module that a Definitions folder can hold: JavaScript or TypeScript, and not a declaration, test, or spec file. */

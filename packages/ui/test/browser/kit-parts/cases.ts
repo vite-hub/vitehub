@@ -1,7 +1,3 @@
-// Every combination of USkeleton, UEmpty, UBadge, UChip, UAlert, and UCard that the Console passes, and its presence
-// avatar row, with the Console file that uses it. `nuxt-ui.ts` renders each case with the Nuxt UI component, as the
-// Console does, and `kit.ts` renders it as the kit markup. The text is the Console's.
-
 export type Color = "neutral" | "success" | "warning" | "info" | "error";
 
 export interface Action {
@@ -44,18 +40,12 @@ export type Case =
     actions?: Action[];
     body?: boolean;
     class?: string;
-    /**
-     * The class to write on the kit markup when it differs. Nuxt UI's `sm:p-6 lg:p-8` on UEmpty win over a padding
-     * class such as `py-16` from 640px up, so in the Console that class pads only phones. `max-sm:` keeps that.
-     */
     kitClass?: string;
     role?: string;
   }
   | { part: "card"; id: string; source: string }
   | { part: "avatar-group"; id: string; source: string; size?: "sm"; people: Array<{ initials?: string; image?: boolean; live?: boolean; viewing?: boolean }>; more?: number };
 
-// The Skeleton classes of the Console, one case each. Only the look of the bar comes from the part; the classes set
-// its size, radius, margins, and animation.
 const skeletonClasses = [
   "h-3.5 w-24", "h-9 w-full", "my-0.5 h-10 rounded-md", "h-7", "h-3 w-16 animate-none", "h-3 w-40",
   "mb-2 h-6 w-1/3 animate-none", "h-4 animate-none w-2/3", "my-0.5 h-8 rounded-md", "h-4 w-56", "h-3.5 w-1/2",
@@ -171,5 +161,4 @@ export const cases: Case[] = [
   { part: "avatar-group", id: "avatars-row-viewing", source: "console-presence-avatars.vue", size: "sm", people: [{ initials: "BK", viewing: true }] },
 ];
 
-// A 1x1 picture for the avatar image case, so the page needs no network.
 export const picture = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2 2'%3E%3Cpath fill='%2393c5fd' d='M0 0h2v2H0z'/%3E%3Cpath fill='%231d4ed8' d='M0 0h1v1H0z'/%3E%3C/svg%3E";

@@ -151,7 +151,6 @@ describe("Console section contributions", () => {
     expect(describeViteHubConsoleDocumentActions(editor)).toEqual({ export: "createWidgetDocumentActions", module: "@vite-hub/widget/runtime/console" })
     expect(describeViteHubConsoleDocumentActions(table)).toBeUndefined()
     expect(describeViteHubConsoleRuntimeReader(editor)).toBeUndefined()
-    // Collections are read from the owner actions on each request.
     await expect(readViteHubConsoleSection(editor, { rootDir: "/app" })).resolves.toEqual({ collections: [], kind: "document-editor" })
     expect(() => describeViteHubConsoleDocumentActions({ ...editor, actions: { export: "create", module: "../local.ts" } })).toThrow(expect.objectContaining({ code: "INTERNAL_INVARIANT_FAILED" }))
   })
@@ -177,7 +176,6 @@ describe("Console section contributions", () => {
       { group: "Site", icon: "i-lucide-settings-2", id: "settings", label: "Settings", view: { kind: "document-settings" } },
       { group: "Assets", icon: "i-lucide-image", id: "media", label: "Media", requires: ["blob"], view: { kind: "media-library" } },
     ])
-    // The host drops pages whose required sections the project does not enable, and keeps `requires` on the server.
     expect(resolveViteHubConsoleSectionPages(descriptor, ["content"]).map(page => page.id)).toEqual(["dashboard", "settings"])
     expect(resolveViteHubConsoleSectionPages(descriptor, ["content", "blob"])[2]).toEqual({ group: "Assets", icon: "i-lucide-image", id: "media", label: "Media", view: { kind: "media-library" } })
     expect(resolveViteHubConsoleSectionPages(describeViteHubConsoleSection(table), [])).toEqual([])

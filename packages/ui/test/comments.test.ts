@@ -43,7 +43,6 @@ const UButton = defineComponent({
 });
 const global = { components: { UButton, UIcon: defineComponent({ setup: () => () => h("span") }) } };
 
-// happy-dom has no layout, so the page says where the button is.
 const rect = { height: 40, left: 100, top: 100, width: 200 };
 let target: HTMLElement;
 const mounted: VueWrapper[] = [];
@@ -179,7 +178,6 @@ describe("comment mode", () => {
       expect(wrapper.find(`button[aria-label="${name}"]`).exists(), variant).toBe(true);
       expect(wrapper.find('button[aria-label="Send prompt"]').exists(), variant).toBe(false);
     }
-    // Other users of the part keep its name, and a status other than ready keeps its own.
     const prompt = mount(PromptInput, { global, props: { modelValue: "Text" } });
     expect(prompt.find('button[aria-label="Send prompt"]').exists()).toBe(true);
     const named = mount(PromptInput, { global, props: { modelValue: "Text", submitLabel: "Post" } });
@@ -193,7 +191,6 @@ describe("comment mode", () => {
     await drop(wrapper);
 
     const pin = wrapper.get("[data-slot=comment-pin][data-draft=true]");
-    // The server assigns the number, so the draft pin has none yet.
     expect(pin.find("[data-slot=comment-pin-number]").exists()).toBe(false);
     expect(pin.attributes("aria-label")).toBe("New comment");
     expect(pin.get("[data-slot=avatar-stack-fallback]").text()).toBe("AR");
@@ -402,7 +399,6 @@ describe("mentions", () => {
     await flushPromises();
     expect((field.element as HTMLTextAreaElement).value).toBe("Hi @Ben Soto ");
     expect(wrapper.find("[data-slot=comment-composer-mentions]").exists()).toBe(false);
-    // The pick did not send the comment.
     expect(client.threads).toHaveLength(0);
 
     await field.setValue("Hi @Ben Soto please look");
@@ -458,7 +454,6 @@ describe("pins and threads", () => {
       const { wrapper } = await layer([thread(1)]);
       const pin = wrapper.get("[data-slot=comment-pin]");
       for (let cycle = 0; cycle < 3; cycle++) {
-        // Closing the thread restores focus to its pin. A focused pin keeps its preview open on pointerleave.
         (pin.element as HTMLElement).blur();
         await pin.trigger("pointerenter");
         const preview = wrapper.get("[data-slot=comment-layer-popover][data-preview=true]").element;
@@ -683,7 +678,6 @@ describe("list and filters", () => {
     await wrapper.get(selector).setValue("Keep this text");
     const scopes = wrapper.findAll("[data-slot=comment-list-scope]");
     (scopes[1]!.element as HTMLElement).focus();
-    // Keyboard activation emits click without the pointerdown handled by the outside guard.
     await scopes[1]!.trigger("click", { detail: 0 });
     await flushPromises();
     expect(wrapper.get(selector).element).toHaveProperty("value", "Keep this text");
@@ -726,7 +720,6 @@ describe("list and filters", () => {
 
   it("lists the open threads of this page, with their counts", async () => {
     const { wrapper } = await panel();
-    // Thread 4 is detached, so the list says so.
     expect(numbers(wrapper)).toEqual(["1", "2", "4"]);
     expect(wrapper.get("[data-slot=comment-list-detached]").text()).toBe("Detached");
     expect(filter(wrapper, "Open").text()).toBe("Open 3");
@@ -747,7 +740,6 @@ describe("list and filters", () => {
     await filter(wrapper, "Mine").trigger("click");
     expect(numbers(wrapper)).toEqual(["1", "3", "4"]);
 
-    // With both Open and Resolved off, nothing is left to show.
     await filter(wrapper, "Open").trigger("click");
     await filter(wrapper, "Resolved").trigger("click");
     expect(wrapper.findAll("[data-slot=comment-list-item]")).toHaveLength(0);
@@ -791,7 +783,6 @@ describe("shadow DOM and keys", () => {
     document.body.append(host);
     const input = host.attachShadow({ mode: "open" }).appendChild(document.createElement("input"));
 
-    // The document sees the host as the target. The input is only in the composed path.
     input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, composed: true, key: "c" }));
     await flushPromises();
     expect(wrapper.get("[data-slot=comment-layer]").attributes("data-active")).toBeUndefined();
@@ -819,7 +810,6 @@ describe("shadow DOM and keys", () => {
     await flushPromises();
     await textarea(wrapper).setValue("Typed in a shadow root");
 
-    // Esc comes from outside the composer. The document cannot see the composer, but the layer's own root can.
     press("Escape", {}, document.body);
     await flushPromises();
     expect(composer(wrapper).attributes("data-shake")).toBe("shake");
@@ -895,7 +885,6 @@ describe("placing a pin", () => {
     await textarea(wrapper).trigger("keydown", { key: "Enter" });
     await vi.waitFor(() => expect(client.threads).toHaveLength(1));
     expect(client.threads[0]!.anchor).toEqual({ kind: "page" });
-    // A page thread has no spot, so it has no pin. The list has it.
     await flushPromises();
     expect(wrapper.find("[data-slot=comment-pin]").exists()).toBe(false);
   });
@@ -909,7 +898,6 @@ describe("draft state", () => {
       defineComponent({
         setup: () => () => {
           void tick.value;
-          // A new object on every render, with the same page in it.
           return h(CommentLayer, { client, subject: { id: "/pricing", kind: "page" } });
         },
       }),
@@ -1007,6 +995,101 @@ describe("thread actions", () => {
     await flushPromises();
     expect(onReply).toHaveBeenCalledWith("First reply", [], []);
     expect(field.element).toHaveProperty("value", "Second thought");
+  });
+
+  function modelThread(onReply: (body: string, mentions: string[], files: File[]) => Promise<void> | void, draft = { files: [] as File[], mentions: [] as string[], reply: "" }) {
+    const reply = ref(draft.reply);
+    const mentions = ref(draft.mentions);
+    const files = ref(draft.files);
+    const wrapper = mount(defineComponent(() => () => h(CommentThread, {
+      files: files.value,
+      mentions: mentions.value,
+      onReply: (body: string, ids: string[], list: File[]) => onReply(body, ids, list),
+      "onUpdate:files": (value: File[]) => (files.value = value),
+      "onUpdate:mentions": (value: string[]) => (mentions.value = value),
+      "onUpdate:reply": (value: string) => (reply.value = value),
+      people: [ben],
+      reply: reply.value,
+      thread: thread(1),
+      user: ana,
+    })), { attachTo: document.body, global });
+    mounted.push(wrapper);
+    return { files, mentions, reply, wrapper };
+  }
+
+  it("shows the reply model in the box and updates it when the reader types", async () => {
+    const { reply, wrapper } = modelThread(vi.fn());
+    const field = wrapper.get("textarea");
+    reply.value = "From the app";
+    await nextTick();
+    expect(field.element).toHaveProperty("value", "From the app");
+
+    await field.setValue("Typed");
+    expect(reply.value).toBe("Typed");
+  });
+
+  it("sends the draft of the models with its mentions and files", async () => {
+    const file = new File(["x"], "shot.png", { type: "image/png" });
+    const onReply = vi.fn();
+    const { files, mentions, reply, wrapper } = modelThread(onReply, { files: [file], mentions: ["ben"], reply: "See @Ben Soto" });
+    await wrapper.get("textarea").trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(onReply).toHaveBeenCalledWith("See @Ben Soto", ["ben"], [file]);
+    expect(reply.value).toBe("");
+    expect(mentions.value).toEqual([]);
+    expect(files.value).toEqual([]);
+  });
+
+  it.each(["files", "mentions"])("keeps in-place changes to bound %s while a reply is being sent", async (model) => {
+    const request = pending();
+    const onReply = vi.fn().mockReturnValue(request.promise);
+    const { files, mentions, reply, wrapper } = modelThread(onReply, { files: [], mentions: ["ben"], reply: "See @Ben Soto" });
+    const nextFile = new File(["x"], "next.png", { type: "image/png" });
+    await wrapper.get("textarea").trigger("keydown", { key: "Enter" });
+    expect(onReply).toHaveBeenCalledWith("See @Ben Soto", ["ben"], []);
+
+    if (model === "files") files.value.push(nextFile);
+    else mentions.value.splice(0, 1, "ana");
+    request.finish();
+    await flushPromises();
+
+    expect(files.value).toEqual(model === "files" ? [nextFile] : []);
+    expect(mentions.value).toEqual(model === "mentions" ? ["ana"] : ["ben"]);
+    expect(reply.value).toBe("See @Ben Soto");
+  });
+
+  it("starts an unbound thread from defaultReply and clears it after onReply succeeds", async () => {
+    const onReply = vi.fn().mockResolvedValue(undefined);
+    const wrapper = mount(CommentThread, { attachTo: document.body, global, props: { defaultReply: "Saved draft", onReply, thread: thread(1), user: ana } });
+    mounted.push(wrapper);
+    const field = wrapper.get("textarea");
+    expect(field.element).toHaveProperty("value", "Saved draft");
+
+    await field.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(onReply).toHaveBeenCalledWith("Saved draft", [], []);
+    expect(field.element).toHaveProperty("value", "");
+  });
+
+  it("lets the app clear the models while onReply is pending, and keeps what is typed next", async () => {
+    const request = pending();
+    let models: ReturnType<typeof modelThread> | undefined;
+    const onReply = vi.fn(() => {
+      models!.reply.value = "";
+      return request.promise;
+    });
+    models = modelThread(onReply, { files: [], mentions: [], reply: "Pasted" });
+    const field = models.wrapper.get("textarea");
+    await field.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(onReply).toHaveBeenCalledWith("Pasted", [], []);
+    expect(field.element).toHaveProperty("value", "");
+
+    await field.setValue("Next one");
+    request.finish();
+    await flushPromises();
+    expect(models.reply.value).toBe("Next one");
+    expect(field.element).toHaveProperty("value", "Next one");
   });
 
   it("keeps text typed while an edit is being saved", async () => {
@@ -1363,7 +1446,6 @@ describe("links and layout", () => {
     const { wrapper } = await layer([thread(1)]);
     expect(wrapper.find("[data-slot=comment-pin]").exists()).toBe(true);
 
-    // The list scrolled, so the button is below its bottom edge.
     rects.set(target, { height: 40, left: 100, top: 400, width: 200 });
     window.dispatchEvent(new Event("scroll"));
     await vi.waitFor(() => expect(wrapper.find("[data-slot=comment-pin]").exists()).toBe(false));
@@ -1555,7 +1637,6 @@ describe("comment boundaries", () => {
     await wrapper.get("[aria-label=Edit]").trigger("click");
     await wrapper.get("textarea").setValue(body);
     await flushPromises();
-    // `people` also feeds the mention menu, so close it first: Enter would pick `@Ann` instead of saving.
     await wrapper.get("textarea").trigger("keydown", { key: "Escape" });
     await wrapper.get("textarea").trigger("keydown", { key: "Enter" });
     await flushPromises();
@@ -1644,13 +1725,11 @@ describe("margin placement", () => {
     expect(card.text()).toContain("Comment 1");
     expect(card.text()).toContain("1 reply");
 
-    // No hover preview beside the pin: the card already shows the start of the thread.
     await wrapper.get("[data-slot=comment-pin]").trigger("pointerenter");
     expect(wrapper.find("[data-preview]").exists()).toBe(false);
 
     await card.trigger("click");
     await flushPromises();
-    // The open thread takes its card's place in the column.
     expect(wrapper.find("[data-slot=comment-margin-card]").exists()).toBe(false);
     const open = wrapper.get(inMargin);
     expect((open.element as HTMLElement).style.top).toBe(card.attributes("style")!.match(/top: ([\d.]+px)/)![1]);
@@ -1669,7 +1748,6 @@ describe("margin placement", () => {
     const cards = wrapper.findAll("[data-slot=comment-margin-card]");
     expect(cards).toHaveLength(2);
     const tops = cards.map((card) => Number.parseFloat((card.element as HTMLElement).style.top));
-    // Both pins are on one spot, so the second card waits below the first one's height.
     expect(tops[1]! - tops[0]!).toBeGreaterThanOrEqual(72 + 8);
 
     await wrapper.findAll("[data-slot=comment-pin]")[0]!.trigger("click");
@@ -1687,7 +1765,6 @@ describe("margin placement", () => {
     await wrapper.get("[data-slot=comment-pin]").trigger("click");
     await flushPromises();
     const top = Number.parseFloat((wrapper.get(inMargin).element as HTMLElement).style.top);
-    // Until it is measured, an open card counts as tall as a popover (420px).
     expect(top + 420).toBeLessThanOrEqual(window.innerHeight - 8);
   });
 
@@ -1724,7 +1801,6 @@ describe("margin placement", () => {
     const app = () => createSSRApp({ render: () => h(CommentLayer, { client, subject: pricing, placement: "margin" }) })
       .component("UButton", global.components.UButton)
       .component("UIcon", global.components.UIcon);
-    // A server has no window, so it cannot know the width of the screen.
     vi.stubGlobal("window", undefined);
     let html: string;
     try {
@@ -1778,7 +1854,6 @@ describe("drawing an area", () => {
 describe("visibility", () => {
   afterEach(() => vi.useRealTimers());
 
-  // A layer on a state whose comments are hidden, as the eye of Drop or of the pill leaves it.
   async function hiddenLayer(threads: CommentThreadModel[]) {
     const { client } = setup(threads);
     let state!: CommentsState;
@@ -1792,11 +1867,9 @@ describe("visibility", () => {
     mounted.push(wrapper);
     await vi.waitFor(() => expect(client.status).toBe("ready"));
     await flushPromises();
-    // After the load, so only the flash and the pop-out wait on the clock.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     return { client, state, wrapper };
   }
-  // The open thread is an item of its own, with no pin.
   const pins = (wrapper: Page) => wrapper.findAll("[data-slot=comment-layer-item]:not([data-draft])").filter((item) => item.find("[data-slot=comment-pin]").exists()).map((item) => ({
     label: item.get("[data-slot=comment-pin]").attributes("aria-label"),
     leaving: item.attributes("data-leaving") === "true",
@@ -1810,7 +1883,6 @@ describe("visibility", () => {
     expect(wrapper.find("[data-slot=comment-pin][data-draft=true]").exists()).toBe(true);
     await textarea(wrapper).setValue("New one");
     await textarea(wrapper).trigger("keydown", { key: "Enter" });
-    // Not vi.waitFor: with fake timers it moves the clock.
     await flushPromises();
     expect(client.threads).toHaveLength(2);
     const sent = client.threads.find((entry) => entry.id !== "thread-1")!;
@@ -1845,7 +1917,6 @@ describe("visibility", () => {
     await flushPromises();
     expect(pins(wrapper)).toEqual(shown);
 
-    // The rest of the time runs after the reader leaves.
     await wrapper.get("[data-slot=comment-pin]").trigger("pointerleave");
     vi.advanceTimersByTime(499);
     await flushPromises();
@@ -1932,7 +2003,6 @@ describe("visibility", () => {
     expect(visibility.only).toEqual(["open", "sent"]);
     expect(visibility.isShown("other")).toBe(false);
     vi.advanceTimersByTime(2000);
-    // A second flash starts the time again.
     visibility.flash("sent");
     vi.advanceTimersByTime(2000);
     expect(visibility.only).toEqual(["open", "sent"]);
@@ -1943,7 +2013,6 @@ describe("visibility", () => {
     expect(visibility.leaving).toEqual([]);
     expect(changes).toHaveBeenCalled();
 
-    // A thread the reader is on keeps showing, and gets its full time again when sent again.
     visibility.flash("held");
     vi.advanceTimersByTime(1000);
     visibility.hover("held");

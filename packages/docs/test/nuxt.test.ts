@@ -50,8 +50,6 @@ vi.mock("node:fs", async (importOriginal) => ({
   ...await importOriginal<typeof import("node:fs")>(),
   watch: watchContent,
 }))
-// Resolve Comments only from the app, while keeping real resolution for the docs module's dependencies.
-// `comarkApp.root` supplies the app's comark-ui fixture when set.
 const comarkApp = vi.hoisted(() => ({ root: "" }))
 vi.mock("node:module", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:module")>()
@@ -72,13 +70,10 @@ vi.mock("node:module", async (importOriginal) => {
 })
 const { default: setup } = await import("../src/nuxt.ts")
 const { extendPages } = await import("@nuxt/kit")
-// SAFETY: the @nuxt/kit mock above keeps the module definition's moduleDependencies on the setup function.
 const moduleDependencies = (setup as unknown as { moduleDependencies: (nuxt: unknown) => Promise<Record<string, unknown>> }).moduleDependencies
 const roots: string[] = []
-/** The `callHook` of the fake Nuxt that `setupDocs` creates. */
 const nuxtCallHook = vi.fn(async (_name: string) => {})
 
-/** Loads the `#docs/files` module of a development server through Vite, as Nitro does. */
 async function devFiles(nitro: { virtual?: Record<string, string | (() => string)> }, dir: string): Promise<DocsDevFiles> {
   const template = nitro.virtual?.["#docs/files"]
   if (typeof template !== "function") throw new Error("#docs/files is not generated in development")
@@ -87,7 +82,6 @@ async function devFiles(nitro: { virtual?: Record<string, string | (() => string
   return (await import(/* @vite-ignore */ file) as { default: DocsDevFiles }).default
 }
 
-/** The manifest that the generated `docs/manifest.mjs` exports. */
 function manifestTemplate(): unknown {
   const source = templates.get("docs/manifest.mjs")?.() ?? ""
   return JSON.parse(JSON.parse(source.replace(/^export default JSON\.parse\(/, "").replace(/\)\s*$/, "")))
@@ -111,7 +105,6 @@ async function setupDocs(docs: DocsModuleOptions, appBase = "/", dev = false, la
   roots.push(buildDir)
   const options = {
     rootDir: resolve(import.meta.dirname, "fixtures"), buildDir, serverDir: "/missing-server",
-    // A Nuxt 5 nightly installs as `nuxt-nightly`.
     srcDir: "/app", appDir: "/node_modules/nuxt-nightly/dist/app", dev, build: { transpile: [] }, appConfig: {}, extensions: [".js", ".ts", ".vue"], _layers: layers,
     experimental: { defaults: { nuxtLink: { prefetchOn: { visibility: true } as Record<string, boolean> } }, nitroViteEnvironment: true },
     app: { baseURL: appBase, head: {} }, runtimeConfig: { public: {} }, alias: {}, css: [],
@@ -129,7 +122,6 @@ async function setupDocs(docs: DocsModuleOptions, appBase = "/", dev = false, la
   }
 }
 
-/** A content folder with only these pages, and an app folder with an `app.vue` when `ownApp` is set. */
 function appWithDocs(files: Record<string, string>, ownApp = false) {
   const root = mkdtempSync(join(tmpdir(), "docs-app-"))
   roots.push(root)
@@ -152,7 +144,6 @@ describe("docs in an existing app", () => {
     expect((await setupDocs({ dir: app.dir })).runtimeConfig.public.docs.base).toBe("/docs")
     const site = appWithDocs({ "index.md": "Home", "guide/index.md": "Guide" })
     expect((await setupDocs({ dir: site.dir })).runtimeConfig.public.docs.base).toBe("/")
-    // The manifest template is `export default JSON.parse("...")`.
     expect(JSON.parse(JSON.parse(/JSON\.parse\((".*")\)/s.exec(templates.get("docs/manifest.mjs")!())![1]!)).base).toBe("/")
     expect((await setupDocs({ dir: site.dir, base: "/docs" })).runtimeConfig.public.docs.base).toBe("/docs")
   })
@@ -183,7 +174,6 @@ describe("docs in an existing app", () => {
     expect(options.app.head).toEqual({})
     expect(templates.get("docs/shell.mjs")?.()).toBe("export const ownsApp = false\nexport const articleLayout = \"docs-article\"\n")
     expect(templates.get("docs/shell.d.mts")?.()).toContain("export declare const articleLayout: \"docs-article\"\n")
-    // The app config keeps the app's colors and slot classes. The docs layouts scope the theme with <UTheme>.
     expect(options.appConfig).toEqual({ ui: { prose: { codeIcon: expect.any(Object) } } })
     expect(templates.get("docs/theme.mjs")?.()).toContain('"pageHeader":{')
     const css = templates.get("docs/theme.css")!()
@@ -216,7 +206,6 @@ describe("docs in an existing app", () => {
     const layouts: Record<string, { file: string }> = {}
     await callHook("app:templates", { layouts, templates: [] })
     expect(Object.keys(layouts).sort()).toEqual(["default", "docs"])
-    // Nuxt's pages module turns the welcome page into its own app.vue before the docs module sees it.
     const resolved = { mainComponent: resolve(options.appDir, "../pages/runtime/app.vue"), errorComponent: `${options.appDir}/components/nuxt-error-page.vue` }
     await callHook("app:resolve", resolved)
     expect(resolved.mainComponent).toMatch(/runtime\/app\/app\.vue$/)
@@ -248,7 +237,6 @@ describe("docs in an existing app", () => {
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, docsCss())
 
-    // Absolute files, so they resolve from a template outside the app and in an app that lists neither package.
     expect(docsCss()).toMatch(/@import "\/.+\/tailwindcss\/index\.css";/)
     expect(docsCss()).toMatch(/@import "\/.+\/@nuxt\/ui\/dist\/runtime\/index\.css";/)
     expect(docsCss()).toMatch(/@layer theme, base, kit, comark, components, utilities;[\s\S]*@import "[^"]+\/tailwindcss\/index\.css";/)
@@ -275,9 +263,7 @@ describe("docs in an existing app", () => {
       "See [the missing page](/docs/guide/missing) and [another one](/docs/gone).", "",
     ].join("\n"))
     const options = await setupDocs({ dir: app.dir })
-    // The app's own page answers `/pricing`.
     vi.mocked(extendPages).mock.calls.at(-1)![0]([{ path: "/pricing" }] as never)
-    // The same links in the built page: the HTML check of the link checker finds the same two targets.
     const publicDir = join(options.buildDir, "public")
     mkdirSync(join(publicDir, "docs/guide"), { recursive: true })
     writeFileSync(join(publicDir, "pricing.html"), "<h1>Pricing</h1>")
@@ -303,7 +289,6 @@ describe("docs in an existing app", () => {
       expect.stringMatching(/^docs\/guide\/index\.md:7: \/docs\/guide links to \/docs\/guide\/missing, which is no page of Source "docs_0"\..*\(CONTENT_R0062\)$/),
       expect.stringMatching(/^docs\/guide\/index\.md:7: \/docs\/guide links to \/docs\/gone, which is no page/),
     ])
-    // Fixed in the Markdown, the build goes on to the HTML check, which passes.
     writeFileSync(join(app.dir, "docs/guide/index.md"), "---\ntitle: Guide\n---\n\nRead [install](/docs/guide/install) and [pricing](/pricing).\n")
     writeFileSync(join(publicDir, "docs/guide.html"), `<a href="/docs/guide/install">Install</a><a href="/pricing">Pricing</a>`)
     compiled.length = 0
@@ -489,7 +474,6 @@ describe("docs Nuxt setup", () => {
 
   it("tells the link checker module that indexed pages exist, but still checks them in the compiled output", async () => {
     const options = await setupDocs({})
-    // A build that prerenders some routes must not fetch a new page from the live site.
     const { excludeLinks } = Reflect.get(options, "linkChecker") as { excludeLinks: Array<string | RegExp> }
     const excluded = (path: string) => excludeLinks.some(rule => typeof rule === "string" ? rule === path : rule.test(path))
     expect(excluded("/docs/kv/configure")).toBe(true)
@@ -543,11 +527,9 @@ describe("docs Nuxt setup", () => {
       writeFileSync(join(publicDir, "index.html"), `<a href="${appBase}${path}">Missing</a>`)
       await expect(compiled[0]!()).rejects.toThrow(`links to ${appBase}${path}, which has no page or file`)
     }
-    // An output file still provides fragment evidence, even for an otherwise dynamic route.
     writeFileSync(join(publicDir, "changelog.html"), '<h2 id="intro">Changes</h2>')
     writeFileSync(join(publicDir, "index.html"), `<a href="${appBase}changelog#missing">Missing fragment</a>`)
     await expect(compiled[0]!()).rejects.toThrow('no element with id "missing"')
-    // Console paths must have a serving policy; disabling the Console must not mask a broken link.
     nitro.options.prerender.ignore = []
     writeFileSync(join(publicDir, "index.html"), `<a href="${appBase}_vitehub">Console</a>`)
     await expect(compiled[0]!()).rejects.toThrow(/_vitehub, which has no page or file/)
@@ -598,7 +580,6 @@ describe("docs Nuxt setup", () => {
     );
     const nitro: { serverAssets?: unknown[], virtual?: Record<string, string | (() => string)> } = {};
     for (const hook of hooks.get("nitro:config") ?? []) await hook(nitro as never);
-    // Nitro reads server assets from disk, and the Cloudflare development server runs in workerd, which cannot.
     expect(nitro.serverAssets ?? []).toEqual([]);
     mkdirSync(join(options.buildDir, "docs/agent/docs_1"), { recursive: true });
     writeFileSync(join(options.buildDir, "docs/agent/docs_1/index.md"), "Agent copy b");
@@ -716,7 +697,6 @@ describe("docs Nuxt setup", () => {
     const nitro: { serverAssets?: unknown[], virtual?: Record<string, string | (() => string)> } = {};
     for (const hook of hooks.get("nitro:config") ?? []) await hook(nitro as never);
     expect(nitro.serverAssets ?? []).toEqual([]);
-    // `nuxi build` empties the build folder after the modules load, so the copy is written again before the build.
     rmSync(join(options.buildDir, "docs"), { recursive: true, force: true });
     for (const hook of hooks.get("build:before") ?? []) await hook();
     expect(readFileSync(join(copied, "guide/start.md"), "utf8")).toContain("From a Source");
@@ -737,9 +717,7 @@ describe("docs Nuxt setup", () => {
       expect(await files.read("docs-0", "draft.md")).toBeNull();
       expect(await files.read("docs-agent", "docs_0/guide/start.md")).toContain("Rewritten.");
     }
-    // Content renders the raw copy on request, so the build writes none.
     expect(existsSync(join(options.buildDir, "docs/raw"))).toBe(false);
-    // A Source has no folder to watch.
     expect(watchContent).not.toHaveBeenCalled();
   });
 
@@ -780,7 +758,6 @@ describe("docs Nuxt setup", () => {
     for (const [store, file] of [["docs-0", "missing.md"], ["docs-agent", "constructor"], ["__proto__", "index.md"], ["docs-agent", "../a/index.md"]]) {
       expect(await readDocsFile(store!, file!)).toBeNull();
     }
-    // Each page sits next to its rewritten agent copy in the packed bytes.
     expect(files.index["docs-0"]!["index.md"]![1]).toBe(files.index["docs-agent"]!["docs_0/index.md"]![0]);
     vi.doUnmock("#docs/files");
     vi.doUnmock("nitro/kv");
@@ -829,7 +806,6 @@ describe("docs Nuxt setup", () => {
     const changed = watchContent.mock.calls.at(-1)![2]!
     changed("rename", "nested")
     await vi.advanceTimersByTimeAsync(100)
-    // The manifest reads the files through Content, so the run ends after real I/O, not after a timer.
     await vi.waitFor(() => expect(templates.get("docs/manifest.mjs")?.()).toContain("First page"))
     expect(nuxtCallHook).not.toHaveBeenCalledWith("restart")
   })
@@ -847,7 +823,6 @@ describe("docs Nuxt setup", () => {
       const blocked = new Promise<void>((resolve) => {
         release = resolve;
       });
-      // Only a page that the transform changes is kept for the server.
       const transform = vi.fn(async (source: string) => {
         if (source.includes("Older")) await blocked;
         return `${source}\nFor agents.`;
@@ -892,10 +867,8 @@ describe("docs Nuxt setup", () => {
     },
   );
 
-  /** Nuxt's Vite dev server with Nitro as its `nitro` environment, as `vite:serverCreated` passes it. */
   function devServer(nitro = true) {
     const files = { id: "#docs/files" }
-    // One module per file that Nitro imported.
     const byFile = new Map<string, object>()
     const moduleOf = (file: string) => byFile.get(file) ?? byFile.set(file, { file }).get(file)!
     const server = {
@@ -922,7 +895,6 @@ describe("docs Nuxt setup", () => {
     await vi.waitFor(() => expect(server.watcher.emit).toHaveBeenCalledWith("change", join(options.buildDir, "docs/manifest.mjs")))
     expect(nuxtCallHook).not.toHaveBeenCalledWith("restart")
     expect(findDocsPage(manifestTemplate() as never, "/docs/new")?.page.title).toBe("New page")
-    // The app and the server read the new manifest, and `#docs/files` lists the new file when Nitro loads it again.
     const filter = updateTemplates.mock.calls[0]![0].filter
     expect(["docs/manifest.mjs", "docs/app-manifest.mjs", "docs/examples.mjs"].filter(filename => filter({ filename }))).toEqual(["docs/manifest.mjs", "docs/app-manifest.mjs"])
     expect(server.environments.nitro!.moduleGraph.invalidateModule).toHaveBeenCalledWith(files)
@@ -937,7 +909,6 @@ describe("docs Nuxt setup", () => {
     await setupDocs({ dir: content }, "/", true)
     await callHook("vite:serverCreated", devServer().server)
     writeFileSync(join(content, "docs/new.md"), "---\ntitle: New page\n---\n# New page")
-    // Nuxt calls `builder:watch` before it generates the app for the new file.
     await callHook("builder:watch", "add", relative("/app", join(content, "docs/new.md")))
     const generated = templates.get("docs/manifest.mjs")!() as unknown
     expect(generated).toBeInstanceOf(Promise)
@@ -1009,7 +980,6 @@ describe("docs Nuxt setup", () => {
 
   it.each([
     ["Nitro does not run in Vite", false, "docs/new.md"],
-    // The page route is mounted at `/docs` when Nuxt starts, and a page outside it moves the mount to `/`.
     ["a page moves the docs mount", true, "about.md"],
   ])("restarts development when %s", async (_case, nitro, file) => {
     vi.useFakeTimers()
@@ -1050,7 +1020,6 @@ describe("docs Nuxt setup", () => {
     mkdirSync(join(content, "docs"))
     const page = join(content, "docs/index.md")
     writeFileSync(page, "---\ntitle: Page\n---\n# Tools")
-    // Only a page with tools has an agent copy.
     const options = await setupDocs({ dir: content, rawMarkdown: source => source.replace("# Tools", "# Tools for agents") }, "/", true)
     const { server, files, moduleOf } = devServer()
     await callHook("vite:serverCreated", server)
@@ -1068,12 +1037,10 @@ describe("docs Nuxt setup", () => {
       await vi.advanceTimersByTimeAsync(100)
       await vi.waitFor(() => expect(server.watcher.emit).toHaveBeenCalled())
     }
-    // Nitro loads the page and its copy again, and nothing else.
     await edit("# Tools\n\nMore.")
     expect(readFileSync(copy, "utf8")).toContain("More.")
     expect(invalidateModule.mock.calls.map(([module]) => module)).toEqual([moduleOf(page), moduleOf(copy)])
     expect(server.watcher.emit.mock.calls).toEqual([["change", manifestFile]])
-    // The copy is gone, and the files module would still import it.
     await edit("# No tools")
     expect(invalidateModule).toHaveBeenCalledWith(files)
     expect(server.watcher.emit.mock.calls).toEqual([["change", manifestFile]])
@@ -1176,7 +1143,6 @@ describe("docs Nuxt setup", () => {
     for (const hook of hooks.get("nitro:config") ?? []) await hook(nitro as never)
 
     const sizes = JSON.parse((await templates.get("docs/image-sizes.mjs")?.() ?? "").replace(/^export default /, ""))
-    // The app's own `/logo.png` wins over the layer's.
     expect(sizes).toEqual({ "/screenshots/console.png": [1280, 720], "/logo.png": [64, 64], "/banner.png": [1200, 300] })
     expect(nitro.alias?.["#docs/image-sizes"]).toBe(join(options.buildDir, "docs/image-sizes.mjs"))
   })
@@ -1255,7 +1221,6 @@ describe("docs Nuxt setup", () => {
       mcp: { url: "https://docs.example.com/portal/mcp" },
     })
     expect(options.agentDiscovery.siteUrl).toBe("https://docs.example.com")
-    // Content serves the copies, so nuxt-agent-discovery only negotiates to them.
     expect(options.agentDiscovery.source).toBe(false)
     expect(options.agentDiscovery.discovery).toMatchObject({
       links: [{ href: "/sitemap.md" }, { href: "/llms.txt" }, { href: "/llms.txt", anchor: "/" }, { href: "/llms-full.txt" }, { href: "/llms-full.txt", anchor: "/" }, { href: "https://docs.example.com/portal/sitemap.xml" }],
@@ -1286,23 +1251,19 @@ describe("docs Nuxt setup", () => {
       "get /llms-full.txt", "get /llms.txt", "get /sitemap.md",
       "head /llms-full.txt", "head /llms.txt", "head /sitemap.md",
     ])
-    // The trailing-slash redirect runs before the Markdown copies of app pages.
     expect(handlers.filter(handler => handler.middleware).map(handler => handler.handler)).toEqual([
       expect.stringMatching(/runtime\/server\/trailing-slash\.js$/),
       expect.stringMatching(/runtime\/server\/markdown\.js$/),
     ])
-    // Nitro gets the raw route directly, so nuxt-agent-discovery still lets the build prerender the copies.
     expect((nitro as { handlers?: Array<{ route: string, method: string }> }).handlers?.map(handler => [handler.route, handler.method])).toEqual([["/raw/**", "get"], ["/raw/**", "head"]])
   })
 })
 
 describe("docs search checks", () => {
   let appRoot = ""
-  /** Runs the prerender hooks that the docs module adds to Nitro over these routes. */
   async function prerender(docs: DocsModuleOptions, routes: Array<{ route: string, contents: string }>, appBase = "/", root?: string) {
     hooks.clear()
     const options = await setupDocs(docs, appBase)
-    // Hints go to `.vitehub/hints.json` of the app.
     options.rootDir = root ?? mkdtempSync(join(tmpdir(), "docs-seo-hints-"))
     if (!root) roots.push(options.rootDir)
     appRoot = options.rootDir
@@ -1368,12 +1329,10 @@ describe("docs search checks", () => {
     expect(problems).toEqual(expect.arrayContaining([
       expect.stringMatching(/^docs\/guide\/index\.md:2: \/docs\/guide has a title of 9 characters, "Hi · Docs"\..*\(CONTENT_R0065\)$/),
       expect.stringMatching(/^docs\/guide\/index\.md:3: \/docs\/guide has a description of 5 characters\..*\(CONTENT_R0066\)$/),
-      // The HTML check keeps what Markdown does not show, and the rules of the app's own pages.
       "/docs/guide has 1 words. Write at least 150, or merge it into another page.",
       "/learn has a title of 9 characters, \"Hi · Docs\". Keep it between 10 and 60, with `seo.title` when the heading must stay.",
     ]))
     expect(problems.filter(problem => problem.startsWith("/docs/guide has a title") || problem.startsWith("/docs/guide has a description"))).toEqual([])
-    // A shared title of a Markdown page and an app page stays an HTML problem.
     expect(problems).toContain("/docs/guide, /learn share the title \"Hi · Docs\". Give each page its own.")
 
     await prerender({ dir: app.dir, seoAudit: "warn" }, [{ route: "/docs/guide", contents: html }])
@@ -1449,7 +1408,6 @@ it("uses the module-owned Takumi renderer in dev and prerender without shipping 
 })
 
 describe("docs Comments", () => {
-  /** A Nuxt app with these modules, `docs` options, and `@vite-hub/comments` installed unless `comments` is false. */
   function app(modules: unknown[], docs?: DocsModuleOptions, comments = true) {
     const rootDir = mkdtempSync(join(tmpdir(), "docs-comments-"))
     roots.push(rootDir)

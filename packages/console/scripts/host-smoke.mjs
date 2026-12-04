@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs"
 import { createServer } from "node:http"
@@ -23,6 +23,7 @@ const base = `http://127.0.0.1:${port}`
 const secrets = { BETTER_AUTH_SECRET: randomBytes(32).toString("hex"), VITEHUB_CONSOLE_SECRET: randomBytes(32).toString("hex") }
 const temp = mkdtempSync(join(tmpdir(), `vitehub-console-${host}-`))
 const children = []
+const cleanups = []
 const output = []
 const print = text => process.stdout.write(`${text}\n`)
 const printError = text => process.stderr.write(`${text}\n`)
@@ -34,6 +35,28 @@ function githubSignIn(expected) {
     check(response.status === 200, `GET ${signInMethodsPath} answered ${response.status}`)
     check(json(text, signInMethodsPath).github === expected, `GET ${signInMethodsPath} expected github: ${expected}, got ${text}`)
   }]
+}
+
+function selfLinkChecks(link) {
+  const call = (method, path, ctx, body) => request(base, path, {
+    method,
+    headers: { "authorization": `Bearer ${ctx.ownerKey}`, "content-type": "application/json", "origin": new URL(base).origin },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+  return {
+    create: [["links the Console to its own URL", async (base, ctx) => {
+      const linked = await call("POST", "/api/projects", ctx, { label: "Self", url: base })
+      check(linked.response.status === 201, `POST /api/projects for ${base} answered ${linked.response.status}: ${linked.text.slice(0, 300)}`)
+      const { project } = json(linked.text, "/api/projects")
+      check(typeof project?.keyVariable === "string" && typeof project?.publicKey === "string", `POST /api/projects answered no key: ${linked.text.slice(0, 300)}`)
+      Object.assign(link, { id: project.id, publicKey: project.publicKey, variable: project.keyVariable })
+    }]],
+    check: [["checks the signed self-link with the runtime public URL", async (base, ctx) => {
+      const checked = await call("POST", `/api/projects/${encodeURIComponent(link.id)}/check`, ctx)
+      check(checked.response.status === 200, `POST /api/projects/<id>/check answered ${checked.response.status}: ${checked.text.slice(0, 300)}`)
+      check(json(checked.text, "/api/projects/<id>/check").linked === true, `the self-link is not linked: ${checked.text.slice(0, 300)}`)
+    }]],
+  }
 }
 
 function run(command, args, env = {}) {
@@ -133,6 +156,58 @@ const hosts = {
       }]],
     }
   },
+  async docker() {
+    const image = process.argv[3]
+    if (!image) throw new Error("Pass the image: node scripts/host-smoke.mjs docker <image>")
+    const name = `vitehub-console-smoke-${randomBytes(4).toString("hex")}`
+    const database = "/data/database/sqlite.db"
+    let container
+    let starts = 0
+    cleanups.push(() => spawnSync("docker", ["volume", "rm", "--force", name], { stdio: "ignore" }))
+    const inside = (args, env) => exec("docker", ["exec", ...Object.keys(env ?? {}).flatMap(key => ["--env", key]), container, ...args], env)
+    return {
+      async start(vars) {
+        const env = { ...secrets, BETTER_AUTH_URL: base, PORT: String(port), VITEHUB_PUBLIC_URL: base, ...vars }
+        container = `${name}-${++starts}`
+        const current = container
+        cleanups.unshift(() => spawnSync("docker", ["rm", "--force", current], { stdio: "ignore" }))
+        const child = run("docker", ["run", "--rm", "--name", current, "--publish", `127.0.0.1:${port}:${port}`, "--volume", `${name}:/data`, ...Object.keys(env).flatMap(key => ["--env", key]), image], env)
+        await ready(child)
+        return async () => {
+          await exec("docker", ["rm", "--force", current])
+          await halt(child)
+        }
+      },
+      async sql(text) {
+        const script = "const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(process.argv[1], { timeout: 10000 }); const text = process.env.SMOKE_SQL; try { process.stdout.write(JSON.stringify(/^\\s*select/i.test(text) ? db.prepare(text).all() : (db.exec(text), []))) } finally { db.close() }"
+        return JSON.parse(await inside(["node", "-e", script, database], { SMOKE_SQL: text }))
+      },
+      async upgradeVolume() {
+        const chown = owner => exec("docker", ["run", "--rm", "--user", "0:0", "--volume", `${name}:/data`, "--entrypoint", "chown", image, "-R", owner, "/data"])
+        await chown("0:0")
+        await exec("docker", ["run", "--rm", "--volume", `${name}:/data`, "--entrypoint", "test", image, "!", "-w", database])
+        await chown("node:node")
+      },
+      extra: [
+        ["keeps SQLite in the /data volume", () => inside(["test", "-f", database])],
+        ["runs as a user that is not root", async () => {
+          const uid = (await inside(["id", "-u"])).trim()
+          check(uid !== "0", `the container runs as uid ${uid}`)
+        }],
+        ["passes the image health check", async () => {
+          const deadline = Date.now() + 60_000
+          let status
+          while (Date.now() < deadline) {
+            status = (await exec("docker", ["inspect", "--format", "{{.State.Health.Status}}", container])).trim()
+            if (status === "healthy") return
+            await new Promise(done => setTimeout(done, 1_000))
+          }
+          check(false, `the container health is ${status}`)
+        }],
+      ],
+      selfLink: true,
+    }
+  },
   async cloudflare() {
     need(".output/server/wrangler.json", "VITEHUB_HOST=cloudflare vp build")
     const config = ".output/server/wrangler.json"
@@ -225,6 +300,7 @@ async function serveVercel(dir) {
 }
 
 function stop() {
+  for (const cleanup of cleanups) cleanup()
   for (const child of children) {
     try {
       if (child.pid) process.kill(-child.pid, "SIGTERM")
@@ -236,7 +312,7 @@ function stop() {
 }
 
 if (!Object.hasOwn(hosts, host)) {
-  printError(`Usage: node scripts/host-smoke.mjs <${Object.keys(hosts).join("|")}>`)
+  printError(`Usage: node scripts/host-smoke.mjs <${Object.keys(hosts).join("|")}> [image, for docker]`)
   process.exit(2)
 }
 
@@ -252,6 +328,10 @@ try {
   print("\nEnv values off")
   failures.push(...await runChecks(envOffChecks, [base, ctx], print))
   await stopServer()
+  if (server.upgradeVolume) {
+    print("\nUpgrade a populated, root-owned SQLite volume")
+    await server.upgradeVolume()
+  }
   print("\nEnv values on, with canonical GitHub credentials")
   stopServer = await server.start({ VITEHUB_CONSOLE_ENV_KEY: envKey(), VITEHUB_CONSOLE_ENV_VALUES: "1", VITEHUB_AUTH_GITHUB_CLIENT_ID: "smoke-client", VITEHUB_AUTH_GITHUB_CLIENT_SECRET: "smoke-secret" })
   failures.push(...await runChecks([githubSignIn(true), ...envOnChecks], [base, ctx, server.sql], print))
@@ -260,6 +340,19 @@ try {
   stopServer = await server.start({ VITEHUB_CONSOLE_ENV_KEY: envKey(), VITEHUB_CONSOLE_ENV_VALUES: "1", GITHUB_CLIENT_ID: "smoke-client", GITHUB_CLIENT_SECRET: "smoke-secret" })
   failures.push(...await runChecks([githubSignIn(true), ...envOtherKeyChecks], [base, ctx], print))
   await stopServer()
+  if (server.selfLink) {
+    print("\nA signed link from the Console to itself")
+    const link = {}
+    const checks = selfLinkChecks(link)
+    stopServer = await server.start({ VITEHUB_CONSOLE_ALLOW_PRIVATE: "true" })
+    failures.push(...await runChecks(checks.create, [base, ctx], print))
+    await stopServer()
+    if (link.variable) {
+      stopServer = await server.start({ VITEHUB_CONSOLE_ALLOW_PRIVATE: "true", [link.variable]: link.publicKey })
+      failures.push(...await runChecks(checks.check, [base, ctx], print))
+      await stopServer()
+    }
+  }
 }
 catch (error) {
   failures.push(String(error.message ?? error))

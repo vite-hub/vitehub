@@ -48,7 +48,6 @@ async function historyWorkspace(options: { sessions?: boolean } = {}): Promise<s
   return name
 }
 
-// Editors write and publish, writers only write, readers only read drafts. Anyone else gets nothing.
 const roles: ContentAuthorize = ({ user, action }) => {
   if (user?.role === "editor") return true
   if (user?.role === "writer") return action !== "publish"
@@ -76,7 +75,6 @@ async function setup(workspace?: string, title: z.ZodType = z.string().min(1)) {
 type Actions = ReturnType<typeof createContentConsoleActions>
 type Context = Parameters<Actions["list"]>[1]
 
-/** Publish every change the list shows, as "Publish N changes" does. */
 async function publishAll(actions: Actions, context: Context) {
   const { changes } = await actions.list({ collection: "posts" }, context)
   return await actions.publish({ collection: "posts", expect: changes.map(({ id, digest }) => ({ id, digest })) }, context)
@@ -188,7 +186,6 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     expect(all.items.map(item => [item.id, item.title, item.state])).toEqual([["idea", "Idea", "draft"], ["launch", "Launch v2", "changed"]])
     expect(all.items.every(item => String(item.digest) === item.digest && String(item.updatedAt) === item.updatedAt)).toBe(true)
     expect(all.states).toEqual({ draft: 1, published: 0, changed: 1, deleted: 1 })
-    // Every unpublished change, with the draft digest that "Publish all" sends back.
     expect(all.changes).toEqual([
       { id: "hello", state: "deleted", digest: null },
       { id: "idea", state: "draft", digest: all.items[0]!.digest },
@@ -232,7 +229,6 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     const { actions } = await setup()
     const first = await actions.save(hello, editor)
     const reviewed = await actions.list({ collection: "posts" }, editor)
-    // Another user saves after the list loaded.
     const newer = await actions.save({ ...hello, body: "Edited after review", ifDigest: first.digest }, writer)
     const conflict = await failure(actions.publish({ collection: "posts", expect: reviewed.changes }, editor))
     expect(conflict).toMatchObject({
@@ -250,7 +246,6 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     const workspace = await historyWorkspace()
     const before = await setup(workspace)
     await before.actions.save(hello, editor)
-    // The definition changed after the draft was saved.
     const after = await setup(workspace, z.string().min(10))
     const { changes } = await after.actions.list({ collection: "posts" }, editor)
     await expect(failure(after.actions.publish({ collection: "posts", expect: changes }, editor))).resolves.toMatchObject({
@@ -277,7 +272,6 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
       {
         name: "posts",
         states: { draft: 0, published: 0, changed: 1, deleted: 1 },
-        // Most recently changed first. A deleted document keeps its published title.
         changes: [
           { id: "launch", state: "changed", digest: expect.any(String), title: "Launch v2", updatedAt: expect.any(String) },
           { id: "hello", state: "deleted", digest: null, title: "Hello", updatedAt: null },
@@ -302,7 +296,6 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     await expect(actions.overview({}, anonymous)).resolves.toEqual({ collections: [], activity: [] })
     await expect(failure(actions.overview({ activity: 51 }, reader))).resolves.toMatchObject({ status: 400 })
 
-    // Collections the user may not read stay out of the counts and the activity.
     const postsOnly = defineContent({
       workspace,
       collections: {
@@ -331,7 +324,6 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     })
     cleanup.push(() => content.dispose())
     expect(content.collection("people")).toMatchObject({ label: "People", singularLabel: "Person", titleField: "name" })
-    // Without options, the label is the name in title case, and the title field is found by its name.
     expect(content.collection("posts")).toMatchObject({ label: "Posts", titleField: "title" })
     expect(content.collection("posts").singularLabel).toBeUndefined()
     const actions = createContentConsoleActions({ default: content })
@@ -343,7 +335,6 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     await actions.save({ collection: "people", id: "ada", data: { handle: "ada", name: "Ada Lovelace" }, body: "", ifDigest: null }, editor)
     await actions.save({ collection: "settings", id: "settings", data: { title: "ViteHub" }, body: "", ifDigest: null }, editor)
     expect((await actions.list({ collection: "people" }, editor)).items[0]).toMatchObject({ id: "ada", title: "Ada Lovelace" })
-    // The dashboard names a singleton by its label, not by its file name or its title.
     const overview = await actions.overview({}, editor)
     expect(overview.collections.find(entry => entry.name === "settings")?.changes).toEqual([expect.objectContaining({ id: "settings", title: "Site settings" })])
     expect(overview.activity[0]?.documents).toEqual([{ collection: "settings", id: "settings", title: "Site settings" }])
@@ -361,7 +352,6 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
 
   it("names the missing access policy instead of an empty section", async () => {
     const { actions } = await setup()
-    // Markdown collections name why live editing is off where the host has no Realtime authority.
     expect(await actions.setup?.(editor)).toEqual({ live: { unavailable: expect.stringContaining("room authority") } })
     const open = defineContent({ workspace: await historyWorkspace(), collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) }, logger: false })
     cleanup.push(() => open.dispose())
@@ -378,14 +368,12 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     const { actions } = await setup()
     await actions.save(hello, editor)
     await actions.save({ ...hello, id: "2026/spring", data: { title: "Spring update", date: "2026-03-01" }, body: "Ship it\n" }, editor)
-    // The notes collection names a field `body`, so its search matches that field.
     await actions.save({ collection: "notes", id: "todo", data: { body: "Say hello to the team" }, body: "", ifDigest: null }, editor)
     await actions.save({ ...hello, id: "release", data: { title: "Release", date: "2026-04-01" }, body: "Hello from the release\n" }, editor)
     await publishAll(actions, editor)
     await actions.save({ ...hello, id: "draft-hello", data: { title: "Say Hello", date: "2026-10-02" } }, editor)
 
     const results = await actions.search({ query: "hello" }, reader)
-    // Titles that start with the text lead, then titles that contain it, then other matches such as the body.
     expect(results.items.map(item => [item.collection, item.id, item.title, item.state])).toEqual([
       ["posts", "hello", "Hello", "published"],
       ["posts", "draft-hello", "Say Hello", "draft"],
@@ -405,7 +393,6 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     const { actions: editorActions } = await setup(workspace)
     await editorActions.save(hello, editor)
     await editorActions.save({ ...hello, id: "secret", data: { title: "Hello secret", date: "2026-10-03" } }, editor)
-    // A published document that is now deleted on the draft still has a title and activity.
     await editorActions.save({ ...hello, id: "gone", data: { title: "Hello gone", date: "2026-10-04" } }, editor)
     await publishAll(editorActions, editor)
     const gone = await editorActions.get({ collection: "posts", id: "gone" }, editor)
@@ -461,10 +448,8 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     expect(await actions.resolve({ path: "/blog/hello" }, editor)).toEqual({ collection: "posts", id: "hello", state: "published" })
     await save("hello", "Hello again")
     expect(await actions.resolve({ path: "/blog/hello" }, editor)).toEqual({ collection: "posts", id: "hello", state: "changed" })
-    // A page that was never published has its URL only on the draft.
     expect(await actions.resolve({ path: "/blog/later" }, editor)).toEqual({ collection: "posts", id: "later", state: "draft" })
     expect(await actions.resolve({ path: "/blog/missing" }, editor)).toBeNull()
-    // A document the policy hides resolves to nothing, as if it had no page.
     expect(await actions.resolve({ path: "/blog/secret" }, editor)).toBeNull()
     await expect(failure(actions.resolve({} as never, editor))).resolves.toMatchObject({ status: 400 })
   })
@@ -495,7 +480,6 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     const cover = { pathname: "heroes/launch.jpg", contentType: "image/jpeg" }
     const launch = await actions.save({ collection: "posts", id: "launch", data: { title: "Launch", cover }, body: "Text\n", ifDigest: null }, editor)
     await actions.publish({ collection: "posts", expect: [{ id: "launch", digest: launch.digest }] }, editor)
-    // The draft drops the cover; the published version still uses it.
     await actions.save({ collection: "posts", id: "launch", data: { title: "Launch" }, body: "Text\n", ifDigest: launch.digest }, editor)
     await actions.save({ collection: "posts", id: "gallery", data: { title: "Gallery", gallery: ["heroes/launch.jpg"] }, body: "", ifDigest: null }, editor)
     await actions.save({ collection: "notes", id: "body", data: { title: "In the body" }, body: "![Launch](heroes/launch.jpg \"Launch image\")\n", ifDigest: null }, editor)
@@ -513,7 +497,6 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
       { collection: "notes", id: "escaped", title: "Escaped", refs: ["draft"] },
     ]))
     expect(found.references["heroes/launch.jpg"]).toHaveLength(5)
-    // Only collections the user may read.
     const scoped = await actions.references({ pathnames: ["heroes/launch.jpg"] }, writer)
     expect(scoped.references["heroes/launch.jpg"]!.map(reference => reference.collection)).toEqual(["posts", "posts"])
     await expect(failure(actions.references({ pathnames: Array.from({ length: 101 }, (_, index) => `${index}.png`) }, editor))).resolves.toMatchObject({ status: 400 })
@@ -523,8 +506,6 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     const workspace = await historyWorkspace()
     const cover = { pathname: "heroes/launch.jpg" }
     const fields = { title: z.string(), cover: z.object({ pathname: z.string() }).optional() }
-    // Readers may read every document but `secret`, which uses the file in a field, `aside`, which uses it in the body,
-    // and `gone`, which keeps the reference only on the published ref after its draft is deleted.
     const hidden = new Set(["secret", "aside", "gone"])
     const content = defineContent({
       workspace,
@@ -578,7 +559,6 @@ describe("Content Console sessions", { timeout: 30_000 }, () => {
       holder: null,
       sessions: [{ collection: "posts", id: "hello", user: { id: "ada", name: "Ada" }, kind: "view", since: null, self: true }],
     })
-    // A user without a name shows as their id; another tab never sees this tab's token.
     const other = await actions.session({ collection: "posts", id: "hello", session: tabB, action: "report", kind: "view" }, writer)
     expect(other.sessions.map(entry => [entry.user.name, entry.self])).toEqual(expect.arrayContaining([["Ada", false], ["wes", true]]))
     expect(JSON.stringify(other)).not.toContain(tabA)
@@ -689,7 +669,6 @@ describe("Content Console locales", { timeout: 30_000 }, () => {
     expect(missing).not.toHaveProperty("state")
     expect(await actions.raw({ collection: "docs", id: "guide", locale: "es" }, editor)).toBeNull()
 
-    // The first save of the translation creates its file, records the source version, and needs no source lease.
     await actions.session({ collection: "docs", id: "guide", session: "console-tab-source", action: "acquire" }, editor)
     const translated = await actions.save({ ...guide, data: { title: "Guía" }, body: "Hola.\n", locale: "es", session: "console-tab-es" }, writer)
     expect(translated).toMatchObject({ locale: "es", path: "docs/es/guide.md", state: "draft", url: "/es/docs/guide", translations: { es: "current" } })
@@ -698,7 +677,6 @@ describe("Content Console locales", { timeout: 30_000 }, () => {
     expect((await actions.raw({ collection: "docs", id: "guide", locale: "es" }, editor))?.text).toContain("Hola.")
     await expect(actions.get({ collection: "docs", id: "guide" }, editor)).resolves.toMatchObject({ data: { title: "Guide" }, translations: { es: "current" } })
 
-    // A source save makes the translation stale, in the editor and in the list.
     await actions.save({ ...guide, data: { title: "Guide v2" }, ifDigest: source.digest, session: "console-tab-source" }, editor)
     await expect(actions.get({ collection: "docs", id: "guide", locale: "es" }, editor)).resolves.toMatchObject({ data: { title: "Guía" }, translations: { es: "stale" } })
     expect((await actions.list({ collection: "docs" }, editor)).items).toMatchObject([{ id: "guide", translations: { es: "stale" } }])
@@ -708,19 +686,15 @@ describe("Content Console locales", { timeout: 30_000 }, () => {
   it("records the source version the editor showed, keeps a stale translation stale, and marks it up to date on request", async () => {
     const { actions } = await localized()
     const a = await actions.save(guide, editor)
-    // The editor opens the missing translation with source A.
     const shown = await actions.get({ collection: "docs", id: "guide", locale: "es" }, editor)
     expect(shown).toMatchObject({ fallback: true, source: { path: "docs/en/guide.md", digest: expect.stringMatching(/^sha256-[0-9a-f]{64}$/) } })
-    // Someone saves source B before the first autosave of the translation.
     await actions.save({ ...guide, data: { title: "Guide B" }, ifDigest: a.digest }, editor)
     const first = await actions.save({ ...guide, data: { title: "Guía A" }, locale: "es", sourceDigest: shown!.source!.digest }, editor)
     expect(first).toMatchObject({ locale: "es", translations: { es: "stale" } })
 
-    // A normal autosave keeps the recorded source version.
     const edited = await actions.save({ ...guide, data: { title: "Guía A, sin errata" }, ifDigest: first.digest, locale: "es" }, editor)
     expect(edited).toMatchObject({ translations: { es: "stale" } })
 
-    // Mark as up to date shows the current source, then saves with its digest.
     const current = await actions.get({ collection: "docs", id: "guide" }, editor)
     expect(current).toMatchObject({ data: { title: "Guide B" }, source: { path: "docs/en/guide.md" } })
     const marked = await actions.save({ ...guide, data: { title: "Guía B" }, ifDigest: edited.digest, locale: "es", sourceDigest: current!.source!.digest }, editor)
@@ -742,7 +716,6 @@ describe("Content Console locales", { timeout: 30_000 }, () => {
     await expect(actions.restore({ collection: "docs", id: "guide", revision: first.id, ifDigest: edited.digest, locale: "es" }, editor)).resolves.toMatchObject({ locale: "es", data: { title: "Guía" } })
     const restored = await actions.get({ collection: "docs", id: "guide", locale: "es" }, editor)
     await actions.remove({ collection: "docs", id: "guide", ifDigest: restored!.digest, locale: "es" }, editor)
-    // The source stays, and the translation still on the site shows as deleted.
     await expect(actions.get({ collection: "docs", id: "guide", locale: "es" }, editor)).resolves.toMatchObject({ fallback: true, state: "deleted" })
     await expect(actions.get({ collection: "docs", id: "guide" }, editor)).resolves.toMatchObject({ digest: source.digest })
   })
@@ -752,7 +725,6 @@ describe("Content Console locales", { timeout: 30_000 }, () => {
     await actions.save(guide, editor)
     const presence = await actions.session({ collection: "docs", id: "guide", session: "console-tab-es", action: "acquire", locale: "es" }, editor)
     expect(presence).toMatchObject({ available: false, editing: true, holder: null })
-    // The translation tab took no lease, so the source stays free for another tab.
     await expect(actions.session({ collection: "docs", id: "guide", session: "console-tab-en", action: "acquire" }, writer)).resolves.toMatchObject({ editing: true })
     await expect(actions.session({ collection: "docs", id: "guide", session: "console-tab-en", action: "acquire", locale: "en" }, writer)).resolves.toMatchObject({ available: true, editing: true })
 
@@ -787,7 +759,6 @@ describe("Content Console section", () => {
     const other = await schedule("other", `export default defineSchedule({ cron: "0 * * * *", handler: () => cleanup() })\n`)
     await expect(findContentPublishRunner([other, comment, runner])).resolves.toBe(runner)
     await expect(findContentPublishRunner([optional])).resolves.toBe(optional)
-    // A name in a comment or a string runs nothing.
     await expect(findContentPublishRunner([other, comment, join(root, "missing.ts")])).resolves.toBeUndefined()
 
     const inspect = contentConsoleSection.inspect!
@@ -795,7 +766,6 @@ describe("Content Console section", () => {
     await expect(inspect({ projectRoot: root, schedules: [other] }, join(root, "content.ts"))).resolves.toEqual({
       schedule: { message: "Nothing publishes scheduled documents. Add a Schedule Definition that calls `content.publishDue()`.", docs: "https://vitehub.dev/docs/content/scheduling#run-due-schedules" },
     })
-    // Without Schedule, no Schedule Definition runs, even one that calls publishDue().
     await expect(inspect({ projectRoot: root }, join(root, "content.ts"))).resolves.toMatchObject({ schedule: { message: expect.stringContaining("Enable Schedule") } })
   })
 
@@ -814,18 +784,15 @@ describe("Content Console section", () => {
     await expect(contentConsoleSection.entry({ projectRoot: await temporaryRoot() })).resolves.toBeUndefined()
     const imports = `import { defineContent } from "vite-hub/content"\nimport { documents } from "vite-hub/content/collections"\n`
     await expect(entryFor(`${imports}export default defineContent({ workspace: "site", collections: { posts: documents({ path: "posts/*.md", fields: {} }) } })\n`)).resolves.toBe(true)
-    // Read-only Sources, or no collections, leave nothing to edit.
     await expect(entryFor(`${imports}export default defineContent({ source: "content" })\n`)).resolves.toBe(false)
     await expect(entryFor(`${imports}export default defineContent()\n`)).resolves.toBe(false)
     await expect(entryFor(`${imports}export default defineContent({ workspace: "site", collections: {} })\n`)).resolves.toBe(false)
     await expect(entryFor(`import { defineContent as define } from "@vite-hub/content"\nconst options = { sources: {} }\nconst content = define(options)\nexport default content\n`)).resolves.toBe(false)
-    // Collections that discovery cannot follow keep the section; the editor lists what the runtime has.
     await expect(entryFor(`${imports}const collections = { posts: documents({ path: "posts/*.md", fields: {} }) }\nexport default defineContent({ workspace: "site", collections } satisfies object)\n`)).resolves.toBe(true)
     await expect(entryFor(`${imports}import { collections } from "./collections"\nexport default defineContent({ workspace: "site", collections })\n`)).resolves.toBe(true)
     await expect(entryFor(`${imports}import { options } from "./options"\nexport default defineContent({ ...options })\n`)).resolves.toBe(true)
     await expect(entryFor(`import { createContent } from "./create"\nexport default createContent()\n`)).resolves.toBe(true)
     expect(contentConsoleSection).toMatchObject({ id: "content", view: { kind: "document-editor" }, actions: { module: ownModule(import.meta.url, "runtime/console"), export: "createContentConsoleActions" } })
-    // The dashboard opens at /_vitehub/content; Media shows only when the project enables Blob.
     expect(contentConsoleSection.pages).toEqual([
       { id: "dashboard", label: "Dashboard", icon: "i-lucide-layout-dashboard", index: true, view: { kind: "document-dashboard" } },
       { id: "settings", label: "Settings", icon: "i-lucide-settings-2", group: "Manage", view: { kind: "document-settings" } },

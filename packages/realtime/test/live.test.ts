@@ -703,7 +703,6 @@ describe("identity and authorization", () => {
   it("denies when authorize() returns undefined", async () => {
     const memory = createMemoryAdapter({ page: { body: "Start" } })
     const authorize = vi.fn(({ mode }: RealtimeAuthorizeContext): boolean | undefined => (mode === "write" ? true : undefined))
-    // SAFETY: A JavaScript definition can return undefined, which the type does not allow.
     const server = createTestServer(secured(memory, { authorize: authorize as (context: RealtimeAuthorizeContext) => boolean }))
 
     expect((await server.connect("page", { headers: { "x-user": "ana" } })).closed).toEqual({ code: 403, reason: "rejected" })

@@ -1,3 +1,4 @@
+import { isObject } from "@vite-hub/internal/object"
 /** Dependencies named like this install a wasm build. They are aliases, so the lockfile pins them with the rest. */
 export const aliasPrefix = "vitehub-wasm-"
 
@@ -15,10 +16,6 @@ export function lockedAliases(lockfile: string): Record<string, string> {
   const root = isObject(lock) && isObject(lock.packages) && isObject(lock.packages[""]) ? lock.packages[""] : {}
   const entries = [root.dependencies, root.optionalDependencies].flatMap(field => isObject(field) ? Object.entries(field) : [])
   return Object.fromEntries(entries.filter((entry): entry is [string, string] => entry[0].startsWith(aliasPrefix) && typeof entry[1] === "string"))
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object"
 }
 
 export function sameRecord(a: Record<string, string>, b: Record<string, string>): boolean {

@@ -43,7 +43,6 @@ export interface ConnectDatabaseOptions<TSchema extends Record<string, unknown>>
   openFile?: (path: string) => SqlDriver
 }
 
-/** What a location points to at runtime, with what was read to find it. */
 type Connection =
   | { kind: "d1", binding: string, database: D1Binding }
   | { kind: "url", url: string, authToken?: string }
@@ -58,7 +57,6 @@ export function authTokenVariable(urlVariable: string): string {
   return name === urlVariable ? `${urlVariable}_AUTH_TOKEN` : name
 }
 
-/** A server variable: a Worker binding or `process.env`. */
 function serverEnv(name: string): string | undefined {
   const value: unknown = getActiveCloudflareBinding<unknown>(name) ?? globalThis.process?.env?.[name]
   return typeof value === "string" && value ? value : undefined
@@ -85,7 +83,6 @@ function d1Binding(name: string): D1Binding | undefined {
 
 let warnedPostgres = false
 
-/** The connection of a URL read from `from`. A Postgres URL is unsupported, except where `skipPostgres` skips it. */
 function urlConnection(url: string, authToken: string | undefined, name: string, skipPostgres: boolean): Connection | undefined {
   if (postgresSchemes.test(url)) {
     if (!skipPostgres) throw databaseErrorDiagnostics.DATABASE_UNSUPPORTED_URL({ database: name, value: "a Postgres URL" })
@@ -94,11 +91,9 @@ function urlConnection(url: string, authToken: string | undefined, name: string,
     return
   }
   if (url.startsWith("file:")) return { kind: "file", path: url.slice(5) }
-  // A token in the URL wins, as in the libSQL client.
   return { kind: "url", url, ...(authToken && !/[?&]authToken=/.test(url) ? { authToken } : {}) }
 }
 
-/** The connection that a location points to now, or undefined when its binding or variable is missing. */
 function find(location: DatabaseLocation, name: string): Connection | undefined {
   switch (location.kind) {
     case "d1": {
@@ -148,7 +143,6 @@ function d1Driver(d1: D1Binding): SqlDriver {
     },
     async batch(queries) {
       const results = await d1.batch(queries.map(({ sql, params }) => d1.prepare(sql).bind(...params)))
-      // D1 returns batch rows as objects. Drizzle reads arrays of column values unless it asks for objects.
       return results.map((result, index) => {
         const { method, rowMode } = queries[index]!
         if (method === "run") return []
@@ -202,7 +196,6 @@ export function connectDatabase<TSchema extends Record<string, unknown> = Record
         driver = options.openFile(connection.path)
       }
       else driver = libsqlDriver(connection.url, connection.authToken)
-      // A URL that changes, such as a rotated token, replaces the client.
       if (byKey.size > 8) byKey.clear()
       byKey.set(key, driver)
     }

@@ -34,10 +34,6 @@ function skillName(source: unknown): string | undefined {
   return isRuntimeRecord(source) && typeof source.workspacePath === "string" ? source.workspacePath.split("/")[2] : undefined
 }
 
-/**
- * Skills extend by name. A Skill folder of the Agent replaces the inherited folder with the same name, including its references.
- * The generated Agent registry in `vite.ts` keeps a copy of this rule.
- */
 function extendColocatedAgentSkills(inherited: unknown, skills: ColocatedAgentSkills): ColocatedAgentSkills {
   const ownSkillNames = new Set(Object.values(skills).map(skillName))
   const kept = isRuntimeRecord(inherited) ? Object.entries(inherited).filter(([, source]) => !ownSkillNames.has(skillName(source))) : []
@@ -59,10 +55,8 @@ export function withColocatedAgentSkills<Agent>(agent: Agent, skills: ColocatedA
     return agent
   }
   if (skills && Object.keys(skills).length && inheritedSkills) {
-    // Read the inherited Skills when the Agent runs, so the result follows later changes to the parent.
     let local = skills
     const get = () => extendColocatedAgentSkills(inheritedSkills.call(agent), local)
-    // Keep the inherited accessor once; later discovery replaces only the local set.
     Object.defineProperty(get, discoveredSkillsUpdate, {
       value: (sources: ColocatedAgentSkills | undefined) => { local = sources ?? {} },
     })
@@ -74,8 +68,6 @@ export function withColocatedAgentSkills<Agent>(agent: Agent, skills: ColocatedA
     return agent
   }
   if (!skills || !Object.keys(skills).length) {
-    // Keep inherited Skills getters installed by Agent layers. Only clear a
-    // concrete decoration owned by this definition.
     if (Object.getOwnPropertyDescriptor(agent, colocatedAgentSkillsSymbol)?.get) return agent
     // SAFETY: Runtime object narrowing above guarantees a symbol-keyed property target.
     delete (agent as Record<symbol, unknown>)[colocatedAgentSkillsSymbol]
@@ -83,9 +75,6 @@ export function withColocatedAgentSkills<Agent>(agent: Agent, skills: ColocatedA
   }
   const resolved = Object.create(Object.getPrototypeOf(agent), Object.getOwnPropertyDescriptors(agent))
   const descriptor = { configurable: true, enumerable: true, value: skills }
-  // Keep the source decoration on the original definition. Vite discovery
-  // returns a decorated clone, while runtime-created layers extend the
-  // original definition.
   Object.defineProperty(agent, colocatedAgentSkillsSymbol, descriptor)
   Object.defineProperty(resolved, colocatedAgentSkillsSymbol, descriptor)
   Object.defineProperty(resolved, agentDefinitionSourceSymbol, { configurable: true, value: agent })
@@ -123,7 +112,6 @@ export function agentWithSkills<Agent extends object>(agent: Agent, skills: Reco
   // SAFETY: The copy keeps the prototype and every own property descriptor of the Agent Definition.
   const resolved = Object.create(Object.getPrototypeOf(agent), Object.getOwnPropertyDescriptors(agent)) as Agent
   let discovered: ColocatedAgentSkills | undefined
-  // Discovery updates local sources without replacing the manually composed getter.
   Object.defineProperty(resolved, discoveredSkillsSetter, {
     configurable: true,
     value: (sources: ColocatedAgentSkills | undefined) => { discovered = sources },
@@ -139,7 +127,6 @@ export function agentWithSkills<Agent extends object>(agent: Agent, skills: Reco
   return resolved
 }
 
-// The UTF-8 size of text without encoding it. A lone surrogate encodes as U+FFFD, which takes three bytes.
 function utf8ByteLength(text: string): number {
   let length = 0
   for (const char of text) {

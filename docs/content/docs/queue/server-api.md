@@ -45,7 +45,7 @@ export default defineQueue<{ email: string }>({
 | `id` | `string` | The message id. On the local and postgres providers and on Vercel, it is the `messageId` that `sendQueue()` returned. Cloudflare assigns its own id. |
 | `attempts` | `number` | Number of delivery attempts. |
 | `metadata` | `unknown` | Provider delivery metadata, if any. |
-| `signal` | `AbortSignal` | Aborts when ViteHub enforces the Queue Definition's `timeout`. A host can stop the attempt before the signal aborts. |
+| `signal` | `AbortSignal` | Aborts when ViteHub enforces the Queue Definition's `timeout`, or when the postgres provider finds that another worker took the job's claim ([`QUEUE_CLAIM_LOST`](/docs/queue/limits-and-errors#postgres-delivery)). A host can stop the attempt before the signal aborts. |
 
 `sendQueue()` does not return the handler's result.
 
@@ -143,7 +143,7 @@ Error codes and details are public. Keep credentials, provider responses, and pr
 Call `sendQueue()` in server code, with the payload and the options as separate arguments. This example delays delivery by 60 seconds on any provider.
 
 ```ts [server/api/signup.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'h3'
+import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
 import { sendQueue } from 'vite-hub/queue'
 
 export default defineEventHandler(async (event) => {
@@ -220,7 +220,7 @@ Postgres only. The app needs `driver: 'postgres'`. See [Postgres delivery](/docs
 Pass `transaction` when a job must exist only if your own rows are saved:
 
 ```ts [server/api/orders.post.ts] fragment
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useDatabase } from 'vite-hub/database'
 import { sendQueue } from 'vite-hub/queue'
 

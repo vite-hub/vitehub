@@ -1,12 +1,10 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { ref, watch } from "vue";
 
 import { renameAccountProject } from "../client/project-session";
+import Icon from "./console-icon.vue";
 
-/**
- * Renames an app of the team in the Console. The link, its key, and the app stay the same. Without a name, the Console
- * shows the name that the app reports, from its `package.json`.
- */
 const props = defineProps<{ projectId: string, label: string | null, reported: string }>();
 const open = defineModel<boolean>("open", { required: true });
 
@@ -27,7 +25,6 @@ async function save(): Promise<void> {
   problem.value = undefined;
   try {
     await renameAccountProject(props.projectId, name.value);
-    // The page loads again where it is, so every place that shows the name updates.
     window.location.reload();
   }
   catch (error) {
@@ -59,8 +56,8 @@ async function save(): Promise<void> {
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton color="neutral" variant="ghost" label="Cancel" :disabled="busy" @click="open = false" />
-        <UButton type="submit" form="vitehub-account-rename" label="Save" :loading="busy" :disabled="name.trim() === (label ?? '')" />
+        <Button data-variant="ghost" data-size="sm" :disabled="busy" @click="open = false"><span data-slot="label">Cancel</span></Button>
+        <Button form="vitehub-account-rename" data-variant="solid" data-size="sm" type="submit" :disabled="(name.trim() === (label ?? '')) || busy" :aria-busy="busy || undefined"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Save</span></Button>
       </div>
     </template>
   </UModal>

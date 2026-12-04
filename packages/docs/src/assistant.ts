@@ -18,8 +18,6 @@ export type { DocsRateLimitOptions } from "./assistant-shared.ts"
  */
 export const docsAssistant: WorkspaceAgentDefinition = defineDocsAssistant(codexDriver({
   gateway: chatgpt(),
-  // Readers cannot approve provider actions. Codex works without prompts in its sandbox, and the read-only
-  // Workspace discards every file change after the Invocation.
   permissions: "allow-edits-unattended",
   instructions: docsInstructions,
 }))

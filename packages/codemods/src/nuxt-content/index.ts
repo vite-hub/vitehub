@@ -23,7 +23,6 @@ const ignored = ["**/node_modules/**", "**/.nuxt/**", "**/.output/**", "**/dist/
 const nuxtContentDefaultExcludes = ["**/.DS_Store", "**/*.tmp", "**/*.tmp.*", "**/*~", "**/.#*", "**/~*"]
 const guide = "https://vitehub.dev/docs/content/get-started"
 
-/** Nuxt Content reads that have no one-to-one ViteHub Content call. */
 const readFollowUps: Array<[RegExp, string]> = [
   [/\bqueryCollection\s*\(/, "queryCollection() is Nuxt Content's query builder. Read a page with content.get(path) from server/content.ts, or createContentClient().get(path) from vite-hub/content/client in app code."],
   [/\bqueryCollection(?:Navigation|ItemSurroundings|SearchSections)\s*\(/, "ViteHub Content has no navigation, surroundings, or search sections helper. Build them from content.list(), or use @vite-hub/docs for a docs site."],
@@ -32,7 +31,6 @@ const readFollowUps: Array<[RegExp, string]> = [
 
 interface Collection {
   name: string
-  /** Source of the `glob()` options. */
   glob: string
   schema?: string
   schemaNode?: Node
@@ -135,7 +133,6 @@ function readCollections(file: string, code: string, program: File, style: CodeS
       if (option.type !== "ObjectProperty") throw codemodError(`${file}:${line(option)}: Migrate computed options of collection ${name} by hand.`)
       const key = keyName(option.key, option.computed)
       if (key === "schema") {
-        // Keep the lines of the schema, relative to the line of its property.
         const indent = indentAt(code, start(option))
         collection.schema = code.slice(start(option.value), end(option.value)).split("\n").map((text, index) => index && text.startsWith(indent) ? text.slice(indent.length) : text).join("\n")
         collection.schemaNode = option.value
@@ -167,7 +164,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
   const style = detectStyle(code, program)
   const collections = readCollections(file, code, program, style, followUps)
 
-  // server/content.ts keeps the app's own imports, such as a shared schema, and takes z from zod.
   const quote = (value: string) => quoteString(value, style)
   const semicolon = style.semicolons ? ";" : ""
   const schemas = collections.some(collection => collection.schema)
@@ -205,7 +201,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
   for (const statement of program.program.body) {
     if (statement.type !== "ImportDeclaration" || statement.source.value === moduleName) continue
     const text = code.slice(start(statement), end(statement))
-    // A relative import moves one folder down, into server/.
     imports.push(statement.source.value.startsWith(".") ? text.replace(statement.source.value, posix.join("..", statement.source.value)) : text)
   }
   const indent = style.indent
@@ -223,7 +218,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
   }
   const edits: FileEdit[] = [{ path: file, before: code, after: null }, { path: target, before: undefined, after: definition }]
 
-  // nuxt.config.
   const editor = new ConfigEditor(config)
   const removed = new Set<Node>()
   const contentOptions = findProperty(config.root, "content")
@@ -235,14 +229,12 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
   const rootEntries = useViteHubModule(editor, config, findModuleEntry(config, moduleName) ? moduleName : undefined)
   const added = addViteHubOptions(editor, config, { options: [], rootEntries, removedRootProperties: removed })
   editor.removeUnusedBindings()
-  // A removed root property between two blank lines leaves one of them.
   const configOutput = editor.output.toString()
   const configCode = config.code.includes("\n\n\n") ? configOutput : configOutput.replace(/\n{3,}/g, "\n\n")
   assertModuleRemoved(config.fileName, configCode, moduleName)
   edits.unshift({ path: config.fileName, before: config.code, after: configCode })
   if (added.hostNote) followUps.unshift({ file: config.fileName, line: createLineResolver(configCode)(["vitehub", "host"]), message: added.hostNote })
 
-  // Reads in app and server code.
   for (const source of (await glob(["**/*.{vue,ts,mts,js,mjs}"], { cwd, ignore: [...ignored, "nuxt.config.*", "content.config.*", "**/*.d.ts"] })).sort()) {
     const lines = (await readFile(join(cwd, source), "utf8")).split("\n")
     lines.forEach((text, index) => {
@@ -273,7 +265,6 @@ export const nuxtContent: Codemod = {
   description: "Move Nuxt Content collections from content.config.ts to ViteHub Content Sources through vite-hub/nuxt.",
   usage: "[dir]",
   async detect(context) {
-    // A Docus site moves with the docus codemod, which keeps its pages and theme.
     if (await docus.detect(context)) return undefined
     if (!existsSync(join(context.cwd, "content.config.ts")) && !(await glob(["content.config.{mts,js,mjs}"], { cwd: context.cwd })).length) return undefined
     return detectNuxtModule(context.cwd, moduleName)

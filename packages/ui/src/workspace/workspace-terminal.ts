@@ -7,16 +7,10 @@ export type WorkspaceTerminalOutput = readonly string[] & { readonly offset?: nu
 
 let colorProbe: CanvasRenderingContext2D | null | undefined;
 
-/**
- * A CSS color as `#rrggbbaa`. xterm parses only hex and `rgb()` itself, and it refuses translucent colors in other
- * formats, but the tokens are `oklch()` and `color-mix()`. A canvas reads any CSS color as RGBA bytes. Without a canvas,
- * as on the server or in a test DOM, the color stays as it is.
- */
 function toHex(color: string) {
   colorProbe ??= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   if (!colorProbe) return color;
   colorProbe.clearRect(0, 0, 1, 1);
-  // A color that the canvas cannot read leaves the fill transparent, so the color stays as it is.
   colorProbe.fillStyle = "transparent";
   colorProbe.fillStyle = color;
   colorProbe.fillRect(0, 0, 1, 1);
@@ -30,7 +24,6 @@ function cssColor(element: HTMLElement, name: string) {
   return value ? toHex(value) : undefined;
 }
 
-/** The colors of the terminal, from the `--vh-ws-*` tokens of styles.css, which follow the theme and the color mode. */
 function terminalTheme(element: HTMLElement) {
   return {
     background: cssColor(element, "--vh-ws-terminal-bg"),
@@ -69,7 +62,6 @@ export const WorkspaceTerminal = defineComponent({
           terminal.reset();
           cursor = undefined;
         }
-        // Eviction changes the head of the array, but the cursor still identifies unwritten characters.
         let skip = Math.max(0, (cursor ?? output.offset) - output.offset);
         for (const chunk of output) {
           if (skip < chunk.length) terminal.write(chunk.slice(skip));
@@ -108,12 +100,10 @@ export const WorkspaceTerminal = defineComponent({
       terminal.open(element);
       terminal.textarea?.setAttribute("aria-label", props.label);
       terminal.onData(data => emit("input", data));
-      // A hidden tab has no size. Fit again when it shows.
       observer = new ResizeObserver(() => {
         if (element.clientWidth > 0 && element.clientHeight > 0) fit.fit();
       });
       observer.observe(element);
-      // xterm paints with the colors it gets, so read them again when the color mode class of the page changes.
       themeObserver = new MutationObserver(() => {
         if (terminal) terminal.options.theme = terminalTheme(element);
       });

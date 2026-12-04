@@ -85,7 +85,6 @@ export function createGitHubRequiredCheckPolicyReader(
   };
   return {
     read: readPolicy,
-    /** Discard cached and in-flight results. Call after a protection or ruleset change. */
     invalidate(repository?: string, branch?: string) {
       for (const key of new Set([...cache.keys(), ...active.keys()])) {
         const [repo, ref] = key.split("\0");
@@ -101,10 +100,8 @@ export function createGitHubRequiredCheckPolicyReader(
   };
 }
 
-/** Reads one required check, or returns why the policy is unknown. */
 function requiredCheck(check: RequiredCheck): GitHubRequiredCheck | string {
   if (typeof check.name !== "string" || !check.name.trim()) return "Invalid required-check name";
-  // GitHub reports app ID -1 for a classic check that any app may report.
   if (check.appId !== undefined && (typeof check.appId !== "string" || !/^-?\d+$/.test(check.appId))) return "Invalid required-check app ID";
   const appId = check.appId === undefined || check.appId === "-1" ? null : Number(check.appId);
   if (appId !== null && (!Number.isSafeInteger(appId) || appId < 0)) return "Invalid required-check app ID";
@@ -166,7 +163,7 @@ export function evaluateGitHubRequiredChecks(
   evidence: GitHubCheckEvidence,
 ): {
   state: GitHubRequiredCheckState;
-  checks: Array<GitHubRequiredCheck & { state: GitHubRequiredCheckState }>;
+  checks: Array<GitHubRequiredCheck & { state: GitHubRequiredCheckState; cancelled?: true }>;
   missing: string[];
 } {
   if (
@@ -178,7 +175,7 @@ export function evaluateGitHubRequiredChecks(
     return { state: "unknown", checks: [], missing: [] };
   const missing: string[] = [];
   const checks = policy.required.map(
-    (required): GitHubRequiredCheck & { state: GitHubRequiredCheckState } => {
+    (required) => {
       const runs = evidence.checkRuns
         .filter(
           (value) =>
@@ -191,8 +188,9 @@ export function evaluateGitHubRequiredChecks(
         .filter((value) => value.sha === evidence.headSha && value.context === required.context)
         .sort((a, b) => b.id - a.id)[0];
       const states: GitHubRequiredCheckState[] = [];
-      if (runs[0]) states.push(stateOfCheck(runs[0]));
-      // Both record types must pass. REST statuses cannot prove their source App.
+      const run = runs[0];
+      const runState = run && stateOfCheck(run);
+      if (runState) states.push(runState);
       if (status)
         states.push(
           status.state === "pending"
@@ -207,11 +205,12 @@ export function evaluateGitHubRequiredChecks(
       return {
         ...required,
         state: states.length ? combine(states) : "pending",
+        ...(runState === "failed" && run?.conclusion?.toLowerCase() === "cancelled"
+          ? { cancelled: true as const }
+          : {}),
       };
     },
   );
-  // Without required checks, every current-head check gates the merge while it runs.
-  // Failures do not block here; the merge gate asks for their assessment.
   const newest = new Map<string, GitHubCheckRun>();
   for (const value of evidence.checkRuns) {
     if (value.head_sha !== evidence.headSha) continue;

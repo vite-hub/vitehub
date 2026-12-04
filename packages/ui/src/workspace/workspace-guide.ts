@@ -26,15 +26,12 @@ export const WorkspaceGuide = defineComponent({
     const body = ref<HTMLElement | null>(null);
     const nav = ref<HTMLElement | null>(null);
 
-    // Back leaves the footer on the first step and Next on the last. Focus then goes to the control that is left at the
-    // end of the move: the first one after Back, the last one (Next or the finish action) after Next.
     function move(index: number) {
       const forward = index > current.value;
       go(index);
       keepFocus(() => nav.value, controls => forward ? controls.at(-1) : controls[0]);
     }
 
-    // A new step starts at its top.
     watch(current, () => body.value?.scrollTo?.({ top: 0 }));
 
     return () => {
@@ -45,7 +42,6 @@ export const WorkspaceGuide = defineComponent({
       const title = props.title ?? props.steps[index]?.title;
       const slotProps = { next: () => move(index + 1), previous: () => move(index - 1), step: index, total };
 
-      // One step has no Back or Next, but a page's footer or finish action still shows. No steps yet has no finish action.
       const content = slots.footer?.(slotProps) ?? (total > 1
         ? [
             previous

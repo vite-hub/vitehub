@@ -24,7 +24,6 @@ export function setActiveProviderSandbox(context: AgentInvocationContextStore, s
   }
 }
 
-/** Environment names that a Sandbox runtime owns. The relay never forwards them. */
 const sandboxRuntimeEnvironmentKeys = new Set([
   "CODEX_HOME",
   "HOME",
@@ -156,7 +155,6 @@ export async function startProviderSandboxRelay(options: ProviderSandboxRelayOpt
   const server: Server = createServer({ allowHalfOpen: true }, (socket) => {
     sockets.add(socket)
     socket.once("close", () => sockets.delete(socket))
-    // A launcher can disconnect at any time. Socket errors close the connection and do not reach the host process.
     socket.on("error", () => socket.destroy())
     const handler = handleRelayConnection(socket, token, options, processes).catch(() => { socket.destroy() })
     handlers.add(handler)
@@ -179,8 +177,6 @@ export async function startProviderSandboxRelay(options: ProviderSandboxRelayOpt
     launcher: launcherPath,
     close() {
       return closing ??= (async () => {
-        // SandboxProcess.kill() may wait for a provider that traps SIGTERM. Keep the
-        // relay bounded so the owning Sandbox session can run its escalation path.
         const killing = Promise.all([...processes].map(child => child.kill().catch(() => undefined)))
         await Promise.race([killing, boundedRelayCleanup()])
         for (const socket of sockets) socket.destroy()
@@ -212,10 +208,6 @@ async function handleRelayConnection(
   const workspacePath = options.sandbox.workspace?.path
   const mirrorsLocalRoot = workspacePath === options.localRoot
   const mirrorsLocalCwd = workspacePath === options.localCwd
-  // An authoritative Sandbox cwd can point at a separate host checkout. In that
-  // case provider paths are anchored at the local provider cwd, while the
-  // process itself starts in the Sandbox session cwd. Only a Sandbox workspace that
-  // mirrors localRoot can preserve a nested provider suffix.
   const mappingRoot = workspacePath === undefined || (!mirrorsLocalRoot && !mirrorsLocalCwd)
     ? options.localCwd || options.localRoot
     : workspacePath
@@ -263,7 +255,6 @@ async function handleRelayConnection(
     socket.end(exitFrame(127))
     return
   }
-  // The launcher can disconnect while a remote Sandbox starts the process. Stop the process that nobody reads.
   if (disconnected) {
     await child.kill().catch(() => undefined)
     return
@@ -285,8 +276,6 @@ async function handleRelayConnection(
   }
   const inputForwarding = new AbortController()
   const forwardInput = pipeRelayInput(socket, input, stdin, mapText, inputForwarding.signal)
-  // A broken stdin transport can otherwise leave a provider blocked waiting for input.
-  // Terminate the child so its wait settles and the relay can report the failure.
   void forwardInput.catch(() => child.kill().catch(() => undefined))
   let stderrBytes = 0
   let stderrTail = Buffer.alloc(0)
@@ -309,8 +298,6 @@ async function handleRelayConnection(
       socket.off("close", onClose)
     }
   })
-  // The provider can exit while the provider runtime keeps its input open.
-  // Input forwarding stops at exit, so the relay does not wait for input that the provider no longer reads.
   const [, , exit] = await Promise.all([
     forward(child.stdout, frameStdout),
     forward(child.stderr, frameStderr),
@@ -353,7 +340,6 @@ async function readRelayHeader(socket: Socket, token: string) {
       reject(invalidRelayConnection())
     }
     socket.on("data", onData)
-    // A launcher that disconnects before it sends the header emits 'close' without 'end'.
     socket.once("end", onEnd)
     socket.once("close", onEnd)
     socket.once("error", reject)
@@ -387,7 +373,6 @@ function sameToken(received: string, expected: string) {
   return left.byteLength === right.byteLength && timingSafeEqual(left, right)
 }
 
-/** Forward provider input line by line so local paths map to Sandbox paths without splitting a path. */
 async function pipeRelayInput(
   socket: Socket,
   initial: Buffer,
@@ -413,7 +398,6 @@ async function pipeRelayInput(
   })
   const onAbort = () => {
     stop?.()
-    // Pending writes to a process that exited can wait forever. Abort the writer so they settle.
     void writer.abort(signal.reason).catch(() => undefined)
   }
   if (signal.aborted) onAbort()
@@ -429,8 +413,6 @@ async function pipeRelayInput(
   }
   try {
     if (initial.byteLength) await Promise.race([push(initial), stopped])
-    // The relay can send its header, input, and end of input before the Sandbox process starts.
-    // In that case the socket already emitted 'end' while readRelayHeader held it paused.
     if (!signal.aborted && !socket.readableEnded && !socket.destroyed) {
       await Promise.race([stopped, new Promise<void>((resolve, reject) => {
         fail = reject
@@ -455,7 +437,6 @@ async function pipeRelayInput(
   finally {
     signal.removeEventListener("abort", onAbort)
     socket.off("data", onData)
-    // Discard input that arrives after the process exited, so the socket can finish closing.
     if (signal.aborted && !socket.destroyed) socket.resume()
   }
 }
@@ -506,8 +487,6 @@ export function providerSandboxEnvironment(options: {
   const selected: Record<string, string> = {}
   for (const [name, value] of Object.entries(options.received)) {
     if (!environmentNamePattern.test(name) || sandboxRuntimeEnvironmentKeys.has(name)) continue
-    // Values added by the provider runtime, such as the MCP bearer token, are forwarded.
-    // Host values, such as PATH, stay on the host unless driver.env names them.
     if (name === "VITEHUB_MCP_BEARER_TOKEN" || explicit.has(name) || (options.prepared[name] === undefined && options.host[name] === undefined)) selected[name] = value
   }
   return selected

@@ -20,6 +20,7 @@ pnpm vitehub database migrate
 - Run both from the Database project root, also when Nuxt uses `app/`. The CLI finds Drizzle Kit in your dependencies or in `vite-hub`.
 - URLs and tokens can be literals or runtime env declarations. Remote libSQL uses the Turso dialect.
 - `generate` and `--dry-run` never create the database file.
+- When a Definition declares tables and its folder has no migrations, `migrate` and `reset` change nothing and fail with `DATABASE_MIGRATIONS_MISSING`. Run `generate` first.
 - A Drizzle Kit 0.x folder needs [`vitehub database up`](#upgrade-to-drizzle-10) once. A ledger row that would get two folder names stops the upgrade. Repair it on a copy first.
 
 `--dry-run` prints the pending SQL. `migrate` refuses data loss with `DATABASE_MIGRATION_DATA_LOSS`, and `--dry-run` exits with code 1. Data loss is `DROP TABLE`, `DROP SCHEMA`, a column drop, `TRUNCATE`, `DELETE` without `WHERE`, or a SQLite rebuild that does not copy every column of the previous snapshot.
@@ -35,7 +36,7 @@ pnpm vitehub database migrate
 To accept it, back up and run `migrate --allow-data-loss`, which also skips the check.
 
 ::details{summary="Tables the data loss check skips"}
-The check skips tables that an earlier migration in the run created or dropped, but not a SQLite rebuild. On Postgres, the skip needs schema-qualified names, and `TRUNCATE` needs `ONLY` and no `CASCADE`. After a SQLite temporary table, later losses stay in the check.
+The check skips tables that an earlier migration in the run created or dropped, but not a SQLite rebuild. On Postgres, a name without a schema counts until the run drops or renames the table, or runs a statement that can change the search path, and `TRUNCATE` needs `ONLY` and no `CASCADE`. After a SQLite temporary table, later losses stay in the check.
 ::
 
 | Database | The check reads |
@@ -110,7 +111,7 @@ pnpm vitehub database generate --hints '[{"type":"rename","kind":"column","from"
 
 ### Tables that ViteHub owns
 
-ViteHub packages name their tables `vitehub_<name>`, and some create them with their own SQL, such as the sends of [Comments](/docs/comments/send). When the migration history has a `vitehub_` table that your Definitions do not declare, `generate` keeps it out of the diff: it writes no `DROP` or `ALTER` for it, and does not offer it as the old name of a rename. The migration history still records the table. To remove such a table, use `generate --custom --schema-snapshot`, then write the `DROP TABLE` in the migration. `--schema-snapshot` records the current Definitions without automatic table protection, so keep every table you intend to retain in those Definitions for this command.
+ViteHub packages name their tables `vitehub_<name>`, and some create them with their own SQL, such as the threads of [Comments](/docs/comments/server-api). When the migration history has a `vitehub_` table that your Definitions do not declare, `generate` keeps it out of the diff: it writes no `DROP` or `ALTER` for it, and does not offer it as the old name of a rename. The migration history still records the table. To remove such a table, use `generate --custom --schema-snapshot`, then write the `DROP TABLE` in the migration. `--schema-snapshot` records the current Definitions without automatic table protection, so keep every table you intend to retain in those Definitions for this command.
 
 ### Upgrade to Drizzle 1.0
 

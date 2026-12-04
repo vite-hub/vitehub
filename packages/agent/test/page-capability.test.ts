@@ -21,7 +21,6 @@ function tools(options: { header?: string, context?: Record<string, unknown>, re
   const capability = page(options.options)
   if (!(capability.tools instanceof Function)) throw new Error("page() must resolve its tools for each run")
   const request = new Request("https://app.example.com/_vitehub/agents/settings/chat", { headers: options.header ? { "x-vitehub-page": options.header } : {} })
-  // SAFETY: The page tools read only the fields this context sets.
   return capability.tools({
     capabilities: { realtime: options.realtime },
     invoker: { id: "invoker-1", kind: "user", ...(options.user ? { meta: { authUserId: options.user } } : {}) },
@@ -333,9 +332,7 @@ describe("connectPage()", () => {
   it("names the fix for a bridge in place of createAgent, and for nothing to join with", () => {
     vi.stubGlobal("window", {})
     const page = settings()
-    // SAFETY: A JavaScript caller can pass the bridge itself, which the types refuse.
     expect(() => connectPage(page.value as never, { join: vi.fn() })).toThrow(expect.objectContaining({ code: "AGENT_R1051" }))
-    // SAFETY: A JavaScript caller can leave out `join`, which the types require.
     expect(() => connectPage(page.create, {} as never)).toThrow(expect.objectContaining({ code: "AGENT_R1046" }))
   })
 })

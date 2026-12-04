@@ -13,8 +13,6 @@ function sanitizeString(value: string): string {
         url.password = ''
         url.hash = ''
         if (url.origin === configuredConsoleOrigin() && url.pathname === '/open') {
-          // Rebuild only validated destinations. Log strings can contain arbitrary outer queries, and even
-          // generated links may carry query credentials inside their encoded Console path.
           const project = normalizeConsoleProjectUrl(url.searchParams.get('project') ?? '')
           const path = normalizeConsolePath(url.searchParams.get('path') ?? '')?.split(/[?#]/)[0]
           if (project && path) return hostedConsoleUrl(project, path)

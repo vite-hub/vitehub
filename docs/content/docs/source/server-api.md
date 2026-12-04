@@ -68,7 +68,7 @@ export default github({
 ```
 
 ```ts [server/api/handbook.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useSource } from 'vite-hub/source'
 
 export default defineEventHandler(async () => {

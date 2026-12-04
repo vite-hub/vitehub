@@ -59,7 +59,6 @@ function labeller() {
   return { agent, label, get runContext() { return runContext } }
 }
 
-/** One `channels.replay` call through the Console RPC. */
 async function replay(input: unknown, headers: Record<string, string> = {}, sign: (request: Request) => Promise<Request> = async request => request): Promise<{ body: Record<string, unknown>, status: number }> {
   const response = await handleConsoleRpcRequest(await sign(new Request("https://app.test/_vitehub/rpc", {
     body: operationRpcBody("channels.replay", input),

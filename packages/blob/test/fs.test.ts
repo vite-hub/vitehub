@@ -20,7 +20,6 @@ describe("fs blob driver", () => {
   ])("keeps sidecar names bounded for pathname %s", async (pathname) => {
     const base = await mkdtemp(join(tmpdir(), "vitehub-blob-fs-"))
     tempDirs.push(base)
-    // The payload path fits the filesystem even when its Base64 sidecar does not.
     await mkdir(dirname(join(base, pathname)), { recursive: true })
     await writeFile(join(base, pathname), "external")
     const driver = createDriver({ base, driver: "fs" })

@@ -40,7 +40,6 @@ const reviewPushBudgetSchema = v.object({ count, heads: v.array(v.string()), min
  */
 export interface ReviewPushBudget { count: number; heads: string[]; minorHeads?: string[] }
 export function parseReviewPushBudget(value: unknown): ReviewPushBudget { return v.parse(reviewPushBudgetSchema, value) }
-/** Heads kept per PR. Older heads cannot return, so they need no record. */
 const reviewPushHeads = 20
 /**
  * The review push record after a pass. A push receipt adds its head once and counts it when it is
@@ -81,7 +80,6 @@ const dailyPassBudgetSchema = v.object({ passes: v.array(count), human: v.option
 export interface DailyPassBudget { passes: number[]; human?: number; exemptions: string[] }
 export function parseDailyPassBudget(value: unknown): DailyPassBudget { return v.parse(dailyPassBudgetSchema, value) }
 const day = 24 * 60 * 60_000
-/** Exemption keys kept per PR. Each names a head, so older keys cannot match again. */
 const dailyPassExemptions = 20
 /** The record after a pass starts the model at `now`. Passes older than 24 hours leave the window. */
 export function nextDailyPassBudget(budget: DailyPassBudget | undefined, now: number, human: number | undefined, exemption?: string): DailyPassBudget {
@@ -95,11 +93,9 @@ export function dailyPassResumeAt(budget: DailyPassBudget | undefined, limit: nu
   const passes = (budget?.passes ?? []).filter(at => at > now - day).sort((left, right) => left - right)
   return passes.length < limit ? undefined : passes[passes.length - limit]! + day
 }
-/** Whether a pass may push under `dailyPushBudget`, and when the next push may happen when it may not. */
 type RepairPushAllowance =
   | { allowed: true; count: number; spaced?: true }
   | { allowed: false; count: number; nextAt: number }
-/** Past the push budget, a PR with failing required checks may push this long after its last push. */
 const ciRepairPushSpacing = 2 * 60 * 60_000
 /**
  * Whether a pass may push, given the times of the PR's repair pushes. A conflict repair and a PR with a

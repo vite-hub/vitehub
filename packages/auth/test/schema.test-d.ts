@@ -1,9 +1,9 @@
 import { eq } from "drizzle-orm"
-import { pgTable, text as pgText } from "drizzle-orm/pg-core"
+import { pgTable, text as pgText, uuid } from "drizzle-orm/pg-core"
 import { sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { describe, expectTypeOf, it } from "vitest"
 
-import { authPostgresRelations, authPostgresSchema, authSqliteRelations, authSqliteSchema, createAuthPostgresSchema, createAuthRelations, createAuthSqliteSchema } from "../src/schema.ts"
+import { authPostgresSchema, authSqliteSchema, createAuthPostgresSchema, createAuthSqliteSchema } from "../src/schema.ts"
 
 import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core"
 
@@ -40,6 +40,21 @@ describe("Auth table types", () => {
     expectTypeOf<typeof authSqliteSchema.passkey.$inferInsert>().toHaveProperty("counter").toEqualTypeOf<number>()
   })
 
+  it("types `uuid` IDs and references for `generateId: \"uuid\"` on Postgres", () => {
+    const { session, user } = createAuthPostgresSchema({ generateId: "uuid", plugins: ["twoFactor"] })
+    const order = pgTable("order", {
+      userId: uuid("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    })
+    expectTypeOf(order.userId).not.toBeAny()
+    expectTypeOf(user.id._.dataType).toEqualTypeOf<"string uuid">()
+    expectTypeOf(session.userId._.dataType).toEqualTypeOf<"string uuid">()
+    expectTypeOf(session.token._.dataType).toEqualTypeOf<"string">()
+    expectTypeOf(createAuthPostgresSchema({ generateId: "uuid", plugins: ["twoFactor"] }).twoFactor.userId._.dataType).toEqualTypeOf<"string uuid">()
+    expectTypeOf<typeof user.$inferInsert>().toHaveProperty("id").toEqualTypeOf<string | undefined>()
+    expectTypeOf(authPostgresSchema.user.id._.dataType).toEqualTypeOf<"string">()
+    expectTypeOf(createAuthPostgresSchema({}).session.userId._.dataType).toEqualTypeOf<"string">()
+  })
+
   it("types app queries on the Auth tables", async () => {
     const db = {} as SQLiteAsyncDatabase<"async", unknown>
     const { member, user } = authSqliteSchema
@@ -48,7 +63,6 @@ describe("Auth table types", () => {
   })
 
   it("types the additional fields and plugin tables of the generated schema", async () => {
-    // `.vitehub/auth/schema.ts` passes the fields of `server/auth.ts` as a literal, as ViteHub Brief declares them.
     const schema = createAuthSqliteSchema({
       plugins: ["apiKey", "twoFactor"],
       additionalFields: {
@@ -103,42 +117,5 @@ describe("Auth table types", () => {
     expectTypeOf(createAuthPostgresSchema({ plugins: conditional }).user).not.toHaveProperty("twoFactorEnabled")
     expectTypeOf(createAuthSqliteSchema({ additionalFields: optionalModel }).user).not.toHaveProperty("language")
     expectTypeOf(createAuthPostgresSchema({ additionalFields: optionalField }).user).not.toHaveProperty("language")
-  })
-
-  it("types Drizzle v1 relations for core, twoFactor, and additional fields", async () => {
-    const db = {} as SQLiteAsyncDatabase<"async", unknown, typeof authSqliteRelations>
-    const session = await db.query.session.findFirst({ with: { user: true } })
-    expectTypeOf(session?.user?.email).toEqualTypeOf<string | undefined>()
-    expectTypeOf(authPostgresRelations.member.relations).toHaveProperty("organization")
-    expectTypeOf(authSqliteRelations).not.toHaveProperty("twoFactor")
-
-    const extendedOptions = {
-      plugins: ["twoFactor"],
-      additionalFields: {
-        session: {
-          invitedBy: { type: "string", references: { model: "user", field: "id" } },
-        },
-      },
-    } as const
-    const extendedSchema = createAuthSqliteSchema(extendedOptions)
-    const extendedRelations = createAuthRelations(extendedSchema, extendedOptions)
-    expectTypeOf(extendedRelations.twoFactor.relations).toHaveProperty("user")
-    expectTypeOf(extendedRelations.user.relations).toHaveProperty("twoFactors")
-    const extendedDb = {} as SQLiteAsyncDatabase<"async", unknown, typeof extendedRelations>
-    const userRow = await extendedDb.query.user.findFirst({ with: { sessions: true, sessionsByInvitedBy: true, twoFactors: true } })
-    expectTypeOf(userRow?.sessions[0]?.token).toEqualTypeOf<string | undefined>()
-    expectTypeOf(userRow?.sessionsByInvitedBy[0]?.invitedBy).toEqualTypeOf<string | null | undefined>()
-    const sessionRow = await extendedDb.query.session.findFirst({ with: { user: true, invitedByUser: true } })
-    expectTypeOf(sessionRow?.user?.email).toEqualTypeOf<string | undefined>()
-    expectTypeOf(sessionRow?.invitedByUser?.email).toEqualTypeOf<string | undefined>()
-
-    const collidingOptions = { additionalFields: { user: { accounts: { type: "string" } } } } as const
-    const collidingSchema = createAuthSqliteSchema(collidingOptions)
-    const collidingRelations = createAuthRelations(collidingSchema, collidingOptions)
-    expectTypeOf(collidingRelations.user.relations).not.toHaveProperty("accounts")
-    expectTypeOf(collidingRelations.user.relations).toHaveProperty("sessions")
-    const collidingDb = {} as SQLiteAsyncDatabase<"async", unknown, typeof collidingRelations>
-    // @ts-expect-error user.accounts is a column, so the accounts relation is omitted
-    await collidingDb.query.user.findFirst({ with: { accounts: true } })
   })
 })

@@ -55,9 +55,7 @@ function deploymentRuntimeModules(): Map<string, string> {
       `export { decodeColocatedAgentSkills, withColocatedAgentSkills } from ${JSON.stringify(join(import.meta.dirname, "../src/internal/colocated-agent-skills.ts"))}`,
       `export { inheritAgentLayerOptions } from ${JSON.stringify(join(import.meta.dirname, "../src/agent-layers.ts"))}`,
       `export { resolveAgentInspectionMetadata, workspaceAgentOwnsWorkspaceDefinition, workspaceDefinitionFromOptions } from ${JSON.stringify(join(import.meta.dirname, "../src/workspace-agent.ts"))}`,
-      // The generated SQLite-state route builds its webhook warm-up at module load (#2628).
       `export { createAgentWebhookWarmup } from ${JSON.stringify(join(import.meta.dirname, "../src/server/webhook-warmup.ts"))}`,
-      // The generated route installs the Channel reader for the Console.
       `export { installChannelsConsoleHost } from ${JSON.stringify(join(import.meta.dirname, "../src/channels-console-host.ts"))}`,
       `export { markDiscoveredAgentName, resetPublicUrlAgentNames, withDiscoveredAgentName } from ${JSON.stringify(join(import.meta.dirname, "../src/internal/discovered-agent-name.ts"))}`,
       `export { namedChannelHosts } from ${JSON.stringify(join(import.meta.dirname, "../src/internal/named-channels.ts"))}`,
@@ -313,7 +311,6 @@ async function createDeploymentRuntimeFixture(
         headers: { "content-type": "application/json", "x-hub-signature-256": "sha256=original-signature" },
         method,
       })
-      // The route is a Fetchable. Outside Nitro, its Standard Context reads the host lifetime from `request.waitUntil`.
       Object.assign(request, {
         waitUntil(task: Promise<unknown>) {
           waitUntilTasks.push(task)

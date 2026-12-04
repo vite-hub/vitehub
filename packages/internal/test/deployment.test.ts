@@ -88,7 +88,6 @@ describe("built-in deployment plans", () => {
     expect(findProviderHostConflict("vercel", { VERCEL: "1" })).toBeUndefined()
     expect(findProviderHostConflict("node", {})).toBeUndefined()
     expect(findProviderHostConflict("node", { VERCEL: " " })).toBeUndefined()
-    // A host variable selects the host on purpose.
     expect(findProviderHostConflict("node", { VERCEL: "1", VITEHUB_HOST: "node" })).toBeUndefined()
     expect(findProviderHostConflict("node", { NETLIFY: "true", NITRO_PRESET: "node-server" })).toBeUndefined()
   })
@@ -142,7 +141,6 @@ describe("built-in deployment plans", () => {
       { path: "env.server.token", names: ["VITEHUB_TOKEN", "VENDOR_TOKEN"], required: true, secret: true, hasDefault: false },
       { names: ["DIRECT_URL"], required: false, secret: false, hasDefault: true },
     ]
-    // A value that reaches the entry at runtime must not reach the manifest.
     const leaked = { ...env[0]!, value: "canary-value-91b0" }
 
     await finalizeDeploymentPlanOutput({ env: [leaked, env[1]!], plan, rootDir })

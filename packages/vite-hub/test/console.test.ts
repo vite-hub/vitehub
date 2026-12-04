@@ -859,7 +859,6 @@ describe("Agent invocation console", () => {
         schedule: { projectRoot: "packages/schedule" },
         workspace: { projectRoot: "packages/workspace" },
       })
-      // SAFETY: Vite plugin options form a recursive array, and this test narrows each flattened candidate structurally before using it as a plugin.
       const pluginCandidates = (plugins as unknown[]).flat(Infinity)
       const plugin = pluginCandidates.find((candidate): candidate is Plugin => Boolean(candidate && typeof candidate === "object" && "name" in candidate && candidate.name === "vite-hub/console"))
       if (!plugin) throw new TypeError("Expected the ViteHub Console plugin.")
@@ -1037,8 +1036,10 @@ describe("Agent invocation console", () => {
       access: { routes: [] },
       basePath: "/api/auth",
       definition: { handler: "/server/auth.ts", name: "default", source: "server-auth" },
+      projectRoot: root,
       rootDir: root,
       route: "/api/auth",
+      sources: [{ file: "/server/auth.ts", name: "server/auth.ts", plugins: [], fields: [] }],
       tables: false,
     }
     try {
@@ -3138,15 +3139,13 @@ describe("Agent invocation console", () => {
 
   it("keeps vite-hub in server environments only", async () => {
     const plugin = consoleInvocationRootPlugin()
-    // SAFETY: The console plugin declares this environment predicate on its Vite Plugin contract.
     const applyToEnvironment = plugin.applyToEnvironment as NonNullable<typeof plugin.applyToEnvironment>
-    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- SAFETY: This test invokes a Vite object hook with focused arguments.
+    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
     const configEnvironment = plugin.configEnvironment as unknown as (
       name: string,
       config: { consumer: "client" | "server" },
     ) => unknown
 
-    // SAFETY: The focused test input provides the only environment field read by the predicate.
     expect(await applyToEnvironment({ config: { consumer: "client" } } as never)).toBe(false)
     expect(configEnvironment("client", { consumer: "client" })).toBeUndefined()
     expect(configEnvironment("ssr", { consumer: "server" })).toEqual({ resolve: { noExternal: ["vite-hub"] } })
@@ -3484,7 +3483,6 @@ describe("Agent invocation console", () => {
         runtime: false,
       })
       const result = await runAgentWithContext(agent, runtime("console-progress-summary"), {})
-      // SAFETY: This Driver fixture always returns the async generator defined above.
       for await (const _event of result as AsyncIterable<unknown>) {}
 
       const invocation = await createDefaultAgentInvocations({ projectRoot }).getByRunId("console-progress-summary")
@@ -3515,7 +3513,6 @@ describe("Agent invocation console", () => {
         runtime: false,
       })
       const result = await runAgentWithContext(agent, runtime("console-tool-error"), {})
-      // SAFETY: This Driver fixture always returns the async generator defined above.
       for await (const _event of result as AsyncIterable<unknown>) {}
 
       const invocation = await createDefaultAgentInvocations({ projectRoot }).getByRunId("console-tool-error")

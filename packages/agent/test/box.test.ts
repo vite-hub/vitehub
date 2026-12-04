@@ -29,7 +29,6 @@ const createSqliteProviderRuntimeSessionStore = vi.hoisted(() => vi.fn(async (pa
 })))
 
 vi.mock("@t3tools/provider-runtime", () => ({ createProviderRuntime, createSqliteProviderRuntimeSessionStore }))
-// Launch failure tests expect one attempt.
 vi.mock("../src/internal/provider-launch-retry.ts", async importOriginal => ({
   ...await importOriginal<typeof import("../src/internal/provider-launch-retry.ts")>(),
   providerLaunchRetryDelaysMs: [],
@@ -37,7 +36,6 @@ vi.mock("../src/internal/provider-launch-retry.ts", async importOriginal => ({
 
 const openedSandboxSession = vi.hoisted(() => ({ current: undefined as import("@vite-hub/sandbox").SandboxSession | undefined }))
 
-/** Error that Sandbox session close reports after the real close. It simulates a failed cwd synchronization. */
 const sandboxCloseFailure = vi.hoisted(() => ({ error: undefined as Error | undefined }))
 vi.mock("@vite-hub/sandbox", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@vite-hub/sandbox")>()
@@ -98,7 +96,6 @@ interface LauncherResult {
   stdout: string
 }
 
-/** Script that the provider command runs inside the Sandbox. It reports what the provider can see. */
 const probeScript = `
 const { readFileSync } = require("node:fs")
 let input = ""
@@ -176,7 +173,6 @@ function invocationContext(threadId: string, input: SandboxTestInput) {
   }
 }
 
-/** Start the launcher that the provider runtime receives as its provider binary. */
 async function runLauncher(path: string, args: string[], options: { cwd: string, env: Record<string, string>, keepStdinOpen?: boolean, stdin: string }) {
   const child = spawn(path, args, { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] })
   let stdout = ""
@@ -249,7 +245,6 @@ describe("Agent Sandbox definitions", () => {
     ["driver.credentials", { sandbox: { runtime: "trusted-host" }, driver: codexDriver({ credentials: () => "{}" }) }, "AGENT_R0957"],
     ["an Agent Workspace", { sandbox: { runtime: "trusted-host" }, driver: codexDriver(), workspace: {} }, "AGENT_R0958"],
   ])("rejects %s at definition time", (_name, options, code) => {
-    // SAFETY: The invalid definitions exercise runtime validation for JavaScript callers.
     expect(() => defineAgent(options as never)).toThrow(expect.objectContaining({ code }))
   })
 
@@ -328,7 +323,6 @@ describe("Agent Sandbox relay", () => {
       provider: "codex",
       permissions: "allow-edits-unattended",
       providerSettings: { binaryPath: process.execPath },
-      // SAFETY: The fixture provides the provider invocation fields read by the adapter.
     }).generate(context as never)).rejects.toMatchObject({ code: "AGENT_R0961" })
     expect(runtime.startSession).not.toHaveBeenCalled()
     expect(openedSandboxSession.current).toBeUndefined()
@@ -341,7 +335,6 @@ describe("Agent Sandbox relay", () => {
       const result = await openedSandboxSession.current!.exec("sh", ["-c", 'cat "$HOME/.agents/skills/review/SKILL.md"'])
       expect(result.stdout).toBe("review skill")
       expect(result.ok).toBe(true)
-      // Codex reads `$HOME/.agents/skills`. No other skill root and no checkout file gets a copy.
       const copies = await openedSandboxSession.current!.exec("sh", ["-c", 'ls -d "$HOME/.codex/skills" "$HOME/.claude/skills" .agents .codex .claude portal/.agents portal/.codex portal/.claude 2>/dev/null; true'])
       expect(copies.stdout).toBe("")
       const options = createProviderRuntime.mock.lastCall?.[0]
@@ -418,7 +411,6 @@ describe("Agent Sandbox relay", () => {
     const root = await temporaryRoot()
     await mkdir(join(root, blockedFile))
     await expect(startProviderSandboxRelay({
-      // SAFETY: Setup fails before this fixture needs a Sandbox process.
       sandbox: { session: { cwd: "/sandbox/work" } } as unknown as ProviderSandboxSession,
       command: "provider",
       diagnosticPath: join(root, "diagnostic.json"),
@@ -447,7 +439,6 @@ describe("Agent Sandbox relay", () => {
       sandbox: { cwd: workspace, runtime: "trusted-host" },
       provider: "codex",
       providerSettings: { binaryPath: process.execPath },
-      // SAFETY: The fixture provides the provider invocation fields read by the adapter.
     }).generate(invocationContext(threadId, { prompt: "review", options: { ref: "", sha: "", token: "" } }) as never)
     let finished = false
     let failure: unknown
@@ -494,7 +485,6 @@ describe("Agent Sandbox relay", () => {
       wait: () => exited,
     }
     const relay = await startProviderSandboxRelay({
-      // SAFETY: The fixture supplies the Sandbox cwd and process streams used by the relay.
       sandbox: { session: { cwd: "/sandbox/work" }, spawn: async () => child } as unknown as ProviderSandboxSession,
       command: "provider",
       diagnosticPath: join(root, "diagnostic.json"),
@@ -534,7 +524,6 @@ describe("Agent Sandbox relay", () => {
       wait: async () => ({ code: 0 }),
     }
     const relay = await startProviderSandboxRelay({
-      // SAFETY: The relay reads only the Sandbox cwd and spawn in this fixture.
       sandbox: {
         session: { cwd: "/sandbox/work" },
         spawn: async (_command: string, _args: string[], options: unknown) => {
@@ -585,7 +574,6 @@ describe("Agent Sandbox relay", () => {
       },
     }
     const relay = await startProviderSandboxRelay({
-      // SAFETY: The relay reads only the Sandbox cwd and spawn in this fixture.
       sandbox: sandbox as unknown as ProviderSandboxSession,
       command: "provider",
       diagnosticPath: join(root, "diagnostic.json"),
@@ -596,7 +584,6 @@ describe("Agent Sandbox relay", () => {
     const launcher = spawn(relay.launcher, [], { stdio: ["pipe", "ignore", "ignore"] })
     const launcherClosed = new Promise(resolve => launcher.once("close", resolve))
     await spawnCalled
-    // Closing the relay closes the connection before the Sandbox process exists.
     let closed = false
     const closing = relay.close().then(() => { closed = true })
     await new Promise(resolve => setTimeout(resolve, 10))
@@ -696,7 +683,6 @@ describe("Agent Sandbox provider execution", () => {
         })
         results.push({ launched, localRoot: cwd })
       })
-      // SAFETY: The fixture provides the provider invocation fields read by the adapter.
       await adapter.generate(invocationContext(threadId, { prompt: "review", options: { ref, sha, token } }) as never)
     }
 
@@ -750,7 +736,6 @@ describe("Agent Sandbox provider execution", () => {
       sandbox: { ...testSandbox(repository), home: undefined },
       provider: "codex",
       providerSettings: { binaryPath: process.execPath },
-      // SAFETY: The fixture provides the provider invocation fields read by the adapter.
     }).generate(invocationContext(threadId, { prompt: "review", options: { ref: "refs/heads/first", sha: first, token: "token" } }) as never)).rejects.toMatchObject({
       code: "PROVIDER_LAUNCH_FAILED",
       details: { exitCode: 7, stderr: "[REDACTED]" },
@@ -785,7 +770,6 @@ describe("Agent Sandbox provider execution", () => {
       sandbox: { ...testSandbox(repository), home, runtime: { kind: "trusted-host", stateRoot: join(root, "state") } },
       provider: "codex",
       providerSettings: { binaryPath: process.execPath },
-      // SAFETY: The fixture provides the provider invocation fields read by the adapter.
     }).generate(invocationContext(threadId, { prompt: "review", options: { ref: "refs/heads/first", sha: first, token: "token" } }) as never)).rejects.toMatchObject({
       code: "PROVIDER_LAUNCH_FAILED",
       details: { exitCode: 7, stderr: "[Sandbox Home diagnostic output omitted]" },
@@ -802,7 +786,6 @@ describe("Agent Sandbox provider execution", () => {
       sandbox: testSandbox(repository, ["vitehub-missing-sandbox-command"]),
       provider: "codex",
       providerSettings: { binaryPath: process.execPath },
-      // SAFETY: The fixture provides the provider invocation fields read by the adapter.
     }).generate(invocationContext("sandbox-requires", { prompt: "review", options: { ref: "refs/heads/first", sha: first, token: "token" } }) as never)).rejects.toThrow("vitehub-missing-sandbox-command")
     expect(runtime.startSession).not.toHaveBeenCalled()
   })
@@ -826,7 +809,6 @@ describe("Agent Sandbox provider execution", () => {
       sandbox: testSandbox(repository),
       provider: "codex",
       providerSettings: { binaryPath: process.execPath },
-      // SAFETY: The fixture provides the provider invocation fields read by the adapter.
     }).generate(invocationContext(threadId, { prompt: "review", options: { ref: "refs/heads/first", sha: first, token: "token" } }) as never)
     expect(launched).toMatchObject({ code: 0, stdout: "done\n" })
   })
@@ -842,7 +824,6 @@ describe("Agent Sandbox provider execution", () => {
       sandbox: testSandbox(repository),
       provider: "codex",
       providerSettings: { binaryPath: process.execPath },
-      // SAFETY: The fixture provides the provider invocation fields read by the adapter.
     }).generate(invocationContext(threadId, { prompt: "review", options: { ref: "refs/heads/first", sha: first, token: "token" } }) as never)
     await expect(invocation).rejects.toBeInstanceOf(AggregateError)
     await expect(invocation).rejects.toMatchObject({ errors: expect.arrayContaining([sandboxCloseFailure.error]) })
@@ -860,7 +841,6 @@ describe("Agent Sandbox provider execution", () => {
         sandbox: testSandbox(repository),
         provider: "codex",
         providerSettings: { binaryPath: process.execPath },
-        // SAFETY: The fixture provides the provider invocation fields read by the adapter.
       }).generate(invocationContext("sandbox-windows", { prompt: "review", options: { ref: "refs/heads/first", sha: first, token: "token" } }) as never)).rejects.toMatchObject({
         code: "AGENT_R0963",
         message: expect.stringContaining("POSIX Node host"),

@@ -23,7 +23,6 @@ afterEach(() => {
   resetAuth()
 })
 
-/** GitHub's token, user, email, and organization membership endpoints, answering for one GitHub account. */
 function stubGitHub(account: { id: number, email: string, verified?: boolean, orgs?: Record<string, number> }) {
   const realFetch = globalThis.fetch
   vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
@@ -63,7 +62,6 @@ function cookieHeader(...responses: Response[]) {
   return [...cookies.values()].join("; ")
 }
 
-/** Runs Better Auth's GitHub sign-in with GitHub's answers stubbed, and returns the callback and the authorize URL. */
 async function githubSignIn(auth: Auth) {
   const start = await auth.handler(new Request(`${origin}/api/auth/sign-in/social`, {
     body: JSON.stringify({ provider: "github", callbackURL: "/", errorCallbackURL: "/sign-in" }),
@@ -201,7 +199,6 @@ describe("VITEHUB_MEMBERS", () => {
   it("refuses an organization sign-up while GitHub is down, and keeps no user", async () => {
     vi.stubEnv("VITEHUB_MEMBERS", "github-org:acme")
     const { db, auth } = createMembersAuth()
-    // Another account, so no confirmed membership from an earlier test is reused.
     stubGitHub({ id: 5, email: "ada@example.com", orgs: { acme: 503 } })
 
     expect((await githubSignIn(auth())).error).toBe("AUTH_GITHUB_UNAVAILABLE")

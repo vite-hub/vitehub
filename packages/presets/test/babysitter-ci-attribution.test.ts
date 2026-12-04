@@ -32,10 +32,8 @@ describe("Babysitter CI attribution", () => {
 
   it("calls a failure inherited only when every failure it names also fails on the base", () => {
     const own = parseFailedActionOutput(log([" FAIL  test/a.test.ts > adds", "Test Files  1 failed | 3 passed (4)"]));
-    // vitehub tests only the changed packages on a PR, so the base runs more files.
     expect(sameActionFailure(own, parseFailedActionOutput(log([" FAIL  test/a.test.ts > adds", " FAIL  test/z.test.ts > old", "Test Files  2 failed | 40 passed (42)"])))).toBe(true);
     expect(sameActionFailure(parseFailedActionOutput(log([" FAIL  test/a.test.ts > adds", " FAIL  test/b.test.ts > new"])), parseFailedActionOutput(log([" FAIL  test/a.test.ts > adds"])))).toBe(false);
-    // Output that names no failure must match line for line in the same step.
     expect(sameActionFailure(parseFailedActionOutput(log(["Unused files (1)", "src/a.ts"], "pnpm knip")), parseFailedActionOutput(log(["Unused files (1)", "src/a.ts"], "pnpm knip")))).toBe(true);
     expect(sameActionFailure(parseFailedActionOutput(log(["Unused files (2)", "src/a.ts", "src/own.ts"], "pnpm knip")), parseFailedActionOutput(log(["Unused files (1)", "src/a.ts"], "pnpm knip")))).toBe(false);
     expect(sameActionFailure(parseFailedActionOutput(log(["src/a.ts"], "pnpm knip")), parseFailedActionOutput(log(["src/a.ts"], "pnpm lint")))).toBe(false);
@@ -74,7 +72,6 @@ describe("Babysitter CI attribution", () => {
   });
 
   it("keeps a finished run when a later run of the same check was cancelled", () => {
-    // onmax/comark-plugins#87: the pull_request run of a workflow cancelled its passing push run's twin.
     const s = snapshot([run(1, "check / e2e", "success"), run(2, "check / e2e", "cancelled")]);
     expect(snapshotCheckEvidence(s).checkRuns).toMatchObject([{ id: 1, conclusion: "success" }]);
     expect(failedOwnActions(s, reviewChecks)).toEqual([]);
@@ -82,11 +79,9 @@ describe("Babysitter CI attribution", () => {
   });
 
   it("fails a branch without required checks on its own failing Actions, not on inherited ones", () => {
-    // comark-plugins#45 had red check and e2e, and its assessed head was about to merge.
     const red = snapshot([run(1, "check / e2e", "failure")]);
     expect(inheritedCheckEvaluation(red, policy([]), new Set(), reviewChecks)).toMatchObject({ state: "failed", inheritedCheckIds: [], bypassedRequiredChecks: [] });
     expect(inheritedCheckEvaluation(red, policy([]), new Set([1]), reviewChecks).state).toBe("passed");
-    // Optional failures beside passing required checks still go to assessment.
     expect(inheritedCheckEvaluation(snapshot([run(1, "check / e2e", "failure"), run(2, "ci", "success")]), policy(["ci"]), new Set(), reviewChecks).state).toBe("passed");
   });
 
@@ -95,7 +90,6 @@ describe("Babysitter CI attribution", () => {
     expect(inheritedCheckEvaluation(s, policy(["ci"]), new Set([1]), reviewChecks).state).toBe("failed");
     expect(inheritedCheckEvaluation(s, policy(["ci"]), new Set([1]), reviewChecks, new Set(["ci"]))).toMatchObject({ state: "passed", bypassedRequiredChecks: ["ci"], inheritedCheckIds: [1] });
     expect(inheritedCheckEvaluation(s, policy(["ci"]), new Set(), reviewChecks, new Set(["ci"])).state).toBe("failed");
-    // Another own failure blocks the bypass merge.
     const other = snapshot([run(1, "ci", "failure"), run(2, "lint", "failure")]);
     expect(inheritedCheckEvaluation(other, policy(["ci"]), new Set([1]), reviewChecks, new Set(["ci"])).state).toBe("failed");
   });
@@ -139,7 +133,6 @@ describe("Babysitter merge readiness with attributed failures", () => {
   });
 
   it("merges an assessed head whose only failing checks are review checks", () => {
-    // #2156 took three passes on one head; each assessed it, but the evidence key never matched again.
     const s = snapshot([run(1, "pullfrog", "failure")]);
     const policy = { pendingReviewChecks: reviewChecks, reviewedEvidenceKey: "older-key" };
     expect(directMergeReadiness(s, "passed", { pendingReviewChecks: reviewChecks }).ready).toBe(false);
@@ -154,7 +147,6 @@ describe("Babysitter missing required checks", () => {
   const now = Date.parse("2026-11-01T12:00:00Z");
 
   it("names a required check that never reported once every check finished ten minutes ago", () => {
-    // vitehub #3161 and #3162: the `ci` job was missing from their successful CI runs.
     const done = snapshot([run(1, "lint", "success", { completed_at: "2026-11-01T11:45:00Z" })]);
     expect(missingRequiredChecks(done, evaluation, now)).toEqual(["ci"]);
     expect(missingRequiredChecks(snapshot([run(1, "lint", "success", { completed_at: "2026-11-01T11:55:00Z" })]), evaluation, now)).toEqual([]);

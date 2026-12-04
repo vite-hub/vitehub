@@ -39,8 +39,6 @@ type BlobListResult = {
   hasMore?: boolean
 }
 
-// Shared across Store instances: keep byte/attribute publication and recovery together.
-// This is process-local; callers sharing a Blob store across hosts must coordinate writes.
 const fileMutations = new Map<string, Promise<void>>()
 
 async function serializeFileMutation(key: string, mutate: () => Promise<void>): Promise<void> {
@@ -171,7 +169,6 @@ async function createVercelBlobClient(options: VercelBlobWorkspaceStoreOptions) 
 
 async function importVercelBlobPeer(): Promise<VercelBlobSdk> {
   const testImport = (globalThis as { __vitehubWorkspaceImportVercelBlobPeer?: () => Promise<unknown> }).__vitehubWorkspaceImportVercelBlobPeer
-  // @vercel/blob is about 480 KB. Load it with the first Blob call, not with every server start.
   return testImport ? await testImport() as VercelBlobSdk : (await import("@vite-hub/blob/internal/vercel-blob")).vercelBlob
 }
 
@@ -207,7 +204,6 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
   }
 
   async #client() {
-    // A failed load lets the next call try again.
     this.#files ||= createVercelBlobClient(this.#options).catch((error: unknown) => {
       this.#files = undefined
       throw error
@@ -266,7 +262,6 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
       const client = await this.#client()
       const fileKey = this.#fileKey(normalized)
       const attributesKey = this.#fileAttributesKey(normalized)
-      // Preserve the current root exactly; removing a failed new write exposes any legacy file again.
       const [previousFile, previousAttributes] = await Promise.all([client.download(fileKey), client.download(attributesKey)])
       await client.upload(fileKey, new Blob([contentToBytes(file.content) as any]), {
         contentType: contentType(normalized, file.mediaType),
@@ -311,11 +306,7 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
     const entries = new Map<string, WorkspaceEntry>()
     const entryAttributes = new Map<string, string>()
 
-    // Process legacy entries first so entries under the current root always win
-    // when both roots contain the same workspace path during migration.
     for (const blob of [...legacyFiles, ...files]) {
-      // Check the current root first because an accepted custom prefix can
-      // make the legacy root a prefix of the current root.
       const base = blob.key.startsWith(currentBase) ? currentBase : legacyBase
       const path = normalizeWorkspacePath(blob.key.slice(base.length))
       if (!path) continue
@@ -348,7 +339,6 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
       }
     }
 
-    // Hydrate only winning file entries, in bounded batches of downloads.
     const pendingAttributes = [...entryAttributes].filter(([path, key]) => entries.get(path)?.type === "file" && attributeKeys.has(key))
     for (let index = 0; index < pendingAttributes.length; index += 8) {
       await Promise.all(pendingAttributes.slice(index, index + 8).map(async ([path, key]) => {
@@ -513,7 +503,6 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
   }
 
   async setMeta(key: string, value: unknown): Promise<void> {
-    // `undefined` removes the key, as JSON has no value for it.
     if (value === undefined) {
       const client = await this.#client()
       await Promise.all([this.#metaKey(key), this.#legacyMetaKey(key)].map(pathname => client.delete(pathname).catch((error: unknown) => {

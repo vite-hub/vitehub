@@ -2,13 +2,6 @@ import { buildArtifact, readArtifact } from "comark-content"
 import type { CacheArtifact, ContentFile, Manifest, ParsedSource, Source as ComarkContentSource } from "comark-content"
 import type { SourceItem } from "@vite-hub/source"
 
-/**
- * The commit cache of `github()` Sources. The files of a commit never change, so Content keeps them and the parsed
- * documents under `content:<parserHash>:<sha>:<source>`. A new head reads new keys. Reads try memory first, then the
- * build snapshot of the commit, then ViteHub KV, and only then download the archive. Custom plugins reparse cached KV
- * files in each new runtime, because their effective configuration can be hidden in closures.
- */
-
 type ContentSourceItem = SourceItem<string, unknown, object>
 
 /** One commit of one Source: its files, and its documents parsed with one parser config. */
@@ -28,7 +21,6 @@ export interface ContentCommitCacheStats {
   misses: number
 }
 
-/** A file in a KV entry. Valid UTF-8 bytes are text, so the entry gzips well. Other bytes are base64. */
 type StoredFile = Omit<ContentSourceItem, "content"> & { text?: string, bytes?: "utf8" | "base64" }
 
 /** A commit as `commitJson()` writes it. */
@@ -94,10 +86,6 @@ export async function decodeCommit(artifact: CacheArtifact): Promise<ContentComm
   return readCommitJson(await readArtifact<StoredCommit>(artifact))
 }
 
-/**
- * Plain JSON of a config. Functions count by their source text, which cannot include captured values. The walk stops
- * at depth 8, because a plugin can hold a client with a large object graph.
- */
 function configText(value: unknown, depth = 0, seen = new WeakSet<object>()): unknown {
   if (typeof value === "function") return `function:${String(value)}`
   if (typeof value === "bigint" || typeof value === "symbol") return String(value)
@@ -178,9 +166,6 @@ export function withCommitDocuments(origin: ComarkContentSource, load: () => Pro
     }
     return { commit, index }
   }
-  // Comark changes the manifest and documents that it holds, such as on `refresh()`. It gets copies, so the cached commit
-  // stays as it was parsed. There is no `manifest()` tier: each init loads the snapshot, so index plugins such as
-  // `sql-query` rebuild their tables at the served commit and never keep the rows of another commit.
   return {
     parsed: true,
     origin,

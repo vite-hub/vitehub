@@ -4,11 +4,6 @@ import { applicationRequestOrigin } from "./request-origin.ts"
 import type { ViteHubMcpToolResult } from "./mcp-tools.ts"
 
 /**
- * The MCP server of ViteHub: the Console MCP at `/_vitehub/mcp` and the app MCP of `vite-hub/mcp` answer through it.
- * It has no MCP library and keeps no session state.
- */
-
-/**
  * MCP revisions that this server answers, newest first. It speaks Streamable HTTP with JSON answers, and with an SSE
  * answer only for a tool call that elicits.
  */
@@ -198,7 +193,6 @@ export interface McpResource {
   read(uri: string, variables: Record<string, string>): Promise<McpResourceContents[] | undefined>
 }
 
-/** The JSON-RPC error code of each code that a prompt or resource throws to answer with that JSON-RPC error. */
 const mcpMethodRpcCodes: Readonly<Record<string, number>> = {
   INTERNAL_MCP_ARGUMENTS_INVALID: -32602,
   INTERNAL_MCP_METHOD_FAILED: -32603,
@@ -247,7 +241,6 @@ const maximumBodyBytes = 2 * 1_024 * 1_024
 const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff", "x-robots-tag": "noindex, nofollow" }
 const tooLargeBody: unique symbol = Symbol("too large")
 
-/** Reads the body as text and stops after `limit` bytes, since a client can leave out or lie about content-length. */
 async function readText(body: ReadableStream<Uint8Array>, limit: number): Promise<string | typeof tooLargeBody> {
   const reader = body.getReader()
   const decoder = new TextDecoder()
@@ -286,7 +279,6 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-/** A literal of a template as a client expands it, percent-encoded, or as written. */
 function literalPattern(part: string): string {
   const encoded = part.includes("%") ? part : encodeURI(part)
   return encoded === part ? escapeRegExp(part) : `(?:${escapeRegExp(encoded)}|${escapeRegExp(part)})`
@@ -332,7 +324,6 @@ function stringRecord(value: unknown): Record<string, string> | undefined {
   return entries as Record<string, string>
 }
 
-/** Answers a prompt or resource method, and turns a thrown MCP method code into its JSON-RPC error. */
 async function answer(id: JsonRpcId, run: () => Promise<unknown>): Promise<Response> {
   try {
     return reply(id, await run())
@@ -530,10 +521,8 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
     response.headers.set("allow", "POST")
     return response
   }
-  // Browsers send Origin. A page on another origin must not drive the tools with the person's cookie.
   const origin = request.headers.get("origin")
   if (origin && origin !== applicationRequestOrigin(request)) return rpcError(null, -32600, `This origin may not call ${server.serverInfo.title}.`, 403)
-  // Read no more than the largest tool allows. The limit of the called tool is checked before it runs.
   const readLimit = Math.max(maximumBodyBytes, ...server.tools.map(tool => tool.maxRequestBytes ?? 0))
   const tooLarge = (limit: number) => rpcError(null, -32600, `The request is larger than ${limit} bytes.`, 413)
   let message: Record<string, unknown> | undefined
@@ -548,7 +537,6 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
     return rpcError(null, -32700, "The body is not one JSON-RPC message.", 400)
   }
   if (!message || message.jsonrpc !== "2.0") return rpcError(null, -32600, "The body is not one JSON-RPC message.", 400)
-  // MCP request ids are strings or numbers, never null. A message without an id is a notification.
   const raw = message.id
   const id: JsonRpcId = typeof raw === "string" || (typeof raw === "number" && Number.isFinite(raw)) ? raw : null
   if ("id" in message && id === null) return rpcError(null, -32600, "The request id must be a string or a number.", 400)
@@ -677,7 +665,6 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
       const input = params.arguments === undefined ? {} : record(params.arguments)
       if (!input) return rpcError(id, -32602, `Invalid arguments for ${tool.name}: expected an object.`)
       const invalid = await tool.validate?.(input)
-      // Since 2025-11-25 (SEP-1303), a bad argument is a tool error, so the Agent reads it and calls again.
       if (invalid) return version === "2025-11-25" ? reply(id, { content: [{ type: "text", text: invalid }], isError: true }) : rpcError(id, -32602, invalid)
       return await callTool(request, server, tool, input, id)
     }

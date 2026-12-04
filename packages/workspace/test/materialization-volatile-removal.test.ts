@@ -119,7 +119,6 @@ it("does not resurrect a persisted snapshot after cleanup through a get-only Sto
   await expect(store.readFile("docs/generated.md")).resolves.toBeUndefined()
   await expect(store.readFile("docs/edited.md")).resolves.toMatchObject({ content: "user edit" })
   await expect(readCurrentSourceSnapshot(store, source.name, configuredSource!)).resolves.toBeUndefined()
-  // The read-only facade cannot change the persisted backend or other instances.
   await expect(readCurrentSourceSnapshot(backing, source.name, configuredSource!)).resolves.toMatchObject({ status: "ready" })
 })
 

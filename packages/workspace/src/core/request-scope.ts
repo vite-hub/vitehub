@@ -7,25 +7,21 @@ import { replaceStorePath } from "../storage/replacement.ts"
 import type { WorkspaceStoreDiscardCarrier } from "../storage/discard.ts"
 import type { WorkspaceStore } from "./types.ts"
 
-/** The Stores that one request staged writes in. */
 interface WorkspaceRequest {
   staged: Set<WorkspaceStore>
 }
 
 type DiscardableStore = WorkspaceStore & Required<WorkspaceStoreDiscardCarrier>
 
-// Every copy of this package in one process shares the request storage and the writers, like the Store cache.
 const runtimeGlobal = globalThis as typeof globalThis & Record<symbol, unknown>
 const storageKey = Symbol.for("vitehub.workspace.request")
 const writersKey = Symbol.for("vitehub.workspace.writers")
-/** Writes made outside a request and a run, such as at startup, which no request may drop. */
 const outsideRequest: WorkspaceRequest = { staged: new Set() }
 
 function requestStorage(): AsyncLocalStorage<WorkspaceRequest> | undefined {
   const existing: unknown = runtimeGlobal[storageKey]
   // SAFETY: Only this module sets the key, to an AsyncLocalStorage of Workspace requests.
   if (existing) return existing as AsyncLocalStorage<WorkspaceRequest>
-  // Node, Deno, Bun, and Cloudflare Workers with `nodejs_compat` have it. Elsewhere a failed request drops nothing.
   const Storage = globalThis.process?.getBuiltinModule?.("node:async_hooks")?.AsyncLocalStorage
   if (!Storage) return
   const storage = new Storage<WorkspaceRequest>()
@@ -33,7 +29,6 @@ function requestStorage(): AsyncLocalStorage<WorkspaceRequest> | undefined {
   return storage
 }
 
-/** The requests that staged writes in each Store since its last snapshot. */
 function writers(): WeakMap<WorkspaceStore, Set<WorkspaceRequest>> {
   // SAFETY: Only this module sets the key, to this WeakMap.
   return (runtimeGlobal[writersKey] ??= new WeakMap()) as WeakMap<WorkspaceStore, Set<WorkspaceRequest>>
@@ -94,5 +89,4 @@ export async function runWorkspaceRequest<T>(next: () => T): Promise<Awaited<T>>
   }
 }
 
-// A Schedule run and a Queue job are units of work like a request: a run that throws drops its staged writes too.
 registerRunScope(runWorkspaceRequest)

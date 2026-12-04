@@ -22,7 +22,6 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
-// The package fixture is plain ESM so drizzle-kit loads it from node_modules without a TypeScript transform.
 const historyPackage = [
   "import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'",
   "export const historyRefs = sqliteTable('history_refs', { workspace: text('workspace').primaryKey(), head: text('head') })",
@@ -40,7 +39,6 @@ async function writeProjectFile(rootDir: string, path: string, contents: string)
 }
 
 async function createProject(definitions: Record<string, string[]> = { "server/databases/default.ts": ["export default defineDatabase({ schema: { notes } })"] }) {
-  // Inside the package so the fixture resolves this package's drizzle-orm and drizzle-kit.
   const rootDir = await mkdtemp(join(import.meta.dirname, ".contributed-tables-"))
   tempDirs.push(rootDir)
   await writeProjectFile(rootDir, "node_modules/history-tables/package.json", JSON.stringify({ exports: { "./schema": "./schema.mjs" }, name: "history-tables", type: "module" }))
@@ -229,7 +227,6 @@ describe("contribution targets", () => {
     expect(config?.databaseNames).toEqual(["default"])
     expect(config?.tableContributionsByDatabase.default).toEqual([expect.objectContaining({ database: "default", name: historyContribution.name })])
 
-    // drizzle-kit writes the migration where `server/databases/default.ts` would keep it.
     await writeGeneratedDatabaseArtifacts(config!)
     await execFileAsync(process.execPath, [
       join(import.meta.dirname, "../node_modules/drizzle-kit/bin.js"),
@@ -372,7 +369,6 @@ describe("contributed Database Definitions", () => {
 describe("contributed tables in generated artifacts", () => {
   it("lists the tables of a contribution that names them without loading its module", async () => {
     const rootDir = await createProject()
-    // Loading this module fails, so the generated schema proves that the build never imported it.
     await writeProjectFile(rootDir, "node_modules/listed-tables/package.json", JSON.stringify({ exports: { "./schema": "./schema.mjs" }, name: "listed-tables", type: "module" }))
     await writeProjectFile(rootDir, "node_modules/listed-tables/schema.mjs", "throw new Error('loaded at config time')\n")
     const config = await generate(rootDir, contributions({ definition: { export: "listedSchema", module: "listed-tables/schema" }, name: "listed", tables: { listedRefs: "listed_refs" } }))
@@ -498,7 +494,6 @@ describe("contributed tables at runtime", () => {
     const contributor = { name: "history-owner/vite", vitehub: { databases: [{ definition: { export: "historySchema", module: tables }, name: "history" }] } }
     const server = await createViteServer({ configFile: false, logLevel: "silent", plugins: [hubDatabase(), contributor], root: rootDir, server: { middlewareMode: true, watch: null } })
     try {
-      // SAFETY: This fixture writes the queried module before Vite loads it.
       const module = await server.ssrLoadModule(queryFile) as { query: () => Promise<{ keys: string[], refs: unknown[] }> }
       await expect(module.query()).resolves.toEqual({
         keys: ["historyRefs", "historyRevisions", "notes"],
@@ -657,9 +652,7 @@ describe("contributed tables at build time", () => {
     await generate(rootDir)
     const plugin = hubDatabase()
     const contributor = { name: "history-owner/vite", vitehub: { databases: [historyContribution] } }
-    // SAFETY: hubDatabase returns a Vite plugin whose configResolved and buildStart properties are hook handlers.
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ build: { outDir: "dist" }, command: "build", plugins: [contributor], resolve: { alias: [] }, root: rootDir })
-    // SAFETY: As above.
     await expect(Reflect.apply(plugin.buildStart as () => Promise<void>, { environment: {} }, [])).rejects.toMatchObject({ code: "DATABASE_CONTRIBUTED_TABLES_NOT_GENERATED" })
   })
 })

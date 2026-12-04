@@ -1,5 +1,3 @@
-// The Better Auth tables that `authDatabase()` owns, as data. It imports no Drizzle, so the Auth Vite plugin can list and
-// check the tables of a Definition without loading the schema module.
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 
 /** The keys of the Better Auth tables. Better Auth's Drizzle adapter finds each model by this key. */
@@ -47,7 +45,6 @@ export interface AuthTableSpec {
   unique?: readonly (readonly string[])[]
 }
 
-// A plain literal, so that `AuthSqliteSchema` and `AuthPostgresSchema` can type each column from it.
 const coreTableSpecs = {
   user: {
     fields: {
@@ -228,7 +225,6 @@ const coreTableSpecs = {
       expiresAt: { type: "date", required: true },
     },
   },
-  // Better Auth's limiter keeps its counters here, so every instance of the app sees the same counts.
   rateLimit: {
     fields: {
       key: { type: "string", required: true, unique: true },
@@ -236,7 +232,6 @@ const coreTableSpecs = {
       lastRequest: { type: "number", bigint: true, required: true, defaultValue: "now" },
     },
   },
-  // `organization()`: teams, their members, and invitations. The session keeps the active team.
   organization: {
     fields: {
       name: { type: "string", required: true },
@@ -265,14 +260,12 @@ const coreTableSpecs = {
       inviterId: { type: "string", required: true, references: { model: "user", field: "id", onDelete: "cascade" } },
     },
   },
-  // `passkey()` from `@better-auth/passkey`.
   passkey: {
     fields: {
       name: { type: "string" },
       publicKey: { type: "string", required: true },
       userId: { type: "string", required: true, index: true, references: { model: "user", field: "id", onDelete: "cascade" } },
       credentialID: { type: "string", required: true, index: true },
-      // WebAuthn counters are unsigned 32-bit values; Postgres integer is signed.
       counter: { type: "number", required: true, bigint: true },
       deviceType: { type: "string", required: true },
       backedUp: { type: "boolean", required: true },
@@ -300,13 +293,10 @@ export type AuthSchemaPlugin = "admin" | "anonymous" | "apiKey" | "lastLoginMeth
 export type AuthCoreModel = "user" | "session" | "account" | "verification"
 
 interface AuthPluginSchema {
-  /** Columns that the plugin adds to tables of `authTableSpecs`. */
   fields?: Partial<Record<AuthTableName, Readonly<Record<string, AuthTableField>>>>
-  /** Tables that the plugin adds. */
   tables?: Readonly<Record<string, AuthTableSpec>>
 }
 
-// A plain literal, so that `createAuthSqliteSchema()` and `createAuthPostgresSchema()` can type the plugin columns.
 const pluginSchemas = {
   admin: {
     fields: {
@@ -405,6 +395,11 @@ export interface AuthSchemaOptions {
   plugins?: readonly AuthSchemaPlugin[]
   /** The `additionalFields` of each core model, by the key that Better Auth's adapter reads. */
   additionalFields?: Partial<Record<AuthCoreModel, Readonly<Record<string, AuthTableField>>>>
+  /**
+   * `advanced.database.generateId` of the Definition, when it is `"uuid"`. On Postgres, each `id` and each column that
+   * references one is `uuid`, and the database makes the ID. SQLite has no uuid type, so its columns stay text.
+   */
+  generateId?: "uuid"
 }
 
 function sameField(left: AuthTableField, right: AuthTableField): boolean {

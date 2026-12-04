@@ -47,7 +47,6 @@ export interface DocsSeoPage {
   links: string[]
 }
 
-// Text in these elements is not visible. `pre` is visible, so code counts as words, as audits count it.
 const hiddenElements = /<(script|style|noscript|svg|template)\b[^>]*>[\s\S]*?<\/\1>/gi
 const blockTags = /<\/?(?:address|article|aside|blockquote|br|caption|dd|details|dialog|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hgroup|hr|li|main|nav|ol|p|pre|section|summary|table|td|th|tr|ul)\b[^>]*>/gi
 
@@ -60,7 +59,6 @@ export function readDocsSeoPage(path: string, html: string, origin: string): Doc
   const body = (html.match(/<body\b[^>]*>([\s\S]*)<\/body>/i)?.[1] ?? html).replace(hiddenElements, " ")
   const meta = (name: string) => attribute(head.match(new RegExp(`<meta\\b[^>]*\\b(?:name|http-equiv)=["']${name}["'][^>]*>`, "i"))?.[0], "content")
   const canonical = attribute(head.match(/<link\b[^>]*\brel=["']canonical["'][^>]*>/i)?.[0], "href")
-  // Open Graph tags with a value, in any attribute order.
   const openGraph = new Set<string>()
   for (const [tag] of head.matchAll(/<meta\b[^>]*>/gi)) {
     const property = attribute(tag, "property")
@@ -69,7 +67,6 @@ export function readDocsSeoPage(path: string, html: string, origin: string): Doc
   const levels: number[] = []
   walkSync(parse(body), (node, parent) => {
     if (node.type !== ELEMENT_NODE || !/^h[1-6]$/i.test(node.name)) return
-    // A preview demonstrates its own document, including headings, without changing the page's outline.
     for (let ancestor = parent; ancestor; ancestor = ancestor.parent) {
       if (ancestor.type === ELEMENT_NODE && ancestor.attributes.class?.split(/\s+/).includes("docs-example-preview")) return
     }
@@ -149,7 +146,6 @@ export function docsSeoProblems(pages: readonly DocsSeoPage[], sitemap: readonly
   for (const page of pages) {
     if (page.bytes > docsSeoLimits.bytes) add("DOCS_SEO_HTML_TOO_LARGE", `${page.path} has ${megabytes(page.bytes)} of HTML, and Googlebot reads only the first ${megabytes(docsSeoLimits.bytes)}. Split the page, or show long lists with a component that renders less markup than a Markdown table.`)
   }
-  // One problem for each target, so a link in a footer is one line and not one per page.
   const redirects = new Set(pages.filter(page => page.redirect).map(page => page.path))
   const endpoints = new Set(options.endpoints)
   const linkedFrom = new Map<string, string[]>()
@@ -221,7 +217,6 @@ function attribute(tag: string | undefined, name: string): string | undefined {
   return value ? decode(value[1] ?? value[2] ?? value[3] ?? "") : undefined
 }
 
-/** The app path of a link, without the app base, or `null` for a link that leaves the site. */
 function appPath(href: string | undefined, from: string, origin: string): string | null {
   if (!href || /^(?:[a-z][a-z\d+.-]*:(?!\/\/)|#)/i.test(href)) return null
   const site = new URL(origin || "http://docs.invalid")

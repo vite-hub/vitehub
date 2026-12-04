@@ -30,7 +30,6 @@ export function propertyKey(name: string, style: CodeStyle): string {
   return /^[A-Za-z_$][\w$]*$/.test(name) ? name : quoteString(name, style)
 }
 
-/** Top-level names that the program declares or imports. */
 function topLevelNames(statements: readonly Statement[]): Set<string> {
   const names = new Set<string>()
   for (const statement of statements) {
@@ -98,7 +97,6 @@ export class ConfigEditor {
     return false
   }
 
-  /** Inserts properties before the closing brace of `object`, after its last kept property. */
   /** Indentation of the properties of `object`. A one-line object gets the indentation it would have on several lines. */
   propertyIndent(object: ObjectExpression): string {
     const firstProperty = object.properties[0]
@@ -110,7 +108,6 @@ export class ConfigEditor {
     const kept = object.properties.filter(property => !removedProperties.has(property))
     const last = kept.at(-1)
     const closing = end(object) - 1
-    // A one-line object such as `{ host: 'node' }` goes on several lines, so the new entries can span lines.
     if (last && kept.length === object.properties.length && !this.code.slice(start(object), end(object)).includes("\n")) {
       const indent = this.propertyIndent(object)
       this.output.overwrite(start(object) + 1, start(kept[0]!), `\n${indent}`)
@@ -190,7 +187,6 @@ export class ConfigEditor {
         else if (statement.type === "VariableDeclaration" && statement.declarations.length === 1) {
           const id = statement.declarations[0]?.id
           if (id?.type !== "Identifier" || !declared.has(id.name)) continue
-          // The declaration itself references nothing outside it, so count only other references.
           if (usedInRemoved.has(id.name) && !references.get(id.name)) {
             this.removeStatement(statement)
             changed = true

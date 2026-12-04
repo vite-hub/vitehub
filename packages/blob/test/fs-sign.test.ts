@@ -63,7 +63,6 @@ describe("signed requests of the fs driver", () => {
     expect(await response.text()).toBe("hello")
     expect(response.headers.get("content-type")).toBe("text/plain")
 
-    // The same headers as the serve route, so its rules for active content apply to signed links too.
     const served = await blob.serve(new Request(`${origin}/files/private/notes.txt`), "private/notes.txt")
     expect(Object.fromEntries(response.headers)).toEqual(Object.fromEntries(served.headers))
   })
@@ -81,8 +80,6 @@ describe("signed requests of the fs driver", () => {
   })
 
   it("answers on the route that Nitro mounts under the app base URL", async () => {
-    // Nitro mounts the route under its base URL and gives it the raw catch-all, so the base is not part of the path.
-    // `urlBaseUrl` carries the base, so the link reaches that route.
     configure({ urlBaseUrl: `${origin}/app/` })
     const app = new H3({ onRequest: event => installStandardContext(event) })
     app.all(`/app${blobSignedRoute}/**`, signedRoute)
@@ -99,13 +96,10 @@ describe("signed requests of the fs driver", () => {
     expect(await (await blob.get("uploads/ü.txt"))[1]?.text()).toBe("hallo")
   })
 
-  // `hubBlob()` with `nitro()` alone has no Standard Context. The route must keep its policy in both mounts.
   it.each([
     ["with Standard Context", true],
     ["without Standard Context", false],
   ])("keeps its private cache policy over a Cache-Control that middleware set, %s", async (_, standard) => {
-    // H3 adds the headers that middleware set over the returned Response. A shared cache must not keep a signed
-    // download after the link expires.
     const app = new H3(standard ? { onRequest: event => installStandardContext(event) } : {})
     app.use((event) => {
       setResponseHeader(event, "Cache-Control", "public, max-age=3600")
@@ -168,7 +162,6 @@ describe("signed requests of the fs driver", () => {
     const { url } = await sign("notes.txt", { expiresIn: 60, method: "GET" })
     vi.stubEnv("VITEHUB_SECRET", "another-root-secret-of-32-characters")
     expect(await rejection(await send(url))).toMatchObject({ code: "BLOB_R0041", status: 403 })
-    // The key comes from the secret, not from the process: a new runtime with the same secret accepts the link.
     vi.stubEnv("VITEHUB_SECRET", secret)
     configure()
     expect((await send(url)).status).toBe(200)
@@ -200,7 +193,6 @@ describe("signed requests of the fs driver", () => {
     const declared = await send(upload.url, { body: "12345", method: "PUT" })
     expect(await rejection(declared)).toMatchObject({ code: "BLOB_R0043", status: 413 })
 
-    // A stream has no Content-Length, so the route counts the bytes as they arrive.
     const stream = new ReadableStream({
       start(controller) {
         controller.enqueue(new TextEncoder().encode("123"))
@@ -266,6 +258,11 @@ describe("signed requests of the fs driver", () => {
     vi.stubEnv("NUXT_APP_SECRET", "")
     const [missing] = await blob.sign("notes.txt", { expiresIn: 60, method: "GET" })
     expect(missing).toMatchObject({ code: "BLOB_OPERATION_FAILED", cause: { code: "BLOB_R0040" } })
+    expect(missing?.cause).toHaveProperty("message", "The links of `fs` stores need VITEHUB_SECRET in the runtime environment.")
+    vi.stubEnv("NUXT_APP_SECRET", secret)
+    const [nuxtOnly] = await blob.sign("notes.txt", { expiresIn: 60, method: "GET" })
+    expect(nuxtOnly?.cause).toHaveProperty("message", "The links of `fs` stores need VITEHUB_SECRET in the runtime environment. NUXT_APP_SECRET is set, but ViteHub does not read it.")
+    vi.stubEnv("NUXT_APP_SECRET", "")
     vi.stubEnv("VITEHUB_SECRET", "short")
     const [short] = await blob.sign("notes.txt", { expiresIn: 60, method: "GET" })
     expect(short).toMatchObject({ cause: { code: "BLOB_R0040" } })
@@ -273,7 +270,6 @@ describe("signed requests of the fs driver", () => {
     vi.stubEnv("VITEHUB_SECRET", secret)
     const [createOnly] = await blob.sign("notes.txt", { createOnly: true, expiresIn: 60, method: "PUT" })
     expect(createOnly).toMatchObject({ code: "BLOB_OPERATION_FAILED", cause: { code: "BLOB_R0025" } })
-    // SAFETY: A JavaScript caller can pass a size that the type rejects.
     await expect(blob.sign("notes.txt", { expiresIn: 60, maxSize: "8 megabytes" as BlobSize, method: "PUT" })).rejects.toMatchObject({ code: "BLOB_R0039" })
     for (const contentLength of [-1, 1.5, Number.NaN, "4" as unknown as number, 4n as unknown as number]) {
       await expect(blob.sign("notes.txt", { contentLength, expiresIn: 60, method: "PUT" })).rejects.toMatchObject({ code: "BLOB_SIGN_CONTENT_LENGTH_INVALID" })

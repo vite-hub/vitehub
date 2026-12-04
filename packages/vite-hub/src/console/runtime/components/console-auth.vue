@@ -12,6 +12,7 @@ import type {
   AuthConsoleSession,
   AuthConsoleUser,
 } from "@vite-hub/auth/console";
+import { Button } from "@ui-sdk/vue/button";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
@@ -35,7 +36,6 @@ import ConsoleState from "./console-state.vue";
 import ConsoleSection from "./console-section.vue";
 import Icon from "./console-icon.vue";
 const props = defineProps<{ sectionsBase: string }>();
-// The rail's Search button and Cmd+K open the search of the page. Its API routes sit next to the sections route.
 const apiBase = props.sectionsBase.replace(/\/sections$/, "");
 const route = useRoute();
 const router = useRouter();
@@ -54,7 +54,6 @@ const agents = shallowRef<AuthConsoleAgent[]>([]);
 const total = ref(0);
 const limit = 25;
 const filters: ReadonlyArray<NonNullable<AuthConsoleQuery["filter"]>> = ["all", "admins", "banned", "agents"];
-// The search, filter, page, open user, and open organization live in the URL, so a reload or a shared link opens the same view.
 const { filter, offset, org: selectedOrgId, q: search, user: selectedUser } = useConsoleQuery({
   filter: queryChoice(filters, "all"),
   offset: queryInteger(0, { history: "push" }),
@@ -74,7 +73,6 @@ const error = shallowRef<unknown>();
 const orgError = shallowRef<unknown>();
 const action = ref<AuthConsoleAction>();
 const actionId = ref<string>();
-/** The email of the user that a Sessions or Agents row action changes, for the confirmation. */
 const actionName = ref<string>();
 const labels: Record<AuthConsolePage, string> = {
   overview: "Overview",
@@ -92,7 +90,6 @@ const icons: Record<AuthConsolePage, string> = {
   organizations: "i-lucide-building-2",
   agents: "i-lucide-bot",
 };
-// With Console Auth, the app session of this browser can be an impersonation session while the Console stays open.
 const impersonating = computed(() => description.value?.impersonation?.active ?? undefined);
 const appRoot = computed(() => (impersonating.value ? projectAppUrl("/") : "/"));
 const stopping = ref(false);
@@ -206,7 +203,6 @@ watch([search, filter], () => {
   timer = setTimeout(() => void refresh(), 200);
 });
 watch(offset, () => void refresh());
-// The destination URL owns the open organization, including history across Auth pages.
 watch(selectedOrgId, (id) => {
   if (!id) closeOrganization();
   else if (selectedOrg.value?.id !== id) void openOrganization(id);
@@ -262,7 +258,7 @@ onBeforeUnmount(() => {
           </template>
           <template #right>
             <UTooltip text="Refresh">
-              <UButton aria-label="Refresh Auth" icon="i-lucide-refresh-cw" size="xs" variant="ghost" :disabled="loading" @click="refresh" />
+              <Button aria-label="Refresh Auth" data-variant="ghost" data-size="xs" data-square :disabled="loading" @click="refresh"><Icon name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
             </UTooltip>
           </template>
         </ConsolePageHeader>
@@ -288,14 +284,24 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <div class="flex shrink-0 gap-2">
-              <UButton :to="appRoot" external size="xs" variant="ghost"
-                >Open app</UButton
-              ><UButton
-                size="xs"
-                :loading="stopping"
-                @click="stopImpersonating"
-                >Stop impersonating</UButton
+              <a
+                data-slot="button"
+                data-variant="ghost"
+                data-size="xs"
+                :href="appRoot"
+                rel="noopener noreferrer"
               >
+                Open app
+              </a><Button
+                data-variant="solid"
+                data-size="xs"
+                :disabled="stopping"
+                :aria-busy="stopping || undefined"
+                @click="stopImpersonating"
+              >
+                <Icon v-if="stopping" name="i-lucide-loader-circle" data-slot="spinner" />
+                Stop impersonating
+              </Button>
             </div>
           </div>
         </div>
@@ -435,18 +441,19 @@ onBeforeUnmount(() => {
                     <td class="whitespace-nowrap text-muted tabular-nums">{{ authDate(session.createdAt) }}</td>
                     <td class="whitespace-nowrap text-muted tabular-nums">{{ authDate(session.expiresAt) }}</td>
                     <td class="text-right">
-                      <UButton
-                        variant="ghost"
-                        size="xs"
-                        :disabled="!description?.actions.revokeSession.enabled"
+                      <Button
                         :title="description?.actions.revokeSession.reason"
+                        data-variant="ghost"
+                        data-size="xs"
+                        :disabled="!description?.actions.revokeSession.enabled"
                         @click="
                           action = 'revokeSession';
                           actionId = session.id;
                           actionName = session.user.email;
                         "
-                        >Revoke</UButton
                       >
+                        Revoke
+                      </Button>
                     </td>
                   </tr>
                 </tbody>
@@ -484,17 +491,18 @@ onBeforeUnmount(() => {
                     </td>
                     <td class="text-muted">{{ authDate(client.lastUsed) }}</td>
                     <td class="text-right">
-                      <UButton
-                        variant="ghost"
-                        size="xs"
+                      <Button
+                        data-variant="ghost"
+                        data-size="xs"
                         :disabled="!description?.actions.revokeConsent.enabled"
                         @click="
                           action = 'revokeConsent';
                           actionId = client.id;
                           actionName = client.user.email;
                         "
-                        >Revoke</UButton
                       >
+                        Revoke
+                      </Button>
                     </td>
                   </tr>
                 </tbody>
@@ -527,19 +535,21 @@ onBeforeUnmount(() => {
                 {{ labels[page].toLowerCase() }}</span
               >
               <div class="flex gap-1">
-                <UButton
-                  variant="ghost"
-                  size="xs"
+                <Button
+                  data-variant="ghost"
+                  data-size="xs"
                   :disabled="offset === 0"
                   @click="offset -= limit"
-                  >Previous</UButton
-                ><UButton
-                  variant="ghost"
-                  size="xs"
+                >
+                  Previous
+                </Button><Button
+                  data-variant="ghost"
+                  data-size="xs"
                   :disabled="offset + limit >= total"
                   @click="offset += limit"
-                  >Next</UButton
                 >
+                  Next
+                </Button>
               </div>
             </footer>
             </div>
@@ -614,22 +624,24 @@ onBeforeUnmount(() => {
             v-if="Math.max(selectedOrg.membersTotal, selectedOrg.invitationsTotal) > limit"
             class="mt-4 flex justify-between"
           >
-            <UButton
-              size="xs"
-              variant="ghost"
+            <Button
+              data-variant="ghost"
+              data-size="xs"
               :disabled="orgOffset === 0"
               @click="openOrganization(selectedOrg.id, orgOffset - limit)"
-              >Previous</UButton
-            ><UButton
-              size="xs"
-              variant="ghost"
+            >
+              Previous
+            </Button><Button
+              data-variant="ghost"
+              data-size="xs"
               :disabled="
                 orgOffset + limit >=
                 Math.max(selectedOrg.membersTotal, selectedOrg.invitationsTotal)
               "
               @click="openOrganization(selectedOrg.id, orgOffset + limit)"
-              >Next</UButton
             >
+              Next
+            </Button>
           </div></template
         ></template
       >

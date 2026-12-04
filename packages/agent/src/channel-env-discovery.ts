@@ -1,8 +1,8 @@
-import { readFileSync } from "node:fs"
 import { resolve, sep } from "node:path"
 
 import { forgeEnv } from "@vite-hub/internal/forge"
 import { discoverServerChannelModules, listMatchingFiles, listSourceFiles } from "@vite-hub/internal/definition-catalog"
+import { readSourceText } from "@vite-hub/internal/source-files"
 import { builtInChannelEnv } from "./channel-env.ts"
 import { discoverAgentDefinitions, tokenizeAgentSource, valueModuleSpecifiers } from "./discovery.ts"
 import { simulatedChannelKinds } from "./internal/channel-simulation.ts"
@@ -68,15 +68,12 @@ function closingDelimiter(tokens: string[], start: number): number {
   return tokens.length
 }
 
-// Visit the top-level properties of the object literal that opens at `start`.
 function objectMethodParameters(tokens: string[], key: number): number | undefined {
   const keyEnd = tokens[key] === "[" && isStringToken(tokens[key + 1]) && tokens[key + 2] === "]" ? key + 2 : key
   const next = tokens[keyEnd + 1] === "<" ? skipTypeArguments(tokens, keyEnd + 1) : keyEnd + 1
   return tokens[next] === "(" ? next : undefined
 }
 
-// `value` is the index of the first value token, or undefined for a method.
-// Returns false when a spread or computed key makes the property list unknown.
 function visitObjectProperties(tokens: string[], start: number, visit: (key: string, value: number | undefined, method: boolean) => void): boolean {
   let depth = 0
   let expectKey = true
@@ -103,7 +100,6 @@ function visitObjectProperties(tokens: string[], start: number, visit: (key: str
         if (/^[A-Za-z_$][\w$]*$/.test(token) || isStringToken(token)) {
           const key = isStringToken(token) ? stringTokenValue(token) : token
           if (key === undefined) return false
-          // A shorthand property or defaulted binding is its own value.
           const shorthand = !isStringToken(token) && [",", "}", "="].includes(tokens[i + 1]!)
           const parameters = objectMethodParameters(tokens, i)
           visit(key, tokens[i + 1] === ":" ? i + 2 : shorthand ? i : undefined, parameters !== undefined && !["get", "set"].includes(tokens[propertyStart - 1]!))
@@ -118,7 +114,6 @@ function visitObjectProperties(tokens: string[], start: number, visit: (key: str
   return false
 }
 
-// Keys set to `undefined` or a `void` expression count as omitted, as they do at runtime.
 function staticOptionKeys(tokens: string[], start: number, empty: string, typescript: boolean, kind?: string): ReadonlySet<string> | undefined {
   start = skipOptionAssertions(tokens, start, typescript)
   if (isUndefinedValue(tokens, start, new Set([",", ")", "}"]))) return new Set()
@@ -127,7 +122,6 @@ function staticOptionKeys(tokens: string[], start: number, empty: string, typesc
     if (!isValueEnd(tokens, close + 1, new Set([",", ")", "}"]))) return undefined
     const value = skipOptionAssertions(tokens, start + 1, typescript)
     const valueEnd = ["{", "("].includes(tokens[value]!) ? closingDelimiter(tokens, value) : value
-    // Only unwrap a single expression, not a comma expression or an operation on a literal.
     if (!isValueEnd(tokens, valueEnd + 1, new Set([")"]))) return undefined
     start = value
   }
@@ -183,7 +177,6 @@ export function discoverBuiltInChannelUses(
       else if (!channelModule && clause[b] === "defineAgent") agentFactories.add(local)
     }
   }
-  // Remember each module-level const alias's declaration so local shadows still win.
   const factoryBindings = new Map(bindings)
   const factoryShadowBindings = new Map([...bindings, ...[...namespaces].map(name => [name, name] as const)])
   const aliasBindings = new Map<string, number>()
@@ -226,7 +219,6 @@ export function discoverBuiltInChannelUses(
       })
       uses.push({ index: i, kind: factory.name, optionKeys, stringOptions })
     }
-    // Bare factory references count only in the top-level `channels` option of defineAgent(), not in types or other objects.
     const agent = options.shorthands !== false && !isShadowedAt(tokens, i, tokens[i]!, agentShadowBindings, lineBreaks) && factoryCall(tokens, i, agentBindings, agentNamespaces, agentNames, lineBreaks, typescript)
     if (!agent) continue
     const settings = localObject(tokens, agent.open + 1, declarations, typescript)
@@ -238,8 +230,6 @@ export function discoverBuiltInChannelUses(
         if (value === undefined) return
         const reference = channelFactoryReference(tokens, value, factoryBindings, namespaces, known, typescript)
         if (reference && isShadowedAt(tokens, reference.index, tokens[reference.index]!, factoryShadowBindings, lineBreaks, aliasBindings.get(tokens[reference.index]!))) return
-        // A factory call is found by the call scan. Runtime calls a bare factory without options
-        // and uses the kind it returns, whatever the key is.
         if (reference?.call) return
         if (reference) uses.push({ index: value, kind: reference.kind, optionKeys: new Set() })
       })
@@ -291,8 +281,6 @@ function channelFactoryReference(
   return kind && (call || isValueEnd(tokens, next, new Set([",", "}", ")", ";"]), statementEnd)) ? { call, kind, index, end: call ? closingDelimiter(tokens, next) + 1 : next } : undefined
 }
 
-// A method key belongs directly to an object, class, or interface body. Function
-// and statement blocks can instead contain a call followed by a standalone block.
 function isMethodContainer(tokens: string[], index: number): boolean {
   const stack: number[] = []
   for (let i = 0; i < index; i++) {
@@ -319,7 +307,6 @@ function isObjectOrTypeContainer(tokens: string[], open: number, outer?: number)
       }
       if (["const", "let", "var", "function", "type"].includes(tokens[i]!)) return true
     }
-    // A colon in a statement container introduces a label or case block.
     if (outer === undefined) return false
     if (tokens[outer] !== "{") return true
     const parents: number[] = []
@@ -329,7 +316,6 @@ function isObjectOrTypeContainer(tokens: string[], open: number, outer?: number)
     }
     return isObjectOrTypeContainer(tokens, outer, parents.at(-1))
   }
-  // Class and interface bodies remain declarations even after an extends clause.
   let nested = 0
   for (let i = open - 1; i >= 0; i--) {
     const token = tokens[i]!
@@ -343,8 +329,6 @@ function isObjectOrTypeContainer(tokens: string[], open: number, outer?: number)
     if (token === "function") return false
     if (token === ";") break
   }
-  // Statement blocks have a statement boundary, a control/function header,
-  // or an arrow before them. Other braces occur in expressions or types.
   return previous !== undefined && !["{", "}", ";", ")", "else", "do", "try", "catch", "finally", "static"].includes(previous)
     && !(previous === ">" && tokens[open - 2] === "=")
 }
@@ -359,8 +343,6 @@ function isUndefinedValue(tokens: string[], start: number, terminators: Readonly
   return isValueEnd(tokens, unaryOperandEnd(tokens, start + 1), terminators)
 }
 
-// A unary operand includes its calls and member accesses, but excludes binary
-// operations outside it. `void value + suffix` therefore stays a defined value.
 function unaryOperandEnd(tokens: string[], start: number): number {
   while (["void", "typeof", "delete", "await", "new", "+", "-", "!", "~"].includes(tokens[start]!)) start++
   let after = ["(", "[", "{"].includes(tokens[start]!) ? closingDelimiter(tokens, start) + 1 : start + 1
@@ -374,7 +356,6 @@ function unaryOperandEnd(tokens: string[], start: number): number {
   }
 }
 
-// Conditional branches and optional access can fall back to Server Env at runtime.
 function canResolveUndefined(tokens: string[], start: number, end?: number): boolean {
   const topLevel: number[] = []
   for (let index = start; index < (end ?? tokens.length); index++) {
@@ -404,7 +385,6 @@ function canResolveUndefined(tokens: string[], start: number, end?: number): boo
   for (const index of topLevel) {
     if (["as", "satisfies"].includes(tokens[index]!)) break
     if (tokens[index] === "?" && tokens[index + 1] === ".") return true
-    // Arguments do not describe a call's return value. Grouped expressions do.
     if (tokens[index] === "(" && index === start
       && isValueEnd(tokens, closingDelimiter(tokens, index) + 1, new Set([tokens[end]!]))
       && canResolveUndefined(tokens, index + 1, closingDelimiter(tokens, index))) return true
@@ -412,8 +392,6 @@ function canResolveUndefined(tokens: string[], start: number, end?: number): boo
   return false
 }
 
-// Unknown adapter expressions can resolve to undefined and select the built-in
-// adapter. Only a complete object or function literal guarantees an override.
 function isStaticAdapter(tokens: string[], start: number, kind?: string): boolean {
   if (tokens[start] === "true") return isValueEnd(tokens, start + 1, new Set([",", "}", ")"]))
   if (tokens[start] === "(") {
@@ -423,8 +401,6 @@ function isStaticAdapter(tokens: string[], start: number, kind?: string): boolea
     }
   }
   if (tokens[start] === "{") {
-    // Teams accepts a plain options object. It still reads omitted credentials
-    // from Server Env, so only an adapter-shaped object suppresses discovery.
     if (kind === "teams" && isTeamsOptionsLiteral(tokens, start)) return false
     return isValueEnd(tokens, closingDelimiter(tokens, start) + 1, new Set([",", "}", ")"]))
   }
@@ -440,9 +416,6 @@ function isStaticAdapter(tokens: string[], start: number, kind?: string): boolea
 
 function isTeamsOptionsLiteral(tokens: string[], start: number): boolean {
   if (tokens[start] !== "{") return false
-  // Keep this in sync with TeamsAdapterConfig. These options are merged with
-  // Server Env at runtime, so an object containing only them is not a custom
-  // adapter and must not suppress the credential declarations.
   const optionKeys = new Set([
     "apiUrl", "appId", "appPassword", "appTenantId", "appType", "certificate",
     "dialogOpenTimeoutMs", "federated", "logger", "token", "userName", "webhookVerifier",
@@ -452,8 +425,6 @@ function isTeamsOptionsLiteral(tokens: string[], start: number): boolean {
   return optionsOnly
 }
 
-// Non-null and type assertions preserve a value. Reject runtime expressions
-// after an assertion before treating it as the end of the original value.
 function isValueEnd(tokens: string[], after: number, terminators: ReadonlySet<string>, statementEnd?: (index: number) => boolean): boolean {
   while (tokens[after] === "!" && tokens[after + 1] !== "=") after++
   if (terminators.has(tokens[after]!) || statementEnd?.(after)) return true
@@ -476,7 +447,6 @@ function isValueEnd(tokens: string[], after: number, terminators: ReadonlySet<st
     if (depth === 0) {
       if (["+", "*", "/", "%", "^", "~", "in", "instanceof"].includes(token)
         || (["|", "&", "?"].includes(token) && tokens[i + 1] === token)) return false
-      // Negative literal types can start a type operand; subtraction cannot.
       if (token === "-" && (!/^(?:\d|\.\d)/.test(tokens[i + 1] ?? "")
         || (!["as", "satisfies", "|", "&", "?", ":", "extends"].includes(tokens[i - 1]!)
           && !(tokens[i - 1] === ">" && tokens[i - 2] === "=")))) return false
@@ -501,7 +471,6 @@ function isValueEnd(tokens: string[], after: number, terminators: ReadonlySet<st
   return statementEnd?.(tokens.length) ?? false
 }
 
-// Resolve an object literal, or a module-level `const name = { ... }` reference to one.
 function localObject(tokens: string[], index: number, declarations: ReadonlyMap<string, number>, typescript: boolean): number | undefined {
   for (;;) {
     index = skipOptionAssertions(tokens, index, typescript)
@@ -548,8 +517,6 @@ function isShadowedAt(tokens: string[], index: number, name: string, bindings: R
     }
     if (index > close && index < end) return true
   }
-  // Object and class methods, including constructors, have parameter scopes
-  // without the `function` keyword.
   for (let open = 0; open < tokens.length; open++) {
     if (tokens[open] !== "(") continue
     const previous = tokens[open - 1]
@@ -578,7 +545,6 @@ function isShadowedAt(tokens: string[], index: number, name: string, bindings: R
     const end = closes.get(body!) ?? body!
     if (index > close && index < end) return true
   }
-  // A single arrow parameter may omit parentheses: `telegram => telegram()`.
   for (let parameter = 0; parameter < tokens.length; parameter++) {
     if (tokens[parameter] !== name || tokens[parameter + 1] !== "=" || tokens[parameter + 2] !== ">") continue
     const body = parameter + 3
@@ -654,7 +620,6 @@ function expressionBodyEnd(tokens: string[], start: number, lineBreaks: Readonly
   return tokens.length
 }
 
-// An unbraced loop owns one complete statement, including nested control flow.
 function statementEnd(tokens: string[], start: number, closes: ReadonlyMap<number, number>, lineBreaks: ReadonlySet<number>): number {
   if (tokens[start] === "{") return (closes.get(start) ?? start) + 1
   if (tokens[start] === ";") return start + 1
@@ -686,8 +651,6 @@ function statementEnd(tokens: string[], start: number, closes: ReadonlyMap<numbe
   return tokens[end] === ";" ? end + 1 : end
 }
 
-// Lexical declarations shadow the import throughout their block. `var` belongs
-// to the enclosing function, including declarations inside a nested block.
 function hasLocalBinding(tokens: string[], index: number, name: string, lineBreaks: ReadonlySet<number>, ignoredBinding?: number): boolean {
   const closes = new Map<number, number>()
   const stack: number[] = []
@@ -716,7 +679,6 @@ function hasLocalBinding(tokens: string[], index: number, name: string, lineBrea
         loopScopes.set(params, end)
       }
     }
-    // Method bodies have parameters too, but control-flow blocks are lexical scopes.
     if (tokens[i] === "(" && !["if", "while", "for", "switch", "catch", "with"].includes(tokens[i - 1]!)) {
       const body = (closes.get(i) ?? tokens.length) + 1
       if (tokens[body] === "{") functionBodies.add(body)
@@ -744,7 +706,6 @@ function hasLocalBinding(tokens: string[], index: number, name: string, lineBrea
     if (declaration === "function" || declaration === "class") {
       const binding = tokens[i + 1] === "*" ? i + 2 : i + 1
       if (tokens[binding] !== name) continue
-      // Named expressions bind only inside their own body, unlike declarations.
       if (["=", "(", ":", ",", "return"].includes(tokens[i - 1]!)) {
         const params = declaration === "function" ? tokens.indexOf("(", binding + 1) : -1
         const body = declaration === "function" ? (closes.get(params) ?? tokens.length) + 1 : tokens.indexOf("{", binding + 1)
@@ -752,7 +713,6 @@ function hasLocalBinding(tokens: string[], index: number, name: string, lineBrea
       }
       return true
     }
-    // Walk declarators without mistaking identifiers in initializers for bindings.
     for (let binding = i + 1; binding < tokens.length;) {
       const end = closes.get(binding)
       if (binding !== ignoredBinding && bindingPatternHasName(tokens, binding, name, closes)) return true
@@ -772,7 +732,6 @@ function hasLocalBinding(tokens: string[], index: number, name: string, lineBrea
   return false
 }
 
-// Computed property keys and default values are expressions, not new bindings.
 function bindingPatternHasName(tokens: string[], start: number, name: string, closes: ReadonlyMap<number, number>): boolean {
   if (!["{", "["].includes(tokens[start]!)) return tokens[start] === name
   const end = closes.get(start) ?? start
@@ -792,11 +751,8 @@ function bindingPatternHasName(tokens: string[], start: number, name: string, cl
   return false
 }
 
-// Map module-level const objects to their opening brace and visit other const initializers.
 function moduleObjectDeclarations(tokens: string[], lineBreaks: ReadonlySet<number>, typescript: boolean, visitInitializer?: (binding: number, start: number, statementEnd: (index: number) => boolean) => void): Map<string, number> {
   const declarations = new Map<string, number>()
-  // A newline before an identifier ends the initializer unless it continues
-  // an assertion or a binary expression. Operators can continue across lines.
   const statementEnd = (index: number) => index === tokens.length || (lineBreaks.has(index)
     && /^[A-Za-z_$][\w$]*$/.test(tokens[index]!) && !["as", "satisfies", "in", "instanceof"].includes(tokens[index]!))
   let depth = 0
@@ -828,7 +784,6 @@ function moduleObjectDeclarations(tokens: string[], lineBreaks: ReadonlySet<numb
   return declarations
 }
 
-// Match `name(`, `name<T>(`, `namespace.name(`, or `namespace.name<T>(` and return the opening parenthesis.
 function factoryCall(
   tokens: string[],
   index: number,
@@ -864,13 +819,10 @@ function factoryCall(
   const previous = tokens[index - 1]!
   const afterType = lineBreaks.has(index) && (/^[A-Za-z_$][\w$]*$/.test(previous) || [">", "]"].includes(previous))
     && (!["await", "yield", "return", "throw", "new", "typeof", "void", "delete", "in", "instanceof"].includes(previous) || (previous === "void" && tokens[index - 2] === ":"))
-  // Method keys are declarations. A call can precede a ternary colon, so also
-  // require the key to follow a property boundary or a method modifier.
   if (["{", ":"].includes(after!) && (afterType || followsDecorator(tokens, index) || ["{", "}", ",", ";", "async", "get", "set", "*", "static", "public", "private", "protected", "abstract", "declare", "override"].includes(previous)) && isMethodContainer(tokens, index)) return undefined
   return { name, open: next }
 }
 
-// Decorator calls can separate a method key from its property boundary.
 function followsDecorator(tokens: string[], index: number): boolean {
   let previous = index - 1
   if (tokens[previous] === ")") {
@@ -895,7 +847,6 @@ function followsDecorator(tokens: string[], index: number): boolean {
   return tokens[previous] === "@"
 }
 
-// Angle-bracket assertions are TypeScript syntax, not JavaScript comparisons.
 function skipOptionAssertions(tokens: string[], start: number, typescript: boolean): number {
   while (typescript && tokens[start] === "<") start = skipTypeArguments(tokens, start)
   return start
@@ -905,7 +856,6 @@ function skipTypeArguments(tokens: string[], start: number): number {
   let depth = 0
   for (let i = start; i < tokens.length; i++) {
     if (tokens[i] === "<") depth++
-    // The tokenizer splits `=>` into `=` and `>`; an arrow does not close a type argument list.
     else if (tokens[i] === ">" && tokens[i - 1] !== "=" && --depth === 0) return i + 1
   }
   return tokens.length
@@ -937,7 +887,7 @@ export function discoverAgentChannelEnv(options: { rootDir: string, serverDirs?:
       .filter(handler => !channelDirectories.some(directory => resolve(handler).startsWith(directory))),
   ])
   for (const handler of handlers) {
-    const source = readFileSync(handler, "utf8")
+    const source = readSourceText(handler)
     const channelUses = discoverBuiltInChannelUses(source, Object.keys(fields), { typescript: /\.(?:c|m)?ts$/i.test(handler) })
     if (valueModuleSpecifiers(source, handler).some(specifier => labellerPresetModules.has(specifier))) channelUses.push({ kind: "gmail" })
     for (const { kind, optionKeys } of channelUses) {
@@ -982,8 +932,7 @@ export function discoverAgentGatewayEnv(options: { rootDir: string, serverDirs?:
     ...listMatchingFiles(options.rootDir, name => /\.channel\.(?:c|m)?[jt]s$/i.test(name)),
   ])
   for (const handler of files) {
-    const source = readFileSync(handler, "utf8")
-    // Every gateway module path ends in `vite-hub/gateways`, so a file without it uses no preset.
+    const source = readSourceText(handler)
     if (!source.includes("vite-hub/gateways")) continue
     const uses = discoverBuiltInChannelUses(source, Object.keys(fields), {
       modules: gatewayFactoryModules,

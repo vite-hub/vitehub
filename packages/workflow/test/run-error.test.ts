@@ -72,11 +72,8 @@ it("reports the error of a failed OpenWorkflow run", async () => {
     stop: async () => {},
   }
   setOpenWorkflowImporter(async (specifier) => {
-    // SAFETY: The fake modules implement the OpenWorkflow members that this read uses.
     if (specifier === "openworkflow") return { OpenWorkflow: class { constructor() {} } } as never
-    // SAFETY: The fake modules implement the OpenWorkflow members that this read uses.
     if (specifier === "openworkflow/sqlite") return { BackendSqlite: { connect: async () => backend } } as never
-    // SAFETY: Other modules load as usual.
     return await import(specifier) as never
   })
 

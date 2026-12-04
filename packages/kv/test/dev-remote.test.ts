@@ -22,7 +22,6 @@ const upstashEnv = { KV_REST_API_TOKEN: "test-token", KV_REST_API_URL: "https://
 let directory: string
 
 function hook<T>(value: unknown): T {
-  // SAFETY: The tests call the plugin hooks with the subset of Vite arguments that they read.
   return (Reflect.has(Object(value), "handler") ? Reflect.get(Object(value), "handler") : value) as T
 }
 
@@ -55,7 +54,6 @@ function stubUpstash() {
     throw new Error(`Unexpected Redis command: ${command}`)
   }
   const fetch = vi.fn(async (url: unknown, init: RequestInit) => {
-    // SAFETY: The Upstash client sends a JSON command array, or an array of them for a pipeline.
     const body = JSON.parse(String(init.body)) as string[] | string[][]
     if (String(url).endsWith("/pipeline")) return Response.json((body as string[][]).map(command => ({ result: run(command) })))
     return Response.json({ result: run(body as string[]) })
@@ -233,7 +231,6 @@ describe("KV in a Vite dev server", () => {
     const plugin = hubKV(options)
     const server = await createServer({ appType: "custom", configFile: false, envDir: "env", logLevel: "silent", mode: "remote", plugins: [plugin], root: directory, server: { middlewareMode: true, ws: false } })
     try {
-      // SAFETY: The fixture module above exports these functions.
       const worker = await server.ssrLoadModule("/worker.ts") as { disposeKVStores: () => Promise<void>, handle: () => Promise<unknown> }
       try {
         await expect(worker.handle()).resolves.toEqual([undefined, "dark"])
@@ -277,7 +274,6 @@ describe("KV in a Vite dev server", () => {
     process.chdir(directory)
     const server = await createServer({ appType: "custom", configFile: false, logLevel: "silent", plugins: [hubKV(options, { hosting })], root: directory, server: { middlewareMode: true, ws: false } })
     try {
-      // SAFETY: The fixture module above exports `handle()`.
       const worker = await server.ssrLoadModule("/src/worker.ts") as { handle: () => Promise<unknown> }
       await expect(worker.handle()).resolves.toEqual({ ok: true })
       expect(existsSync(join(directory, ".vitehub/data/kv-cloudflare/KV/key-settings"))).toBe(true)
@@ -304,7 +300,6 @@ describe("KV in a build", () => {
     const baseline = normalizeKVOptions({ driver }, { env: {} })
     const namedBaseline = normalizeKVOptions({ stores: { default: { driver } } }, { env: {} })
     for (const remote of [true, false]) {
-      // SAFETY: JavaScript config can contain driver/remote combinations rejected by the public types.
       const store = { driver, remote } as KVOptions
       expect(normalizeKVOptions(store, { env: {} })).toEqual(baseline)
       expect(normalizeKVOptions({ stores: { default: { driver, remote } } } as KVOptions, { env: {} })).toEqual(namedBaseline)
@@ -327,7 +322,6 @@ describe("KV in a build", () => {
 
 describe("KV `remote` errors", () => {
   it("rejects a value that is not a boolean", () => {
-    // SAFETY: The test passes an invalid value that JavaScript config can contain.
     const options = { remote: "yes" } as unknown as KVOptions
     expect(() => normalizeKVOptions(options, { env: {} })).toThrow(expect.objectContaining({ code: "KV_INVALID_REMOTE" }))
   })
@@ -339,7 +333,6 @@ describe("KV `remote` errors", () => {
     [{ remote: true }, { dev: true }],
     [{ remote: true }, { dev: true, hosting: "deno" }],
   ])("rejects %j", (options, input) => {
-    // SAFETY: The cases include configs that the types reject.
     expect(() => normalizeKVOptions(options as unknown as KVOptions, { env: {}, ...input })).toThrow(expect.objectContaining({ code: "KV_REMOTE_CONFLICT" }))
   })
 })

@@ -21,7 +21,6 @@ function hookAgent() {
       return channels
     },
   })
-  // SAFETY: The test Agent satisfies the route handler contract.
   return { handler: createChannelWebhookRouteHandler(agent as never), reads }
 }
 

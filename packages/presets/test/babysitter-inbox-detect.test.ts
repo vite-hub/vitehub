@@ -43,7 +43,6 @@ describe("GitHub inbox change detection", () => {
     f.read.mockClear()
     expect(await f.tick()).toBe(0)
     expect(f.read).not.toHaveBeenCalled()
-    // A completed check whose delivery was lost changes the fingerprint.
     checks = node(7, { commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE", contexts: { nodes: [{ __typename: "CheckRun", databaseId: 1, status: "COMPLETED", conclusion: "FAILURE" }], pageInfo: { hasNextPage: false } } } } }] } })
     expect(await f.tick()).toBe(1)
     expect(f.read).toHaveBeenCalledWith(`repos/${repository}/pulls/7`, ".", f.signal)

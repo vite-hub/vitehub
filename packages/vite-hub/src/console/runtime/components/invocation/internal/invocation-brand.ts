@@ -40,7 +40,6 @@ export type InvocationBrand =
   | { icon: BrandIconId; id: BrandId; label: string }
   | { id: "fallback"; label: string };
 
-// Provider ids from AI SDK, gateways, and hosts that differ from the brand id.
 const providerAliases: Readonly<Record<string, BrandId>> = {
   "alibaba-cloud": "alibaba",
   "amazon-bedrock": "bedrock",
@@ -63,7 +62,6 @@ const providerAliases: Readonly<Record<string, BrandId>> = {
   zhipu: "zai",
 };
 
-// Model name prefixes for model ids without an owner segment.
 const modelFamilies: ReadonlyArray<readonly [string, BrandId]> = [
   ["claude", "anthropic"],
   ["codestral", "mistral"],

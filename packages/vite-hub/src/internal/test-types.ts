@@ -1,7 +1,5 @@
 import type { SerializedResponse } from "@vite-hub/runtime"
 
-// The test facade must work without optional Primitives installed. These structural
-// shapes keep their declarations local; test/test-api.test-d.ts checks compatibility.
 export interface DeliverChannelOptions {
   /** The Agent name in the webhook URL and in each run. Defaults to `agent`. */
   agentName?: string

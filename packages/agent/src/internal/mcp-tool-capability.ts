@@ -293,7 +293,6 @@ async function readMcpRequestBody(request: Request): Promise<string> {
   })
 }
 
-/** The config without the ViteHub server options that the MCP client does not read. */
 function withoutServerOptions(config: McpClientConfig | McpConnectionServerConfig): Omit<McpClientConfig, "connection" | "tools" | "transport"> {
   const rest: Record<string, unknown> = { ...config }
   delete rest.channels
@@ -338,7 +337,6 @@ export async function connectionMcpServerConfig(server: string, config: McpClien
     throw agentDiagnostics.AGENT_R0082({ message: `[vitehub] MCP server "${server}" uses Connection "${connection.name}", which declares no mcp endpoint. Set the provider's mcp or transport.url.` })
   }
   const fetch: typeof globalThis.fetch = async (input, init) => {
-    // MCP needs each response in this session; durable approval replay cannot resume it.
     const target = new Request(input, init)
     const body = target.method === "GET" || target.method === "HEAD" ? undefined : await readMcpRequestBody(target)
     return connection.fetch(target.url, {
@@ -354,7 +352,6 @@ export async function connectionMcpServerConfig(server: string, config: McpClien
   return { ...withoutServerOptions(config), transport }
 }
 
-/** Keep only the tools named in a server's `tools` allowlist. */
 function allowedMcpTools(tools: Record<string, unknown>, allowed: readonly string[] | undefined): Record<string, unknown> {
   if (!allowed) return tools
   return Object.fromEntries(Object.entries(tools || {}).filter(([name]) => allowed.includes(name)))
@@ -400,7 +397,6 @@ export function defineMcpToolCapability<
   Name extends WorkspaceName = WorkspaceName,
 >(options: McpToolCapabilityOptions<TRuntimeConfig, Name>): AgentCapabilityDefinition<TRuntimeConfig, Name> {
   const clientsByContext = new WeakMap<AgentCapabilityRuntimeContext<TRuntimeConfig, Name>, Array<McpClient | undefined>>()
-  // Discovered Skills stay in memory for the Invocation. They are never written to the Invocation context.
   const skillsByInvocation = new WeakMap<object, Array<{ server: string, skills: McpSkill[] }>>()
   const capability = defineCapability({
     id: options.id,
@@ -458,7 +454,6 @@ export function defineMcpToolCapability<
           mcpRuntime ? config => mcpRuntime.createMCPClient(config) : undefined,
         )
         if (owned) clients[index] = client
-        // A Skills failure never removes the server's tools.
         const readSkills = serverDefinition.skills === false || !context.workspace
           ? undefined
           : readMcpSkills(client, context.abortSignal).catch((error: unknown) => ({ error }))

@@ -11,7 +11,6 @@ import { loadMarkdown } from "./markdown.ts";
 
 const show = (value: AgentInvocationView) => mount(AgentInvocation, { props: { invocation: value } });
 
-/** A Teams message as the journal records it: the header line for the model, then the text. */
 function teamsMessage(index: number, text: string, role = "user") {
   return {
     id: `msg-${index}`,

@@ -5,12 +5,14 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createConsoleDocumentsClient } from "../src/console/runtime/client/documents"
 import { readConsoleLocalDraft, writeConsoleLocalDraft } from "../src/console/runtime/client/preview"
+import { setConsoleProject } from "../src/console/runtime/client/project"
 import { ConsoleRequestError } from "../src/console/runtime/client/request"
 import { useConsoleToast } from "../src/console/runtime/client/toast"
 import ConsoleDocumentEditor from "../src/console/runtime/components/console-document-editor.vue"
 import ConsoleDocumentDiff from "../src/console/runtime/components/console-document-diff.vue"
 
 import type { ConsoleDocument, ConsoleDocumentCollection } from "../src/console/runtime/client/documents"
+import { ButtonStub } from "./console-button"
 
 const claimLease = vi.hoisted(() => vi.fn(async () => true))
 const beforeRouteLeave = vi.hoisted(() => vi.fn<(guard: () => Promise<false | undefined>) => void>())
@@ -71,10 +73,6 @@ const draft: ConsoleDocument = {
 const site: ConsoleDocument = { ...draft, conflict: undefined, data: { title: "Site version" }, digest: "site-digest", state: "published" }
 const saved: ConsoleDocument = { ...draft, conflict: undefined, digest: "saved-digest" }
 
-const UButton = defineComponent({
-  props: { label: String, disabled: Boolean, loading: Boolean },
-  setup: props => () => h("button", { "data-label": props.label, disabled: props.disabled || props.loading }, props.label),
-})
 const UModal = defineComponent({
   props: { open: Boolean },
   setup: (props, { slots }) => () => props.open ? h("section", [slots.body?.(), slots.footer?.()]) : null,
@@ -84,6 +82,7 @@ const wrappers: Array<{ unmount(): void }> = []
 afterEach(() => {
   for (const wrapper of wrappers.splice(0)) wrapper.unmount()
   sessionStorage.clear()
+  setConsoleProject({ origin: "", base: "" })
   claimLease.mockClear()
   beforeRouteLeave.mockClear()
   beforeRouteUpdate.mockClear()
@@ -95,7 +94,7 @@ const stubs = {
   Status: { props: ["label"], template: "<span><slot>{{ label }}</slot></span>" },
   StatusIndicator: { template: "<span />" },
   StatusLabel: { template: "<span><slot /></span>" },
-  UButton,
+  Button: ButtonStub,
   UModal,
   UTooltip: { template: "<slot />" },
   UFieldGroup: { template: "<slot />" },
@@ -118,6 +117,24 @@ async function mountEditor(published: () => Promise<ConsoleDocument | null>, ini
   await flushPromises()
   return { wrapper, client }
 }
+
+describe("Remote draft preview", () => {
+  it("keeps the editor open when the preview button opens a new tab", async () => {
+    setConsoleProject({ origin: "https://site.test", base: "" })
+    const client = {
+      ...createConsoleDocumentsClient("", "content"),
+      get: vi.fn(async () => ({ ...draft, url: "/blog/hello", conflict: undefined })),
+      openPreview: vi.fn(async () => undefined),
+    }
+    const wrapper = shallowMount(ConsoleDocumentEditor, { props: { changes: 0, client, collection, documentId: "hello" }, global: { stubs } })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    await wrapper.get('[aria-label="Open the preview in a new tab"]').trigger("click")
+
+    expect(client.openPreview).toHaveBeenCalledExactlyOnceWith("posts", "hello", { sameTab: false })
+  })
+})
 
 describe("Embedded editor exit guards", () => {
   it.each(["shared", "local", "deleted"] as const)("reports pending %s edits to the page tools and clears the guard on unmount", async (mode) => {
@@ -225,10 +242,6 @@ describe("Published conflict comparison", () => {
 
 const conflictError = (ref?: "published") => new ConsoleRequestError(409, "Conflict", { code: "WORKSPACE_CONFLICT", details: ref ? { ref, documents: [] } : {} })
 
-/**
- * A store with the checks of the Content store: a save names the shared draft digest it replaces and, after a site
- * change, the site digest it compared. A collection without a live room, so saves pass this tab's edit lease.
- */
 function conflictStore() {
   let version = 0
   const store = {
@@ -259,7 +272,6 @@ function conflictStore() {
 
 const privateEdit = { title: "PRIVATE local edit" }
 
-/** Opens the editor in Local only, with private edits that started from an older shared draft, then reviews Publish shared draft. */
 async function reviewSharedPublish() {
   const { store, client } = conflictStore()
   writeConsoleLocalDraft(sessionStorage, "posts", "hello", { base: "shared-1", start: { body: "", data: { title: "Shared start" } }, version: { body: "", data: privateEdit } })
@@ -268,7 +280,6 @@ async function reviewSharedPublish() {
   await flushPromises()
   await wrapper.get('header [data-label="Publish shared draft"]').trigger("click")
   await flushPromises()
-  // The review shows the shared draft. It also changed on the site, so Publish opens the comparison and publishes nothing.
   expect(wrapper.getComponent(ConsoleDocumentDiff).props()).toMatchObject({ after: { body: "", data: store.shared.data } })
   await wrapper.get('section [data-label="Publish shared draft"]').trigger("click")
   await flushPromises()
@@ -300,7 +311,6 @@ describe("Publish shared draft from Local only, when the site changed too", () =
     const [, , input] = client.save.mock.calls[0]!
     expect(input).toMatchObject({ data: reviewed.data, ifDigest: reviewed.digest, ifPublishedDigest: "site-2" })
     expect(input).not.toHaveProperty("live")
-    // The review opens again with the kept shared draft, and publishing it now succeeds.
     expect(wrapper.getComponent(ConsoleDocumentDiff).props()).toMatchObject({ after: { body: "", data: reviewed.data } })
     await wrapper.get('section [data-label="Publish shared draft"]').trigger("click")
     await flushPromises()
@@ -353,10 +363,8 @@ describe("Publish shared draft from Local only, when the site changed too", () =
     await wrapper.get('[data-label="Cancel"]').trigger("click")
     await wrapper.get('[data-label="Apply to shared draft"]').trigger("click")
     await flushPromises()
-    // The private edits started from shared-1, so Apply refuses and compares first.
     expect(client.save.mock.settledResults.at(-1)?.type).toBe("rejected")
     expect(store.shared.data.title).not.toBe(privateEdit.title)
-    // Only an explicit choice in that comparison saves them, over the exact shared draft it showed.
     const compared = store.shared.digest
     await wrapper.get('[data-label="Overwrite with mine"]').trigger("click")
     await flushPromises()
@@ -366,10 +374,8 @@ describe("Publish shared draft from Local only, when the site changed too", () =
   })
 })
 
-/** The value of a form control. Browser types stay out of this test program. */
 const valueOf = (element: unknown): unknown => Reflect.get(Object(element), "value")
 
-/** A deferred result, so a test can type while a request is in flight. */
 function deferred<T>() {
   let resolve!: (value: T) => void
   let reject!: (error: unknown) => void
@@ -404,7 +410,6 @@ describe("Apply local edits while the person keeps typing", () => {
     await wrapper.get('article [data-label="Apply to shared draft"]').trigger("click")
     await flushPromises()
     expect(client.save).toHaveBeenCalledOnce()
-    // The person keeps typing in the title and the body while the save is in flight.
     await wrapper.get("textarea").setValue(typed.data.title)
     wrapper.getComponent({ name: "ConsoleMarkdownEditor" }).vm.$emit("update:modelValue", typed.body)
     await flushPromises()
@@ -426,14 +431,12 @@ describe("Apply local edits while the person keeps typing", () => {
     expect(wrapper.text()).toContain("Local edits · not saved")
     expect(readConsoleLocalDraft(sessionStorage, "posts", "hello")).toEqual({ base: "shared-2", start: applied, version: typed })
 
-    // A reload opens the same local edits.
     wrapper.unmount()
     const reloaded = mount()
     await flushPromises()
     expect(valueOf(reloaded.get("textarea").element)).toBe(typed.data.title)
     expect(reloaded.text()).toContain("Local edits · not saved")
 
-    // The next Apply sends them over the shared draft that the first one saved.
     client.save.mockResolvedValueOnce({ ...shared, ...structuredClone(typed), digest: "shared-3" })
     await reloaded.get('article [data-label="Apply to shared draft"]').trigger("click")
     await flushPromises()
@@ -484,7 +487,6 @@ describe("Apply local edits while the person keeps typing", () => {
       request.reject(conflictError())
       await flushPromises()
 
-      // The read failed: no comparison, no Overwrite, no Create again, and the local edits and their base stay.
       expect(wrapper.find(`section[title="Couldn't read the shared draft"]`).exists()).toBe(true)
       expect(wrapper.get('section [role="alert"]').text()).toBeTruthy()
       expect(wrapper.find('section[title="The shared draft was deleted"]').exists()).toBe(false)
@@ -494,7 +496,6 @@ describe("Apply local edits while the person keeps typing", () => {
       expect(readConsoleLocalDraft(sessionStorage, "posts", "hello")).toEqual({ ...stored, version: typed })
       expect(client.save).toHaveBeenCalledOnce()
 
-      // Retry reads it: the newer shared draft opens the comparison, and Overwrite names the digest compared.
       const theirs = { ...shared, data: { title: "Someone else" }, digest: "shared-other" }
       client.get.mockResolvedValueOnce(structuredClone(theirs))
       await wrapper.get('section [data-label="Retry"]').trigger("click")
@@ -515,7 +516,6 @@ describe("Apply local edits while the person keeps typing", () => {
     await flushPromises()
     await wrapper.get('section [data-label="Retry"]').trigger("click")
     await flushPromises()
-    // A second failure still offers Retry only.
     expect(wrapper.find(`section[title="Couldn't read the shared draft"]`).exists()).toBe(true)
     expect(wrapper.find('[data-label="Create again from mine"]').exists()).toBe(false)
 
@@ -663,7 +663,6 @@ describe("Shared changes while Local only", () => {
     await wrapper.get('section [data-label="Cancel"]').trigger("click")
     const body = wrapper.getComponent({ name: "ConsoleMarkdownEditor" })
 
-    // The person resumes typing before the publish response; the Markdown model write is still pending.
     pending.resolve({ documents: [{ id: "hello" }] })
     await flushPromises()
     expect(body.vm.$.isUnmounted).toBe(false)
@@ -696,7 +695,6 @@ describe("Shared changes while Local only", () => {
       if (changed) body.vm.$emit("update:modelValue", "Pending local body")
     })
     const current = { path: "/content/posts/hello", query: {} }
-    // History/outline query changes keep this document open and do not flush or block editing.
     await beforeRouteUpdate.mock.calls.at(-1)![0](current, current)
     expect(commit).not.toHaveBeenCalled()
     const navigate = () => destination === "leave"
@@ -727,7 +725,6 @@ describe("Shared changes while Local only", () => {
     const moved: ConsoleDocument = { ...shared, body: "Someone else's body", digest: "moved-digest" }
     const client = { ...createConsoleDocumentsClient("", "content"), get: vi.fn(async (): Promise<ConsoleDocument | null> => structuredClone(shared)), save: vi.fn() }
     const menu = defineComponent({ name: "UDropdownMenu", props: ["items"], setup: () => () => null })
-    // The list refresh counter that the Console bumps when someone else changes the collection.
     const changes = ref(0)
     const Host = defineComponent(() => () => h(ConsoleDocumentEditor, { changes: changes.value, client, collection: { ...collection, format: "markdown", path: "posts/*.md" }, documentId: "hello" }))
     const wrapper = shallowMount(Host, { global: { stubs: { ...stubs, ConsoleDocumentEditor: false, ConsoleMarkdownEditor: false, UDropdownMenu: menu } } })
@@ -743,7 +740,6 @@ describe("Shared changes while Local only", () => {
     items.find(item => item.label === "Collaborative")!.onUpdateChecked!()
     await flushPromises()
 
-    // Someone saves the shared draft while the body editor still serializes the last keystrokes.
     client.get.mockResolvedValue(structuredClone(moved))
     changes.value = 1
     await flushPromises()
@@ -775,7 +771,6 @@ describe("Local only edits on the third review", () => {
     expect(wrapper.text()).toContain("Local edits · not saved")
     expect(readConsoleLocalDraft(sessionStorage, "settings", "settings")?.version.data).toEqual(privateEdit)
     expect(client.save).not.toHaveBeenCalled()
-    // The recovery actions show for a singleton too.
     expect(wrapper.text()).toContain("The shared draft was deleted after your local edits started")
     expect(wrapper.get('[data-label="Apply to shared draft"]').attributes("disabled")).toBeUndefined()
     const copy = wrapper.getComponent({ name: "CopyButton" })
@@ -792,7 +787,6 @@ describe("Local only edits on the third review", () => {
         get: vi.fn(async () => null),
         list: vi.fn(async () => ({ items: listed ? [{ ...draft, state: listed }] : [], nextCursor: null, total: listed ? 1 : 0 })),
         publish: vi.fn(),
-        // The store refuses a save that names a digest of a draft that no longer exists.
         save: vi.fn(async (_collection: string, _id: string, input: { ifDigest?: string | null }) => {
           if (input.ifDigest !== null) throw new ConsoleRequestError(409, "Conflict", { code: "WORKSPACE_CONFLICT", details: {} })
           return recreated
@@ -804,20 +798,17 @@ describe("Local only edits on the third review", () => {
       wrappers.push(wrapper)
       await flushPromises()
 
-      // The editor, its banner, and the editing menu stay, instead of the empty state that hid them.
       expect(wrapper.findComponent({ name: "UEmpty" }).exists()).toBe(false)
       expect(wrapper.getComponent({ name: "ConsoleSchemaForm" }).props("modelValue")).toEqual(privateEdit)
       expect(wrapper.getComponent({ name: "ConsoleMarkdownEditor" }).props("modelValue")).toBe("PRIVATE body")
       expect(wrapper.text()).toContain("The shared draft was deleted after your local edits started")
       expect(wrapper.findAllComponents(menu).some(item => JSON.stringify(item.props("items")).includes("Local only"))).toBe(true)
       expect(wrapper.find('[aria-label="Editing: Local only"]').exists()).toBe(true)
-      // Nothing to publish without a shared draft.
       expect(wrapper.find('[data-label="Publish shared draft"]').exists()).toBe(false)
       expect(wrapper.find('[data-label="Publish deletion"]').exists()).toBe(false)
       expect(wrapper.get('[data-label="Discard…"]').attributes("disabled")).toBeUndefined()
       expect(readConsoleLocalDraft(sessionStorage, "posts", "hello")?.version).toEqual({ body: "PRIVATE body", data: privateEdit })
 
-      // Apply compares first: the deleted draft is not created again until the person chooses it.
       await wrapper.get('[data-label="Apply to shared draft"]').trigger("click")
       await flushPromises()
       expect(client.save).toHaveBeenCalledOnce()

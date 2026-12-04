@@ -11,7 +11,6 @@ const drizzleDatabases = new WeakMap<AgentInvocations, Promise<AgentInvocationsD
 async function openDrizzleDatabase(invocations: AgentInvocations): Promise<AgentInvocationsDatabase | undefined> {
   const database = defaultAgentInvocationsDatabase(invocations)
   if (!database) return undefined
-  // Load Drizzle on first use, so a server that never queries the journal does not need drizzle-orm.
   const { createD1InvocationsDatabase, createLibsqlInvocationsDatabase } = await import("./journal-database.ts")
   return database.driver === "libsql"
     ? createLibsqlInvocationsDatabase(await database.open())
@@ -26,7 +25,6 @@ async function openDrizzleDatabase(invocations: AgentInvocations): Promise<Agent
 export async function getAgentInvocationsDatabase(): Promise<AgentInvocationsDatabase | undefined> {
   const invocations = resolveDefaultAgentInvocations()
   if (!invocations) return undefined
-  // Concurrent first calls share one open. A failed open lets the next call try again.
   let database = drizzleDatabases.get(invocations)
   if (!database) {
     database = openDrizzleDatabase(invocations).catch((error: unknown) => {

@@ -44,7 +44,6 @@ describe("Babysitter admission", () => {
     expect(result).toMatchObject({ accepting: false, hostOnly: true, reason: "provider-quota" });
     expect(result.state.pause).toEqual({ reason: "provider-quota", detail: "Quota exhausted" });
     expect(babysitterAdmissionDecision({ windows: babysitterBudgetWindows(Date.now()), tmpDir: "/tmp",
-      // SAFETY: Deliberately emulate a JavaScript caller passing undocumented control fields.
       pause: { reason: "provider-quota", accepting: true, hostOnly: false } as never,
     }, limits)).toMatchObject({ accepting: false, hostOnly: true });
   });
@@ -52,7 +51,6 @@ describe("Babysitter admission", () => {
   it.each([null, {}, { reason: "" }, { reason: "quota", detail: 7 }, { reason: "quota", retryAt: Number.NaN }])("reports malformed custom pause %j", async pause => {
     const limits = resolveBabysitterAdmissionLimits();
     const check = createBabysitterAdmission({ limits,
-      // SAFETY: Deliberately test callback returns from JavaScript consumers.
       check: () => pause as never,
     });
     const result = await check();

@@ -6,7 +6,7 @@ import { createSqlProxyExecutors, sqliteProxyCodecs, toSqlRow } from "./sqlite-p
 
 import { resolveConfigValue } from "../config-value.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
-import { createD1QueryAt, defaultD1MigrationsTable } from "../internal/d1-ledger.ts"
+import { createD1QueryAt, defaultD1MigrationsTable, hasObjectTag } from "../internal/d1-ledger.ts"
 
 import type { AnyRelations } from "drizzle-orm"
 import type { D1Query } from "../internal/d1-ledger.ts"
@@ -59,14 +59,10 @@ function validateD1HttpUrl(value: string, name: string) {
 }
 
 function isD1HttpPayload(value: unknown): value is D1HttpPayload {
-  if (!isRecord(value)) return false
+  if (!hasObjectTag(value)) return false
   const result = "result" in value ? value.result : undefined
   return result === undefined
-    || (Array.isArray(result) && result.every(item => isRecord(item)))
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Object.prototype.toString.call(value) === "[object Object]"
+    || (Array.isArray(result) && result.every(item => hasObjectTag(item)))
 }
 
 function isRowMatrix(value: unknown): value is unknown[][] {
@@ -157,7 +153,7 @@ export function createCloudflareD1HttpDb<TSchema extends Record<string, unknown>
         throw cloudflareD1HttpError(response, `query ${index + 1}`, result, payload)
       }
       if (query.method === "run" && result.results === undefined) return []
-      if (!isRecord(result.results)) throw cloudflareD1HttpError(response, `query ${index + 1}`, result, payload)
+      if (!hasObjectTag(result.results)) throw cloudflareD1HttpError(response, `query ${index + 1}`, result, payload)
       if (!("rows" in result.results) || result.results.rows === undefined) {
         if (query.method === "run") return []
         throw cloudflareD1HttpError(response, `query ${index + 1}`, result, payload)

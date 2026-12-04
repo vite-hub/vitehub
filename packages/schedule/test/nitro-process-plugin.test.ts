@@ -182,7 +182,7 @@ describe("generated Nitro Process Runtime plugin", () => {
     expect(() => plugin(app)).not.toThrow()
   })
 
-  it("waits for runtime installation in the Nitro request hook", async () => {
+  it("does not hold requests while the runtime installs", async () => {
     let resolveInstallation!: (controller: RuntimeController) => void
     const installation = new Promise<RuntimeController>((resolve) => {
       resolveInstallation = resolve
@@ -192,26 +192,20 @@ describe("generated Nitro Process Runtime plugin", () => {
     const close = vi.fn()
 
     plugin(app)
-    let requestReady = false
-    const requestPromise = hooks.get("request")!().then(() => { requestReady = true })
-    await Promise.resolve()
-    expect(requestReady).toBe(false)
+    expect(hooks.has("request")).toBe(false)
 
     resolveInstallation({ close })
-    await requestPromise
-    expect(requestReady).toBe(true)
-
     await hooks.get("close")?.()
     expect(close).toHaveBeenCalledOnce()
   })
 
-  it("surfaces installation failures from the Nitro request hook", async () => {
+  it("reports installation failures through Nitro error capture", async () => {
     const installationError = new Error("runtime installation failed")
     const plugin = await loadProcessPlugin(() => Promise.reject(installationError))
-    const { app, hooks } = createNitroApp()
+    const { app } = createNitroApp()
 
     plugin(app)
-    await expect(hooks.get("request")!()).rejects.toBe(installationError)
+    await Promise.resolve()
     expect(app.captureError).toHaveBeenCalledWith(installationError, { tags: ["vitehub-schedule"] })
   })
 
@@ -222,10 +216,10 @@ describe("generated Nitro Process Runtime plugin", () => {
       },
     }
     const plugin = await loadProcessPlugin(() => Promise.reject(thrownValue))
-    const { app, hooks } = createNitroApp()
+    const { app } = createNitroApp()
 
     expect(() => plugin(app)).not.toThrow()
-    await expect(hooks.get("request")!()).rejects.toBe(thrownValue)
+    await Promise.resolve()
     expect(app.captureError).toHaveBeenCalledWith(
       expect.objectContaining({ code: "SCHEDULE_R0035", cause: thrownValue }),
       { tags: ["vitehub-schedule"] },
@@ -235,10 +229,9 @@ describe("generated Nitro Process Runtime plugin", () => {
   it("does not replace Nitro's local fetch entrypoint", async () => {
     const plugin = await loadProcessPlugin(async () => ({ close: vi.fn() }))
     const localFetch = vi.fn()
-    const { app, hooks } = createNitroApp(localFetch)
+    const { app } = createNitroApp(localFetch)
 
     plugin(app)
-    await hooks.get("request")!()
 
     expect(app.localFetch).toBe(localFetch)
   })

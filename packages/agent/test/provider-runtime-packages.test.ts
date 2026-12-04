@@ -128,7 +128,6 @@ describe("Provider runtime packages", () => {
   })
 
   it("ignores provider packages that only NODE_PATH reaches", async () => {
-    // pnpm bin shims point NODE_PATH at node_modules/.pnpm/node_modules, which holds packages the app did not install.
     const target = "@anthropic-ai/claude-agent-sdk-linux-x64"
     const store = await createProject({ claude: true, claudeTarget: target, codex: true, codexTarget: "@openai/codex-linux-x64" })
     const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-runtime-"))
@@ -136,7 +135,6 @@ describe("Provider runtime packages", () => {
     await writeFile(join(rootDir, "package.json"), "{}\n")
     const ambientModules = join(rootDir, "ambient-modules")
     await symlink(join(store.rootDir, "node_modules"), ambientModules, "junction")
-    // SAFETY: Module._initPaths is the CommonJS loader hook that rereads NODE_PATH.
     const loader = Module as typeof Module & { _initPaths: () => void }
     const nodePath = process.env.NODE_PATH
     process.env.NODE_PATH = ambientModules
@@ -147,7 +145,6 @@ describe("Provider runtime packages", () => {
       expect(resolveInstalledProviderExecutable("claude-code", {
         arch: "x64", libc: "glibc", platform: "linux", resolveFrom: join(rootDir, "package.json"),
       })).toBeUndefined()
-      // The same store becomes an app installation when linked through its node_modules.
       await symlink(join(store.rootDir, "node_modules"), join(rootDir, "node_modules"), "junction")
       expect(resolveProviderRuntimePackages({ arch: "x64", libc: "glibc", platform: "linux", rootDir })).toEqual([
         { name: "@openai/codex", resolveFrom: join(rootDir, "package.json") },
@@ -166,7 +163,6 @@ describe("Provider runtime packages", () => {
     }
   })
 
-  // Node.js 22 require.resolve() does not run module.registerHooks resolve hooks.
   it.skipIf(nodeMajor < 24)("preserves provider packages reached through a customized resolver", async () => {
     const claudeTarget = "@anthropic-ai/claude-agent-sdk-linux-x64"
     const codexTarget = "@openai/codex-linux-x64"
@@ -176,7 +172,6 @@ describe("Provider runtime packages", () => {
     const resolveFrom = join(rootDir, "package.json")
     await writeFile(resolveFrom, "{}\n")
     const resolver = createRequire(join(store.rootDir, "package.json"))
-    // Like PnP, this resolver makes installed packages available without an app node_modules tree.
     const hooks = registerHooks({
       resolve(specifier, context, nextResolve) {
         if (context.parentURL !== pathToFileURL(resolveFrom).href) return nextResolve(specifier, context)
@@ -243,8 +238,6 @@ describe("Provider runtime packages", () => {
     const codexTarget = "@openai/codex-linux-x64"
     const claudeTarget = "@anthropic-ai/claude-agent-sdk-linux-x64"
     const { codexPackageDir, rootDir } = await createProject({ claude: true, claudeTarget, codex: true, codexTarget })
-    // The Vite build bakes in the directory where it ran. A release can run elsewhere as a user
-    // that cannot enter that directory, so Node cannot read its nearest package.json.
     moduleMockState.unreadableRoot = true
     vi.stubGlobal("__VITEHUB_AGENT_APP_ROOT__", "/vitehub-unreadable-build")
     vi.spyOn(process, "cwd").mockReturnValue(rootDir)

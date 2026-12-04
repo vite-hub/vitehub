@@ -43,27 +43,18 @@ function readPageId(value: unknown): string | undefined {
   return typeof id === "string" && pageIdPattern.test(id) ? id : undefined
 }
 
-/**
- * The page of this run: `context.page` on the Invocation input, else the `x-vitehub-page` header of the request that
- * started it, which `connectPage()` and `useChat(agent, { page })` send.
- */
 function resolvePageId(context: AgentCapabilityContext): string | undefined {
   const fromInput = readPageId(context.invocation?.input.get().context?.[pageContextKey])
   if (fromInput) return fromInput
   return readPageId(context.runtimeContext?.request?.headers.get(pageHeader) ?? undefined)
 }
 
-/**
- * The person whose page the run may ask: the Auth user that `authenticated()` records on the Invoker, or `null`. The
- * page's Realtime room is keyed by the same person, so a run never reaches another person's page.
- */
 function runUser(invoker: AgentInvoker | undefined): string | null {
   const meta: unknown = invoker?.meta
   const id = meta && typeof meta === "object" && "authUserId" in meta ? meta.authUserId : undefined
   return typeof id === "string" && id ? id : null
 }
 
-/** `agentRealtime` from `@vite-hub/realtime/agent`, which ViteHub passes as `capabilities.realtime`. */
 interface PageRealtime {
   available: () => boolean
   request: (definition: string, room: string, body: unknown, options: { signal?: AbortSignal, timeout?: number, user: string | null }) => Promise<
@@ -121,7 +112,6 @@ function isActAnswer(value: unknown): value is PageActAnswer {
     && "changes" in value && Array.isArray(value.changes) && "approvals" in value && Array.isArray(value.approvals)
 }
 
-/** The model's words for a step: what it asked for, by index. */
 function stepWords(input: unknown, index: number): string {
   const steps = input && typeof input === "object" && "steps" in input && Array.isArray(input.steps) ? input.steps : []
   const step: unknown = steps[index]
@@ -156,7 +146,6 @@ export function page(options: PageCapabilityOptions = {}): AgentCapabilityDefini
   return defineCapability({
     id: "page",
     metadata: {
-      // The page's room only admits its own person, and a run only asks its own person's pages.
       binding: "user",
       realtime: pageRealtimeDefinition,
       rules,
@@ -198,7 +187,6 @@ export function page(options: PageCapabilityOptions = {}): AgentCapabilityDefini
               ...(change.label === undefined ? {} : { "page.label": change.label }),
               "page.key": change.key,
               "page.step": change.step,
-              // The values are what the person typed, so they follow the journal's content policy.
               "page.change.content": { before: change.before, after: change.after },
             },
             name: "agent.page.change",
@@ -207,7 +195,6 @@ export function page(options: PageCapabilityOptions = {}): AgentCapabilityDefini
           }))
         }
         await Promise.all(events)
-        // The model sees ui-sdk's result, what changed, and a named code when the page refused a step.
         const result = answer.result && typeof answer.result === "object" ? answer.result : { result: answer.result }
         const changed = answer.changes.map(change => ({ label: change.label ?? change.ref, key: change.key, before: change.before, after: change.after }))
         return {

@@ -14,7 +14,6 @@ const provider = vi.hoisted(() => ({
 
 vi.mock("better-auth", () => ({ betterAuth: provider.betterAuth }))
 
-// The app's discovered Definition, which `useAuth(event)` reads. A callback resolves it again for each request.
 vi.mock("#vitehub/auth/definition", async () => {
   const { defineAuth } = await import("../src/index.ts")
   return { default: defineAuth(({ requestOrigin }) => ({ appName: "ViteHub", baseURL: requestOrigin })) }
@@ -74,7 +73,6 @@ describe("Auth request instances", () => {
   })
 
   it("reuses the instance of a callback that calls authDatabase()", async () => {
-    // `authDatabase(name)` returns a new adapter on each call, and each adapter uses the Database of the current request.
     const authDatabase = (name: string) => Object.assign(() => { throw new Error("Adapter must not run") }, { vitehubDatabase: name })
     const definition = defineAuth(({ request }) => ({ appName: "ViteHub", database: authDatabase(request?.headers.get("x-database") ?? "default") }))
     const guard = withAuth(() => "ok", definition)

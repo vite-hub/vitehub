@@ -89,7 +89,6 @@ export async function forgeWebhookInput(provider: ForgeProvider, delivery: Webho
     const nativeReview = record(native.review)
     const id = detail && (detail.type === "comment" || detail.type === "review_comment") ? Number(detail.comment?.id) : Number(nativeReview.id || attributes.id || number)
     const actor = { id: Number(event.actor.id) || undefined, login: event.actor.login, type: event.actor.isBotHint ? "Bot" : "User" }
-    // GitLab notes carry merge_request. Forgejo comments carry issue. Pull request events carry pull_request.
     const rawPullRequest = record(native.merge_request || native.pull_request || native.issue || attributes)
     const payload: GitHubIssueCommentPayload = {
       action: lifecycle ? action : event.kind === "review" ? "submitted" : event.action,

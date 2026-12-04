@@ -81,7 +81,6 @@ describe("Agent Dev Loop lazy route", () => {
   ])("returns the appropriate load error for $name", async ({ detailed, ...request }) => {
     const { end, handleEndpoint, loading, res, start } = await setup(request)
     await start()
-    // Vitest wraps a rejected mock factory in its own error, so the module fails when the route reads its export.
     loading.resolve({ get handleAgentInvocationStreamEndpoint(): never { throw new Error("Cannot find package 'missing-sdk' imported from https://user:hunter2@example.test/agent.ts") } })
     await vi.dynamicImportSettled()
 

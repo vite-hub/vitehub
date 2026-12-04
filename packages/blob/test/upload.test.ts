@@ -90,7 +90,6 @@ describe("handleUpload", () => {
 })
 
 describe("handleUpload maxFiles", () => {
-  /** A form body sent one chunk per pull: the headers of each file part, then its content. */
   function streamedForm(files: { name: string, content: string, field?: string }[]) {
     const boundary = "vitehub-test-boundary"
     const chunks: { content?: string, text: string }[] = []
@@ -197,7 +196,6 @@ describe("handleUpload maxFiles", () => {
 })
 
 describe("upload size gates", () => {
-  // A body that records whether the handler read it.
   function declaredBody(contentLength: number, contentType: string, init: { method?: string, url?: string } = {}) {
     const state = { read: false }
     const request = new Request(init.url ?? "http://localhost/api/files", {
@@ -322,7 +320,6 @@ describe("uploads from host Standard Context events", () => {
 })
 
 describe("uploads from a Request and a nuxt/server event", () => {
-  // The shape of a `nuxt/server` RequestEvent: no `~standard` until ViteHub reads it.
   const nuxtServerEvent = (req: Request, params?: Record<string, string>) => ({
     context: { params },
     req,

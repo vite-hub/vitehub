@@ -18,7 +18,6 @@ const statuses: Record<AuthConsoleErrorCode, number> = {
 export function authConsoleFailure(error: ResultError<AuthConsoleErrorCode>): Error {
   if (error.code === "AUTH_CONSOLE_PROVIDER_FAILED")
     globalThis.console.error("[vitehub] Auth Console operation failed.", error.cause);
-  // The `why` names the reason of a refused call, such as no live app session of the actor.
   return Object.assign(error, { statusCode: statuses[error.code], statusMessage: error.why });
 }
 
@@ -28,10 +27,6 @@ function isRequestEvent(event: unknown): event is ConsoleRequestEvent {
 
 export type AuthOperationContext = Omit<OperationContext, "access"> & { access: ConsoleAccess };
 
-/**
- * The Auth Console of one operation call. A signed call from the ViteHub Console has no app session, so Auth changes run
- * as the app user with the email of the signed person. See `AuthConsoleHostOptions.actor`.
- */
 async function operationAuthConsole(context: AuthOperationContext): Promise<{ api: AuthConsole; request: Request }> {
   if (!getConsoleSections().includes("auth")) throw consoleRequestError(404, "Auth section not found.");
   const { access, request } = context;

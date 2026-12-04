@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { CopyButton, useCopy } from "@vite-hub/ui";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute } from "vue-router";
@@ -17,10 +18,6 @@ import ConsoleSection from "./console-section.vue";
 import ConsoleStatGrid from "./console-stat-grid.vue";
 import Icon from "./console-icon.vue";
 
-/**
- * The details of one file: a preview, alt text and caption that save as you type, size and format, the served URL,
- * the focal point, named crops with replacements, and the documents that use the file.
- */
 const props = defineProps<{
   access: ConsoleMediaAccess;
   client: ConsoleMediaClient;
@@ -31,7 +28,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: [];
-  /** Asks the library to delete the file, after it warns about the documents that use it. */
   remove: [file: ConsoleMediaFile];
   rename: [file: ConsoleMediaFile];
   updated: [file: ConsoleMediaFile];
@@ -48,7 +44,6 @@ const preview = computed(() => {
 });
 const absoluteUrl = computed(() => (url.value ? new URL(url.value, globalThis.location?.href ?? "http://localhost").href : undefined));
 
-// Alt text and caption save 600 ms after typing stops, and at once when focus leaves the field.
 const alt = ref(props.file.alt ?? "");
 const caption = ref(props.file.caption ?? "");
 const saving = ref(false);
@@ -111,14 +106,12 @@ async function setFocal(focal: ConsoleMediaFocalPoint | undefined): Promise<void
 }
 
 const clipboard = useCopy();
-// The menu items have no button to show the check, so a toast confirms the copy.
 async function copy(value: string | undefined, label: string): Promise<void> {
   if (!value) return;
   if (await clipboard.copy(value)) toast.show({ title: `${label} copied` });
   else toast.error(`Couldn't copy the ${label.toLowerCase()}.`);
 }
 
-// "Used in": the draft and published documents that reference the file.
 const usage = ref<ConsoleMediaReferenceDocument[]>();
 const usageError = ref<unknown>();
 let usageRequest = 0;
@@ -166,9 +159,9 @@ const facts = computed(() => [
           ]] : []),
         ]"
       >
-        <UButton variant="ghost" icon="i-lucide-ellipsis" aria-label="File actions" />
+        <Button aria-label="File actions" data-variant="ghost" data-size="sm" data-square><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
       </UDropdownMenu>
-      <UButton variant="ghost" icon="i-lucide-x" aria-label="Close details" @click="emit('close')" />
+      <Button aria-label="Close details" data-variant="ghost" data-size="sm" data-square @click="emit('close')"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
     </header>
 
     <div class="min-h-0 flex-1 overflow-y-auto">
@@ -256,7 +249,7 @@ const facts = computed(() => [
       <ConsoleSection :level="3" title="Used in" class="p-4">
         <div v-if="usageError" class="flex items-center gap-2 text-xs text-muted">
           <span class="min-w-0 flex-1">Couldn't find the documents that use this file.</span>
-          <UButton variant="ghost" size="xs" label="Try again" @click="loadUsage" />
+          <Button data-variant="ghost" data-size="xs" @click="loadUsage"><span data-slot="label">Try again</span></Button>
         </div>
         <USkeleton v-else-if="!usage" class="h-7 w-2/3" />
         <UEmpty v-else-if="!usage.length" variant="naked" size="xs" icon="i-lucide-file-text" title="Not used yet" description="A document that links or embeds this file shows here." />

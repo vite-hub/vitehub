@@ -46,7 +46,6 @@ async function tempDir(prefix: string): Promise<string> {
   return root
 }
 
-/** A Workspace on the libSQL Blob + Database Store, as the document collection tests use. */
 async function historyWorkspace(): Promise<string> {
   const root = await tempDir("vitehub-content-cli-")
   const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
@@ -90,10 +89,6 @@ function stream() {
   }
 }
 
-/**
- * A fake dev server: it answers the operation RPC with the Content operations, as the Console does. The local policy
- * is the one `vite dev` installs, so `content.can()` is not asked for a user the CLI does not have.
- */
 function devServer(content: unknown) {
   vi.stubEnv("NODE_ENV", "development")
   const registry = createOperationRegistry([{ operations: contentOperations }])
@@ -161,7 +156,6 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     const { content, posts } = await setup()
     await posts.save("hello", hello)
     const pullRequest = { number: 7, url: "https://github.com/onmax/docs/pull/7" }
-    // A project with `publish: 'pr'` answers a publish with the pull request that it opened.
     const withPullRequest = { ...content, publish: async (options: Parameters<typeof content.publish>[0]) => ({ ...await content.publish(options), pullRequest, pending: true as const }) }
     const published = await cli(withPullRequest).run("publish", "--yes")
     expect(published).toEqual({
@@ -305,7 +299,6 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     await content.publish()
     await posts.save("hello", { ...hello, data: { title: "Renamed", tags: [] } })
     await content.dispose()
-    // The field changed after the documents were written: the draft reads with issues, and the published version throws.
     const drifted = contentOn(workspace, z.literal("Only this title"))
     expect(await drifted.collection("posts").get("hello", { ref: "draft" })).toMatchObject({ issues: [expect.objectContaining({ field: "title" })] })
     await expect(drifted.collection("posts").get("hello", { ref: "published" })).rejects.toMatchObject({ code: "CONTENT_INVALID" })
@@ -381,7 +374,6 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     const listed = await posts.save("hello", hello)
     await pages.save("about", { data: { title: "About" } })
 
-    // Someone saves posts/hello while the prompt waits.
     let saved: Awaited<ReturnType<typeof posts.save>> | undefined
     const late = await cli(content, {
       confirm: async () => {
@@ -402,7 +394,6 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect(await posts.status("hello")).toMatchObject({ state: "draft", published: null })
     expect(await pages.status("about")).toMatchObject({ state: "draft", published: null })
 
-    // A deletion after the list is reported too, and --json carries the conflict details.
     const removed = await cli(content, {
       confirm: async () => {
         await posts.remove("hello")
@@ -414,7 +405,6 @@ describe("vitehub content", { timeout: 30_000 }, () => {
       error: { code: "WORKSPACE_CONFLICT", details: { ref: "draft", documents: [{ collection: "posts", id: "hello", expected: saved!.digest, actual: null }] } },
     })
 
-    // The next publish lists the current drafts and publishes them.
     await posts.save("hello", hello)
     const retried = await cli(content).run("publish", "--yes", "--json")
     expect(JSON.parse(retried.stdout)).toMatchObject({ dryRun: false, documents: [{ collection: "posts", id: "hello", change: "add" }, { collection: "pages", id: "about", change: "add" }] })
@@ -464,7 +454,6 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     const [revision] = (await content.revisions("posts", "hello")).revisions
     expect(revision).toMatchObject({ message: "Write hello", metadata: { source: "cli" } })
 
-    // Drafts accept invalid fields; the CLI saves them and names each issue.
     await writeFile(file, "---\ntitle: \"\"\n---\n")
     const invalid = await run("edit", "posts", "hello", "--file", file)
     expect(invalid.code).toBe(0)
@@ -476,7 +465,6 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect(stale.stderr).toContain("Nothing was saved. posts/hello changed after you opened it")
     expect((await run("edit", "posts", "hello", "--if-digest", saved.digest)).stderr).toContain("--if-digest requires --file.")
 
-    // The editor gets the stored file; the save pins the digest it opened.
     const editor = vi.fn(async (path: string) => {
       expect(path.endsWith("hello.md")).toBe(true)
       await writeFile(path, (await readFile(path, "utf8")).replace("title: \"\"", "title: Edited"))
@@ -486,7 +474,6 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect(await posts.get("hello", { ref: "draft" })).toMatchObject({ data: { title: "Edited" } })
     expect(await cli(content, { editor: async () => {} }).run("edit", "posts", "hello")).toEqual({ code: 0, stderr: "No changes: posts/hello was not saved.\n", stdout: "" })
 
-    // A new document starts from a template with every field.
     const fresh = vi.fn(async (path: string) => {
       expect(await readFile(path, "utf8")).toBe("---\ntitle: null\ntags: null\n---\n")
       await writeFile(path, "---\ntitle: Fresh\n---\n")
@@ -494,7 +481,6 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect((await cli(content, { editor: fresh }).run("edit", "posts", "fresh")).code).toBe(0)
     expect(await posts.get("fresh", { ref: "draft" })).toMatchObject({ data: { title: "Fresh", tags: [] } })
 
-    // A save during the edit keeps the edit in a file and names it.
     const late = await cli(content, {
       editor: async (path) => {
         await posts.save("hello", { data: { title: "Elsewhere" } })
@@ -564,7 +550,6 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect(await posts.get("hello", { ref: "draft" })).toMatchObject({ data: { title: "Hello" } })
     expect(await posts.get("hello", { ref: "published" })).toBeNull()
 
-    // A deleted draft restores too.
     await posts.remove("hello", {})
     expect((await run("restore", "posts", "hello", "--revision", first!.id)).code).toBe(0)
     expect(await posts.get("hello", { ref: "draft" })).toMatchObject({ data: { title: "Hello" } })
@@ -587,7 +572,6 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     ] as const) {
       expect(await runOperation(registry, operation, input, context)).toMatchObject({ ok: false, code: "CONTENT_FORBIDDEN", status: 403 })
     }
-    // Ordinary writes always tell the model to wait, even when the developer permits explicit overrides.
     for (const overrideLeases of [false, true]) {
       for (const [operation, input] of [
         ["content.save", { collection: "posts", id: "hello", text, ifDigest: saved.digest }],
@@ -601,7 +585,6 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     }
     expect(await posts.get("hello", { ref: "draft" })).toMatchObject({ data: { title: "Hello" } })
 
-    // The developer may allow it.
     expect(await runOperation(registry, "content.save", { collection: "posts", id: "hello", text, ifDigest: saved.digest, lease: "override" }, { ...context, overrideLeases: true })).toMatchObject({ ok: true })
   })
 
@@ -701,7 +684,6 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     const past = await run("schedule", "--collection", "pages", "--at", "2020-01-01T00:00:00Z", "--json")
     expect(JSON.parse(past.stdout)).toMatchObject({ error: { code: "CONTENT_R0011" } })
 
-    // A save after scheduling makes the run fail; the list shows why.
     await posts.save("hello", { ...hello, body: "Changed after review.\n" })
     await content.publishDue({ now: new Date(Date.parse(at) + 1_000) })
     const failed = await run("scheduled", "--status", "failed")
@@ -733,6 +715,37 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect(JSON.parse((await run("sitemap", "--json")).stdout)).toMatchObject({ entries: [{ collection: "posts", id: "hello", loc: "https://example.com/blog/hello" }] })
   })
 
+  it("prints the share link of a draft, and explains when a document has none", async () => {
+    const workspace = await historyWorkspace()
+    const content = defineContent({
+      workspace,
+      collections: {
+        posts: documents({ path: "posts/*.md", fields: { title: z.string() }, url: "/blog/:id" }),
+        notes: documents({ path: "notes/*.md", fields: { title: z.string() } }),
+      },
+      seo: { site: "https://example.com/docs/" },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    const posts = content.collection("posts")
+    await posts.save("hello", { data: { title: "Hello" } })
+    await posts.save("old", { data: { title: "Old" } })
+    await content.collection("notes").save("todo", { data: { title: "Todo" } })
+    await content.publish()
+    await posts.remove("old")
+    const { run } = cli(content)
+
+    expect(await run("share", "posts", "hello")).toEqual({ code: 0, stderr: "", stdout: "https://example.com/docs/blog/hello?vitehub=content\n" })
+    expect(JSON.parse((await run("share", "posts", "hello", "--json")).stdout)).toEqual({ url: "https://example.com/docs/blog/hello?vitehub=content" })
+    expect(JSON.parse((await run("share", "posts", "nope", "--json")).stdout)).toMatchObject({ error: { code: "CONTENT_NOT_FOUND" } })
+    expect(JSON.parse((await run("share", "posts", "old", "--json")).stdout)).toMatchObject({ error: { code: "CONTENT_NOT_FOUND", message: expect.stringContaining("has no draft") } })
+    const noPage = await run("share", "notes", "todo")
+    expect(noPage.code).toBe(1)
+    expect(noPage.stderr).toContain("has no page URL")
+    expect(noPage.stderr).toContain("Fix: Give the collection a page `url`")
+    expect((await run("share", "posts")).stderr).toContain("The share operation requires a document id.")
+  })
+
   it("explains when the app is unreachable and when it has no Content", async () => {
     const stdout = stream()
     const stderr = stream()
@@ -742,7 +755,6 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect(stderr.output()).toContain("The request to http://localhost:5173 failed")
     expect(stderr.output()).toContain("Fix: Start the dev server")
 
-    // Without a known dev server the command asks for one. It does not try a port.
     const unknown = stream()
     const unknownErr = stream()
     const none = vi.fn()
@@ -760,10 +772,10 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect(help.code).toBe(0)
     expect(help.stdout).toContain("Usage: vitehub content publish [--collection <name>] [--id <id>...] [--message <text>] [--dry-run] [--yes] [--json] [--url <url>]")
     expect(help.stdout).toContain("With --url it calls a deployed app")
-    expect((await run("nope")).stderr).toBe("Unknown content command: nope\nCommands: collections, list, get, status, diff, revisions, edit, delete, restore, publish, schedule, scheduled, unschedule, sitemap, previews, head, advance, pin, unpin, check\n")
+    expect((await run("nope")).stderr).toBe("Unknown content command: nope\nCommands: collections, list, get, status, diff, share, revisions, edit, delete, restore, publish, schedule, scheduled, unschedule, sitemap, previews, head, advance, pin, unpin, check\n")
     const [namespace] = createContentCliContributor().namespaces
     expect(namespace?.name).toBe("content")
-    expect(namespace?.features.map(feature => feature.name)).toEqual(["collections", "list", "get", "status", "diff", "revisions", "edit", "delete", "restore", "publish", "schedule", "scheduled", "unschedule", "sitemap", "previews", "head", "advance", "pin", "unpin", "check"])
+    expect(namespace?.features.map(feature => feature.name)).toEqual(["collections", "list", "get", "status", "diff", "share", "revisions", "edit", "delete", "restore", "publish", "schedule", "scheduled", "unschedule", "sitemap", "previews", "head", "advance", "pin", "unpin", "check"])
   })
 })
 
@@ -820,6 +832,61 @@ describe("Content operations", () => {
     expect(sitemap).toMatchObject({ ok: true, value: { entries: [{ id: "visible-a" }, { id: "visible-b" }, { collection: "guides", id: "guides/start" }] } })
   })
 
+  it("shares a draft with the same access as other draft reads and preserves the request mount", async () => {
+    const content = defineContent({
+      workspace: await historyWorkspace(),
+      authorize: ({ id }) => id === undefined || id.startsWith("visible"),
+      collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() }, url: "/blog/:id" }) },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    for (const id of ["hidden", "visible"]) await content.collection("posts").save(id, { data: { title: id } })
+    await content.publish()
+    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
+    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
+    const registry = createOperationRegistry([{ operations: contentOperations }])
+    const share = (id: string, surface: "agent" | "cli" | "console" | "mcp", mount = "") => runOperation(registry, "content.share", { collection: "posts", id }, {
+      access: { mode: "open", sections: "all" }, surface, user: { id: "editor" },
+      ...(surface === "agent" ? {} : { request: new Request(`https://app.example.com${mount}/_vitehub/rpc`, { method: "POST" }) }),
+    })
+    expect(registry.get("content.share")).toMatchObject({ kind: "read" })
+    expect(await share("visible", "mcp")).toEqual({ ok: true, value: { url: "https://app.example.com/blog/visible?vitehub=content" } })
+    expect(await share("visible", "console")).toEqual({ ok: true, value: { url: "https://app.example.com/blog/visible?vitehub=content" } })
+    expect(await share("visible", "cli", "/portal")).toEqual({ ok: true, value: { url: "https://app.example.com/portal/blog/visible?vitehub=content" } })
+    expect(await share("visible", "mcp", "/blog")).toEqual({ ok: true, value: { url: "https://app.example.com/blog/visible?vitehub=content" } })
+    expect(await share("hidden", "mcp")).toMatchObject({ ok: false, code: "CONTENT_FORBIDDEN", status: 403 })
+    expect(await share("visible", "agent")).toMatchObject({ ok: false, code: "CONTENT_PAGE_URL_MISSING", status: 409, message: expect.stringContaining("\"/blog/visible\"") })
+  })
+
+  it("links unpublished and moved drafts directly to their Console preview", async () => {
+    const content = defineContent({
+      workspace: await historyWorkspace(),
+      authorize: ({ user }) => user?.id === "editor",
+      collections: { posts: documents({ path: "posts/*.md", fields: { slug: z.string() }, url: "/blog/:slug" }) },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    const posts = content.collection("posts")
+    await posts.save("moved", { data: { slug: "old" } })
+    await content.publish()
+    await posts.save("moved", { data: { slug: "new" } })
+    await posts.save("unpublished", { data: { slug: "unpublished" } })
+    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
+    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
+    const registry = createOperationRegistry([{ operations: contentOperations }])
+    for (const id of ["unpublished", "moved"]) {
+      const result = await runOperation(registry, "content.share", { collection: "posts", id }, {
+        access: { mode: "open", sections: "all" }, surface: "mcp", user: { id: "editor" },
+        request: new Request("https://app.example.com/portal/_vitehub/rpc", { method: "POST" }),
+      })
+      if (!result.ok) throw new Error(result.message)
+      const { url } = v.parse(v.object({ url: v.string() }), result.value)
+      const link = new URL(url)
+      expect(link.pathname).toBe("/open")
+      expect(Object.fromEntries(link.searchParams)).toEqual({ project: "https://app.example.com/portal", path: `/content/posts/${id}?draft` })
+    }
+  })
+
   it("does not trust runtime NODE_ENV as production Content authorization", async () => {
     const content = contentOn(await historyWorkspace())
     Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
@@ -873,7 +940,6 @@ describe("Content operations", () => {
     expect(await resolve("/blog/hello%20world")).toEqual({ ok: true, value: { collection: "posts", id: "hello world" } })
     expect(await resolve("/blog/hello%20world/")).toMatchObject({ value: { id: "hello world" } })
     expect(await resolve("/about?ref=1")).toEqual({ ok: true, value: { collection: "pages", id: "about" } })
-    // A document the reader may not read, and a path without a document, both answer null.
     expect(await resolve("/secret")).toEqual({ ok: true, value: null })
     expect(await resolve("/nowhere")).toEqual({ ok: true, value: null })
   })
@@ -898,12 +964,10 @@ describe("Content operations", () => {
     await posts.save("hello", { data: { title: "draft" } })
     expect(await resolve("/blog/draft")).toEqual({ ok: true, value: null })
     expect(await resolve("/blog/published")).toEqual(found)
-    // A pending deletion also leaves the published page online.
     await posts.remove("hello")
     await posts.remove("secret")
     expect(await resolve("/blog/published")).toEqual(found)
     expect(await resolve("/blog/secret")).toEqual({ ok: true, value: null })
-    // Publishing invalidates the fallback index as well as the draft index.
     await content.publish()
     expect(await resolve("/blog/published")).toEqual({ ok: true, value: null })
   })
@@ -1008,13 +1072,10 @@ describe("Content operations", () => {
     expect(await resolve("/blog/hello")).toEqual({ ok: true, value: { collection: "posts", id: "hello" } })
     expect(await resolve("/blog/hello")).toEqual({ ok: true, value: { collection: "posts", id: "hello" } })
     expect(postList).toHaveBeenCalledTimes(1)
-    // `/about` can only come from the pages route. The blog route cannot produce it, so posts are not listed again.
     expect(await resolve("/about")).toEqual({ ok: true, value: { collection: "pages", id: "about" } })
     expect(await resolve("/nowhere")).toEqual({ ok: true, value: null })
     expect([postList.mock.calls.length, pageList.mock.calls.length]).toEqual([1, 1])
-    // No collection at all can produce this one.
     expect(await resolve("/blog")).toEqual({ ok: true, value: null })
-    // Draft changes leave the published index intact until publication moves its head.
     await posts.save("second", { data: { title: "Second" } })
     expect(await resolve("/blog/second")).toEqual({ ok: true, value: null })
     expect(postList).toHaveBeenCalledTimes(1)
@@ -1052,7 +1113,6 @@ describe("Content operations", () => {
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     const registry = createOperationRegistry([{ operations: contentOperations }])
     const resolve = (path: string) => runOperation(registry, "content.resolve", { path }, { access: { mode: "open", sections: "all" }, surface: "console", user: null })
-    // The last document of 5,000: far beyond any first page.
     expect(await resolve("/d/d4999")).toEqual({ ok: true, value: { collection: "docs", id: "d4999" } })
     expect(collection.list).toHaveBeenCalledTimes(5)
     expect(await resolve("/d/d2500")).toMatchObject({ value: { id: "d2500" } })
@@ -1076,7 +1136,6 @@ describe("Content operations", () => {
     expect(await runOperation(registry, "content.save", { collection: "posts", id: "hello", ifDigest: null, text }, as("reader"))).toMatchObject({ code: "CONTENT_FORBIDDEN", fix: expect.stringContaining("authorize"), ok: false, status: 403 })
     expect(await runOperation(registry, "content.save", { collection: "posts", id: "hello", ifDigest: null, text }, as("editor"))).toMatchObject({ ok: true })
     expect(await runOperation(registry, "content.list", { collection: "posts" }, as(undefined))).toMatchObject({ ok: true, value: { items: [{ id: "hello" }] } })
-    // A deployed app without a signed-in user is not the trusted dev CLI.
     expect(await runOperation(registry, "content.publish", { dryRun: true }, as(undefined))).toMatchObject({ ok: true })
   })
 })
@@ -1087,7 +1146,6 @@ describe("hubContent", () => {
   function configHook(plugin: ReturnType<typeof hubContent>): ConfigHook {
     const hook = plugin.config
     const handler = hook && "handler" in hook ? hook.handler : hook
-    // SAFETY: The test calls the concrete hook with the Vite config fields that it reads.
     return handler as unknown as ConfigHook
   }
 
@@ -1111,7 +1169,6 @@ describe("hubContent", () => {
     expect(entries).toEqual([expect.objectContaining({ export: "contentOperations", module: join(root, ".vitehub/nitro/content/operations.mjs") })])
     expect(await readFile(entries[0]!.module, "utf8")).toContain(`from ${JSON.stringify(ownModule(import.meta.url, "operations"))}`)
     expect(await entries[0]!.load!()).toBe(contentOperations)
-    // An app without server/content.ts has no Content to operate on.
     const without = hubContent()
     await configHook(without)({ root: await project(false) }, { command: "serve", mode: "development" })
     const none = without.vitehub.operations
@@ -1218,7 +1275,6 @@ describe("Content operations in a development server and for Agents", () => {
       expect(await run("content.list", list, cli(mode)), mode).toMatchObject({ code: "CONTENT_FORBIDDEN", ok: false, status: 403 })
     }
     vi.stubEnv("NODE_ENV", "development")
-    // A Console that signs people in is never trusted this way.
     expect(await run("content.list", list, cli("auth", true))).toMatchObject({ code: "CONTENT_FORBIDDEN" })
     expect(await run("content.list", list, { access: { mode: "local", sections: "all" }, development: true, surface: "console", user: null })).toMatchObject({ code: "CONTENT_FORBIDDEN" })
   })
@@ -1229,7 +1285,6 @@ describe("Content operations in a development server and for Agents", () => {
     const agent = { access: { mode: "agent", sections: "all" as const }, actor: { id: "agent_1" }, surface: "agent" as const, user: { id: "editor" } }
     expect(await run("content.save", input, agent)).toMatchObject({ code: "CONTENT_FORBIDDEN", fix: expect.stringContaining("overrideLeases"), ok: false, status: 403 })
     expect(await run("content.save", input, { ...agent, overrideLeases: true })).toMatchObject({ ok: true })
-    // Without the override, an Agent saves as before, and a person may still override from the Console.
     expect(await run("content.save", { ...input, ifDigest: undefined, lease: undefined }, agent)).toMatchObject({ ok: true })
     expect(await run("content.save", { ...input, ifDigest: undefined }, { access: { mode: "open", sections: "all" }, surface: "console", user: { id: "editor" } })).toMatchObject({ ok: true })
   })
