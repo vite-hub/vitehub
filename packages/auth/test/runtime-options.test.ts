@@ -32,7 +32,13 @@ describe("Auth option resolution", () => {
     expect(resolveAuthOptions(definition).providerOptions.advanced).toMatchObject({ cookiePrefix: "acme", trustedProxyHeaders: true })
   })
 
-  it.each(["serial", "uuid", false] as const)("rejects runtime ID strategy %s for owned text IDs", (generateId) => {
+  it("keeps the `uuid` ID strategy for the adapter, which compares it with the ID columns", () => {
+    const database = Object.assign(() => { throw new Error("Adapter must not run") }, { vitehubDatabase: "default" })
+    const definition = defineAuth(() => ({ database, advanced: { database: { generateId: "uuid" as const } } }))
+    expect(resolveAuthOptions(definition).providerOptions.advanced?.database?.generateId).toBe("uuid")
+  })
+
+  it.each(["serial", false] as const)("rejects runtime ID strategy %s for owned text IDs", (generateId) => {
     const database = Object.assign(() => { throw new Error("Adapter must not run") }, { vitehubDatabase: "default" })
     const definition = defineAuth(() => ({ database, advanced: { database: { generateId } } }))
     expect(() => resolveAuthOptions(definition).providerOptions).toThrow(/text IDs/)
@@ -124,6 +130,20 @@ describe("Auth option resolution", () => {
     expect(resolved.providerOptions).not.toHaveProperty("access")
     expect(resolved.providerOptions.baseURL).toBe("https://callback.example.com")
     expect(callback).toHaveBeenCalledOnce()
+  })
+
+  it("gives a Definition callback VITEHUB_PUBLIC_URL as requestOrigin, not the Host or forwarded headers", () => {
+    vi.stubEnv("VITEHUB_PUBLIC_URL", "https://shop.example.com")
+    try {
+      const callback = vi.fn(({ requestOrigin }: AuthRuntimeContext) => ({ baseURL: requestOrigin, secret: "callback-secret", advanced: { trustedProxyHeaders: true } }))
+      const request = new Request("http://10.0.0.5:3000/api/auth", { headers: { "x-forwarded-host": "evil.test", "x-forwarded-proto": "http" } })
+      const resolved = resolveAuthOptions(defineAuth(callback), { request })
+      expect(resolved.providerOptions.baseURL).toBe("https://shop.example.com")
+      expect(callback).toHaveBeenCalledWith(expect.objectContaining({ requestOrigin: "https://shop.example.com" }))
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it("keeps static request origins and avoids loading unused runtime environment", () => {

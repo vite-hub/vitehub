@@ -13,10 +13,16 @@ icon: i-lucide-smartphone
 
 ## Installation
 
-Install `@vite-hub/ui` as described in [Installation](/docs/ui/installation). `vite-hub/nuxt` auto-imports the component. In Vue with Vite, import it from `vite-hub/ui`:
+Install `@vite-hub/ui` as described in [Installation](/docs/ui/installation). `vite-hub/nuxt` auto-imports the parts. In Vue with Vite, import them from `vite-hub/ui`:
 
 ```ts
-import { DeviceFrame } from "vite-hub/ui";
+import { DeviceFrame, DeviceFrameToolbar } from "vite-hub/ui";
+```
+
+To own the source, add the item with shadcn-vue. It installs to `components/vitehub/device-frame/`:
+
+```bash
+npx shadcn-vue@latest add https://vitehub.dev/r/device-frame.json
 ```
 
 ## Usage
@@ -39,7 +45,28 @@ const size = ref<DeviceFrameSize>({ on: true, id: "iphone", width: 393, height: 
 
 Without `v-model`, the frame keeps its own state; `storage-key` keeps it in local storage, and `default-value` sets the first size. A toggle elsewhere, such as a toolbar button, sets `on` in the same `v-model`. The same elements render on and off, so an iframe inside never reloads.
 
-The bar picks a device, takes any width and height, rotates, sets the width to one of Chrome's breakpoints in a click, and zooms; **Fit** goes back to fitting the pane. The page's right, bottom, and corner edges drag to any size between 240 and 3840 pixels. `toolbar-start` and `toolbar-end` slots add your own controls to the bar, and `inset-bottom` keeps the page clear of a toolbar that floats over the bottom of the frame.
+The bar picks a device, takes any width and height, rotates, sets the width to one of Chrome's breakpoints in a click, and zooms; **Fit** goes back to fitting the pane. The page's right, bottom, and corner edges drag to any size between 240 and 3840 pixels. `inset-bottom` keeps the page clear of a toolbar that floats over the bottom of the frame.
+
+## Toolbar
+
+The bar is `DeviceFrameToolbar`. To add your own controls, put it in the `#toolbar` slot and fill its `#start` and `#end` slots. Its icons are slots too, with Lucide icons as the default:
+
+```vue
+<template>
+  <DeviceFrame v-model="size">
+    <template #toolbar>
+      <DeviceFrameToolbar>
+        <template #end>
+          <button type="button" @click="share">Share</button>
+        </template>
+      </DeviceFrameToolbar>
+    </template>
+    <iframe src="https://example.com" title="Preview" class="size-full" />
+  </DeviceFrame>
+</template>
+```
+
+An empty `#toolbar` slot hides the bar, for a page that has its own device controls, as `WorkspacePreview` does. `DeviceFrameToolbar` reads the frame around it, so it works only inside a `DeviceFrame`.
 
 `DEVICE_FRAME_PRESETS` and `DEVICE_FRAME_BREAKPOINTS` hold the defaults. Pass `presets` or `breakpoints` to offer others, or `:breakpoints="[]"` to hide the breakpoint boxes. `disabled` shows the content full size without the bar and keeps the size for later.
 
@@ -63,7 +90,6 @@ Renders a `div` with `data-slot="device-frame"`, and `data-on` while device mode
 | `presets` | `DeviceFramePreset[]` | | The devices the bar offers. Defaults to `DEVICE_FRAME_PRESETS`. |
 | `breakpoints` | `DeviceFrameBreakpoint[]` | | The one-click widths. Defaults to `DEVICE_FRAME_BREAKPOINTS`. |
 | `disabled` | `boolean` | `false` | Shows the content full size without the bar. |
-| `toolbar` | `boolean` | `true` | Shows the bar while device mode is on. Pass `false` when the page has its own device controls, as `WorkspacePreview` does. |
 | `insetBottom` | `number` | `16` | Space in pixels under the page. |
 
 #### Events
@@ -77,8 +103,27 @@ Renders a `div` with `data-slot="device-frame"`, and `data-on` while device mode
 | Slot | Description |
 | --- | --- |
 | `default` | The page. |
-| `toolbar-start` | Controls before the device select. |
-| `toolbar-end` | Controls before the close button. |
+| `toolbar` | The bar while device mode is on. The default is `DeviceFrameToolbar`. Leave it empty to hide the bar. |
+
+### DeviceFrameToolbar
+
+Renders a `div` with `role="toolbar"` and `data-slot="device-frame-toolbar"`. Use it inside the `#toolbar` slot of a `DeviceFrame`.
+
+#### Props
+
+| Prop | Type | Default | Description |
+| --- | --- | --- | --- |
+| `label` | `string` | `"Device"` | The name of the toolbar and of its device select. |
+
+#### Slots
+
+| Slot | Description |
+| --- | --- |
+| `start` | Controls before the device select. |
+| `end` | Controls before the close button. |
+| `device-icon` | The icon of the device, with `{ kind }`. The default is a Lucide icon for each kind. |
+| `rotate-icon` | The icon of Rotate. |
+| `close-icon` | The icon of the close button. |
 
 ## Related
 

@@ -40,7 +40,6 @@ describe("gateway presets", () => {
     expect(() => defineAiGateway({ name: "x", baseURL: { codex: "https://proxy" } })).toThrow("needs apiKey or apiKeyEnv")
     expect(() => defineAiGateway({ name: "x", baseURL: { codex: "https://proxy" }, apiKey: "k", headers: { "bad header": "v" } })).toThrow("not a valid HTTP header name")
     expect(() => defineAiGateway({ name: "x", baseURL: { codex: "https://proxy" }, apiKey: "k", headers: { Authorization: "v" } })).toThrow("sets the API key with apiKey")
-    // SAFETY: This fixture supplies an unknown option to test runtime validation.
     expect(() => defineAiGateway({ name: "x", baseURL: { codex: "https://proxy" }, apiKey: "k", url: "https://proxy" } as never)).toThrow("does not support: url")
   })
 })
@@ -206,20 +205,20 @@ describe("gateway Server Env", () => {
 
       expect(discoverAgentGatewayEnv({ rootDir: root })).toEqual({
         cliproxy: {
-          apiKey: { names: ["CLIPROXY_API_KEY"], required: false, secret: true },
-          url: { names: ["CLIPROXY_URL"], required: false, secret: false },
+          apiKey: { names: ["CLIPROXY_API_KEY"], required: false, secret: true, description: expect.any(String) },
+          url: { names: ["CLIPROXY_URL"], required: false, secret: false, description: expect.any(String) },
         },
         cloudflare: {
-          accountId: { names: ["CLOUDFLARE_ACCOUNT_ID"], required: false, secret: false },
-          gatewayId: { names: ["CLOUDFLARE_AI_GATEWAY_ID"], required: false, secret: false },
-          providerApiKey: { names: ["CLOUDFLARE_AI_GATEWAY_API_KEY"], required: false, secret: true },
-          slug: { names: ["CLOUDFLARE_AI_GATEWAY_SLUG"], required: false, secret: false },
-          token: { names: ["CLOUDFLARE_AI_GATEWAY_TOKEN"], required: false, secret: true },
-          typesafeApiKey: { names: ["TYPESAFE_API_KEY"], required: false, secret: true },
+          accountId: { names: ["CLOUDFLARE_ACCOUNT_ID"], required: false, secret: false, description: expect.any(String) },
+          gatewayId: { names: ["CLOUDFLARE_AI_GATEWAY_ID"], required: false, secret: false, description: expect.any(String) },
+          providerApiKey: { names: ["CLOUDFLARE_AI_GATEWAY_API_KEY"], required: false, secret: true, description: expect.any(String) },
+          slug: { names: ["CLOUDFLARE_AI_GATEWAY_SLUG"], required: false, secret: false, description: expect.any(String) },
+          token: { names: ["CLOUDFLARE_AI_GATEWAY_TOKEN"], required: false, secret: true, description: expect.any(String) },
+          typesafeApiKey: { names: ["TYPESAFE_API_KEY"], required: false, secret: true, description: expect.any(String) },
         },
         cloudflareAccess: {
-          clientId: { names: ["CF_ACCESS_CLIENT_ID"], required: false, secret: true },
-          clientSecret: { names: ["CF_ACCESS_CLIENT_SECRET"], required: false, secret: true },
+          clientId: { names: ["CF_ACCESS_CLIENT_ID"], required: false, secret: true, description: expect.any(String) },
+          clientSecret: { names: ["CF_ACCESS_CLIENT_SECRET"], required: false, secret: true, description: expect.any(String) },
         },
       })
     }
@@ -250,10 +249,10 @@ describe("gateway Server Env from server files", () => {
       await writeFile(join(root, "server", "utils", "jev.test.ts"), `import { openai } from "vite-hub/gateways"\nopenai()\n`)
 
       expect(discoverAgentGatewayEnv({ rootDir: root })).toEqual({
-        openrouter: { apiKey: { names: ["OPENROUTER_API_KEY"], required: false, secret: true } },
+        openrouter: { apiKey: { names: ["OPENROUTER_API_KEY"], required: false, secret: true, description: expect.any(String) } },
         vercel: {
-          apiKey: { names: ["AI_GATEWAY_API_KEY"], required: false, secret: true },
-          oidcToken: { names: ["VERCEL_OIDC_TOKEN"], required: false, secret: true },
+          apiKey: { names: ["AI_GATEWAY_API_KEY"], required: false, secret: true, description: expect.any(String) },
+          oidcToken: { names: ["VERCEL_OIDC_TOKEN"], required: false, secret: true, description: expect.any(String) },
         },
       })
     }
@@ -314,7 +313,6 @@ describe("driver.gateway", () => {
   })
 
   it("is not accepted by model drivers", () => {
-    // SAFETY: This fixture sets a provider-only option on a model Driver to test runtime validation.
     expect(() => defineAgent({ driver: { model: "openai/gpt-5", gateway: vercel() } } as never)).toThrow()
   })
 })

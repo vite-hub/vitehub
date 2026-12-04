@@ -106,7 +106,7 @@ On libSQL, pass `{ dialect: 'sqlite', query: async (sql, args) => (await client.
 - `acquire(key, { ttl, owner? })` returns `[error, lease]`. `lease` is `null` when another caller holds the key. `ttl` is in seconds, as in KV, and can be a fraction. Leases are not reentrant: the same `owner` also gets `null`.
 - Each acquire gets a new random `id`. `lease.release()` and `lease.renew({ ttl? })` act only while the stored `id` is still this one.
 - `lease.release()` returns `[error, released]`. `released` is `false` when another caller holds the key now.
-- `lease.renew({ ttl? })` returns `[error, renewed]`. `renewed` is `false` when the lease expired and another caller took it. On `true`, it updates `lease.expiresAt`.
+- `lease.renew({ ttl? })` returns `[error, renewed]`. `renewed` is `false` when the lease expired, also when no other caller took the key. On `true`, it updates `lease.expiresAt`. A renew never moves the end earlier. Use `release()` to end early.
 - `get(key)` returns `[error, record]`. `record` is the live lease with its `owner` and `expiresAt`, or `null`.
 - `owner` is a label for inspection. Acquire does not compare it.
 - Errors: `RUNTIME_LEASE_INVALID_TTL` when `ttl` is not a positive number, and `RUNTIME_LEASE_FAILED` when the store fails. Read `error.cause` for the Database error.
@@ -168,9 +168,10 @@ ViteHub packages register their stop work in a Nitro plugin. Apps do not call th
 
 1. ViteHub runs every registered drain at the same time and keeps HTTP open.
 2. Each drain gets the budget from `VITEHUB_SHUTDOWN_DRAIN_MS` (default `0`) and an `AbortSignal` that aborts when the budget ends. A drain that has not ended 15 seconds after the budget is reported as `timeout`.
-3. The server closes HTTP, Nitro runs its `close` hooks for up to 10 seconds, and the process exits with code `0`.
+3. The server closes HTTP, and ViteHub waits until Nitro's `close` hooks end.
+4. ViteHub releases what the hooks still used, such as Postgres clients, for up to 5 seconds, and the process exits with code `0`.
 
-Give the host a stop grace period longer than the budget plus 25 seconds. In development, during prerender, on serverless and Cloudflare hosts, and when graceful shutdown is off, ViteHub does not handle signals. The drains run when Nitro calls its `close` hooks.
+Give the host a stop grace period longer than the budget plus 25 seconds plus the time your `close` hooks take. In development, during prerender, on serverless and Cloudflare hosts, and when graceful shutdown is off, ViteHub does not handle signals. The drains run when Nitro calls its `close` hooks.
 
 `process.__vitehubShutdown` shows the registered drains, the signal, and the result of each drain. The logs have the events `shutdown.draining`, `shutdown.drained`, and `shutdown.exited`.
 

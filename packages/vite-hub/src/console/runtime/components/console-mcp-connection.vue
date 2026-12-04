@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { consoleInitials, consoleTimeOfDay } from "../client/format";
+import { Button } from "@ui-sdk/vue/button";
 import { Status } from "@vite-hub/ui";
 import { computed, ref } from "vue";
 
@@ -139,24 +140,29 @@ async function disconnect(): Promise<void> {
   <div class="flex min-h-0 flex-1 flex-col">
     <ConsolePageHeader :title="serverTitle" :description="consoleMcpEndpoint(connection.url)">
       <template #right>
-        <UButton
+        <Button
           v-if="needsSignIn"
-          icon="i-lucide-log-in"
-          label="Sign in again"
-          :loading="busy === 'reconnect'"
+          data-variant="solid"
+          data-size="sm"
+          :disabled="busy === 'reconnect'"
+          :aria-busy="(busy === 'reconnect') || undefined"
           @click="reconnect()"
-        />
+        >
+          <Icon v-if="busy === 'reconnect'" name="i-lucide-loader-circle" data-slot="spinner" />
+          <Icon v-else name="i-lucide-log-in" data-slot="leadingIcon" />
+          <span data-slot="label">Sign in again</span>
+        </Button>
         <UTooltip v-else text="Start a new MCP session">
-          <UButton aria-label="Start a new MCP session" icon="i-lucide-refresh-cw" variant="ghost" :loading="busy === 'reconnect'" @click="reconnect()" />
+          <Button aria-label="Start a new MCP session" data-variant="ghost" data-size="sm" data-square :disabled="busy === 'reconnect'" :aria-busy="(busy === 'reconnect') || undefined" @click="reconnect()"><Icon v-if="busy === 'reconnect'" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
         </UTooltip>
         <UTooltip text="Disconnect">
-          <UButton aria-label="Disconnect" icon="i-lucide-unplug" variant="ghost" :disabled="Boolean(busy)" @click="confirmOpen = true" />
+          <Button aria-label="Disconnect" data-variant="ghost" data-size="sm" data-square :disabled="Boolean(busy)" @click="confirmOpen = true"><Icon name="i-lucide-unplug" data-slot="leadingIcon" /></Button>
         </UTooltip>
       </template>
     </ConsolePageHeader>
 
-    <section class="shrink-0 border-b border-default" aria-label="Connection">
-      <div class="vitehub-console-page grid grid-cols-1 gap-4">
+    <section class="shrink-0" aria-label="Connection">
+      <div class="vitehub-console-page grid grid-cols-1 gap-4 !pb-4">
         <div class="flex min-w-0 items-center gap-3">
           <UAvatar :src="connection.identity?.picture" :alt="account.primary" :text="consoleInitials(account.primary)" size="lg" />
           <div class="min-w-0 flex-1">

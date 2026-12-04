@@ -37,13 +37,9 @@ export function isAgentChannelDeliveryWorkflowBinding(value: unknown): value is 
     typeof value === "object" && value !== null &&
     // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
     (typeof (value as AgentChannelDeliveryWorkflowBinding).channelId === "string" || (value as AgentChannelDeliveryWorkflowBinding).channelId === undefined) &&
-    // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
     typeof (value as AgentChannelDeliveryWorkflowBinding).deliveryId === "string" &&
-    // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
     typeof (value as AgentChannelDeliveryWorkflowBinding).provider === "string" &&
-    // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
     (typeof (value as AgentChannelDeliveryWorkflowBinding).stateScope === "string" || (value as AgentChannelDeliveryWorkflowBinding).stateScope === undefined) &&
-    // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
     ((value as AgentChannelDeliveryWorkflowBinding).state === "chat" || (value as AgentChannelDeliveryWorkflowBinding).state === "webhook"),
   )
 }
@@ -128,12 +124,9 @@ export function agentChannelDeliverySourceValue(value: unknown): string | undefi
 
 export function agentChannelDeliverySourceId(provider: string, payload: unknown): string | undefined {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return
-  // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
   const record = payload as Record<string, unknown>
   const activity =
-    // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
     record.activity && typeof record.activity === "object" && !Array.isArray(record.activity) ? (record.activity as Record<string, unknown>) : undefined
-  // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
   const event = record.event && typeof record.event === "object" && !Array.isArray(record.event) ? (record.event as Record<string, unknown>) : undefined
   if (provider === "teams" && record.type === "messageUpdate") {
     // An edit keeps the id of the message. Its timestamp tells edits apart and repeats when Teams redelivers one.
@@ -152,13 +145,10 @@ export function agentChannelDeliverySourceId(provider: string, payload: unknown)
 
 export function agentChannelDeliveryMessageIdentity(provider: string, payload: unknown): { messageId: string; threadId: string } | undefined {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return
-  // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
   const record = payload as Record<string, unknown>
   if (provider === "telegram") {
     const message =
-      // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
       record.message && typeof record.message === "object" && !Array.isArray(record.message) ? (record.message as Record<string, unknown>) : undefined
-    // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
     const chat = message?.chat && typeof message.chat === "object" && message.chat !== null && !Array.isArray(message.chat) ? (message.chat as Record<string, unknown>) : undefined
     const messageId = agentChannelDeliverySourceValue(message?.message_id)
     const chatId = agentChannelDeliverySourceValue(chat?.id)
@@ -179,7 +169,6 @@ function compareHostLocaleKeys(left: string, right: string): number {
 function stablePayload(value: unknown, compare: (left: string, right: string) => number): string {
   if (!value || typeof value !== "object") return JSON.stringify(value)
   if (Array.isArray(value)) return `[${value.map(entry => stablePayload(entry, compare)).join(",")}]`
-  // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
   return `{${Object.entries(value as Record<string, unknown>)
     .sort(([left], [right]) => compare(left, right))
     .map(([key, entry]) => `${JSON.stringify(key)}:${stablePayload(entry, compare)}`)

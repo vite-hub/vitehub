@@ -1,0 +1,23 @@
+import { defineEventHandler, HTTPError, readValidatedBody } from "nitro/h3"
+import { runAgent } from "vite-hub/agent"
+import { requireAuth } from "vite-hub/auth/server"
+import { kv } from "vite-hub/kv"
+import { requireRateLimit } from "vite-hub/rate-limit"
+import { getRuntimeContext } from "vite-hub/runtime"
+import { z } from "zod"
+import assistant from "../../../agents/assistant"
+
+export default defineEventHandler(async (event) => {
+  const { user } = await requireAuth(event)
+  await requireRateLimit(event, "assistant", { key: user.id, limit: 10, window: "1m" })
+  const { prompt } = await readValidatedBody(event, z.object({ prompt: z.string().trim().min(1).max(2000) }))
+  const [error, result] = await runAgent(assistant, { prompt }, { runtimeContext: getRuntimeContext(event) })
+  if (error) {
+    console.error(error.cause)
+    throw new HTTPError({ status: 502, message: `${error.why} Open Setup to check the AI keys.` })
+  }
+  const answer = { prompt, text: result.text, at: Date.now() }
+  const [saveError] = await kv.set(`assistant:${user.id}`, answer)
+  if (saveError) throw saveError
+  return answer
+})

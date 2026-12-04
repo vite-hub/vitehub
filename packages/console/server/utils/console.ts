@@ -1,12 +1,13 @@
 import { and, desc, eq, isNotNull } from "drizzle-orm"
 import { authSqliteSchema } from "vite-hub/auth/schema"
-import { withAuthorization } from "vite-hub/auth/server"
+import { checkAuthMember, withAuthorization } from "vite-hub/auth/server"
 import { useDatabase } from "vite-hub/database"
 
 import { callOperationRpc, operationRpcPath } from "@vite-hub/internal/operation-rpc"
 
 import { consoleErrorDiagnostics } from "../../src/error-diagnostics.ts"
 import { forwardProjectRequest } from "../../src/forward.ts"
+import { runHostedCommentsOperation } from "../../src/hosted-comments.ts"
 import { consumeForwardBudget, forwardBudget } from "../../src/forward-budget.ts"
 import { consoleCallerOf, consoleCallerUser, type ConsoleCallOptions } from "../../src/caller.ts"
 import { consoleApiKeyOf, createConsoleApiKey, defaultApiKeyDays, maxApiKeyDays, verifyConsoleApiKey } from "../../src/api-keys.ts"
@@ -31,7 +32,7 @@ export function consoleDiagnosticProblem(status: number, diagnostic: Diagnostic<
   return Response.json({ code, docs, fix, message: why, ok: false, status }, { headers: { "cache-control": "no-store", ...headers }, status })
 }
 
-export async function spendForwardBudget(caller: ConsoleTeamCaller, id: string): Promise<{ diagnostic: Diagnostic<unknown>, retryAfter: number } | undefined> {
+export async function spendForwardBudget(caller: Pick<ConsoleTeamCaller, "user">, id: string): Promise<{ diagnostic: Diagnostic<unknown>, retryAfter: number } | undefined> {
   const retryAfter = await consumeForwardBudget(useDatabase("default").db, caller.user.id, id)
   if (retryAfter === undefined) return undefined
   return { diagnostic: consoleErrorDiagnostics.CONSOLE_FORWARD_RATE_LIMITED({ limit: forwardBudget.limit, retryAfter }), retryAfter }
@@ -71,11 +72,18 @@ export interface ConsoleKeyCaller extends ConsoleTeamCaller {
   team: { id: string, name: string }
 }
 
-export async function consoleKeyCaller(request: Request): Promise<ConsoleKeyCaller | Response | undefined> {
+export async function verifyConsoleKey(request: Request) {
   const key = consoleApiKeyOf(request)
   if (!key) return undefined
   const found = await verifyConsoleApiKey(useDatabase("default").db, key)
-  if (!found) return consoleProblem(401, "CONSOLE_API_KEY_INVALID", "The API key is unknown, revoked, or expired. Run `vitehub login` again.")
+  return found ?? consoleProblem(401, "CONSOLE_API_KEY_INVALID", "The API key is unknown, revoked, or expired. Run `vitehub login` again.")
+}
+
+export async function consoleKeyCaller(request: Request): Promise<ConsoleKeyCaller | Response | undefined> {
+  const found = await verifyConsoleKey(request)
+  if (!found || found instanceof Response) return found
+  const [refused] = await checkAuthMember(found.user.id, request)
+  if (refused) return consoleDiagnosticProblem(refused.code === "AUTH_GITHUB_UNAVAILABLE" ? 503 : 403, refused)
   const projects = useConsoleProjects(found.teamId)
   if (projects instanceof Response) return projects
   return {
@@ -112,10 +120,14 @@ export async function createApiKeyFor(userId: string, sessionTeam: unknown, body
   return consoleJson({ apiKey: created.apiKey, key: created.key }, 201)
 }
 
+export function consoleActiveTeamOf(session: object): string {
+  const active: unknown = Reflect.get(session, "activeOrganizationId")
+  return typeof active === "string" ? active : ""
+}
+
 export function consoleTeamRoute(handler: (request: Request, caller: ConsoleTeamCaller) => Promise<Response>): { fetch(request: Request): Promise<Response> } {
   const withSession = withAuthorization(true, async (request: Request, authorization) => {
-    const active: unknown = Reflect.get(authorization.session, "activeOrganizationId")
-    const caller = await consoleTeamCaller(consoleCallerUser(authorization.user), typeof active === "string" ? active : "")
+    const caller = await consoleTeamCaller(consoleCallerUser(authorization.user), consoleActiveTeamOf(authorization.session))
     return caller instanceof Response ? caller : handler(request, caller)
   })
   return {
@@ -171,7 +183,7 @@ export async function linkProject(caller: ConsoleTeamCaller, body: unknown): Pro
     return consoleProblem(400, "CONSOLE_PROJECT_INVALID", "Send { \"url\": \"https://app.example.com\" }, with an optional \"label\". Use \"kind\": \"site\" to register a site for Hosted Comments.")
   }
   const parsed = parseProjectUrl(url, { allowPrivate: allowPrivateProjects() })
-  if ("error" in parsed) return consoleProblem(400, "CONSOLE_PROJECT_URL", parsed.error)
+  if ("error" in parsed) return consoleDiagnosticProblem(400, parsed.error)
   const input = { url: parsed.url, label, createdBy: caller.user.id }
   const project = kind === "site" ? await caller.projects.registerSite(input) : await caller.projects.create(input)
   if (project) return consoleJson({ project }, 201)
@@ -230,14 +242,26 @@ export async function callProjectOperation(caller: ConsoleTeamCaller, id: string
   return outdated ? { error: outdated, ok: false, status: result.status } : result
 }
 
+async function spentBudgetResult(caller: ConsoleTeamCaller, id: string): Promise<ProjectOperationResult | undefined> {
+  const spent = await spendForwardBudget(caller, id)
+  if (!spent) return undefined
+  const { code, fix, why } = spent.diagnostic
+  return { error: { code, fix, message: why }, ok: false, status: 429 }
+}
+
+async function siteProjectCall(caller: ConsoleTeamCaller, id: string, operation: string, input: unknown, options: ConsoleCallOptions): Promise<ProjectOperationResult | undefined> {
+  const project = await caller.projects.get(id)
+  if (!project || project.publicKey !== null) return undefined
+  const spent = await spentBudgetResult(caller, id)
+  if (spent) return spent
+  return runHostedCommentsOperation(useDatabase("default").db, project, { userId: caller.user.id, operation, input, readOnly: options.readOnly === true, reference: options.surface === "mcp" })
+}
+
 async function signedProjectCall(caller: ConsoleTeamCaller, id: string, operation: string, input: unknown, options: ConsoleCallOptions = {}): Promise<ProjectOperationResult | undefined> {
   const target = await caller.projects.target(id)
-  if (!target) return undefined
-  const spent = await spendForwardBudget(caller, id)
-  if (spent) {
-    const { code, fix, why } = spent.diagnostic
-    return { error: { code, fix, message: why }, ok: false, status: 429 }
-  }
+  if (!target) return siteProjectCall(caller, id, operation, input, options)
+  const spent = await spentBudgetResult(caller, id)
+  if (spent) return spent
   const outcome = await callOperationRpc(operation, input, async (body) => {
     const call = new Request("https://console.invalid/", { body, headers: { "content-type": "application/json", "x-vitehub-console": "1" }, method: "POST" })
     const response = await forwardProjectRequest(call, { caller: consoleCallerOf(caller, options), key: target.key, url: target.project.url }, operationRpcPath)

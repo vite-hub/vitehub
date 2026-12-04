@@ -4,9 +4,9 @@ import { ref, shallowRef, watch } from "vue"
 import type { Ref, ShallowRef } from "vue"
 
 import { setConsoleProject } from "./project"
-import { consoleProjectProblem, probeConsoleProject } from "./project-link"
+import { consoleProjectNeedsKey, consoleProjectProblem, probeConsoleProject } from "./project-link"
 import { consoleProjectHost, consoleProjectTarget, consoleProjectsStorageKey, createConsoleProjectStore, memoryProjectStorage } from "./projects"
-import { consoleResponseError } from "./request"
+import { ConsoleRequestError, consoleResponseError } from "./request"
 import { consoleSectionsPath, reloadConsoleNavigation, seedConsoleNavigation } from "./sections"
 import { consoleAccountKey, consoleDeviceVersion, consoleProjectKey, readStored } from "./stored"
 
@@ -39,7 +39,7 @@ export type ConsoleProjectGate =
    */
   | { kind: "account", invitation?: string, returnTo?: string }
   /** An `account` Console linked the project, but the project does not have the public key of the link yet. */
-  | { kind: "setup", project: ConsoleAccountProject }
+  | { kind: "setup", project: ConsoleAccountProject, problem?: ConsoleProjectProblem }
   /** A page of an `account` Console that belongs to no project: the onboarding, the team, or the account settings. */
   | { kind: "home", page: ConsoleAccountPage }
   /**
@@ -50,10 +50,15 @@ export type ConsoleProjectGate =
   | { kind: "site", page: string, state: string, visit?: true }
   /** The Console could not sign the browser in to the app of a `/_vitehub` link. `linked` is false for an app of no team project. */
   | { kind: "site-refused", url: string, page: string, linked: boolean, message?: string }
+  /**
+   * The OAuth callback of the MCP client, `/mcp-client/callback`. `search` is its query, with the code and the state.
+   * The Console finishes the sign-in on the project of the state, in any team of the person, before it opens a project.
+   */
+  | { kind: "mcp-callback", search: string, problem?: Pick<ConsoleProjectProblem, "title" | "message" | "fix"> }
   | { kind: "ready" }
 
 /** The pages of an `account` Console outside the projects. Each one has its own path, such as `/team`. */
-export const consoleAccountPages = ["home", "team", "team-settings", "env", "settings"] as const
+export const consoleAccountPages = ["home", "team", "team-settings", "env-values", "settings"] as const
 export type ConsoleAccountPage = typeof consoleAccountPages[number]
 
 function accountPageOf(pathname: string): ConsoleAccountPage | undefined {
@@ -223,14 +228,12 @@ function gateOf(probe: ConsoleProjectProbe, target: ConsoleProjectTarget): Conso
   if (probe.kind === "ready") return undefined
   const projects = useState()
   if (projects.mode === "embedded") return undefined
-  // The project has no public key for this link yet, or another one: the person sets the variable of this link. An app
-  // without `console: true` yet has no Console route at all. The setup page asks for both, so the person gets the
-  // variable and the next step in one place instead of a retry.
-  if (probe.kind === "signed" || probe.kind === "missing" || (probe.kind === "failed" && probe.code === "CONSOLE_KEY_NOT_CONFIGURED")) {
+  const problem = consoleProjectProblem(probe, { host: consoleProjectHost(target), url: target.url })
+  if (problem.kind === "missing" || consoleProjectNeedsKey(problem.code)) {
     const linked = projects.account.value?.projects.find(project => project.url === target.url)
-    if (linked) return { kind: "setup", project: linked }
+    if (linked) return { kind: "setup", project: linked, problem }
   }
-  return { kind: "problem", problem: consoleProjectProblem(probe, { host: consoleProjectHost(target), url: target.url }) }
+  return { kind: "problem", problem }
 }
 
 /**
@@ -322,11 +325,16 @@ function applyProbe(probe: ConsoleProjectProbe, current: ConsoleLinkedProject): 
  */
 export function switchConsoleProject(id: string): void {
   const projects = useState()
+  // A page of the team, such as Members, is outside the projects: the app opens at the home path.
+  if (projects.mode === "account" && projects.gate.value.kind === "home") {
+    openAccountProject(id)
+    return
+  }
   projects.store.select(id)
-  if (projects.mode === "account") rememberAccountProject(projects.account.value?.teamId, id)
   const project = projects.store.get(id)
+  const path = projects.mode === "account" && project ? rememberAccountProjectPath(projects, id) : projects.home
   if (projects.gate.value.kind === "ready" || !project) {
-    projects.navigate(projects.home)
+    projects.navigate(path)
     return
   }
   projects.current.value = project
@@ -384,41 +392,89 @@ export function consoleProjectDisplayName(project: { id: string, label?: string 
   return project.label || useState().names.value[project.id] || consoleProjectHost(project)
 }
 
-/**
- * The name of the open project. An `account` Console shows the label of the link first, like
- * `consoleProjectDisplayName()`. Otherwise it is `reported`, the name that the app reports, else the name in `project.get`.
- */
-export function consoleOpenProjectName(reported?: string): string | undefined {
+export function consoleOpenProjectName(reported?: string): { name: string, nameSource?: "label" | "app" } {
   const projects = useState()
-  return (projects.mode === "account" ? projects.current.value?.label : undefined) || reported || projects.info.value?.name
+  const current = projects.current.value
+  const label = current?.label
+  if (projects.mode === "account" && label) return { name: label, nameSource: "label" }
+  const appName = projects.info.value?.name || reported
+  if (appName) return { name: appName, nameSource: "app" }
+  if (label) return { name: label, nameSource: "label" }
+  const cachedName = current && projects.names.value[current.id]
+  if (cachedName) return { name: cachedName, nameSource: "app" }
+  return { name: current ? consoleProjectHost(current) : "App" }
 }
+
+/** Invite in the app switcher sets it: the Members page opens with its email field focused. */
+export const consoleInviteRequested: Ref<boolean> = ref(false)
 
 /** Only owners and admins of a team link and unlink its apps. */
 export function canManageConsoleProjects(account: Pick<ConsoleAccount, "roles">): boolean {
   return account.roles.includes("owner") || account.roles.includes("admin")
 }
 
-// The person picks it, so no answer of the server has it, and the device keeps only answers. It holds an id of the team,
-// which opens nothing for another account.
 const accountProjectKey = (teamId: string) => `vitehub-console:account-project:${teamId}`
 
-/** The project that an `account` Console opens next for a team, kept in this browser. */
-export function rememberAccountProject(teamId: string | undefined, projectId: string): void {
-  if (!teamId) return
+function rememberAccountProject(teamId: string | undefined, projectId: string): boolean {
+  if (!teamId) return false
+  const key = accountProjectKey(teamId)
   try {
-    globalThis.localStorage?.setItem(accountProjectKey(teamId), projectId)
+    globalThis.localStorage?.setItem(key, projectId)
   }
   catch {}
+  try {
+    const tab = globalThis.sessionStorage
+    if (!tab) return false
+    tab.setItem(key, projectId)
+    return true
+  }
+  catch {
+    return false
+  }
 }
 
-function rememberedAccountProject(teamId: string | undefined): string | undefined {
-  if (!teamId) return undefined
+function readAccountProject(storage: "sessionStorage" | "localStorage", key: string): string | undefined {
   try {
-    return globalThis.localStorage?.getItem(accountProjectKey(teamId)) ?? undefined
+    return globalThis[storage]?.getItem(key) ?? undefined
   }
   catch {
     return undefined
   }
+}
+
+function rememberedAccountProject(account: ConsoleAccount): string | undefined {
+  if (!account.teamId) return undefined
+  const key = accountProjectKey(account.teamId)
+  const tab = readAccountProject("sessionStorage", key)
+  if (tab && account.projects.some(project => project.id === tab)) return tab
+  const browser = readAccountProject("localStorage", key)
+  return account.projects.find(project => project.id === browser)?.id
+}
+
+const favoriteProjectsKey = (teamId: string) => `vitehub-console:favorite-projects:${teamId}`
+
+/** The apps of a team that the person starred in the app switcher, kept in this browser. */
+export function favoriteAccountProjects(teamId: string | undefined): string[] {
+  if (!teamId) return []
+  try {
+    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(favoriteProjectsKey(teamId)) ?? "[]")
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : []
+  }
+  catch {
+    return []
+  }
+}
+
+/** Star an app of a team, or remove its star. Returns the starred apps of the team. */
+export function toggleFavoriteAccountProject(teamId: string | undefined, projectId: string): string[] {
+  const favorites = favoriteAccountProjects(teamId)
+  const next = favorites.includes(projectId) ? favorites.filter(id => id !== projectId) : [...favorites, projectId]
+  if (!teamId) return next
+  try {
+    globalThis.localStorage?.setItem(favoriteProjectsKey(teamId), JSON.stringify(next))
+  }
+  catch {}
+  return next
 }
 
 /**
@@ -586,33 +642,37 @@ function startAccountState(account: ConsoleAccount | undefined, options: Console
   const search = openPath ? withSiteHash(options.search ?? "", options.hash ?? "") : options.search ?? ""
   const site = openPath ? consoleSiteLink(search) : undefined
   let siteGate: ConsoleProjectGate | undefined
-  if (account) {
-    // A link to one app, `/?app=<id>`, opens that app. `/open?project=<URL>&path=<page>` opens a page of the app with
-    // that URL. Other links open the app that this browser used last.
+  const mcpCallback = options.pathname.replace(/\/+$/, "") === `${options.home.replace(/\/+$/, "")}${consoleMcpCallbackPath}`
+  if (account && !mcpCallback) {
     const home = options.home.replace(/\/+$/, "")
     const openLink = options.pathname.replace(/\/+$/, "") === `${home}/open`
     const opened = openLink ? consoleOpenLink(search, account.projects) : undefined
     if (opened && !site) address = `${home}${opened.path}`
     const requested = opened?.id ?? new URLSearchParams(options.search ?? "").get("app") ?? undefined
-    if (requested && account.projects.some(project => project.id === requested)) rememberAccountProject(account.teamId, requested)
+    const linked = account.projects.find(project => project.id === requested)
+    if (linked) rememberAccountProject(account.teamId, linked.id)
     // A `/_vitehub` link of an app that is no project of the team says so, with the way back to the app.
     else if (site) siteGate = { kind: "site-refused", url: site.url, page: site.page, linked: false }
     // An app of another team, or one that is gone, opens Home instead of another app.
     else if (requested || openLink) missingApp = true
     if (site && opened) siteGate = { kind: "site", page: site.page, state: site.state, ...(site.visit ? { visit: site.visit } : {}) }
-    const remembered = rememberedAccountProject(account.teamId)
-    storage = accountProjectStorage(account, account.projects.find(project => project.id === remembered)?.id ?? account.projects[0]?.id)
+    storage = accountProjectStorage(account, linked?.id ?? rememberedAccountProject(account) ?? account.projects[0]?.id)
   }
   const started = startConsoleProjects({ base: "", home: options.home, mode: "account", navigate: options.navigate, pageOrigin: options.pageOrigin, storage })
   started.account.value = account
   if (options.boot === "shell") started.openingView = "shell"
   const invitation = consoleInvitationOf(options.pathname)
   const page = accountPageOf(options.pathname)
+  consoleInviteRequested.value = Boolean(account && page === "team" && new URLSearchParams(search).get("invite") === "1")
   // Signed out, an `/open` link waits for the sign-in. Each sign-in method comes back to it.
   const returnTo = !account && !invitation && options.pathname.replace(/\/+$/, "") === `${options.home.replace(/\/+$/, "")}/open`
     ? consoleOpenReturnPath(options.home, search)
     : undefined
   if (!account || invitation) started.gate.value = { kind: "account", ...(invitation ? { invitation } : {}), ...(returnTo ? { returnTo } : {}) }
+  else if (mcpCallback) {
+    started.gate.value = { kind: "mcp-callback", search: options.search ?? "" }
+    address = options.pathname
+  }
   else if (siteGate) started.gate.value = siteGate
   else if (page) started.gate.value = { kind: "home", page }
   else if (missingApp) started.gate.value = { kind: "home", page: "home" }
@@ -621,7 +681,7 @@ function startAccountState(account: ConsoleAccount | undefined, options: Console
     earlyProbe?.read.stop()
     earlyProbe = undefined
   }
-  return address ?? (missingApp ? options.home : undefined)
+  return consoleInviteRequested.value ? options.pathname : address ?? (missingApp ? options.home : undefined)
 }
 
 /**
@@ -641,7 +701,9 @@ async function refreshConsoleAccount(fresh: ConsoleAccount | undefined, options:
   const store = fresh && createConsoleProjectStore(accountProjectStorage(fresh, current?.id))
   // The open app must still be an app of the team, at the same URL. A team that had no app opens one now.
   const sameApp = current ? store?.get(current.id)?.url === current.url : projects.gate.value.kind !== "empty" || !store?.list().length
-  if (!fresh || !store || fresh.user.id !== shown.user.id || fresh.teamId !== shown.teamId || !sameApp) {
+  // The MCP callback finishes on the project of its state in any team, so only another person loads it again.
+  const callback = projects.gate.value.kind === "mcp-callback"
+  if (!fresh || !store || fresh.user.id !== shown.user.id || (!callback && (fresh.teamId !== shown.teamId || !sameApp))) {
     // A newer attempt must not open the stale app while the page loads again.
     ++probeVersion
     reloadConsolePage(`${options.pathname}${options.search ?? ""}`)
@@ -668,6 +730,8 @@ function accountProjectStorage(account: ConsoleAccount, active: string | undefin
  */
 function opensFromStored(account: ConsoleAccount, options: ConsoleAccountBoot): boolean {
   const home = options.home.replace(/\/+$/, "")
+  // The MCP callback sends its code once, so it waits for the account of this visit instead of a reload.
+  if (options.pathname.replace(/\/+$/, "") === `${home}${consoleMcpCallbackPath}`) return false
   if (options.pathname.replace(/\/+$/, "") === `${home}/open`) return consoleOpenLink(options.search ?? "", account.projects) !== undefined
   const linked = new URLSearchParams(options.search ?? "").get("app")
   return !linked || account.projects.some(project => project.id === linked)
@@ -751,15 +815,17 @@ let showAccountPath: ((path: string) => void) | undefined
  * Show a page of an `account` Console outside the projects, such as `/team`. Before a project opens, the page changes in
  * place. In an open project, the Console loads again, because the router owns the path there.
  */
-export function showConsoleAccountPage(page: ConsoleAccountPage): void {
+export function showConsoleAccountPage(page: ConsoleAccountPage, action?: "invite"): void {
   const projects = useState()
   // An earlier app-opening response must not replace the page the person selected.
   ++probeVersion
   const path = `${projects.home.replace(/\/+$/, "")}/${page}`
+  const invite = page === "team" && action === "invite"
   if (projects.gate.value.kind === "ready") {
-    projects.navigate(path)
+    projects.navigate(invite ? `${path}?invite=1` : path)
     return
   }
+  consoleInviteRequested.value = invite
   showAccountPath?.(path)
   projects.gate.value = { kind: "home", page }
 }
@@ -769,19 +835,60 @@ export function accountProjectPath(id: string): string {
   return `${useState().home}?app=${encodeURIComponent(id)}`
 }
 
+function rememberAccountProjectPath(projects: ConsoleProjectsState, id: string): string {
+  return rememberAccountProject(projects.account.value?.teamId, id) ? projects.home : accountProjectPath(id)
+}
+
+/** The OAuth callback page of the MCP client, as authorization servers send the browser back to it. */
+export const consoleMcpCallbackPath = "/mcp-client/callback"
+
+/**
+ * Finish the MCP sign-in of the callback page of an `account` Console. The Console server finishes it on the project in
+ * its state, through the person's membership of that project's team, so no other project has to open first. Then the
+ * Console opens the new connection in that project, and switches to its team when another team is active.
+ */
+export async function finishConsoleMcpSignIn(): Promise<void> {
+  const projects = useState()
+  const gate = projects.gate.value
+  if (gate.kind !== "mcp-callback") return
+  const query = new URLSearchParams(gate.search)
+  const state = query.get("state") ?? ""
+  const project = state.slice(0, Math.max(state.indexOf("."), 0))
+  const input = Object.fromEntries(Object.entries({ code: query.get("code"), error: query.get("error"), errorDescription: query.get("error_description"), iss: query.get("iss"), state }).filter(([, value]) => value))
+  if (!project) {
+    projects.gate.value = { ...gate, problem: { title: "Couldn't finish the sign-in", message: "The sign-in link names no project. Start the sign-in again from the MCP client." } }
+    return
+  }
+  try {
+    setConsoleProject({ origin: "", base: `/p/${encodeURIComponent(project)}`, remote: true })
+    const { requestConsoleMcp } = await import("./mcp-client")
+    const { connection, teamId } = await requestConsoleMcp("mcp-client.complete", input)
+    const page = `${projects.home.replace(/\/+$/, "")}/mcp-client?connection=${encodeURIComponent(connection.id)}&app=${encodeURIComponent(project)}`
+    if (teamId === projects.account.value?.teamId) {
+      projects.navigate(page)
+      return
+    }
+    const { switchConsoleTeam } = await import("./account")
+    await switchConsoleTeam(teamId)
+    reloadConsolePage(page)
+  }
+  catch (error) {
+    const fix = error instanceof ConsoleRequestError ? error.fix : undefined
+    projects.gate.value = { ...gate, problem: { title: "Couldn't finish the sign-in", message: error instanceof Error ? error.message : "Try again.", ...(fix ? { fix } : {}) } }
+  }
+}
+
 /** Open a project of the team from a page outside the projects. The Console loads again at its home path. */
 export function openAccountProject(id: string): void {
   const projects = useState()
-  rememberAccountProject(projects.account.value?.teamId, id)
-  projects.navigate(projects.home)
+  projects.navigate(rememberAccountProjectPath(projects, id))
 }
 
 /** Link an app to the active team, then open it. Until the app keeps the hash of its token, it opens on the setup step. */
 export async function linkAccountProject(url: string, label?: string, kind?: "site"): Promise<void> {
   const { linkConsoleAccountProject } = await import("./account")
   const project = await linkConsoleAccountProject(url.trim(), label?.trim() || undefined, kind)
-  rememberAccountProject(useState().account.value?.teamId, project.id)
-  reloadConsoleAccount()
+  reloadConsolePage(rememberAccountProjectPath(useState(), project.id))
 }
 
 /** Rename an app of the active team. An empty label removes it, so the Console shows the name that the app reports. */

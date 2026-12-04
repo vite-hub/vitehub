@@ -7,8 +7,8 @@ navigation.order: 1
 icon: i-lucide-key-round
 ---
 
-::product-hero{tagline="Declare your settings and secrets once, then read them as typed values in browser and server code." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
-  :hero-figure{name="env"}
+::product-hero{headline="Declare typed settings and secrets for your app." tagline="Parse host strings into typed values with `usePublicEnv()` and `useServerEnv()`." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
+  :landing-demo{name="env"}
 ::
 
 ::code-tree
@@ -106,7 +106,7 @@ document.title = appName
 ```
 
 ```ts [server/api/issues.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useServerEnv } from 'vite-hub/env'
 
 export default defineEventHandler(async () => {
@@ -123,7 +123,7 @@ export default defineEventHandler(async () => {
 ```
 
 ```ts [server/api/publish.post.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useServerEnv } from 'vite-hub/env'
 
 export default defineEventHandler(() => {
@@ -136,33 +136,35 @@ export default defineEventHandler(() => {
 ```
 ::
 
+## Pick it when
+
+Pick Env for deploy settings and secrets. Pick Connections for user OAuth tokens.
+
 ::product-features
-  :::product-feature-item{title="Browser or server" icon="i-lucide-split" to="/docs/env/configure#env-config-sections"}
-  Public values can appear in the browser. Server values stay in server code.
+  :::product-feature-item{title="Split browser and server values" icon="i-lucide-split" to="/docs/env/configure#env-config-sections"}
+  Public values go into client bundles. Server values stay on the server. Needs the Vite plugin.
   :::
 
-  :::product-feature-item{title="Typed values" icon="i-lucide-sliders-horizontal" to="/docs/env/configure#typed-values"}
-  Read environment strings as a boolean, a number, or one of a list of choices. A wrong value fails with a clear error.
+  :::product-feature-item{title="Parse strings into typed values" icon="i-lucide-code-2" to="/docs/env/configure#typed-values"}
+  Declare booleans, numbers, enums, or schemas. One missing server value fails every `useServerEnv()` call unless `optional: true`.
   :::
 
-  :::product-feature-item{title="Secrets stay hidden" icon="i-lucide-shield-check" to="/docs/env/server-api#use-it-at-runtime"}
-  Secrets print as hidden text until you call `unseal()`.
+  :::product-feature-item{title="Hide secrets until you unseal" icon="i-lucide-lock" to="/docs/env/server-api#use-it-at-runtime"}
+  Secrets print redacted until `.unseal()`. Unseal late.
   :::
 
-  :::product-feature-item{title="Clear variable names" icon="i-lucide-tag" to="/docs/env/configure#variable-names"}
-  `env.server.github.token` reads `VITEHUB_GITHUB_TOKEN` first, then the name you give in `env.source()`.
-  :::
-
-  :::product-feature-item{title="Load secrets from your own store" icon="i-lucide-database" to="/docs/env/server-api#read-external-env-storage"}
-  Read values from an outside secret store. Each `loadServerEnv()` call reads them again.
-  :::
-
-  :::product-feature-item{title="Change a secret without a redeploy" icon="i-lucide-key-round" to="/docs/env/bridge#replace-a-credential"}
-  An admin replaces a stored value while the app runs.
+  :::product-feature-item{title="Load external stores and rotate" icon="i-lucide-refresh-cw" to="/docs/env/bridge#replace-a-credential"}
+  Read outside stores with `loadServerEnv()`. Env Bridge with a database store replaces keys at runtime.
   :::
 ::
 
-::agent-only{skill="env"}
+## Next
+
+- [Set up Env](/docs/env/get-started)
+- [Configure Env](/docs/env/configure)
+- [Read Env limits](/docs/env/limits-and-errors)
+
+::agent-only
 Use Env to declare public, build-time, server runtime, and secret values with typed accessors. Keep secret values out of source and client bundles.
 
 Import `useServerEnv()` and `usePublicEnv()` from `vite-hub/env` in server code, and `usePublicEnv()` from `#vitehub/env/public` in browser code. Provider-backed Env values are read through the declared provider and do not become public automatically.

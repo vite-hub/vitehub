@@ -48,6 +48,7 @@ watch(() => props.current, reveal, { flush: "post" });
       :type="href ? undefined : 'button'"
       :href="href"
       class="vitehub-sidebar__item"
+      data-touch-exact
       :aria-current="current ? 'page' : undefined"
       @click="$emit('click', $event)"
     >

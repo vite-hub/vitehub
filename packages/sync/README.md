@@ -25,8 +25,9 @@ export default defineSync({
 | `identify` | `({ request }) => user \| null` for apps with their own sign-in. It replaces the ViteHub Auth user. The account of queued writes is `user.id`. |
 | `schema` | A Standard Schema that checks the whole row after each insert and update. |
 | `subsets` | Column names that clients may narrow a pull or live stream by, such as `["issueId"]`. Cannot include the primary key. |
-| `actions` | Named writes with server logic, such as `{ complete: async ({ get, update }, { id }: { id: string }) => update(id, { done: true }) }`. The browser calls them as `store.actions.complete({ id })`. `sync("comments")` in an action writes another definition, and `local.sync("comments")` in an optimistic function changes its open stores. |
+| `actions` | Named writes with server logic, such as `{ complete: { args: v.object({ id: v.string() }), run: ({ update }, { id }) => update(id, { done: true }) } }`. The server checks `args` with the schema before `run`; an action without arguments can be a function. The browser calls them as `store.actions.complete({ id })`. `sync("comments")` in an action writes another definition, and `local.sync("comments")` in an optimistic function changes its open stores. |
 | `live` | `true` (default) lets browsers keep a live stream open. `false` leaves only pulls. |
+| `onCommit` | `({ request, user, session, mutations }) => void`, once for the writes a push applied, even if a later write fails. Use it for effects such as `() => invalidateTag("feedback")`. A hook error is logged and does not undo the writes. |
 
 Sync uses the default Database, else the only one. `defineSync()` throws `SYNC_UNSUPPORTED_TABLE` for a Postgres table, an integer key, a composite key, or a `blob({ mode: "buffer" })` column, and `SYNC_INVALID_DEFINITION` for other wrong options.
 
@@ -56,7 +57,7 @@ What the server guarantees:
 - An action applies all its writes, with the same checks as browser writes, in one batch with its ledger entry, or none of them. This includes its writes to other definitions with `sync(name)`: each one has the `where`, `write`, and `schema` of its own definition for the same caller. Every definition uses the one default Database, so one batch holds them all.
 - Unknown columns and a changed primary key are refused with `SYNC_INVALID`.
 - A pull reads the changed rows with a join, and a list in `where` is one `json_each()` parameter, so the number of query parameters stays below the D1 limit of 100 for any number of keys or teams. The check that the rows a write read did not change has one `json_each()` parameter for each table, also when an action reads hundreds of rows.
-- `POST` needs a JSON body of at most 1 MB from the app's own origin. Every answer has `Cache-Control: private, no-store`.
+- `POST` needs a JSON body of at most 1 MiB from the app's own origin. The client splits its queue into pushes below that size, and halves its pushes after a 413. Every answer has `Cache-Control: private, no-store`.
 
 Without a ViteHub app, make one services object, `{ db, identify, definitions }`, and pass it to `handleSyncRequest(name, definition, request, services)` from the route of each name and to `handleSyncLiveRequest(request, services)` from the live route. `definitions` has every definition by name, such as `{ todos, comments }`, for `sync(name)` in actions and for the live stream. The live route needs it: type the object as `SyncLiveServices` when you declare its type. With one object, a push wakes the live streams of its process. `db` is a Drizzle SQLite Database with `batch()`: libSQL or D1.
 

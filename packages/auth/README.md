@@ -72,11 +72,22 @@ export default defineAuth({
 });
 ```
 
+```bash
+pnpm add @vite-hub/database
+pnpm add -D drizzle-kit@1.0.0-rc.6
+pnpm vitehub database generate
+pnpm vitehub database migrate
+```
+
+`authDatabase()` turns the Database on in `vitehub()`, as Connections does, so the app does not set `database`. `database: false` with `authDatabase()` fails the build with `AUTH_DATABASE_DISABLED`. `@vite-hub/database` stores the tables, and Drizzle Kit writes their migration. On Cloudflare, give the Database a D1 id with a Definition such as `server/databases/default.ts` = `defineDatabase({ cloudflare: { databaseId, databaseName }, schema: {} })`, or run `vitehub provision run --host cloudflare`.
+
 `authDatabase(name = "default")` is a Better Auth adapter for a `@vite-hub/database` Database. It uses the Drizzle client of each request and picks the SQLite or Postgres provider from it. The Auth Vite plugin reads the call from the Definition, so write it inline, in the object or in the object that the callback returns. The plugin then contributes the Better Auth tables to that Database through `vitehub.databases`: the core tables, the `admin()` fields when the Definition calls `admin()`, the `jwks` and `oauth*` tables that `mcpOAuth()` needs, the `organization`, `member`, and `invitation` tables and `session.activeOrganizationId` for `organization()`, the `passkey` table for `passkey()` from `@better-auth/passkey`, and the `rate_limit` table where Better Auth's limiter keeps its counters, in the dialect of the target Database (`@vite-hub/auth/schema` exports `authSqliteSchema` and `authPostgresSchema`). `vitehub database generate` writes their migration, and `vitehub inspect definitions --kind database` lists them. Without the tables, the adapter fails with `AUTH_R0019`.
 
-The plugin also adds a column for each `additionalFields` entry of `user`, `session`, `account`, and `verification`, and the tables and columns of `admin()`, `twoFactor()`, `username()`, `anonymous()`, `phoneNumber()`, `lastLoginMethod()`, `apiKey()` from `@better-auth/api-key`, and `stripe()` from `@better-auth/stripe` when the Definition module, or a file that it imports with a relative path, imports and calls them. It writes them to `.vitehub/auth/schema.ts` with `createAuthSqliteSchema()` or `createAuthPostgresSchema()`. Write `additionalFields` inline with a literal `type`, or Auth fails with `AUTH_C0055`. Tables of other plugins go in the Database Definition. When the SQLite Database has some of the tables already, for example an app that wrote the Better Auth tables itself, the plugin reads them from the snapshot of the latest migration, and `createAuthSqliteSchema(options, existing)` keeps their column defaults, unique keys, indexes, and foreign keys. The next migration then adds columns, tables, and indexes and rebuilds no table, so the drop of a rebuild cannot delete the rows that reference `user` or `organization`. The tables of `authSqliteSchema` and `authPostgresSchema` have typed columns. Before it opens the Database, the adapter compares the tables and columns that the options need with the Database, and fails with `AUTH_C0056` for a missing one or for model or field remapping.
+The plugin also adds a column for each `additionalFields` entry of `user`, `session`, `account`, and `verification`, and the tables and columns of `admin()`, `twoFactor()`, `username()`, `anonymous()`, `phoneNumber()`, `lastLoginMethod()`, `apiKey()` from `@better-auth/api-key`, and `stripe()` from `@better-auth/stripe` when the Definition module, or a file that it imports with a relative path or the `#layers/<name>/` alias of a Nuxt layer, imports and calls them. A project plugin in the Definition or an extension adds its literal `schema` fields on `user`, `session`, `account`, and `verification`. A project plugin that adds a field to another plugin’s table still needs that field in the Database schema. A project plugin that the build cannot read fails with `AUTH_PLUGIN_SCHEMA_UNREADABLE`. An app Definition that replaces a Nuxt layer Definition must keep its tables and columns, or the build fails with `AUTH_LAYER_DEFINITION_REPLACED`. It writes them to `.vitehub/auth/schema.ts` with `createAuthSqliteSchema()` or `createAuthPostgresSchema()`. Write `additionalFields` inline with a literal `type`, or Auth fails with `AUTH_C0055`. Tables of other plugins go in the Database Definition. When the SQLite Database has some of the tables already, for example an app that wrote the Better Auth tables itself, the plugin reads them from the snapshot of the latest migration, and `createAuthSqliteSchema(options, existing)` keeps their column defaults, unique keys, indexes, and foreign keys. The next migration then adds columns, tables, and indexes and rebuilds no table, so the drop of a rebuild cannot delete the rows that reference `user` or `organization`. The tables of `authSqliteSchema` and `authPostgresSchema` have typed columns. Before it opens the Database, the adapter compares the tables and columns that the options need with the Database, and fails with `AUTH_C0056` for a missing one or for model or field remapping.
 
-Use `useDatabase().schema` to query the generated plugin tables and your `additionalFields`. The generated SQLite column types also reflect the migration snapshot's nullability and defaults. Use `authSqliteSchema` and `authPostgresSchema` for foreign keys to core tables such as `user` and `organization`.
+The tables have text IDs by default. With `advanced.database.generateId: "uuid"` written inline in the Definition, the plugin passes `generateId: "uuid"` to `createAuthPostgresSchema()`: on Postgres each `id` is `uuid` with a `gen_random_uuid()` default, each column that references an `id` is `uuid`, and the database makes the ID. SQLite has no uuid type, so its columns stay text and Better Auth makes the UUID. `serial` and `false` fail with `AUTH_C0053`, and so does a Postgres Database whose ID columns do not match the `generateId` of the running options. For a foreign key to a `uuid` ID, use a `uuid` column that references the generated `authPostgresSchema` table.
+
+Use `useDatabase().schema` to query the generated plugin tables and your `additionalFields`. The generated SQLite column types also reflect the migration snapshot's nullability and defaults. `authSqliteSchema` and `authPostgresSchema` give you the table objects that Auth contributes. Use them for foreign keys and for Drizzle relations to tables such as `user` and `organization`: `defineRelationsPart({ user: authSqliteSchema.user, order }, r => ({ order: { user: r.one.user({ from: r.order.userId, to: r.user.id }) } }))`.
 
 ## Delete an account
 
@@ -98,9 +109,9 @@ Pass `deleteAccount: { beforeDelete }` to delete the app's own rows first, or th
 
 ## First admin
 
-`VITEHUB_ADMINS` is a comma-separated list of social accounts, each `<provider>:<account id>`, such as `github:22072217`. When a listed account signs in or is linked, its user gets the first `adminRoles` entry of Better Auth's `admin()` plugin (`admin` by default), in place of the default role. Removing an entry does not remove the role. Without `admin()`, Auth fails with `AUTH_C0051`. The Auth Console lists the rule in its access notes. Emails are refused (`AUTH_C0058`), because a password sign-up does not prove email ownership. The removed `VITEHUB_ADMIN_EMAILS` fails with `AUTH_C0057`.
+`VITEHUB_ADMINS` is a comma-separated list of social accounts, each `<provider>:<account id>`, such as `github:22072217`, and emails, such as `ada@example.com`. When a listed account signs in or is linked, or a user with a listed email signs in or verifies it, the user gets the first `adminRoles` entry of Better Auth's `admin()` plugin (`admin` by default), in place of the default role. Removing an entry does not remove the role. Without `admin()`, Auth fails with `AUTH_C0051`. The Auth Console lists the rule in its access notes. An email entry matches only a verified email (`user.emailVerified`), so a password sign-up with the admin's email gets no role until the person opens the verification link. A prefixed email, such as `email:ada@example.com`, fails with `AUTH_C0058`. The removed `VITEHUB_ADMIN_EMAILS` fails with `AUTH_C0057`.
 
-For an app without social sign-in, `vitehub auth claim` prints a one-time code and the `VITEHUB_ADMIN_CLAIM` value (its SHA-256) to set on the host. The first signed-in user who sends it to `POST <auth base>/vitehub/admin-claim` gets the admin role. A row in the `verification` table marks the code as used. A malformed value fails with `AUTH_C0059`.
+For an app without social sign-in or email verification, `vitehub auth claim` prints a one-time code and the `VITEHUB_ADMIN_CLAIM` value (its SHA-256) to set on the host. The first signed-in user who sends it to `POST <auth base>/vitehub/admin-claim` gets the admin role. A row in the `verification` table marks the code as used. A malformed value fails with `AUTH_C0059`.
 
 Set `adminClaim: false` on another Auth Definition to make it ignore the host's claim value.
 
@@ -108,11 +119,13 @@ With a claim code set, Auth sets `verification.storeInDatabase: true`, including
 
 ## Members
 
-`VITEHUB_MEMBERS` lets only some people sign up and sign in. It is a comma-separated list of entries: `<provider>:<account id>` (such as `github:22072217`), an email, `@<domain>`, or `github-org:<organization>`. Email and domain entries match only an email that the provider verified. An organization entry adds the `read:org` scope to the GitHub provider and checks the membership with `checkGitHubOrgMember()`. The accounts in `VITEHUB_ADMINS` and users with the admin role always get in.
+`VITEHUB_MEMBERS` lets only some people sign up and sign in. It is a comma-separated list of entries: `<provider>:<account id>` (such as `github:22072217`), an email, `@<domain>`, or `github-org:<organization>`. Email and domain entries match only an email that the provider verified. An organization entry adds the `read:org` scope to the GitHub provider and checks the membership with `checkGitHubOrgMember()`. The accounts and verified emails in `VITEHUB_ADMINS` and users with the admin role always get in.
 
 Auth refuses to create a user that no entry lets in, and refuses each new session. A refusal answers `403` with `AUTH_NOT_MEMBER`, or an OAuth redirect with `?error=AUTH_NOT_MEMBER`. The list runs in the same plugin as `access.policy`, so a removed person loses a running session within five minutes and their MCP access tokens stop working. It needs stored sessions (`AUTH_MEMBERS_SESSION_STORE_REQUIRED`). An invalid entry fails with `AUTH_MEMBERS_ENTRY_INVALID`. The Auth Console lists the entries in its access notes, with the number of emails in place of the emails.
 
 `checkAuthMember(userId, event?)` from `@vite-hub/auth/server` runs the same rules for code that has a user id but no session, such as an upload ticket. It returns `[undefined, undefined]` for a member or when the variable is not set, `AUTH_NOT_MEMBER` for a refused or unknown user, and `AUTH_GITHUB_UNAVAILABLE` when GitHub cannot answer. A confirmed organization membership is reused for five minutes.
+
+`hasAuthMembers(context)` from the same entry tells whether an Auth context applies `VITEHUB_MEMBERS`. In a route, pass `await useAuth(request).$context`. In a Better Auth hook, pass `ctx.context`.
 
 ## Sessions without a database
 
@@ -192,11 +205,13 @@ When `@vite-hub/env` is installed, the Auth Definition callback receives the typ
 
 Behind a proxy that ends TLS, set Better Auth's `advanced.trustedProxyHeaders: true`. `requestOrigin`, the default `baseURL`, and the `Origin` check then use the first `X-Forwarded-Proto` and `X-Forwarded-Host` values. Set it only when a proxy you run sets these headers. It does not change the client IP of the rate limiter and `session.ipAddress`: on the Node host behind your own proxy, set `vitehub({ trustProxy: true })` for that. Proxy trust uses the options of the Definition, or the object that its callback returns.
 
-Each Auth request or route guard runs its Definition callback once, then once more with the forwarded origin if the effective options trust proxy headers and that origin differs. If the second run disables trust, Auth keeps the request URL's origin and disables proxy trust. The guard uses the same resolved options for session lookup, route authorization, and automatic provider sign-in. A later request resolves fresh options. Requests with equal resolved options share one Better Auth instance. Plain values compare by value. Functions, adapters, and bindings compare by identity, so an instance never keeps an object that another request created. `authDatabase()` adapters compare by Database name. A change to a variable that the instance uses, such as `VITEHUB_SECRET`, `BETTER_AUTH_SECRET`, `VITEHUB_ADMINS`, or `VITEHUB_MEMBERS`, gives a new instance on the next request. A callback that creates plugins or other adapters on each call builds a new instance on each request, so create them outside the callback when they do not depend on the request. All guards of one request share one session lookup: access routes, `requireAuth()`, `requireAuthorization()`, `withAuth()`, `withAuthorization()`, and `withAnonymousAuthorization()`.
+Each Auth request or route guard runs its Definition callback once, then once more with the forwarded origin if the effective options trust proxy headers and that origin differs. If the second run disables trust, Auth keeps the request URL's origin and disables proxy trust. The guard uses the same resolved options for session lookup, route authorization, and automatic provider sign-in. A later request resolves fresh options. Requests with equal resolved options share one Better Auth instance. Plain values compare by value. Functions, adapters, and bindings compare by identity, so an instance never keeps an object that another request created. `authDatabase()` adapters compare by Database name. A change to a variable that the instance uses, such as `VITEHUB_SECRET`, `BETTER_AUTH_SECRET`, `VITEHUB_ADMINS`, or `VITEHUB_MEMBERS`, gives a new instance on the next request. A callback that creates plugins or other adapters on each call builds a new instance on each request, so create them outside the callback when they do not depend on the request. All guards of one request share one session lookup: access routes, `authMiddleware()`, `requireAuth()`, `requireAuthorization()`, `withAuth()`, `withAuthorization()`, and `withAnonymousAuthorization()`.
+
+Auth keeps the `Origin` check on in dev, in tests, and in production. A `POST` that carries the session cookie, and every sign-in or sign-up `POST` that sends an `Origin`, answers `403` with `INVALID_ORIGIN` when the `Origin` is not `baseURL` or in `trustedOrigins`. Better Auth turns this check off when `TEST` or `NODE_ENV=test` is set, but Auth does not, so a server that a Vitest run starts checks the `Origin` as production does. To turn the check off, set `advanced.disableOriginCheck: true`.
 
 With a provider in `access.signIn`, the Auth route also answers `GET /api/auth/sign-in?redirect=/docs` and `GET /api/auth/sign-out?redirect=/`, below the Auth Base Path. The sign-in path starts `access.signIn` and comes back to `redirect` (default: `access.afterSignIn`, or `/`). A signed-in visitor goes to `redirect` at once. The sign-out path ends the session and goes to `redirect` (default `/`). It refuses a request from another site (`Sec-Fetch-Site` `cross-site` or `same-site`) and a prefetch or prerender (`Sec-Purpose`) with `403`. `redirect` must be a path of the app, below `app.baseURL` like the page guard's `?redirect=`, or the answer is `400`. Without a provider in `access.signIn`, Better Auth answers these paths with `404`.
 
-The generated Nitro middleware starts the provider of `access.signIn` when one of the configured `access.routes` needs a browser redirect. A sign-in page, such as `signIn: "/login"`, is for the Nuxt page guard: server guards answer `401`. Route objects can add an `authorize` callback when a valid session is not sufficient:
+The generated Nitro middleware starts the provider of `access.signIn` when one of the configured `access.routes` needs a browser redirect. A sign-in page, such as `signIn: "/login"`, is for the Nuxt page guard: server guards answer `401`. Route objects can add a `role` or an `authorize` callback when a valid session is not sufficient. `role` is a role name or a list of role names. A signed-in user without one of them gets `403`, and `authorize` runs only after the role check passes. Auth reads `user.role`, where Better Auth's `admin()` plugin stores the roles of a user separated by commas. `hasRole(user, roles)` from `@vite-hub/auth` checks the same rule in app code:
 
 ```ts
 import { defineAuth } from "@vite-hub/auth"
@@ -208,6 +223,7 @@ export default defineAuth({
         route: "/_vitehub/**",
         authorize: ({ user }) => user.isAdmin === true,
       },
+      { route: "/api/dashboard/**", role: ["team", "admin"] },
     ],
   },
 });
@@ -256,7 +272,7 @@ The inline guards use H3's JSON error format. They keep the response status and 
 
 ```ts fragment
 import { requireAuth, requireAuthorization } from "@vite-hub/auth/server";
-import { defineHandler } from "h3";
+import { defineHandler } from "nitro/h3";
 
 export const me = defineHandler(async (event) => {
   const { user } = await requireAuth(event);
@@ -269,13 +285,32 @@ export const removePost = defineHandler(async (event) => {
 });
 ```
 
+H3 applies `validate.query` and `validate.headers` before the handler runs, so a guest who sends a bad query can get `400` before a guard in the handler runs. Put `authMiddleware(authorize?)` in the route's `middleware` to check access first. It returns nothing when the check passes, and rejects like `requireAuth()`, or like `requireAuthorization()` when you pass `authorize`. Do not put `requireAuth` itself in `middleware`: H3 sends what a middleware returns, which is the session. A `requireAuth(event)` in the handler reuses the session that the middleware read.
+
+```ts fragment
+import { authMiddleware, requireAuth } from "@vite-hub/auth/server";
+import { defineValidatedHandler } from "nitro/h3";
+import * as v from "valibot";
+
+export const inbox = defineValidatedHandler({
+  middleware: [authMiddleware()],
+  validate: { query: v.object({ view: v.picklist(["open", "archived"]) }) },
+  handler: async (event) => {
+    const { user } = await requireAuth(event);
+    return { user: user.id, view: event.url.searchParams.get("view") };
+  },
+});
+```
+
+For path parameters, call H3's `getValidatedRouterParams(event, schema)` in the handler after checking access.
+
 ### Better Auth instance
 
 `useAuth(event)` returns the Better Auth instance of your Auth Definition for a request event or a Web `Request`. The Vite plugin writes the type of `server/auth.ts` to `.vitehub/types/auth.d.ts`, so the instance has the endpoints of your plugins without a cast:
 
 ```ts fragment
 import { requireAuthorization, useAuth } from "@vite-hub/auth/server";
-import { defineHandler } from "h3";
+import { defineHandler } from "nitro/h3";
 
 // server/auth.ts uses `admin()` from `better-auth/plugins`.
 export default defineHandler(async (event) => {
@@ -340,9 +375,11 @@ export { default } from '#vitehub/auth/server'
 
 For a manual adapter that creates plain Web `Request` objects, use `createAuthHandler(definition)` from `@vite-hub/auth/server` and call the returned handler as `handler(request, { clientAddress })`. Read `clientAddress` from the host's peer address, such as Node's `incomingMessage.socket.remoteAddress`, never from a client-sent header. Auth uses it for per-client rate limiting and `session.ipAddress`; without it, plain Web requests share an addressless rate-limit bucket. srvx requests already carry their host address as `ip`.
 
+By default, Auth counts only requests that match a static endpoint. To limit a route with a path parameter, such as `/callback/:id`, set a wildcard in `rateLimit.customRules`, such as `/callback/*`. Each concrete path then gets its own counter.
+
 App Auth loads Better Auth on demand. Nitro imports the Auth route on its first request. The generated access middleware imports `#vitehub/auth/server` only for a request that an access route matches. Generated app Auth startup code imports `@vite-hub/auth/runtime/server`, which has no Better Auth import. Your own code loads Better Auth when it imports `@vite-hub/auth/server`, so import it in routes, not in plugins or global middleware, to keep it out of the startup.
 
-Better Auth options stay top-level. ViteHub-owned wiring reserves `access`, `database`, `secondaryStorage`, `basePath`, `preset`, `route`, and `session.onRefresh`. The Better Auth fields `baseURL`, `secret`, and `secrets` are runtime-only: return them from the Definition callback. The callback returns all the options in one object, and Auth does not merge it with other options. `defineAuth()` rejects the removed `runtime` option with `AUTH_C0039`. `access.routes` must be static route strings or `{ authorize, method, route }` objects, and `access.public` static route strings, so the Vite Integration can register Nitro middleware.
+Better Auth options stay top-level. ViteHub-owned wiring reserves `access`, `database`, `secondaryStorage`, `basePath`, `preset`, `route`, and `session.onRefresh`. The Better Auth fields `baseURL`, `secret`, and `secrets` are runtime-only: return them from the Definition callback. The callback returns all the options in one object, and Auth does not merge it with other options. `defineAuth()` rejects the removed `runtime` option with `AUTH_C0039`. `access.routes` must be static route strings or `{ authorize, method, role, route }` objects, and `access.public` static route strings, so the Vite Integration can register Nitro middleware.
 
 
 Each access route is a literal path, or a literal path that ends with `/**` to match the path and every path below it. Other pattern syntax (`*`, `:name`, `(`, `{`, `?`), also when percent-encoded such as `%3A`, and `.` or `..` segments fail with `AUTH_C0068`. A route with `method: "GET"` also guards `HEAD`, because H3 runs the GET handler for `HEAD`. The access middleware compares paths after the same normalization as the Nitro router: it decodes needless percent escapes and ignores one trailing slash in requests. Configured routes drop all trailing slashes, as router registration does. `access.routes` must use a dense array. Empty slots, including commented-out entries that leave commas, fail configuration.
@@ -435,6 +472,38 @@ const { client } = useUserSession();
 const { data } = await client.admin.listUsers({ query: { limit: 10 } });
 ```
 
+### Add to Auth from a Nuxt layer
+
+A Nuxt layer that does not own the Auth Definition adds Better Auth server plugins and `user` fields with `extendAuth()` in `server/auth.extend.ts`, and client plugins with `extendAuthClient()` in `app/auth.client.extend.ts`. The app imports no layer file. The app can have both files too, and a Vite app has them in `server/` and beside `auth.client.ts`.
+
+```ts
+// layers/payments/server/auth.extend.ts
+import { extendAuth } from "@vite-hub/auth";
+
+export default extendAuth({
+  plugins: [
+    {
+      id: "polar",
+      schema: { user: { fields: { polarCustomerId: { type: "string", required: false } } } },
+    },
+  ],
+});
+```
+
+```ts
+// layers/payments/app/auth.client.extend.ts
+import { extendAuthClient } from "@vite-hub/auth/vue";
+
+export default extendAuthClient({
+  plugins: [{ id: "polar" }],
+});
+```
+
+- A part takes `plugins`, and `extendAuth()` also takes `user.additionalFields`. Each other option stays in `defineAuth()` or `defineAuthClient()`, or the build fails with `AUTH_EXTENSION_OPTION_INVALID`.
+- Merge order: the Definition, the file of the app, then the files of the layers in Nuxt priority order. Each plugin list keeps its order.
+- `server/auth.extend.ts` without an Auth Definition fails with `AUTH_EXTENSION_WITHOUT_DEFINITION`. Two sources with one plugin id fail with `AUTH_DUPLICATE_PLUGIN`. Two declarations of one `user` field with different attributes fail with `AUTH_FIELD_CONFLICT`.
+- The runtime, the generated schema of `authDatabase()`, `.vitehub/types/auth.d.ts`, and `vitehub inspect definitions` read the same list of files.
+
 The exported `createAuthClient` keeps Better Auth's option and plugin inference for a second client with its own base path or plugins. Without `basePath`, it uses the same path as the default client. The zero-config composables use ViteHub's shared default client. Its type is `RegisteredAuthClient`: `hubAuth()` writes the type of the Auth Definition to `.vitehub/types/auth.d.ts`, so `user` and `session` have the fields that `additionalFields`, server plugins such as `admin()`, and `customSession()` add. The client imports only this type, not server code. A client from `createAuthClient()` needs Better Auth's client plugins, such as `customSessionClient<RegisteredAuth>()`, and `inferAdditionalFields<RegisteredAuth>()` for the same fields. React, Svelte, Solid, and other framework clients remain available from Better Auth's framework entrypoints.
 
 The client loads `better-auth/vue` the first time you use it, not when you create it. An app can create its client in a plugin, and only the pages that sign in or read the session download Better Auth. Calls such as `signIn.social()` wait for the load. `useUserSession()` returns its refs at once: they are pending until the client loads in the browser. In Nuxt, a call in a component starts with the session that the server read for the request, so it is settled during server rendering and hydration. The browser then does not load Better Auth or read the session again until the session can change: a call such as `signOut()`, `refresh()`, the tab shows again, the network comes back, another tab signs out or updates the user, Better Auth's `refetchInterval` passes, or the session expires. Like Better Auth, it waits while the browser is offline. Better Auth then starts with the server's session, so a read that fails does not sign the page out. So without a page guard, a page that only shows the user reads the session once, on the server. When the server's session is unknown, such as on a prerendered page, the browser loads Better Auth at once. For a member that is not a call or a hook, such as `$store`, get Better Auth's own client with `loadAuthClient()`:
@@ -515,6 +584,7 @@ const { data: sessions } = await useAsyncData("sessions", async () => {
 | `'user'` or `true` | Visitors with a session | `access.signIn` (default `/login`), with `?redirect=<the page>`. A provider opens `<basePath>/sign-in`. |
 | `'guest'` | Visitors without a session, such as on the login page | `access.afterSignIn` (default `/`) |
 | `{ only, redirectTo }` | `only` is `'user'` or `'guest'` | `redirectTo` |
+| `{ role }` | Signed-in users with one of the roles | `access.signIn` for visitors without a session. A user without the role gets a 403 error page. |
 | `false` | Everyone | |
 | Not set | The mode of the most specific `access.pages` pattern, or everyone if no pattern matches | |
 
@@ -527,9 +597,9 @@ export default defineAuth({
 })
 ```
 
-To guard pages from the Auth Definition, map route patterns to `'user'`, `'guest'`, or `false` in `access.pages`. The Nuxt module reads it at build time and adds the guard to the `appMiddleware` route rule of each pattern, so the server render and navigation in the browser send the visitor to the same page. The most specific pattern wins, `false` removes the guard of a wider pattern, and `definePageMeta({ auth })` of a page wins over all patterns. A key has static segments, `:name`, and a last `/**`. Optional, repeated, and regex params stop the build with `AUTH_PAGE_ROUTES_INVALID`, because Nuxt then orders patterns by position and not by how specific they are. So do two keys that match the same pages, such as keys that differ only in param names, letter case, or percent-encoding.
+To guard pages from the Auth Definition, map route patterns to `'user'`, `'guest'`, `false`, or `{ role }` in `access.pages`. `{ role: ['team', 'admin'] }` works like `'user'` and shows a 403 error page to a signed-in user without one of the roles. The module attaches one `vitehub-auth-role-<i>` middleware for each distinct role. The Nuxt module reads it at build time and adds the guard to the `appMiddleware` route rule of each pattern, so the server render and navigation in the browser send the visitor to the same page. The most specific pattern wins, `false` removes the guard of a wider pattern, and `definePageMeta({ auth })` of a page wins over all patterns. A key has static segments, `:name`, and a last `/**`. Optional, repeated, and regex params stop the build with `AUTH_PAGE_ROUTES_INVALID`, because Nuxt then orders patterns by position and not by how specific they are. So do two keys that match the same pages, such as keys that differ only in param names, letter case, or percent-encoding.
 
-The build also stops with `AUTH_PAGE_ROUTES_INVALID` when `access.pages` applies a `'user'` guard to `access.signIn` or to a `redirectTo` for signed-out visitors. A guest-only page can still redirect signed-in users to a `'user'` page.
+An invalid `role`, on a page or a route, fails with `AUTH_ACCESS_ROLE_INVALID`. The build also stops with `AUTH_PAGE_ROUTES_INVALID` when `access.pages` applies a `'user'` or `{ role }` guard to `access.signIn` or to a `redirectTo` for signed-out visitors. A guest-only page can still redirect signed-in users to a `'user'` page.
 
 ```ts
 // server/auth.ts
@@ -617,6 +687,8 @@ export default defineAgent({
 ```
 
 By default, the Auth Package reads the same-app Better Auth session from the request and maps the Auth User to an Agent Invoker with `kind: "authUser"`. Customize `id`, `kind`, `label`, or `meta` for normal identity shaping, and use `source` or `map` when the Agent consumes JWTs, bearer tokens, OAuth/OIDC provider output, or product-specific identity.
+
+A run without a request, such as a Schedule or Queue run, has no session. Server code names the Auth user in the input: `runAgent(agent, { prompt, context: { invoker: { id: user.id, kind: "authUser" } } }, { schedule })`. `authenticated()` accepts that Invoker only when the run has no request, and sets `meta.authUserId` from its `id`. It refuses a run without a request that names no Auth user, or another kind of Invoker. `agentAuth.user()` reads `meta.authUserId`, else the `id` of an `authUser` Invoker.
 
 When authentication is required but unavailable, `authenticated()` throws `ViteHubError` with code `AUTHENTICATION_REQUIRED`. HTTP adapters map that code to `401`; the transport status is not part of the error object.
 

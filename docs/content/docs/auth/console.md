@@ -39,6 +39,10 @@ Users and new users come from the user database. Active sessions count unexpired
 
 ## Enable events
 
+::copy-prompt
+Add a Database event store to `defineAuth()` in this app so the Console shows Auth activity, and keep the current Better Auth options. Follow https://vitehub.dev/docs/auth/console#enable-events
+::
+
 Without an event store, Overview and Activity show the setup steps. Overview still shows totals from the Auth database.
 
 Add `events.store` to `defineAuth()`. This example uses a SQLite Database Definition named `auth`. Keep your Better Auth adapter and options.

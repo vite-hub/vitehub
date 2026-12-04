@@ -157,9 +157,9 @@ describe("Agent Invocation inspector", () => {
 
       const tools = setupGroup(wrapper, "Tools")!;
       expect(tools.text()).toContain("1 of 2 used");
-      expect(tools.get(".vh-agent-tool-list__disclosure").text()).toContain("Run a shell command.");
-      expect(tools.get(".vh-agent-tool-list__schema").text()).toContain("command");
-      expect(tools.findAll(".vh-agent-tool-list > *").map(item => item.attributes("data-used"))).toEqual(["true", "false"]);
+      expect(tools.get("[data-slot=tool-list-disclosure]").text()).toContain("Run a shell command.");
+      expect(tools.get("[data-slot=tool-list-schema]").text()).toContain("command");
+      expect(tools.findAll("[data-slot=tool-list] > *").map(item => item.attributes("data-used"))).toEqual(["true", "false"]);
     });
 
     it("names a namespaced model by its maker and hides a missing provider", () => {
@@ -223,19 +223,19 @@ describe("Agent Invocation inspector", () => {
   describe("tools and timeline", () => {
     it("jumps from a used tool to its first call", async () => {
       const inspector = inspect(mealLog(), { showCapabilities: true });
-      const used = inspector.get('.vh-agent-tool-list [data-used="true"]');
+      const used = inspector.get('[data-slot="tool-list"] [data-used="true"]');
       expect(used.get("small").text()).toBe("Queried database");
-      await used.get("button.vh-agent-tool-list__count").trigger("click");
+      await used.get("button[data-slot=tool-list-count]").trigger("click");
       expect(inspector.emitted("selectActivity")).toEqual([["lookup"]]);
-      expect(inspector.get('.vh-agent-tool-list [data-used="false"] .vh-agent-tool-list__count').element.tagName).toBe("SPAN");
+      expect(inspector.get('[data-slot="tool-list"] [data-used="false"] [data-slot="tool-list-count"]').element.tagName).toBe("SPAN");
 
       const capabilities = mount(AgentCapabilityInspector, { props: { invocation: mealLog() } });
-      await capabilities.get("button.vh-agent-tool-list__count").trigger("click");
+      await capabilities.get("button[data-slot=tool-list-count]").trigger("click");
       expect(capabilities.emitted("selectActivity")).toEqual([["lookup"]]);
 
       const readOnly = mount(ToolList, { props: { calls: { db_query: 2 }, tools: [{ name: "db_query" }] } });
       expect(readOnly.find("button").exists()).toBe(false);
-      expect(readOnly.get(".vh-agent-tool-list__count").text()).toBe("2 calls");
+      expect(readOnly.get("[data-slot=tool-list-count]").text()).toBe("2 calls");
     });
 
     it("keeps rounded and terminal trace timings inside their bounds", () => {

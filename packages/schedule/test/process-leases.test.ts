@@ -30,7 +30,6 @@ function storagePlugin(name: string, apply?: Plugin["apply"]): Plugin {
 
 async function generatedPlugin(plugins: PluginOption[], internal: { requireKVPluginForProcessStores?: boolean } = {}): Promise<string | undefined> {
   const root = await projectRoot()
-  // SAFETY: `requireKVPluginForProcessStores` is an internal option that vitehub() passes.
   const plugin = hubSchedule({ projectRoot: root, providerOutput: false, runtime: { driver: "process", leaseTtlMs: 30_000, prefix: "app:schedule" }, ...internal } as Parameters<typeof hubSchedule>[0])
   let generated: string | undefined
   const probe: Plugin = { name: "probe", async config() { generated = await readFile(join(root, ".vitehub/nitro/schedule/plugin.ts"), "utf8") } }

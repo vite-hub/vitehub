@@ -1,3 +1,4 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { duplicateEntry, invalidEntry } from "./diagnostics.ts"
 
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec"
@@ -143,8 +144,4 @@ export function surfaceEntries(catalog: Catalog, surface: CatalogSurface): Catal
 /** The entries of `catalog` that render on every surface. A spec of only these renders anywhere. */
 export function portableEntries(catalog: Catalog): CatalogEntry[] {
   return Object.values<CatalogEntry>(catalog.entries).filter(entry => catalogSurfaces.every(surface => entry.surfaces.includes(surface)))
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }

@@ -7,6 +7,7 @@ export { useChannel } from "./runtime/state.ts"
 export type { ChannelTriggerDefiner, DefineChannelTrigger } from "./answers.ts"
 export type { ChannelTriggerErrorCode, ChannelTriggerReceipt } from "./trigger.ts"
 export type {
+  AgentChannelLoader,
   ChannelAdapter,
   ChannelClient,
   ChannelDefinition,

@@ -42,6 +42,17 @@ const sparseQueueList: unknown[] = []
 sparseQueueList.length = 1
 
 describe("queue provision step", () => {
+  it("names the Wrangler login when it skips without credentials", async () => {
+    const rootDir = await createTempDir()
+    await writeFile(join(rootDir, "welcome.queue.ts"), "export default null\n", "utf8")
+    const warn = vi.fn()
+    const fetchImpl = vi.fn<typeof globalThis.fetch>()
+
+    await expect(provisionStep(rootDir).plan({ env: {}, fetch: fetchImpl, logger: { log: () => {}, warn } })).resolves.toEqual([])
+    expect(warn).toHaveBeenCalledExactlyOnceWith("queue: skipping Cloudflare queues, missing CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN. Install Wrangler in the project and run `npx wrangler login`, or set both variables. With more than one Cloudflare account, also set CLOUDFLARE_ACCOUNT_ID.")
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
   it("does not create a queue that already exists", async () => {
     const rootDir = await createTempDir()
     await writeFile(join(rootDir, "welcome.queue.ts"), "export default null\n", "utf8")

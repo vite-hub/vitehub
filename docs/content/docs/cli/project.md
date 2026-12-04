@@ -10,26 +10,41 @@ Project commands work on the files of your app. They read `vite.config.*` or `nu
 
 ## Create a project
 
-`vitehub init` creates a ViteHub app in a folder, or sets up the Vite or Nuxt app that is already there. It runs from the `vite-hub` package, so it needs no install first.
+`vitehub init` creates a ViteHub app in a folder, or sets up the Vite or Nuxt app that is already there. `pnpm create vitehub` and `npm create vitehub` run the same command from the `create-vitehub` package, with the same flags. Both need no install first.
 
 ```bash [Terminal]
-pnpm dlx vite-hub init my-app --host cloudflare --features kv,queue --yes
+pnpm create vitehub@latest
+pnpm create vitehub@latest my-app --host cloudflare --features kv,queue --yes
+npm create vitehub@latest -- my-app --host cloudflare --features kv,queue --yes
 pnpm dlx vite-hub init my-app --host vercel --features email --option email.driver=resend --yes --json
 ```
 
-- `<dir>`: the app folder. A new or empty folder gets the app from [Installation](/docs/getting-started/installation): `package.json`, `vite.config.ts` with `vitehub({ host })`, `tsconfig.json`, `server/api/health.get.ts`, and a `.gitignore` that ignores every `.env*` file except `.env.example`. A folder with a Vite or Nuxt app keeps its files; `init` registers `vitehub()` or the Nuxt module in the config. Any other folder that is not empty exits with `3`.
+`npm create` needs `--` before the flags. Without it, npm reads the flags itself.
+
+In a terminal, `init` asks for each input that the flags do not give, in this order:
+
+1. The folder. The default is `vitehub-app`. A folder that has files but no app shows the error and asks again.
+2. The framework, Vite or Nuxt. An existing app keeps its framework, so `init` does not ask.
+3. The host. An existing app with features already set up keeps its host.
+4. The features. The list shows only the features that the host supports and that are not always on. Select none to start without features.
+5. Required options, such as `email.driver` on Vercel or `i18n.locales`. For signed MCP access, `init` offers to enable Auth if it is off. If a feature needs an option that the wizard cannot collect, change your selection or pass that option with `--option`.
+6. The plan. `init` shows the files and asks to confirm. The default answer is yes for a new app and no for changes to an existing app.
+
+At the end, `init` prints the `Stack:` command, which creates the same app without questions. `--json` never asks.
+
+- `<dir>`: the app folder. A new or empty folder gets the app from [Installation](/docs/getting-started/installation): `package.json`, `vite.config.ts` with `vitehub({ host })`, `tsconfig.json`, `server/api/health.get.ts`, and a `.gitignore` that ignores `node_modules`, the `.output` build, `.vitehub`, the host CLI folder, and every `.env*` file except `.env.example`. A folder with a Vite or Nuxt app keeps its files; `init` registers `vitehub()` or the Nuxt module in the config, and adds each of these lines that its `.gitignore` does not cover yet. The host CLI folder is `.wrangler` on Cloudflare, `.vercel` on Vercel, and `.netlify` on Netlify. Any other folder that is not empty exits with `3`.
 - `--host`: `cloudflare`, `vercel`, `netlify`, `deno`, or `node`. It becomes `host`. An existing ViteHub stack with enabled features keeps its host; migrate its providers and Definitions by hand before changing the host.
 - `--features`: feature ids separated by commas, as `vitehub catalog` lists them. `init` plans them in one step with `vitehub add`, so a feature that the host does not support exits with `3` before any file is written.
 - `--option feature.key=value`: an option of a feature, such as `email.driver=resend`. Repeat it for more options.
-- `--framework vite|nuxt`: the default is `vite`. For `nuxt`, `init` runs the pinned `nuxi init` with a pinned starter, then adds the `vite-hub/nuxt` module. The new app gets Nuxt 4.7 (`nuxt@^4.7.0`) with `nitro@^3.0.261103-rc`. With pnpm, a standalone app also gets a `pnpm-workspace.yaml` with `allowBuilds: { esbuild: false }`: pnpm 11 and later stop the install while the esbuild build script waits for approval, and esbuild runs without it. A new or existing Nuxt app must declare a Nuxt range from 4.7 to 5, such as `^4.7.0`, `^5.0.0`, or a Nuxt 5 nightly, before any installation or config edit. When the range allows Nuxt 4.7, `init` adds `nitro@^3.0.261103-rc` if Nitro is missing from both `dependencies` and `devDependencies`. It keeps compatible declarations and stops before adoption if a declaration does not guarantee a compatible version. A Nuxt tag other than the `5x` tag of `nuxt-nightly`, or an unsupported Nuxt version, also stops adoption and leaves existing files for manual setup.
+- `--framework vite|nuxt`: the default is `vite`. For `nuxt`, `init` runs the pinned `nuxi init` with a pinned starter, then adds the `vite-hub/nuxt` module. The new app gets Nuxt 4.7 (`nuxt@^4.7.0`) with `nitro@^3.0.261103-rc`. A new or existing Nuxt app must declare a Nuxt range from 4.7 to 5, such as `^4.7.0`, `^5.0.0`, or a Nuxt 5 nightly, before any installation or config edit. When the range allows Nuxt 4.7, `init` adds `nitro@^3.0.261103-rc` if Nitro is missing from both `dependencies` and `devDependencies`. It keeps compatible declarations and stops before adoption if a declaration does not guarantee a compatible version. A Nuxt tag other than the `5x` tag of `nuxt-nightly`, or an unsupported Nuxt version, also stops adoption and leaves existing files for manual setup.
 - `--nuxt-nightly`: a new Nuxt app gets the latest Nuxt 5 nightly instead of Nuxt 4.7, and no `nitro` package. nuxi writes it as `npm:nuxt-nightly@<version>`. It implies `--framework nuxt`. An existing app keeps its Nuxt version. `stack.command` includes the flag when the app allows only Nuxt 5.
 - `--pm pnpm|npm|yarn|bun`: the package manager. The default is the one that the folder uses, else the one that runs the command, else pnpm.
 - `--no-install` skips the install. `nextSteps` gives the install command. `--dry-run` prints the plan and writes nothing.
-- `--yes` applies the plan. Without a terminal, a missing input fails and names the flag, for example `Pass --host (cloudflare, vercel, netlify, deno, node) when running without an interactive terminal.` The command exits with `2` and gives `missing` and `rerun`.
+- `--yes` applies the plan without the confirm question. Without a terminal, a missing input fails and names the flag, for example `Pass --host (cloudflare, vercel, netlify, deno, node) when running without an interactive terminal.` The command exits with `2` and gives `missing` and `rerun`.
 
 Run `vitehub status --json` for the current `stack.command`. Before replaying it, read `stack.omits` for settings the command cannot reproduce, such as credentials or config expressions. Restore those settings separately. If `stack.command` is `null`, the CLI could not plan a fresh setup; use the reported omissions to see what needs attention.
 
-`init` requires `vite-hub` 0.5.1 or newer from the 0.x line when it installs the module for Nuxt 4.7. It writes the pnpm build policy only for a standalone app. If the app is inside a pnpm workspace and pnpm reports an ignored esbuild build script, set `allowBuilds: { esbuild: false }` in the workspace's `pnpm-workspace.yaml` before retrying.
+`init` requires `vite-hub` 0.5.1 or newer from the 0.x line when it installs the module for Nuxt 4.7. With pnpm, `init` and `add` also write the [pnpm build policy](#pnpm-build-policy) before the install.
 
 `status` checks the declared Nuxt range, including pnpm catalog entries. If it cannot choose the Nuxt line for replay, it lists `nuxt (unresolved-nuxt-version)` in `stack.omits` instead of claiming an exact replay.
 
@@ -114,6 +129,18 @@ Console does not enable Comments or Database. `vitehub add observability` regist
 
 When running a pkg.pr.new preview of the CLI, added ViteHub packages use the same preview reference.
 
+### pnpm build policy
+
+pnpm 11 and later stop an install when a dependency has a build script that is not in `allowBuilds`. With pnpm, `init` and `add` set `false` in `allowBuilds` for each package below that the app installs and that `allowBuilds` does not name yet. Each one runs without its build script. The change is part of the plan, and it is written before the install, also with `--no-install`.
+
+| Packages | When |
+| --- | --- |
+| `esbuild` | Nuxt 4.7, Workflow, or Cloudflare |
+| `@swc/core`, `cbor-extract` | Workflow |
+| `workerd` | Cloudflare, for Wrangler |
+
+The command edits the `pnpm-workspace.yaml` of the app, or of the pnpm workspace that includes the app. If the app is outside the workspace's package patterns, the command writes an app-local policy instead. Existing build decisions, including version-specific entries, stay as they are.
+
 ### `SETUP_FEATURE_UNSUPPORTED`
 
 The host of the project cannot provide the feature. Run `vitehub catalog` to see which hosts support it, or set `host` to another host.
@@ -136,7 +163,7 @@ The CLI could not determine Nuxt's application server directory statically. For 
 
 ### `SETUP_INSTALL_FAILED`
 
-The package manager exited with an error. ViteHub did not write starter or config files. The package manager may have changed package manifests or lockfiles, including during an earlier successful install. Run the install command by hand to see the error.
+The package manager exited with an error. `why` ends with up to 20 lines from each of the package manager's output streams. ViteHub did not write starter or config files. The package manager may have changed package manifests or lockfiles, including during an earlier successful install. When pnpm stopped at a build script, `fix` names the packages and the `pnpm-workspace.yaml` to review: use `false` in `allowBuilds` to skip a build script, or `true` to run it.
 
 ### `SETUP_STALE_PLAN`
 
@@ -195,6 +222,10 @@ The package manager exited with an error after ViteHub deleted the starter files
 
 ## Update ViteHub packages
 
+::copy-prompt
+Update every ViteHub package in this workspace with `vitehub update`, then run the build and tests. Follow https://vitehub.dev/docs/cli/project#update-vitehub-packages
+::
+
 ```bash [Terminal]
 pnpm vitehub update
 pnpm vitehub update --preview <commit> --dry-run
@@ -230,7 +261,9 @@ pnpm vitehub unlink
 - `--create`: create the project on Cloudflare, Vercel, or Netlify when the host does not have it. Without it, a missing project exits with `3`. Create Deno apps separately in Deno Deploy before linking them; a missing Deno app exits with `3` even with `--create`.
 - `--default`: make this host the target that `vitehub deploy` uses without `--host`. The first linked host is the default.
 
-The credentials come from environment variables first, then from the host CLI login: `CLOUDFLARE_API_TOKEN` or a Wrangler login, `VERCEL_TOKEN` and `VERCEL_TEAM_ID`, `NETLIFY_AUTH_TOKEN`. For Cloudflare, install Wrangler in the project (for example, `pnpm add -D wrangler`) and run `pnpm exec wrangler login`, or make `wrangler` available on `PATH`. A login made only through a cached `npx` or `pnpm dlx` invocation needs that installation before ViteHub can discover it. ViteHub never stores or prints a token.
+The credentials come from environment variables first, then from the host CLI login: `CLOUDFLARE_API_TOKEN` or a Wrangler login, `VERCEL_TOKEN` and `VERCEL_TEAM_ID`, `NETLIFY_AUTH_TOKEN`. For Cloudflare, install Wrangler in the project (for example, `pnpm add -D wrangler`) and run `pnpm exec wrangler login`, or make `wrangler` available on `PATH`. A login made only through a cached `npx` or `pnpm dlx` invocation needs that installation before ViteHub can discover it.
+
+With only a saved `vercel login`, `link` without `--create` saves the project name without checking it on Vercel (`verified: false`). If the same project already has a verified link, ViteHub keeps that link unless you pass a different `--account`. `vitehub deploy` uses the login, and `vitehub status` shows the credentials as `host-cli`. Set `VERCEL_TOKEN` to use `link --create`, check the link, list deployments, provision, or show the `live` status. ViteHub never stores or prints a token.
 
 The command looks up the project through the host API: a Worker on Cloudflare, a project on Vercel, a site on Netlify. On Deno, the command runs `deno deploy apps get` when `DENO_DEPLOY_TOKEN` and the organization (`--account` or `DENO_DEPLOY_ORG`) are set, and saves the verified organization. Without them, the link keeps the name with `verified: false`. The link is in `.vitehub/link.json`, with one target for each host:
 
@@ -259,7 +292,7 @@ The command looks up the project through the host API: a Worker on Cloudflare, a
 
 Resources such as D1 databases, KV namespaces, R2 buckets, and libSQL databases are separate on each host. A second host starts with its own empty data. `link` and `deploy` print this once, when they add a second host.
 
-The file holds no secret, but it is local to your machine. `link` adds `.vitehub` to the project `.gitignore` when it is not there. `vitehub status` shows the targets in `targets`, the default host in `default`, the target that deploy uses in `link`, and where its credentials come from in `credentials`. `vitehub unlink` removes the file, and `vitehub unlink --host <host>` removes one target. Neither changes the project on the host. When the default target goes and one target stays, that one becomes the default.
+The file holds no secret, but it is local to your machine. `link` and successful non-temporary deploys add missing ignore rules for `.vitehub` and the host CLI folder, such as `.wrangler` or `.vercel`. They update an existing `.gitignore` but do not create one. `vitehub status` shows the targets in `targets`, the default host in `default`, the target that deploy uses in `link`, and where its credentials come from in `credentials`. `vitehub unlink` removes the file, and `vitehub unlink --host <host>` removes one target. Neither changes the project on the host. When the default target goes and one target stays, that one becomes the default.
 
 ### `SETUP_LINK_HOST_UNSUPPORTED`
 
@@ -316,7 +349,7 @@ The command runs each host CLI with an argument array and no shell. It runs only
 
 | Host | Deploy |
 | --- | --- |
-| Cloudflare | `wrangler deploy --config ./server/wrangler.json` from `commands.deploy` in `.output/nitro.json`, with `--tag` and `--message` for the commit, and `--secrets-file` when deploy sets env values. With `database.migrateOnDeploy`, it first runs `wrangler d1 migrations apply <binding> --remote` for each D1 binding, and stops when one fails. Without it, deploy reads the migrations table of each D1 binding with `wrangler d1 execute --remote`, and stops with [`SETUP_DEPLOY_D1_MIGRATIONS_PENDING`](/docs/cli/diagnostics/setup_deploy_d1_migrations_pending) when the build has a migration that the table does not list. `--preview` runs `wrangler versions upload` and applies no migrations. |
+| Cloudflare | `wrangler deploy --config ./server/wrangler.json` from `commands.deploy` in `.output/nitro.json`, with `--tag` and `--message` for the commit, and `--secrets-file` when deploy sets env values. A ViteHub-managed D1 binding without `database_id` stops the deploy with [`SETUP_DEPLOY_D1_DATABASE_ID_MISSING`](/docs/cli/diagnostics/setup_deploy_d1_database_id_missing) before Wrangler runs. On production deploys, Wrangler can still resolve project-owned bindings by name. With `database.migrateOnDeploy`, deploy first runs `wrangler d1 migrations apply <binding> --remote` for each D1 binding and stops when one fails. Without it, deploy reads the migrations table with `wrangler d1 execute --remote` and stops with [`SETUP_DEPLOY_D1_MIGRATIONS_PENDING`](/docs/cli/diagnostics/setup_deploy_d1_migrations_pending) when the build has a migration that the table does not list. `--preview` requires IDs for both kinds of binding, runs `wrangler versions upload`, and applies no migrations. |
 | Vercel | `vercel deploy --prebuilt --prod --project <name>`, with `--meta vitehubCommit=<sha>` |
 | Netlify | `netlify deploy --no-build --dir dist --prod`, with `--message` for the commit |
 | Deno | `node .output/deploy.mjs` with `DENO_DEPLOY_ORG` and `DENO_DEPLOY_APP` |
@@ -328,6 +361,8 @@ For Cloudflare's read-only migration check, the API token needs at least the acc
 A temporary deploy has no account. The command prints the claim link: claim a Cloudflare Worker within 60 minutes. `--json` returns it in `temporary.claimUrl`. Do not share the claim link.
 
 After a first deploy to a host, `.vitehub/link.json` gets the target of that host with `verified: false`, so `vitehub status` finds it, and keeps the other targets. Run `vitehub link --host <host>` to verify it.
+
+Unless you use `--temporary`, the link wins over the name of the build. When the names differ, deploy prints both names and uses the linked project. To deploy to the new name, run `vitehub link --host <host> --project <name> --account <account> --create`, then deploy again. For `<account>`, use the Cloudflare account ID, Vercel team ID, or Netlify team slug that you want to deploy to. On Deno, create the app in Deno Deploy first, then run `vitehub link --host deno --project <name> --account <organization>` and deploy again.
 
 ### Create the host resources
 
@@ -341,7 +376,7 @@ Provisioned 1 resource on cloudflare. Ids are in .vitehub/provision.json.
 ```
 
 - Provision uses the credentials of the deploy: environment variables first, then a `wrangler login`. A Cloudflare login with several accounts needs `CLOUDFLARE_ACCOUNT_ID`, or the account of the link.
-- Vercel Blob needs `VERCEL_TOKEN` and the project id of the link, or `VERCEL_PROJECT_ID`. A saved `vercel login` can deploy but cannot create resources.
+- Vercel deploy uses the same project for provisioning, Env checks, and upload. It uses the `vitehub link` for Vercel, then `VERCEL_PROJECT_ID`, then the `.vercel/project.json` of `vercel link`. If the ViteHub link has only a name and the folder link matches the name and any specified team, ViteHub uses the folder link's project id. Vercel Blob needs a project id and `VERCEL_TOKEN`. If the id is still missing, run `vitehub link --host vercel` with the token to store it. A saved `vercel login` can deploy but cannot create resources.
 - When a step cannot check its resources, the deploy stops before it builds or deploys, with `SETUP_DEPLOY_PROVISION_UNCHECKED`.
 - The deploy asks before it creates or changes a resource. `--yes` skips the question. A preview deploy also provisions, because it binds the same resources. A temporary deploy does not.
 - `--json` returns the result in `provision`: `changed` lists what the deploy created or changed, and `ids` the ids of the host resources. It is missing when the app declares no host resource, or with `--no-provision`.
@@ -360,6 +395,10 @@ Provisioned 1 resource on cloudflare. Ids are in .vitehub/provision.json.
 
 ### Check Env before a deploy
 
+::copy-prompt
+Identify the deploy host and stage, build the app, and list local values the deploy rules require, including existing Cloudflare Worker secrets; use `vitehub env diff` only for linked targets and ask me to enter secrets locally, not in chat. Follow https://vitehub.dev/docs/cli/project#check-env-before-a-deploy
+::
+
 After provisioning and the build, before migrations, env writes, or publishing code, deploy checks the env names that the build wrote to `deployment.json`. The stage picks the local values and the host environment:
 
 | Command | Stage | Local values | Host environment |
@@ -372,13 +411,13 @@ After provisioning and the build, before migrations, env writes, or publishing c
 3. Deploy sets each name that the host lacks from its local value. `--push-env` also replaces the names that the host has. It uses the same rules as `vitehub env push`: it reads the env files in the recorded `envDir`, refuses a secret from a file that git tracks or does not ignore, never deletes a host variable, and prints names, never values.
 4. An optional name that is on neither prints one warning line.
 
-Cloudflare always uploads this stage's local values, including names already on the host, because Wrangler inherits omitted secrets from the latest uploaded version, which may be a preview. Every existing Worker secret (including undeclared and optional names) must have a local value for this stage. Otherwise deploy stops with `SETUP_DEPLOY_ENV_STAGE_UNSAFE`; set the listed names in the shell or a stage env file that git ignores. This also applies to a previously generated `VITEHUB_SECRET`: supply a locally managed value on subsequent deploys. Secrets are never read back from Cloudflare. The exception is the `VITEHUB_CONSOLE_KEY_<NAME>` of a Console link: after a `vitehub login`, deploy gets that public key from the Console. See [Link the app in the Console](#link-the-app-in-the-console).
+Cloudflare always uploads this stage's local values, including names already on the host, because Wrangler inherits omitted secrets from the latest uploaded version, which may be a preview. Every existing Worker secret (including undeclared and optional names) must have a local value for this stage. Otherwise deploy stops with `SETUP_DEPLOY_ENV_STAGE_UNSAFE`; set the listed names in the shell or a stage env file that git ignores. Secrets are never read back from Cloudflare. The exception is the `VITEHUB_CONSOLE_KEY_<NAME>` of a Console link: after a `vitehub login`, deploy gets that public key from the Console. See [Link the app in the Console](#link-the-app-in-the-console).
 
 On Cloudflare, deploy writes the stage values to a temporary JSON file with mode 600 and passes it to `wrangler deploy --secrets-file`, or to `wrangler versions upload` for `--preview`, so the values arrive with the new version. It does not use `wrangler secret put` for these values because that would roll the old code out with the new values. The file is deleted when the deploy ends. It is JSON because Wrangler's dotenv mode expands `$VAR` and lets the shell override file values. On Vercel, Netlify, and Deno, deploy sets the values with the host env CLI just before the deploy.
 
-A first deploy has no link target for the host, so the host has no names yet and every required name needs a local value. If the project already exists on the host, run `vitehub link --host <host>` first. Cloudflare creates the Worker with the uploaded secrets. On Vercel and Netlify, use `vitehub link --host <host> --create` for a new project. On Deno, create the app in Deno Deploy and run `vitehub link --host deno`. Without the required link, deploy exits with `SETUP_DEPLOY_ENV_NOT_LINKED`.
+A new project has no variables on the host, so every required name needs a local value. Cloudflare creates the Worker with the uploaded secrets. On Vercel, deploy uses a matching Vercel folder link or looks for the project by name when it has no project id. If the project is missing, a production deploy creates it, checks its variables, and sets the missing values before uploading code. Deploy to production once before you use `--preview` on Vercel. On Netlify, use `vitehub link --host netlify --create` for a new site. On Deno, create the app in Deno Deploy and run `vitehub link --host deno`. Without the required link, deploy exits with `SETUP_DEPLOY_ENV_NOT_LINKED`.
 
-When the build lists `VITEHUB_SECRET` as required and neither the host nor a local value has it, deploy asks to generate one. `--yes` generates it without the question. Deploy sets it on the host and prints only that it did.
+When the build lists `VITEHUB_SECRET` as required and neither the host nor a local value has it, deploy asks to generate one. `--yes` generates it without the question. Deploy saves it in `.env.production.local` (`.env.preview.local` with `--preview`) in the `envDir`, sets it on the host, and prints only that it did. The next deploy from the same folder reads it from that file. In a Git repository, the file must be ignored and untracked. Deploy refuses to write through a symlink or hard link and sets the file permissions to mode 600 on Unix before writing the secret. With `envDir: false`, deploy generates nothing and asks you to set `VITEHUB_SECRET`.
 
 `--json` returns the check in `env`, with names only:
 
@@ -586,7 +625,10 @@ The app is deployed, and it serves production, but a `deploy.check` path did not
 
 ### `SETUP_DEPLOY_HOST_UNSUPPORTED`
 
-The host is `node`. Start the server in `.output` yourself. The command exits with `3`.
+`vitehub deploy` exits with `3` when the host is `node` or when it cannot determine the host from the project config.
+
+- **Node:** A production build writes `.output/Dockerfile` by default. Build the image with `docker build -t <name> .output`, then start the container with `docker run` as shown in the Dockerfile. Or run `node .output/server/index.mjs` directly. Once the server is reachable at its public URL, run `vitehub apps link <url>` to link the app in the Console. To use `vitehub deploy` instead, set `host` in `vitehub()` to `cloudflare`, `vercel`, `netlify`, or `deno`.
+- **Unresolved host:** Run `vitehub deploy --host <host>` with your intended provider: `cloudflare`, `vercel`, `netlify`, or `deno`.
 
 ### `SETUP_DEPLOY_CREDENTIALS_MISSING`
 
@@ -646,7 +688,7 @@ A required env name is on neither the host nor a local value for the stage. Noth
 
 ### `SETUP_DEPLOY_ENV_NOT_LINKED`
 
-Deploy has values to set, but the Vercel, Netlify, or Deno project is not linked, so it cannot set them before the first deploy. Nothing was deployed. On Vercel and Netlify, run `vitehub link --host <host> --create`. On Deno, create the app in Deno Deploy if needed, then run `vitehub link --host deno`. Deploy again after linking. The command exits with `2`.
+Deploy has values to set, but the Netlify or Deno project is not linked, so it cannot set them before the first deploy. Nothing was deployed. On Netlify, run `vitehub link --host netlify --create`. On Deno, create the app in Deno Deploy if needed, then run `vitehub link --host deno`. Deploy again after linking. The command exits with `2`.
 
 ### `SETUP_DEPLOY_PUSH_FAILED`
 
@@ -673,11 +715,11 @@ The API key expires on 13 Feb 2027. Saved in /home/ada/.config/vitehub/credentia
 2. In the browser, you sign in, check the machine name and the code, choose a team, and click **Approve** or **Deny**.
 3. The CLI gets an API key for that team, valid for 90 days. The Console keeps only a SHA-256 hash of the key, and the CLI never prints it.
 
-The CLI saves the key in `$XDG_CONFIG_HOME/vitehub/credentials.json`, else `~/.config/vitehub/credentials.json`, with mode `600`, one entry for each Console origin. `--console` and `VITEHUB_CONSOLE_URL` name the Console. Plain `http://` works only for `localhost`.
+The CLI saves the key in `$XDG_CONFIG_HOME/vitehub/credentials.json`, else `~/.config/vitehub/credentials.json`, with mode `600`, one entry for each Console origin. Console commands use `--console` where supported, else `VITEHUB_CONSOLE_URL`, else a literal `console.url` in the ViteHub options of the app in the current folder. If none is set, `vitehub login` uses `https://console.vitehub.dev`. Other commands use the only saved Console if there is one, else `https://console.vitehub.dev`. `vitehub deploy` does not accept `--console`; use `--no-console` to skip linking. Plain `http://` works only for `localhost`.
 
 - `vitehub whoami` shows the person, the team, the role, and the projects of the key.
 - `vitehub logout` revokes the key on the Console and removes it from the file.
-- In CI, set `VITEHUB_CONSOLE_TOKEN` to an API key from **Account settings** > **API keys** in the Console. It wins over the saved key.
+- In CI, set `VITEHUB_CONSOLE_TOKEN` to an API key from **Account settings** > **API keys** in the Console. The token wins over a saved key only for its Console: `--console` where supported, else `VITEHUB_CONSOLE_URL`, else `https://console.vitehub.dev`. App config can select a saved login, but cannot change where the CLI sends the token.
 
 A key acts as you in one team. A key made in the Console can name some projects of the team: it then opens only those and cannot link or unlink projects. Revoke a key in **Account settings** > **API keys**.
 
@@ -687,7 +729,7 @@ The device flow did not finish: the Console did not answer, the person denied th
 
 ### `CLI_CONSOLE_SIGNED_OUT`
 
-The CLI has no valid key for the Console: there is no saved key, or the Console answered `401` because the key expired or was revoked. Run `vitehub login`, or set `VITEHUB_CONSOLE_TOKEN`.
+The CLI has no valid key for the Console: there is no saved key, or the Console answered `401` because the key expired or was revoked. Run `vitehub login` for that Console, or set `VITEHUB_CONSOLE_TOKEN` and name its Console with `VITEHUB_CONSOLE_URL` if it is self-hosted.
 
 ## Link an app to a Console
 
@@ -799,7 +841,7 @@ Each deployment has `id`, `url`, `createdAt`, `state` (`ready`, `building`, `err
 | Netlify | `GET /api/v1/sites/{site_id}/deploys` | `published_deploy` of the site | The deploy `title`, else `commit_ref` |
 | Deno | `deno deploy deployments list --json` | `productionRevisionId` of `deno deploy apps get --json` | None. Deno Deploy keeps no deploy message. |
 
-`vitehub status` adds a `live` field and a `live` line, such as `live  4f2a9c0 (3 commits behind)`. `behind` and `ahead` come from `git rev-list --left-right --count <sha>...HEAD` when the commit is in the local repository. Otherwise `live.unknownReason` is `commit-not-local`, `no-marker`, or `no-git`. `status` asks the host only when the project is linked and the credentials resolve, and gives credential discovery and deployment lookup a shared 5-second budget. It follows the host’s production pointer even when that deployment is older than the recent history page. When it cannot read the host, `live` is `null` and `liveReason` is `offline`, `not-linked`, `no-credentials`, `no-live-deployment`, `timeout`, or `host-error`. The exit code stays `0`. Pass `--offline` to skip host requests and credential CLI discovery; the credential summary then uses environment variables only.
+`vitehub status` adds a `live` field and a `live` line, such as `live  4f2a9c0 (3 commits behind)`. `behind` and `ahead` come from `git rev-list --left-right --count <sha>...HEAD` when the commit is in the local repository. Otherwise `live.unknownReason` is `commit-not-local`, `no-marker`, or `no-git`. `status` asks the host only when the project is linked and the credentials resolve, and gives credential discovery and deployment lookup a shared 5-second budget. When the host CLI login check, such as `vercel whoami` through `npx`, runs past that budget, `credentials` has `unknown: "timeout"` and the line says `unknown`: the login can still exist. Run `vitehub status` again, or set the token variable. It follows the host’s production pointer even when that deployment is older than the recent history page. When it cannot read the host, `live` is `null` and `liveReason` is `offline`, `not-linked`, `no-credentials`, `no-live-deployment`, `timeout`, or `host-error`. The exit code stays `0`. Pass `--offline` to skip host requests and credential CLI discovery; the credential summary then uses environment variables only.
 
 ### `SETUP_DEPLOYMENTS_NOT_LINKED`
 

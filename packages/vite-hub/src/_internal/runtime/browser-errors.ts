@@ -1,5 +1,6 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { requestLog } from "@vite-hub/internal/runtime/request-log"
-import { forwardedRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
+import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { getStandardContext } from "@vite-hub/runtime"
 
 import { browserErrorMaxBytes } from "../browser-error-limits.ts"
@@ -47,10 +48,6 @@ function cut(value: string, max: number): string {
 
 function text(value: unknown, max: number): string | undefined {
   return typeof value === "string" ? cut(value, max) : undefined
-}
-
-function isRecord(value: unknown): value is object {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
 }
 
 function parseFields(value: unknown): { fields: Record<string, BrowserReportField>, dropped: number } {
@@ -106,7 +103,7 @@ export function parseBrowserErrorReport(body: unknown): BrowserErrorReport | und
 function sameOrigin(request: Request): boolean {
   const site = request.headers.get("sec-fetch-site")
   if (site && site !== "same-origin") return false
-  return request.headers.get("origin") === forwardedRequestOrigin(request)
+  return request.headers.get("origin") === applicationRequestOrigin(request)
 }
 
 function clientAddress(request: Request): string {

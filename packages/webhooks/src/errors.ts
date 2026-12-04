@@ -22,7 +22,7 @@ export const webhooksErrors = /*#__PURE__*/ defineErrors({
     },
     WEBHOOKS_ENDPOINTS_OFF: {
       why: "Member endpoints are not on in this server. No feature of the app uses them, or the code runs outside the ViteHub server.",
-      fix: "Turn on a feature that uses member endpoints, such as `send: true` in `defineComments()`. In a test, call `installWebhooks({ webhooks: {}, store, endpoints })` from `@vite-hub/webhooks/runtime` first.",
+      fix: "Turn on member endpoints from a Vite plugin with `vitehub.webhooks: { memberEndpoints: true, reason }`. In a test, call `installWebhooks({ webhooks: {}, store, endpoints })` from `@vite-hub/webhooks/runtime` first.",
     },
     WEBHOOKS_FILE_INVALID: {
       why: ({ message }: { message: string }) => message,
@@ -39,6 +39,10 @@ export const webhooksErrors = /*#__PURE__*/ defineErrors({
     WEBHOOKS_QUEUE_OFF: {
       why: ({ files }: { files: string }) => `Webhooks sends each delivery through the Queue, but the app has no Queue. These files define webhooks: ${files}.`,
       fix: "Turn on `queue` in `vitehub()`, or remove the files of `server/webhooks/`.",
+    },
+    WEBHOOKS_RETENTION_INVALID: {
+      why: ({ problem }: { problem: string }) => `\`webhooks.retention\` of \`vitehub()\` is not valid: ${problem}.`,
+      fix: "Set `webhooks: { retention: { sent: \"7 days\", dead: \"30 days\" } }`. Each value is a duration, or `false` to keep those deliveries.",
     },
 
     // Runtime errors.

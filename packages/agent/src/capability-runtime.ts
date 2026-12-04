@@ -1,10 +1,16 @@
+/*
+ * Resolve Agent Capabilities and apply their contributions to an Invocation.
+ * Track data changes for callers that revalidate Invocation data.
+ */
+
+import { isRecord } from "@vite-hub/internal/object"
 import { copyAgentInvocationCallerAbortSignal } from "./internal/invocation-input.ts"
 import { supportsSkillPersistence } from "./internal/skill-persistence.ts"
 import { markCapabilityInspection } from "./internal/capability-inspection.ts"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
 import { agentStreamErrorSymbol } from "./agent-output.ts"
 import { hostObservability, isHostObservabilityCapability } from "./internal/observability-host.ts"
-import { asUnknownBoundary, isRuntimeRecord } from "./internal/runtime-type.ts"
+import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { isSourceSkillsOf } from "./internal/source-skills.ts"
 import { ViteHubError } from "@vite-hub/runtime"
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
@@ -26,6 +32,7 @@ import { runObservedAgentHook } from "./hooks.ts"
 import { nextWithAbort } from "./internal/abortable-stream.ts"
 import { materializeAgentModel } from "./internal/agent-model.ts"
 import { AgentCapabilityScope } from "./internal/capability-scope.ts"
+import { capabilityDataEqual, snapshotCapabilityData } from "./internal/capability-data-snapshot.ts"
 import { agentInvocationTraceIdContextKey } from "./trace.ts"
 import { setAgentCapabilityInspection } from "./internal/agent-telemetry.ts"
 import { inspectMcpToolProvenance } from "./tool-inspection.ts"
@@ -53,6 +60,8 @@ import type {
   AgentFinishEvent,
   AgentFinishExtensionProvider,
   AgentHookObserverHooks,
+  AgentFinishExtensions,
+  AgentFinishExtensionValues,
   AgentInvocationExtensions,
   AgentOutputExtensions,
   AgentOutputExtensionProvider,
@@ -135,7 +144,6 @@ type CheckedCapabilityTools<TCapability, TRuntimeConfig extends AgentRuntimeConf
   ? { tools: (context: AgentCapabilityContext<TRuntimeConfig, Name>) => MaybePromise<CheckedResolvedTools<Awaited<TTools>>> }
   : TCapability extends { tools: infer TTools } ? { tools: CheckedResolvedTools<TTools> } : unknown
 
-// SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
 const defaultCapabilityRuntimePhases = ["configure", "prepare", "bind", "input", "resolve", "output"] as const
 export const channelDeliveryEffectsContextKey = "channel.delivery.effects"
 export const channelDeliveryFinishEffectsContextKey = "channel.delivery.finishEffects"
@@ -185,6 +193,9 @@ export interface AgentCapabilityInvocationOptions<
   context?: AgentInvocationContextStore
   driverKind?: AgentDriverKind
   driver?: unknown
+  /** The Driver of the Agent Definition when a Channel Driver runs the Invocation. */
+  definitionDriver?: unknown
+  definitionModel?: AgentModelResolver<TRuntimeConfig, Name>
   deferPreparation?: boolean
   invocationKind?: "run" | "stream"
   invoker?: AgentInvoker
@@ -285,14 +296,13 @@ export function defineCapability<
   if (!capability || typeof capability !== "object") {
     throw agentDiagnostics.AGENT_C0002()
   }
-  // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
   assertCapabilityId((capability as { id?: unknown }).id)
-  // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
   const cli = (capability as AgentCapabilityDefinition).cli
-  // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
   if (typeof cli !== "function") assertCapabilityCliContribution((capability as { id: string }).id, cli)
   return capability
 }
+
+export const baseAgentCapabilitiesResolver: unique symbol = Symbol.for("vitehub.baseAgentCapabilitiesResolver")
 
 export function normalizeMode(value: unknown, label: string): AgentCapabilityMode {
   if (value === undefined) return "read"
@@ -308,7 +318,6 @@ export function normalizeCapabilities(
   }
   // Remove host-injected copies retained by definitions from an earlier host.
   const observability = hostObservability()?.capability
-  // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
   const explicit = capabilities.filter(capability => !isHostObservabilityCapability(capability as AgentCapabilityDefinition)).map(capability => defineCapability(capability as AgentCapabilityDefinition))
   const explicitById = new Map<string, AgentCapabilityDefinition>()
   for (const capability of explicit) {
@@ -326,7 +335,6 @@ export function normalizeCapabilities(
     if (seen.has(resolved.id)) return
     seen.add(resolved.id)
     for (const nested of resolved.capabilities || []) {
-      // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
       const normalizedNested = defineCapability(nested as AgentCapabilityDefinition)
       if (!explicitById.has(normalizedNested.id)) add(normalizedNested)
     }
@@ -349,7 +357,6 @@ export async function resolveAgentCapabilityDefinitions<
   capabilities: AgentCapabilitiesInput<TRuntimeConfig, Name, CALL_OPTIONS> | undefined,
   context: AgentCapabilitiesResolverContext<TRuntimeConfig, CALL_OPTIONS>,
 ): Promise<AgentCapabilityDefinition<TRuntimeConfig, Name>[]> {
-  // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
   const resolved = normalizeCapabilities(
     typeof capabilities === "function" ? await capabilities(context) : capabilities,
   ) as AgentCapabilityDefinition<TRuntimeConfig, Name>[]
@@ -364,7 +371,6 @@ export async function resolveAgentCapabilityDefinitions<
 export function assertInvocationCapabilities(capabilities: readonly AgentCapabilityDefinition[]): void {
   for (const capability of capabilities) {
     const accessMetadata = capability.id === "access"
-      // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
       ? capability.metadata as { chat?: unknown } | undefined
       : undefined
     const unsupported = [
@@ -395,10 +401,8 @@ function capabilityRequiresWorkspace(capability: AgentCapabilityDefinition): boo
   const accessWorkspace = capability.id === "access"
     && typeof metadata === "object"
     && metadata !== null
-    // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
     && (metadata as { workspace?: unknown }).workspace === true
   const sandboxCommands = capability.id === "sandbox"
-    // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
     && Array.isArray((metadata as { commands?: unknown } | undefined)?.commands)
   return Boolean(capability.workspace)
     || capability.id === "workspace-shell"
@@ -412,7 +416,6 @@ export function validateAgentCapabilityComposition(
 ): void {
   for (const capability of normalizeCapabilities(capabilities)) {
     if (capability.id === "sandbox") {
-      // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
       validateSandboxCommands((capability.metadata as { commands?: unknown } | undefined)?.commands)
     }
     if (!options.hasWorkspace) {
@@ -514,305 +517,6 @@ function pathsConflict(left: string, right: string): boolean {
   return pathContains(left, right) || pathContains(right, left)
 }
 
-function isPlainRecord(input: unknown): input is Record<string, unknown> {
-  return !!input && typeof input === "object" && !Array.isArray(input)
-}
-
-const builtinTags = [
-  "[object Date]",
-  "[object RegExp]",
-  "[object URL]",
-  "[object URLSearchParams]",
-  "[object ArrayBuffer]",
-  "[object SharedArrayBuffer]",
-  "[object Map]",
-  "[object Set]",
-  "[object Number]",
-  "[object String]",
-  "[object Boolean]",
-  "[object BigInt]",
-  "[object Symbol]",
-] as const
-
-function isBuiltinObject(value: unknown, tag: string): boolean {
-  try {
-    switch (tag) {
-      case "[object Date]": Date.prototype.getTime.call(value); return true
-      case "[object RegExp]": Object.getOwnPropertyDescriptor(RegExp.prototype, "source")!.get!.call(value); return true
-      case "[object URL]": Object.getOwnPropertyDescriptor(URL.prototype, "href")!.get!.call(value); return true
-      case "[object URLSearchParams]": URLSearchParams.prototype.toString.call(value); return true
-      case "[object ArrayBuffer]": Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!.call(value); return true
-      case "[object SharedArrayBuffer]":
-        if (typeof SharedArrayBuffer === "undefined") return false
-        Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength")!.get!.call(value)
-        return true
-      case "[object Map]": Object.getOwnPropertyDescriptor(Map.prototype, "size")!.get!.call(value); return true
-      case "[object Set]": Object.getOwnPropertyDescriptor(Set.prototype, "size")!.get!.call(value); return true
-      case "[object Number]": Number.prototype.valueOf.call(value); return true
-      case "[object String]": String.prototype.valueOf.call(value); return true
-      case "[object Boolean]": Boolean.prototype.valueOf.call(value); return true
-      case "[object BigInt]": BigInt.prototype.valueOf.call(value); return true
-      case "[object Symbol]": Symbol.prototype.valueOf.call(value); return true
-      default: return false
-    }
-  }
-  catch {
-    return false
-  }
-}
-
-function builtinObjectTag(value: unknown): string {
-  for (const tag of builtinTags) {
-    if (isBuiltinObject(value, tag)) return tag
-  }
-  return ""
-}
-
-function isPlainObjectPrototype(prototype: unknown): boolean {
-  if (prototype === null) return true
-  try {
-    const constructor = Object.getOwnPropertyDescriptor(prototype, "constructor")?.value
-    return typeof constructor === "function"
-      && Object.getOwnPropertyDescriptor(constructor, "prototype")?.value === prototype
-      && Function.prototype.toString.call(constructor) === Function.prototype.toString.call(Object)
-  }
-  catch {
-    return false
-  }
-}
-
-function copySnapshotProperties(source: object, target: object, seen: WeakMap<object, unknown>, skip?: PropertyKey): void {
-  for (const key of Reflect.ownKeys(source)) {
-    if (key === skip) continue
-    const descriptor = Object.getOwnPropertyDescriptor(source, key)
-    if (!descriptor) continue
-    if ("value" in descriptor) descriptor.value = snapshotCapabilityData(descriptor.value, seen)
-    Object.defineProperty(target, key, descriptor)
-  }
-}
-
-function snapshotBoxedValue(value: object, tag: string, seen: WeakMap<object, unknown>): object | undefined {
-  let snapshot: object
-  try {
-    switch (tag) {
-      case "[object Number]": snapshot = Object(Number.prototype.valueOf.call(value)); break
-      case "[object String]": snapshot = Object(String.prototype.valueOf.call(value)); break
-      case "[object Boolean]": snapshot = Object(Boolean.prototype.valueOf.call(value)); break
-      case "[object BigInt]": snapshot = Object(BigInt.prototype.valueOf.call(value)); break
-      case "[object Symbol]": snapshot = Object(Symbol.prototype.valueOf.call(value)); break
-      default: return undefined
-    }
-  }
-  catch {
-    return undefined
-  }
-  seen.set(value, snapshot)
-  copySnapshotProperties(value, snapshot, seen)
-  return snapshot
-}
-
-export function snapshotCapabilityData(value: unknown, seen: WeakMap<object, unknown> = new WeakMap()): unknown {
-  if (!value || typeof value !== "object") return value
-  const existing = seen.get(value)
-  if (existing) return existing
-  const tag = builtinObjectTag(value)
-  if (tag === "[object Date]") {
-    try { return new Date(Date.prototype.getTime.call(value)) }
-    catch { /* spoofed tag; continue with ordinary object handling */ }
-  }
-  if (tag === "[object RegExp]") {
-    try {
-      // SAFETY: The intrinsic RegExp source getter returns a string after validating the receiver.
-      const source = Object.getOwnPropertyDescriptor(RegExp.prototype, "source")!.get!.call(value) as string
-      // SAFETY: The intrinsic RegExp flags getter returns a string.
-      const flags = Object.getOwnPropertyDescriptor(RegExp.prototype, "flags")!.get!.call(value) as string
-      const snapshot = new RegExp(source, flags)
-      // SAFETY: Preserve the branded RegExp lastIndex slot verbatim, including user-assigned values outside its declared number type.
-      snapshot.lastIndex = Reflect.get(value, "lastIndex") as number
-      return snapshot
-    }
-    catch { /* spoofed tag; continue with ordinary object handling */ }
-  }
-  if (tag === "[object URL]") {
-    try {
-      // SAFETY: The intrinsic URL href getter validates the receiver and returns a string.
-      const href = Object.getOwnPropertyDescriptor(URL.prototype, "href")!.get!.call(value) as string
-      return new URL(href)
-    }
-    catch { /* spoofed tag; continue with ordinary object handling */ }
-  }
-  if (tag === "[object URLSearchParams]") {
-    try { return new URLSearchParams(URLSearchParams.prototype.toString.call(value)) }
-    catch { /* spoofed tag; continue with ordinary object handling */ }
-  }
-  if (tag === "[object ArrayBuffer]") {
-    try {
-      // SAFETY: The intrinsic ArrayBuffer byteLength getter validates the receiver and returns a number.
-      const byteLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!.call(value) as number
-      const snapshot = new ArrayBuffer(byteLength)
-      // SAFETY: The intrinsic byteLength getter above verified the ArrayBuffer internal slot.
-      new Uint8Array(snapshot).set(new Uint8Array(value as ArrayBuffer))
-      return snapshot
-    }
-    catch { /* spoofed tag; continue with ordinary object handling */ }
-  }
-  if (tag === "[object SharedArrayBuffer]" && typeof SharedArrayBuffer !== "undefined") {
-    try {
-      // SAFETY: The intrinsic SharedArrayBuffer byteLength getter validates the receiver and returns a number.
-      const byteLength = Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength")!.get!.call(value) as number
-      const snapshot = new SharedArrayBuffer(byteLength)
-      // SAFETY: The intrinsic byteLength getter above verified the SharedArrayBuffer internal slot.
-      new Uint8Array(snapshot).set(new Uint8Array(value as SharedArrayBuffer))
-      return snapshot
-    }
-    catch { /* spoofed tag; continue with ordinary object handling */ }
-  }
-  const boxed = snapshotBoxedValue(value, tag, seen)
-  if (boxed) return boxed
-  if (tag === "[object Map]") {
-    const snapshot = new Map<unknown, unknown>()
-    seen.set(value, snapshot)
-    try {
-      // SAFETY: The intrinsic Map iterator validates its receiver and yields key/value pairs of unknown values.
-      const entries = Map.prototype.entries.call(value) as Iterable<readonly [unknown, unknown]>
-      for (const [key, entry] of entries) snapshot.set(snapshotCapabilityData(key, seen), snapshotCapabilityData(entry, seen))
-      return snapshot
-    }
-    catch {
-      seen.delete(value)
-      /* spoofed tag; continue with ordinary object handling */
-    }
-  }
-  if (tag === "[object Set]") {
-    const snapshot = new Set<unknown>()
-    seen.set(value, snapshot)
-    try {
-      // SAFETY: The intrinsic Set iterator validates its receiver and yields unknown values.
-      const entries = Set.prototype.values.call(value) as Iterable<unknown>
-      for (const entry of entries) snapshot.add(snapshotCapabilityData(entry, seen))
-      return snapshot
-    }
-    catch {
-      seen.delete(value)
-      /* spoofed tag; continue with ordinary object handling */
-    }
-  }
-  const prototype = Object.getPrototypeOf(value)
-  if (!Array.isArray(value) && !isPlainObjectPrototype(prototype)) return value
-  const snapshot = Array.isArray(value) ? Object.setPrototypeOf([], prototype) : Object.create(prototype)
-  seen.set(value, snapshot)
-  copySnapshotProperties(value, snapshot, seen)
-  return snapshot
-}
-
-function compareCapabilityProperties(left: object, right: object, seen: WeakMap<object, object>): boolean {
-  const leftKeys = Reflect.ownKeys(left)
-  const rightKeys = Reflect.ownKeys(right)
-  if (leftKeys.length !== rightKeys.length || leftKeys.some((key, index) => key !== rightKeys[index])) return false
-  return leftKeys.every(key => {
-    const leftDescriptor = Object.getOwnPropertyDescriptor(left, key)
-    const rightDescriptor = Object.getOwnPropertyDescriptor(right, key)
-    if (!leftDescriptor || !rightDescriptor) return false
-    if ("value" in leftDescriptor || "value" in rightDescriptor) {
-      return "value" in leftDescriptor && "value" in rightDescriptor && capabilityDataEqual(leftDescriptor.value, rightDescriptor.value, seen)
-    }
-    return leftDescriptor.get === rightDescriptor.get && leftDescriptor.set === rightDescriptor.set
-  })
-}
-
-function capabilityDataEqual(left: unknown, right: unknown, seen = new WeakMap<object, object>()): boolean {
-  if (Object.is(left, right)) return true
-  if (!left || !right || typeof left !== "object" || typeof right !== "object") return false
-  const matched = seen.get(left)
-  if (matched === right) return true
-  seen.set(left, right)
-  const leftTag = builtinObjectTag(left)
-  const rightTag = builtinObjectTag(right)
-  if (leftTag !== rightTag) return false
-  if (leftTag === "[object Date]") {
-    try {
-      const getTime = Date.prototype.getTime
-      return Object.is(getTime.call(left), getTime.call(right))
-    }
-    catch { return false }
-  }
-  if (leftTag === "[object RegExp]") {
-    try {
-      const source = Object.getOwnPropertyDescriptor(RegExp.prototype, "source")!.get!
-      const flags = Object.getOwnPropertyDescriptor(RegExp.prototype, "flags")!.get!
-      return source.call(left) === source.call(right) && flags.call(left) === flags.call(right) && Reflect.get(left, "lastIndex") === Reflect.get(right, "lastIndex")
-    }
-    catch { return false }
-  }
-  if (leftTag === "[object URL]") {
-    try {
-      const href = Object.getOwnPropertyDescriptor(URL.prototype, "href")!.get!
-      return href.call(left) === href.call(right)
-    }
-    catch { return false }
-  }
-  if (leftTag === "[object URLSearchParams]") {
-    try { return URLSearchParams.prototype.toString.call(left) === URLSearchParams.prototype.toString.call(right) }
-    catch { return false }
-  }
-  if (leftTag === "[object ArrayBuffer]" || leftTag === "[object SharedArrayBuffer]") {
-    try {
-      const byteLengthGetter = leftTag === "[object ArrayBuffer]"
-        ? Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!
-        : Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength")!.get!
-      byteLengthGetter.call(left)
-      byteLengthGetter.call(right)
-      // SAFETY: The matching intrinsic byteLength getter above verified the buffer internal slot.
-      const leftBytes = new Uint8Array(left as ArrayBufferLike)
-      // SAFETY: The matching intrinsic byteLength getter above verified the buffer internal slot.
-      const rightBytes = new Uint8Array(right as ArrayBufferLike)
-      return leftBytes.length === rightBytes.length && leftBytes.every((byte, index) => byte === rightBytes[index])
-    }
-    catch { return false }
-  }
-  if (leftTag === "[object Map]") {
-    try {
-      const size = Object.getOwnPropertyDescriptor(Map.prototype, "size")!.get!
-      if (size.call(left) !== size.call(right)) return false
-      // SAFETY: The intrinsic Map iterator validates its receiver and yields key/value pairs.
-      const leftEntries = [...Map.prototype.entries.call(left) as Iterable<[unknown, unknown]>]
-      // SAFETY: The intrinsic Map iterator validates its receiver and yields key/value pairs.
-      const rightEntries = [...Map.prototype.entries.call(right) as Iterable<[unknown, unknown]>]
-      return leftEntries.every(([key, value], index) => capabilityDataEqual(key, rightEntries[index]?.[0], seen) && capabilityDataEqual(value, rightEntries[index]?.[1], seen))
-    }
-    catch { return false }
-  }
-  if (leftTag === "[object Set]") {
-    try {
-      const size = Object.getOwnPropertyDescriptor(Set.prototype, "size")!.get!
-      if (size.call(left) !== size.call(right)) return false
-      // SAFETY: The intrinsic Set iterator validates its receiver and yields unknown values.
-      const rightEntries = [...Set.prototype.values.call(right) as Iterable<unknown>]
-      // SAFETY: The intrinsic Set iterator validates its receiver and yields unknown values.
-      return [...Set.prototype.values.call(left) as Iterable<unknown>].every((value, index) => capabilityDataEqual(value, rightEntries[index], seen))
-    }
-    catch { return false }
-  }
-  if (["[object Number]", "[object String]", "[object Boolean]", "[object BigInt]", "[object Symbol]"].includes(leftTag)) {
-    try {
-      // SAFETY: Each selected intrinsic valueOf validates its receiver and returns the corresponding primitive; comparison only needs unknown.
-      const valueOf = (leftTag === "[object Number]" ? Number.prototype.valueOf
-        : leftTag === "[object String]" ? String.prototype.valueOf
-          : leftTag === "[object Boolean]" ? Boolean.prototype.valueOf
-            : leftTag === "[object BigInt]" ? BigInt.prototype.valueOf
-              : Symbol.prototype.valueOf) as (this: unknown) => unknown
-      if (!Object.is(valueOf.call(left), valueOf.call(right))) return false
-    }
-    catch { return false }
-    return compareCapabilityProperties(left, right, seen)
-  }
-  const leftPrototype = Object.getPrototypeOf(left)
-  const rightPrototype = Object.getPrototypeOf(right)
-  if (Array.isArray(left) !== Array.isArray(right) || leftPrototype !== rightPrototype) return false
-  if (!Array.isArray(left) && !isPlainObjectPrototype(leftPrototype)) return Object.is(left, right)
-  return compareCapabilityProperties(left, right, seen)
-}
-
 function ruleConflictBase(pattern: string): string {
   const wildcard = pattern.search(/[*{[(?]/)
   const base = wildcard === -1 ? pattern : pattern.slice(0, wildcard)
@@ -911,17 +615,14 @@ function assertWorkspaceContribution(
 async function workspacePathExists(workspace: ReadonlyWorkspaceFacade, path: string): Promise<boolean> {
   if (!path) {
     try {
-      // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
       return Boolean((await workspace.fs.list("" as never)).length)
     }
     catch {
       return false
     }
   }
-  // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
   if (await workspace.fs.exists(path as never)) return true
   try {
-    // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
     return Boolean((await workspace.fs.list(path as never)).length)
   }
   catch {
@@ -960,7 +661,6 @@ async function workspaceSourcePathExists(
   for (const path of await sourceConflictPaths(source)) {
     for (const parent of parentPaths(path)) {
       try {
-        // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
         const stat = await workspace.fs.stat(parent as never)
         if (stat?.type !== "directory") return true
       }
@@ -971,14 +671,11 @@ async function workspaceSourcePathExists(
       // SAFETY: Capability contribution paths are normalized workspace paths before conflict inspection.
       const metadata = owner ? (await workspace.fs.stat(path as never)).metadata?.capabilityWorkspaceContribution : undefined
       if (owner && isRuntimeRecord(metadata) && metadata.capabilityId === owner && metadata.path === path) {
-        // SAFETY: Capability contribution paths are normalized workspace paths before conflict inspection.
         const current = await workspace.fs.readFile(path as never, { encoding: "binary" })
         if (await capabilityContributionDigest(current) === metadata.digest) continue
       }
       if (owner && metadata === undefined && desiredWorkspace) {
-        // SAFETY: Capability contribution paths are normalized workspace paths before conflict inspection.
         const current = await workspace.fs.readFile(path as never, { encoding: "binary" })
-        // SAFETY: Capability contribution paths are normalized workspace paths before conflict inspection.
         const desired = await desiredWorkspace.fs.readFile(path as never, { encoding: "binary" })
         if (await capabilityContributionDigest(current) === await capabilityContributionDigest(desired)) continue
       }
@@ -1142,12 +839,11 @@ function assertStaticWorkspaceContributionSourcesInScope(
 
 function withInvocationReadableSource(input: WorkspaceSourceInput): WorkspaceSourceInput {
   if (typeof input === "string") return { source: input, materialize: "lazy" }
-  if (!isPlainRecord(input)) return input
+  if (!isRecord(input)) return input
   const mount = input.mount
-  if (input.materialize !== undefined || input.sync !== undefined || isPlainRecord(mount) && mount.materialize !== undefined) {
+  if (input.materialize !== undefined || input.sync !== undefined || isRecord(mount) && mount.materialize !== undefined) {
     return input
   }
-  // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
   return { ...input, materialize: "lazy" } as WorkspaceSourceInput
 }
 
@@ -1196,7 +892,6 @@ async function applyCapabilityWorkspaceContributions<
   for (const capability of capabilities) {
     // SAFETY: Capability registration exposes the private retirement-path registry symbol.
     if (!capability.workspace && !((capability as InternalAgentCapabilityDefinition)[workspaceRetirementPathsSymbol]?.length)) continue
-    // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
     await validateCapabilityRuntimeRequirement(capability as AgentCapabilityDefinition, context.workspace, workspaceMode)
     const resolved = typeof capability.workspace === "function"
       ? await capability.workspace({
@@ -1270,7 +965,6 @@ async function applyCapabilityWorkspaceContributions<
   })
   selectedWorkspaceScope = mergeSelectedWorkspaceSourceGrantPaths(selectedWorkspaceScope, resolvedDefinition, workspaceRuntime)
   setSelectedWorkspaceScopeContext(context.context, selectedWorkspaceScope)
-  // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
   const sourceResolution = await workspaceRuntime.createWorkspaceSourceResolutionFacade(context.workspace as never, resolvedDefinition, {
     invocation: {
       context: agentInvocationSourceContext(context.context),
@@ -1320,10 +1014,8 @@ async function applyCapabilityWorkspaceContributions<
         pending.push({ ...item, ifDigest: null })
         continue
       }
-      // SAFETY: Capability persistence paths come from normalized materialization paths.
       const currentStat = await baseWorkspace.fs.stat(item.path as never)
       if (!currentStat.digest) continue
-      // SAFETY: Capability persistence paths come from normalized materialization paths.
       const current = await baseWorkspace.fs.readFile(item.path as never, { encoding: "binary" })
       const metadata = currentStat.metadata?.capabilityWorkspaceContribution
       if (metadata === undefined && await capabilityContributionDigest(current) === digest) {
@@ -1368,17 +1060,14 @@ async function applyCapabilityWorkspaceContributions<
     for (const { capabilityId, path } of retirementPaths) {
       // SAFETY: Retirement paths are normalized workspace asset paths from capability resolution.
       if (!await retainedWorkspace.fs.exists(path as never)) continue
-      // SAFETY: Retirement paths are normalized workspace asset paths from capability resolution.
       const stat = await retainedWorkspace.fs.stat(path as never)
       const metadata = stat.metadata?.capabilityWorkspaceContribution
       if (!isRuntimeRecord(metadata) || metadata.capabilityId !== capabilityId || metadata.path !== path || typeof metadata.digest !== "string") continue
-      // SAFETY: Retirement paths are normalized workspace asset paths from capability resolution.
       const current = await retainedWorkspace.fs.readFile(path as never, { encoding: "binary" })
       if (await capabilityContributionDigest(current) !== metadata.digest) continue
       try {
         const removeOptions: { force: true, ifDigest?: string | null } = { force: true }
         if (conditionalWorkspacePersistence) removeOptions.ifDigest = stat.digest
-        // SAFETY: Retirement paths are normalized workspace asset paths from capability resolution.
         await retainedWorkspace.fs.rm(path as never, removeOptions)
       }
       catch (error) {
@@ -1390,7 +1079,6 @@ async function applyCapabilityWorkspaceContributions<
   return {
     definition: sourceResolution.definition,
     registries,
-    // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
     workspace: sourceResolution.workspace as ReadonlyWorkspaceFacade<Name>,
   }
 }
@@ -1449,13 +1137,11 @@ export async function resolveAgentCapabilities<
     || (invocationOptions.phases?.length === 1 && invocationOptions.phases[0] === "prepare")
   const resolveCapabilityCli = invocationOptions.resolveCapabilityCli ?? driverKind !== "provider"
   ensureAgentInvokerContext(invocationContext, invoker)
-  // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
   const capabilities = normalizeCapabilities(options?.capabilities as AgentCapabilityDefinition[] | undefined) as AgentCapabilityDefinition<TRuntimeConfig, Name>[]
   validateAccessCapabilityOrder(capabilities)
   const workspaceMaterializationPaths = driverKind === "provider"
     ? compactWorkspacePaths(capabilities.flatMap(capability =>
         [
-          // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
           ...((capability as InternalAgentCapabilityDefinition)[workspaceMaterializationPathsSymbol] || []),
           ...(capability.requires || []).flatMap(requirement => requirement.workspace?.paths || []),
         ],
@@ -1470,13 +1156,11 @@ export async function resolveAgentCapabilities<
     : []
   const workspaceRetirementPaths = driverKind === "provider"
     ? capabilities.flatMap(capability =>
-        // SAFETY: Capability registration exposes the private retirement-path registry symbol.
         ((capability as InternalAgentCapabilityDefinition)[workspaceRetirementPathsSymbol] || [])
           .map(path => ({ capabilityId: capability.id, path })),
       )
     : []
   let currentInput = normalizeRunInput(input)
-  // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
   // SAFETY: The workspace is the facade created for this invocation's declared workspace name.
   let currentWorkspace = workspace as ReadonlyWorkspaceFacade<Name> | undefined
   let currentWorkspaceDefinition = invocationOptions.workspaceDefinition
@@ -1549,7 +1233,6 @@ export async function resolveAgentCapabilities<
       ...(eager ? { eager: true } : {}),
       id: capabilityId,
       resolve: typeof value === "function"
-        // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
         ? value as AgentFinishExtensionProvider
         : () => value,
     })
@@ -1565,7 +1248,6 @@ export async function resolveAgentCapabilities<
     invocationStarted = true
     const deliveryEffectCount = registries.deliveryEffectIntents.length
     for (const { capability, context } of capabilityContexts) {
-      // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
       await (capability as InternalAgentCapabilityDefinition<TRuntimeConfig, Name>)[capabilityInvocationStartSymbol]?.(context)
     }
     return registries.deliveryEffectIntents.slice(deliveryEffectCount)
@@ -1625,7 +1307,6 @@ export async function resolveAgentCapabilities<
     let preparationDeferred = false
     try {
       for (const capability of capabilities) {
-        // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
         await validateCapabilityRuntimeRequirement(capability as AgentCapabilityDefinition, currentWorkspace, workspaceMode)
         const phases = invocationOptions.phases || defaultCapabilityRuntimePhases
         const metadataContext = {
@@ -1657,10 +1338,10 @@ export async function resolveAgentCapabilities<
             currentInput = withMessages(currentInput, messages)
           },
         }
-        // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
         capabilityContext = {
           ...metadataContext,
           ...(invocationOptions.driver ? { agentDriver: invocationOptions.driver } : {}),
+          ...(invocationOptions.definitionDriver ? { definitionDriver: invocationOptions.definitionDriver } : {}),
           capability,
           mode: capability.mode,
           input,
@@ -1686,7 +1367,9 @@ export async function resolveAgentCapabilities<
           },
           model: {
             async resolve(model, options) {
-              const resolver = model ?? invocationOptions.model
+              const resolver = model ?? (options?.source === "definition" && invocationOptions.definitionDriver
+                ? invocationOptions.definitionModel
+                : invocationOptions.model)
               if (resolver === undefined) {
                 throw agentDiagnostics.AGENT_R0336({ message: `[vitehub] ${capability.id}() requires a model option or an agent model.` })
               }
@@ -1698,9 +1381,7 @@ export async function resolveAgentCapabilities<
                 workspace: currentWorkspace,
                 workspaceDefinition: currentWorkspaceDefinition,
               }
-              // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
               const resolved = await resolveRuntimeValue(resolver as never, resolverContext as never)
-              // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
               return await materializeAgentModel(resolved as never, resolverContext)
             },
           },
@@ -1712,7 +1393,6 @@ export async function resolveAgentCapabilities<
           output: {
             extensions: createAgentExtensionReader(new Map()),
             final(renderer: AgentOutputRenderer, options?: { order?: "last" }) {
-              // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
               const resolved = ((result: unknown, extensions = createAgentExtensionReader(new Map())) => renderer(result, {
                 ...capabilityContext,
                 output: {
@@ -1728,13 +1408,11 @@ export async function resolveAgentCapabilities<
               registries.outputExtensionProviders.push({
                 id: capability.id,
                 resolve: typeof value === "function"
-                  // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
                   ? value as AgentOutputExtensionProvider
                   : () => value,
               })
             },
             render(renderer: AgentOutputRenderer) {
-              // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
               const resolved = ((result: unknown, extensions = createAgentExtensionReader(new Map())) => renderer(result, {
                 ...capabilityContext,
                 output: {
@@ -1807,18 +1485,15 @@ export async function resolveAgentCapabilities<
           addFinishExtensionProvider(
             capability.id,
             capability.finish,
-            // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
             (capability as InternalAgentCapabilityDefinition<TRuntimeConfig, Name>)[eagerFinishExtensionSymbol],
           )
         }
 
         for (const [name, trigger] of Object.entries(capability.triggers || {})) {
           assertTriggerName(name, capability.id)
-          // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
           const id = `${capability.id}.${name}` as const
           registries.triggers.push({
             capabilityId: capability.id,
-            // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
             definition: trigger as never,
             id,
             input: trigger.input,
@@ -1832,7 +1507,6 @@ export async function resolveAgentCapabilities<
                 name,
                 source: "capability",
               },
-            // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
             }, input as never),
             name,
             output: trigger.output,
@@ -1894,7 +1568,6 @@ export async function resolveAgentCapabilities<
         }
       }
       if (invocationOptions.resolveTools !== false && capability.tools) {
-        // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
         const resolved = await resolveRuntimeValue(capability.tools as never, context) as unknown
         if (isToolSet(resolved)) {
           for (const name of Object.keys(resolved)) {
@@ -1958,16 +1631,13 @@ export async function resolveStaticCapabilityTools<
   const invocationContext = createAgentInvocationContextStore()
   const invoker = createFallbackAgentInvoker(runtime.run)
   ensureAgentInvokerContext(invocationContext, invoker)
-  // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
   const capabilities = normalizeCapabilities(options?.capabilities as AgentCapabilityDefinition[] | undefined) as AgentCapabilityDefinition<TRuntimeConfig, Name>[]
   let tools: AgentToolSet | undefined
 
   for (const capability of capabilities) {
-    // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
     await validateCapabilityRuntimeRequirement(capability as AgentCapabilityDefinition, workspace, workspaceMode)
     if (!capability.tools) continue
-    // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
-    const capabilityContext = asUnknownBoundary({
+    const capabilityContext = {
       ...agentInvocationCallbackContextValues(invocationContext),
       ...runtimeContext,
       context: invocationContext,
@@ -1976,8 +1646,7 @@ export async function resolveStaticCapabilityTools<
       mode: capability.mode,
       runtimeContext: runtime,
       workspace,
-    }) as AgentCapabilityContext<TRuntimeConfig, Name>
-    // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
+    }
     const resolved = await resolveRuntimeValue(capability.tools as never, capabilityContext as never) as unknown
     if (isToolSet(resolved)) tools = { ...tools, ...resolved }
   }
@@ -2004,7 +1673,6 @@ async function validateCapabilityRuntimeRequirement<Name extends WorkspaceName>(
       throw agentDiagnostics.AGENT_R0341({ message: `[vitehub] ${capability.id}() requires workspace.mode: "write".` })
     }
     for (const path of requirement.workspace.paths || []) {
-      // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
       if (!await workspace.fs.exists(path as never)) {
         throw agentDiagnostics.AGENT_R0342({ message: `[vitehub] ${capability.id}() requires workspace path ${path}.` })
       }
@@ -2086,8 +1754,8 @@ export async function applyOutputRenderers(
   let current = result
   let rendered = false
   let providerIndex = 0
-  // SAFETY: Output extension providers own the declared capability IDs and values stored in this reader.
-  const extensions = asUnknownBoundary(createAgentExtensionReader(values)) as AgentOutputExtensions
+  // SAFETY: Each output extension provider stores only the value of its own Capability ID.
+  const extensions = createAgentExtensionReader(values) as AgentOutputExtensions
   const delayedRenderers: Array<{ extensions: AgentOutputExtensions, renderer: ResolvedAgentOutputRenderer }> = []
   for (const renderer of renderers) {
     while (providerIndex < renderer.providerCount) {
@@ -2121,11 +1789,7 @@ function createAgentExtensionReader(values: Map<string, unknown>): AgentInvocati
       return Array.from(values.entries())
     },
     get(capabilityId: string, key?: string): unknown {
-      const value = values.get(capabilityId)
-      if (key === undefined) return value
-      if (typeof value !== "object" || value === null) return undefined
-      // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
-      return (value as Record<string, unknown>)[key]
+      return readAgentExtension(values, capabilityId, key)
     },
     toJSON() {
       return Object.fromEntries(values.entries())
@@ -2133,14 +1797,34 @@ function createAgentExtensionReader(values: Map<string, unknown>): AgentInvocati
   }
 }
 
+function readAgentExtension(values: Map<string, unknown>, capabilityId: string, key?: string): unknown {
+  const value = values.get(capabilityId)
+  if (key === undefined) return value
+  if (typeof value !== "object" || value === null) return undefined
+  return (value as Record<string, unknown>)[key]
+}
+
+/** Each finish extension provider stores only the value of its own Capability ID, so `get` returns the declared type of that ID. */
+function createAgentFinishExtensionReader(values: Map<string, unknown>): AgentFinishExtensions {
+  function get<TKey extends keyof AgentFinishExtensionValues & string>(capabilityId: TKey): AgentFinishExtensionValues[TKey] | undefined
+  function get<TKey extends keyof AgentFinishExtensionValues & string, TField extends keyof NonNullable<AgentFinishExtensionValues[TKey]> & string>(
+    capabilityId: TKey,
+    key: TField
+  ): NonNullable<AgentFinishExtensionValues[TKey]>[TField] | undefined
+  function get(capabilityId: string): unknown
+  function get(capabilityId: string, key: string): unknown
+  function get(capabilityId: string, key?: string): unknown {
+    return readAgentExtension(values, capabilityId, key)
+  }
+  return { ...createAgentExtensionReader(values), get }
+}
+
 export async function createAgentInvocationExtensions(
   event: Omit<AgentFinishEvent, "extensions">,
   providers: ResolvedAgentFinishExtensionProvider[] = [],
 ): Promise<AgentFinishEvent["extensions"]> {
   const values = new Map<string, unknown>()
-  // SAFETY: Finish extension providers own the declared capability IDs and values stored in this reader.
-  const extensions = asUnknownBoundary(createAgentExtensionReader(values)) as AgentFinishEvent["extensions"]
-  // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
+  const extensions = createAgentFinishExtensionReader(values)
   const finishEvent = { ...event, extensions } as AgentFinishEvent
   for (const provider of providers) {
     const value = await provider.resolve(finishEvent)

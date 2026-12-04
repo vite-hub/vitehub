@@ -34,6 +34,15 @@ describe("blob cloudflare provision step", () => {
     return await createBlobCloudflareProvisionStep(() => ({ driver: "cloudflare", bucketName: "assets" })).plan(context(fetchImpl))
   }
 
+  it("names the Wrangler login when it skips without credentials", async () => {
+    const warn = vi.fn()
+    const fetchImpl = vi.fn<typeof globalThis.fetch>()
+
+    await expect(createBlobCloudflareProvisionStep(() => ({ driver: "cloudflare", bucketName: "assets" })).plan({ env: {}, fetch: fetchImpl, logger: { log: () => {}, warn } })).resolves.toEqual([])
+    expect(warn).toHaveBeenCalledExactlyOnceWith("blob: skipping Cloudflare R2, missing CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN. Install Wrangler in the project and run `npx wrangler login`, or set both variables. With more than one Cloudflare account, also set CLOUDFLARE_ACCOUNT_ID.")
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
   it("finds an existing R2 bucket on the second cursor page", async () => {
     const urls: URL[] = []
     const fetchImpl = mockFetch(async (input: string | URL | Request, init?: RequestInit) => {
@@ -297,7 +306,6 @@ describe("blob cloudflare provision step", () => {
       stores: {
         default: { bucketName: "assets", driver: "cloudflare" },
         eu: { binding: "EU", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
-        euAlias: { binding: "EU", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
       },
     })).plan(context(fetchImpl))
 
@@ -312,13 +320,12 @@ describe("blob cloudflare provision step", () => {
       stores: {
         default: { bucketName: "assets", driver: "cloudflare" },
         eu: { binding: "EU", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
-        euAlias: { binding: "EU_ALIAS", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
       },
     })).plan(context(fetchImpl))
 
     await expect(Promise.all(actions.map(action => action.apply()))).resolves.toEqual([
       { ids: { cloudflare: { r2: { default: "default/assets" } } } },
-      { ids: { cloudflare: { r2: { eu: "eu/assets", euAlias: "eu/assets" } } } },
+      { ids: { cloudflare: { r2: { eu: "eu/assets" } } } },
     ])
   })
 
@@ -327,7 +334,7 @@ describe("blob cloudflare provision step", () => {
       stores: {
         default: { driver: "fs" },
         files: { bucketName: "files", driver: "cloudflare" },
-        uploads: { bucketName: "uploads", driver: "cloudflare", jurisdiction: "eu" },
+        uploads: { binding: "UPLOADS", bucketName: "uploads", driver: "cloudflare", jurisdiction: "eu" },
       },
     }))
 

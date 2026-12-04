@@ -69,8 +69,10 @@ function describeContributedMigrations(contribution: ResolvedDatabaseMigrations,
 
 /** Where a Postgres Database runs in development and `vitehub database migrate` when it has no server. */
 function describePostgresDevelopment(handler: string, name: string): string {
-  return readDatabaseDefinitionDriver(handler) === "pglite"
-    ? `PGlite in \`${localPgliteDir(name)}\`, because the Definition sets \`driver: "pglite"\`. A production build fails.`
+  const driver = readDatabaseDefinitionDriver(handler)
+  if (driver === "pglite") return `PGlite in \`${localPgliteDir(name)}\`, because the Definition sets \`driver: "pglite"\`. A production build fails.`
+  return driver
+    ? `A Postgres server, because the Definition sets \`driver: "${driver}"\`. It needs \`connection.url\` or the PG* variables.`
     : `PGlite in \`${localPgliteDir(name)}\` when there is no \`connection.url\` and no PG* variable.`
 }
 
@@ -121,6 +123,9 @@ export async function inspectDatabaseDefinitions(options: DatabaseInspectionOpti
       ...(dialects[definition.name] === "postgresql" ? [{ label: "Development", value: describePostgresDevelopment(definition.handler, definition.name) }] : []),
       ...(dialects[definition.name] === "postgresql" && readDatabaseDefinitionDriver(definition.handler) === "node-postgres")
         ? [{ label: "Driver", value: "node-postgres. Queries use a `pg` Pool." }]
+        : [],
+      ...(dialects[definition.name] === "postgresql" && readDatabaseDefinitionDriver(definition.handler) === "drizzle-postgres")
+        ? [{ label: "Driver", value: "drizzle-postgres. Queries use the Pool of Drizzle's own driver. Node only." }]
         : [],
       ...(dialects[definition.name] === "postgresql" ? describeReplicas(definition.handler) : []),
       ...(dialects[definition.name] !== "postgresql" && isWebContainer() ? [{ label: "Local driver", value: webContainerDriver }] : []),

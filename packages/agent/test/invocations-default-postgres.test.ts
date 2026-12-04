@@ -11,13 +11,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { defineDatabase } from "../../database/src/definition.ts"
 import { createNodePostgresDatabase } from "../../database/src/runtime/node-postgres.ts"
-import { createDevPostgresDatabase } from "../../database/src/runtime/pglite.ts"
+import { withDevPglite } from "../../database/src/runtime/pglite.ts"
+import { createPostgresDatabase } from "../../database/src/runtime/postgres.ts"
 import { agentInvocationsDurability } from "../src/durability.ts"
 import { agentDefaultJournalPostgresSchema, agentInvocationsPostgresSchema } from "../src/invocations/postgres.ts"
 
 import type { Durability, DurabilityContext } from "@vite-hub/runtime/durability"
 import type { AgentInvocations } from "../src/invocations.ts"
 
+const createDevPostgresDatabase = withDevPglite(createPostgresDatabase)
 const useDatabase = vi.fn()
 vi.mock("@vite-hub/database", () => ({ useDatabase }))
 
@@ -110,8 +112,8 @@ describe("default Agent journal on a Postgres default Database", () => {
     const dataDir = mkdtempSync(join(tmpdir(), "vitehub-agent-default-pglite-"))
     try {
       const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
-      const db = await createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
-      const client: { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> } = Reflect.get(db, "$client")
+      const db = createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
+      const client = db.$client as { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> }
       for (const statement of await journalMigration()) await client.exec(statement)
       try {
         await nodeServer(db, projectRoot)
@@ -143,8 +145,8 @@ describe("default Agent journal on a Postgres default Database", () => {
     const ids = (result: { invocations: ReadonlyArray<{ id: string }> }) => result.invocations.map(invocation => invocation.id)
     try {
       const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
-      const db = await createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
-      const client: { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> } = Reflect.get(db, "$client")
+      const db = createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
+      const client = db.$client as { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> }
       for (const statement of await journalMigration()) await client.exec(statement)
       try {
         const upgradedWithoutPin = await nodeServer(db, projectRoot)
@@ -212,7 +214,7 @@ describe("default Agent journal on a Postgres default Database", () => {
           const definition = defineDatabase({ connection: { url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_AGENT_DATABASE_URL" } } }, dialect: "postgresql", driver: "node-postgres", schema: {} })
           const a = createNodePostgresDatabase(definition, { binding: "DB" })
           const b = createNodePostgresDatabase(definition, { binding: "DB" })
-          const pools: Array<{ end: () => Promise<void> }> = [Reflect.get(a, "$client"), Reflect.get(b, "$client")]
+          const pools = [a.$client, b.$client] as Array<{ end: () => Promise<void> }>
           try {
             for (const statement of await journalMigration()) await a.execute(statement.replaceAll('"public".', ""))
             await shareDefaultJournal({ a, b }, projectRoot)

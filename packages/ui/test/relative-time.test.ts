@@ -1,13 +1,11 @@
 // @vitest-environment happy-dom
 
-import { TooltipProvider } from "reka-ui";
 import { renderToString } from "@vue/server-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type App, compile, createSSRApp, defineComponent, h, nextTick, ref } from "vue";
-import { createViteHubUI } from "../src/config.ts";
-import { provideRelativeNow, RelativeTime } from "../src/components/relative-time.ts";
+import { type App, compile, createSSRApp, h, nextTick, ref } from "vue";
+import { RelativeTime } from "../src/components/relative-time.ts";
+import { provideRelativeNow } from "../src/headless/relative-time.ts";
 import { describeTime } from "../src/internal/describe-time.ts";
-import { useTooltipComponent } from "../src/internal/nuxt-ui.ts";
 import { startRelativeClock } from "../src/internal/relative-now.ts";
 
 // 4 November 2026, noon UTC: the clock of comark-time's tests, so the cases below are theirs.
@@ -52,10 +50,19 @@ describe("describeTime, as comark-time has it", () => {
     expect(describeTime(now - 21 * day, settings)).toMatchObject({ label: "Oct 14", tip: "3 weeks ago · 12:00 PM UTC" });
     expect(describeTime("2026-11-02T09:30:00Z", { ...settings, timeZone: "Europe/Madrid" })?.tip).toBe("Mon, Nov 2, 2026, 10:30 AM GMT+1");
   });
+
+  it.each(["2026-11-02T09:30:00.123456Z", "2026-11-02T09:30:00.123456+00:00", "2026-11-02T10:30:00.123456789+01:00"])(
+    "reads an instant with more than 3 decimal places: %s",
+    (at) => {
+      expect(describeTime(at, settings)).toMatchObject({ datetime: "2026-11-02T09:30:00.123Z", label: "2 days ago", mode: "relative" });
+    },
+  );
 });
 
 // Renders on a server and hydrates the HTML in the browser, both with the clock at `server`, then moves the browser to
 // `zone`. Returns the `<time>` and Vue's hydration warnings.
+const markup = (html: string) => html.replaceAll(/<!--.*?-->/g, "");
+
 async function hydrate(at: number | string, options: { zone?: string, clock?: boolean, props?: Record<string, unknown> } = {}) {
   const clock = ref(now);
   const app = () => {
@@ -77,42 +84,54 @@ async function hydrate(at: number | string, options: { zone?: string, clock?: bo
   mounted.push(client);
   const time = container.querySelector("time");
   if (!time) throw new Error("RelativeTime rendered no <time>.");
-  return { clock, html, mismatches: () => warnings.filter((line) => /hydration/i.test(line)), time };
+  return { clock, html: markup(html), mismatches: () => warnings.filter((line) => /hydration/i.test(line)), time };
 }
 
 describe("RelativeTime", () => {
-  it("uses the native title with app-wide locale but no tooltip provider", async () => {
+  it("puts the full date in a closed tooltip once it mounts", async () => {
     const app = createSSRApp({ render: () => h(RelativeTime, { at: now - day }) });
-    app.provide(Symbol.for("nuxt-ui.locale-context"), ref({ code: "en" }));
     provideRelativeNow(ref(now), app);
     const html = await renderToString(app);
-    expect(html).toContain(">yesterday</time>");
+    expect(markup(html)).toContain(">yesterday</time>");
+    expect(html).not.toContain("aria-describedby");
     const container = document.createElement("div");
     container.innerHTML = html;
     document.body.append(container);
     app.mount(container);
     mounted.push(app);
     await nextTick();
-    expect(container.querySelector("time")?.title).toContain("2026");
+    const time = container.querySelector("time");
+    const tooltip = document.getElementById(time?.getAttribute("aria-describedby") ?? "");
+    expect(time?.hasAttribute("type")).toBe(false);
+    expect(tooltip?.getAttribute("role")).toBe("tooltip");
+    expect(tooltip?.hasAttribute("hidden")).toBe(true);
+    expect(tooltip?.textContent).toContain("2026");
   });
 
-  it("renders the real Nuxt UI tooltip when its provider exists", async () => {
-    const child = defineComponent({
-      setup() {
-        expect(useTooltipComponent()).toBeDefined();
-        return () => h(RelativeTime, { at: now });
-      },
-    });
-    const app = createSSRApp({ render: () => h(TooltipProvider, null, { default: () => h(child) }) });
-    provideRelativeNow(ref(now), app);
-    expect(await renderToString(app)).toContain("<time");
-  });
   it("renders the words of the provided clock on the server", async () => {
     const html = await renderToString(createSSRApp({
       setup: () => provideRelativeNow(ref(now)),
       render: () => h(RelativeTime, { at: now - 5 * 60_000 }),
     }));
-    expect(html).toBe('<time data-mode="relative" data-slot="relative-time" datetime="2026-11-04T11:55:00Z">5 minutes ago</time>');
+    expect(markup(html)).toBe('<time data-mode="relative" data-slot="relative-time" datetime="2026-11-04T11:55:00Z">5 minutes ago</time>');
+  });
+
+  it("renders an ISO time with microseconds as words on the server", async () => {
+    const html = await renderToString(createSSRApp({
+      setup: () => provideRelativeNow(ref(now)),
+      render: () => h(RelativeTime, { at: "2026-11-02T09:30:00.123456Z", plain: true }),
+    }));
+    expect(markup(html)).toBe('<time data-slot="relative-time" data-mode="relative" datetime="2026-11-02T09:30:00.123Z">2 days ago</time>');
+  });
+
+  it.each(["", "unknown"])("renders the raw text of an unreadable time %j on the server", async (at) => {
+    for (const clock of [true, false]) {
+      const html = await renderToString(createSSRApp({
+        setup: () => clock ? provideRelativeNow(ref(now)) : undefined,
+        render: () => h(RelativeTime, { at }),
+      }));
+      expect(markup(html)).toBe(`<time data-slot="relative-time">${at}</time>`);
+    }
   });
 
   it("writes a date from 3 weeks back, with its year in another year", async () => {
@@ -131,7 +150,7 @@ describe("RelativeTime", () => {
     // The template compiler turns a static `style` into the native attribute, so the prop must have another name.
     const app = createSSRApp({ components: { RelativeTime }, render: compile('<RelativeTime at="2026-10-24" format="short" />') });
     provideRelativeNow(ref(now), app);
-    expect(await renderToString(app)).toContain(">last wk.</time>");
+    expect(markup(await renderToString(app))).toContain(">last wk.</time>");
   });
 
   it("reads under a minute as now, before or after the clock", async () => {
@@ -156,36 +175,18 @@ describe("RelativeTime", () => {
     expect(time.textContent).toBe("6 minutes ago");
   });
 
-  it("gives the full date as a title outside Nuxt UI's UApp, once the reader's zone is known", async () => {
+  it("gives the full date in the reader's zone once it mounts", async () => {
     const { html, time } = await hydrate(now - 2 * day, { zone: "Europe/Madrid" });
     expect(html).not.toContain("title");
     await nextTick();
-    expect(time.getAttribute("title")).toBe("Mon, Nov 2, 2026, 1:00 PM GMT+1");
+    expect(document.getElementById(time.getAttribute("aria-describedby") ?? "")?.textContent).toBe("Mon, Nov 2, 2026, 1:00 PM GMT+1");
   });
 
-  it("renders the tip in the tooltip only when it opens", async () => {
-    const opened = ref(false);
-    const UTooltip = defineComponent({
-      setup: (_props, { slots }) => () => [slots.default?.(), opened.value ? h("span", { role: "tooltip" }, slots.content?.()) : null],
-    });
-    const app = createSSRApp({ setup: () => provideRelativeNow(ref(now)), render: () => h(RelativeTime, { at: now - 21 * day }) });
-    app.use(createViteHubUI({ components: { UTooltip } }));
-    const container = document.createElement("div");
-    document.body.append(container);
-    app.mount(container);
-    mounted.push(app);
+  it("leaves the tooltip out when plain", async () => {
+    const { time } = await hydrate(now - 2 * day, { props: { plain: true } });
     await nextTick();
-    expect(container.querySelector("time")?.hasAttribute("title")).toBe(false);
-    expect(container.querySelector("[role=tooltip]")).toBeNull();
-    opened.value = true;
-    await nextTick();
-    expect(container.querySelector("[role=tooltip]")?.textContent).toBe(describeTime(now - 21 * day, { locale: "en", now })?.tip);
-  });
-
-  it("leaves the tooltip out with tooltip false", async () => {
-    const { time } = await hydrate(now - 2 * day, { props: { tooltip: false } });
-    await nextTick();
-    expect(time.hasAttribute("title")).toBe(false);
+    expect(time.hasAttribute("aria-describedby")).toBe(false);
+    expect(document.querySelector("[role=tooltip]")).toBeNull();
   });
 
   it("renders the UTC date without a clock, then counts from the browser clock", async () => {

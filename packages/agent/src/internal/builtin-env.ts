@@ -1,7 +1,6 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { getViteHubErrorShape } from "@vite-hub/runtime"
-
-import { isRuntimeRecord } from "./runtime-type.ts"
 
 /** One Server Env value that a built-in Channel or gateway reads when its options omit the value. */
 export interface BuiltInEnvField {
@@ -9,6 +8,8 @@ export interface BuiltInEnvField {
   names: readonly [string, ...string[]]
   secret?: true
   canonical?: false
+  /** What the value unlocks, in one sentence. Server Env shows it next to the declaration. */
+  description: string
   /**
    * The value is required when an Agent uses the factory without one of these option keys.
    * Omit it to keep the value optional.
@@ -23,10 +24,6 @@ export interface BuiltInEnvContext {
 }
 
 const serverEnvModuleId = "#vitehub/env/server"
-
-function isRecord(value: unknown): value is Record<PropertyKey, unknown> {
-  return isRuntimeRecord(value) && !Array.isArray(value)
-}
 
 interface ServerEnvModule {
   loadServerEnv?: (event?: undefined, options?: { signal?: AbortSignal }) => Promise<unknown>
@@ -94,7 +91,7 @@ function envGroup(env: unknown, group: string): Record<PropertyKey, unknown> | u
  */
 export async function readBuiltInEnv(
   group: string,
-  specs: Readonly<Record<string, BuiltInEnvField>>,
+  specs: Readonly<Record<string, Pick<BuiltInEnvField, "names" | "secret">>>,
   fields: readonly string[],
   context: BuiltInEnvContext,
 ): Promise<Partial<Record<string, unknown>>> {

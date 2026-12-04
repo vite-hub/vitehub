@@ -60,7 +60,6 @@ describe("hubChannels", () => {
       [VITEHUB_NITRO_CONFIG_CONTEXT]: true,
     }
     const resolved = await resolveConfig(inlineConfig, "build")
-    // SAFETY: Vite keeps the open `nitro` key of the inline config on its resolved config.
     const nitro = (resolved as typeof resolved & { nitro: { alias: Record<string, string>, cloudflare: { wrangler: { secrets: { required: string[] } } }, plugins: string[] } }).nitro
     const registryFile = nitro.alias["#vitehub/channels/registry"]!
 
@@ -122,6 +121,19 @@ describe("hubChannels", () => {
     await expect(readFile(join(root, ".vitehub/types/channels.d.ts"), "utf8")).resolves.toContain(
       `"alerts": typeof import(${JSON.stringify(definition)})`,
     )
+  })
+
+  it("lets useChannel() reach inline Agent Channels only when the Agent plugin is on", async () => {
+    const root = await createTempProject()
+    await writeChannel(root, "server/channels/alerts.ts")
+    const registry = async (plugins: Array<{ name: string }>) => {
+      const plugin = hubChannels()
+      await (plugin.configResolved as unknown as (config: { plugins: Array<{ name: string }>, root: string }) => Promise<void>)({ plugins, root })
+      return (plugin.load as { handler: (id: string) => string }).handler(`\0${CHANNELS_REGISTRY_ID}`)
+    }
+
+    await expect(registry([])).resolves.toContain("export const loadAgentChannel = undefined")
+    await expect(registry([{ name: "@vite-hub/agent/vite" }])).resolves.toContain('(await import("#vitehub/agent/registry")).loadAgentChannel?.(name)')
   })
 
   it("preserves prototype-like Channel names in the generated registry", async () => {

@@ -18,6 +18,10 @@ In this tutorial, you create a `notes` table, add a note from one API route, and
 ::tutorial-step{title="Install Database"}
 ## Install Database
 
+:::copy-prompt
+Add ViteHub Database to this app with a Drizzle table and its first migration. Follow https://vitehub.dev/docs/database/get-started#install-database
+:::
+
 Database is a separate package. Install it with [Drizzle](https://orm.drizzle.team) to write your tables, and Drizzle Kit to make migrations:
 
 ```bash pm [commands/install]
@@ -71,7 +75,7 @@ These commands need no running server. Make sure both finish without an error be
 Create `server/api/notes.post.ts`. This file is the route `POST /api/notes`. It checks the title, adds a row, and sends back the new row:
 
 ```ts [server/api/notes.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'h3'
+import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
 import { useDatabase } from 'vite-hub/database'
 
 export default defineEventHandler(async (event) => {
@@ -98,7 +102,7 @@ export default defineEventHandler(async (event) => {
 Create `server/api/notes.get.ts`. This route reads all notes, in ID order:
 
 ```ts [server/api/notes.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useDatabase } from 'vite-hub/database'
 
 export default defineEventHandler(async () => {

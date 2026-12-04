@@ -5,6 +5,7 @@ import { useRoute } from "vue-router";
 
 import { consoleDocumentStateColor, consoleDocumentStateLabel, consoleErrorMessage } from "../client/documents";
 import { resolveConsoleRouteName } from "../console-route";
+import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
 import { consoleSectionRouteName } from "../sections";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
@@ -12,6 +13,7 @@ import ConsoleRelativeTime from "./console-relative-time.vue";
 import type { ConsoleDocumentOverview, ConsoleDocumentState } from "../client/documents";
 import type { ConsoleDocumentCollection } from "../definitions";
 import ConsoleSection from "./console-section.vue";
+import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
 
 /**
@@ -53,13 +55,14 @@ function editorRoute(name: string) {
   <ConsolePageHeader :title="label" />
 
   <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
-    <UEmpty
+    <ConsoleState
       v-if="!error && !firstLoad && !singletons.length"
-      class="flex-1"
-      variant="naked"
       icon="i-lucide-settings-2"
       title="No singletons"
-      description="Define a singleton() in server/content.ts, such as settings.json, to edit it here."
+      description="A singleton is one document at a fixed path, such as site settings."
+      :prompt="consoleEmptyPrompt('singletons')"
+      fix="Define a `singleton()` in `server/content.ts`, such as `settings.json`, to edit it here."
+      :docs="consoleEmptyDocs('singletons')"
     />
     <div v-else class="vitehub-console-page grid gap-2">
       <UAlert

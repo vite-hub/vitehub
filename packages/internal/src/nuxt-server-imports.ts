@@ -13,12 +13,12 @@
  */
 export const viteHubServerImports = {
   agent: { "vite-hub/agent": ["runAgent", "streamAgent"] },
-  auth: { "vite-hub/auth/server": ["can", "requireAbility", "requireAuth", "requireAuthorization", "requireCaller", "useAuth", "withAnonymousAuthorization", "withAuth", "withAuthorization"] },
+  auth: { "vite-hub/auth/server": ["authMiddleware", "can", "requireAbility", "requireAuth", "requireAuthorization", "requireCaller", "useAuth", "withAnonymousAuthorization", "withAuth", "withAuthorization"] },
   blob: { "vite-hub/blob": ["blob"] },
   browser: { "vite-hub/browser": ["defineBrowser", "runBrowser"] },
   cache: { "vite-hub/cache": ["invalidateTag"] },
   channels: { "vite-hub/channels": ["defineChannel", "useChannel"] },
-  connections: { "vite-hub/connections": ["defineConnection"], "vite-hub/connections/server": ["useConnection"] },
+  connections: { "vite-hub/connections": ["defineConnection", "useConnection"] },
   database: { "vite-hub/database": ["db", "schema", "useDatabase"] },
   email: { "vite-hub/email": ["email"] },
   env: { "vite-hub/env": ["checkServiceToken", "requireServiceToken", "useServerEnv", "verifyWebhook"] },

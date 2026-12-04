@@ -36,7 +36,7 @@ A catalog code can give static or computed `data`, which stays in memory. Each f
 
 ### Return an error from a route
 
-`toResponse(error)` from `vite-hub/runtime` turns a `ResultError` into a JSON `Response` with `code`, `why`, and `fix`. The status is the `status` of the catalog code, such as 409 for a conflict, or 500 when the code has none. The body never has the `stack`, `cause`, or `data` of the error. Any other Nostics diagnostic gets the same body. A `ViteHubError` answers 500 with its `code` and its message as `why`. Any other `Error` answers 500 with [`RUNTIME_HIDDEN_ERROR`](/docs/runtime/diagnostics/runtime_hidden_error), because its message can name server details.
+`toResponse(error)` from `vite-hub/runtime` turns a `ResultError` into a JSON `Response` with `code`, `why`, and `fix`. The status is the `status` of the catalog code, such as 409 for a conflict, or 500 when the code has none. The body never has the `stack`, `cause`, or `data` of the error. Any other Nostics diagnostic gets the same body. A `ViteHubError` answers its `status`, such as 409 for `WORKSPACE_CONFLICT`, or 500 when it has none, with its `code` and its message as `why`. Any other `Error` answers 500 with [`RUNTIME_HIDDEN_ERROR`](/docs/runtime/diagnostics/runtime_hidden_error), because its message can name server details.
 
 In the body of a handler that has already authorized the caller to edit translations:
 
@@ -58,7 +58,7 @@ A package sets the status in its catalog with `defineErrors()`: `{ why, fix, sta
 A route can also `throw error`. ViteHub adds a Nitro error handler that answers a thrown `ResultError` or `ViteHubError` with the status of `toResponse(error)`. In development, the body is `{ code, why, fix }`. In production, the body is only `{ code }`, so the client gets a code to show or report, and the text stays in your server logs:
 
 ```ts
-import { defineHandler } from 'h3'
+import { defineHandler } from 'nitro/h3'
 import { kv } from 'vite-hub/kv'
 
 export default defineHandler(async () => {

@@ -10,6 +10,7 @@ import { docsErrorDiagnostics } from "../error-diagnostics.ts"
 import { resolveDependencies, workspacePackageDirs } from "./build.ts"
 
 import type { RunnableTutorialSource, WorkspaceVersions } from "./build.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 const SNAPSHOT_CONCURRENCY = 3
 
@@ -57,7 +58,6 @@ interface Manifest {
   optionalPeers: Set<string>
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value)
 const stringRecord = (value: unknown): Record<string, string> =>
   isRecord(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : {}
 

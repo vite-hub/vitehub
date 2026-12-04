@@ -5,6 +5,7 @@ import { promisify } from "node:util"
 
 import { parseSchema } from "../schema.ts"
 import { runtimeValueSchema, schemaModuleReference } from "./declarations.ts"
+import { isRuntimeEnvEntry, isRuntimeLiteralEntry, isRuntimeProviderEntry } from "./registry.ts"
 import { envValueTypeName, parseEnvValue, schemaContainsEnum } from "./values.ts"
 import { isViteHubError } from "@vite-hub/runtime"
 import { Diagnostic } from "nostics"
@@ -20,6 +21,7 @@ import type {
   EnvRuntimeConfigOptions,
   EnvRuntimeStaticValue,
   EnvRuntimeRegistry,
+  EnvRuntimeRegistryValue,
   EnvSource,
   EnvSourceContext,
   EnvValueSchema,
@@ -189,6 +191,24 @@ const canonicalKey = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 
 const builtInDeclarations = new WeakSet<object>()
 const builtInRegistryEntries = new WeakSet<object>()
+const packageDeclarations = new WeakMap<EnvVariableDeclaration, Record<string, string> | undefined>()
+const packageRegistryEntries = new WeakSet<object>()
+
+export function markPackageServerEnv(declaration: EnvVariableDeclaration, sourcePatterns?: Record<string, string>): EnvVariableDeclaration {
+  packageDeclarations.set(declaration, sourcePatterns)
+  return declaration
+}
+
+function isRuntimeRegistryGroup(value: EnvRuntimeRegistryValue): value is EnvRuntimeRegistry {
+  return !isRuntimeEnvEntry(value) && !isRuntimeLiteralEntry(value) && !isRuntimeProviderEntry(value)
+}
+
+export function deploymentServerEnvRegistry(registry: EnvRuntimeRegistry): EnvRuntimeRegistry {
+  return Object.fromEntries(Object.entries(registry).filter(([, value]) => !packageRegistryEntries.has(value)).map(([key, value]) => [
+    key,
+    isRuntimeRegistryGroup(value) ? deploymentServerEnvRegistry(value) : value,
+  ]))
+}
 
 /**
  * Mark the Server Env declarations that ViteHub features add, such as gateway preset values. A clash between an app
@@ -199,7 +219,7 @@ export function markBuiltInServerEnv(declarations: unknown, seen: WeakSet<object
     builtInDeclarations.add(declarations)
     return
   }
-  if (!isPlainRecord(declarations) || seen.has(declarations)) return
+  if (!isPlainRecordSafe(declarations) || seen.has(declarations)) return
   seen.add(declarations)
   for (const value of Object.values(declarations)) markBuiltInServerEnv(value, seen)
 }
@@ -210,7 +230,11 @@ function declarationDescription(declaration: EnvVariableDeclaration): { descript
 
 function registryEntry<TEntry extends object>(declaration: EnvVariableDeclaration, entry: TEntry): TEntry {
   if (builtInDeclarations.has(declaration)) builtInRegistryEntries.add(entry)
-  return entry
+  if (!packageDeclarations.has(declaration)) return entry
+  const sourcePatterns = packageDeclarations.get(declaration)
+  const configured = sourcePatterns ? { ...entry, sourcePatterns } : entry
+  packageRegistryEntries.add(configured)
+  return configured
 }
 
 function claimCanonicalName(owners: Map<string, EnvVariableClaim>, root: string, canonical: string | undefined, claim: EnvVariableClaim): void {
@@ -228,7 +252,7 @@ function assertUniqueBuildCanonicalNames(declarations: unknown, path: string, pr
       if (source.kind === "env" && source.canonical !== false) claimCanonicalName(owners, path, source.canonical, { builtIn: false, path: valuePath })
       return
     }
-    if (!isPlainRecord(value)) return
+    if (!isPlainRecordSafe(value)) return
     for (const [key, child] of Object.entries(value)) {
       visit(child, `${valuePath}.${key}`, canonicalKey.test(key) ? valuePrefix : false)
     }
@@ -239,14 +263,14 @@ function assertUniqueBuildCanonicalNames(declarations: unknown, path: string, pr
 function assertUniqueCanonicalNames(registry: EnvRuntimeRegistry, path: string): void {
   const owners = new Map<string, EnvVariableClaim>()
   const visit = (value: unknown, valuePath: string): void => {
-    if (!isPlainRecord(value)) return
+    if (!isPlainRecordSafe(value)) return
     const source = value.source
-    if (isPlainRecord(source) && source.kind === "env") {
+    if (isPlainRecordSafe(source) && source.kind === "env") {
       if (typeof source.canonical !== "string") return
       claimCanonicalName(owners, path, source.canonical, { builtIn: builtInRegistryEntries.has(value), path: valuePath })
       return
     }
-    if (value.kind === "literal" || isPlainRecord(source)) return
+    if (value.kind === "literal" || isPlainRecordSafe(source)) return
     for (const [key, child] of Object.entries(value)) visit(child, `${valuePath}.${key}`)
   }
   visit(registry, path)
@@ -283,7 +307,7 @@ async function resolveBuildConfigValue(
     return { diagnostics: [], value: declaration }
   }
 
-  if (!isPlainRecord(declaration)) {
+  if (!isPlainRecordSafe(declaration)) {
     throw invalidEnvDeclaration(path, `Invalid build declaration at ${path}. Use env(), a serializable static value, or a nested object.`)
   }
 
@@ -335,7 +359,7 @@ function buildRegistry(declarations: EnvRuntimeConfigOptions | undefined, path: 
   if (typeof declarations === "undefined") {
     return {}
   }
-  if (!isPlainRecord(declarations)) {
+  if (!isPlainRecordSafe(declarations)) {
     throw invalidEnvDeclaration(path, `Invalid runtime declaration at ${path}. Use env(), a serializable static value, or a nested object.`)
   }
   try {
@@ -345,7 +369,7 @@ function buildRegistry(declarations: EnvRuntimeConfigOptions | undefined, path: 
       if (isRuntimeStaticValue(value)) {
         return [key, { kind: "literal", value }]
       }
-      if (!isPlainRecord(value)) {
+      if (!isPlainRecordSafe(value)) {
         throw invalidEnvDeclaration(valuePath, `Invalid runtime declaration at ${valuePath}. Use env(), a serializable static value, or a nested object.`)
       }
       return [key, buildRegistry(value as EnvRuntimeConfigOptions, valuePath, canonicalKey.test(key) ? prefix : false, schemaModules)]
@@ -503,7 +527,7 @@ function validateBuildDeclarations(
   ancestors: Set<object> = new Set(),
 ): void {
   if (typeof declarations === "undefined") return
-  if (!isPlainRecord(declarations)) {
+  if (!isPlainRecordSafe(declarations)) {
     throw invalidEnvDeclaration(path, `Invalid declaration at ${path}. Use env(), a serializable static value, or a nested object.`)
   }
   if (ancestors.has(declarations)) {
@@ -566,14 +590,14 @@ function segmentToEnvParts(segment: string): string[] {
 
 function isEnvVariableDeclaration(value: unknown): value is EnvVariableDeclaration {
   try {
-    return isPlainRecord(value) && value.kind === "env-variable"
+    return isPlainRecordSafe(value) && value.kind === "env-variable"
   }
   catch {
     return false
   }
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
+function isPlainRecordSafe(value: unknown): value is Record<string, unknown> {
   try {
     if (typeof value !== "object" || value === null || Array.isArray(value)) {
       return false
@@ -629,7 +653,7 @@ function isBuildStaticValue(value: unknown, ancestors: Set<object> = new Set()):
 
 async function readPackageJson(rootDir: string): Promise<Record<string, unknown>> {
   const value: unknown = JSON.parse(await readFile(resolve(rootDir, "package.json"), "utf8"))
-  if (!isPlainRecord(value)) {
+  if (!isPlainRecordSafe(value)) {
     throw envErrorDiagnostics.ENV_R0012({ message: "package.json must contain an object." })
   }
   return value

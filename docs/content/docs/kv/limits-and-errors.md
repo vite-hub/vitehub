@@ -17,7 +17,7 @@ Each KV operation returns `[error, value]`. An error has these fields:
 - `cause`: the provider error.
 
 ```ts [server/api/settings.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { kv } from 'vite-hub/kv'
 
 export default defineEventHandler(async () => {
@@ -127,7 +127,7 @@ The serialized value is larger than 25 MiB, the Cloudflare KV limit. Store large
 
 ### KV_DATABASE_UNAVAILABLE
 
-A `database` store cannot reach its Database. Add a [Database Definition](/docs/database/configure) for the name in `database` (default `"default"` uses `server/databases/default.ts`). The driver needs Postgres, libSQL, or a native D1 binding or session. It does not support D1 over HTTP, including with `remote: true` in development. Use a supported client or select another KV driver.
+A `database` store cannot reach its Database. Add a [Database Definition](/docs/database/configure) for the name in `database` (default `"default"` uses `server/databases/default.ts`). The driver needs Postgres (postgres.js, node-postgres, or PGlite), libSQL, or a native D1 binding or session. It does not support D1 over HTTP, including with `remote: true` in development. Use a supported client or select another KV driver.
 
 ### KV_DENO_KV_UNAVAILABLE
 
@@ -143,7 +143,7 @@ In `vitehub()`, set `kv: true` for the default store, `kv: { driver: 'redis' }` 
 
 ### KV_INVALID_DRIVER
 
-`kv.driver` is not `cloudflare`, `database`, `deno-kv`, `fs-lite`, `redis`, or `upstash`. The former `cloudflare-kv-binding` is now `cloudflare`; `npx @vite-hub/codemods driver-key` renames it.
+`kv.driver` is not `cloudflare`, `database`, `deno-kv`, `fs-lite`, `redis`, or `upstash`. The former `cloudflare-kv-binding` is now `cloudflare`. Rename it by hand.
 
 ### KV_INVALID_REMOTE
 

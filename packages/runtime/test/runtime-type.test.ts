@@ -42,7 +42,6 @@ describe("Runtime representation guards", () => {
           return this.#status
         }
       }
-      // SAFETY: The test replaces the global class as srvx does on Node.js.
       globalThis.Response = ServerResponse as unknown as typeof Response
       expect(isRuntimeResponse(new ServerResponse(null, { status: 401 }))).toBe(true)
       expect(isRuntimeResponse(new native(null, { status: 401 }))).toBe(true)

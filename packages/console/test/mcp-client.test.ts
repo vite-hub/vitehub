@@ -7,18 +7,28 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from "@modelcontextprotocol/sdk/types.js"
 import { drizzle } from "drizzle-orm/libsql"
 import { migrate } from "drizzle-orm/libsql/migrator"
-import { afterAll, afterEach, beforeAll, describe, expect, expectTypeOf, it } from "vitest"
+import { afterAll, afterEach, beforeAll, describe, expect, expectTypeOf, it, vi } from "vitest"
 
+import { createConsoleApiKey } from "../src/api-keys.ts"
 import { resetConsoleMcp } from "../src/mcp-client.ts"
 import { databaseConsoleMcpRecords } from "../src/mcp-client-records.ts"
-import { answerConsoleMcpCall, consoleMcpCallProject, readConsoleMcpRequest } from "../src/mcp-client-rpc.ts"
+import { answerConsoleMcpCall, consoleMcpCompletionProject, readConsoleMcpRequest } from "../src/mcp-client-rpc.ts"
 import { consoleOutboundFetch } from "../src/outbound-fetch.ts"
 import { memberConsoleProject } from "../src/projects.ts"
+
+const session = vi.hoisted(() => ({ db: undefined as unknown, team: "team-1", user: "user-1" }))
+vi.mock("vite-hub/database", () => ({ useDatabase: () => ({ db: session.db }) }))
+vi.mock("vite-hub/auth/server", () => ({
+  withAuthorization: (_required: boolean, handler: (request: Request, authorization: unknown) => Promise<Response>) => (request: Request) =>
+    handler(request, { session: { activeOrganizationId: session.team }, user: { email: `${session.user}@example.com`, id: session.user, name: "Person" } }),
+}))
+vi.mock("#console-outbound-fetch", () => ({ consoleOutboundFetch: () => fetch }))
+const { default: mcpRoute } = await import("../server/routes/p/[id]/mcp-client.ts")
 
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import type * as AppWire from "../../vite-hub/src/console/runtime/mcp-client.ts"
-import type { ConsoleMcpScope, connectConsoleMcp, listConsoleMcp } from "../src/mcp-client.ts"
+import type { ConsoleMcpScope, completeConsoleMcp, connectConsoleMcp, listConsoleMcp } from "../src/mcp-client.ts"
 import type { ConsoleMcpRecords } from "../src/mcp-client-records.ts"
 import type * as ConsoleWire from "../src/mcp-client-types.ts"
 
@@ -28,11 +38,16 @@ const migrations = resolve(import.meta.dirname, "../server/databases/default/mig
 
 let origin = ""
 let requireOAuth = false
+let rotateRefreshTokens = false
+let keepRefreshTokens = false
+let keptAccessTokens = 0
+const refreshTokens = new Map<string, { person: string, used: boolean }>()
 let toolPages = 2
 const grants = new Map<string, string>()
 const sessions = new Map<string, StreamableHTTPServerTransport>()
 let initializeRequests = 0
 let otherOriginRequests = 0
+let toolCalls = 0
 
 async function readBody(request: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = []
@@ -59,9 +74,10 @@ function fixtureServer(person: string): Server {
     const tool = tools[page] ?? { ...tools[1], name: `tool-${page + 1}` }
     return { tools: [tool], ...(page + 1 < toolPages ? { nextCursor: `${sessionId}:${page + 1}` } : {}) }
   })
-  server.setRequestHandler(CallToolRequestSchema, async request => ({
-    content: [{ text: request.params.name === "whoami" ? person : String(request.params.arguments?.text), type: "text" }],
-  }))
+  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    toolCalls++
+    return { content: [{ text: request.params.name === "whoami" ? person : String(request.params.arguments?.text), type: "text" }] }
+  })
   return server
 }
 
@@ -103,10 +119,21 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
   }
   if (url.pathname === "/token") {
     const form = new URLSearchParams(await readBody(request))
+    if (form.get("grant_type") === "refresh_token") {
+      const grant = refreshTokens.get(form.get("refresh_token") ?? "")
+      if (!grant || grant.used) return json(response, 400, { error: "invalid_grant" })
+      if (keepRefreshTokens) {
+        for (const [token, person] of grants) if (person === grant.person && token.startsWith("token-")) grants.delete(token)
+        const token = `token-${grant.person}-kept-${++keptAccessTokens}`
+        grants.set(token, grant.person)
+        return json(response, 200, { access_token: token, expires_in: 3_600, token_type: "Bearer" })
+      }
+      grant.used = true
+      return json(response, 200, issueTokens(grant.person))
+    }
     const person = form.get("grant_type") === "authorization_code" ? grants.get(form.get("code") ?? "") : undefined
     if (!person || !form.get("code_verifier") || form.get("redirect_uri") !== redirectUrl) return json(response, 400, { error: "invalid_grant" })
-    grants.set(`token-${person}`, person)
-    return json(response, 200, { access_token: `token-${person}`, expires_in: 3_600, token_type: "Bearer" })
+    return json(response, 200, issueTokens(person))
   }
   if (url.pathname !== "/mcp") return json(response, 404, { error: "not_found" })
   const bearer = request.headers.authorization?.replace(/^Bearer /, "")
@@ -116,6 +143,17 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
   await fixtureServer(person).connect(transport)
   const body = request.method === "POST" ? JSON.parse(await readBody(request)) as unknown : undefined
   await transport.handleRequest(request, response, body)
+}
+
+function issueTokens(person: string): Record<string, unknown> {
+  if (!rotateRefreshTokens) {
+    grants.set(`token-${person}`, person)
+    return { access_token: `token-${person}`, expires_in: 3_600, token_type: "Bearer" }
+  }
+  const generation = refreshTokens.size + 1
+  grants.set(`token-${person}-${generation}`, person)
+  refreshTokens.set(`refresh-${person}-${generation}`, { person, used: false })
+  return { access_token: `token-${person}-${generation}`, expires_in: 3_600, refresh_token: `refresh-${person}-${generation}`, token_type: "Bearer" }
 }
 
 const http = createServer((request, response) => {
@@ -133,10 +171,15 @@ afterAll(() => new Promise<void>(done => http.close(() => done())))
 
 afterEach(async () => {
   requireOAuth = false
+  rotateRefreshTokens = false
+  keepRefreshTokens = false
+  keptAccessTokens = 0
   toolPages = 2
   grants.clear()
+  refreshTokens.clear()
   initializeRequests = 0
   otherOriginRequests = 0
+  toolCalls = 0
   await Promise.all(Array.from(sessions.values(), transport => transport.close()))
   sessions.clear()
   resetConsoleMcp()
@@ -154,7 +197,7 @@ async function database() {
 }
 
 function scopeOf(db: Awaited<ReturnType<typeof database>>["db"], overrides: Partial<ConsoleMcpScope> = {}): ConsoleMcpScope {
-  return { allowPrivate: true, appOrigin: origin, fetch, projectId: "project-1", records: databaseConsoleMcpRecords(db, secret), redirectUrl, userId: "user-1", ...overrides }
+  return { allowPrivate: true, appOrigin: origin, fetch, projectId: "project-1", records: databaseConsoleMcpRecords(db, secret), redirectUrl, teamId: "team-1", userId: "user-1", ...overrides }
 }
 
 let calls = 0
@@ -202,21 +245,132 @@ describe("Console MCP client", () => {
     const other = await call(scopeOf(db, { userId: "user-2" }), "mcp-client.complete", { code: "code-1", state })
     expect(other.error).toMatchObject({ code: "CONSOLE_MCP_AUTHORIZATION_FAILED", status: 404 })
     const finished = valueOf(await call(scope, "mcp-client.complete", { code: "code-1", state }))
-    expect(finished).toMatchObject({ auth: "oauth", status: "connected" })
-    const answer = valueOf(await call(scope, "mcp-client.call", { id: finished.id, tool: "whoami" }))
+    expect(finished).toMatchObject({ connection: { auth: "oauth", status: "connected" }, teamId: "team-1" })
+    const answer = valueOf(await call(scope, "mcp-client.call", { id: Object(finished.connection).id, tool: "whoami" }))
     expect(answer.result).toMatchObject({ content: [{ text: "Lucía", type: "text" }] })
   })
 
-  it("finishes a sign-in on the project in its state, when the browser opened another project since", async () => {
-    requireOAuth = true
-    const { db } = await database()
-    const started = valueOf(await call(scopeOf(db), "mcp-client.connect", { server: `${origin}/mcp` }))
-    const state = new URL(String(started.authorizationUrl)).searchParams.get("state")
-    grants.set("code-2", "Lucía")
-    const body = { a: [{ code: "code-2", state }], i: "complete", m: "mcp-client.complete", t: "q" }
-    expect(consoleMcpCallProject(body, "project-2")).toBe("project-1")
-    expect(consoleMcpCallProject({ ...body, m: "mcp-client.list" }, "project-2")).toBe("project-2")
-    expect(await answerConsoleMcpCall(body, scopeOf(db, { projectId: consoleMcpCallProject(body, "project-2") }))).toMatchObject({ r: { status: "connected" } })
+  it("reads the project of a sign-in from its state, and no project for other calls", () => {
+    const body = { a: [{ code: "code-2", state: "project-1.abc" }], i: "complete", m: "mcp-client.complete", t: "q" }
+    expect(consoleMcpCompletionProject(body)).toBe("project-1")
+    expect(consoleMcpCompletionProject({ ...body, a: [{ state: "abc" }] })).toBe("")
+    expect(consoleMcpCompletionProject({ ...body, m: "mcp-client.list" })).toBeUndefined()
+  })
+
+  describe("POST /p/<id>/mcp-client", () => {
+    async function signInStartedInTeamOne() {
+      requireOAuth = true
+      const { client, db } = await database()
+      session.db = db
+      await client.execute("INSERT INTO organization (id, name, slug, created_at) VALUES ('team-2', 'Other', 'other', 0), ('team-3', 'Empty', 'empty', 0)")
+      await client.execute("INSERT INTO console_projects (id, team_id, url, key_sealed, public_key, created_by, created_at) VALUES ('project-3', 'team-2', 'https://project-3.example.com', 'sealed', 'public', 'user-1', 0)")
+      await client.execute("INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES ('m-1', 'team-1', 'user-1', 'member', 0), ('m-2', 'team-2', 'user-1', 'owner', 0), ('m-3', 'team-3', 'user-1', 'owner', 0), ('m-4', 'team-2', 'user-2', 'owner', 0)")
+      const started = valueOf(await call(scopeOf(db), "mcp-client.connect", { server: `${origin}/mcp` }))
+      const state = new URL(String(started.authorizationUrl)).searchParams.get("state")
+      grants.set("code-2", "Lucía")
+      return { client, db, state }
+    }
+
+    function complete(project: string, state: string | null, headers: Record<string, string> = {}) {
+      return mcpRoute.fetch(new Request(`https://console.example.com/p/${project}/mcp-client`, {
+        body: JSON.stringify({ a: [{ code: "code-2", state }], i: "complete", m: "mcp-client.complete", t: "q" }),
+        headers: { "content-type": "application/json", "x-vitehub-console": "1", ...headers },
+        method: "POST",
+      }))
+    }
+
+    beforeAll(() => {
+      vi.stubEnv("VITEHUB_CONSOLE_SECRET", secret)
+      vi.stubEnv("VITEHUB_CONSOLE_ALLOW_PRIVATE", "true")
+    })
+    afterAll(() => vi.unstubAllEnvs())
+    afterEach(() => {
+      session.team = "team-1"
+      session.user = "user-1"
+    })
+
+    it.each([
+      ["a team with a ready app", "team-2", "project-3"],
+      ["a team without apps", "team-3", "project-1"],
+    ])("finishes a sign-in that started in team 1 after a switch to %s, and names team 1", async (_name, team, routeProject) => {
+      const { client, state } = await signInStartedInTeamOne()
+      session.team = team
+      const response = await complete(routeProject, state)
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ r: { connection: { auth: "oauth", status: "connected" }, teamId: "team-1" } })
+      const { rows } = await client.execute("SELECT project_id FROM console_mcp_connections")
+      expect(rows).toEqual([expect.objectContaining({ project_id: "project-1" })])
+    })
+
+    it("refuses the state to a person who is not a member of its project, and does not use it up", async () => {
+      const { state } = await signInStartedInTeamOne()
+      session.user = "user-2"
+      session.team = "team-2"
+      const refused = await complete("project-1", state)
+      expect(refused.status).toBe(404)
+      expect(await refused.json()).toMatchObject({ code: "CONSOLE_PROJECT_NOT_FOUND" })
+      session.user = "user-1"
+      expect((await complete("project-1", state)).status).toBe(200)
+    })
+
+    it("refuses a state of a project that the person can open but did not start the sign-in on", async () => {
+      const { client, state } = await signInStartedInTeamOne()
+      await client.execute("INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES ('m-5', 'team-1', 'user-2', 'member', 0)")
+      session.user = "user-2"
+      const refused = await complete("project-1", state)
+      expect(refused.status).toBe(404)
+      expect(await refused.json()).toMatchObject({ e: { code: "CONSOLE_MCP_AUTHORIZATION_FAILED" } })
+    })
+
+    it("refuses an API key, also one of the person who started the sign-in, and does not use up the state", async () => {
+      const { db, state } = await signInStartedInTeamOne()
+      for (const projectIds of [["project-1"], ["project-3"]]) {
+        const teamId = projectIds[0] === "project-1" ? "team-1" : "team-2"
+        const created = await createConsoleApiKey(db, { name: "CI", projectIds, teamId, userId: "user-1" })
+        const refused = await complete("project-1", state, { authorization: `Bearer ${created?.key}` })
+        expect(refused.status).toBe(403)
+        expect(await refused.json()).toMatchObject({ code: "CONSOLE_ACCESS_DENIED" })
+      }
+      expect((await complete("project-1", state)).status).toBe(200)
+    })
+
+    it("finishes a sign-in after the person left the team that is still active in the session", async () => {
+      const { client, state } = await signInStartedInTeamOne()
+      await client.execute("DELETE FROM member WHERE id = 'm-2'")
+      session.team = "team-2"
+      const response = await complete("project-3", state)
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ r: { connection: { status: "connected" }, teamId: "team-1" } })
+    })
+
+    it("still needs a member of the active team for calls that are not a sign-in", async () => {
+      const { client } = await signInStartedInTeamOne()
+      await client.execute("DELETE FROM member WHERE id = 'm-2'")
+      session.team = "team-2"
+      const refused = await mcpRoute.fetch(new Request("https://console.example.com/p/project-3/mcp-client", {
+        body: JSON.stringify({ a: [{}], i: "list", m: "mcp-client.list", t: "q" }),
+        headers: { "content-type": "application/json", "x-vitehub-console": "1" },
+        method: "POST",
+      }))
+      expect(refused.status).toBe(403)
+      expect(await refused.json()).toMatchObject({ code: "CONSOLE_TEAM_REQUIRED" })
+    })
+
+    it("refuses the state after the person left the team of its project", async () => {
+      const { client, state } = await signInStartedInTeamOne()
+      await client.execute("DELETE FROM member WHERE id = 'm-1'")
+      session.team = "team-2"
+      const refused = await complete("project-3", state)
+      expect(refused.status).toBe(404)
+      expect(await refused.json()).toMatchObject({ code: "CONSOLE_PROJECT_NOT_FOUND" })
+      const { rows } = await client.execute("SELECT project_id FROM console_mcp_connections")
+      expect(rows).toHaveLength(1)
+    })
+
+    it("refuses a state without a project instead of finishing it on the project of the route", async () => {
+      await signInStartedInTeamOne()
+      expect((await complete("project-1", "no-project")).status).toBe(404)
+    })
   })
 
   it("finds the project of a sign-in state through the person's membership of its team, not the open team", async () => {
@@ -252,6 +406,172 @@ describe("Console MCP client", () => {
     expect(raced).toBe(true)
     const stored = await records.connection("user-1", "project-1", id)
     expect(stored?.error).toBe("Changed by another request.")
+  })
+
+  describe("with two Console instances on one database", () => {
+    type ConsoleMcpModule = typeof import("../src/mcp-client.ts")
+
+    async function signInForRace(scope: ConsoleMcpScope): Promise<string> {
+      const started = valueOf(await call(scope, "mcp-client.connect", { server: `${origin}/mcp` }))
+      grants.set("code-4", "Lucía")
+      const state = new URL(String(started.authorizationUrl)).searchParams.get("state")
+      const finished = valueOf(await call(scope, "mcp-client.complete", { code: "code-4", state }))
+      const id: unknown = Object(finished.connection).id
+      if (typeof id !== "string") throw new Error("The sign-in reply did not include a connection ID.")
+      return id
+    }
+
+    interface Race {
+      otherRunsWhenFirstInstance: "reads" | "saves"
+      accessTokenExpires: "after" | "before"
+      connectionStays: boolean
+      other: (instance: ConsoleMcpModule, scope: ConsoleMcpScope, id: string) => Promise<unknown>
+    }
+    const races: Record<string, Race> = {
+      "keeps a rotated grant when the other instance saves only that it used the connection": {
+        otherRunsWhenFirstInstance: "reads",
+        accessTokenExpires: "after",
+        connectionStays: true,
+        other: (instance, scope, id) => instance.callConsoleMcpTool(scope, { id, tool: "whoami" }),
+      },
+      "keeps a rotated grant when the other instance fails to refresh the same grant": {
+        otherRunsWhenFirstInstance: "saves",
+        accessTokenExpires: "before",
+        connectionStays: true,
+        other: (instance, scope, id) => instance.callConsoleMcpTool(scope, { id, tool: "whoami" }).catch((error: unknown) => error),
+      },
+      "does not bring back a connection that the other instance disconnects during a refresh": {
+        otherRunsWhenFirstInstance: "saves",
+        accessTokenExpires: "before",
+        connectionStays: false,
+        other: (instance, scope, id) => instance.disconnectConsoleMcp(scope, { id }),
+      },
+    }
+
+    it.each(Object.entries(races))("%s", async (_name, race) => {
+      requireOAuth = true
+      rotateRefreshTokens = true
+      const { client, db } = await database()
+      const id = await signInForRace(scopeOf(db))
+      vi.resetModules()
+      const other: ConsoleMcpModule = await import("../src/mcp-client.ts")
+      const expire = () => grants.delete("token-Lucía-1")
+      if (race.accessTokenExpires === "before") expire()
+      const records = databaseConsoleMcpRecords(db, secret)
+      let raced = false
+      const once = async () => {
+        if (raced) return
+        raced = true
+        await race.other(other, scopeOf(db), id)
+        if (race.accessTokenExpires === "after") expire()
+      }
+      const racing: ConsoleMcpRecords = {
+        ...records,
+        connection: async (...args) => {
+          const connection = await records.connection(...args)
+          if (race.otherRunsWhenFirstInstance === "reads") await once()
+          return connection
+        },
+        save: async (connection) => {
+          if (race.otherRunsWhenFirstInstance === "saves") await once()
+          return records.save(connection)
+        },
+      }
+      const answer = valueOf(await call(scopeOf(db, { records: racing }), "mcp-client.call", { id, tool: "whoami" }))
+      expect(raced).toBe(true)
+      expect(answer.result).toMatchObject({ content: [{ text: "Lucía", type: "text" }] })
+      if (!race.connectionStays) {
+        expect((await client.execute("SELECT id FROM console_mcp_connections")).rows).toHaveLength(0)
+        return
+      }
+      const next = valueOf(await call(scopeOf(db), "mcp-client.call", { id, tool: "whoami" }))
+      expect(next.result).toMatchObject({ content: [{ text: "Lucía", type: "text" }] })
+      expect(Object(next.connection)).toMatchObject({ status: "connected" })
+      expect((await records.connection("user-1", "project-1", id))?.oauth?.tokens?.refresh_token).toBe("refresh-Lucía-2")
+    })
+
+    it("fails with a conflict, and does not run the tool again, when other saves win every retry of a rotated grant", async () => {
+      requireOAuth = true
+      rotateRefreshTokens = true
+      const { db } = await database()
+      const id = await signInForRace(scopeOf(db))
+      grants.delete("token-Lucía-1")
+      const records = databaseConsoleMcpRecords(db, secret)
+      const other = databaseConsoleMcpRecords(db, secret)
+      let otherSaves = 0
+      const racing: ConsoleMcpRecords = {
+        ...records,
+        save: async (connection) => {
+          const current = await other.connection("user-1", "project-1", id)
+          if (current && await other.save(current)) otherSaves++
+          return records.save(connection)
+        },
+      }
+      toolCalls = 0
+      const failed = await call(scopeOf(db, { records: racing }), "mcp-client.call", { id, tool: "whoami" })
+      expect(failed.error).toMatchObject({ code: "CONSOLE_MCP_SIGN_IN_NOT_SAVED", fix: expect.stringContaining("check its result"), status: 409 })
+      expect(toolCalls).toBe(1)
+      expect(otherSaves).toBeGreaterThan(5)
+      expect((await records.connection("user-1", "project-1", id))?.oauth?.tokens?.refresh_token).toBe("refresh-Lucía-1")
+    })
+
+    async function signedInRace(db: Awaited<ReturnType<typeof database>>["db"]) {
+      const id = await signInForRace(scopeOf(db))
+      grants.delete("token-Lucía-1")
+      vi.resetModules()
+      const other: ConsoleMcpModule = await import("../src/mcp-client.ts")
+      const records = databaseConsoleMcpRecords(db, secret)
+      const racingWith = (run: () => Promise<unknown>): ConsoleMcpRecords => {
+        let raced = false
+        return {
+          ...records,
+          save: async (connection) => {
+            if (!raced) {
+              raced = true
+              await run()
+            }
+            return records.save(connection)
+          },
+        }
+      }
+      return { id, other, racingWith, records }
+    }
+
+    it("keeps the newer access token when the other instance refreshed the same refresh token after this one", async () => {
+      requireOAuth = true
+      rotateRefreshTokens = true
+      const { db } = await database()
+      const { id, other, racingWith, records } = await signedInRace(db)
+      keepRefreshTokens = true
+      const racing = racingWith(() => other.callConsoleMcpTool(scopeOf(db), { id, tool: "whoami" }))
+      const answer = valueOf(await call(scopeOf(db, { records: racing }), "mcp-client.call", { id, tool: "whoami" }))
+      expect(answer.result).toMatchObject({ content: [{ text: "Lucía", type: "text" }] })
+      const stored = (await records.connection("user-1", "project-1", id))?.oauth?.tokens
+      expect(stored).toMatchObject({ access_token: "token-Lucía-kept-2", refresh_token: "refresh-Lucía-1" })
+      expect(grants.has(String(stored?.access_token))).toBe(true)
+    })
+
+    it("does not bring back the old grant after the other instance signs in as another account and that grant is cleared", async () => {
+      requireOAuth = true
+      rotateRefreshTokens = true
+      const { db } = await database()
+      const { id, other, racingWith, records } = await signedInRace(db)
+      const racing = racingWith(async () => {
+        const scope = scopeOf(db)
+        const started = await other.reconnectConsoleMcp(scope, { id, prompt: "login" })
+        grants.set("code-5", "Ana")
+        await other.completeConsoleMcp(scope, { code: "code-5", state: new URL(String(started.authorizationUrl)).searchParams.get("state") ?? "" })
+        const ana = (await records.connection("user-1", "project-1", id))?.oauth?.tokens
+        grants.delete(String(ana?.access_token))
+        refreshTokens.get(String(ana?.refresh_token))!.used = true
+        await other.callConsoleMcpTool(scope, { id, tool: "whoami" }).catch((error: unknown) => error)
+      })
+      const answer = valueOf(await call(scopeOf(db, { records: racing }), "mcp-client.call", { id, tool: "whoami" }))
+      expect(answer.result).toMatchObject({ content: [{ text: "Lucía", type: "text" }] })
+      const stored = await records.connection("user-1", "project-1", id)
+      expect(stored?.oauth?.tokens).toBeUndefined()
+      expect(stored?.status).toBe("signed-out")
+    })
   })
 
   it("reads all pages in one MCP session, and ends the session after the operation", async () => {
@@ -297,8 +617,18 @@ describe("Console MCP client", () => {
     const started = valueOf(await call(scope, "mcp-client.connect", { server: `${origin}/mcp` }))
     grants.set("code-3", "Lucía")
     const finished = valueOf(await call(scope, "mcp-client.complete", { code: "code-3", state: new URL(String(started.authorizationUrl)).searchParams.get("state") }))
-    expect(valueOf(await call(scope, "mcp-client.disconnect", { id: finished.id }))).toMatchObject({ revoked: false })
+    expect(valueOf(await call(scope, "mcp-client.disconnect", { id: Object(finished.connection).id }))).toMatchObject({ revoked: false })
     expect(otherOriginRequests).toBe(0)
+  })
+
+  it("calls the scope fetch as a plain function, as the Workers fetch requires", async () => {
+    const { db } = await database()
+    function workersFetch(this: unknown, ...args: Parameters<typeof fetch>): Promise<Response> {
+      if (this !== undefined && this !== globalThis) throw new TypeError("Illegal invocation: function called with incorrect `this` reference.")
+      return fetch(...args)
+    }
+    const connected = valueOf(await call(scopeOf(db, { fetch: workersFetch }), "mcp-client.connect", { server: "/mcp" }))
+    expect(connected.connection).toMatchObject({ status: "connected" })
   })
 
   it("refuses a private address when it connects, not only by host name", async () => {
@@ -356,6 +686,8 @@ describe("Console MCP wire types", () => {
     expectTypeOf<ConsoleWire.ConsoleMcpPage>().toEqualTypeOf<AppWire.ConsoleMcpPage>()
     expectTypeOf<Awaited<ReturnType<typeof listConsoleMcp>>>().toEqualTypeOf<AppWire.ConsoleMcpOverview>()
     expectTypeOf<Awaited<ReturnType<typeof connectConsoleMcp>>>().toEqualTypeOf<AppWire.ConsoleMcpConnectResult>()
+    expectTypeOf<ConsoleWire.ConsoleMcpCompletion>().toEqualTypeOf<AppWire.ConsoleMcpCompletion>()
+    expectTypeOf<Awaited<ReturnType<typeof completeConsoleMcp>>>().toEqualTypeOf<AppWire.ConsoleMcpCompletion>()
   })
 })
 

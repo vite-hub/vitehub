@@ -13,6 +13,7 @@ Vercel details stay in the config and output.
 | Feature | Default on the `vercel` host |
 | --- | --- |
 | Blob | Vercel Blob with OIDC (`BLOB_STORE_ID`), or `BLOB_READ_WRITE_TOKEN` off Vercel |
+| Browser | The remote Chromium at `BROWSER_CDP_URL`, such as Browserless or Browserbase |
 | KV | Upstash Redis with `KV_REST_API_URL` and `KV_REST_API_TOKEN` |
 | Queue | Vercel Queues |
 | Sandbox | Vercel Sandbox |
@@ -89,7 +90,7 @@ export default defineConfig({
 ::
 
 ::warning
-State on Vercel needs hosted stores. For Blob, use `driver: 'vercel'` with a connected store (`BLOB_STORE_ID`). For KV, use Upstash with `KV_REST_API_URL` and `KV_REST_API_TOKEN`, or set `kv: { driver: 'redis' }` for a Redis at `REDIS_URL`. Local filesystem stores work only in development.
+State on Vercel needs hosted stores. For Blob, use `driver: 'vercel'` with a connected store (`BLOB_STORE_ID`). For KV, use Upstash with `KV_REST_API_URL` and `KV_REST_API_TOKEN`, or set `kv: { driver: 'redis' }` for a Redis at `REDIS_URL`. `rateLimit: true` turns KV on and counts in that store, see [Rate Limit hosts](/docs/rate-limit/hosts#deploy-to-vercel). Local filesystem stores work only in development.
 ::
 
 Database Definitions own tables and identity. The Database integration selects the hosted connection for Vercel output. Declare Marketplace credentials as Runtime Env so the output reads them at runtime.

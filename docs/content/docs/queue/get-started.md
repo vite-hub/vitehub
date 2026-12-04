@@ -32,6 +32,10 @@ pnpm add @vite-hub/queue
 ::tutorial-step{title="Define the job"}
 ## Define the job
 
+:::copy-prompt
+Add a Queue Definition to this app in `server/queues/`, and install `@vite-hub/queue` if it is missing. Follow https://vitehub.dev/docs/queue/get-started#define-the-job
+:::
+
 Create `server/queues/welcome-email.ts`. The file name is the queue name, `welcome-email`.
 
 ```ts [server/queues/welcome-email.ts]
@@ -57,7 +61,7 @@ This handler only logs a line. In production, make your handler safe to run twic
 Create `server/api/welcome.post.ts` to handle `POST /api/welcome`:
 
 ```ts [server/api/welcome.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'h3'
+import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
 import { sendQueue } from 'vite-hub/queue'
 
 export default defineEventHandler(async (event) => {
@@ -95,7 +99,7 @@ The route returns `{ "status": "queued", "messageId": "..." }`, and the dev serv
 Processing welcome job <message-id> for dev@example.com
 ```
 
-When the handler throws a retryable error, the job runs again after 1, 2, and 4 seconds, up to 4 attempts in total. After that, it is a dead job that you can retry from the CLI.
+When the handler throws a retryable error, the job runs again after 10, 20, and 40 seconds, up to 4 attempts in total. Set `retries` in `defineQueue()` to change this. After the last attempt, it is a dead job that you can retry from the CLI.
 
 List saved jobs, inspect one, or retry a failed job from the CLI:
 
@@ -178,9 +182,9 @@ export default defineConfig({
 :::
 ::
 
-`pnpm dev` still runs the jobs in the dev server, now with the Cloudflare rules: after a retryable failure, the handler runs again at once. [Dev delivery](/docs/queue/limits-and-errors#dev-delivery) lists the rules.
+`pnpm dev` still runs the jobs in the dev server, now with the Cloudflare limits. Retries follow `retries` of the Queue Definition, as on Cloudflare. [Dev delivery](/docs/queue/limits-and-errors#dev-delivery) lists the rules.
 
-Install Wrangler, the Cloudflare CLI, to deploy and read the logs:
+Install Wrangler, the Cloudflare CLI, to deploy and read the logs. With pnpm 11 or later, first [set the Wrangler builds in `allowBuilds`](/docs/frameworks-hosts/cloudflare#install-wrangler).
 
 ```bash pm [commands/install-wrangler]
 pnpm add -D wrangler

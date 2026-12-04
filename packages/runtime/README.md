@@ -33,12 +33,9 @@ The package declares Node.js 24.15 or newer. Import the root entry for portable
 Runtime contracts. The `/operations` entry exports `defineOperation()`, its types,
 and the `vitehub: { operations }` contribution types of a Vite plugin.
 
-Trace payload inspection relies on the host's platform intrinsics. Load the
-Runtime before application code replaces platform methods. The Runtime captures
-`WebAssembly.Module.exports` at import time to recognize foreign modules even
-when that method is later replaced. It cannot recover the original intrinsic
-if the host replaces it before import; payload inspection is not an isolation
-boundary for code that can modify the host's JavaScript environment.
+Trace payload inspection uses the host's platform intrinsics, such as
+`WebAssembly.Module.exports` and the `SharedArrayBuffer` `byteLength` getter. It
+is not an isolation boundary for code that replaces these intrinsics.
 
 ViteHub packages use the private `/internal/node` entry. `createProcessReconciler()`
 lets a long-lived Node service coalesce event-driven work, run periodic repair, stop admission, and await
@@ -58,14 +55,20 @@ that owns stop signals gets `SIGTERM` or `SIGINT`, ViteHub runs every registered
 in parallel and keeps HTTP open. Each drain gets the shared budget from
 `VITEHUB_SHUTDOWN_DRAIN_MS` (default 0) and an `AbortSignal` that aborts when the
 budget ends. A drain that does not settle 15 seconds after the budget ends is
-reported as `timeout`. Then the server closes HTTP, Nitro runs its `close` hooks
-for up to 10 seconds, and the process exits once with code 0. Give the host a
-termination grace period longer than the budget plus 25 seconds. The Node, Bun, and
+reported as `timeout`. Then the server closes HTTP, ViteHub waits until Nitro's
+`close` hooks end, and the releases from `onShutdownRelease(name, release)` run
+for up to 5 seconds. Releases close what the drains and `close` hooks still use,
+such as the Postgres clients of the Database package. Registering a release also
+makes ViteHub handle stop signals. Then the process exits once with code 0. If server
+close fails, ViteHub logs the error and exits with code 1 without running releases.
+Give the host a termination grace period longer than the budget plus 25 seconds plus
+the time the `close` hooks take. The Node, Bun, and
 Deno server presets own stop signals. In development, during prerender, on
 serverless and Cloudflare hosts, and when the server's graceful shutdown is off,
 ViteHub does not handle signals; the drains run when the Nitro app calls its
-`close` hooks. `shutdownState()` (also `process.__vitehubShutdown`) shows the
-registered drains, the signal, and each drain result. The logs have the events
+`close` hooks, and releases do not run. `shutdownState()` (also
+`process.__vitehubShutdown`) shows the registered drains and releases, the signal,
+and each drain result. The logs have the events
 `shutdown.draining`, `shutdown.drained`, and `shutdown.exited`.
 
 ## Get a first result
@@ -340,7 +343,7 @@ if (lease) {
 On libSQL, pass `{ dialect: 'sqlite', query: async (sql, args) => (await client.execute({ sql, args })).rows }`. On `node:sqlite`, pass `{ dialect: 'sqlite', query: async (sql, params) => db.prepare(sql).all(...params) }`. A local libSQL `file:` client is for one process only. See the note on SQLite below.
 
 - `acquire(key, { ttl, owner? })` returns `[error, lease]`. `lease` is `null` when another caller holds the key. `ttl` is in seconds, like KV. Fractions are allowed. Leases are not reentrant: the same `owner` also gets `null`.
-- Each acquire gets a new random `id`. `lease.release()` and `lease.renew({ ttl? })` act only when the stored `id` is still this one. They return `false` when the lease expired and another caller took it. `renew()` updates `lease.expiresAt`.
+- Each acquire gets a new random `id`. `lease.release()` and `lease.renew({ ttl? })` act only when the stored `id` is still this one. `renew()` returns `false` when the lease expired, also when no other caller took the key, and `release()` returns `false` when another caller holds the key now. `renew()` updates `lease.expiresAt`. A renew never moves the end earlier. Use `release()` to end early.
 - `get(key)` returns the live lease with its `owner` and `expiresAt`, or `null`. Use it to inspect who holds a key.
 - `owner` is a label for inspection. Acquire does not compare it.
 - Errors: `RUNTIME_LEASE_INVALID_TTL` when `ttl` is not a positive number, and `RUNTIME_LEASE_FAILED` when the store fails. Read `error.cause` for the Database error.
@@ -384,6 +387,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.vitehub_leases TO lease_app
 | `@vite-hub/runtime`      | Context, capability, policy, approval, trace, lease, diagnostic, error, execution-authority, public URL, and host binding APIs |
 | `@vite-hub/runtime/operations` | `defineOperation()`, operation and plugin contribution types |
 | `@vite-hub/runtime/durability` | The `Durability` contract that each primitive reports, the boot table, and the instance check |
+| `@vite-hub/runtime/event-loop` | `watchEventLoop()`, which logs when a Node process stops running its event loop |
 | `@vite-hub/runtime/internal/node` | Node process observations, reconciliation, and graceful-drain lifecycle primitives                  |
 | `@vite-hub/runtime/internal/shutdown` | Shared host shutdown: drain registration, stop signal handling, and shutdown state            |
 

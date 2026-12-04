@@ -14,6 +14,7 @@ import { mcpOAuth, serveMcpOAuthDiscovery, verifyMcpRequest } from "vite-hub/aut
 import { createMcpHandler } from "@vite-hub/mcp/runtime"
 import { readConsolePublicKeys, verifyConsoleSignature } from "@vite-hub/internal/console-signature"
 
+import { authorizeHostedComments, handleHostedCommentsApi, redeemHostedComments } from "../src/hosted-comments.ts"
 import { consoleSchema } from "../src/projects.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 
@@ -100,7 +101,6 @@ beforeAll(async () => {
     plugins: [organization({ creatorRole: "owner" }), ...mcpOAuth({ loginPage: "/oauth", resource })],
     secret: "test-secret-at-least-32-bytes-long",
   })
-  // SAFETY: The instance has the JWT and OAuth provider endpoints of mcpOAuth().
   auth = instance as unknown as typeof auth
   const ids: Record<string, string> = {}
   for (const name of ["ada", "bob"]) {
@@ -175,7 +175,6 @@ async function rpc(server: typeof publicServer, path: string, method: string, pa
     headers: { "accept": "application/json, text/event-stream", "content-type": "application/json", "mcp-protocol-version": "2025-11-25", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     method: "POST",
   })
-  // SAFETY: The MCP handler reads only `req` and `url`, and passes the event to the tools, which do not read it.
   const response = await server({ req, url: new URL(req.url) } as unknown as H3Event)
   return { response, body: response.status === 200 ? await response.json() as Answer : undefined }
 }
@@ -249,12 +248,66 @@ describe("ViteHub MCP at /mcp/account", () => {
     expect((await call("list_apps", {}, tokens.ada)).body!.result.structuredContent).toMatchObject({ apps: [] })
   })
 
+  it.each([
+    ["http://localhost:4742", "CONSOLE_PROJECT_URL_PRIVATE: localhost is a private address.", "Link a public https:// URL"],
+    ["ftp://app.example.com", "CONSOLE_PROJECT_URL_INVALID: \"ftp://app.example.com\" is not a project URL.", "Use the https:// URL of the app"],
+  ])("includes the reason and fix when link_app rejects %s", async (url, reason, fix) => {
+    const { body } = await call("link_app", { url }, tokens.ada)
+    expect(body!.result).toMatchObject({ isError: true })
+    const text = body!.result.content[0]?.text
+    expect(text).toContain(reason)
+    expect(text).toContain(`Fix: ${fix}`)
+  })
+
   it("registers a site for Hosted Comments with kind: \"site\"", async () => {
     const { body } = await call("link_app", { kind: "site", url: "https://docs.example.com" }, tokens.ada)
     const site = body!.result.structuredContent as { app: { id: string }, script: string }
     expect(site.app).toMatchObject({ keyVariable: null, publicKey: null })
     expect(site.script).toBe(`<script type="module" src="${origin}/hosted-comments.js" data-vitehub-comments="${site.app.id}"></script>`)
     await call("unlink_app", { id: site.app.id, deleteHostedComments: true }, tokens.ada)
+  })
+
+  it("reads and resolves the Hosted Comments of a site with the comment operations of an app", async () => {
+    const { body } = await call("link_app", { kind: "site", url: "https://docs.example.com" }, tokens.ada)
+    const { id } = (body!.result.structuredContent as { app: { id: string } }).app
+    try {
+      const db = state.db as Awaited<ReturnType<typeof migrate>>
+      const [bob] = await db.select().from(authSqliteSchema.user).where(eq(authSqliteSchema.user.email, "bob@example.com"))
+      const verifier = randomBytes(32).toString("base64url")
+      const challenge = createHash("sha256").update(verifier).digest("base64url")
+      const authorized = await authorizeHostedComments(new Request(`${origin}/comments/${id}/authorize?challenge=${challenge}`), { db, userId: bob!.id })
+      const code = new URL(authorized.headers.get("location")!).hash.replace(/^#vhc=/, "")
+      const embed = { "content-type": "application/json", "origin": origin, "sec-fetch-site": "same-origin" }
+      const redeemed = await redeemHostedComments(new Request(`${origin}/comments/${id}/redeem`, { body: JSON.stringify({ code, verifier }), headers: embed, method: "POST" }), { db })
+      const { token } = await redeemed.json() as { token: string }
+      const created = await handleHostedCommentsApi(new Request(`${origin}/comments/${id}/api/threads`, { body: JSON.stringify({ anchor: { kind: "page" }, body: "Typo here", page: "/guide" }), headers: { ...embed, authorization: `Bearer ${token}` }, method: "POST" }), { db })
+      const { data: thread } = await created.json() as { data: { id: string } }
+      const reply = await handleHostedCommentsApi(new Request(`${origin}/comments/${id}/api/threads/${thread.id}/comments`, { body: JSON.stringify({ body: "In the heading" }), headers: { ...embed, authorization: `Bearer ${token}` }, method: "POST" }), { db })
+      expect(reply.status).toBe(200)
+
+      const threads = await call("read_operation", { id, operation: "comments.threads" }, tokens.bob)
+      expect(threads.body!.result).toMatchObject({ isError: false, structuredContent: { status: "open", threads: [{ id: thread.id, page: "/guide", comment: "Typo here", author: "bob" }] } })
+      const full = await call("read_operation", { id, input: { threadId: thread.id }, operation: "comments.get" }, tokens.bob)
+      expect(full.body!.result).toMatchObject({ isError: false, structuredContent: { id: thread.id, status: "open", messages: [{ body: "Typo here" }, { body: "In the heading" }] } })
+      const listed = (await call("list_operations", { id }, tokens.bob)).body!.result.structuredContent as { operations: Array<{ name: string }> }
+      expect(listed.operations.map(operation => operation.name)).toEqual(["comments.threads", "comments.get", "comments.reply", "comments.resolve", "comments.reopen"])
+      const readOnly = await call("read_operation", { id, input: { threadId: thread.id, reply: "Fixed" }, operation: "comments.resolve" }, tokens.bob)
+      expect(readOnly.body!.result).toMatchObject({ content: [{ text: "comments.resolve changes data, and read_operation runs only reads and dry runs. Use run_operation." }], isError: true })
+      const resolved = await call("run_operation", { id, input: { threads: [{ threadId: thread.id, reply: "Fixed in abc123" }] }, operation: "comments.resolve" }, tokens.ada)
+      expect(resolved.body!.result.isError).toBe(false)
+      expect(JSON.parse(resolved.body!.result.content[0]!.text)).toMatchObject([{ id: thread.id, status: "resolved", messages: [{ body: "Typo here" }, { body: "In the heading" }, { body: "Fixed in abc123", author: { name: "ada" } }] }])
+      expect((await call("run_operation", { id, input: { threadId: thread.id }, operation: "comments.reopen" }, tokens.ada)).body!.result).toMatchObject({ content: [{ text: expect.stringContaining("run_destructive_operation with confirm: true") }], isError: true })
+      const reopened = await call("run_destructive_operation", { confirm: true, id, input: { threadId: thread.id }, operation: "comments.reopen" }, tokens.ada)
+      expect(reopened.body!.result).toMatchObject({ isError: false, structuredContent: { id: thread.id, status: "open" } })
+      const replied = await call("run_operation", { id, input: { threadId: thread.id, body: "Which word?" }, operation: "comments.reply" }, tokens.bob)
+      expect(replied.body!.result).toMatchObject({ isError: false, structuredContent: { id: thread.id } })
+      const unsupported = await call("read_operation", { id, operation: "kv.list" }, tokens.bob)
+      expect(unsupported.body!.result).toMatchObject({ content: [{ text: expect.stringContaining("CONSOLE_SITE_OPERATION_UNSUPPORTED") }], isError: true })
+      expect(appCalls).toEqual([])
+    }
+    finally {
+      await call("unlink_app", { id, deleteHostedComments: true }, tokens.ada)
+    }
   })
 
   it("signs operations for the person as the mcp surface, and keeps the app's MCP rules", async () => {

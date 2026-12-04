@@ -25,10 +25,7 @@ import { defineConnection } from "@vite-hub/connections";
 import { google } from "@vite-hub/connections/google";
 
 export default defineConnection({
-  provider: google({
-    clientId: () => process.env.GOOGLE_CLIENT_ID,
-    clientSecret: () => process.env.GOOGLE_CLIENT_SECRET,
-  }),
+  provider: google(),
   scopes: ["https://www.googleapis.com/auth/gmail.modify"],
   api: { gmail: ["users.labels.*", "users.messages.list", "users.messages.modify"] },
   access: {
@@ -37,6 +34,8 @@ export default defineConnection({
   },
 });
 ```
+
+`google()` reads `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. ViteHub declares both keys in Server Env, with the secret marked, so `vitehub env list` and the Console show them. When a key has no value, connecting throws `CONNECTIONS_INVALID_DEFINITION` with the variable name. Pass `clientId` or `clientSecret` to use other values.
 
 Connection names may include punctuation, spaces, Unicode, and nested paths. They must not exceed 501 characters, including path separators, so the default Env key fits its 512-character limit.
 
@@ -47,7 +46,7 @@ A provider with an `mcp` endpoint can leave out the endpoints and `clientId`. Vi
 ## Call the API
 
 ```ts
-import { useConnection } from "@vite-hub/connections/server";
+import { useConnection } from "@vite-hub/connections";
 
 const gmail = useConnection("google", { actor: "schedule:gmail" }).gmail;
 const [error, result] = await gmail.users.labels.list({ userId: "me" });
@@ -243,6 +242,8 @@ See the [Connections documentation](https://vitehub.dev/docs/connections).
 Connection stores must implement `state.putForToken(state, revision)` as an atomic write that succeeds only while the encrypted token has that revision. A `null` revision requires the token to be absent. OAuth, refresh, and revocation use this check so older work cannot replace newer Connection metadata.
 
 An approved write that was sent to the provider can have an uncertain outcome after a lost response, a provider server error, or a local persistence failure. The runtime reports `CONNECTIONS_EXECUTION_UNKNOWN` and never replays that approval. Check the provider before requesting another approval. The management HTTP handler returns status 409 for this error.
+
+A `400 invalid_token` from Google's revocation endpoint counts as confirmed revocation. Any other `4xx` except `408` throws `CONNECTIONS_PROVIDER_FAILED`, keeps the stored credential and Connection state unchanged, and releases the mutation lease so you can revoke or connect again. A `408`, a `5xx`, or a timeout leaves the outcome uncertain, so the lease stays.
 
 After confirmed provider revocation, local recovery reads the current token revision. A persisted revoked marker restores `revoked` state. If the original token remains, recovery marks it `reauth_required` and retains its mutation fence. A newer replacement token is not changed.
 

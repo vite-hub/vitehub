@@ -1,3 +1,4 @@
+import { isRuntimeRecord } from "./runtime-type.ts"
 import type {
   AgentAdapterMetadataContext,
   AgentGatewayModel,
@@ -6,11 +7,7 @@ import type {
 } from "../types.ts"
 import type { LanguageModel } from "ai"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { emulatedLanguageModel, emulatedModelApi, emulatedModelObject, resolveModelEmulation } from "./agent-emulation.ts"
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
+import { emulatedLanguageModel, emulatedModelApi, emulatedModelObject, missingKeyEmulatorUrl, resolveModelEmulation } from "./agent-emulation.ts"
 
 function isLanguageModel(value: Record<string, unknown>): boolean {
   return typeof value.doGenerate === "function"
@@ -21,7 +18,7 @@ function isLanguageModel(value: Record<string, unknown>): boolean {
 
 export function gatewayModelDescriptor(model: AgentModelInput): AgentGatewayModel | undefined {
   if (typeof model === "string") return { id: model }
-  if (!isRecord(model)) return
+  if (!isRuntimeRecord(model)) return
   const record = model as Record<string, unknown>
   if (isLanguageModel(record)) return
   if (typeof record.id !== "string") return
@@ -55,7 +52,8 @@ function gatewayApiKey<TRuntimeConfig extends AgentRuntimeConfig>(
 
 /**
  * The language model of an Agent model input. Every model entry point calls it. With `VITEHUB_MODELS=emulate`, it
- * returns a model on the AI emulator and reads no credential, or it fails for a model that it cannot send there.
+ * returns a model on the AI emulator and reads no credential, or it fails for a model that it cannot send there. In dev,
+ * a model ID without an AI Gateway key goes to the emulator that `vite dev` started.
  */
 export async function materializeAgentModel<TRuntimeConfig extends AgentRuntimeConfig>(
   model: AgentModelInput,
@@ -73,6 +71,8 @@ export async function materializeAgentModel<TRuntimeConfig extends AgentRuntimeC
   // `ai` re-exports the gateway it depends on. A separate @ai-sdk/gateway import can resolve a second copy.
   const { createGateway } = await import("ai")
   const apiKey = gatewayApiKey(descriptor.apiKey, context)
+  const fallbackUrl = !apiKey && missingKeyEmulatorUrl(context)
+  if (fallbackUrl) return await emulatedLanguageModel(id, emulatedModelApi(id), context, fallbackUrl)
   return (apiKey ? createGateway({ apiKey }) : createGateway())(id)
 }
 

@@ -1,6 +1,7 @@
 import vm from "node:vm"
 import { describe, expect, it, vi } from "vitest"
-import { resolveAgentCapabilities, snapshotCapabilityData } from "../src/capability-runtime.ts"
+import { resolveAgentCapabilities } from "../src/capability-runtime.ts"
+import { snapshotCapabilityData } from "../src/internal/capability-data-snapshot.ts"
 
 function runtime() {
   return { capabilities: {}, memo: vi.fn(), runtime: "unknown" as const, runtimeConfig: {}, waitUntil: vi.fn() }

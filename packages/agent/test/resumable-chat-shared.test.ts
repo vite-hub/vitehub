@@ -34,10 +34,10 @@ type Handler = ReturnType<typeof createChannelChatRouteHandler>
 function createChatRequests() {
   const id = randomUUID()
   return (method: "DELETE" | "GET" | "POST", messageId = "message-1"): Request => {
-    const query = method === "GET" ? `?id=${id}` : method === "DELETE" ? `?id=${id}&messageId=${messageId}` : ""
+    const query = method === "GET" ? `?id=${id}` : method === "DELETE" ? `?id=${id}&submissionId=${messageId.replace("message", "submission")}` : ""
     return new Request(`https://example.com/_vitehub/agents/support/chat${query}`, {
       ...(method === "POST"
-        ? { body: JSON.stringify({ id, messageId, messages: [{ id: messageId, parts: [{ text: "hello", type: "text" }], role: "user" }] }) }
+        ? { body: JSON.stringify({ id, messageId, messages: [{ id: messageId, parts: [{ text: "hello", type: "text" }], role: "user" }], submissionId: messageId.replace("message", "submission") }) }
         : {}),
       headers: { "content-type": "application/json", "x-user": "user-1" },
       method,
@@ -47,7 +47,6 @@ function createChatRequests() {
 
 function sharedHandler(invocations: AgentInvocationsSetting, run: (context: AgentRunContext) => Response | Promise<Response>): Handler {
   return createChannelChatRouteHandler(
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     defineAgent({ capabilities: [defineChatCapability()], driver: { run }, invocations }) as never,
     {
       admission: { authenticate: ({ request }) => request.headers.get("x-user") || false },
@@ -286,7 +285,7 @@ describe.skipIf(!url)("shared resumable chat on a Postgres server", () => {
   const nodePostgres = (track = true) => {
     const definition = defineDatabase({ connection: { url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_SHARED_CHAT_DATABASE_URL" } } }, dialect: "postgresql", driver: "node-postgres", schema: {} })
     const db = createNodePostgresDatabase(definition, { binding: "DB" })
-    if (track) pools.push(Reflect.get(db, "$client"))
+    if (track) pools.push(db.$client as { end: () => Promise<void> })
     return db
   }
   const scopedUrl = (name: string) => {
@@ -343,7 +342,7 @@ describe.skipIf(!url)("shared resumable chat on a Postgres server", () => {
     await expect(first.query("SELECT current_schema() AS schema")).resolves.toEqual([{ schema }])
     process.env.VITEHUB_TEST_SHARED_CHAT_DATABASE_URL = scopedUrl("pg_catalog")
     try {
-      pools.push(Reflect.get(proxy, "$client"))
+      pools.push(proxy.$client as { end: () => Promise<void> })
       const second = databaseChatStreamSql()
       expect(second).not.toBe(first)
       await expect(second.query("SELECT current_schema() AS schema")).resolves.toEqual([{ schema: "pg_catalog" }])

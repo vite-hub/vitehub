@@ -40,7 +40,8 @@ function originOf(url: string): string | undefined {
 /**
  * The frame of the hosted Comments embed at `/comments/<projectId>/embed`. Only the origin of the registered project URL
  * may embed it, and the frame script answers only that origin. The page holds no credential: the frame script keeps the
- * sign-in in its own tab storage.
+ * sign-in in its own tab storage. Its `data-vitehub-page-tools` data block keeps the Console's own page tools out of
+ * the frame, whose policy allows no inline script.
  */
 export async function serveCommentsEmbed(request: Request, db: ConsoleDatabase): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { headers: { allow: "GET, HEAD" }, status: 405 })
@@ -56,7 +57,7 @@ export async function serveCommentsEmbed(request: Request, db: ConsoleDatabase):
   const [project] = await db.select({ id: consoleProjects.id, url: consoleProjects.url }).from(consoleProjects).where(eq(consoleProjects.id, id)).limit(1)
   const origin = project ? originOf(project.url) : undefined
   if (!project || !origin) return refused(404, "No project has this id.")
-  const html = `<!doctype html><html data-origin="${attribute(origin)}" data-project="${attribute(project.id)}"><head><meta charset="utf-8"><title>ViteHub Comments</title><script type="module" src="${commentsEmbedFrameScript}"></script></head></html>`
+  const html = `<!doctype html><html data-origin="${attribute(origin)}" data-project="${attribute(project.id)}"><head><meta charset="utf-8"><title>ViteHub Comments</title><script type="module" src="${commentsEmbedFrameScript}"></script><script type="application/json" data-vitehub-page-tools></script></head></html>`
   return new Response(request.method === "HEAD" ? null : html, {
     headers: {
       ...isolation,

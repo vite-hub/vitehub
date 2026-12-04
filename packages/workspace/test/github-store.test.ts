@@ -969,7 +969,6 @@ describe("GitHub workspace store", () => {
   });
 
   it("preserves binary sizes for cross-realm writes", async () => {
-    // SAFETY: The isolated expression constructs a Uint8Array in a separate VM realm.
     const content = runInNewContext("new Uint8Array([0, 1, 2, 255])") as Uint8Array;
     const bytes = new Uint8Array(content);
     const sha = gitBlobSha(bytes);
@@ -1275,6 +1274,21 @@ describe("GitHub workspace store", () => {
     expect(fake.tree("main")).toContainEqual(expect.objectContaining({ mode: "100755", path: ".vitehub/workspaces/docs/bin/tool.sh" }));
   });
 
+  it("publishes a regular copy over an executable without inheriting its mode", async () => {
+    seedRemote(".vitehub/workspaces/docs/tool.sh", "same bytes", "100755");
+    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
+    const { createWorkspace } = await import("../src/core/workspace.ts");
+    const { copyWorkspacePath } = await import("../src/fs-ops.ts");
+    const store = createGitHubWorkspaceStore({ driver: "github", repo: "onmax/repo", root: ".vitehub/workspaces/<workspace>", token: "token" }, "docs");
+    const workspace = createWorkspace({ name: "docs", store });
+    await workspace.writeFile("draft.sh", "same bytes");
+
+    await copyWorkspacePath(workspace, "draft.sh", "tool.sh", true);
+    await workspace.snapshot({ name: "copy tool" });
+
+    expect(fake.tree("main")).toContainEqual(expect.objectContaining({ mode: "100644", path: ".vitehub/workspaces/docs/tool.sh" }));
+  });
+
   it("keeps writes that start during a snapshot for the next checkpoint", async () => {
     const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
     const store = createGitHubWorkspaceStore(
@@ -1422,7 +1436,7 @@ describe("GitHub workspace store", () => {
     expect(fake.tree("main").map(entry => entry.path)).toEqual([".vitehub/workspaces/docs/index.md"]);
   });
 
-  it("drops a Queue job's staged writes when its HTTP response requests a retry", async () => {
+  it.each(["HTTP failure", "timeout"])("drops a Queue job's staged writes after %s", async (failure) => {
     seedRemote(".vitehub/workspaces/docs/index.md", "# Index\n");
     const { mkdtemp, rm } = await import("node:fs/promises");
     const { tmpdir } = await import("node:os");
@@ -1434,22 +1448,33 @@ describe("GitHub workspace store", () => {
       store: { driver: "github", repo: "onmax/repo", root: ".vitehub/workspaces/<workspace>", token: "token" },
     };
     const base = await mkdtemp(join(tmpdir(), "workspace-failed-queue-"));
+    const staged = vi.fn();
     vi.spyOn(console, "error").mockImplementation(() => {});
     const engine = createLocalQueueEngine({
       base,
-      load: async () => ({ handler: async () => {
-        await createWorkspace(definition).writeFile("mirror/record.md", "half synced\n");
-        return new Response(null, { status: 503 });
-      } }),
+      load: async () => ({
+        timeout: failure === "timeout" ? "250ms" : undefined,
+        handler: async () => {
+          await createWorkspace(definition).writeFile("mirror/record.md", "half synced\n");
+          staged();
+          if (failure === "timeout") await new Promise(() => {});
+          return new Response(null, { status: 503 });
+        },
+      }),
       missing: () => new Error("Missing queue"),
       retryDelayMs: () => 60_000,
     });
     try {
       await engine.enqueue("mirror", [{ id: "failed-sync", payload: {} }]);
       await vi.waitFor(async () => {
-        expect((await engine.jobs())[0]).toMatchObject({ attempts: 1, state: "pending", error: expect.anything() });
+        expect((await engine.jobs())[0]).toMatchObject({
+          attempts: 1,
+          state: "pending",
+          error: failure === "timeout" ? { code: "QUEUE_JOB_TIMEOUT" } : expect.anything(),
+        });
         expect((await engine.status()).queues.mirror?.running).toBe(0);
       });
+      expect(staged).toHaveBeenCalledOnce();
       const workspace = createWorkspace(definition);
       await expect(workspace.exists("mirror/record.md")).resolves.toBe(false);
       await workspace.snapshot({ name: "next sync" });

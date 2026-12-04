@@ -9,13 +9,14 @@ import { cloudflareRateLimitDriver } from "./drivers/cloudflare.ts"
 import { getCloudflareRateLimitBindingName, isCloudflareRateLimitWindow } from "./integrations/cloudflare.ts"
 import { createRateLimiter } from "./limiter.ts"
 import { declaredRateLimitPolicy, normalizeRateLimitPolicy, rateLimitPolicyKeys } from "./policy.ts"
-import { getRuntimeRateLimiter, resolveRateLimitDriver } from "./runtime/state.ts"
+import { getRuntimeRateLimiter, isRateLimitPrerender, resolveRateLimitDriver } from "./runtime/state.ts"
 
 import type { Result, ResultError, ViteHubContext } from "@vite-hub/runtime"
 import type { Diagnostic } from "nostics"
 import type { CloudflareRateLimitBinding } from "./drivers/cloudflare.ts"
 import type { CheckRateLimitErrorCode, CheckRateLimitOptions, RateLimitDecision, RateLimiter, RateLimitPolicy, RateLimitRefundResult, RateLimitRequest, RateLimitRequestEvent, RateLimitRuntimeConfig, RefundRateLimitErrorCode, RequireRateLimitOptions } from "./types.ts"
 import { rateLimitErrorDiagnostics } from "./error-diagnostics.ts"
+import { isObject } from "@vite-hub/internal/object"
 
 const guardOptionKeys = {
   checkRateLimit: new Set([...rateLimitPolicyKeys, "key"]),
@@ -31,10 +32,6 @@ interface RateLimitRequestScope {
   clientAddress?: string
   cloudflareEnv?: Record<string, unknown>
   headers: RateLimitRequest["headers"]
-}
-
-function isObject(value: unknown): value is object {
-  return value !== null && typeof value === "object"
 }
 
 function isWebRequest(value: unknown): value is Request {
@@ -104,12 +101,11 @@ interface RateLimitCall {
   scope: RateLimitRequestScope
 }
 
-async function resolveRateLimitCall(
-  event: RateLimitRequestEvent,
+function validateRateLimitCall(
   name: string,
   options: CheckRateLimitOptions,
   guard: keyof typeof guardOptionKeys,
-): Promise<Result<RateLimitCall, "RATE_LIMIT_R0013">> {
+) {
   const id = typeof name === "string" ? name.trim() : ""
   if (!id) {
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0010({ message: `\`${guard}()\` requires a non-empty stable ID.` })
@@ -124,15 +120,23 @@ async function resolveRateLimitCall(
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0012({ message: `\`${guard}()\` key must be a non-empty string.` })
   }
 
-  const resolved = normalizeRateLimitPolicy(options)
+  return { id, policy: normalizeRateLimitPolicy(options) }
+}
+
+async function resolveRateLimitCall(
+  event: RateLimitRequestEvent,
+  { id, policy }: ReturnType<typeof validateRateLimitCall>,
+  options: CheckRateLimitOptions,
+  guard: keyof typeof guardOptionKeys,
+): Promise<Result<RateLimitCall, "RATE_LIMIT_R0013">> {
   const driver = await resolveRateLimitDriver()
   const scope = getRequestScope(event)
   const key = options.key ?? getRequestKey(scope, driver) ?? (getViteHubTestMode() ? "test-client" : undefined)
   if (!key) {
     return [checkError("RATE_LIMIT_R0013", `[vitehub] \`${guard}()\` could not determine a request key. Pass key when limiting by user or tenant or when the request has no client address.`), undefined]
   }
-  const counter = driver === "cloudflare" && !isCloudflareRateLimitWindow(resolved.windowMs) ? "kv" : driver
-  return [undefined, { counter, id, key, policy: declaredRateLimitPolicy(resolved), scope }]
+  const counter = driver === "cloudflare" && !isCloudflareRateLimitWindow(policy.windowMs) ? "kv" : driver
+  return [undefined, { counter, id, key, policy: declaredRateLimitPolicy(policy), scope }]
 }
 
 async function consumeRateLimit(
@@ -141,7 +145,12 @@ async function consumeRateLimit(
   options: CheckRateLimitOptions,
   guard: "checkRateLimit" | "requireRateLimit",
 ): Promise<Result<RateLimitDecision, CheckRateLimitErrorCode>> {
-  const [callError, call] = await resolveRateLimitCall(event, name, options, guard)
+  const validated = validateRateLimitCall(name, options, guard)
+  if (isRateLimitPrerender()) {
+    const { limit, windowMs } = validated.policy
+    return [undefined, { allowed: true, limit, remaining: limit, windowMs }]
+  }
+  const [callError, call] = await resolveRateLimitCall(event, validated, options, guard)
   if (callError) return [callError, undefined]
   const [error, limiter] = call.counter === "cloudflare"
     ? getCloudflareRateLimiter(call.scope, call.id, call.policy)
@@ -181,7 +190,9 @@ export async function checkRateLimit(event: RateLimitRequestEvent, name: string,
  * or `unavailable` when the driver failed. `error` is `RATE_LIMIT_R0013` for a request without a key.
  */
 export async function refundRateLimit(event: RateLimitRequestEvent, name: string, options: CheckRateLimitOptions): Promise<Result<RateLimitRefundResult, RefundRateLimitErrorCode>> {
-  const [error, call] = await resolveRateLimitCall(event, name, options, "refundRateLimit")
+  const validated = validateRateLimitCall(name, options, "refundRateLimit")
+  if (isRateLimitPrerender()) return [undefined, { status: "unsupported", reason: "Prerendering does not consume Rate Limit quota." }]
+  const [error, call] = await resolveRateLimitCall(event, validated, options, "refundRateLimit")
   if (error) return [error, undefined]
   if (call.counter === "cloudflare") {
     return [undefined, { reason: "The Cloudflare Rate Limiting binding exposes only limit(), which consumes a token. It cannot give back a request.", status: "unsupported" }]

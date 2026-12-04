@@ -33,12 +33,15 @@ it("adds canonical sources for discovered gateway and Channel fields", async () 
     const configHook = envPlugin.config
     if (!configHook) throw new Error("Expected the Server Env config hook")
     envPlugin.config = { order: "post", handler: "handler" in configHook ? configHook.handler : configHook }
-    // SAFETY: hubEnv uses the same Vite plugin API across workspace peer dependency contexts.
     await resolveConfig({ root, configFile: false, plugins: [agentChannelEnvPlugin(), envPlugin as Plugin] }, "build")
     const description = await readFile(join(root, ".vitehub", "env", "description.mjs"), "utf8")
     expect(description).toContain("VITEHUB_CLIPROXY_API_KEY")
     expect(description).toContain("VITEHUB_CLOUDFLARE_ACCESS_CLIENT_SECRET")
     expect(description).toContain("VITEHUB_TELEGRAM_BOT_TOKEN")
+    const { describeServerEnv } = await import(join(root, ".vitehub", "env", "description.mjs")) as { describeServerEnv: () => { entries: { path?: string, description?: string }[] } }
+    const entries = describeServerEnv().entries
+    expect(entries.length).toBeGreaterThan(0)
+    expect(entries.filter(entry => !entry.description).map(entry => entry.path)).toEqual([])
     const server = await readFile(join(root, ".vitehub", "env", "server.mjs"), "utf8")
     expect(server).toContain("VITEHUB_CLIPROXY_API_KEY")
     expect(server).toContain("CLIPROXY_API_KEY")
@@ -64,7 +67,6 @@ it("declares only the Slack names that the adapter reads, beside a flat app decl
     const configHook = envPlugin.config
     if (!configHook) throw new Error("Expected the Server Env config hook")
     envPlugin.config = { order: "post", handler: "handler" in configHook ? configHook.handler : configHook }
-    // SAFETY: hubEnv uses the same Vite plugin API across workspace peer dependency contexts.
     await resolveConfig({ root, configFile: false, plugins: [agentChannelEnvPlugin(), envPlugin as Plugin] }, "build")
     const description = await readFile(join(root, ".vitehub", "env", "description.mjs"), "utf8")
     expect(description).toContain("SLACK_SIGNING_SECRET")
@@ -114,7 +116,6 @@ it.each([
       const configHook = envPlugin.config
       if (!configHook) throw new Error("Expected the Server Env config hook")
       envPlugin.config = { order: "post", handler: "handler" in configHook ? configHook.handler : configHook }
-      // SAFETY: hubEnv uses the same Vite plugin API across workspace peer dependency contexts.
       await resolveConfig({ root, configFile: false, plugins: [agentChannelEnvPlugin(options), envPlugin as Plugin] }, command)
       const { describeServerEnv } = await import(`${join(root, ".vitehub", "env", "description.mjs")}?${command}`) as { describeServerEnv: () => { entries: { path?: string, required: boolean }[] } }
       return describeServerEnv().entries.find(entry => entry.path?.endsWith("telegram.botToken"))

@@ -3,7 +3,8 @@ import { defineGrant } from "@vite-hub/runtime/internal/grant"
 
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { frameAnswer, frameError, frameHop, framePageUrl } from "./preview-frame.ts"
-import { contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter } from "./preview-parameters.ts"
+import { contentDraftTag, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter } from "./preview-parameters.ts"
+import { isPlainRecord } from "@vite-hub/internal/object"
 
 /** Name of the cookie that carries the Content preview token. */
 export const contentPreviewCookieName = "vitehub-content-preview"
@@ -129,12 +130,12 @@ export interface ContentPreview {
 
 type HeaderBag = { get?: unknown, append?: unknown, set?: unknown, [name: string]: unknown }
 
-function isObject(value: unknown): value is Record<string, unknown> {
+function isObjectOrFunction(value: unknown): value is Record<string, unknown> {
   return value !== null && Object(value) === value
 }
 
 function readHeader(headers: unknown, name: string): string | undefined {
-  if (!isObject(headers)) return
+  if (!isObjectOrFunction(headers)) return
   const bag: HeaderBag = headers
   if (bag.get instanceof Function) {
     const value: unknown = Reflect.apply(bag.get, headers, [name])
@@ -147,10 +148,10 @@ function readHeader(headers: unknown, name: string): string | undefined {
 
 function eventParts(event: ContentPreviewEvent) {
   if (event instanceof Request) return { request: event, response: undefined, headers: event.headers, url: event.url }
-  const request = isObject(event.req) ? event.req : undefined
+  const request = isObjectOrFunction(event.req) ? event.req : undefined
   return {
     request,
-    response: isObject(event.res) ? event.res : undefined,
+    response: isObjectOrFunction(event.res) ? event.res : undefined,
     headers: request?.headers ?? event.headers,
     url: event.url ?? request?.url,
   }
@@ -173,7 +174,7 @@ function secureRequest(event: ContentPreviewEvent): boolean {
 
 function appendResponseHeader(event: ContentPreviewEvent, name: string, value: string, mode: "append" | "set"): void {
   const headers = eventParts(event).response?.headers
-  if (isObject(headers) && headers.append instanceof Function && headers.set instanceof Function) {
+  if (isObjectOrFunction(headers) && headers.append instanceof Function && headers.set instanceof Function) {
     Reflect.apply(mode === "append" ? headers.append : headers.set, headers, [name, value])
   }
 }
@@ -187,8 +188,13 @@ function markPrivate(event: ContentPreviewEvent): void {
   for (const [name, value] of privateHeaders) appendResponseHeader(event, name, value, "set")
 }
 
+function taggedResponse<TResult>(result: TResult, tag: string): TResult {
+  if (isResponseLike(result)) result.headers.set("etag", tag)
+  return result
+}
+
 function isResponseLike(value: unknown): value is Response {
-  if (!isObject(value) || !isObject(value.headers)) return false
+  if (!isObjectOrFunction(value) || !isObjectOrFunction(value.headers)) return false
   const headers = value.headers
   // Use the Web Response shape instead of instanceof so responses from another
   // realm (or a host Web API implementation) are handled too.
@@ -417,7 +423,7 @@ function cookie(value: string, maxAge: number, secure: boolean): string {
 }
 
 function assertEvent(event: unknown, method: string): asserts event is ContentPreviewEvent {
-  if (!isObject(event)) {
+  if (!isObjectOrFunction(event)) {
     throw contentErrorDiagnostics.CONTENT_PREVIEW_EVENT_INVALID({ method })
   }
 }
@@ -444,7 +450,8 @@ function createScope<T>(enabled: boolean): Scope<T> {
 }
 
 /** Create the preview grant and request scope for one Content runtime. */
-export function createContentPreview(options: { enabled: boolean }): ContentPreview {
+export function createContentPreview(options: { enabled: boolean, draftDigest?: (collection: string, id: string) => Promise<string | null> }): ContentPreview {
+  const tagFor = (collection: string, id: string) => draftTag(options.draftDigest, collection, id)
   // Proof that one request carried a valid token. Only this runtime issues and checks it.
   const previewGrant = defineGrant("vitehub.content.preview", (expires: number) => expires)
   type Grant = ReturnType<typeof previewGrant.issue>
@@ -529,7 +536,7 @@ export function createContentPreview(options: { enabled: boolean }): ContentPrev
       return { setCookie, expiresAt: new Date(expires * 1000) }
     },
     async sign(signOptions) {
-      const { collection, id } = isObject(signOptions) ? signOptions : {}
+      const { collection, id } = isObjectOrFunction(signOptions) ? signOptions : {}
       if (String(collection) !== collection || !collection || String(id) !== id || !id) {
         throw contentErrorDiagnostics.CONTENT_PREVIEW_DOCUMENT_INVALID({ tooLong: false })
       }
@@ -548,7 +555,7 @@ export function createContentPreview(options: { enabled: boolean }): ContentPrev
       return { setCookie, expiresAt: null }
     },
     async run(event, callback) {
-      if (!options.enabled || !isObject(event)) return await callback()
+      if (!options.enabled || !isObjectOrFunction(event)) return await callback()
       // A nested run in the same request, such as /api/content inside the generated plugin's scope, keeps its grant
       // and the documents of a preview frame, or its published reads.
       let state: State | undefined = scope.getStore()
@@ -579,19 +586,24 @@ export function createContentPreview(options: { enabled: boolean }): ContentPrev
     },
   }
   frames.set(preview, {
+    tagFor,
     published() {
       const state = scope.getStore()
       return state !== undefined && "published" in state
     },
-    async run(form, callback) {
+    async run(form, callback, ifNoneMatch) {
       if (!options.enabled) return
       const verified = await frameForToken(form.token)
       if (!verified) return
       const { grant, collection, id } = verified
       // The token signs one document: a form that posts any other document is refused, not partly applied.
       if (form.document && (form.document.collection !== collection || form.document.id !== id)) return
+      const tag = form.document ? undefined : await tagFor(collection, id)
+      if (!form.document && ifNoneMatch !== null) {
+        return { result: new Response(null, { status: tag && matchesTag(ifNoneMatch, tag) ? 304 : 204 }), ...(tag ? { tag } : {}) }
+      }
       const frame: ContentPreviewFrame = form.document ? { collection, id, document: form.document } : { collection, id }
-      return { result: await scope.run({ grant, frame }, callback) }
+      return { result: await scope.run({ grant, frame }, callback), ...(tag ? { tag } : {}) }
     },
   })
   return preview
@@ -603,18 +615,34 @@ interface ContentPreviewFrameForm {
 }
 
 interface ContentPreviewFrames {
+  tagFor(collection: string, id: string): Promise<string | undefined>
   /** Whether the current request reads `published` only. */
   published(): boolean
-  /** Runs a preview frame request with the grant of its token. Undefined when the token is not valid. */
-  run<TResult>(form: ContentPreviewFrameForm, callback: () => TResult | Promise<TResult>): Promise<{ result: Awaited<TResult> } | undefined>
+  /**
+   * Runs a preview frame request with the grant of its token. Undefined when the token is not valid. A form without a
+   * posted document gets the `tag` of the stored draft. A conditional form does not run the page.
+   */
+  run<TResult>(form: ContentPreviewFrameForm, callback: () => TResult | Promise<TResult>, ifNoneMatch: string | null): Promise<{ result: Awaited<TResult> | Response, tag?: string } | undefined>
+}
+
+async function draftTag(draftDigest: ((collection: string, id: string) => Promise<string | null>) | undefined, collection: string, id: string): Promise<string | undefined> {
+  if (!draftDigest) return
+  try {
+    return contentDraftTag(await draftDigest(collection, id))
+  }
+  catch {
+    return undefined
+  }
+}
+
+function matchesTag(ifNoneMatch: string, tag: string): boolean {
+  return ifNoneMatch.split(",").some(candidate => candidate.trim() === tag)
 }
 
 const frames = new WeakMap<ContentPreview, ContentPreviewFrames>()
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (!isObject(value) || Array.isArray(value)) return false
-  const prototype: unknown = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
+export async function contentPreviewDraftTag(preview: ContentPreview, collection: string, id: string): Promise<string | undefined> {
+  return await frames.get(preview)?.tagFor(collection, id)
 }
 
 /** Reads the form a preview frame posts. Undefined for anything else. */
@@ -877,7 +905,7 @@ function hasPreviewCookie(event: ContentPreviewEvent): boolean {
  */
 export function defineContentPreviewPlugin(content: ContentPreviewHost | ContentPreviewHostLoader): (nitroApp: unknown) => void {
   return (nitroApp) => {
-    if (!isObject(nitroApp) || (!(content instanceof Function) && !content.preview)) return
+    if (!isObjectOrFunction(nitroApp) || (!(content instanceof Function) && !content.preview)) return
     const source = previewSource(content)
     /** Runs `callback` with the preview, or `fallback` when the runtime has none. */
     const withPreview = (fallback: () => unknown, callback: (preview: ContentPreview) => unknown): unknown => {
@@ -902,7 +930,7 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
     const signed = signedScope
     const removeSignedBypass = signed ? addCacheBypass(() => signed.getStore() === true) : () => {}
     const hooks = nitroApp.hooks
-    if (isObject(hooks) && hooks.hook instanceof Function) {
+    if (isObjectOrFunction(hooks) && hooks.hook instanceof Function) {
       const dispose = () => {
         removeCacheBypass()
         removeSignedBypass()
@@ -912,7 +940,7 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
       }
     }
     const scoped = (event: unknown, next: () => unknown): unknown => {
-      if (!isObject(event)) return next()
+      if (!isObjectOrFunction(event)) return next()
       if (signedRefRequest(event)) {
         appendResponseHeader(event, "cache-control", "private, no-store", "set")
         const run = () => previewScoped(event, next)
@@ -931,14 +959,15 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
       })
     }
     /** Checks a preview frame form and runs the page with its grant, or returns the 403 error page. */
-    async function runFrame(blocked: boolean, body: string | undefined, next: () => unknown): Promise<unknown> {
+    async function runFrame(blocked: boolean, body: string | undefined, ifNoneMatch: string | null, next: () => unknown): Promise<unknown> {
       if (blocked) return forbidden("A preview frame must come from this site.")
       if (body === undefined) return forbidden("The preview form was larger than 1 MiB or did not arrive whole.")
       const form = parseContentPreviewFrameForm(body)
       const preview = form && await source.load()
       const frame = preview && frames.get(preview)
-      const ran = form && frame ? await frame.run(form, next) : undefined
-      return ran ? privateResponse(ran.result) : forbidden("The preview expired. Open the preview again.")
+      const ran = form && frame ? await frame.run(form, next, ifNoneMatch) : undefined
+      if (!ran) return forbidden("The preview expired. Open the preview again.")
+      return ran.tag ? taggedResponse(privateResponse(ran.result), ran.tag) : privateResponse(ran.result)
     }
     // The Web fetch entry that every preset and internal fetch calls.
     if (nitroApp.fetch instanceof Function) {
@@ -960,7 +989,7 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
           headers.delete("content-length")
           // The page runs as a GET of its own URL, with the cookies the browser sent for it.
           const next = new Request(page, { method: "GET", headers, signal: request.signal })
-          return await runFrame(blocked, body, async () => frameAnswer(await scoped(next, () => Reflect.apply(fetch, nitroApp, [next, ...rest])), page, frameHop(url)))
+          return await runFrame(blocked, body, request.headers.get("if-none-match"), async () => frameAnswer(await scoped(next, () => Reflect.apply(fetch, nitroApp, [next, ...rest])), page, frameHop(url)))
         })()
       }
       return

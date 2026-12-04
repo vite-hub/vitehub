@@ -1,12 +1,14 @@
+import { spawnSync } from "node:child_process"
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
+import { pathToFileURL } from "node:url"
 import * as v from "valibot"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { writeViteHubDevServerFile } from "@vite-hub/internal/cli"
+import { type ViteHubCliContext, writeViteHubDevServerFile } from "@vite-hub/internal/cli"
 import { consoleBodySha256, createConsoleKeyPair, readConsolePublicKeys, verifyConsoleSignature } from "@vite-hub/internal/console-signature"
-import { type AnyOperation, createOperationRegistry, defineOperation, operationExpectedRootsHeader, operationRootHeader, projectRootHash, runOperation } from "@vite-hub/internal/operations"
+import { type AnyOperation, callOperationFromCli, createOperationRegistry, defineOperation, operationExpectedRootsHeader, operationRootHeader, projectRootHash, runOperation } from "@vite-hub/internal/operations"
 
 import { runViteHubCli } from "../src/index.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
@@ -185,6 +187,27 @@ describe("generated operation commands", () => {
     expect(operationRpcRequest(result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { limit: 5, tags: ["a", "b", "c"], team: "acme" }, operation: "reports.list" })
   })
 
+  it("leaves out a leading optional positional when the arguments fill only the required ones", async () => {
+    const deliveries = defineOperation({ cli: { positional: ["agent", "channel"] }, description: "List the deliveries.", input: v.strictObject({ agent: v.optional(v.string()), channel: v.string() }), kind: "read", name: "channels.deliveries", run: input => input, section: "channels" })
+    const operations = [deliveries]
+    const options = { fetch: server("http://localhost:5173", {}, operations), operations }
+
+    const alone = await run(["channels", "deliveries", "builds"], options)
+    expect(alone.code).toBe(0)
+    expect(operationRpcRequest(alone.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { channel: "builds" }, operation: "channels.deliveries" })
+    const both = await run(["channels", "deliveries", "support", "slack"], options)
+    expect(operationRpcRequest(both.fetch.mock.calls.at(-1)![1]!.body)).toEqual({ input: { agent: "support", channel: "slack" }, operation: "channels.deliveries" })
+    for (const args of [["support", "--channel", "portal"], ["--channel=portal", "support"], ["support", "slack", "--channel", "portal"], ["support", "--input", '{"channel":"portal"}']]) {
+      const mixed = await run(["channels", "deliveries", ...args], options)
+      expect(mixed.code).toBe(0)
+      expect(operationRpcRequest(mixed.fetch.mock.calls.at(-1)![1]!.body)).toEqual({ input: { agent: "support", channel: "portal" }, operation: "channels.deliveries" })
+    }
+    const extra = await run(["channels", "deliveries", "support", "slack", "more"], options)
+    expect(extra.code).toBe(1)
+    expect(extra.stderr).toContain('Unexpected argument "more".')
+    expect((await run(["channels", "deliveries", "--help"], options)).stdout).toContain("Usage: vitehub channels deliveries [agent] <channel>")
+  })
+
   it("lists the command in the namespace help and prints usage from the schema", async () => {
     expect((await run(["reports"])).stdout).toContain("list")
     const help = await run(["reports", "list", "--help"])
@@ -358,6 +381,95 @@ describe("generated operation commands", () => {
       const removed = await run(["reports", "delete", "r1", "--yes", "--url", "https://app.example.com"], { env, fetch: consoleServer() })
       expect(removed.code, removed.stderr).toBe(0)
       expect(removed.stdout + removed.stderr).not.toContain("vhk_secret")
+    })
+
+    it("reads the app Console from the config directory when Vite uses a separate root", async () => {
+      const cwd = await project()
+      const root = join(cwd, "frontend")
+      const configHome = join(cwd, "xdg")
+      await mkdir(root)
+      await mkdir(join(configHome, "vitehub"), { recursive: true })
+      await writeFile(join(cwd, "vite.config.ts"), `import { vitehub } from "vite-hub"; export default { root: "frontend", plugins: [vitehub({ console: { url: "${console}" } })] }`)
+      await writeFile(join(configHome, "vitehub", "credentials.json"), JSON.stringify({ version: 1, consoles: { [console]: { token: "vhk_secret" }, "https://console.vitehub.dev": { token: "vhk_other" } } }))
+      const fetch = consoleServer()
+      const read = await run(["reports", "list", "acme", "--url", app.url], { cwd, env: { XDG_CONFIG_HOME: configHome }, fetch, root })
+      expect(read.code, read.stderr).toBe(0)
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${console}/api/projects`, `${console}/p/${app.id}/_vitehub/rpc`])
+
+      fetch.mockClear()
+      const show = {
+        name: "show",
+        async run(_args: string[], context: ViteHubCliContext) {
+          const result = await callOperationFromCli({ consoleRoute: context.consoleRoute, env: context.env, fetch: context.fetch, rootDir: context.rootDir, url: app.url }, "reports.list", { team: "acme" })
+          return result.ok ? 0 : 1
+        },
+      }
+      const stderr = stream()
+      const code = await runViteHubCli({ args: ["reports", "show"], cwd, env: { XDG_CONFIG_HOME: configHome }, fetch: fetch as unknown as typeof globalThis.fetch, runtimeFeatures: [{ features: [show], name: "reports" }], stderr, stdout: stream() })
+      expect(code, stderr.output()).toBe(0)
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${console}/api/projects`, `${console}/p/${app.id}/_vitehub/rpc`])
+    })
+
+    it("sends a package command on --url through the Console, as kv and blob commands call it", async () => {
+      const fetch = consoleServer()
+      const stdout = stream()
+      const stderr = stream()
+      const show = {
+        name: "show",
+        async run(args: string[], context: ViteHubCliContext) {
+          const result = await callOperationFromCli({ consoleRoute: context.consoleRoute, env: context.env, fetch: context.fetch, rootDir: context.rootDir, url: args[1] }, "reports.list", { team: args[0] })
+          context.stdout.write(JSON.stringify(result))
+          return result.ok ? 0 : 1
+        },
+      }
+      const code = await runViteHubCli({ args: ["reports", "show", "acme", "https://app.example.com"], cwd: "/app", env, fetch: fetch as unknown as typeof globalThis.fetch, runtimeFeatures: [{ features: [show], name: "reports" }], stderr, stdout })
+      expect(code, stdout.output() + stderr.output()).toBe(0)
+      expect(JSON.parse(stdout.output())).toEqual({ ok: true, value: { limit: null, team: "acme" } })
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${console}/api/projects`, `${console}/p/a1b2c3d4-0/_vitehub/rpc`])
+    })
+
+    it("signs remote seed operations directly with the stage private key", async () => {
+      const root = await project()
+      const { privateKey, publicKey } = await createConsoleKeyPair()
+      await writeFile(join(root, ".env.production"), `VITEHUB_CONSOLE_PRIVATE_KEY_CI=${privateKey}\n`)
+      const discovery = consoleServer()
+      const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        if (String(url).startsWith(console)) return await discovery(url, init)
+        const headers = new Headers(init?.headers)
+        const keys = readConsolePublicKeys({ VITEHUB_CONSOLE_KEY_CI: publicKey })
+        if (!(keys instanceof Map)) throw new Error(keys.message)
+        expect(headers.has("authorization")).toBe(false)
+        await expect(verifyConsoleSignature({ headers, keys, method: "POST", origin: app.url, url: String(url) })).resolves.toMatchObject({
+          bodySha256: await consoleBodySha256(String(init?.body)),
+          key: "CI",
+          ok: true,
+        })
+        return operationRpcResponse(init?.body, { ok: true, value: null })
+      })
+      const seeds = ["kv", "blob"].map(name => ({
+        files: `server/seed/${name}/`,
+        name,
+        async run({ url }: { url?: string }, context: ViteHubCliContext) {
+          const result = await callOperationFromCli({ consoleRoute: context.consoleRoute, env: context.env, fetch: context.fetch, rootDir: context.rootDir, url }, name === "kv" ? "kv.set" : "blob.put", {})
+          return result.ok ? 0 : 1
+        },
+      }))
+      const stderr = stream()
+      const code = await runViteHubCli({
+        args: ["seed", "kv", "blob", "--remote", "--stage", "production", "--url", app.url],
+        cwd: root,
+        env,
+        fetch: fetch as unknown as typeof globalThis.fetch,
+        loadConfig: async () => ({ plugins: [{ vitehub: { cli: { namespaces: [], seeds } } }], root }),
+        stderr,
+        stdout: stream(),
+      })
+      expect(discovery).not.toHaveBeenCalled()
+      expect(code, stderr.output()).toBe(0)
+      expect(fetch.mock.calls.map(([url, init]) => [String(url), operationRpcRequest(init?.body).operation])).toEqual([
+        [`${app.url}/_vitehub/rpc`, "kv.set"],
+        [`${app.url}/_vitehub/rpc`, "blob.put"],
+      ])
     })
 
     it("calls the app itself when the Console does not have it, or with a private key", async () => {
@@ -667,4 +779,127 @@ describe("generated operation commands", () => {
     expect(result.code).toBe(0)
     expect(JSON.parse(result.stdout).definitions[0].definitions.map((definition: { name: string }) => definition.name)).toEqual(["digest.get", "reports.delete", "reports.fail", "reports.list", "reports.rich"])
   })
+})
+
+describe("operation modules", () => {
+  function appConfig(options: { plugins?: string[], resolve?: string } = {}): string {
+    return [
+      "import { fileURLToPath } from 'node:url'",
+      "",
+      "const reports = {",
+      "  name: 'reports-app',",
+      "  vitehub: { operations: [{ module: fileURLToPath(new URL('./server/operations/reports.ts', import.meta.url)) }] },",
+      "}",
+      "",
+      ...options.plugins ?? [],
+      "export default {",
+      `  resolve: ${options.resolve ?? "{ alias: [{ find: /^~\\//, replacement: fileURLToPath(new URL('./', import.meta.url)) }] }"},`,
+      `  plugins: [reports${options.plugins ? ", digest" : ""}],`,
+      "}",
+      "",
+    ].join("\n")
+  }
+
+  const reportsModule = [
+    "import * as v from 'valibot'",
+    "import { defineOperation } from '@vite-hub/runtime/operations'",
+    "import { listReports } from './lib/reports'",
+    "",
+    "export default defineOperation({",
+    "  name: 'reports.list',",
+    "  description: 'List the reports of a team.',",
+    "  section: 'reports',",
+    "  kind: 'read',",
+    "  input: v.object({ team: v.string() }),",
+    "  run: ({ team }) => listReports(team),",
+    "})",
+    "",
+  ].join("\n")
+
+  async function app(files: Record<string, string>): Promise<string> {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-cli-operation-modules-"))
+    cleanup.push(root)
+    await symlink(join(import.meta.dirname, "../node_modules"), join(root, "node_modules"), "junction")
+    for (const [file, contents] of Object.entries({ "package.json": "{\"type\":\"module\"}\n", "vite.config.ts": appConfig(), ...files })) {
+      await mkdir(dirname(join(root, file)), { recursive: true })
+      await writeFile(join(root, file), contents)
+    }
+    return root
+  }
+
+  function runBuiltCli(root: string, args: string[]) {
+    const cli = pathToFileURL(join(import.meta.dirname, "../dist/index.js")).href
+    const script = `import { runViteHubCli } from ${JSON.stringify(cli)}\nprocess.exitCode = await runViteHubCli({ args: ${JSON.stringify(args)} })\n`
+    const result = spawnSync(process.execPath, ["--input-type=module", "--eval", script], { cwd: root, encoding: "utf8", env: { ...process.env, XDG_CONFIG_HOME: join(root, ".config") } })
+    return { code: result.status, stderr: result.stderr, stdout: result.stdout }
+  }
+
+  it("loads a module whose imports have no extension or use a Vite alias", async () => {
+    const root = await app({
+      "server/operations/reports.ts": reportsModule,
+      "server/operations/lib/reports.ts": "import { teams } from '~/server/utils/teams'\n\nexport const listReports = (team: string) => teams.includes(team) ? [{ team, title: 'Weekly sales' }] : []\n",
+      "server/utils/teams.ts": "export const teams = ['acme']\n",
+    })
+
+    const result = runBuiltCli(root, ["reports", "--help"])
+
+    expect(result.stderr).toBe("")
+    expect(result.code).toBe(0)
+    expect(result.stdout).toMatch(/^ {2}list\b.*List the reports of a team\./m)
+  }, 60_000)
+
+  it("reports a module that fails to load with CLI_OPERATIONS_LOAD_FAILED", async () => {
+    const root = await app({ "server/operations/reports.ts": "import { listReports } from './lib/missing'\n\nexport default listReports\n" })
+
+    const result = runBuiltCli(root, ["reports", "--help"])
+
+    expect(result.stderr).toContain("CLI_OPERATIONS_LOAD_FAILED")
+    expect(result.stderr).toContain(`The CLI could not read the operations of reports-app from the \`default\` export of ${join(root, "server/operations/reports.ts")}, so their commands are missing.`)
+    expect(result.stderr).toContain("lib/missing")
+    expect(result.stderr).toContain("import server-only modules, such as Nitro virtual modules, inside `run`")
+  }, 60_000)
+
+  it("loads a CommonJS module that a plugin contributes next to a TypeScript module", async () => {
+    const root = await app({
+      "server/operations/reports.ts": reportsModule,
+      "server/operations/lib/reports.ts": "export const listReports = (team: string) => [{ team, title: 'Weekly sales' }]\n",
+      "plugins/digest.cjs": [
+        "const v = require('valibot')",
+        "const { defineOperation } = require('@vite-hub/runtime/operations')",
+        "",
+        "module.exports = defineOperation({",
+        "  name: 'digest.get',",
+        "  description: 'Read the weekly digest.',",
+        "  section: 'digest',",
+        "  kind: 'read',",
+        "  input: v.object({}),",
+        "  run: () => ({ title: 'Weekly digest' }),",
+        "})",
+        "",
+      ].join("\n"),
+      "vite.config.ts": appConfig({ plugins: ["const digest = { name: 'digest-plugin', vitehub: { operations: [{ module: fileURLToPath(new URL('./plugins/digest.cjs', import.meta.url)) }] } }", ""] }),
+    })
+
+    const digest = runBuiltCli(root, ["digest", "--help"])
+    const reports = runBuiltCli(root, ["reports", "--help"])
+
+    expect(digest.stderr).toBe("")
+    expect(digest.stdout).toMatch(/^ {2}get\b.*Read the weekly digest\./m)
+    expect(reports.stdout).toMatch(/^ {2}list\b.*List the reports of a team\./m)
+  }, 60_000)
+
+  it("resolves the tsconfig paths of a Vite config with resolve.tsconfigPaths", async () => {
+    const root = await app({
+      "server/operations/reports.ts": reportsModule,
+      "server/operations/lib/reports.ts": "import { teams } from '@utils/teams'\n\nexport const listReports = (team: string) => teams.includes(team) ? [{ team, title: 'Weekly sales' }] : []\n",
+      "server/utils/teams.ts": "export const teams = ['acme']\n",
+      "tsconfig.json": JSON.stringify({ compilerOptions: { paths: { "@utils/*": ["./server/utils/*"] } } }),
+      "vite.config.ts": appConfig({ resolve: "{ tsconfigPaths: true }" }),
+    })
+
+    const result = runBuiltCli(root, ["reports", "--help"])
+
+    expect(result.stderr).toBe("")
+    expect(result.stdout).toMatch(/^ {2}list\b.*List the reports of a team\./m)
+  }, 60_000)
 })

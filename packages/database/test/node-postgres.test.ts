@@ -1,6 +1,3 @@
-// The real cases run only with a Postgres server, for example:
-// docker run -d --rm -e POSTGRES_PASSWORD=test -p 54329:5432 postgres:17-alpine
-// VITEHUB_TEST_POSTGRES_URL=postgres://postgres:test@127.0.0.1:54329/postgres vitest run test/node-postgres.test.ts
 import { randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -11,12 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { defineDatabase } from "../src/definition.ts"
 
+import type { Pool } from "pg"
 import type { ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
 
 const fake = vi.hoisted(() => ({ enabled: true, pools: [] as Array<{ end: ReturnType<typeof vi.fn>, listeners: Record<string, (...args: unknown[]) => void>, options: Record<string, unknown> }> }))
 const postgresJs = vi.hoisted(() => ({ loaded: false }))
 
-// The fake Pool records its options. The real tests below use the real `pg`.
 vi.mock("pg", async (importOriginal) => {
   const real = await importOriginal<typeof import("pg")>()
   class Pool extends real.default.Pool {
@@ -87,6 +84,19 @@ describe("driver: \"node-postgres\"", () => {
     }
   })
 
+  it("passes `connection.max` to the pool and to each replica pool, and keeps five per Cloudflare request", async () => {
+    const { createNodePostgresDatabase } = await import("../src/runtime/node-postgres.ts")
+    const db = createNodePostgresDatabase({ ...definition, connection: { max: 3, replicas: ["postgres://replica/app"], url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
+    Reflect.get(db, "$client")
+    expect(fake.pools.map(pool => pool.options)).toEqual([
+      { connectionString: "postgres://primary/app", max: 3 },
+      { connectionString: "postgres://replica/app", max: 3 },
+    ])
+
+    runWithActiveCloudflareEnv({ HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }, () => Reflect.get(db, "$client"))
+    expect(fake.pools.at(-1)!.options).toEqual({ connectionString: "postgres://hyperdrive/app", max: 5 })
+  })
+
   it.each([
     { username: "app_role", user: undefined, expected: "app_role" },
     { username: "app_role", user: "other_role", expected: "app_role" },
@@ -149,6 +159,19 @@ describe("driver: \"node-postgres\"", () => {
     }
   })
 
+  it("ends every shared pool once when the server stops, replicas included, and opens none for an unused Database", async () => {
+    const { createNodePostgresDatabase } = await import("../src/runtime/node-postgres.ts")
+    const { closePostgresClients } = await import("../src/runtime/postgres-database.ts")
+    const db = createNodePostgresDatabase({ ...definition, connection: { replicas: ["postgres://replica/app"], url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
+    createNodePostgresDatabase({ ...definition, connection: { url: "postgres://unused/app" }, name: "unused" }, { binding: "HYPERDRIVE" })
+    Reflect.get(db, "$client")
+
+    await closePostgresClients()
+    await closePostgresClients()
+    expect(fake.pools.map(pool => pool.options.connectionString)).toEqual(["postgres://primary/app", "postgres://replica/app"])
+    for (const pool of fake.pools) expect(pool.end).toHaveBeenCalledOnce()
+  })
+
   it("opens one pg Pool per read replica, and `db.$replica` reads from one of them", async () => {
     const { createNodePostgresDatabase } = await import("../src/runtime/node-postgres.ts")
     const db = createNodePostgresDatabase({ ...definition, connection: { replicas: ["postgres://replica/app"], url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
@@ -171,8 +194,12 @@ describe.skipIf(!adminUrl)("driver: \"node-postgres\" on Postgres", () => {
     const name = `vitehub_pg_${randomUUID().replaceAll("-", "").slice(0, 12)}`
     await admin.query(`create database ${name}`)
     cleanups.push(async () => {
-      await admin.query(`drop database if exists ${name} with (force)`)
-      await admin.end()
+      try {
+        await admin.query(`drop database if exists ${name}`)
+      }
+      finally {
+        await admin.end()
+      }
     })
     const url = new URL(adminUrl!)
     url.pathname = `/${name}`
@@ -186,7 +213,7 @@ describe.skipIf(!adminUrl)("driver: \"node-postgres\" on Postgres", () => {
     const { migrateOnStart } = await import("../src/runtime/migrate-on-start.ts")
     const { runWithDatabaseRequestStats } = await import("../src/runtime/request-stats.ts")
     const db = createNodePostgresDatabase({ ...definition, connection: { url } }, { binding: "HYPERDRIVE" })
-    cleanups.push(() => Reflect.get(db, "$client").end())
+    cleanups.push(() => (db.$client as Pool).end())
 
     const migration = { dataLoss: [], hash: "h1", name: "20260101000000_init", statements: ["CREATE TABLE \"notes\" (\"id\" integer PRIMARY KEY, \"title\" text NOT NULL);"], when: 1_767_225_600_000 }
     const log = vi.fn()
@@ -244,7 +271,6 @@ describe.skipIf(!adminUrl)("driver: \"node-postgres\" on Postgres", () => {
     const url = await createDatabase()
     const root = await mkdtemp(join(import.meta.dirname, ".node-postgres-migrate-"))
     cleanups.push(() => rm(root, { force: true, recursive: true }))
-    // The project resolves `pg` from this package, and a `postgres` package that throws, so postgres.js cannot load.
     await mkdir(join(root, "node_modules/postgres"), { recursive: true })
     await writeFile(join(root, "node_modules/postgres/package.json"), JSON.stringify({ main: "index.js", name: "postgres" }))
     await writeFile(join(root, "node_modules/postgres/index.js"), "throw new Error('postgres.js must not load')\n")
@@ -252,7 +278,6 @@ describe.skipIf(!adminUrl)("driver: \"node-postgres\" on Postgres", () => {
     const migrationsDir = join(root, "migrations")
     await mkdir(join(migrationsDir, "20260101000000_init"), { recursive: true })
     await writeFile(join(migrationsDir, "20260101000000_init/migration.sql"), "CREATE TABLE \"notes\" (\"id\" integer PRIMARY KEY, \"title\" text NOT NULL);\n")
-    // SAFETY: The migration plan reads only these fields of a resolved Database config.
     const database = { connection: { url }, dialect: "postgresql", driver: "node-postgres", migrationsDir, name: "default" } as ResolvedDrizzleDatabaseConfig
     const { migratePostgresDatabases, readMigrationPlan } = await import("../src/internal/migration-plan.ts")
 

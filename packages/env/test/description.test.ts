@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { env } from "../src/core/declarations.ts"
 import { createRuntimeRegistry } from "../src/core/resolve.ts"
+import { openWorkflowEnv, typesafeEnv } from "../src/presets.ts"
 import { describeServerEnv } from "../src/server.ts"
 import { cloudflareRequest } from "./cloudflare-request.ts"
 
@@ -164,5 +165,11 @@ describe("Server Env declaration inventory", () => {
       ["env.server.region", undefined, "defaulted"],
     ])
     expect(inspection.entries[3]).not.toHaveProperty("description")
+  })
+
+  it.each([["typesafeEnv()", typesafeEnv()], ["openWorkflowEnv()", openWorkflowEnv()]])("describes each declaration of %s", (_name, declarations) => {
+    const entries = describeServerEnv(createRuntimeRegistry({ preset: declarations })).entries
+    expect(entries.length).toBeGreaterThan(0)
+    expect(entries.filter(entry => !entry.description?.trim()).map(entry => entry.path)).toEqual([])
   })
 })

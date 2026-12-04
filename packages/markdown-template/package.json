@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/markdown-template",
-  "version": "0.6.1",
+  "version": "0.8.0",
   "description": "Deterministic Markdown templates with explicit data, conditions, and fragments.",
   "keywords": [
     "agent",
@@ -66,6 +66,7 @@
   "dependencies": {
     "character-entities-legacy": "3.0.0",
     "comark": "catalog:markdown",
+    "htmlparser2": "10.1.0",
     "nostics": "catalog:runtime"
   },
   "peerDependencies": {

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { installViteHubPageTools, registerViteHubPageTool, respondViteHubPageSession, viteHubSiteVisitorReader } from "@vite-hub/internal/runtime/page-tools"
@@ -15,7 +17,7 @@ import { siteAccessOperations } from "../src/console/runtime/server/site-access-
 import siteAccessRoute, { siteActionRoute } from "../src/console/runtime/server/site.ts"
 import { consoleEntryRoute, hostedCommentsEntryRoute, siteEntryPage, siteEntryRoute } from "../src/console/runtime/server/site-entry.ts"
 import { consoleRoutes } from "../src/console/runtime/server/routes.ts"
-import { readConsoleSiteVisitor, siteCookieNames } from "../src/console/runtime/server/site-visitor.ts"
+import { readConsoleSiteVisitor, siteCookieNames, siteSessionLifetime } from "../src/console/runtime/server/site-visitor.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
 import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts"
 import { siteActionBrowser } from "./support/site-token.ts"
@@ -113,6 +115,20 @@ describe("GET /_vitehub/site?return=", () => {
       expect((await siteAccessRoute.fetch(new Request(tampered))).status).toBe(400)
     }
     expect((await siteAccessRoute.fetch(new Request(`${app}/_vitehub/site?issuer=${encodeURIComponent(issuer)}`))).status).toBe(400)
+  })
+
+  it("refuses Site access on plain http beyond loopback, where the browser drops its Secure cookies", async () => {
+    const lan = "http://192.168.0.43:4749"
+    for (const query of ["return=/docs", "token=vst1.x", "intent=preview&return=/docs"]) {
+      const response = await siteAccessRoute.fetch(new Request(`${lan}/_vitehub/site?${query}`))
+      expect(response.status).toBe(403)
+      expect(response.headers.getSetCookie()).toEqual([])
+      const page = await response.text()
+      expect(page).toContain("CONSOLE_SITE_ORIGIN_INSECURE")
+      expect(page).toContain("HTTPS")
+    }
+    expect((await siteAccessRoute.fetch(new Request("https://192.168.0.43:4749/_vitehub/site?return=/docs"))).status).toBe(303)
+    expect((await siteAccessRoute.fetch(new Request("http://127.0.0.1:4749/_vitehub/site?return=/docs"))).status).toBe(303)
   })
 
   it("keeps a state in a cookie and sends the browser to the Console visit URL with the hash of the state", async () => {
@@ -237,6 +253,20 @@ describe("GET /_vitehub/site?token= with an impersonate or preview token", () =>
   })
 })
 
+describe("the Console and Content pill scripts", () => {
+  it("reads the Worker binding after registering the tools", async () => {
+    vi.stubEnv("VITEHUB_CONSOLE_URL", undefined)
+    const app = {}
+    installConsolePill(app, { base: "/portal/", development: true, version: "0.4.0", content: true })
+    vi.stubGlobal("__env__", { VITEHUB_CONSOLE_URL: "https://console.example.com" })
+    const response = await respondViteHubPageSession(app, new Request(`${origin}/portal/_vitehub/page/tools`))
+    expect(readViteHubPageSession(await response.json()).tools.map(({ script }) => script)).toEqual([
+      "https://console.example.com/page/0.4.0/page-tool.js?base=%2Fportal",
+      "https://console.example.com/page/0.4.0/content-tool.js?base=%2Fportal",
+    ])
+  })
+})
+
 describe("the site cookie", () => {
   it("names the person of the token, a member with the console role and a guest without it", async () => {
     const member = await signIn()
@@ -299,6 +329,13 @@ describe("the site cookie", () => {
     vi.unstubAllEnvs()
     for (const [name, value] of Object.entries(other.env)) vi.stubEnv(name, value)
     expect(await readConsoleSiteVisitor(new Request(`${origin}/docs`, { headers: { cookie } }))).toBeUndefined()
+  })
+
+  it("tells the Console user that a revoked browser keeps access until its cookie ends", () => {
+    const site = readFileSync(new URL("../src/console/runtime/components/console-site.vue", import.meta.url), "utf8")
+    const consoleRevokes = site.match(/usesConsoleSiteAccess\(\)\s*\? \(revoking\.value\.session\.kind === "guest" \? "([^"]+)" : "([^"]+)"\)/)?.slice(1) ?? []
+    expect(consoleRevokes).toHaveLength(2)
+    for (const copy of consoleRevokes) expect(copy).toContain(`keeps access until its cookie ends, at most ${siteSessionLifetime / 3_600} hours`)
   })
 
   it("signs the browser out with a POST from a page of the app", async () => {
@@ -418,6 +455,18 @@ describe("GET /_vitehub in an app without the pill, such as with comments: false
   it("answers 404 for an app origin that the Console cannot open", async () => {
     installConsoleDevelopment("", true)
     expect((await enter("/_vitehub", {}, "http://192.168.0.38:3000")).status).toBe(404)
+  })
+
+  it("logs the runtime Console URL diagnostic instead of blaming the app origin", async () => {
+    vi.stubEnv("VITEHUB_CONSOLE_URL", "console.example.com")
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      expect((await enter("/_vitehub", {}, "https://app.example.com")).status).toBe(500)
+      expect(log).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ code: "RUNTIME_CONSOLE_URL_INVALID" }))
+    }
+    finally {
+      log.mockRestore()
+    }
   })
 
   it("opens the Console only with GET and HEAD", async () => {

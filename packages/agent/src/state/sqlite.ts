@@ -166,7 +166,6 @@ function isSqliteBusy(error: unknown): boolean {
   while (current && typeof current === "object") {
     // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
     if ((current as { code?: unknown }).code === "SQLITE_BUSY") return true
-    // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
     current = (current as { cause?: unknown }).cause
   }
   return false
@@ -1215,7 +1214,6 @@ export function createLibsqlAgentState(options: LibsqlAgentStateOptions): ViteHu
     // A WebContainer cannot load native libSQL. SQLite WASM keeps the file in memory and writes it after each commit, so it has no WAL to configure.
     if (filePath && isWebContainer()) return createWasmSqliteClient({ url: options.url! }) as LibsqlAgentStateClient
     const { createClient } = await import("@libsql/client")
-    // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
     const opened = createClient({ authToken: options.authToken, url: options.url! }) as LibsqlAgentStateClient
     if (filePath) {
       try {

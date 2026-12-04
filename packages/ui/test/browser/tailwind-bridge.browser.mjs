@@ -18,6 +18,7 @@ import { chromium } from "playwright-core"
 import { createServer } from "vite"
 
 import { vitehubTheme } from "../../src/theme.ts"
+import { registrySourceStyles } from "../../registry/source-styles.ts"
 
 const root = fileURLToPath(new URL("./tailwind-bridge/", import.meta.url))
 const repo = fileURLToPath(new URL("../../../../", import.meta.url))
@@ -87,7 +88,7 @@ const server = await createServer({
       name: "bridge-classes",
       transform: (code, id) => id.endsWith(".css") && code.includes('@source inline("CLASSES")') ? code.replace('@source inline("CLASSES")', `@source inline(${JSON.stringify(classes)})`) : undefined,
     },
-    vue(),
+    registrySourceStyles(), vue(),
     nuxtUI({ autoImport: false, colorMode: false, components: false, dts: false, ui: { colors: vitehubTheme.colors } }),
   ],
   root,

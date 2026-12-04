@@ -107,17 +107,28 @@ export interface AuthenticatedOptions<
  */
 export interface AgentAuth {
   /**
-   * The Auth user an Invoker stands for. `authenticated()` records the user id as `invoker.meta.authUserId`, and this reads
-   * that user from the Auth database again, so it also works when an approved tool call runs later. Null for an Invoker
-   * without `authUserId`, or when the user no longer exists.
+   * Reads the Auth user from the database by `invoker.meta.authUserId` or, for an `authUser` Invoker, by its `id`.
+   * Returns null when the Invoker does not name an Auth user or the user no longer exists.
    */
   user(invoker: AgentInvoker | null | undefined): Promise<AuthenticatedUser | null>
 }
 
+function authUserIdOf(invoker: AgentInvoker | null | undefined): string | undefined {
+  const meta: unknown = invoker?.meta
+  return (isRecord(meta) ? nonEmptyString(meta.authUserId) : undefined) ?? (invoker?.kind === "authUser" ? nonEmptyString(invoker.id) : undefined)
+}
+
+function namedAuthUserInvoker(context: AgentInvokerResolveContext): AgentInvoker | undefined {
+  const inputContext: unknown = context.input?.context
+  if (!isRecord(inputContext) || inputContext.invoker === undefined) return undefined
+  const invoker = context.defaultInvoker
+  const userId = invoker.kind === "authUser" ? nonEmptyString(invoker.id) : undefined
+  return userId ? { ...invoker, meta: { ...invoker.meta, authUserId: userId } } : undefined
+}
+
 export const agentAuth: AgentAuth = {
   async user(invoker) {
-    const meta: unknown = invoker?.meta
-    const userId = isRecord(meta) ? readString(meta.authUserId) : undefined
+    const userId = authUserIdOf(invoker)
     if (!userId) return null
     const { getAuth } = await loadServer()
     let user: unknown
@@ -128,7 +139,7 @@ export const agentAuth: AgentAuth = {
       throwAuthenticationProviderError(cause, "get-user")
     }
     // SAFETY: Better Auth returns its user record, which has the string id checked here.
-    return isRecord(user) && readString(user.id) ? user as AuthenticatedUser : null
+    return isRecord(user) && nonEmptyString(user.id) ? user as AuthenticatedUser : null
   },
 }
 
@@ -151,6 +162,10 @@ export function authenticated<
       let providerFields: AuthenticationSessionSnapshot | undefined
       if (options.source) {
         auth = await options.source(context)
+      }
+      else if (!context.request) {
+        const named = namedAuthUserInvoker(context)
+        if (named) return named
       }
       else {
         const resolved = await defaultAuthenticatedSource(context)
@@ -219,7 +234,7 @@ async function createDefaultInvoker<
   context: AuthenticatedContext<TRuntimeConfig, CALL_OPTIONS, TUser, TSession>,
   providerFields?: AuthenticationSessionSnapshot,
 ): Promise<AgentInvoker> {
-  const userId = await resolveAuthenticatedValue(options.id, context) ?? providerFields?.userId ?? readString(context.user.id)
+  const userId = await resolveAuthenticatedValue(options.id, context) ?? providerFields?.userId ?? nonEmptyString(context.user.id)
   if (!userId) throw authenticationRequired("[vitehub] Authenticated user is missing an id.")
 
   const kind = await resolveAuthenticatedValue(options.kind, context) ?? "authUser"
@@ -227,8 +242,8 @@ async function createDefaultInvoker<
     ?? (providerFields && readProviderField(() => defaultLabel(providerFields.user, providerFields.userId)))
     ?? defaultLabel(context.user)
   const sessionId = providerFields
-    ? readProviderField(() => readString(providerFields.session.id))
-    : readString(context.session.id)
+    ? readProviderField(() => nonEmptyString(providerFields.session.id))
+    : nonEmptyString(context.session.id)
   const meta = normalizeMeta(await resolveAuthenticatedValue(options.meta, context))
 
   return {
@@ -237,7 +252,7 @@ async function createDefaultInvoker<
     label,
     meta: {
       ...meta,
-      authUserId: providerFields?.userId ?? readString(context.user.id) ?? userId,
+      authUserId: providerFields?.userId ?? nonEmptyString(context.user.id) ?? userId,
       ...(sessionId ? { authSessionId: sessionId } : {}),
     },
   }
@@ -260,7 +275,7 @@ function resolveAuthenticatedValue<
 }
 
 function defaultLabel(user: AuthenticatedUser, fallbackId = user.id): string {
-  return readString(user.email) ?? readString(user.name) ?? fallbackId
+  return nonEmptyString(user.email) ?? nonEmptyString(user.name) ?? fallbackId
 }
 
 function normalizeMeta(value: Record<string, unknown> | null | undefined): Record<string, unknown> {
@@ -271,7 +286,7 @@ function normalizeMeta(value: Record<string, unknown> | null | undefined): Recor
   return value
 }
 
-function readString(value: unknown): string | undefined {
+function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined
 }
 

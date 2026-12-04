@@ -368,7 +368,7 @@ const projectActions = computed<ConsoleCommand[]>(() => projects.mode !== "embed
     }]
   : [])
 
-// "Add a primitive" opens the dialog at its list. With a query, "Set up <Primitive>" opens it at one primitive, so
+// "Add primitive" opens the dialog at its list. With a query, "Set up <Primitive>" opens it at one primitive, so
 // search finds a primitive that the app does not use yet.
 const addPrimitiveItems = computed<ConsoleCommand[]>(() => {
   if (!installedNavigation.value) return []
@@ -377,7 +377,7 @@ const addPrimitiveItems = computed<ConsoleCommand[]>(() => {
     openConsoleAddPrimitive(choice)
   }
   return [
-    { icon: "i-lucide-plus", keywords: ["add", "enable", "install", "primitive", "vitehub add"], label: "Add a primitive…", onSelect: () => add() },
+    { icon: "i-lucide-plus", keywords: ["add", "enable", "install", "primitive", "vitehub add"], label: "Add primitive…", onSelect: () => add() },
     ...(searchTerm.value.trim()
       ? consoleAddablePrimitives(sections.value).map(entry => ({
           description: entry.pitch,
@@ -972,7 +972,7 @@ onBeforeUnmount(() => {
             </span>
           </div>
           <div class="relative flex flex-1 flex-col overflow-hidden">
-            <CommandList v-show="shownGroups.length" aria-label="Results" class="relative max-h-none flex-1 scroll-py-1 divide-y divide-default overflow-y-auto p-0">
+            <CommandList v-show="shownGroups.length" aria-label="Results" class="relative max-h-none flex-1 scroll-py-1 overflow-y-auto p-0">
               <CommandPage :key="pages.at(-1) ?? ''" :value="pages.at(-1)">
                 <CommandGroup v-for="group in shownGroups" :key="group.id" class="isolate p-1">
                   <CommandGroupLabel class="p-1.5 text-xs font-semibold text-highlighted">{{ group.label }}</CommandGroupLabel>

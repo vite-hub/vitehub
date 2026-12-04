@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { MotionList } from "@vite-hub/ui";
 import { computed, ref } from "vue";
 
@@ -8,12 +9,8 @@ import { useConsoleToast } from "../client/toast";
 
 import type { ConsoleMediaClient, ConsoleMediaFile } from "../client/media-library";
 import ConsoleCodeText from "./console-code-text.vue";
+import Icon from "./console-icon.vue";
 
-/**
- * Named crops of an image for art direction, such as `mobile` at 4:5 next to the original for wide screens. Each crop
- * cuts the original around the focal point, or serves an uploaded replacement: a separate image made for that size.
- * Sites ask for a crop with `?crop=<name>` on the served URL or `responsiveImage({ crops })`.
- */
 const props = defineProps<{
   client: ConsoleMediaClient;
   disabled?: boolean;
@@ -38,10 +35,6 @@ const nameTaken = computed(() => Boolean(nameValue.value && props.file.crops?.[n
 const canAdd = computed(() => Boolean(nameValue.value) && !nameTaken.value && Boolean(consoleAspectRatio(aspectValue.value)));
 const inputs = ref<Record<string, HTMLInputElement | null>>({});
 
-/**
- * A small variant of the crop from the serve route, which shows the replacement or the focal crop as sites get it.
- * Replacements live in Blob's reserved namespace, so only `?crop=` reaches them.
- */
 function variant(crop: (typeof crops.value)[number]): string | undefined {
   if (!originalUrl.value) return undefined;
   return consoleMediaVariantUrl(originalUrl.value, { crop: crop.name, version: `${props.file.updatedAt}`, width: 256 });
@@ -97,7 +90,10 @@ async function remove(name: string): Promise<void> {
     <UEmpty v-if="!crops.length && !adding" variant="naked" size="xs" icon="i-lucide-crop" title="No crops yet">
       <template #description><ConsoleCodeText text="Add one for each layout that needs its own framing, such as `mobile` at 4:5." /></template>
     </UEmpty>
-    <MotionList v-if="crops.length" tag="ul" class="divide-y divide-default rounded-lg border border-default">
+    <MotionList v-if="crops.length" class="divide-y divide-default rounded-lg border border-default">
+      <template #render="{ props, children }">
+        <ul v-bind="props"><component :is="children" /></ul>
+      </template>
       <li v-for="crop in crops" :key="crop.name" class="flex items-center gap-3 p-2">
         <div class="h-14 shrink-0 overflow-hidden rounded-md bg-elevated" :style="{ aspectRatio: String(crop.ratio), background: file.color }">
           <img
@@ -139,14 +135,17 @@ async function remove(name: string): Promise<void> {
             [{ label: 'Delete crop', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => remove(crop.name) }],
           ]"
         >
-          <UButton
-            variant="ghost"
-            size="xs"
-            icon="i-lucide-ellipsis"
-            :loading="busy === crop.name"
-            :disabled="disabled"
+          <Button
             :aria-label="`Actions for crop ${crop.name}`"
-          />
+            data-variant="ghost"
+            data-size="xs"
+            data-square
+            :disabled="disabled || (busy === crop.name)"
+            :aria-busy="(busy === crop.name) || undefined"
+          >
+            <Icon v-if="busy === crop.name" name="i-lucide-loader-circle" data-slot="spinner" />
+            <Icon v-else name="i-lucide-ellipsis" data-slot="leadingIcon" />
+          </Button>
         </UDropdownMenu>
       </li>
     </MotionList>
@@ -160,10 +159,10 @@ async function remove(name: string): Promise<void> {
       <p v-if="nameTaken" class="text-xs text-error">A crop named {{ nameValue }} exists.</p>
       <p v-else-if="newName && nameValue !== newName" class="text-xs text-dimmed">Saved as <span class="font-mono">{{ nameValue }}</span>.</p>
       <div class="flex justify-end gap-2">
-        <UButton variant="ghost" size="xs" label="Cancel" @click="adding = false" />
-        <UButton type="submit" size="xs" label="Add crop" :disabled="!canAdd" :loading="busy === nameValue" />
+        <Button data-variant="ghost" data-size="xs" @click="adding = false"><span data-slot="label">Cancel</span></Button>
+        <Button data-variant="solid" data-size="xs" type="submit" :disabled="!canAdd || (busy === nameValue)" :aria-busy="(busy === nameValue) || undefined"><Icon v-if="busy === nameValue" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Add crop</span></Button>
       </div>
     </form>
-    <UButton v-else-if="!disabled" variant="outline" size="xs" icon="i-lucide-plus" label="Add crop" class="w-fit" @click="adding = true" />
+    <Button v-else-if="!disabled" class="w-fit" data-variant="outline" data-size="xs" @click="adding = true"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Add crop</span></Button>
   </div>
 </template>

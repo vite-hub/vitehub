@@ -139,6 +139,15 @@ describe("Postgres Database Definitions", () => {
       .toThrow(expect.objectContaining({ code: "DATABASE_UNKNOWN_OPTION", message: expect.stringContaining("driver") }))
   })
 
+  it.each([1, 3, 2 ** 32 - 1])("accepts %s as `connection.max`", (max) => {
+    expect(defineDatabase({ connection: { max }, dialect: "postgresql", schema: { notes } })).toMatchObject({ connection: { max } })
+  })
+
+  it.each([0, -1, 2.5, Number.NaN, 2 ** 32, "3", 3n])("rejects %s as `connection.max` with a diagnostic", (max) => {
+    expect(() => defineDatabase({ connection: { max: max as number }, dialect: "postgresql", schema: { notes } }))
+      .toThrow(expect.objectContaining({ code: "DATABASE_INVALID_POOL_SIZE" }))
+  })
+
   it("accepts `migrationsSchema` only on a Postgres Definition", () => {
     expect(defineDatabase({ dialect: "postgresql", migrationsSchema: "app", schema: { notes } })).toMatchObject({ migrationsSchema: "app" })
     expect(() => defineDatabase({ dialect: "postgresql", migrationsSchema: " ", schema: { notes } }))
@@ -225,6 +234,24 @@ describe("Postgres build configuration", () => {
     expect(types).toContain("dialect: \"postgresql\"")
   })
 
+  it.each([
+    [undefined, "import(\"postgres\").Sql"],
+    ["node-postgres", "import(\"pg\").Pool"],
+    ["pglite", "import(\"@electric-sql/pglite\").PGlite"],
+  ])("types `db.$client` for the %s driver in the generated registry", async (driver, client) => {
+    const rootDir = await createLoadableProject()
+    await writePostgresDefinition(rootDir, "server/databases/default.ts", [
+      "  dialect: 'postgresql',",
+      ...(driver ? [`  driver: '${driver}',`] : []),
+    ])
+    const config = resolveDBViteConfig(undefined, rootDir)!
+
+    await writeGeneratedDatabaseArtifacts(config)
+
+    const types = await readFile(join(rootDir, ".vitehub/types/database.d.ts"), "utf8")
+    expect(types).toContain(`      client: ${client}\n      dialect: "postgresql"\n`)
+  })
+
   it("gives Drizzle Kit the PG* environment variables, else the PGlite folder, when a Postgres Definition has no URL", async () => {
     const rootDir = await createLoadableProject()
     await writePostgresDefinition(rootDir, "server/databases/default.ts", ["  dialect: 'postgresql',"])
@@ -248,6 +275,21 @@ describe("Postgres build configuration", () => {
 
     const drizzleConfig = await readFile(config.generatedDrizzleConfigFile, "utf8")
     expect(drizzleConfig).toContain("  ...(postgresEnv ? { dbCredentials: { host: process.env[\"PGHOST\"], database: process.env[\"PGDATABASE\"] } } : { driver: \"pglite\", dbCredentials: { url: \".vitehub/data/database/pglite\" } }),\n")
+  })
+
+  it.each(["drizzle-postgres", "node-postgres"])("gives Drizzle Kit no PGlite folder for `driver: \"%s\"`, and inspection names the server", async (driver) => {
+    const rootDir = await createLoadableProject()
+    await writePostgresDefinition(rootDir, "server/databases/default.ts", ["  dialect: 'postgresql',", `  driver: '${driver}',`])
+    const config = resolveDBViteConfig(undefined, rootDir)!
+
+    await writeGeneratedDatabaseArtifacts(config)
+
+    const drizzleConfig = await readFile(config.generatedDrizzleConfigFile, "utf8")
+    expect(drizzleConfig).toContain("  ...(postgresEnv ? { dbCredentials: { host: process.env[\"PGHOST\"], database: process.env[\"PGDATABASE\"] } } : {}),")
+    expect((await inspectDatabaseDefinitions({ projectRoot: rootDir, rootDir }))[0]?.fields).toContainEqual({
+      label: "Development",
+      value: `A Postgres server, because the Definition sets \`driver: "${driver}"\`. It needs \`connection.url\` or the PG* variables.`,
+    })
   })
 
   it("gives Drizzle Kit the PGlite folder for `driver: \"pglite\"`, even with a URL", async () => {
@@ -296,11 +338,8 @@ describe("Postgres build configuration", () => {
     const rootDir = await createLoadableProject()
     await writePostgresDefinition(rootDir, "server/databases/default.ts", ["  dialect: 'postgresql',"])
     const plugin = hubDatabase()
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ root: rootDir })
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const resolveId = (plugin.resolveId as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const load = (plugin.load as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
 
     const code = await load((await resolveId("#vitehub/database/databases"))!)
@@ -354,11 +393,8 @@ describe("Postgres build configuration", () => {
     }
 
     const plugin = hubDatabase()
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ root: rootDir })
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const resolveId = (plugin.resolveId as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const load = (plugin.load as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
     const code = await load((await resolveId("#vitehub/database/databases"))!)
     expect(code).toContain("runtime/node-postgres")
@@ -602,6 +638,20 @@ describe("Postgres runtime", () => {
       finally {
         vi.unstubAllEnvs()
       }
+    })
+
+    it("passes `connection.max` to the primary and to each replica client, and keeps five per Cloudflare request", async () => {
+      const { createPostgresDatabase } = await loadPostgresRuntime()
+      const db = createPostgresDatabase({ ...definition, connection: { max: 3, replicas: ["postgres://replica/app"], url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
+
+      clientOf(db)
+      expect(driver.clients.map(({ options, url }) => ({ max: options.max, url }))).toEqual([
+        { max: 3, url: "postgres://primary/app" },
+        { max: 3, url: "postgres://replica/app" },
+      ])
+      runWithActiveCloudflareEnv({}, () => {
+        expect(clientOf(db.$replica)).toMatchObject({ options: { max: 5 }, url: "postgres://replica/app" })
+      })
     })
 
     it("opens replica clients per Cloudflare request without Hyperdrive", async () => {

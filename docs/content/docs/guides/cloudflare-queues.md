@@ -19,6 +19,8 @@ You write the handler and the send call. ViteHub makes the bindings, queue names
 
 ### Enable Queue with the Cloudflare host
 
+With pnpm 11 or later, first [set the Wrangler builds in `allowBuilds`](/docs/frameworks-hosts/cloudflare#install-wrangler).
+
 ```bash [Terminal]
 pnpm add vite-hub @vite-hub/queue
 pnpm add -D wrangler
@@ -80,7 +82,7 @@ Cloudflare can deliver the same message twice. A handler that sends mail or char
 ### Send a job from a route
 
 ```ts [server/api/signup.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'h3'
+import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
 import { sendQueue } from 'vite-hub/queue'
 
 export default defineEventHandler(async (event) => {
@@ -103,7 +105,7 @@ Cloudflare accepts `delay`, such as `'1m'`, and `contentType` (`'bytes'`, `'json
 
 ## What the build generates
 
-ViteHub builds the Cloudflare names from the queue name and the app name. The app name comes from `vitehub({ name })`, then `WRANGLER_CI_OVERRIDE_NAME` in Workers Builds, then `package.json`. For an app named `my-app`:
+ViteHub builds the Cloudflare names from the queue name and the app name. The app name comes from `vitehub({ name })`, then `WRANGLER_CI_OVERRIDE_NAME` in Workers Builds, then `package.json`. A linked app uses the [Cloudflare resource scope](/docs/frameworks-hosts/cloudflare). For an app named `my-app`:
 
 | Item | Value for `welcome-email` |
 | --- | --- |

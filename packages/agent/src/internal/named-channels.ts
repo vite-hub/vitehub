@@ -80,3 +80,28 @@ export function namedChannelHosts(agents: Record<string, unknown>): Record<strin
   }
   return hosts
 }
+
+function agentChannelRecord(agent: unknown): Record<string, unknown> | undefined {
+  const loaded = agent !== null && typeof agent === "object" && "default" in agent ? (agent as { default: unknown }).default : agent
+  if (loaded === null || typeof loaded !== "object") return undefined
+  const options = loaded as { channels?: unknown, __vitehubWorkspaceAgentOptions?: { channels?: unknown } }
+  const channels = options.channels ?? options.__vitehubWorkspaceAgentOptions?.channels
+  return channels !== null && typeof channels === "object" ? channels as Record<string, unknown> : undefined
+}
+
+/**
+ * The Channel that an Agent defines inline under `name`, such as `defineAgent({ channels: { slack: slack() } })`, so
+ * `useChannel(name)` can send through it. A Channel that an Agent lists by name comes from `server/channels`.
+ */
+export async function loadInlineAgentChannel(agents: Record<string, () => unknown>, name: string): Promise<unknown> {
+  const found: { agent: string, channel: unknown }[] = []
+  for (const [agent, load] of Object.entries(agents)) {
+    const channels = agentChannelRecord(await load())
+    if (!channels || !Object.hasOwn(channels, name) || agentChannelNames(channels)?.includes(name)) continue
+    found.push({ agent, channel: channels[name] })
+  }
+  if (found.length > 1) {
+    throw agentDiagnostics.AGENT_R0425({ message: `[vitehub] The Agents "${found[0]!.agent}" and "${found[1]!.agent}" both define the Channel "${name}" inline. Give each Channel its own name, or move it to server/channels/${name}.ts.` })
+  }
+  return found[0]?.channel
+}

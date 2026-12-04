@@ -72,7 +72,7 @@ pnpm vitehub rate-limit reset <id> <key> [--yes]
 
 `<id>` is the stable ID of `requireRateLimit()`. `<key>` is the limited key, such as a client IP or user ID. Put `--` before a key that starts with a dash. Both commands take `--json`, `--url <url>`, and `--timeout <ms>`. Without `--url`, they call this project's dev server. With `--url https://app.example.com`, they call a deployed app with the [Console](/docs/console) on, and sign with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>`.
 
-The commands run `rate-limit.peek` (a read) and `rate-limit.reset` in the `rate-limits` Console section. `reset` is destructive: it asks for confirmation on a terminal and refuses elsewhere, so scripts pass `--yes`. The Console **Rate Limits** page uses the same operations.
+The commands run `rate-limit.peek` (a read) and `rate-limit.reset` in the `rate-limits` Console section. `reset` is destructive: it asks for confirmation on a terminal and refuses elsewhere, so scripts pass `--yes`. The Console **Rate limits** page uses the same operations.
 
 - The memory provider keeps counters in the server process, so you see only the counters of the process that answers.
 - The Cloudflare binding has only `limit()`, which uses a token, so both commands report `unsupported` and exit with status 1.
@@ -89,6 +89,10 @@ pnpm vitehub env check [--stage <name>] [--json]
 Both load the Vite config in the stage mode, with `.env.<stage>` files, and process values win. They list each declared variable with status, source, and required and secret flags. `--json` also lists the host variable `names` of each env declaration, in read order. `env check` exits with status `1` when Server Env would fail to load, so it can gate CI or deploys.
 
 ## Check and push host env
+
+::copy-prompt
+Run `vitehub env diff` and have me set missing values via the documented env inputs, never in chat or logs; use `vitehub env push --only <NAME>` on the same target, repeating `--only` for each missing name, and skip the push if none are missing. Follow https://vitehub.dev/docs/cli/primitives#check-and-push-host-env
+::
 
 `vitehub env diff` and `vitehub env push` compare and set the variables that the deployed app reads. They read the names of the last build in `deployment.json` and the target of the host in `.vitehub/link.json`, and they run the host CLI with your login. Neither loads the project config.
 
@@ -233,9 +237,9 @@ pnpm vitehub database up
 
 `database up` converts complete Drizzle Kit 0.x folders and folders of hand-written SQLite or D1 `.sql` files to one folder per migration. For hand-written files, it replays the SQL on a temporary database to record the schema. `database generate` and `database migrate` refuse the old layouts with `DATABASE_MIGRATIONS_OLD_LAYOUT`, except that D1 HTTP can migrate flat SQL directly.
 
-`database generate` forwards Drizzle Kit arguments, supports `--name <name>` for a migration name, and uses `--custom` to create an empty custom migration. Drizzle Kit copies the previous snapshot into a custom migration, for SQL that changes only data. On SQLite, write the statements of a custom migration one after the other. `database migrate` runs each statement without changing the file. When the SQL changes the tables to the current Database Definitions, add `--schema-snapshot`: the migration then gets the snapshot of those Definitions, so the next `database generate` has nothing to add. When a change can be a rename, Drizzle Kit asks in a terminal. Without a terminal, or with `CI` set, `database generate` does not ask: it exits with code 2 and `DATABASE_GENERATE_AMBIGUOUS_CHANGE`, which prints the `--hints` command for each answer. Read [Rename a column or table](/docs/database/configure#rename-a-column-or-table). `database migrate` accepts forwarded Drizzle Kit migration arguments.
+`database generate` forwards Drizzle Kit arguments, supports `--name <name>` for a migration name, and uses `--custom` to create an empty custom migration. Drizzle Kit copies the previous snapshot into a custom migration, for SQL that changes only data. On SQLite, write the statements of a custom migration one after the other. `database migrate` runs each statement without changing the file. When the SQL changes the tables to the current Database Definitions, add `--schema-snapshot`: the migration then gets the snapshot of those Definitions, so the next `database generate` has nothing to add. When a change can be a rename, Drizzle Kit asks in a terminal. Without a terminal, or with `CI` set, `database generate` does not ask: it exits with code 2 and `DATABASE_GENERATE_AMBIGUOUS_CHANGE`, which prints the `--hints` command for each answer. Read [Rename a column or table](/docs/database/migrations#rename-a-column-or-table). `database migrate` accepts forwarded Drizzle Kit migration arguments.
 
-`database migrate` uses the Database Definition for PGlite and rejects `--config`. To select a separate Drizzle Kit config, run `drizzle-kit migrate --config <file>` directly. PGlite applies migrations with the built-in Postgres migrator. If the migration snapshots branch, ViteHub runs `drizzle-kit check` before applying any migrations. Linear histories and SQL-only migrations do not need Drizzle Kit.
+`database migrate` uses the Database Definition for PGlite and rejects `--config`. To select a separate Drizzle Kit config, run `drizzle-kit migrate --config <file>` directly. PGlite applies migrations with the built-in Postgres migrator. If the migration snapshots of a Postgres Database branch, on a server or on PGlite, ViteHub runs `drizzle-kit check` before applying any migrations. Linear histories and SQL-only migrations do not need Drizzle Kit.
 
 ## Export a Database
 
@@ -253,7 +257,7 @@ pnpm vitehub database export --remote --stage production --output backups/databa
 | `--database <name>` | Export only this database. |
 | `--output <file>` | Write this file. Defaults to `.vitehub/exports/database/<name>-<local\|remote>-<time>.sql`. |
 
-See [Export a database](/docs/database/configure#export-a-database) for each driver and the dump format.
+See [Export a database](/docs/database/manage-data#export-a-database) for each driver and the dump format.
 
 ## Run SQL on a Database
 
@@ -274,7 +278,7 @@ pnpm vitehub database reset --yes
 | `--json` | `sql` only. Print one JSON array with `{ columns, rows, rowsAffected }` for each statement. |
 | `--yes` | `drop` and `reset` only. Drop without asking. |
 
-See [Run SQL and drop tables](/docs/database/configure#run-sql-and-drop-tables) for what `drop` drops on each driver.
+See [Run SQL and drop tables](/docs/database/manage-data#run-sql-and-drop-tables) for what `drop` drops on each driver.
 
 ## Seed data
 
@@ -295,7 +299,7 @@ pnpm vitehub seed --remote --stage production
 | `--database <name>` | Seed only this database. |
 | `--timeout <ms>` | Request timeout of each call to the app. |
 
-Without `--remote`, KV and Blob write the stores of the running dev server, so start `vite dev` first. The Database seed needs no server. See [Seed data](/docs/database/configure#seed-data) for the seed file of a Database, [Seed values](/docs/kv/configure#seed-values) for KV, and [Seed files](/docs/blob/configure#seed-files) for Blob.
+Without `--remote`, KV and Blob write the stores of the running dev server, so start `vite dev` first. The Database seed needs no server. See [Seed data](/docs/database/manage-data#seed-data) for the seed file of a Database, [Seed values](/docs/kv/configure#seed-values) for KV, and [Seed files](/docs/blob/configure#seed-files) for Blob.
 
 ## Browse Database tables
 

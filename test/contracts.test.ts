@@ -77,7 +77,7 @@ function hasGeneratedOutputUnderExampleSurface(path: string) {
 
 describe("package manifest contracts", () => {
   it("tracks every publishable workspace package in the contract surface", () => {
-    expect(packageNames).toEqual(expect.arrayContaining(["blob", "database", "kv", "queue", "sandbox", "vite-hub", "workflow"]))
+    expect(packageNames).toEqual(expect.arrayContaining(["blob", "create-vitehub", "database", "kv", "queue", "sandbox", "vite-hub", "workflow"]))
   })
 
   it("keeps landed package manifests publishable by convention", () => {
@@ -103,11 +103,18 @@ describe("package manifest contracts", () => {
         }
       }
       expect(manifest.type).toBe("module")
-      const subpathOnly = packageName === "presets" || packageName === "kit"
-      expect(manifest.types).toBe(subpathOnly ? undefined : "./dist/index.d.ts")
       expect(manifest.files).toEqual(expect.arrayContaining(["dist", "package.json"]))
       expect(manifest.scripts?.build).toEqual(expect.any(String))
       expect(manifest.scripts?.typecheck).toMatch(new RegExp(`^vp run --cache -t ${manifest.name}#build && `))
+      if (packageName === "create-vitehub") {
+        expect(manifest.bin).toEqual({ "create-vitehub": "./dist/index.js" })
+        expect(manifest.dependencies?.["@vite-hub/cli"]).toBe("workspace:*")
+        expect(manifest.exports).toBeUndefined()
+        expect(manifest.types).toBeUndefined()
+        continue
+      }
+      const subpathOnly = packageName === "presets" || packageName === "kit"
+      expect(manifest.types).toBe(subpathOnly ? undefined : "./dist/index.d.ts")
       expect(manifest.scripts?.test).toEqual(expect.any(String))
       if (packageName === "markdown-template") {
         expect(manifest.exports?.["."]).toEqual({
@@ -151,7 +158,7 @@ describe("package manifest contracts", () => {
     }
   })
 
-  it("includes the repository license in every packed public package", () => {
+  it("includes the repository license and declared executables in every packed public package", () => {
     const packDir = mkdtempSync(join(tmpdir(), "vitehub-license-pack-"))
     const license = readFileSync(join(repoRoot, "LICENSE"), "utf8")
     const releaseTarballs = readReleaseArtifactTarballs(repoRoot)
@@ -180,6 +187,9 @@ describe("package manifest contracts", () => {
         expect(listing, `${info.packageName} should include the root license`).toContain("package/LICENSE")
         expect(execFileSync("tar", ["-xOf", tarball!, "package/LICENSE"], { encoding: "utf8" }))
           .toBe(license)
+        for (const bin of Object.values(readPackageManifest(info.name).bin ?? {})) {
+          expect(listing, `${info.packageName} should include ${bin}`).toContain(`package/${bin.replace(/^\.\//u, "")}`)
+        }
       }
       expect(tarballs.size).toBe(packageInfos.length)
     }

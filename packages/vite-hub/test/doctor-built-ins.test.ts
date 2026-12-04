@@ -47,7 +47,7 @@ describe("vitehub/prefer-built-ins", () => {
     expect(diagnostic?.code).toBe("VHUB0037")
     expect(diagnostic?.line).toBe(5)
     expect(diagnostic?.fix).toContain("`vitehub database generate`")
-    expect(diagnostic?.fix).toContain("https://vitehub.dev/docs/database/configure#apply-migrations")
+    expect(diagnostic?.fix).toContain("https://vitehub.dev/docs/database/migrations#apply-migrations")
   })
 
   it("accepts a Drizzle Kit config for a database that ViteHub does not own", async () => {
@@ -397,14 +397,14 @@ describe("vitehub/no-owned-table-writes", () => {
       "server/utils/handoffs.ts": lines(
         "import { and, eq } from \"drizzle-orm\"",
         "import { db } from \"vite-hub/database\"",
-        "import { commentSends } from \"vite-hub/comments/database\"",
-        "export async function openHandoff(id: string) {",
-        "  const [row] = await db.select().from(commentSends).where(eq(commentSends.id, id)).limit(1)",
-        "  if (row?.state === \"sent\") {",
+        "import { commentThreads } from \"vite-hub/comments/database\"",
+        "export async function resolveThread(id: string) {",
+        "  const [row] = await db.select().from(commentThreads).where(eq(commentThreads.id, id)).limit(1)",
+        "  if (row?.status === \"open\") {",
         "    await db",
-        "      .update(commentSends)",
-        "      .set({ state: \"working\", updatedAt: Date.now() })",
-        "      .where(and(eq(commentSends.id, row.id), eq(commentSends.state, \"sent\")))",
+        "      .update(commentThreads)",
+        "      .set({ status: \"resolved\", updatedAt: Date.now() })",
+        "      .where(and(eq(commentThreads.id, row.id), eq(commentThreads.status, \"open\")))",
         "  }",
         "}",
       ),

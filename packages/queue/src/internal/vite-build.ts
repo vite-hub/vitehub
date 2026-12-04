@@ -4,7 +4,9 @@ import { mkdir, readdir, rm } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, resolve } from "node:path"
 
-import { computePackageDir, createImportPath, ensureGeneratedDir, resolveRuntimeModule as resolveRuntimeFromPkg } from "@vite-hub/internal/build/paths"
+import { computePackageDir, createImportPath, resolveRuntimeModule as resolveRuntimeFromPkg } from "@vite-hub/internal/build/paths"
+import { viteHubGeneratedCodeDir } from "@vite-hub/internal/build/vite"
+import type { ViteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
 import { createRuntimeRegistryContents, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 
 import { defaultLocalQueueBase, normalizeQueueOptions } from "../config.ts"
@@ -22,10 +24,19 @@ export const queuePackageName = "@vite-hub/queue"
 const productName = "queue"
 
 const generatedRegistryFileName = "registry.mjs"
-export const generatedQueueTestSetup = ".vitehub/queue/test-setup.mjs"
-export const generatedQueueNitroPlugin = ".vitehub/nitro/queue/plugin.ts"
-export const generatedQueueNitroMiddleware = ".vitehub/nitro/queue/middleware.ts"
-export const generatedQueueNitroVercelConsumerDir = ".vitehub/nitro/queue/vercel"
+/** The generated Queue files of an owner, relative to the project root. */
+export function queueGeneratedPaths(owner: ViteHubGeneratedOwner = "app") {
+  const dir = viteHubGeneratedCodeDir(owner)
+  return {
+    middleware: `${dir}/nitro/queue/middleware.ts`,
+    plugin: `${dir}/nitro/queue/plugin.ts`,
+    registryDir: `${dir}/${productName}`,
+    testSetup: `${dir}/${productName}/test-setup.mjs`,
+    vercelConsumerDir: `${dir}/nitro/queue/vercel`,
+  }
+}
+
+export const vercelQueueFunctionEnv = "VITEHUB_VERCEL_QUEUE_FUNCTION"
 const vercelQueueConsumerRoutePrefix = "/api/vitehub/queues/vercel"
 const packageDir = computePackageDir(import.meta.url)
 const packageRequire = createRequire(resolve(packageDir, "package.json"))
@@ -44,7 +55,7 @@ const resolveRuntimeModule = (modulePath: string) => resolveRuntimeFromPkg(packa
 export type NormalizedQueueOptions = false | NonNullable<ReturnType<typeof normalizeQueueOptions>>
 
 export interface CloudflareQueueBindings {
-  consumers: Array<{ max_batch_size?: number, queue: string }>
+  consumers: Array<{ max_batch_size?: number, max_retries?: number, queue: string }>
   producers: Array<{ binding: string, queue: string }>
 }
 
@@ -99,30 +110,70 @@ function createCloudflareQueueDefinitionNames(definitions: DiscoveredQueueDefini
   return Object.fromEntries([...names].map(([physicalName, definition]) => [physicalName, definition.name]))
 }
 
+type QueueModuleScanner = typeof import("@vite-hub/internal/build/scan-module")
+type ScannedProperties = ReturnType<QueueModuleScanner["objectProperties"]>
+
+interface CloudflareQueueConsumerOptions {
+  max_batch_size?: number
+  max_retries?: number
+}
+
+function readLiteral(properties: ScannedProperties, key: string, valid: (value: unknown) => value is number, exported: boolean, invalid: () => never) {
+  const property = properties.findLast(candidate => candidate.key === key)
+  if (!property) return undefined
+  if (!exported || property.node.type !== "Property" || property.node.kind !== "init" || property.node.method
+    || property.value?.type !== "Literal" || !valid(property.value.value)) return invalid()
+  return property.value.value
+}
+
+function isQueueRetriesLimit(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 100
+}
+
 /**
- * Reads `maxBatchSize` from `export default defineQueue({ ... })`. The Cloudflare consumer is configured at build time,
- * so the build fails when it cannot prove the value: a spread or computed key in those options, a value that is not a
- * number literal, or the option on a `defineQueue()` call that is not the default export.
+ * Reads `maxBatchSize` and `retries.limit` from a default-exported Queue Definition. The Cloudflare consumer is
+ * configured at build time, so the build fails when it cannot prove a value: a spread or computed key in those options,
+ * a value that is not a number literal, or the option on a `defineQueue()` call that is not the default export.
  */
-export function readQueueMaxBatchSize(file: string, { argumentExpression, defaultExportExpression, findCalls, objectProperties, scanModule }: typeof import("@vite-hub/internal/build/scan-module")): number | undefined {
+export function readQueueConsumerOptions(file: string, { argumentExpression, defaultExportExpression, findCalls, objectProperties, scanModule }: QueueModuleScanner): CloudflareQueueConsumerOptions {
   const module = scanModule(readFileSync(file, "utf8"), file)
-  const invalid = (): never => {
+  const invalidBatchSize = (): never => {
     throw queueErrorDiagnostics.QUEUE_MAX_BATCH_SIZE_INVALID({ where: file })
   }
-  const exported = defaultExportExpression(module)
-  let maxBatchSize: number | undefined
-  for (const call of findCalls(module, ["defineQueue"])) {
-    const options = argumentExpression(call.arguments[0])
-    if (options?.type !== "ObjectExpression") return invalid()
-    const properties = objectProperties(options)
-    if (properties.some(property => property.key === undefined || property.computed)) return invalid()
-    const property = properties.findLast(candidate => candidate.key === "maxBatchSize")
-    if (!property) continue
-    if (call !== exported || property.node.type !== "Property" || property.node.kind !== "init" || property.node.method
-      || property.value?.type !== "Literal" || !isQueueMaxBatchSize(property.value.value)) return invalid()
-    maxBatchSize = property.value.value
+  const invalidRetries = (): never => {
+    throw queueErrorDiagnostics.QUEUE_RETRIES_LIMIT_INVALID({ where: file })
   }
-  return maxBatchSize
+  const exported = defaultExportExpression(module)
+  const names = new Set(["defineQueue"])
+  for (const statement of module.program.body) {
+    if (statement.type !== "ImportDeclaration") continue
+    for (const specifier of statement.specifiers) {
+      if (specifier.type === "ImportSpecifier" && specifier.imported.type === "Identifier" && specifier.imported.name === "defineQueue") {
+        names.add(specifier.local.name)
+      }
+    }
+  }
+  const consumer: CloudflareQueueConsumerOptions = {}
+  const calls = findCalls(module, names)
+  const definitions = calls.map(call => ({ options: argumentExpression(call.arguments[0]), exported: call === exported }))
+  if (exported?.type === "ObjectExpression") definitions.push({ options: exported, exported: true })
+  for (const definition of definitions) {
+    const { options } = definition
+    if (options?.type !== "ObjectExpression") return invalidBatchSize()
+    const properties = objectProperties(options)
+    if (properties.some(property => property.key === undefined || property.computed)) return invalidBatchSize()
+    const maxBatchSize = readLiteral(properties, "maxBatchSize", isQueueMaxBatchSize, definition.exported, invalidBatchSize)
+    if (maxBatchSize !== undefined) consumer.max_batch_size = maxBatchSize
+    const retries = properties.findLast(candidate => candidate.key === "retries")
+    if (!retries) continue
+    if (retries.node.type !== "Property" || retries.node.kind !== "init" || retries.node.method || retries.value?.type !== "ObjectExpression") return invalidRetries()
+    const retryProperties = objectProperties(retries.value)
+    if (retryProperties.some(property => property.key === undefined || property.computed)) return invalidRetries()
+    const limit = readLiteral(retryProperties, "limit", isQueueRetriesLimit, definition.exported, invalidRetries)
+    if (limit !== undefined) consumer.max_retries = limit
+  }
+  if (!definitions.some(definition => definition.exported)) return invalidRetries()
+  return consumer
 }
 
 export async function createCloudflareQueueBindings(definitions: DiscoveredQueueDefinition[], namePrefix = ""): Promise<CloudflareQueueBindings | undefined> {
@@ -134,8 +185,7 @@ export async function createCloudflareQueueBindings(definitions: DiscoveredQueue
   const scanner = await import("@vite-hub/internal/build/scan-module")
   return {
     consumers: definitions.map((definition) => {
-      const maxBatchSize = readQueueMaxBatchSize(definition.handler, scanner)
-      return { ...(maxBatchSize === undefined ? {} : { max_batch_size: maxBatchSize }), queue: getCloudflareQueueName(definition.name, namePrefix) }
+      return { ...readQueueConsumerOptions(definition.handler, scanner), queue: getCloudflareQueueName(definition.name, namePrefix) }
     }),
     producers: definitions.map(definition => ({
       binding: getCloudflareQueueBindingName(definition.name),
@@ -168,7 +218,7 @@ function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig
     ...(cloudflare ? [`import { createQueueCloudflareWorker } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/cloudflare-vite")))}`] : []),
     ...(cloudflareRuntime ? [`import { createCloudflareQueueRuntimeClient } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/cloudflare-client")))}`] : []),
     ...(localRuntime ? [`import { closeLocalQueues, createLocalQueueRuntimeClient, startLocalQueue } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/local-client")))}`] : []),
-    ...(postgresRuntime ? [`import { closePostgresQueues, createPostgresQueueRuntimeClient, startPostgresQueue } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/postgres-client")))}`] : []),
+    ...(postgresRuntime ? [`import { closePostgresQueues, createPostgresQueueRuntimeClient, readQueueWorkers, startPostgresQueue } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/postgres-client")))}`] : []),
     ...(vercelRuntime ? [`import { createVercelQueueRuntimeClient } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/vercel-client")))}`] : []),
     `import { setQueueRuntimeConfig, setQueueRuntimeEventDefaults, setQueueRuntimeRegistry } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/state")))}`,
     `import queueRegistry from ${JSON.stringify(createImportPath(pluginFile, registryFile))}`,
@@ -176,6 +226,7 @@ function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig
     ...(cloudflareGlobals ? ["const { env: vitehubEnv, waitUntil: vitehubWaitUntil } = vitehubCloudflareWorkers as unknown as { env: Record<string, unknown>, waitUntil(promise: Promise<unknown>): void }", ""] : []),
     ...(vercelRuntime ? ["globalThis.__vitehubVercelQueue = __vitehubVercelQueue", ""] : []),
     `const queueConfig = ${JSON.stringify(queueConfig, null, 2)}`,
+    ...(postgresRuntime ? ["const queueWorkers = readQueueWorkers()"] : []),
     ...(cloudflare ? [`const queueDefinitions = ${JSON.stringify(queueDefinitions, null, 2)}`, "const queueWorker = createQueueCloudflareWorker({ definitions: queueDefinitions, queue: queueConfig, registry: queueRegistry })"] : []),
     "",
     `export default definePlugin((${cloudflare || localRuntime || postgresRuntime ? "nitro" : ""}) => {`,
@@ -186,8 +237,8 @@ function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig
     ...(localRuntime ? ["  startLocalQueue(queueConfig)", "  nitro.hooks.hook('close', closeLocalQueues)"] : []),
     ...(postgresRuntime ? [
       postgresDatabase
-        ? `  startPostgresQueue(queueConfig, () => import(${JSON.stringify(databaseImport)}).then(module => module.databases))`
-        : "  startPostgresQueue(queueConfig)",
+        ? `  startPostgresQueue(queueConfig, () => import(${JSON.stringify(databaseImport)}).then(module => module.databases), queueWorkers)`
+        : "  startPostgresQueue(queueConfig, undefined, queueWorkers)",
       "  nitro.hooks.hook('close', closePostgresQueues)",
     ] : []),
     "})",
@@ -217,12 +268,13 @@ function renderNitroMiddleware(middlewareFile: string, queueConfig: NormalizedQu
 }
 
 /** Writes the generated Queue integration and returns the Queue config that its Nitro plugin uses. */
-export async function writeQueueNitroIntegration(rootDir: string, queue: QueueOptions | undefined, hosting: string, cloudflareQueues = true, definitions: DiscoveredQueueDefinition[] = discoverQueueDefinitions({ rootDir }), development = false, importBase: string = queuePackageName, database: QueueDatabaseIntegration = {}): Promise<NormalizedQueueOptions> {
+export async function writeQueueNitroIntegration(rootDir: string, queue: QueueOptions | undefined, hosting: string, cloudflareQueues = true, definitions: DiscoveredQueueDefinition[] = discoverQueueDefinitions({ rootDir }), development = false, importBase: string = queuePackageName, database: QueueDatabaseIntegration = {}, owner: ViteHubGeneratedOwner = "app"): Promise<NormalizedQueueOptions> {
+  const paths = queueGeneratedPaths(owner)
   await writeQueueTypes(rootDir, definitions, importBase)
-  const generatedDir = ensureGeneratedDir(rootDir, productName)
+  const generatedDir = resolve(rootDir, paths.registryDir)
   const registryFile = resolve(generatedDir, generatedRegistryFileName)
-  const pluginFile = resolve(rootDir, generatedQueueNitroPlugin)
-  const middlewareFile = resolve(rootDir, generatedQueueNitroMiddleware)
+  const pluginFile = resolve(rootDir, paths.plugin)
+  const middlewareFile = resolve(rootDir, paths.middleware)
   const queueConfig = resolveOutputQueueConfig(typeof queue === "undefined" ? {} : queue, hosting, database.postgres === true)
   const queueDefinitions = cloudflareQueues && queueConfig !== false && queueConfig.driver === "cloudflare"
     ? createCloudflareQueueDefinitionNames(definitions, queueConfig.namePrefix)
@@ -232,8 +284,8 @@ export async function writeQueueNitroIntegration(rootDir: string, queue: QueueOp
     mkdir(dirname(pluginFile), { recursive: true }),
     mkdir(generatedDir, { recursive: true }),
   ])
-  const vercelConsumerDir = resolve(rootDir, generatedQueueNitroVercelConsumerDir)
-  const vercelConsumers = queueConfig !== false && queueConfig.driver === "vercel" ? createVercelQueueConsumerRoutes(definitions) : []
+  const vercelConsumerDir = resolve(rootDir, paths.vercelConsumerDir)
+  const vercelConsumers = queueConfig !== false && queueConfig.driver === "vercel" ? createVercelQueueConsumerRoutes(definitions, owner) : []
   const vercelConsumerFiles = new Set(vercelConsumers.map((consumer) => resolve(rootDir, consumer.handler)))
   const staleVercelConsumerFiles = (await readdir(vercelConsumerDir).catch(() => []))
     .map((name) => resolve(vercelConsumerDir, name))
@@ -245,10 +297,10 @@ export async function writeQueueNitroIntegration(rootDir: string, queue: QueueOp
     writeFileIfChanged(middlewareFile, renderNitroMiddleware(middlewareFile, runtimeConfig, definitions.length > 0, development)),
     ...vercelConsumers.map(async (consumer) => {
       const file = resolve(rootDir, consumer.handler)
-      await writeFileIfChanged(file, renderVercelQueueConsumerHandler(file, consumer.name))
+      await writeFileIfChanged(file, renderVercelQueueConsumerHandler(file, consumer))
     }),
-    ...(process.env.VITEST ? [writeFileIfChanged(resolve(rootDir, generatedQueueTestSetup), [
-      `import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from ${JSON.stringify(createImportPath(resolve(rootDir, generatedQueueTestSetup), resolveRuntimeModule("internal/runtime/state")))}`,
+    ...(process.env.VITEST ? [writeFileIfChanged(resolve(rootDir, paths.testSetup), [
+      `import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from ${JSON.stringify(createImportPath(resolve(rootDir, paths.testSetup), resolveRuntimeModule("internal/runtime/state")))}`,
       `import registry from "./${generatedRegistryFileName}"`,
       `setQueueRuntimeConfig(${JSON.stringify(queueConfig)})`,
       "setQueueRuntimeRegistry(registry)",
@@ -280,7 +332,8 @@ function sanitizeVercelConsumerName(functionPath: string) {
  * Maps each Queue Definition to a Nitro route with a Vercel queue trigger.
  * The consumer name keeps the function path of earlier ViteHub releases, so a redeploy keeps the Vercel consumer group.
  */
-export function createVercelQueueConsumerRoutes(definitions: DiscoveredQueueDefinition[]): VercelQueueConsumerRoute[] {
+export function createVercelQueueConsumerRoutes(definitions: DiscoveredQueueDefinition[], owner: ViteHubGeneratedOwner = "app"): VercelQueueConsumerRoute[] {
+  const { vercelConsumerDir } = queueGeneratedPaths(owner)
   const routes = new Map<string, DiscoveredQueueDefinition>()
   return definitions.map((definition) => {
     const segments = definition.name.replace(/[^a-z0-9/_-]+/gi, "_").split("/")
@@ -293,7 +346,7 @@ export function createVercelQueueConsumerRoutes(definitions: DiscoveredQueueDefi
     const consumer = sanitizeVercelConsumerName(`${route.slice(1)}.func`)
     return {
       consumer,
-      handler: `${generatedQueueNitroVercelConsumerDir}/${consumer}.mjs`,
+      handler: `${vercelConsumerDir}/${consumer}.mjs`,
       name: definition.name,
       route,
       topic: getVercelQueueTopicName(definition.name),
@@ -301,15 +354,17 @@ export function createVercelQueueConsumerRoutes(definitions: DiscoveredQueueDefi
   })
 }
 
-function renderVercelQueueConsumerHandler(file: string, name: string) {
+function renderVercelQueueConsumerHandler(file: string, { consumer, name }: VercelQueueConsumerRoute) {
   return [
     `import { handleHostedVercelQueueCallback } from ${JSON.stringify(createImportPath(file, resolveRuntimeModule("runtime/hosted")))}`,
     `import { loadQueueDefinition, missingQueueDefinitionError } from ${JSON.stringify(createImportPath(file, resolveRuntimeModule("internal/runtime/state")))}`,
     "",
     `const name = ${JSON.stringify(name)}`,
+    `const isConsumerFunction = process.env.${vercelQueueFunctionEnv} === ${JSON.stringify(consumer)}`,
     "",
     "export default {",
     "  async fetch(request) {",
+    "    if (!isConsumerFunction) return new Response(null, { status: 404 })",
     "    const definition = await loadQueueDefinition(name)",
     "    if (!definition) throw missingQueueDefinitionError(name)",
     "    return await handleHostedVercelQueueCallback(request, name, definition)",

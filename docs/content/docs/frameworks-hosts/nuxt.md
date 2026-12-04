@@ -24,7 +24,7 @@ Nuxt runs Nitro for you, so do not add `nitro()`.
 On Nuxt 4.7, use ViteHub 0.5.1 or newer. ViteHub 0.5.0 rejects Nuxt 4.7 even with Nitro 3. Use this package specifier anywhere a Nuxt 4.7 setup command installs `vite-hub`:
 
 ```bash [Terminal]
-pnpm add vite-hub@^0.5.1
+pnpm add 'vite-hub@>=0.5.1 <1'
 ```
 
 On Nuxt 5, install `vite-hub` from npm:
@@ -147,9 +147,20 @@ layers/
 The app wins over its layers:
 
 - An Auth Definition in the app replaces the layer ones. Two layers with an
-  Auth Definition fail discovery until the app defines one.
+  Auth Definition fail discovery until the app defines one. The app
+  Definition must keep the plugins and the fields that add tables and columns
+  in a layer Definition, or the build fails with
+  `AUTH_LAYER_DEFINITION_REPLACED`.
+- Auth looks for `auth.client.ts` in the app and each layer's `srcDir` (`app/` by default). Without an app file, one layer can
+  supply it. A layer file that Auth would not load fails the build with
+  `AUTH_LAYER_CLIENT_IGNORED`.
+- A layer that does not own the Auth Definition adds server plugins and
+  `user` fields with `server/auth.extend.ts`, and client plugins with
+  `app/auth.client.extend.ts`. Auth merges each of these files, and the app
+  names no layer. See
+  [Add plugins and fields from a Nuxt layer](/docs/auth/configure#add-plugins-and-fields-from-a-nuxt-layer).
 - Database Definitions with the same name merge into one database. See
-  [Tables from Nuxt layers](/docs/database/configure#tables-from-nuxt-layers).
+  [Tables from Nuxt layers](/docs/database/layers-and-packages#tables-from-nuxt-layers).
 - Other Definitions keep one identity per name. Two layers, or a layer and the
   app, with the same identity fail discovery and list both files.
 
@@ -164,7 +175,7 @@ Definition.
 | Generated Agent files | Agent route handlers and wrappers go to `<buildDir>/vitehub/agent/**`, normally `.nuxt/vitehub/agent/**`, not `.vitehub/agent/**`. Discovery still uses `server/agents`. |
 | Database on Cloudflare | With the `cloudflare` host, `database` defaults to `driver: 'cloudflare'`: one D1 host resource that Nitro and Nuxt Content share. |
 | Server auto-imports | On by default on Nuxt 4.7, off by default on Nuxt 5. When they are on, server code uses the helpers of each enabled feature without an import. See [Server auto-imports](#server-auto-imports). |
-| Database tables from modules | A Nuxt module adds tables with the same Vite plugin as a Vite app. Push the plugin to `nuxt.options.vite.plugins` during setup. See [Contribute tables from a Nuxt module](/docs/database/configure#contribute-tables-from-a-nuxt-module). |
+| Database tables from modules | A Nuxt module adds tables with the same Vite plugin as a Vite app. Push the plugin to `nuxt.options.vite.plugins` during setup. See [Contribute tables from a Nuxt module](/docs/database/layers-and-packages#contribute-tables-from-a-nuxt-module). |
 | Connections | As in Vite, `connections` turns on `database` and, without a Database Definition, adds the empty `default` Database. Production builds mount the management API only with `connections: { management: { actor } }`, behind your actor policy. |
 
 ## Env and Nuxt runtime config

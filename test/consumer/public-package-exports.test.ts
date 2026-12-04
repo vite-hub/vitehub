@@ -22,7 +22,7 @@ const repoRoot = resolve(import.meta.dirname, "../..")
 const maxBuffer = 64 * 1024 * 1024
 const declarationDiagnosticsScript = join(import.meta.dirname, "declaration-diagnostics.ts")
 const markdownEditorTiptapPeers = ["@tiptap/core", "@tiptap/extension-image", "@tiptap/extension-list", "@tiptap/extension-table", "@tiptap/pm", "@tiptap/starter-kit", "@tiptap/vue-3"]
-const markdownEditorDragHandlePeers = ["@tiptap/extension-drag-handle", "@tiptap/extension-drag-handle-vue-3"]
+const markdownEditorDragHandlePeers = ["@floating-ui/dom", "@tiptap/extension-drag-handle", "@tiptap/extension-drag-handle-vue-3"]
 const optionalPeers = ["@emulators/ai", "@emulators/core", "@formisch/vue", "@json-render/core", "@json-render/vue", "@nuxt/kit", "@nuxt/schema", "@nuxt/ui", ...markdownEditorTiptapPeers, ...markdownEditorDragHandlePeers, "@upstash/redis", "@vueuse/core", "evalite", "evlog", "nuxt", "openworkflow", "playwright-core", "posthog-node", "postgres", "reka-ui", "vite", "vite-doctor", "vitest", "vue"]
 const optionalPeerProbes = optionalPeers.map(peer => peer === "@tiptap/pm" ? "@tiptap/pm/state" : peer)
 const parallelism = availableParallelism()
@@ -130,7 +130,6 @@ async function requiredPeerSpecs() {
   const browserCatalog = await catalogDependencySpecs("browser", ["@cloudflare/playwright"])
   const chatCatalog = await catalogDependencySpecs("chat", ["@chat-adapter/discord"])
   const vercelCatalog = await catalogDependencySpecs("vercel", ["@vercel/functions"])
-  const workflowCatalog = await catalogDependencySpecs("workflow", ["@workflow/builders", "workflow"])
   return {
     ...await catalogDependencySpecs("auth", ["better-auth", "@better-auth/oauth-provider"]),
     ...agentCatalog,
@@ -140,11 +139,11 @@ async function requiredPeerSpecs() {
     ...await catalogDependencySpecs("realtime", ["@tiptap/core", "@tiptap/extension-blockquote", "@tiptap/extension-code", "@tiptap/extension-document", "@tiptap/extension-image", "@tiptap/extension-list", "@tiptap/extension-table", "@tiptap/markdown", "@tiptap/pm", "@tiptap/starter-kit", "yjs"]),
     ...await catalogDependencySpecs("runtime", ["zod"]),
     ...vercelCatalog,
-    ...workflowCatalog,
     "@comark/html": await installedVersion(join(repoRoot, "packages/docs/node_modules/@comark/html/package.json")),
     "@comark/vue": await installedVersion(join(repoRoot, "packages/docs/node_modules/@comark/vue/package.json")),
     "@nuxt/ui": await installedVersion(join(repoRoot, "packages/docs/node_modules/@nuxt/ui/package.json")),
     "@ui-sdk/vue": await installedVersion(join(repoRoot, "packages/agent/node_modules/@ui-sdk/vue/package.json")),
+    "@workflow/builders": await installedVersion(join(repoRoot, "packages/workflow/node_modules/@workflow/builders/package.json")),
     ai: await installedVersion(join(repoRoot, "packages/ui/node_modules/ai/package.json")),
     "@types/json-schema": await installedVersion(join(repoRoot, "packages/agent/node_modules/@types/json-schema/package.json")),
     "@types/mdast": await installedVersion(join(repoRoot, "packages/agent/node_modules/@types/mdast/package.json")),
@@ -157,6 +156,7 @@ async function requiredPeerSpecs() {
     postgres: await installedVersion(join(repoRoot, "packages/database/node_modules/postgres/package.json")),
     vite: requiredDependency(await readManifest(join(repoRoot, "fixtures/consumer/vite-hub/package.json")), "vite"),
     vue: await installedVersion(join(repoRoot, "packages/agent/node_modules/vue/package.json")),
+    workflow: await installedVersion(join(repoRoot, "packages/workflow/node_modules/workflow/package.json")),
   }
 }
 
@@ -931,8 +931,8 @@ describe("published declaration diagnostics", () => {
 
     expect(fixtureSpecs).toMatchObject({
       "@vite-hub/database": "file:database.tgz",
-      "@workflow/builders": peerSpecs["@workflow/builders"],
-      workflow: peerSpecs.workflow,
+      "@workflow/builders": await installedVersion(join(repoRoot, "packages/workflow/node_modules/@workflow/builders/package.json")),
+      workflow: await installedVersion(join(repoRoot, "packages/workflow/node_modules/workflow/package.json")),
     })
     expect(fixtureSpecs).not.toHaveProperty("vite")
   })

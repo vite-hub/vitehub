@@ -13,9 +13,10 @@ export interface McpTeamCaller extends ConsoleTeamCaller {
 export async function consoleToolError(response: Response): Promise<HTTPError> {
   const body: unknown = await response.json().catch(() => undefined)
   const code: unknown = body instanceof Object ? Reflect.get(body, "code") : undefined
+  const fix: unknown = body instanceof Object ? Reflect.get(body, "fix") : undefined
   const message: unknown = body instanceof Object ? Reflect.get(body, "message") : undefined
   const text = typeof message === "string" && message ? message : `The Console answered ${response.status}.`
-  return new HTTPError({ message: typeof code === "string" ? `${code}: ${text}` : text, status: response.status >= 400 && response.status < 500 ? response.status : 400 })
+  return new HTTPError({ message: `${typeof code === "string" ? `${code}: ` : ""}${text}${typeof fix === "string" && fix ? ` Fix: ${fix}` : ""}`, status: response.status >= 400 && response.status < 500 ? response.status : 400 })
 }
 
 export async function mcpTeamCaller(caller: McpToolCaller | undefined): Promise<McpTeamCaller> {

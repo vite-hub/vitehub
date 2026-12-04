@@ -30,10 +30,18 @@ function bindingRoot(value: string): string | undefined {
 
 const bindingRoots: ReadonlySet<string> = new Set(["data", "frontmatter", "meta", "props"])
 
-/** Rejects a bound path that starts with no known name, such as `{{ name }}` from templates before `data.` paths. */
-export function assertBindingRoot(value: string): void {
+/** Rejects a bound path that starts with no known name, such as `{{ name }}` from templates before `data.` paths. `inScope` accepts the item names of the enclosing `::each` blocks. */
+export function assertBindingRoot(value: string, inScope: (root: string) => boolean = () => false): void {
   const root = bindingRoot(value)
-  if (root !== undefined && !bindingRoots.has(root)) throw diagnostics.MARKDOWN_TEMPLATE_BINDING_OUTSIDE_DATA({ path: value })
+  if (root !== undefined && !bindingRoots.has(root) && !inScope(root)) throw diagnostics.MARKDOWN_TEMPLATE_BINDING_OUTSIDE_DATA({ path: value })
+}
+
+export function isBindingRoot(name: string): boolean {
+  return bindingRoots.has(name)
+}
+
+export function renderDataScope(renderData: NodeRenderData): (root: string) => boolean {
+  return root => Object.hasOwn(renderData, root)
 }
 
 export function resolveTemplateAttributes(
@@ -45,7 +53,7 @@ export function resolveTemplateAttributes(
   for (const [key, value] of Object.entries(attributes)) {
     if (!key.startsWith(":") || typeof value !== "string") continue
     if (isJsonLiteral(value)) continue
-    assertBindingRoot(value)
+    assertBindingRoot(value, renderDataScope(renderData))
     const alias = `binding${Object.keys(values).length}`
     values[alias] = pathValue(renderData, value.split("."))?.value
     rewritten[key] = `props.${alias}`

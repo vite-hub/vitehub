@@ -14,7 +14,7 @@ A Trigger turns a product event, such as a new chat message or an opened ticket,
 When no Capability prepares the event, call `runAgent()` from a route.
 
 ```ts [server/api/support.post.ts]
-import { defineEventHandler, readValidatedBody } from 'h3'
+import { defineEventHandler, readValidatedBody } from 'nitro/h3'
 import * as v from 'valibot'
 import { runAgent } from 'vite-hub/agent'
 import support from '../agents/support'
@@ -60,7 +60,7 @@ export default defineAgent({
 Call the Trigger from a server route:
 
 ```ts [server/api/support-chat.post.ts] fragment
-import { defineEventHandler, HTTPError, readBody } from 'h3'
+import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
 import { streamAgentTrigger } from 'vite-hub/agent'
 import support from '../agents/support'
 import { loadAuthorizedSupportThreadMessages } from '../support-history'
@@ -99,7 +99,6 @@ export default defineEventHandler(async (event) => {
         threadId,
       },
     },
-    { output: 'ui-message-stream' },
   )
 })
 ```
@@ -165,7 +164,7 @@ The trigger gets the verified webhook as `{ payload, body, request }`, where `pa
 
 The Trigger translates the validated event and adds trusted context. Keep model selection, tools, and execution behavior in the Agent Definition (what `defineAgent()` returns).
 
-When the Channel declares message methods, also return `message`: JSON that identifies the provider message, which hooks use through `event.message`. See [Act on the Channel message in hooks](/docs/agents/channels#act-on-the-channel-message-in-hooks).
+When the Channel declares message methods, also return `message`: JSON that identifies the provider message, which hooks use through `event.message`. See [Act on the Channel message in hooks](/docs/agents/channel-hooks#act-on-the-channel-message-in-hooks).
 
 ### Ignore a webhook
 
@@ -183,7 +182,7 @@ defineChannelTrigger({
 })
 ```
 
-The GitHub Channel uses the same answer for code that runs on pull request comments and reviews. See [Run code on pull request comments and reviews](/docs/agents/channels#run-code-on-pull-request-comments-and-reviews).
+The GitHub Channel uses the same answer for code that runs on pull request comments and reviews. See [Run code on pull request comments and reviews](/docs/agents/pull-request-triggers#run-code-on-pull-request-comments-and-reviews).
 
 Two other helpers answer `{ accepted: false, ok: false, reason }` and start no Invocation.
 

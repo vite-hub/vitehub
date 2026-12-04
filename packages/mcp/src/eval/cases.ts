@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 
 import type { McpEvalCase, McpEvalCaseKind, McpEvalExpect, McpEvalExpectedCall } from "./grade.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 export interface McpEvalTool {
   name: string
@@ -10,10 +11,6 @@ export interface McpEvalTool {
 }
 
 const kinds = new Set(["bad", "guard", "control"])
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 function isStringList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(item => typeof item === "string")
@@ -121,7 +118,6 @@ export async function loadCases(source: string | URL | McpEvalCase[]): Promise<{
     ids.add(parsed.id)
     cases.push(parsed)
   }
-  if (!rows.length && !problems.length) problems.push("No cases.")
   return { cases, problems }
 }
 

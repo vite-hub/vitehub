@@ -17,7 +17,6 @@ async function loadHook(rootDir: string, mode?: "step"): Promise<(id: string) =>
   if (!plugin) throw new Error("@workflow/builders is not installed")
   const load = plugin.load
   if (typeof load !== "function") throw new TypeError("Expected the transform plugin to have a load hook.")
-  // SAFETY: The hook reads no member of the plugin context.
   return async id => await load.call({} as never, id)
 }
 

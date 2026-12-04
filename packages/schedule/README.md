@@ -104,7 +104,7 @@ export default defineSchedule({
 
 Static Schedule Definitions use five-field cron expressions. The cron uses UTC unless the definition sets `timeZone` to an IANA name, such as `Europe/Madrid`. `timeZone` works with the Process Runtime and with every host's cron output.
 
-The integration can generate host-specific output for Cloudflare Cron Triggers, Vercel Cron Jobs, Netlify Scheduled Functions, standalone `Deno.cron`, Nitro's Cloudflare schedule hook, and Netlify Scheduled Functions that run in Nitro's server bundle. A build writes only the output of its host: Nitro's resolved preset, or else `nitro.preset`, `NITRO_PRESET`, `SERVER_PRESET`, or `VITEHUB_HOST`. It writes the output of every host only when no host is known. Host selection, local execution, deployment proof, limits, and billing still come from the selected host. Check the [runtime and host support matrix](https://vitehub.dev/docs/frameworks-hosts/support-matrix) before deploying. Write weekdays as standard cron numbers, 0 to 6 from Sunday. Cloudflare and Deno number weekdays 1 to 7 from Sunday, so their output writes weekday names: `0 4 * * 1-5` becomes `0 4 * * MON,TUE,WED,THU,FRI`.
+The integration can generate host-specific output for Cloudflare Cron Triggers, Vercel Cron Jobs, Netlify Scheduled Functions, standalone `Deno.cron`, Nitro's Cloudflare schedule hook, Vercel cron routes in Nitro's server function, and Netlify Scheduled Functions that run in Nitro's server bundle. A build writes only the output of its host: Nitro's resolved preset, or else `nitro.preset`, `NITRO_PRESET`, `SERVER_PRESET`, or `VITEHUB_HOST`. It writes the output of every host only when no host is known. Host selection, local execution, deployment proof, limits, and billing still come from the selected host. Check the [runtime and host support matrix](https://vitehub.dev/docs/frameworks-hosts/support-matrix) before deploying. Write weekdays as standard cron numbers, 0 to 6 from Sunday. Cloudflare and Deno number weekdays 1 to 7 from Sunday, so their output writes weekday names: `0 4 * * 1-5` becomes `0 4 * * MON,TUE,WED,THU,FRI`.
 
 Applications that use the framework distribution turn Schedule on with a file in `server/schedules/`, with no `schedule` key, and import the definition helper from `vite-hub/schedule`. On Deno, the build writes standalone cron output and a `.output/main.ts` entrypoint that loads it before the Nitro server.
 
@@ -196,11 +196,11 @@ Its defaults are prefix `vitehub:schedule`, scan interval `60_000` milliseconds,
 
 Every server checks every Schedule. Before a server runs an occurrence, it takes a lease on the key `<prefix>/schedule/<run id>`, such as `vitehub:schedule/schedule/srun_static_daily_2026-11-09T08:00:00.000Z`. The prefix is `runtime.prefix`, which defaults to `vitehub:schedule`. Use a different prefix for each app that shares a Database, and the same prefix on every server of one app. One server gets the lease and runs the occurrence while it holds that lease. The others skip it and try again at their next scan. Started Schedules use the same lease for each occurrence. Manual runs have their own run id, so the server that gets the request runs them once.
 
-- The server that holds the lease renews it every third of `leaseTtlMs` while the run works. When the run ends, it writes a done marker (`<prefix>/schedule/<run id>/done`) and frees the lease. The marker lasts for `catchUpMs` plus `leaseTtlMs` plus two minutes, so a server that starts later does not run the occurrence again. If the marker write fails, the server reports the error and tries to extend its claim for the same time, without releasing it. If that also fails, another server can run the occurrence after the claim expires.
-- If the server loses the Database, or its event loop pauses, for longer than `leaseTtlMs`, its lease can expire while its handler still runs. Another server can run the same occurrence at the same time. The runtime reports renewal failures, but cannot stop the handler or undo its effects. Choose a TTL longer than expected pauses and make external effects idempotent.
+- The server that holds the lease renews it every third of `leaseTtlMs`, from the time it gets the lease until the run ends. When the run ends, it writes a done marker (`<prefix>/schedule/<run id>/done`) and frees the lease. The marker lasts for `catchUpMs` plus `leaseTtlMs` plus two minutes, so a server that starts later does not run the occurrence again. If the marker write fails, the server reports the error and tries to extend its claim for the same time, without releasing it. If that also fails, another server can run the occurrence after the claim expires. A server that reads the done marker at or after `catchUpMs` plus `leaseTtlMs` plus two minutes after the scheduled minute does not run the occurrence, because a missing marker no longer proves that it did not run.
+- If the server loses the Database, or its event loop pauses, for two thirds of `leaseTtlMs` or longer, its lease can expire while its handler still runs. A renewal starts a third of `leaseTtlMs` after the previous one, so a renewal that waits for the rest of the TTL comes too late. Another server can run the same occurrence at the same time. The runtime reports renewal failures, but cannot stop the handler or undo its effects. Choose a TTL longer than one and a half times the longest expected pause, and make external effects idempotent.
 - If the lease store fails before a run starts, the server reports the error and retries at its next scan while the occurrence is inside `catchUpMs`.
 - A failed run is final, as on one server. It is not retried.
-- When a server stops during a run, for example after a crash, its lease ends after `leaseTtlMs`. Then another server runs the occurrence, unless it has a done marker. A server that found the lease held tries the occurrence again until `catchUpMs` plus `leaseTtlMs` plus one minute after its scheduled minute, also with `catchUpMs: 0`. With shared run history, the run gets a new attempt, and the stopped attempt is marked as failed. This also works when every server restarts: at start, a server reads the runs inside `catchUpMs` that are still pending or running, and tries them again.
+- When a server stops during a run, for example after a crash, its lease ends after `leaseTtlMs`. Then another server runs the occurrence, unless it has a done marker. A server that found the lease held tries the occurrence again until `catchUpMs` plus `leaseTtlMs` plus one minute after its scheduled minute, also with `catchUpMs: 0`. With shared run history, the run gets a new attempt, and the stopped attempt is marked as failed. So a handler that started before the stop runs again: a Schedule occurrence runs at least once, not exactly once, when a server stops after its handler starts and before it saves the end of the run. This also works when every server restarts: at start, a server reads the runs inside `catchUpMs` that are still pending or running, and tries them again.
 
 The generated runtime keeps the leases in the `vitehub_leases` table of the Default Database, through `useLeases()` from `@vite-hub/database`. That works on Postgres, with postgres.js or node-postgres, remote libSQL, and D1. With `VITEHUB_INSTANCES` greater than 1, a Node server with a Postgres or remote libSQL Default Database reports Schedule as `shared` at boot. A local libSQL file is safe for one server process only, because `@libsql/client` can lose writes when several processes write to one file. The server prints a warning at the first lease in that case. Without a Database, the leases stay in memory and the build reports the hint `SCHEDULE_PROCESS_CLAIMS_IN_MEMORY` in its output and in `.vitehub/hints.json`: each server then runs every occurrence, so run one server only. The run history stays in KV. Use a KV store that all servers share, such as Upstash, so catch-up and the Console see the runs of every server.
 
@@ -249,7 +249,24 @@ const scheduleRunStore = createKVScheduleRunStore({ kvStore: scheduleKVStorage }
 
 Generated Process Runtime wiring selects this adapter automatically. Applications using the framework can import it from `vite-hub/schedule/runtime/kv`. Use `setScheduleRunStore(store)` to install a custom `ScheduleRunStore`.
 
-Custom stores must apply the `listRuns({ scheduleId, idPrefix, limit })` filters before the limit. The Process Runtime requests `idPrefix: "srun_static_"` with `limit: 1` to read its newest cron run without loading manual run history.
+### Keep run history for a limited time
+
+The KV store starts the `retention` TTL after a run finishes and a newer run of the same Schedule and source replaces it, in either order. One-shot Schedules (`startSchedule(name, { at })`) start the TTL when their run finishes. Pending and running records have no TTL. The newest run of each repeating Schedule and source stays available for catch-up.
+
+```ts
+import { createKVScheduleRunStore } from "@vite-hub/schedule/runtime"
+import { scheduleKVStorage } from "@vite-hub/schedule/runtime/kv"
+import { hubSchedule } from "@vite-hub/schedule/vite"
+
+hubSchedule({ retention: "7 days", runtime: { driver: "process" } })
+createKVScheduleRunStore({ kvStore: scheduleKVStorage, retention: "7 days" })
+```
+
+`retention` defaults to 30 days or `runtime.catchUpMs`, whichever is longer. An explicit value must be longer than zero and not shorter than `runtime.catchUpMs`, or the build fails with `SCHEDULE_RETENTION_TOO_SHORT`. A new value applies to runs whose TTL starts after the change. Cloudflare KV deletes a value at the earliest 60 seconds after it is written. A custom `ScheduleKVStorage` that ignores the `ttl` option of `set()` keeps every run. The memory store keeps runs until the process stops.
+
+Custom stores must apply the `listRuns({ scheduleId, idPrefix, limit })` filters before the limit. The KV store answers the Process Runtime's `listRuns({ scheduleId, idPrefix: "srun_static_", limit: 1 })` lookup with at most two key reads and no listing. General history queries still list index keys.
+
+When upgrading an existing shared KV store to retention, stop all old Schedule processes and writers before starting the new version. Back up the KV store, start one new process and let it open the run history before starting other replicas. The first history access rebuilds the indexes and removes the old layout. Do not mix versions against the same KV prefix.
 
 ## Run and inspect schedules
 
@@ -265,7 +282,9 @@ The Console Schedules section lists Schedule Definitions with their cron, time z
 
 ## Runs in logs
 
-With the evlog Nitro module registered, each Schedule handler run inside Nitro gets its own evlog event, `schedule: { name, source, scheduledAt, ms, outcome }`, with the error when it fails. Standalone provider wakes do not send these events. This includes Vercel and Deno cron wakes by default, and Cloudflare or Netlify when you select standalone output. Without evlog, failures go to the console and runtimes with a run store keep their run history. See [Server API](https://vitehub.dev/docs/schedule/server-api#see-schedule-runs-in-logs).
+With the evlog Nitro module registered, each Schedule handler run inside Nitro gets its own evlog event, `schedule: { name, source, scheduledAt, ms, outcome }`, with the error when it fails. Standalone provider wakes do not send these events. This includes Deno cron wakes by default, and Cloudflare, Vercel, or Netlify when you select standalone output. Without evlog, failures go to the console. See [Server API](https://vitehub.dev/docs/schedule/server-api#see-schedule-runs-in-logs).
+
+On Cloudflare, static cron runs do not appear in the CLI or Console, even in the same Worker isolate. Records for manual runs and runs of Schedules started with `startSchedule()` stay in the isolate that wrote them, even with KV. The build prints `SCHEDULE_RUNS_IN_WORKER_MEMORY` to explain this limit.
 
 ## Import runtime helpers
 
@@ -282,4 +301,4 @@ Static Schedule execution logs each failed handler as `[vitehub:schedule] Schedu
 - Check [runtime and host support](https://vitehub.dev/docs/frameworks-hosts/support-matrix) for current proof and host qualifications.
 - Report package problems in the [ViteHub issue tracker](https://github.com/vite-hub/vitehub/issues).
 
-Cron parsing uses [`cron-schedule`](https://github.com/P4sca1/cron-schedule).
+The Process Runtime uses [`cron-schedule`](https://github.com/P4sca1/cron-schedule). Vite uses the same parser to check literal crons for Schedules run by the Process Runtime in dev and at build time. The Process Runtime checks computed crons when it loads their Definitions. A cron the parser cannot read, such as one with `L` or `?`, fails with `SCHEDULE_CRON_UNSUPPORTED`. Provider builds check the host cron, including any override.

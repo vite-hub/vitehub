@@ -30,6 +30,7 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 | `vitehub content get <collection> [id]` | Print one document's stored file and field issues. |
 | `vitehub content status [collection] [id]` | Print the state of all documents, one collection, or one document, with field issues and schedules. |
 | `vitehub content diff <collection> [id]` | Print a unified diff of one document from `published` to `draft`, with frontmatter. |
+| `vitehub content share <collection> [id]` | Print the link that opens the draft of one document on its page. |
 | `vitehub content revisions <collection> [id]` | List the revisions that saved, removed, restored, or published one document, newest first. |
 | `vitehub content edit <collection> [id]` | Edit the draft of one document in your editor, or save it from a file. |
 | `vitehub content delete <collection> [id]` | Delete one document from the draft. The next publish removes it from the site. |
@@ -146,6 +147,16 @@ Each line is a [`status()` state](/docs/content/server-api#status), `collection/
 
 The diff compares stored files, so it shows frontmatter keys without a field and works for invalid documents. An unpublished document diffs from `/dev/null`, a deleted one to `/dev/null`. When both sides match, stdout is empty and stderr says so. `--json` adds `path`, `state`, both raw texts with digests, and the `diff` string.
 
+## Share
+
+```txt [Output]
+https://example.com/blog/hello?vitehub=content
+```
+
+`share` prints the page URL of one document with `?vitehub=content` when its published version is at the same address. For an unpublished draft or one whose URL has changed, it prints a link that opens the document preview through the Console without first loading the public page. The link holds no token and the recipient must have draft read access. See [Draft and Published on the page](/docs/content/preview#draft-and-published-on-the-page). The command needs the same `read-draft` access as the other draft reads, and `--json` prints `{ "url" }`.
+
+The document must exist on the draft, and its collection must have a page `url`. Relative page URLs use `seo.site` or, if unset, the request origin and app base path. Direct Console preview links use the app URL from the request, or `seo.site` when there is no suitable request URL. If the required URL cannot be built, the command fails with [`CONTENT_PAGE_URL_MISSING`](/docs/content/diagnostics/content_page_url_missing). A missing or deleted document fails with `CONTENT_NOT_FOUND`.
+
 ## Revisions
 
 `revisions` reads `draft`. Pass `--ref published` for publishes. Each line shows the revision id, time, Content action, and message. `--limit` defaults to 20, maximum 100. When more may exist, stderr prints the `--cursor` for the next page. Pass a revision id to [`get()` or `restore()`](/docs/content/server-api#revisions) to read or restore it. CLI revisions have `metadata.source: 'cli'`.
@@ -223,6 +234,10 @@ pnpm vitehub content sitemap --xml --site https://example.com
 
 ## GitHub Source heads
 
+::copy-prompt
+Check why the GitHub Content Source in this app is not advancing with `vitehub content head`, then fix the reported issue and run `vitehub content advance`. Follow https://vitehub.dev/docs/content/cli#github-source-heads
+::
+
 A `github()` Source with a GitHub token and a KV store serves one validated commit, the head. These commands call [`content.sources`](https://github.com/vite-hub/vitehub/tree/main/packages/content#live-github-sources) in the app, so they read and move the same head as the app.
 
 ```bash [Terminal]
@@ -251,7 +266,7 @@ docs
 | [`CONTENT_R0019`](/docs/content/diagnostics/content_r0019) | The newest commit has a document that does not parse. The head stays on the last valid commit. |
 | [`CONTENT_R0035`](/docs/content/diagnostics/content_r0035) | GitHub answered 403 or 429 to the branch lookup, as it does when the rate limit is hit. The head did not move. This server instance shows it until a lookup succeeds. |
 
-`advance` and `unpin` exit with status 1 when the head is held back, so a CI step fails on a broken push. A pinned head does not move and exits with status 0. `pin` needs the full 40-character SHA and checks that every document of the commit parses. `--json` prints the [`ContentSourceHead`](https://github.com/vite-hub/vitehub/tree/main/packages/content#live-github-sources), with the diagnostic in `diagnostic: { code, message, fix }`. `head --json` prints `{ "heads": [...] }`.
+`advance` and `unpin` exit with status 1 when the head is held back, so a CI step fails on a broken push. A pinned head does not move and exits with status 0. `pin` needs the full 40-character SHA and checks that every document of the commit parses. `--json` prints the [`ContentSourceHead`](https://github.com/vite-hub/vitehub/tree/main/packages/content#live-github-sources), with the diagnostic in `diagnostic: { code, message, fix, docs }`. `head --json` prints `{ "heads": [...] }`.
 
 `head` needs the `content` section of the Console access, read-only is enough. `advance`, `pin`, and `unpin` need the whole section. `defineContent({ authorize })` does not apply, because Sources are read-only and public.
 

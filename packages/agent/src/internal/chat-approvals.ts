@@ -1,3 +1,4 @@
+import { isRuntimeRecord } from "./runtime-type.ts"
 import { defineGrant, type Grant } from "@vite-hub/runtime/internal/grant"
 
 import { agentHttpError, type AgentHttpError } from "../http-error.ts"
@@ -40,10 +41,7 @@ const agentChatApprovalGrantKey: unique symbol = Symbol("vitehub.agent.chat-appr
 
 const defaultAgentChatApprovalTtlMs = 24 * 60 * 60 * 1000
 const agentChatApprovalLockTtlMs = 10_000
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
+const agentChatApprovalSupersededReason = "The person sent a new message instead of answering this approval."
 
 function firstString(...values: unknown[]): string | undefined {
   return values.find((value): value is string => typeof value === "string" && value.length > 0)
@@ -51,17 +49,17 @@ function firstString(...values: unknown[]): string | undefined {
 
 function isReadableStreamLike(value: unknown): value is ReadableStream<unknown> {
   return (
-    isRecord(value) && typeof value.getReader === "function" && typeof value.pipeThrough === "function"
+    isRuntimeRecord(value) && typeof value.getReader === "function" && typeof value.pipeThrough === "function"
   )
 }
 
 function isHeadersLike(value: unknown): value is Headers {
-  return isRecord(value) && typeof value.entries === "function" && typeof value.get === "function"
+  return isRuntimeRecord(value) && typeof value.entries === "function" && typeof value.get === "function"
 }
 
 function isResponseLike(value: unknown): value is Response & { body: ReadableStream<unknown> } {
   return (
-    isRecord(value) &&
+    isRuntimeRecord(value) &&
     isReadableStreamLike(value.body) &&
     isHeadersLike(value.headers) &&
     typeof value.status === "number" &&
@@ -79,7 +77,7 @@ function approvalError(statusCode: number, message: string): AgentHttpError {
 
 function isAgentChatConsumedApproval(value: unknown): value is AgentChatConsumedApproval {
   return (
-    isRecord(value) &&
+    isRuntimeRecord(value) &&
     typeof value.id === "string" &&
     typeof value.name === "string" &&
     typeof value.toolCallId === "string" &&
@@ -107,12 +105,12 @@ function agentChatConsumedApprovalKey(
 function uiApprovalPart(
   part: unknown,
 ): { approval: Record<string, unknown> & { id: string }; record: Record<string, unknown> } | undefined {
-  if (!isRecord(part)) return
+  if (!isRuntimeRecord(part)) return
   const type = part.type
   if (type !== "dynamic-tool" && !(typeof type === "string" && type.startsWith("tool-"))) return
   if (part.state !== "approval-requested" && part.state !== "approval-responded") return
   const approval = part.approval
-  if (!isRecord(approval) || typeof approval.id !== "string") return
+  if (!isRuntimeRecord(approval) || typeof approval.id !== "string") return
   return { approval: { ...approval, id: approval.id }, record: part }
 }
 
@@ -223,6 +221,8 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
         ),
       )
       const consumed = new Set<string>()
+      const newMessageDeniesPendingApprovals = messages.at(-1)?.role === "user"
+      const denied = new Map<string, AgentChatPendingApproval>()
       const authorized = messages
         .map((message, messageIndex) => ({
           ...message,
@@ -246,6 +246,24 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
                   400,
                   `Agent chat approval ${JSON.stringify(id)} was not issued by this session.`,
                 )
+              if (messageIndex < messages.length - 1) {
+                const open = pending.get(id)
+                if (newMessageDeniesPendingApprovals && open) denied.set(id, open)
+                const refusal = denied.has(id)
+                  ? { reason: agentChatApprovalSupersededReason }
+                  : historicalDecision?.approved === false ? { reason: historicalDecision.reason } : undefined
+                if (refusal) {
+                  const reason = refusal.reason
+                  return {
+                    ...submittedPart.record,
+                    approval: { approved: false, id, ...(reason ? { reason } : {}) },
+                    input: request.input,
+                    state: "output-denied",
+                    toolCallId: request.toolCallId,
+                    toolName: request.name,
+                  }
+                }
+              }
               if (submittedPart.record.state === "approval-responded") {
                 if (typeof submittedPart.approval.approved !== "boolean") {
                   throw approvalError(
@@ -284,6 +302,7 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
         const request = pending.get(id)
         return part.record.state === "approval-responded" &&
           part.approval.approved === true &&
+          !denied.has(id) &&
           request
           ? [request.name]
           : []
@@ -317,7 +336,16 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
         }),
       )
       await Promise.all(
-        [...consumed].map((id) => state.delete(agentChatApprovalKey(invokerId, sessionId, id))),
+        [...denied].map(async ([id, request]) => {
+          await state.set(
+            agentChatConsumedApprovalKey(invokerId, sessionId, id),
+            { ...request, approved: false, reason: agentChatApprovalSupersededReason } satisfies AgentChatConsumedApproval,
+            ttlMs,
+          )
+        }),
+      )
+      await Promise.all(
+        [...consumed, ...denied.keys()].map((id) => state.delete(agentChatApprovalKey(invokerId, sessionId, id))),
       )
       return { grant: grantFor(persistedApprovedTools), messages: authorized }
     })
@@ -330,7 +358,7 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
     const toolInputs = new Map<string, { input?: unknown; name?: string }>()
 
     async function observeChunk(value: unknown): Promise<void> {
-      if (!isRecord(value)) return
+      if (!isRuntimeRecord(value)) return
       const type = value.type
       const toolCallId = firstString(value.toolCallId, value.id)
       if ((type === "tool-input-available" || type === "tool-call") && toolCallId) {

@@ -23,7 +23,6 @@ function streamingRequest(chunks: string[], headers?: Record<string, string>) {
     body,
     headers,
     method: "POST",
-    // Node requires duplex for a streamed request body. Workers and Vercel expose the same Request interface without it.
     duplex: "half",
   }
   const request = new Request("https://example.com/webhook", init)
@@ -39,10 +38,8 @@ describe("Agent inbound request bodies", () => {
     const body = JSON.stringify({ messages: [{ id: "message-1", parts: [{ text: "hello", type: "text" }], role: "user" }] })
     const run = vi.fn(() => "unused")
     const handler = createChannelChatRouteHandler(
-      // SAFETY: The test's minimal Agent definition exercises only the route's pre-invocation body boundary.
       defineAgent({ driver: { run } }) as never,
     )
-    // SAFETY: Each matrix value is a supported route runtime option shape accepted by the cross-host route contract.
     const options = { agentName: "support", maxBodyBytes: body.length - 1, ...runtimeOptions } as never
     const response = await handler(new Request("https://example.com/_vitehub/agents/support/chat", {
       body,
@@ -129,16 +126,41 @@ describe("Agent inbound request bodies", () => {
     const captured = captureAgentInboundBody(request, 100)
     controller.abort(new Error("client disconnected"))
 
-    await expect(captured).rejects.toThrow("client disconnected")
+    await expect(captured).rejects.toMatchObject({ statusCode: 499 })
     expect(cancel).toHaveBeenCalledOnce()
+  })
+
+  it("answers 499 without reading when the client is already gone", async () => {
+    const controller = new AbortController()
+    controller.abort(new DOMException("This operation was aborted", "AbortError"))
+    const request = new Request("https://example.com/webhook", { body: "{}", method: "POST", signal: controller.signal })
+    await expect(captureAgentInboundBody(request, 100)).rejects.toMatchObject({ statusCode: 499 })
+  })
+
+  it.each([true, false])("classifies a rejected body read with request abort: %s", async (aborted) => {
+    const controller = new AbortController()
+    const failure = Object.assign(new Error("body stream failed"), { code: "ABORT_ERR" })
+    const body = new ReadableStream<Uint8Array>({
+      pull(stream) {
+        stream.error(failure)
+        if (aborted) controller.abort()
+      },
+    })
+    const init: RequestInit & { duplex: "half" } = {
+      body,
+      method: "POST",
+      signal: controller.signal,
+      duplex: "half",
+    }
+    const captured = captureAgentInboundBody(new Request("https://example.com/webhook", init))
+    if (aborted) await expect(captured).rejects.toMatchObject({ statusCode: 499 })
+    else await expect(captured).rejects.toBe(failure)
   })
 
   it("rejects malformed JSON after the bounded capture", async () => {
     const handler = createChannelChatRouteHandler(
-      // SAFETY: The test's minimal Agent definition exercises only the route's pre-invocation body boundary.
       defineAgent({ driver: { run: () => "unused" } }) as never,
     )
-    // SAFETY: This test supplies the one runtime option consumed before Agent invocation.
     const options = { maxBodyBytes: 100 } as never
     const response = await handler(new Request("https://example.com/_vitehub/agents/support/chat", {
       body: "{not-json",

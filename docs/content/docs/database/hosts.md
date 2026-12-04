@@ -15,7 +15,9 @@ icon: i-lucide-cloud-cog
 | Cloudflare D1 | `cloudflare` Definition options or top-level `database.driver: 'cloudflare'` | Uses a D1 binding on Cloudflare. Local development uses D1 only with `remote: true` or `cloudflare.http`. Vercel uses D1 only with `cloudflare.http`. |
 | Postgres (for example Neon) | `dialect: 'postgresql'` with `connection.url` and optional `cloudflare.hyperdriveId` | Uses a Hyperdrive binding on Cloudflare and `connection.url` elsewhere. See [Use Postgres](#use-postgres). |
 
-Several server processes can share one local SQLite file, for example with the `node-cluster` preset or PM2. A write waits up to 5 seconds for the lock of another process before it fails with `SQLITE_BUSY`. The wait blocks the server thread, so keep each write short.
+In one server process, writes and transactions on a local SQLite file take turns in a queue. If an operation does not get its turn within 5 seconds, it fails with `SQLITE_BUSY` without blocking the server thread. Ordinary reads skip the queue. In a WebContainer, use `tx` for reads inside the transaction callback: the SQLite WASM driver can make a read on `db` wait for the transaction to end.
+
+Several server processes can share one local SQLite file, for example with the `node-cluster` preset or PM2. By default, a write waits up to 5 seconds for the lock of another process before it fails with `SQLITE_BUSY`. With native SQLite, this wait blocks the server thread, so keep each write short.
 
 ### Use the real D1 database in development
 
@@ -83,7 +85,7 @@ export default defineDatabase({
 
 Production Nuxt builds with only D1 HTTP do not bundle libSQL or native SQLite. A Cloudflare build bundles libSQL only when a Database has a remote libSQL connection URL, a URL from the environment, or a Definition that the build cannot read. Local SQLite development keeps its local driver.
 
-D1 HTTP also writes Drizzle Kit `d1-http` credentials. `vitehub database migrate` applies D1 HTTP migrations without Drizzle Kit and records them in Wrangler's `d1_migrations` table, so `wrangler d1 migrations apply` sees them too. With `http: true`, migrations call Cloudflare's API with `CLOUDFLARE_ACCOUNT_ID`, the database id, and `CLOUDFLARE_API_TOKEN`. An object `http` uses its proxy `url` and `authToken`. A Node server, such as a Docker image without the ViteHub CLI, applies the same migrations when it starts with `migrateOnStart: true`. For both the CLI and startup, a proxy must run each migration request as one transaction. If it cannot, [run migrations directly before deployment](/docs/database/configure#several-instances-on-d1-over-http). Drizzle Kit inspection commands use the Cloudflare API credentials. ViteHub never puts these credentials in generated output.
+D1 HTTP also writes Drizzle Kit `d1-http` credentials. `vitehub database migrate` applies D1 HTTP migrations without Drizzle Kit and records them in Wrangler's `d1_migrations` table, so `wrangler d1 migrations apply` sees them too. With `http: true`, migrations call Cloudflare's API with `CLOUDFLARE_ACCOUNT_ID`, the database id, and `CLOUDFLARE_API_TOKEN`. An object `http` uses its proxy `url` and `authToken`. A Node server, such as a Docker image without the ViteHub CLI, applies the same migrations when it starts with `migrateOnStart: true`. For both the CLI and startup, a proxy must run each migration request as one transaction. If it cannot, [run migrations directly before deployment](/docs/database/migrations#several-instances-on-d1-over-http). Drizzle Kit inspection commands use the Cloudflare API credentials. ViteHub never puts these credentials in generated output.
 
 ::warning
 Cloudflare says its D1 REST API is best for admin use, because the global Cloudflare API rate limit applies. For steady app traffic, use a proxy Worker with narrow auth that checks which queries or tables it allows. See Cloudflare's [D1 proxy Worker guide](https://developers.cloudflare.com/d1/tutorials/build-an-api-to-access-d1/).
@@ -130,7 +132,7 @@ A Postgres Definition uses [postgres.js](https://github.com/porsager/postgres) t
 1. With a Cloudflare Hyperdrive binding, `env.<binding>.connectionString`.
 2. Else `connection.url`.
 3. Outside a Cloudflare request with an empty URL, postgres.js reads `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` (or `PGUSERNAME`), and `PGPASSWORD`.
-4. In development and app tests, with none of these, [PGlite](/docs/database/configure#run-postgres-locally-with-pglite). Production output has no PGlite.
+4. In development and app tests, with none of these, [PGlite](/docs/database/postgres#run-postgres-locally-with-pglite). Production output has no PGlite.
 
 Use the PG* variables on Node, Vercel, and container hosts that give separate credentials, not a URL. Workers ignore them.
 
@@ -156,7 +158,7 @@ export default defineDatabase({
 
 Create a Hyperdrive config for your Postgres database, such as Neon, with `wrangler hyperdrive create`. Set `cloudflare.hyperdriveId` to its id. Cloudflare output then has a `hyperdrive` binding named `HYPERDRIVE`, or `HYPERDRIVE_<NAME>` for a named database. It replaces a Nitro Wrangler binding with the same name. Without `cloudflare.hyperdriveId`, add the binding to your Wrangler config yourself, or the Worker connects directly with `connection.url`.
 
-`vitehub database generate` writes Drizzle Kit migrations with `dialect: 'postgresql'` next to the Definition, without a database connection. `vitehub database migrate` applies them with `connection.url`, or the PG* variables when the URL is empty. Drizzle Kit then needs `PGHOST` and `PGDATABASE`. With neither, it applies them to the local PGlite folder, like a SQLite Database with an empty URL uses its local file. Run migrations from a deployment workflow, not the Worker, and set the URL there.
+`vitehub database generate` writes Drizzle Kit migrations with `dialect: 'postgresql'` next to the Definition, without a database connection. `vitehub database migrate` applies them with `connection.url`, or the PG* variables when the URL is empty. Drizzle Kit then needs `PGHOST` and `PGDATABASE`. With neither, the command uses the local PGlite folder only if `driver` is unset or set to `pglite`. An explicit server driver fails with `DATABASE_MISSING_CONNECTION`. Run migrations from a deployment workflow, not the Worker, and set the URL there.
 
 For `wrangler dev`, set `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_<BINDING>` to a local Postgres URL. See Cloudflare's [Hyperdrive local development guide](https://developers.cloudflare.com/hyperdrive/configuration/local-development/).
 
@@ -238,9 +240,11 @@ Put D1 bindings, hosted libSQL URLs, and Nuxt host resources in Database config 
 
 Run `vitehub inspect definitions --kind database` to list the Definitions that ViteHub found.
 
-A Vite app with the Nitro Vite plugin and a Cloudflare host gets each Definition's `cloudflare` binding in `nitro.cloudflare.wrangler.d1_databases`, so you do not repeat it in Nitro config. The Definition's binding replaces one with the same name there. Other bindings stay. A Definition is added only when it has a `databaseName` and a D1 id from `databaseId` or provision state. Its migration SQL is copied next to the generated Wrangler config.
+A Vite app with the Nitro Vite plugin and a Cloudflare host gets each Definition's `cloudflare` binding in `nitro.cloudflare.wrangler.d1_databases`, so you do not repeat it in Nitro config. The Definition's binding replaces one with the same name there, except that a binding without an id can use the id and migration directory from a Nitro binding with the same `database_name`. An explicit Definition migration table or preview ID still wins. Other bindings stay. A Definition is added when it has a `databaseName`. Its `database_id` comes from `databaseId` or provision state, and the binding has none until the database is provisioned. Its migration SQL is copied next to the generated Wrangler config.
 
 Cloudflare Nuxt output also copies D1 migration SQL next to the Wrangler config, so `.output/server` can apply migrations without the sources.
+
+Definitions that inherit the same default D1 database use separate migration tables. Apply migrations for each binding, even if two files have the same name. The `default` Definition keeps Wrangler's `d1_migrations` table unless configured otherwise.
 
 ### Try the Cloudflare build with `wrangler dev`
 
@@ -258,7 +262,7 @@ Use the binding name of your Database, `DB` by default. Wrangler keeps the local
 A project `wrangler.json`, `wrangler.jsonc`, or `wrangler.toml` can still declare a D1 binding that ViteHub also writes, for example one kept from NuxtHub. Nitro merges that file into the generated config. ViteHub then keeps one entry per binding name, at the top level and in each `env`:
 
 - ViteHub's entry wins. The project entry only fills missing fields, such as `preview_database_id` or `migrations_table`.
-- An all-zero `database_id` or `preview_database_id`, such as `00000000-0000-4000-8000-000000000000` in a Deploy to Cloudflare template, names no database. A real ID from either side replaces it. ViteHub leaves out a primary `database_id` that stays all-zero. On deploy, Wrangler can bind an existing database with the same name in your account or create one.
+- An all-zero `database_id` or `preview_database_id`, such as `00000000-0000-4000-8000-000000000000` in a Deploy to Cloudflare template, names no database. A real ID from either side replaces it. ViteHub leaves out a primary `database_id` that stays all-zero. On a production deploy, Wrangler can bind an existing database with the same name or create one for a project-owned binding. ViteHub-managed bindings need a provisioned ID before deploy.
 - An unresolved `preview_database_id` is kept, so remote development does not fall back to production. Replace it with a real preview database ID before you use remote development.
 - ViteHub keeps its own `migrations_dir` and ignores the project's `migrations_dir` and `migrations_pattern`, because the staged migrations live there.
 - A different `database_id`, `database_name`, or `preview_database_id` fails the build with [`DATABASE_WRANGLER_BINDING_CONFLICT`](/docs/database/limits-and-errors#database_wrangler_binding_conflict).
@@ -322,9 +326,9 @@ export default defineConfig({
 :::
 ::
 
-Run `vitehub provision run --host cloudflare` to write the D1 id to `.vitehub/provision.json`. A Cloudflare production build fails before deployment when it finds no id in provision state, `database.databaseId`, or a complete matching Nitro Wrangler binding.
+Run `vitehub provision run --host cloudflare` to write the D1 ID to `.vitehub/provision.json`. A Cloudflare production build without an ID in provision state or `database.databaseId` writes the D1 binding with `database_name` and no `database_id`. `vitehub deploy` provisions the database before the build, so its output has the ID. Deploying output with an ID-less ViteHub-managed binding, such as with `vitehub deploy --no-build --no-provision`, stops with [`SETUP_DEPLOY_D1_DATABASE_ID_MISSING`](/docs/cli/diagnostics/setup_deploy_d1_database_id_missing). The build fails only when it finds no `database.databaseName` and no matching Nitro Wrangler binding with a `database_name`.
 
-`driver` takes only `'cloudflare'`. Any other value, such as the former `'d1'`, fails with [`DATABASE_UNKNOWN_DRIVER`](/docs/database/diagnostics/database_unknown_driver). Run `npx @vite-hub/codemods driver-key` to rename `'d1'`.
+`driver` takes only `'cloudflare'`. Any other value, such as the former `'d1'`, fails with [`DATABASE_UNKNOWN_DRIVER`](/docs/database/diagnostics/database_unknown_driver). Rename `'d1'` to `'cloudflare'`.
 
 ::note
 In Nuxt, `vitehub.database` declares one D1 Database Host Resource. It keeps Nuxt Content and Cloudflare `wrangler.d1_databases` in sync. Discovered Database Definitions still own the Drizzle Runtime Surface. For Cloudflare and Vercel builds, `vite-hub/nuxt` writes the hosted runtime, schema modules, and Definition defaults before Nitro resolves their imports. Explicit Nitro aliases take precedence.
@@ -353,7 +357,7 @@ In `nuxt dev`, Content reads its local SQLite file, so nothing changes. On Cloud
 
 A Cloudflare Preview uses only the bindings in the Wrangler `previews` block. Two Previews that bind the same `database_id` share rows ([Resources and isolation](https://developers.cloudflare.com/workers/previews/resources/)). ViteHub does not write that block, so declare a preview database in `previews.d1_databases` yourself. Apply its migrations with a separate Wrangler migration config before you deploy, as [Preview deployments share data](/docs/development/provisioning#preview-deployments-share-data) shows.
 
-For a separate preview Worker, read `cloudflare.databaseName` from an env declaration and provision it in that build's CI job. Leave `cloudflare.databaseId` unset to use the provisioned id, or set it to the preview id. A configured `cloudflare.databaseId` wins over provision state. Changing only `cloudflare.databaseName` does not override it.
+For a separate preview Worker, read `cloudflare.databaseName` from an env declaration and provision it in that build's CI job. Leave `cloudflare.databaseId` unset to use the provisioned id, or set it to the preview id. A configured `cloudflare.databaseId` wins over provision state. Changing only `cloudflare.databaseName` does not override it. Provisioning never creates a database for a set `cloudflare.databaseId` or looks one up by name. With `readReplication: true`, it turns on read replication for that id.
 
 ## Production checks
 

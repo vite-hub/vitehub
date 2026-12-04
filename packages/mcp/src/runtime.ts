@@ -1,6 +1,6 @@
 import { readElicitation, toElicitation } from "@vite-hub/forms"
 import { mcpArgumentsInvalid, mcpMethodFailed, mcpMethodRpcCode, serveMcp } from "@vite-hub/internal/runtime/mcp-server"
-import { forwardedRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
+import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { standardJsonSchema } from "@vite-hub/internal/standard-schema"
 
 import { mcpErrorDiagnostics } from "./error-diagnostics.ts"
@@ -8,6 +8,7 @@ import { mcpErrorDiagnostics } from "./error-diagnostics.ts"
 import type { McpContentBlock, McpPrompt, McpPromptArgument, McpPromptResult, McpResource, McpResourceContents, McpSecurityScheme, McpServerInfo, McpTool, McpToolCallContext, McpToolResult } from "@vite-hub/internal/runtime/mcp-server"
 import type { H3Event } from "h3"
 import type { McpHooks, McpPromptDefinition, McpResourceDefinition, McpResourceValue, McpServerInfoOptions, McpToolCaller, McpToolContext, McpToolDefinition, McpToolHandlerContext } from "./index.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 /** What `verifyMcpRequest()` of `vite-hub/auth/mcp` returns. */
 export type McpVerifyResult = readonly [{ code: string, message: string }, undefined] | readonly [undefined, McpToolCaller]
@@ -47,10 +48,6 @@ export interface McpHandlerOptions {
 }
 
 const defaultInstructions = "This is the MCP server of the app. Each tool says what it does. A failed call says what went wrong."
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-}
 
 function isContentBlock(value: unknown): value is McpContentBlock {
   return isRecord(value) && typeof value.type === "string"
@@ -306,7 +303,7 @@ function toMcpResource(name: string, definition: McpResourceDefinition, scope: M
 function resolveServerInfo(info: McpServerInfo, request: Request): McpServerInfo {
   const relative = (value: string | undefined) => value?.startsWith("/") && !value.startsWith("//")
   if (!relative(info.websiteUrl) && !info.icons?.some(icon => relative(icon.src))) return info
-  const origin = forwardedRequestOrigin(request)
+  const origin = applicationRequestOrigin(request)
   const absolute = (value: string) => relative(value) ? `${origin}${value}` : value
   return {
     ...info,
@@ -316,7 +313,7 @@ function resolveServerInfo(info: McpServerInfo, request: Request): McpServerInfo
 }
 
 function resourceMetadata(request: Request, route: string): string {
-  return `${forwardedRequestOrigin(request)}/.well-known/oauth-protected-resource${route}`
+  return `${applicationRequestOrigin(request)}/.well-known/oauth-protected-resource${route}`
 }
 
 function quoted(value: string): string {

@@ -82,7 +82,6 @@ describe("Content cms preset on libSQL", () => {
 
     const dev = await createServer({ ...serverBuild(root, plugins(root)), server: { middlewareMode: true, watch: null } })
     try {
-      // SAFETY: The fixture module exports run() with the RunResult shape.
       const module = await dev.ssrLoadModule(join(root, "src/server.ts")) as { run: (id: string) => Promise<RunResult> }
       await expect(module.run("hello")).resolves.toEqual({
         after: { body: "# hello\n", data: { title: "Post hello" } },
@@ -99,7 +98,6 @@ describe("Content cms preset on libSQL", () => {
     // The build loaded the generated Workspace module to bundle its assets, without a Database runtime.
     expect(await readFile(join(root, ".vitehub/vite-runtime/workspace/assets/registry.mjs"), "utf8")).toContain("[\"content\"]: createWorkspaceAssets(")
     const output = (await readdir(join(root, "dist"))).find(file => /^server\.m?js$/.test(file))!
-    // SAFETY: The built entry exports run() with the RunResult shape.
     const built = await import(pathToFileURL(join(root, "dist", output)).href) as { run: (id: string) => Promise<RunResult> }
     const result = await built.run("second")
     expect(result.after).toEqual({ body: "# second\n", data: { title: "Post second" } })
@@ -143,9 +141,8 @@ describe("Content cms preset with only server/content.ts", () => {
     const zeroPlan = await plannedCloudflareResources(zeroConfig, vitehub({ host: "cloudflare", env: false }))
     const explicitPlan = await plannedCloudflareResources(explicit, vitehub({ host: "cloudflare", env: false, database: true, blob: true, workspace: true }))
     expect(zeroPlan).toEqual(explicitPlan)
-    expect(zeroPlan.actions?.map(action => action.kind)).toEqual(["cloudflare-r2-bucket"])
+    expect(zeroPlan.actions?.map(action => `${action.kind} ${action.name}`).toSorted()).toEqual(["cloudflare-d1 content-cms-zero-config-db", "cloudflare-r2-bucket content-cms-zero-config"])
 
-    // The preset's Database is planned like an app Definition once D1 is named.
     const d1Plan = await plannedCloudflareResources(zeroConfig, vitehub({ host: "cloudflare", env: false, database: { driver: "cloudflare", databaseName: "cms-db" } }))
     expect(d1Plan.actions?.map(action => `${action.kind} ${action.name}`).toSorted()).toEqual(["cloudflare-d1 cms-db", "cloudflare-r2-bucket content-cms-zero-config"])
   }, 60_000)

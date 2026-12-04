@@ -31,7 +31,6 @@ async function call(operation: string, headers: Record<string, string> = {}): Pr
 }
 
 async function project(headers: Record<string, string> = {}): Promise<{ status: number, value?: ConsoleProject }> {
-  // SAFETY: project.get answers a ConsoleProject.
   return await call("project.get", headers) as { status: number, value?: ConsoleProject }
 }
 

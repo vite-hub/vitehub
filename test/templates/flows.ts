@@ -1,3 +1,6 @@
+import { dashboard } from "./flows/dashboard.ts"
+import { jobs } from "./flows/jobs.ts"
+
 export interface TemplateApp {
   fetch: (path: string, init?: RequestInit) => Promise<Response>
   origin: string
@@ -19,35 +22,6 @@ export const flows: Record<string, Record<string, Flow>> = {
     source: "pending",
     workspace: "pending",
   },
-  dashboard: {
-    agent: "pending",
-    auth: "pending",
-    blob: "pending",
-    cache: "pending",
-    choices: "pending",
-    cms: "pending",
-    comments: "pending",
-    content: "pending",
-    database: "pending",
-    device: "pending",
-    env: "pending",
-    forms: "pending",
-    i18n: "pending",
-    kv: "pending",
-    mcp: "pending",
-    observability: "pending",
-    "rate-limit": "pending",
-    sync: "pending",
-    webhooks: "pending",
-  },
-  jobs: {
-    email: "pending",
-    forge: "pending",
-    "markdown-template": "pending",
-    queue: "pending",
-    realtime: "pending",
-    sandbox: "pending",
-    schedule: "pending",
-    workflow: "pending",
-  },
+  dashboard,
+  jobs,
 }

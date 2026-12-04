@@ -166,7 +166,7 @@ export function evaluateGitHubRequiredChecks(
   evidence: GitHubCheckEvidence,
 ): {
   state: GitHubRequiredCheckState;
-  checks: Array<GitHubRequiredCheck & { state: GitHubRequiredCheckState }>;
+  checks: Array<GitHubRequiredCheck & { state: GitHubRequiredCheckState; cancelled?: true }>;
   missing: string[];
 } {
   if (
@@ -178,7 +178,7 @@ export function evaluateGitHubRequiredChecks(
     return { state: "unknown", checks: [], missing: [] };
   const missing: string[] = [];
   const checks = policy.required.map(
-    (required): GitHubRequiredCheck & { state: GitHubRequiredCheckState } => {
+    (required) => {
       const runs = evidence.checkRuns
         .filter(
           (value) =>
@@ -191,7 +191,9 @@ export function evaluateGitHubRequiredChecks(
         .filter((value) => value.sha === evidence.headSha && value.context === required.context)
         .sort((a, b) => b.id - a.id)[0];
       const states: GitHubRequiredCheckState[] = [];
-      if (runs[0]) states.push(stateOfCheck(runs[0]));
+      const run = runs[0];
+      const runState = run && stateOfCheck(run);
+      if (runState) states.push(runState);
       // Both record types must pass. REST statuses cannot prove their source App.
       if (status)
         states.push(
@@ -207,6 +209,9 @@ export function evaluateGitHubRequiredChecks(
       return {
         ...required,
         state: states.length ? combine(states) : "pending",
+        ...(runState === "failed" && run?.conclusion?.toLowerCase() === "cancelled"
+          ? { cancelled: true as const }
+          : {}),
       };
     },
   );

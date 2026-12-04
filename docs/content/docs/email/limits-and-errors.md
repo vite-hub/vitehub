@@ -94,7 +94,7 @@ The Vite plugin throws these while it reads the config or templates.
 
 ### EMAIL_UNKNOWN_DRIVER
 
-Set `driver` to `"resend"`, `"smtp"`, `"cloudflare"`, `"log"`, or the path of a [driver module](/docs/email/configure#configure-another-provider) that starts with `./` or `../`. The former `"cloudflare-email"` is now `"cloudflare"`; `npx @vite-hub/codemods driver-key` renames it.
+Set `driver` to `"resend"`, `"smtp"`, `"cloudflare"`, `"log"`, or the path of a [driver module](/docs/email/configure#configure-another-provider) that starts with `./` or `../`. The former `"cloudflare-email"` is now `"cloudflare"`. Rename it by hand.
 
 ### EMAIL_HOST_UNSUPPORTED
 
@@ -139,3 +139,5 @@ Two template files under the `server/emails` roots have the same name, such as `
 ### The development outbox is empty
 
 The outbox exists only in `vite dev` and keeps messages in memory, so a restart clears it. Send a message after the dev server starts, then run `vitehub email outbox list`. `EMAIL_OUTBOX_DISABLED` means the app sets `outbox: false`.
+
+`EMAIL_OUTBOX_IN_BUILD` means the command reads a build, for example with `--url`. Build output has no outbox. With `driver: 'log'`, check the server log. If you use a provider, check its delivery logs.

@@ -687,6 +687,7 @@ export interface ContentCollectionsOptions {
 export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime, "documentSchedules"> {
   readonly collections: ReadonlyMap<string, AnyContentCollection>
   collection(name: string): AnyContentCollection
+  draftDigest(collection: string, id: string): Promise<string | null>
   publish(options?: ContentPublishOptions): Promise<ContentPublishResult>
   /**
    * The document that an app path shows, such as `/blog/hello`, or null. Each `documents()` collection maps a document
@@ -714,7 +715,8 @@ export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime,
 }
 
 function contentConflict(message: string, details: ViteHubErrorDetails): ViteHubError {
-  return new ViteHubError("WORKSPACE_CONFLICT", message, { details })
+  const error = new ViteHubError("WORKSPACE_CONFLICT", message, { details })
+  return Object.defineProperty(error, "status", { configurable: true, enumerable: false, value: 409, writable: true })
 }
 
 function contentNotFound(collection: string, id: string): ViteHubError {
@@ -848,6 +850,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   const texts = new BoundedCache<string>(32 * 1024 * 1024, text => text.length * 2)
   const lineages = new BoundedCache<Promise<{ digest: string, derivedFrom?: ContentDerivedFrom }>>(10_000)
   const revisions = new BoundedCache<Promise<OpenedRevision>>(16)
+  const revisionViews = new BoundedCache<Promise<WorkspaceRevisionView>>(16)
   const publishListeners: Array<(collections: string[]) => Promise<void> | void> = []
   let historyPromise: Promise<WorkspaceRetainedHistory> | undefined
 
@@ -895,6 +898,10 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     }
   }
 
+  function revisionView(id: string): Promise<WorkspaceRevisionView> {
+    return memoize(revisionViews, id, async () => await (await history()).open(id))
+  }
+
   /**
    * Only the document paths of collections: a repository root holds many other files that Content never reads. The
    * `schedules` ref holds files that are not documents, so schedules open every file.
@@ -902,7 +909,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   async function openRevision(revision: WorkspaceRevision | string, scope: "documents" | "all" = "documents"): Promise<OpenedRevision> {
     const id = typeof revision === "string" ? revision : revision.id
     return await memoize(revisions, scope === "all" ? `all:${id}` : id, async () => {
-      const view = await (await history()).open(id)
+      const view = await revisionView(id)
       const files = new Map<string, string>()
       // Document paths are under the folders of the collection globs, so only those folders are listed.
       const listed = scope === "all" ? [""] : documentFolders()
@@ -1812,42 +1819,36 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         }
       }
       for (let attempt = 1; ; attempt++) {
-        // Published content that moved since the draft last merged it comes in first, so the write is based on it.
         if (baseRef !== undefined) await syncDraft()
-        let head = await retained.head({ ref: "draft" })
-        if (!head && baseRef === undefined) {
-          await seedDraft(retained)
-          head = await retained.head({ ref: "draft" })
-        }
-        // The base of a write is the draft, or the published ref while the draft does not exist. The new draft starts
-        // from exactly that revision, so `ifDigest` is checked against the files that the draft begins with.
-        const base = head ?? (baseRef === undefined ? null : await retained.head({ ref: baseRef }))
-        const opened = base ? await openRevision(base) : undefined
-        const current = opened?.files.get(path) ?? null
-        if (writeOptions.ifDigest !== undefined && writeOptions.ifDigest !== current) {
-          throw contentConflict(`[vitehub] Content document ${JSON.stringify(`${name}/${id}`)} changed on the draft.`, {
-            actual: current, collection: name, expected: writeOptions.ifDigest, id, path, ref: "draft",
-          })
-        }
-        const publishedHead = baseRef !== undefined || writeOptions.ifPublishedDigest !== undefined
-          ? await retained.head({ ref: baseRef ?? "published" }) : null
-        const published = publishedHead ? await openRevision(publishedHead) : undefined
-        if (writeOptions.ifPublishedDigest !== undefined && writeOptions.ifPublishedDigest !== (published?.files.get(path) ?? null)) {
-          throw contentConflict(`[vitehub] Content document ${JSON.stringify(`${name}/${id}`)} changed on the published branch.`, {
-            actual: published?.files.get(path) ?? null, collection: name, expected: writeOptions.ifPublishedDigest, id, path, ref: "published",
-          })
-        }
-        if ("delete" in change && current === null) throw contentNotFound(name, id)
-        if (!("delete" in change) && current === change.digest && opened && writeOptions.ifPublishedDigest === undefined) {
-          // Unchanged content keeps the current draft revision.
-          const parsed = await parseEntry(opened, { path, digest: current })
-          if (!parsed.malformed) return documentOf(id, { path, digest: current }, parsed, opened.revision, (await updatedAtOf(opened, [path])).get(path) ?? null, locale)
-        }
+        else if (!await retained.head({ ref: "draft" })) await seedDraft(retained)
+
+        const release = await acquireMutation()
+        let revision: WorkspaceRevision | undefined
         try {
-          const release = await acquireMutation()
-          let revision: WorkspaceRevision
+          const head = await retained.head({ ref: "draft" })
+          const base = head ?? (baseRef === undefined ? null : await retained.head({ ref: baseRef }))
+          const opened = base ? await openRevision(base) : undefined
+          const current = opened?.files.get(path) ?? null
+          if (writeOptions.ifDigest !== undefined && writeOptions.ifDigest !== current) {
+            throw contentConflict(`[vitehub] Content document ${JSON.stringify(`${name}/${id}`)} changed on the draft.`, {
+              actual: current, collection: name, expected: writeOptions.ifDigest, id, path, ref: "draft",
+            })
+          }
+          const publishedHead = baseRef !== undefined || writeOptions.ifPublishedDigest !== undefined
+            ? await retained.head({ ref: baseRef ?? "published" }) : null
+          const published = publishedHead ? await openRevision(publishedHead) : undefined
+          if (writeOptions.ifPublishedDigest !== undefined && writeOptions.ifPublishedDigest !== (published?.files.get(path) ?? null)) {
+            throw contentConflict(`[vitehub] Content document ${JSON.stringify(`${name}/${id}`)} changed on the published branch.`, {
+              actual: published?.files.get(path) ?? null, collection: name, expected: writeOptions.ifPublishedDigest, id, path, ref: "published",
+            })
+          }
+          if ("delete" in change && current === null) throw contentNotFound(name, id)
+          if (!("delete" in change) && current === change.digest && opened && writeOptions.ifPublishedDigest === undefined) {
+            const parsed = await parseEntry(opened, { path, digest: current })
+            if (!parsed.malformed) return documentOf(id, { path, digest: current }, parsed, opened.revision, (await updatedAtOf(opened, [path])).get(path) ?? null, locale)
+          }
+          const recorded = baseRef === undefined ? undefined : await nextBases(published, head, opened, path, current, writeOptions.ifPublishedDigest)
           try {
-            const recorded = baseRef === undefined ? undefined : await nextBases(published, head, opened, path, current, writeOptions.ifPublishedDigest)
             revision = await contentWrites.run("write", () => retained.commit({
               ref: "draft",
               ifHead: head?.id ?? null,
@@ -1858,20 +1859,19 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
               metadata: recorded ? writeMetadata(writeOptions.metadata, { action, documents, ...recorded }) : metadata,
             }))
           }
-          finally { release() }
-          if (!translation) {
-            if (writeOptions.session !== undefined) await sessions.renew(sessionCollection, id, writeOptions.session)
-            await refreshLiveRoom(id, writeOptions.session)
+          catch (error) {
+            if (!isWorkspaceConflict(error) || conflictRef(error) !== "draft" || attempt >= maxCommitAttempts) throw error
           }
-          if ("delete" in change) return
-          texts.set(change.digest, change.text)
-          return documentOf(id, { path, digest: change.digest }, change, revision, revision.createdAt, locale)
         }
-        catch (error) {
-          // Another document moved the draft head. Retry unless this document changed, which the digest check catches.
-          if (isWorkspaceConflict(error) && conflictRef(error) === "draft" && attempt < maxCommitAttempts) continue
-          throw error
+        finally { release() }
+        if (!revision) continue
+        if (!translation) {
+          if (writeOptions.session !== undefined) await sessions.renew(sessionCollection, id, writeOptions.session)
+          await refreshLiveRoom(id, writeOptions.session)
         }
+        if ("delete" in change) return
+        texts.set(change.digest, change.text)
+        return documentOf(id, { path, digest: change.digest }, change, revision, revision.createdAt, locale)
       }
     }
 
@@ -2167,7 +2167,18 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       return result
     }
 
-    return { name, single, compiled, comarkSchema, collection, entries, idFor, locales, localeOf, parseEntry, parseText, pathFor, routes: single ? undefined : routes, sessionCollection }
+    async function resolveFrame(path: string): Promise<ContentResolved | undefined> {
+      const target = framed({})
+      if (!target || single) return
+      const document = await frameDraft(target)
+      if (!document) return
+      const url = definition.url === undefined ? defaultRoute(document.id) : document.url
+      if (typeof url === "string" && normalizeRoute(url) === path) {
+        return { collection: name, id: document.id, ...localeKey(document.locale) }
+      }
+    }
+
+    return { name, single, compiled, comarkSchema, collection, entries, idFor, locales, localeOf, parseEntry, parseText, pathFor, resolveFrame, routes: single ? undefined : routes, sessionCollection }
   }
 
   for (const [name, definition] of Object.entries(options.collections)) {
@@ -2478,6 +2489,11 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   async function resolve(path: string, resolveOptions: ContentResolveOptions = {}): Promise<ContentResolved | null> {
     if (String(path) !== path) throw contentErrorDiagnostics.CONTENT_RESOLVE_PATH_INVALID()
     const target = normalizeRoute(path)
+    const frame = resolveOptions.ref === undefined ? previewFrame() : undefined
+    if (frame) {
+      const match = await collections.get(frame.collection)?.resolveFrame(target)
+      if (match) return match
+    }
     const state = await refState(assertRef(resolveOptions.ref, defaultRef()))
     if (!state.opened) return null
     const opened = state.opened
@@ -2624,6 +2640,22 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   return {
     collections: new Map([...collections].map(([name, runtime]) => [name, runtime.collection])),
     collection: name => requireCollection(name).collection,
+    async draftDigest(name, id) {
+      const collection = requireCollection(name)
+      const paths = (collection.locales ?? [undefined]).map(locale => collection.pathFor(id, locale))
+      const retained = await history()
+      const head = await retained.head({ ref: "draft" }) ?? await retained.head({ ref: "published" })
+      if (!head) return null
+      const view = await revisionView(head.id)
+      const digests = await Promise.all(paths.map(async (path) => {
+        const entry = await view.stat(path).catch((error: unknown) => {
+          if (error instanceof ViteHubError && error.code === "WORKSPACE_NOT_FOUND") return undefined
+          throw error
+        })
+        return entry?.type === "file" ? entry.digest ?? await sha256(await view.readFile(path)) : null
+      }))
+      return digests.some(digest => digest !== null) ? digests.map(digest => digest ?? "none").join(".") : null
+    },
     publish,
     resolve,
     supportsScheduling,

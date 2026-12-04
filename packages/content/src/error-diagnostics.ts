@@ -79,7 +79,7 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     /** A new commit of a `github()` Source failed validation, so the head stays on the last valid commit. */
     CONTENT_R0019: {
-      fix: "Fix the document in the repository and push a new commit, then run `vitehub content advance` or call `content.sources.advance()`. `vitehub content head` and `content.sources.head()` show the rejected commit and the reason.",
+      fix: "Fix the document in the repository and push a new commit, then run `vitehub content advance` or call `content.sources.advance()`; for the rejection reason, use `vitehub content head` or `content.sources.head()`.",
       why: ({ source, sha, reason, head }: { source: string, sha: string, reason: string, head: string | null }) => `[vitehub] Commit ${sha} of Content source ${JSON.stringify(source)} failed validation, so Content keeps ${head ? `commit ${head}` : "no head"}: ${reason}`,
     },
     /** A `github()` Source has no token, so it has no head commit. */
@@ -357,6 +357,14 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     CONTENT_LOCALE_UNKNOWN: {
       fix: "Pass a locale from the `locales` of the collection, or no locale when the collection has none.",
       why: ({ collection, locale, locales }: { collection: string, locale: unknown, locales: readonly string[] | undefined }) => locales === undefined ? `[vitehub] Content collection ${JSON.stringify(collection)} has no locales, so it takes no locale. Received ${JSON.stringify(locale)}.` : `[vitehub] Content collection ${JSON.stringify(collection)} has the locales ${JSON.stringify(locales)}, received ${JSON.stringify(locale)}.`,
+    },
+    CONTENT_PAGE_URL_MISSING: {
+      fix: "Give the collection a page `url` in `defineContent()`, such as `url: \"/blog/:id\"`. When the call has no request origin, such as from an Agent, also set `defineContent({ seo: { site } })`. A Console preview needs the app's HTTPS URL or a loopback URL in development.",
+      why: ({ document, path, preview }: { document: string, path?: string, preview?: boolean }) => preview
+        ? `[vitehub] Content document ${JSON.stringify(document)} has no Console project URL for opening its draft preview.`
+        : path === undefined
+        ? `[vitehub] Content document ${JSON.stringify(document)} has no page URL, so it has no share link.`
+        : `[vitehub] Content document ${JSON.stringify(document)} has the page path ${JSON.stringify(path)}, and there is no site origin to make it a full URL.`,
     },
     CONTENT_PIN_SHA_INVALID: {
       fix: "Pass a full 40-character commit SHA to `content.sources.pin()`. `content.history()` and GitHub show the SHA of each commit.",

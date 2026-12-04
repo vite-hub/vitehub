@@ -45,8 +45,29 @@ export default defineQueue<{ email: string }>({
 | `id` | `string` | The message id. On the local and postgres providers and on Vercel, it is the `messageId` that `sendQueue()` returned. Cloudflare assigns its own id. |
 | `attempts` | `number` | Number of delivery attempts. |
 | `metadata` | `unknown` | Provider delivery metadata, if any. |
+| `signal` | `AbortSignal` | Aborts when ViteHub enforces the Queue Definition's `timeout`, or when the postgres provider finds that another worker took the job's claim ([`QUEUE_CLAIM_LOST`](/docs/queue/limits-and-errors#postgres-delivery)). A host can stop the attempt before the signal aborts. |
 
 `sendQueue()` does not return the handler's result.
+
+### Retry a failed job
+
+A failed job retries 3 times by default, after 10, 20, and 40 seconds. Set `retries` in the Queue Definition to change this. Every provider follows it, in `vite dev` too:
+
+```ts [server/queues/send-invoice.ts]
+import { defineQueue } from 'vite-hub/queue'
+
+export default defineQueue<{ url: string }>({
+  retries: { limit: 10, delay: '30s', backoff: 'exponential' },
+  handler: async ({ payload }) => {
+    const response = await fetch(payload.url, { method: 'POST' })
+    if (!response.ok) throw new Error(`The invoice service returned ${response.status}.`)
+  },
+})
+```
+
+`limit` is the number of retries after the first attempt, from 0 to 100. `delay` is the wait before the first retry. `backoff: 'exponential'` doubles the wait after each retry, and `'constant'` keeps it the same. A wait is at most 12 hours. On Vercel, ViteHub limits the default wait to 1 hour and shortens it further if the message expires sooner. If there is no time left to retry, ViteHub acknowledges the job.
+
+On Cloudflare, the build writes `limit` as `max_retries` on the consumer, so write it as a number in `export default defineQueue({ ... })`. When the job has no retries left, Cloudflare and Vercel drop it, and local and postgres keep it as a dead job.
 
 ### Handle failures
 
@@ -54,11 +75,30 @@ Providers can retry a failed delivery, so a handler must be safe to run again af
 
 | Provider | Default | Override |
 | --- | --- | --- |
-| Cloudflare | Success acknowledges the message. Failure retries, except for [Queue errors that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler). | Return `'ack'`, `'retry'`, or `{ retry: { delay: '30s' } }` from `onError`, or `void` for the default. |
-| Local and postgres | Success removes the job. Failure runs it again after 1, 2, and 4 seconds. After 4 attempts, or a [Queue error that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler), it becomes a dead job. | None. No `onError` or `callbackOptions.retry`. |
-| Vercel | Vercel decides. When the callback returns `undefined`, ViteHub acknowledges [Queue errors that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler), and Vercel retries the rest. | Return a directive from `callbackOptions.retry`, or `void` for the default. |
+| Cloudflare | Success acknowledges the message. Failure retries after the `retries` delay, except for [Queue errors that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler). | Return `'ack'`, `'retry'`, or `{ retry: { delay: '30s' } }` from `onError`, or `void` for the default. |
+| Local and postgres | Success removes the job. Failure runs it again after the `retries` delay. After the last retry, or a [Queue error that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler), it becomes a dead job. | None. No `onError` or `callbackOptions.retry`. |
+| Vercel | When the callback returns `undefined`, ViteHub retries after the `retries` delay. It acknowledges the job after the last attempt and for [Queue errors that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler). Redeliveries over the limit do not run the handler. | Return a directive from `callbackOptions.retry` while retries remain, or `void` for the default. A directive cannot extend the attempt limit. |
 
-In `vite dev`, Cloudflare and Vercel apps run jobs with the local provider and their provider's retry rules, without `onError` or `callbackOptions.retry`. See [Dev delivery](/docs/queue/limits-and-errors#dev-delivery).
+In `vite dev`, Cloudflare and Vercel apps run jobs with the local provider and the `retries` of the Queue Definition, without `onError` or `callbackOptions.retry`. See [Dev delivery](/docs/queue/limits-and-errors#dev-delivery).
+
+### Time out a job
+
+The Queue Definition's `timeout` sets ViteHub's limit for one attempt, 15 minutes by default. When ViteHub enforces the limit, it aborts `job.signal` and fails the attempt with `QUEUE_JOB_TIMEOUT`. The provider applies its retry policy and frees the slot. Pass the signal to `fetch()` and other calls that accept one:
+
+```ts [server/queues/sync-invoices.ts]
+import { defineQueue } from 'vite-hub/queue'
+
+export default defineQueue<{ url: string }>({
+  timeout: '30s',
+  handler: async ({ payload, signal }) => {
+    await fetch(payload.url, { method: 'POST', signal })
+  },
+})
+```
+
+On Vercel, the function's duration limit also applies. On Cloudflare, the invocation limit covers the whole batch, so earlier messages can use up time a later message needs. If the host stops the invocation first, ViteHub cannot guarantee an abort notification or `QUEUE_JOB_TIMEOUT`. Set a shorter `timeout` that leaves room for setup, other messages in the batch, and retry handling. For example, with a 60-second function limit, a `30s` timeout leaves 30 seconds for setup and failure handling.
+
+JavaScript cannot stop a function from the outside. A handler that ignores the signal keeps running after its attempt fails, so it can overlap its own retry. Make such a handler idempotent, or check `signal.aborted` between its steps.
 
 Throw `ViteHubError` to give a failure a stable code. The code does not choose the retry policy. Use `onError` or `callbackOptions.retry` for that.
 
@@ -103,7 +143,7 @@ Error codes and details are public. Keep credentials, provider responses, and pr
 Call `sendQueue()` in server code, with the payload and the options as separate arguments. This example delays delivery by 60 seconds on any provider.
 
 ```ts [server/api/signup.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'h3'
+import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
 import { sendQueue } from 'vite-hub/queue'
 
 export default defineEventHandler(async (event) => {
@@ -168,6 +208,39 @@ The local provider also accepts `idempotencyKey`. While a pending or running job
 
 Cloudflare rejects `idempotencyKey`, `region`, and `retention`. Vercel deduplication still does not make a handler run exactly once, so keep handlers safe to retry.
 
+### Postgres options
+
+Postgres only. The app needs `driver: 'postgres'`. See [Postgres delivery](/docs/queue/limits-and-errors#postgres-delivery).
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `idempotencyKey` | `string` | A send with the key of a pending or running job returns that job's message ID and adds no job. |
+| `transaction` | `QueueTransaction` | The `tx` of a Drizzle `db.transaction()`. The job is saved in that transaction, so it exists only when the transaction commits. |
+
+Pass `transaction` when a job must exist only if your own rows are saved:
+
+```ts [server/api/orders.post.ts] fragment
+import { defineEventHandler } from 'nitro/h3'
+import { useDatabase } from 'vite-hub/database'
+import { sendQueue } from 'vite-hub/queue'
+
+export default defineEventHandler(async () => {
+  const { db, schema } = useDatabase('default')
+  return await db.transaction(async (tx) => {
+    const [order] = await tx.insert(schema.orders).values({ status: 'paid' }).returning()
+    const [error] = await sendQueue('send-receipt', { orderId: order.id }, { transaction: tx })
+    if (error) throw error
+    return order
+  })
+})
+```
+
+If the transaction rolls back, the job is gone too. After the commit, a worker runs it. The insert and the `NOTIFY` that wakes the workers run on the connection of `tx`, and Postgres delivers the `NOTIFY` only at the commit.
+
+Await the send inside `db.transaction()` on a ViteHub Postgres Database. Both postgres.js and node-postgres work. The transaction must reach the database that holds the jobs: the Default Database, or the database of `QUEUE_POSTGRES_URL` when it is set. An ended transaction or a transaction that does not reach the jobs table returns [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch) and saves nothing. The delay starts at the send, not at the start of the transaction.
+
+Cloudflare, Vercel, the local provider (including `vite dev`), and the Queue test client return `QUEUE_UNSUPPORTED_OPTION`. `sendBatch()` and `deferQueue()` reject `transaction` on every provider. `deferQueue()` sends after the response, when the transaction has ended.
+
 ## Runtime helpers
 
 ### `sendQueue(name, payload, options?)`
@@ -179,7 +252,7 @@ import { sendQueue } from 'vite-hub/queue'
 
 const [error, result] = await sendQueue('welcome-email', { email: 'ava@example.com' }, { delay: '1m' })
 if (error) {
-  error.code // 'QUEUE_PROVIDER_FAILED' | 'QUEUE_PROVIDER_INVALID_RESPONSE' | 'QUEUE_UNSUPPORTED_OPTION' | 'RUNTIME_DURATION_INVALID'
+  error.code // 'QUEUE_PROVIDER_FAILED' | 'QUEUE_PROVIDER_INVALID_RESPONSE' | 'QUEUE_TRANSACTION_DATABASE_MISMATCH' | 'QUEUE_UNSUPPORTED_OPTION' | 'RUNTIME_DURATION_INVALID'
 }
 ```
 
@@ -206,7 +279,7 @@ import { deferQueue } from 'vite-hub/queue'
 deferQueue('welcome-email', { email: 'ava@example.com' })
 ```
 
-Use it when the host has `waitUntil` and the response must not wait for the provider. A return does not mean the provider accepted the job. ViteHub logs send failures and passes them to the queue's `onDispatchError`, if set.
+Use it when the host has `waitUntil` and the response must not wait for the provider. A return does not mean the provider accepted the job. ViteHub logs send failures and passes them to the queue's `onDispatchError`, if set. Its options are `QueueDeferOptions`, which has no `transaction`. Call `sendQueue()` to send in a transaction.
 
 ### `useQueue(name)`
 

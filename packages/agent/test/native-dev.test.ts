@@ -23,7 +23,6 @@ type ConfigEnvironmentHook = (name: string, config: { consumer: string }, env: {
 
 describe("Agent package in vite dev", () => {
   it("lets Node load the package in the Nitro environment of vite dev", () => {
-    // SAFETY: The hook reads only the environment name, consumer, and command, which these fixtures supply.
     const configEnvironment = hubAgent().configEnvironment as ConfigEnvironmentHook
     expect(configEnvironment("nitro", { consumer: "server" }, { command: "serve" }).resolve).toBeUndefined()
     expect(configEnvironment("nitro", { consumer: "server" }, { command: "build" }).resolve?.noExternal).toEqual(["@vite-hub/agent", "@t3tools/provider-runtime"])
@@ -157,7 +156,6 @@ describe("Agent package in vite dev", () => {
   it("installs the KV package that Vite resolves when the host configures KV", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-agent-native-dev-kv-"))
     roots.push(root)
-    // SAFETY: `kvImport` is the internal option that `vitehub()` passes.
     const plugin = hubAgent({ kvImport: "vite-hub/kv" } as never)
     const resolvedConfig = { root, command: "serve", plugins: [{ name: "@vite-hub/kv/vite" }], build: { outDir: "dist" }, resolve: { alias: [] }, server: {}, createResolver: () => async () => undefined }
     await (plugin.configResolved as (config: unknown) => Promise<void>)(resolvedConfig)
@@ -166,7 +164,6 @@ describe("Agent package in vite dev", () => {
       'import * as viteHubModule1 from "vite-hub/kv"',
     ].join("\n"))
 
-    // SAFETY: Chat connectors read only `kv` from the installed module.
     const module = { kv: { get: async () => "installed" } } as never
     installAgentKV(module)
     expect(await importOptionalKV()).toBe(module)

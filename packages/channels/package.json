@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/channels",
-  "version": "0.6.1",
+  "version": "0.8.0",
   "description": "Provider-neutral channel primitives and Vite integration for ViteHub.",
   "keywords": [
     "channels",
@@ -47,6 +47,11 @@
       "types": "./dist/server.d.ts",
       "import": "./dist/server.js",
       "default": "./dist/server.js"
+    },
+    "./simulator": {
+      "types": "./dist/simulator.d.ts",
+      "import": "./dist/simulator.js",
+      "default": "./dist/simulator.js"
     },
     "./vite": {
       "types": "./dist/vite.d.ts",

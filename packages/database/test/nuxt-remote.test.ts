@@ -40,9 +40,7 @@ describe("Nuxt remote Database development", () => {
         driver: "cloudflare",
       })(undefined, {
         hook: (event: string, callback: unknown) => {
-          // SAFETY: The nitro:config hook receives Nitro's configuration object from Nuxt.
           if (event === "nitro:config") hooks.push(callback as (config: Record<string, unknown>) => Promise<void> | void)
-          // SAFETY: The builder:watch hook receives the event and changed path from Nuxt.
           if (event === "builder:watch") watchHooks.push(callback as (event: string, path: string) => Promise<void> | void)
         },
         options: { buildDir: join(root, ".nuxt"), dev: true, rootDir: root, vite: {} },

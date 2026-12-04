@@ -4,7 +4,7 @@ import { createRequire } from "node:module"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
-import { viteHubEnvServerModulePath } from "@vite-hub/internal/build/vite"
+import { viteHubEnvServerModulePath, viteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
 import { appUrlError, createCliDiscoveryNitroCloser, writeCliFailure } from "@vite-hub/internal/cli"
 import { callOperationFromCli } from "@vite-hub/internal/operations"
 import { loadAllEnv, withViteStageServer } from "@vite-hub/internal/vite-stage"
@@ -203,7 +203,7 @@ async function inspectStage(input: EnvCliInspectInput): Promise<ServerEnvInspect
     if (!selectedAPI.success) throw envErrorDiagnostics.ENV_R0027({ message: "[vitehub] The selected stage does not configure the Env plugin." })
     const selectedRoot: unknown = selectedAPI.output.resolveProjectRoot(server.config.root)
     if (!v.is(v.string(), selectedRoot)) throw envErrorDiagnostics.ENV_R0027({ message: "[vitehub] The selected Env plugin returned an invalid project root." })
-    const modulePath = viteHubEnvServerModulePath(selectedRoot)
+    const modulePath = viteHubEnvServerModulePath(selectedRoot, viteHubGeneratedOwner(server.config))
     const generated = await server.ssrLoadModule(pathToFileURL(modulePath).href)
     const inspect: unknown = generated.inspectServerEnv
     if (!v.is(v.function(), inspect)) throw envErrorDiagnostics.ENV_R0027({ message: `[vitehub] The generated Server Env module does not export inspectServerEnv(): ${modulePath}` })
@@ -261,7 +261,7 @@ const appEnvResult = v.looseObject({
 async function listAppEnv(url: string, json: boolean, context: ViteHubCliContext): Promise<number> {
   const message = appUrlError(url)
   if (message) return writeCliFailure(json, context, { message })
-  const result = await callOperationFromCli({ env: context.env, ...(context.fetch ? { fetch: context.fetch } : {}), rootDir: context.rootDir, url }, "env.inspect", {})
+  const result = await callOperationFromCli({ consoleRoute: context.consoleRoute, env: context.env, ...(context.fetch ? { fetch: context.fetch } : {}), rootDir: context.rootDir, url }, "env.inspect", {})
   if (!result.ok) return writeCliFailure(json, context, { code: result.code, ...(result.fix ? { fix: result.fix } : {}), message: result.message })
   const parsed = v.safeParse(appEnvResult, result.value)
   if (!parsed.success) return writeCliFailure(json, context, { message: `The app at ${url} returned an env report that this CLI cannot read.` })

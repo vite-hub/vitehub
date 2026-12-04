@@ -125,6 +125,16 @@ describe("content.sources", () => {
     expect(await title(content, "/broken")).toBe("Fixed")
   })
 
+  it("keeps the last valid head when a push adds a colliding path", async () => {
+    const first = fake.commit("main", { "guide.md": page("Guide") })
+    const content = server()
+    expect(await title(content, "/guide")).toBe("Guide")
+
+    const bad = fake.commit("main", { "guide.md": page("Guide"), "guide/index.md": page("Index") })
+    await expect(content.sources.advance("docs")).resolves.toMatchObject({ sha: first, rejected: { sha: bad, reason: expect.stringContaining('public path "/guide": "guide.md" and "guide/index.md"') } })
+    expect(await title(server(), "/guide")).toBe("Guide")
+  })
+
   it("reads a head that another server moved after the in-memory hold expires", async () => {
     vi.useFakeTimers({ toFake: ["Date"] })
     fake.commit("main", { "guide.md": page("Guide") })
@@ -667,7 +677,6 @@ describe("hubContent() and KV", () => {
     await mkdir(join(root, "server"))
     await writeFile(join(root, "server/content.ts"), "export default {}\n")
     const plugin = hubContent()
-    // SAFETY: The plugin reads only these fields of the resolved config and of the transform context.
     const configResolved = plugin.configResolved as (config: unknown) => void
     configResolved({ root, plugins: plugins.map(name => ({ name })), resolve: { alias: [] } })
     const { handler } = plugin.transform as { handler: (this: unknown, code: string, id: string) => Promise<{ code: string } | undefined> }

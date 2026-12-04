@@ -66,7 +66,6 @@ const tempDirs: string[] = []
 function idHook(hook: unknown): (id: string) => string | undefined {
   const handler: unknown = typeof hook === "function" ? hook : Reflect.get(Object(hook), "handler")
   if (typeof handler !== "function") throw new TypeError("Expected a Vite hook.")
-  // SAFETY: The Workspace resolveId and load hooks take an id and return a resolved id or module source.
   return handler as (id: string) => string | undefined
 }
 
@@ -89,7 +88,6 @@ function testFunction<T extends (...args: never[]) => unknown>(value: unknown, c
   if (!value) throw new TypeError("Expected a Vite hook.")
   void contract
   const handler = Reflect.has(Object(value), "handler") ? Reflect.get(Object(value), "handler") : value
-  // SAFETY: Each test supplies the exact argument subset read by the concrete hook it selects.
   return handler as T
 }
 
@@ -99,7 +97,6 @@ function mergedConfigHook(hook: Plugin["config"]) {
   const handler = typeof hook === "function" ? hook : hook?.handler
   if (!handler) throw new TypeError("Expected the Workspace Vite config hook.")
   return async (config: UserConfig, env: ConfigEnv) => {
-    // SAFETY: The Workspace config hook does not read the plugin context.
     const result = await handler.call({} as never, config, env)
     return result ? mergeConfig(config, result) : config
   }
@@ -1003,6 +1000,64 @@ describe("hubWorkspace", () => {
 
     const pluginSource = await readFile(join(root, ".vitehub", "nitro", "workspace", "plugin.ts"), "utf8")
     expect(pluginSource).toContain('"driver": "memory"')
+  })
+
+  it.each([
+    { label: "warns when a Cloudflare build keeps written files in Worker memory", options: { hosting: "cloudflare-module" }, notice: true },
+    { label: "warns for Nitro's resolved Cloudflare preset", options: {}, preset: "cloudflare-module", notice: true },
+    { label: "uses Nitro's Node preset over the host fallback", options: { hosting: "cloudflare-module" }, preset: "node-server", notice: false },
+    { label: "warns for empty module Store options", options: { hosting: "cloudflare-module", store: {} }, notice: true },
+    { label: "warns for empty Definition Store options", options: { hosting: "cloudflare-module", store: { driver: "memory" } }, definition: "{ store: {} }", notice: true },
+    { label: "warns for a literal Definition that only Vite can load", options: { assets: false, hosting: "cloudflare-module" }, definition: "{ rootDir }", notice: true },
+    { label: "does not warn when the app chose the memory Store", options: { hosting: "cloudflare-module", store: { driver: "memory" } }, notice: false },
+    { label: "does not warn for a Node build", options: { hosting: "node-server" }, notice: false },
+  ])("$label", async ({ definition, options, preset, notice }) => {
+    const root = await createViteRoot()
+    if (definition) {
+      const imports = options.assets === false ? 'import rootDir from "virtual:root-dir"\n' : ""
+      await writeFile(join(root, "src/docs.workspace.ts"), `${imports}export default ${definition}\n`)
+    }
+    await mkdir(join(root, ".vitehub"), { recursive: true })
+    await writeFile(join(root, ".vitehub", "hints.json"), '{"hints":[{"code":"STALE"}]}')
+    const { hubWorkspace } = await import("../src/vite.ts")
+    const plugin = hubWorkspace(options as never)
+    const config = mergedConfigHook(plugin.config) as (
+      config: { nitro?: Record<string, unknown>, root: string },
+      env: { command: "build", mode: string },
+    ) => Promise<unknown>
+    const warn = vi.fn()
+
+    await config({ nitro: {}, root }, { command: "build", mode: "production" })
+    if (preset) {
+      const nitro = { options: { preset, devServer: {} } }
+      plugin.nitro?.setup(nitro)
+    }
+    await (plugin.configResolved as (config: Record<string, unknown>) => Promise<void>)({ command: "build", logger: { warn }, root })
+
+    const hints = JSON.parse(await readFile(join(root, ".vitehub", "hints.json"), "utf8")) as { hints: Array<{ code: string }> }
+    if (notice) {
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("keeps the files that the app writes in the memory of the Worker isolate"))
+      expect(hints.hints).toEqual([expect.objectContaining({ code: "WORKSPACE_STORE_IN_WORKER_MEMORY" })])
+    }
+    else {
+      expect(warn).not.toHaveBeenCalled()
+      expect(hints.hints).toEqual([])
+    }
+  })
+
+  it("defers the Worker memory notice to Nuxt during its Nitro config replay", async () => {
+    const root = await createViteRoot()
+    const { hubWorkspace } = await import("../src/vite.ts")
+    const plugin = hubWorkspace({ hosting: "cloudflare-module" } as never)
+    const config = mergedConfigHook(plugin.config) as (
+      config: Record<string, unknown>,
+      env: { command: "build", mode: string },
+    ) => Promise<unknown>
+    const deferHint = vi.fn()
+
+    await config({ __vitehubNuxtHints: deferHint, nitro: {}, root }, { command: "build", mode: "production" })
+
+    expect(deferHint).toHaveBeenCalledWith(expect.objectContaining({ code: "WORKSPACE_STORE_IN_WORKER_MEMORY" }))
   })
 
   it.each(["netlify", "node-server"])("keeps the inferred local store implicit for %s hosting", async (hosting) => {
@@ -2367,9 +2422,7 @@ describe("hubWorkspace", () => {
     })
     const config = { command: "build" as const, root }
 
-    // SAFETY: hubWorkspace always defines configResolved as an async object hook accepting Vite's resolved config.
     await (first.configResolved as (resolvedConfig: typeof config) => Promise<void>)({ ...config })
-    // SAFETY: hubWorkspace always defines configResolved as an async object hook accepting Vite's resolved config.
     await (second.configResolved as (resolvedConfig: typeof config) => Promise<void>)({ ...config })
     await prepareWorkspaceProviderOutput(first)
     await prepareWorkspaceProviderOutput(second)

@@ -395,6 +395,22 @@ describe("instruction composition", () => {
     expect([...coverage.skills]).toEqual(["skills/review-browser-evidence"])
   })
 
+  it("strips every copy of a coverage wrapper repeated by a loop", async () => {
+    const coverage = createInstructionCoverage()
+    const document = [
+      '::each{:items="data.context.files" as="file"}',
+      '::capability{key="memory"}',
+      "Use memory for {{ file.name }}.",
+      "::",
+      "::",
+    ].join("\n")
+    await expect(composeInstructionDocument(document, {
+      context: { files: [{ name: "notes" }, { name: "tasks" }] },
+      coverage,
+    })).resolves.toBe("Use memory for notes.\n\nUse memory for tasks.")
+    expect([...coverage.capabilities]).toEqual(["memory"])
+  })
+
   it("records coverage only from selected authored branches", async () => {
     const coverage = createInstructionCoverage()
     const document = [

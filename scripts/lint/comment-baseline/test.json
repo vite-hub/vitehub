@@ -1,4 +1,8 @@
 {
-  "test/design-rules.test.ts": 16,
+  "test/console-playground-actions.test.ts": 3,
+  "test/consumer/declaration-diagnostics.ts": 1,
+  "test/consumer/public-package-exports.test.ts": 3,
+  "test/run-package-task.test.ts": 1,
+  "test/templates/flows/jobs.ts": 1,
   "test/tiptap-single-copy.test.ts": 2
 }

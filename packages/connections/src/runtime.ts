@@ -153,6 +153,7 @@ export interface ConnectionsRuntime {
   deny: (input: { actor: string, id: string }) => Promise<ConnectionApproval>
   inspect: (name: string) => Promise<ConnectionInspection>
   list: () => Promise<ConnectionInspection[]>
+  pendingSignIn: (input: { actor: string, name: string, redirectUri: string }) => Promise<{ expiresAt: string, state: string, url: string } | undefined>
   revoke: (input: { actor: string, name: string }) => Promise<ConnectionInspection>
   /**
    * Re-encrypt every stored token with the current key, the first of `VITEHUB_CONNECTIONS_KEYS`. Run it after you add
@@ -257,6 +258,12 @@ async function providerMessage(response: Response): Promise<string | undefined> 
   catch {
     return undefined
   }
+}
+
+function rejectsCredential(definition: ConnectionDefinition, url: string, response: Response): boolean {
+  if (response.status !== 401) return false
+  if (isMcpEndpoint(definition.provider.mcp, url)) return true
+  return /\berror\s*=\s*"?invalid_token\b/i.test(response.headers.get("www-authenticate") ?? "")
 }
 
 async function readResponse(response: Response): Promise<unknown> {
@@ -561,6 +568,14 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     return await connections.state.putForToken(state, revision)
   }
 
+  async function requireReconnect(name: string, token: StoredToken): Promise<boolean> {
+    const current = await (await getStore()).secrets.read(tokenKey(name))
+    if (!current?.revision) return false
+    const stored = v.safeParse(storedTokenSchema, JSON.parse(current.value))
+    if (!stored.success || stored.output.accessToken !== token.accessToken) return false
+    return await setStatus(name, { status: "reauth_required" }, current.revision)
+  }
+
   async function readCurrentToken(name: string): Promise<StoredToken> {
     const current = await (await getStore()).secrets.read(tokenKey(name))
     if (!current) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONNECTED({ connection: name })
@@ -807,8 +822,16 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           let response = await call(token)
           if (response.status === 401 && !isApiKeyProvider(context.definition.provider)) {
             void response.body?.cancel().catch(() => undefined)
-            token = await refresh(context.name, context.definition, token.accessToken, true)
+            const rejected = token.accessToken
+            token = await refresh(context.name, context.definition, rejected, true)
             response = await call(token)
+            if (token.accessToken !== rejected && !scheduler.wasRedirected(response) && rejectsCredential(context.definition, providerRequest.url, response)) {
+              const message = await providerMessage(response)
+              if (await requireReconnect(context.name, token)) {
+                void response.body?.cancel().catch(() => undefined)
+                throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: context.name, message, problem: "unauthorized" })
+              }
+            }
           }
           return await checkResponse(providerRequest, response)
         }
@@ -992,6 +1015,16 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
   }
 
+  async function pendingSignIn(input: { actor: string, name: string, redirectUri: string }) {
+    const actor = decisionActor(input.actor)
+    const connections = await getStore()
+    const pending = await connections.authorizations.pending({ ...input, actor, now: now(), redirectUri: new URL(input.redirectUri).toString() })
+    if (!pending?.url) return
+    if (pending.client && (await registrations.usableStored(pending.client.key))?.clientId !== pending.client.id) return
+    if (pending.expiresAt <= now()) return
+    return { expiresAt: new Date(pending.expiresAt).toISOString(), state: pending.state, url: pending.url }
+  }
+
   async function authorize(input: { actor: string, name: string, redirectUri: string, via?: "console" }): Promise<{ expiresAt: string, state: string, url: string }> {
     const actor = decisionActor(input.actor)
     const loaded = await definition(input.name)
@@ -1004,6 +1037,10 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     else if (redirect.protocol !== "https:" && !["127.0.0.1", "localhost", "[::1]"].includes(redirect.hostname)) {
       throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ problem: "redirect-uri" })
     }
+    if (input.via === "console") {
+      const pending = await pendingSignIn(input)
+      if (pending) return pending
+    }
     const provider = await oauthClient(loaded, input.name, { chatgptClientId: registration?.chatgpt?.clientId, redirectUri: redirect.toString() })
     const clientId = provider.clientId
     const state = input.via === "console" ? `${CONSOLE_STATE_PREFIX}${randomToken()}` : randomToken()
@@ -1011,14 +1048,6 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const nonce = chatgpt ? randomToken() : undefined
     const host = chatgpt ? await hostId() : undefined
     const expiresAt = now() + AUTHORIZATION_TTL_MS
-    await connections.authorizations.put({
-      actor,
-      expiresAt,
-      name: input.name,
-      redirectUri: redirect.toString(), state, verifier,
-      ...(nonce ? { chatgpt: { clientId, nonce, subject: registration?.accountId } } : {}),
-      ...(provider.registered ? { client: { id: clientId, key: provider.registered } } : {}),
-    })
     const url = new URL(provider.authorizationEndpoint)
     const scopes = [...new Set([...(provider.identityScopes ?? []), ...(loaded.scopes ?? [])])]
     for (const [parameter, value] of Object.entries({
@@ -1035,6 +1064,14 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       else if (registration?.accountEmail) url.searchParams.set("login_hint", registration.accountEmail)
       if (registration?.status === "connected" && !registration.scopes.includes("chatgpt.tokens.use.direct")) url.searchParams.set("prompt", "consent")
     }
+    await connections.authorizations.put({
+      actor,
+      expiresAt,
+      name: input.name,
+      redirectUri: redirect.toString(), state, url: url.toString(), verifier,
+      ...(nonce ? { chatgpt: { clientId, nonce, subject: registration?.accountId } } : {}),
+      ...(provider.registered ? { client: { id: clientId, key: provider.registered } } : {}),
+    })
     return { expiresAt: new Date(expiresAt).toISOString(), state, url: url.toString() }
   }
 
@@ -1195,11 +1232,23 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
               method: "POST",
               signal: AbortSignal.timeout(REFRESH_WAIT_MS),
             })
-            if (response.ok) providerRevoked = true
-            await response.arrayBuffer()
-            if (!response.ok) {
-              providerFailure = connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: "revoke", status: response.status })
-              throw providerFailure
+            if (response.ok) {
+              providerRevoked = true
+              await response.arrayBuffer()
+            }
+            else {
+              if (response.status === 400 && revocationEndpoint === "https://oauth2.googleapis.com/revoke") {
+                const body: unknown = await response.json().catch(() => undefined)
+                providerRevoked = v.is(v.object({ error: v.literal("invalid_token") }), body)
+              }
+              else {
+                await response.body?.cancel().catch(() => undefined)
+              }
+              if (!providerRevoked) {
+                releaseLease = response.status >= 400 && response.status < 500 && response.status !== 408
+                providerFailure = connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: "revoke", status: response.status })
+                throw providerFailure
+              }
             }
             releaseLease = true
           }
@@ -1546,6 +1595,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     deny,
     inspect,
     list,
+    pendingSignIn,
     revoke,
     async rotateKey() {
       const store = await getStore()

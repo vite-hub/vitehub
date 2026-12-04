@@ -25,6 +25,10 @@ A production build with `auth: false` fails with `VITE_HUB_B0022`, even when `au
 
 ## Write authorize
 
+::copy-prompt
+Set `console.authorize` to grant signed callers only the sections they need, including full access for owners and admins only if the app policy allows it, and keep other access settings. Follow https://vitehub.dev/docs/console/access#write-authorize
+::
+
 A signed caller gets every section until you set `console.authorize`:
 
 ::tabs{sync="framework"}
@@ -117,6 +121,10 @@ The Console hides sections that you may not use, but the server check is the sec
 
 ## Read-only grants
 
+::copy-prompt
+Change `console.authorize` in this app so that read-only callers get `'<section>:read'` grants instead of whole sections. Follow https://vitehub.dev/docs/console/access#read-only-grants
+::
+
 `'<section>:read'` allows only `kind: 'read'` operations and calls that `readOnlyWhen` marks as reads. It holds on every surface (Console RPC, `vitehub <namespace> --url`, agent tools and MCP) and refuses Schedule runs and writes such as `channels.replay`, `agents.invoke` and `media.upload`, which the Console then hides. With both `'kv:read'` and `'kv'`, the full grant wins.
 
 ::warning
@@ -124,6 +132,10 @@ Breaking change: a section grant now includes its writes. `'kv'` sets and delete
 ::
 
 ## Grant one Blob store
+
+::copy-prompt
+Change `console.authorize` in this app so that Content editors get only the Blob store that serves their media, such as `'blob:media'`. Follow https://vitehub.dev/docs/console/access#grant-one-blob-store
+::
 
 ```ts [server/console-authorize.ts]
 import { defineConsoleAuthorize } from 'vite-hub/console/auth'
@@ -141,6 +153,10 @@ export default defineConsoleAuthorize((context) => {
 A store grant does not open the Blob section, which needs `'blob'` or `'blob:read'`, so editors use the [Media library](/docs/content/console#media-library) of Content. A store named `read`, or with `:` in its name, needs the whole `'blob'` grant.
 
 ## Keep Console routes out of search engines
+
+::copy-prompt
+Add `robots: false` route rules for `/_vitehub` and `/_vitehub/**` to this app if it uses `@nuxtjs/robots` or `@nuxtjs/seo`. Follow https://vitehub.dev/docs/console/access#keep-console-routes-out-of-search-engines
+::
 
 ViteHub sends `X-Robots-Tag: noindex, nofollow` on the Console routes. If the app uses `@nuxtjs/robots` or `@nuxtjs/seo`, also skip the routes in their robots and sitemap output:
 

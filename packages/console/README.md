@@ -4,6 +4,8 @@ The ViteHub Console as its own app. You deploy it once, people sign in, and each
 
 This package is private and in progress. `vitehub console deploy` comes next.
 
+To run the Console from the published Docker image, follow [Self-host the Console](https://vitehub.dev/docs/console/self-host).
+
 ## How it works
 
 1. A person signs in with GitHub or a passkey. A new account gets a personal team. People can make more teams and invite others.
@@ -25,11 +27,33 @@ Forwarded responses use a Console-owned sandbox policy, `nosniff`, and attachmen
 
 Sign-in uses Better Auth with `authDatabase()`, `organization()`, and `passkey()` from `@better-auth/passkey`. A team is a Better Auth organization.
 
-- **GitHub**: set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`. The callback URL of the GitHub OAuth app is `<console origin>/api/auth/callback/github`. Without them, the sign-in page offers passkeys only.
-- **Passkeys**: the first passkey makes the account, with the name the person types. Such an account has no email address. Its email is a placeholder on the reserved `passkey.invalid` domain, so it cannot accept an invitation until the person signs in with GitHub. A signed-in person adds passkeys and GitHub from the account menu.
-- **Teams**: every session opens a team. The first sign-in makes a personal team with the person as `owner`. Owners and admins link and unlink projects and invite people. Members open the projects. An invitation is a link to `/invite/<id>` for the email of a GitHub account, valid for 48 hours. The Console sends no email.
+- **GitHub**: set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` (or `VITEHUB_AUTH_GITHUB_CLIENT_ID` and `VITEHUB_AUTH_GITHUB_CLIENT_SECRET`). The callback URL of the GitHub OAuth app is `<console origin>/api/auth/callback/github`. Without GitHub sign-in, people can still accept invitations with a passkey if their Console account already has the invited email.
+- **Passkeys**: the first passkey makes the account, with the name the person types. The account cannot accept an invitation until it has an email. A signed-in person adds passkeys and, if configured, connects GitHub from the account menu.
+- **Members only**: by default, anyone can sign up. To let in only your company, set `VITEHUB_MEMBERS` (see [Let only members sign in](#let-only-members-sign-in)).
+- **Teams**: every session opens a team. The first sign-in makes a personal team with the person as `owner`. Owners and admins link and unlink projects and invite people. Members open the projects. An invitation is a link to `/invite/<id>` for the recipient's email, valid for 48 hours. The Console sends no email.
+
+When a passkey account has no email, it uses a placeholder on the reserved `passkey.invalid` domain. The Console omits the placeholder from signed app callers, Site access tokens and member sessions, CLI sign-in and `whoami`, and the MCP `whoami` tool. OAuth UserInfo is unchanged.
 
 The server keeps at least one passkey or linked GitHub account when a sign-in method is removed, including concurrent requests from other tabs. Apply the database migrations on each host: they enforce this rule in the same statement as the deletion.
+
+### Let only members sign in
+
+Set `VITEHUB_MEMBERS` to the people who may sign up and sign in. For a company, name its GitHub organization:
+
+```sh
+VITEHUB_MEMBERS=github-org:acme
+```
+
+`@vite-hub/auth` applies the list, as in any ViteHub app. The entries are comma-separated, and the list also takes `github:<account id>`, emails, and `@<email domain>`. See [Configure Auth](https://vitehub.dev/docs/auth/configure). When the list names an organization:
+
+- GitHub sign-in asks for the `read:org` scope. Without `VITEHUB_MEMBERS`, the Console asks for no organization scope.
+- A new account is made only for an active member of the organization. A pending invitation is not enough.
+- Sign-in and API key access check membership with the person's GitHub token. Auth can reuse a confirmed answer for that token for 5 minutes. Auth also rechecks running sessions every 5 minutes. After Auth detects that a person left the organization, it refuses sign-in and API key access. The person can still use a key to revoke that key.
+- When GitHub cannot answer the check, the Console refuses the sign-in (`AUTH_GITHUB_UNAVAILABLE`). It does not let anyone in without an answer.
+- Passkey sign-up of a new account answers `403` with `AUTH_NOT_MEMBER`, because a passkey proves no membership. `GET /api/sign-in-methods` answers `"passkeySignUp": false`. A member signs in with GitHub first, then adds passkeys in **Account settings**, and signs in with them after that. A passkey sign-in checks the membership with the GitHub token of the account, so an account without GitHub cannot sign in.
+- If the organization restricts OAuth app access, an owner of the organization must approve the Console's GitHub OAuth app. Until then, GitHub answers the check as a refusal.
+
+Set the list before people sign up. Accounts made earlier with only a passkey cannot sign in while the list is set.
 
 ## CLI sign-in and API keys
 
@@ -103,22 +127,15 @@ The Console refuses private MCP addresses, such as `localhost` and `10.0.0.8`, a
 - Run a self-hosted Console on the same computer or network with `VITEHUB_CONSOLE_ALLOW_PRIVATE=true`. It then also accepts `http:` for private addresses.
 - Or put the server behind an HTTPS tunnel and connect to the tunnel URL.
 
-## Skills and page tools for apps
+## Page tools for apps
 
-The Console serves the public ViteHub skill of its `vite-hub` version in the well-known skills format. Apps do not serve it. The build copies the files from `dist/console-skills` of the built `vite-hub` package, so build `vite-hub` first.
-
-```sh
-npx skills add https://console.vitehub.dev               # the Console's version
-npx skills add https://console.vitehub.dev/skills/0.4.0  # one version; another version answers 404
-```
-
-The Console also serves the Console segment of the page tools pill (`page-tool.js`) and the account item (`account.js`). `/page/<version>/<file>` moves with `307` to `/page/<version>/<hash>/<file>`, which never changes and has `cache-control: public, max-age=31536000, immutable`. The move keeps the query. The files are public, with `access-control-allow-origin: *`, so a page loads them as cross-origin modules without cookies.
+The Console serves the Console tool of the page tools pill (`page-tool.js`) and the menu of the pill (`account.js`). `/page/<version>/<file>` moves with `307` to `/page/<version>/<hash>/<file>`, which never changes and has `cache-control: public, max-age=31536000, immutable`. The move keeps the query. The files are public, with `access-control-allow-origin: *`, so a page loads them as cross-origin modules without cookies.
 
 The contract with an app's page tools loader:
 
 - The app decides who sees the pill. Its session route `<base>/_vitehub/page/tools` reads the app's Site access cookie and gives the Console tool only to a token with the `console` role. Apps on the same origin use separate cookies for each base path. The Console never reads a cookie for these files: browsers block third-party cookies.
-- The `script` of the Console tool is `<console origin>/page/<vite-hub version>/page-tool.js?base=<app base>`. The segment reads the app base from `base` and opens the Console that served it.
-- The account item is `<console origin>/page/<vite-hub version>/account.js`. Its default export is `mountViteHubPageAccount` from `@vite-hub/internal/runtime/page-account`.
+- The `script` of the Console tool is `<console origin>/page/<vite-hub version>/page-tool.js?base=<app base>`. The tool reads the app base from `base` and opens the Console that served it. It adds the item **Open in the Console** to the menu of the pill and draws no button in the bar. In an app whose loader is older and has no such menu, it draws its button in the bar.
+- The menu of the pill, with the person who is signed in, is `<console origin>/page/<vite-hub version>/account.js`. Its default export is `mountViteHubPageAccount` from `@vite-hub/internal/runtime/page-account`.
 - An app with a Content Security Policy adds the Console origin to `script-src`, for example `script-src 'self' https://console.vitehub.dev`. A policy with `'strict-dynamic'` ignores origins, so the app must then serve the same files itself.
 
 ## Configure
@@ -126,21 +143,27 @@ The contract with an app's page tools loader:
 | Variable | Use |
 | --- | --- |
 | `BETTER_AUTH_SECRET` | The key that signs sessions, at least 32 characters. |
-| `VITEHUB_CONSOLE_PUBLIC_URL` | Build-time public URL of this Console, such as `https://console.example.com`. Required on Node (including Docker) to accept signed calls through a Console link. Rebuild and redeploy when it changes. `BETTER_AUTH_URL` alone does not configure this origin. |
+| `VITEHUB_PUBLIC_URL` | The public URL of this Console, such as `https://console.example.com`, read when the server starts. Sign-in uses this URL, and the Console accepts signed calls through a Console link only for it. Required on Node, including Docker. A change needs a restart, not a new build. |
+| `BETTER_AUTH_URL` | Optional. The supplied Compose file sets it to `VITEHUB_PUBLIC_URL`. |
+| `VITEHUB_CONSOLE_PUBLIC_URL` | Optional, build time. Writes the public URL into the build, where it wins over `VITEHUB_PUBLIC_URL`. The Docker image does not set it. |
+| `VITEHUB_TRUST_PROXY` | Optional. `1` trusts `X-Forwarded-Proto` and `X-Forwarded-Host` from the proxy in front of the Console. |
 | `VITEHUB_CONSOLE_SECRET` | The key that encrypts the private keys of the project links, at least 32 characters. Create it with `openssl rand -hex 32`. If it changes, the Console cannot open the keys, and teams must link their projects again. |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Optional. GitHub sign-in. |
-| `VITEHUB_CONSOLE_ALLOW_PRIVATE` | `true` lets the Console link private addresses, such as `localhost`, `10.0.0.8`, or `*.internal`. Off by default, so a person who links a project cannot make the Console fetch an address in its own network. The check reads the host name: a public name that resolves to a private address passes it. |
-| `VITEHUB_CONSOLE_COMMENTERS` | Optional. The emails, comma-separated, of the people who may comment on the Console's own pages. Anyone can sign up, so a signed-in account is not enough. Without it, nobody may. |
+| `VITEHUB_MEMBERS` | Optional. Who may sign up and sign in, such as `github-org:acme`. Unset lets anyone sign up. See [Let only members sign in](#let-only-members-sign-in). |
+| `VITEHUB_CONSOLE_ALLOW_PRIVATE` | `true` lets the Console link private addresses, such as `localhost`, `10.0.0.8`, or `*.internal`, over `https:` or `http:`. Off by default, so a person who links a project cannot make the Console fetch an address in its own network. The check reads the host name: a public name that resolves to a private address passes it. |
+| `VITEHUB_CONSOLE_COMMENTERS` | Optional. The emails, comma-separated, of the people who may comment on the Console's own pages. A signed-in account is not enough. Without it, nobody may. |
 | `VITEHUB_CONSOLE_ENV_VALUES` | Optional. `1` stores env values in this Console. Off by default. The operator can read the stored values. See [Env values](#env-values). |
 | `VITEHUB_CONSOLE_ENV_KEY` | The 32-byte key that encrypts env values, as base64 or 64 hex digits. Required when `VITEHUB_CONSOLE_ENV_VALUES` is `1`, unless `VITEHUB_CONSOLE_ENV_KEYS` is set. |
 | `VITEHUB_CONSOLE_ENV_KEYS` | Optional. In place of `VITEHUB_CONSOLE_ENV_KEY` during a rotation: comma-separated keys, the current key first. See [Rotate the env key](#rotate-the-env-key). |
 | `VITEHUB_CONSOLE_KEY_<NAME>` | Optional. The public key of a link to this Console from a Console, such as itself. See [Link the Console to itself](#link-the-console-to-itself). |
+| `PORT`, `HOST` | Optional, Node only. The port and the address that `node .output/server/index.mjs` listens on. The defaults are `3000` and all addresses. The Docker image sets `PORT=3000` and `HOST=0.0.0.0`. |
+| `GET /api/health` | Not a variable: the route that answers `200` with `{ "ok": true, "commit" }` while the server runs. The Docker image checks it. |
 
 ## Link the Console to itself
 
 The Console is a ViteHub app with Comments and `console: true`, so you can comment on its pages and triage the comments in a Console, as with any app:
 
-On Node (including Docker), first build and deploy with `VITEHUB_CONSOLE_PUBLIC_URL` set to the Console's own public URL, as in the VPS steps below. This configures the trusted origin for signed calls; setting it only when starting the server is too late.
+On Node (including Docker), first start the Console with `VITEHUB_PUBLIC_URL` set to its own public URL, as in the VPS steps below. Signed calls trust only that origin.
 
 1. Set `VITEHUB_CONSOLE_COMMENTERS` to your email, such as `wrangler secret put VITEHUB_CONSOLE_COMMENTERS --config .output/server/wrangler.json`. On the next page you open, the tools pill shows **Comments**.
 2. In the Console, **Link an app** with the Console's own URL, such as `https://console.vitehub.dev`. The next page shows a line `VITEHUB_CONSOLE_KEY_CONSOLE_<ID>=<public key>`.
@@ -165,9 +188,8 @@ The `/api/projects` routes and the forward need a session or an API key. They ac
 | `GET /oauth` | The sign-in and consent page of MCP clients. It needs no session. |
 | `POST /p/<id>/mcp-client` | With a session: one `mcp-client.*` operation of the MCP section, run by the Console server. |
 | `GET /mcp-client/callback` | The OAuth callback of the MCP section. The page completes the sign-in. |
-| `GET /.well-known/skills/**`, `GET /skills/<version>/.well-known/skills/**` | The public ViteHub skill. `latest` names the Console's version. No session. |
 | `GET /page/<version>/<file>` | `page-tool.js` and `account.js` for the page tools pill of apps. No session. |
-| `GET /api/sign-in-methods` | `{ "github": true }` when GitHub sign-in is configured. |
+| `GET /api/sign-in-methods` | `{ "github": true, "passkeySignUp": true }`. `github` is `true` when GitHub sign-in is configured. `passkeySignUp` is `false` when `VITEHUB_MEMBERS` is set. |
 | `GET /api/whoami` | With an API key: the person, the team, the roles, the projects of the key, and its expiry. `vitehub whoami` calls it. |
 | `GET /api/api-keys`, `POST /api/api-keys` | With a session: list the person's API keys, or make one with `{ "name": "CI", "teamId": "<team>", "projectIds": ["<project>"], "days": 90 }`. Only `name` is required. The answer of `POST` holds the key once, in `key`. |
 | `DELETE /api/api-keys/<id>` | With a session, revoke one of the person's keys. With an API key, `DELETE /api/api-keys/current` revokes that key, as `vitehub logout` does. |
@@ -197,21 +219,66 @@ Other paths answer with the Console page, built by `pnpm --filter vite-hub build
 
 | Host | Database | Limits |
 | --- | --- | --- |
-| VPS (Node, Docker) | SQLite in `/data`, migrated when the server starts | You run TLS, such as Caddy. It can link apps on a private network with `VITEHUB_CONSOLE_ALLOW_PRIVATE=true`. |
+| VPS (Node, with or without Docker) | SQLite in `/data` with Docker, or under `VITEHUB_DATA_DIR` with plain Node. The server runs migrations at start. | You run TLS, such as Caddy. It can link apps on a private network with `VITEHUB_CONSOLE_ALLOW_PRIVATE=true`. |
 | Cloudflare Workers | D1 | Cannot reach private addresses. The build sets `global_fetch_strictly_public`, without which a Worker that fetches another Worker on the same zone gets error 1042. |
 | Vercel | Hosted libSQL, such as Turso from the Vercel Marketplace | Request bodies stop at 4.5 MB, so Blob and Media uploads above that fail through the Console. Cannot reach private addresses. |
 
+Pages with Hosted Comments show a change to a thread at once, through Realtime. Before each notice the Console checks the session of each page again. A page whose session expired or lost access gets no more notices, and it closes its socket. On Node the rooms are in the server process. On Cloudflare the build adds a Durable Object to `wrangler.json`, with the migration tag `vitehub-realtime-v1`. Vercel has no Realtime, so these pages load their threads again on tab focus and every 30 seconds while visible.
+
 ### VPS with Docker
 
-Build on Linux with glibc and Node.js 24, matching the CPU architecture (x64 or arm64) of the `node:24-slim` image on the server. The output contains the build machine's native libSQL module. Output built on macOS, Windows, or Linux with musl (such as Alpine) is incompatible with this image.
+The image `ghcr.io/vite-hub/console` runs the Console on Node with SQLite in `/data`. Tags: `latest` is the newest release, `0.7` and `0.7.0` are releases, `main` follows the main branch, and `sha-<commit>` is one commit. It runs as the `node` user and checks `GET /api/health`.
+
+The image takes its public URL when it starts, so one image serves any URL. Create each secret with `openssl rand -hex 32` and export it as `BETTER_AUTH_SECRET` or `VITEHUB_CONSOLE_SECRET` before running Docker. Keep `VITEHUB_CONSOLE_SECRET` in a password manager: without it, the Console cannot open the private keys of the project links.
 
 ```sh
-VITEHUB_CONSOLE_PUBLIC_URL=https://console.example.com VITEHUB_DATA_DIR=/data vp build
-export BETTER_AUTH_URL=https://console.example.com BETTER_AUTH_SECRET=$(openssl rand -hex 32) VITEHUB_CONSOLE_SECRET=$(openssl rand -hex 32)
-docker compose up -d --build
+docker run -d --name vitehub-console --restart unless-stopped \
+  -p 127.0.0.1:3000:3000 -v vitehub-console:/data \
+  -e VITEHUB_PUBLIC_URL=https://console.example.com \
+  -e BETTER_AUTH_SECRET -e VITEHUB_CONSOLE_SECRET \
+  ghcr.io/vite-hub/console:latest
 ```
 
-Keep `VITEHUB_CONSOLE_SECRET` in a password manager: without it, the Console cannot open the private keys of the project links. The `console-data` volume holds the database. Without Docker, run `node .output/server/index.mjs` with the same variables. The build writes the database path, so build with the `VITEHUB_DATA_DIR` that the server uses.
+Or use `compose.yaml` in this folder: set `VITEHUB_PUBLIC_URL`, `BETTER_AUTH_SECRET`, and `VITEHUB_CONSOLE_SECRET`, then run `docker compose up -d`. It publishes the Console on `127.0.0.1:3000`; set `VITEHUB_CONSOLE_PORT` to use another port. Put a TLS proxy such as Caddy in front of it. To build the image from this checkout, run `docker compose up -d --build`, or from the root of the repository:
+
+```sh
+docker build -f packages/console/Dockerfile -t vitehub-console .
+```
+
+Inside the container, `localhost` refers to the container, not the host. To link an app on the host, use an HTTPS URL the container can reach, such as `https://app.example.com`, with a certificate the container trusts. If the app uses a private address, set `VITEHUB_CONSOLE_ALLOW_PRIVATE=true`. This setting does not allow plain HTTP to the host.
+
+To check an image, run `node scripts/host-smoke.mjs docker <image>` from this folder. It starts the image with only runtime variables and runs the host smoke checks, the env value checks, and a signed link from the Console to itself.
+
+#### Upgrade an existing Compose volume
+
+Older Compose images ran as root. Before starting the new image, stop the old Console, back up its volume, and give the `node` user ownership. Use the same Compose project and the same secrets to keep your data and project links. Run these commands from `packages/console` after pulling the new image with `docker compose pull console` (or building it with `docker compose build console`):
+
+```sh
+docker compose stop console &&
+  (umask 077; set -C; docker compose run --rm --no-deps --pull never -T --user 0:0 \
+    --entrypoint tar console -C /data -cf - . > "$HOME/console-data-backup.tar") &&
+  docker compose run --rm --no-deps --pull never --user 0:0 \
+    --entrypoint chown console -R node:node /data &&
+  docker compose up -d --no-build --pull never
+```
+
+### VPS without Docker
+
+Before you build, create a persistent directory for SQLite, such as `/var/lib/vitehub-console`. The Console service user must be able to write there. Set `VITEHUB_DATA_DIR` to that path at build time. The server runs the migrations when it starts.
+
+Set `VITEHUB_PUBLIC_URL` to the URL that people open when the server starts. Put a TLS proxy such as Caddy in front of the Console and send traffic to `127.0.0.1:3000`.
+
+Create each secret with `openssl rand -hex 32`, save it, and set `BETTER_AUTH_SECRET` and `VITEHUB_CONSOLE_SECRET` in your shell before you run these commands. Reuse the same secrets when you restart the Console.
+
+```sh
+VITEHUB_DATA_DIR=/var/lib/vitehub-console vp build &&
+VITEHUB_PUBLIC_URL=https://console.example.com \
+BETTER_AUTH_SECRET="${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET first}" \
+VITEHUB_CONSOLE_SECRET="${VITEHUB_CONSOLE_SECRET:?Set VITEHUB_CONSOLE_SECRET first}" \
+PORT=3000 HOST=127.0.0.1 node .output/server/index.mjs
+```
+
+To try it on your computer, omit `VITEHUB_DATA_DIR` at build to use the default `.data` directory in the writable Console checkout. Start with `PORT=4795 VITEHUB_PUBLIC_URL=http://localhost:4795`. Add `VITEHUB_CONSOLE_ALLOW_PRIVATE=true` at start to link apps that run on your computer.
 
 ### Cloudflare
 
@@ -230,7 +297,7 @@ Add a Turso database from the Vercel Marketplace to the project, so the project 
 ```sh
 VITEHUB_HOST=vercel TURSO_DATABASE_URL=... TURSO_AUTH_TOKEN=... vitehub database migrate
 VITEHUB_HOST=vercel vp build
-vercel env add VITEHUB_CONSOLE_SECRET    # and BETTER_AUTH_SECRET, BETTER_AUTH_URL, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET
+vercel env add VITEHUB_CONSOLE_SECRET    # and BETTER_AUTH_SECRET, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET
 vercel deploy --prebuilt --prod
 ```
 

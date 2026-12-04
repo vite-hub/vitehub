@@ -4,7 +4,8 @@ import { verifyJwsAccessToken } from "better-auth/oauth2"
 import { findAccessPolicyPlugin } from "./access-policy.ts"
 import { authForRequest } from "./auth-instance.ts"
 import { clientRequestOrigin } from "./client-request.ts"
-import { mcpOAuthResources } from "./mcp-config.ts"
+import { mcpConsentClaim, mcpOAuthResources, mcpRegistrationPluginId } from "./mcp-config.ts"
+import { trustsProxyHeaders } from "./runtime-options.ts"
 import { isRecord } from "@vite-hub/internal/object"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
@@ -40,7 +41,7 @@ const mcpErrors = /*#__PURE__*/ defineErrors({
 })
 
 /** Why `verifyMcpRequest()` refused a token, in `error.data.reason` of `AUTH_MCP_TOKEN_INVALID`. */
-export const mcpTokenInvalidReasons = ["expired", "malformed", "wrong_resource", "no_keys", "sender_constrained", "user_gone", "not_allowed", "client_disabled", "session_ended"] as const
+export const mcpTokenInvalidReasons = ["expired", "malformed", "wrong_resource", "no_keys", "sender_constrained", "user_gone", "not_allowed", "client_disabled", "grant_revoked", "session_ended"] as const
 
 export type McpTokenInvalidReason = typeof mcpTokenInvalidReasons[number]
 
@@ -77,7 +78,7 @@ export const baseScopes: string[] = ["openid", "profile", "email", "offline_acce
 export interface McpOAuthAuth {
   $context: Promise<{
     baseURL: string
-    options: { plugins?: ReadonlyArray<{ id?: string, options?: unknown }> }
+    options: { advanced?: unknown, plugins?: ReadonlyArray<{ id?: string, options?: unknown }> }
     internalAdapter: { findUserById: (id: string) => Promise<unknown> }
     adapter: {
       findOne: (input: { model: string, where: Array<{ field: string, value: string }> }) => Promise<unknown>
@@ -97,6 +98,7 @@ interface McpOAuthState {
   issuer: string
   resources: string[]
   scopes: string[]
+  trustProxyHeaders: boolean
 }
 
 export async function stateOf(auth: McpOAuthAuth): Promise<McpOAuthState> {
@@ -108,7 +110,7 @@ export async function stateOf(auth: McpOAuthAuth): Promise<McpOAuthState> {
   const jwtOptions = plugins.find(plugin => plugin.id === "jwt")?.options
   const issuer = isRecord(jwtOptions) && isRecord(jwtOptions.jwt) && typeof jwtOptions.jwt.issuer === "string" ? jwtOptions.jwt.issuer : context.baseURL
   const scopes = isRecord(provider) && Array.isArray(provider.scopes) ? provider.scopes.filter((scope): scope is string => typeof scope === "string") : baseScopes
-  return { issuer: issuer.replace(/\/+$/, ""), resources, scopes }
+  return { issuer: issuer.replace(/\/+$/, ""), resources, scopes, trustProxyHeaders: trustsProxyHeaders(context.options) }
 }
 
 export const pathOf = (url: string): string => new URL(url).pathname.replace(/\/+$/, "")
@@ -156,7 +158,9 @@ function banned(user: Record<string, unknown>): boolean {
 /**
  * Check the OAuth access token of an MCP request. The signing keys come from the Auth in-process, with no request to the
  * authorization server. The signature algorithm is pinned to the keys, and the issuer, the audience (the resource), and
- * the expiry are checked with 30 seconds of tolerance. The client must still be enabled and, when the token names a
+ * the expiry are checked with 30 seconds of tolerance. The client must still be enabled. Unless the client skips consent,
+ * the consent named by a `mcpOAuth()` token must still exist. Older tokens must be issued after the current consent.
+ * When the token names a
  * session, that session must still exist and be unexpired, unless the person granted `offline_access`: that grant is for
  * use while they are signed out, and Better Auth's refresh grant copies the session of the first sign-in into every
  * access token it mints. Sender-constrained tokens, including DPoP-bound tokens, are rejected even when presented as
@@ -170,7 +174,7 @@ export async function verifyMcpRequest(request: Pick<Request, "headers" | "url">
   const auth = options.auth ?? appAuth(request)
   const state = await stateOf(auth)
   const url = new URL(request.url)
-  const origin = clientRequestOrigin(request)
+  const origin = clientRequestOrigin(request, state.trustProxyHeaders)
   const resource = options.resource ?? state.resources.find(entry => new URL(entry).origin === origin && pathOf(entry) === url.pathname.replace(/\/+$/, ""))
   return await verifyToken(token, auth, state, resource, url.pathname)
 }
@@ -232,6 +236,17 @@ async function verifyToken(token: string, auth: McpOAuthAuth, state: McpOAuthSta
   if (policy && !await policy.allows(user as Parameters<typeof policy.allows>[0], `mcp:${user.id}`)) return refuse("not_allowed", "`access.policy` or `VITEHUB_MEMBERS` does not allow the user.", clientId)
   const client = clientId ? await context.adapter.findOne({ model: "oauthClient", where: [{ field: "clientId", value: clientId }] }) : undefined
   if (!clientId || !isRecord(client) || client.disabled) return refuse("client_disabled", "the OAuth client does not exist or is disabled.", clientId)
+  if (client.skipConsent !== true) {
+    const consentId = payload[mcpConsentClaim]
+    const where = [{ field: "clientId", value: clientId }, { field: "userId", value: user.id }]
+    if (typeof consentId === "string") where.push({ field: "id", value: consentId })
+    const consent = consentId === null ? undefined : await context.adapter.findOne({ model: "oauthConsent", where })
+    const grantedAt = isRecord(consent) && consent.createdAt instanceof Date ? Math.floor(consent.createdAt.getTime() / 1000) : undefined
+    const usesMcpOAuth = context.options.plugins?.some(plugin => plugin.id === mcpRegistrationPluginId)
+    const coversToken = typeof consentId === "string" ? isRecord(consent) : consentId === undefined && grantedAt !== undefined
+      && typeof payload.iat === "number" && (usesMcpOAuth ? payload.iat > grantedAt : payload.iat >= grantedAt)
+    if (!coversToken) return refuse("grant_revoked", "the person disconnected the client after it got the token, or has not granted it access.", clientId)
+  }
   const scope = payload.scope
   const scopes = typeof scope === "string" ? scope.split(/\s+/).filter(Boolean) : Array.isArray(scope) ? scope.filter((entry): entry is string => typeof entry === "string") : []
   if (typeof payload.sid === "string" && !scopes.includes("offline_access")) {

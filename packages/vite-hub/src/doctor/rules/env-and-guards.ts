@@ -9,7 +9,7 @@ import type { AstNode, Resolver, ViteHubReference } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
 import { viteHubInventory } from "../inventory.ts"
 
-/** `vite-hub/env` and the alias that it replaced, so the rules also check apps that `vitehub migrate` did not move yet. */
+/** `vite-hub/env` and the alias that it replaced, so the rules also check apps that still import the alias. */
 const serverEnvModules = ["env", "#vitehub/env/server"]
 
 /** The export name when `reference` is one of `names` from `modules`. */
@@ -557,7 +557,7 @@ export const noAgentConnectionActor: DoctorRule = createRule({
     const r = resolver(ctx)
     return {
       CallExpression(node) {
-        if (!isExport(r.callee(node), ["connections/server"], "useConnection")) return
+        if (!isExport(r.callee(node), ["connections", "connections/server"], "useConnection")) return
         const actor = objectProperty(callArguments(node)[1], "actor")
         const value = stringValue(actor?.value)
         if (!actor || !value?.startsWith("agent:")) return

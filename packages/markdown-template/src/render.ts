@@ -1,9 +1,9 @@
 import { parseMarkdown } from "comark"
 import { renderMarkdown } from "comark/render"
-import type { ElementNode, Node } from "comark"
+import type { ComarkPlugin, ElementNode, Node } from "comark"
 import type { NodeHandler, NodeRenderData, State } from "comark/render"
 
-import { assertBindingRoot, resolveTemplateBinding, resolveScalarTemplateBinding, resolveScalarTemplateAttributes, snapshotTemplateData } from "./bindings.ts"
+import { assertBindingRoot, isBindingRoot, renderDataScope, resolveTemplateAttributes, resolveTemplateBinding, resolveScalarTemplateBinding, resolveScalarTemplateAttributes, snapshotTemplateData } from "./bindings.ts"
 import { matchesCondition } from "./condition.ts"
 import { markdownTemplateErrorDiagnostics as diagnostics } from "./error-diagnostics.ts"
 import { hasMarkdownHtmlChildren, htmlPlugins, templateParserOptions, templatePlugins } from "./parser.ts"
@@ -36,6 +36,26 @@ const urlAttributesByTag = new Map([
 ])
 const svgUrlAttributes = new Set(["a", "animate", "feimage", "image", "use"])
 
+const rejectSplitEachTable: ComarkPlugin = {
+  name: "vitehub:each-table",
+  markdownItPost({ tokens }) {
+    for (const [index, token] of tokens.entries()) {
+      if (token.type !== "table_open" || !token.map) continue
+      let close = index + 1
+      while (close < tokens.length && tokens[close]?.type !== "table_close") close++
+      if (tokens[close - 1]?.type !== "thead_close") continue
+      const each = tokens[close + 1]
+      const paragraph = tokens[close + 2]
+      const row = tokens[close + 3]
+      if (each?.type === "mdc_block_open" && each.tag === "each" && each.map?.[0] === token.map[1]
+        && paragraph?.type === "paragraph_open" && paragraph.map?.[0] === token.map[1] + 1
+        && row?.type === "inline" && /^\|(?:[^\\|\n]|\\.)*\|/.test(row.content.trimStart())) {
+        throw diagnostics.MARKDOWN_TEMPLATE_EACH_PROPS({ detail: "A table row inside `::each` cannot join a table header outside it. Put the whole table, with its header, inside `::each`." })
+      }
+    }
+  },
+}
+
 export async function renderMarkdownTemplate(template: string, options: RenderMarkdownTemplateOptions = {}): Promise<string> {
   return await renderMarkdownTemplateInternal(template, options)
 }
@@ -45,7 +65,7 @@ export async function renderMarkdownTemplateInternal(template: string, options: 
     throw diagnostics.MARKDOWN_TEMPLATE_R0014({ message: "[vitehub] Markdown template must be a string." })
   }
   const prepared = await prepareTemplate(template)
-  const parseOptions = templateParserOptions(options.plugins)
+  const parseOptions = templateParserOptions([...(options.plugins ?? []), rejectSplitEachTable])
   const tree = await parseMarkdown(prepared.template, parseOptions)
   const bindingPositions = new WeakMap<ElementNode, Map<ElementNode, number>>()
   const data = snapshotTemplateData(options.data ?? {})
@@ -72,9 +92,13 @@ export async function renderMarkdownTemplateInternal(template: string, options: 
   return prepared.restore((await renderMarkdown(tree, {
     components: {
       Binding: async (node, state, parent) => {
-        if (typeof node[1][":value"] === "string") assertBindingRoot(node[1][":value"])
-        rejectLinkDestinationBinding(node, parent, bindingPositions)
-        return state.one(resolveScalarTemplateBinding(node[1], renderData(state)), state, parent, true)
+        if (typeof node[1][":value"] === "string") assertBindingRoot(node[1][":value"], renderDataScope(renderData(state)))
+        const index = parent && bindingIndex(node, parent, bindingPositions)
+        rejectLinkDestinationBinding(node, parent, index)
+        const value = resolveScalarTemplateBinding(node[1], renderData(state))
+        if (state.context.link !== true && !(parent?.[1].$?.html === 1 && parent[1].$?.block === 1)
+          && isAutolinkUrl(value) && isStandaloneBinding(parent, index)) return `<${value}>`
+        return state.one(value, state, parent, true)
       },
       If: async (node, state, parent) => {
         const { branches, after } = conditionalBranches(node)
@@ -82,6 +106,34 @@ export async function renderMarkdownTemplateInternal(template: string, options: 
           || matchesCondition(branch[1], renderData(state), options.validateConditionPath))
         // SAFETY: Branches are Comark element tuples; entries after tag and attributes are child nodes.
         return await renderNodes([...(selected?.slice(2) as Node[] ?? []), ...after], state, parent)
+      },
+      Each: async (node, state, parent) => {
+        if (node[1].$?.html === 1) return await renderAuthoredHtml(node, state, parent, "markdown")
+        const name = eachItemName(node[1])
+        const path = String(node[1][":items"])
+        const items = resolveTemplateAttributes({ ":items": node[1][":items"] }, renderData(state)).items
+        if (!Array.isArray(items)) {
+          throw diagnostics.MARKDOWN_TEMPLATE_EACH_ITEMS({ path, found: items === undefined || items === null ? "is not defined" : "is not an array" })
+        }
+        // SAFETY: Comark element tuple entries after the tag and attributes are child nodes.
+        const children = node.slice(2) as Node[]
+        const [first] = children
+        const singleTable = children.length === 1 && Array.isArray(first) && first[0] === "table" && first[1].$?.html !== 1
+        let rendered = ""
+        let end = ""
+        for (let index = 0; index < items.length; index++) {
+          const raw = await renderNodes(children, { ...state, renderData: { ...state.renderData, [name]: items[index] } }, parent)
+          const block = raw.replace(/^\n+|\n+$/g, "")
+          if (!block) continue
+          end = /\n*$/.exec(raw)![0]
+          if (!rendered) rendered = block
+          else if (singleTable) {
+            const rows = block.split("\n").slice(2).join("\n")
+            if (rows) rendered += `\n${rows}`
+          }
+          else rendered = joinRepeatedBlocks(rendered, block)
+        }
+        return rendered + end
       },
       Else: unexpectedBranch,
       ElseIf: unexpectedBranch,
@@ -117,9 +169,9 @@ export async function renderMarkdownTemplateInternal(template: string, options: 
         const href = Object.hasOwn(node[1], ":href")
           ? await safeLinkDestination(resolveScalarTemplateBinding({ ":value": node[1][":href"] }, renderData(state)), String(node[1][":href"]))
           : authoredHtml ? sanitized.href : undefined
-        if (href === undefined) return await state.handlers.a!(node, state, parent)
+        if (href === undefined) return await renderLink(node, state, parent)
         // SAFETY: Preserve the element tag and children, replacing only its resolved attributes.
-        return await state.handlers.a!([node[0], { ...sanitized, href }, ...node.slice(2)] as ElementNode, state, parent)
+        return await renderLink([node[0], { ...sanitized, href }, ...node.slice(2)] as ElementNode, state, parent)
       },
       Img: async (node, state, parent) => {
         rejectBoundEventHandlers(node[1])
@@ -134,8 +186,21 @@ export async function renderMarkdownTemplateInternal(template: string, options: 
   })).trim())
 }
 
-function rejectLinkDestinationBinding(node: ElementNode, parent: ElementNode | undefined, positions: WeakMap<ElementNode, Map<ElementNode, number>>): void {
-  if (!parent || parent.length < 5) return
+function isAutolinkUrl(value: string): boolean {
+  return /^(?:(?:https?|ftp):\/\/|mailto:)[^\s<>\\|]+$/i.test(value) && URL.canParse(value)
+}
+
+async function renderLink(node: ElementNode, state: State, parent: ElementNode | undefined): Promise<string> {
+  const revert = state.applyContext({ link: true })
+  try {
+    return await state.handlers.a!(node, state, parent)
+  }
+  finally {
+    state.applyContext(revert)
+  }
+}
+
+function bindingIndex(node: ElementNode, parent: ElementNode, positions: WeakMap<ElementNode, Map<ElementNode, number>>): number | undefined {
   let indexes = positions.get(parent)
   if (!indexes) {
     indexes = new Map()
@@ -145,8 +210,25 @@ function rejectLinkDestinationBinding(node: ElementNode, parent: ElementNode | u
     }
     positions.set(parent, indexes)
   }
-  const index = indexes.get(node)
-  if (index === undefined || index < 3) return
+  return indexes.get(node)
+}
+
+function isStandaloneBinding(parent: ElementNode | undefined, index: number | undefined): boolean {
+  if (!parent) return true
+  if (index === undefined) return false
+  const before = index > 2 ? parent[index - 1] : undefined
+  if (before !== undefined && !(typeof before === "string" && /[\s([{"'“‘]$/.test(before))
+    && !(Array.isArray(before) && before[0] === "br")) return false
+  const after = parent[index + 1]
+  if (after === undefined || Array.isArray(after) && after[0] === "br") return true
+  if (typeof after !== "string") return false
+  const boundary = /^[.,!?;:)\]}'"”’]*(\s|$)/.exec(after)
+  const next = parent[index + 2]
+  return boundary !== null && (boundary[1] !== "" || next === undefined || Array.isArray(next) && next[0] === "br")
+}
+
+function rejectLinkDestinationBinding(node: ElementNode, parent: ElementNode | undefined, index: number | undefined): void {
+  if (!parent || index === undefined || index < 3) return
   const before = parent[index - 1]
   const after = parent[index + 1]
   if (typeof before !== "string" || typeof after !== "string") return
@@ -230,6 +312,30 @@ async function renderNodes(nodes: Node[], state: State, parent?: ElementNode): P
   let rendered = ""
   for (const node of nodes) rendered += await state.one(node, state, parent, !rendered || rendered.endsWith("\n"))
   return rendered
+}
+
+const listStart = /^(?:[-*+]|\d+[.)])[\t ]/
+
+function joinRepeatedBlocks(before: string, block: string): string {
+  const chunks = before.split(/\n{2,}/)
+  const lastBlock = chunks.filter(chunk => !/^[\t ]/.test(chunk)).at(-1) ?? ""
+  return `${before}${listStart.test(lastBlock) && listStart.test(block) ? "\n" : "\n\n"}${block}`
+}
+
+function eachItemName(attributes: Record<string, unknown>): string {
+  if (typeof attributes[":items"] !== "string") {
+    throw diagnostics.MARKDOWN_TEMPLATE_EACH_PROPS({ detail: Object.hasOwn(attributes, "items") ? "The `::each` items prop must be bound: write `:items` in place of `items`." : "`::each` needs a bound `:items` prop." })
+  }
+  for (const key of Object.keys(attributes)) {
+    if (key !== "$" && key !== ":items" && key !== "as") {
+      throw diagnostics.MARKDOWN_TEMPLATE_EACH_PROPS({ detail: `\`::each\` does not accept the "${key}" prop.` })
+    }
+  }
+  const name = attributes.as ?? "item"
+  if (typeof name !== "string" || !/^[A-Za-z_]\w*$/.test(name) || isBindingRoot(name)) {
+    throw diagnostics.MARKDOWN_TEMPLATE_EACH_PROPS({ detail: `The \`::each\` name "${String(name)}" is not a plain identifier, or it is a reserved name.` })
+  }
+  return name
 }
 
 const unexpectedBranch: NodeHandler = (node) => {

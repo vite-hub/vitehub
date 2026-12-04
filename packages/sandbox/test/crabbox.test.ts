@@ -85,6 +85,7 @@ describe("createCrabboxRuntime", () => {
         expect(sandbox.plan.workspace).toEqual({ state: "disposable", workDir: "workspace" })
         const session = await sandboxProvider(sandbox).createSession()
         const sessionRoot = dirname(session.defaultWorkingDirectory)
+        expect(session.workspaceTarget).toBe(join(sessionRoot, "workspace"))
         await expect(session.run({
           command: "git rev-parse HEAD",
           workingDirectory: join(sessionRoot, "workspace"),
@@ -161,6 +162,7 @@ describe("createCrabboxRuntime", () => {
       const sandbox = await resolveSandbox({ runtime: createCrabboxRuntime({ profile: "babysitter" }), cwd: workspace }, {})
       const session = await sandbox.open()
       try {
+        await expect(session.exec("cat", [], { stdin: "input" })).rejects.toMatchObject({ code: "SANDBOX_EXEC_STDIN_UNSUPPORTED" })
         const child = await session.spawn!("sh", ["-c", "while read -r line; do printf 'got:%s\\n' \"$line\"; done"])
         const writer = child.stdin!.getWriter()
         await writer.write(new TextEncoder().encode("one\ntwo\n"))
@@ -390,7 +392,6 @@ describe("createCrabboxRuntime", () => {
     }, {})).rejects.toThrow("Sandbox requirements must be non-empty commands");
     await expect(resolveSandbox({
       runtime: createCrabboxRuntime(),
-      // SAFETY: this deliberately supplies an invalid runtime value to exercise validation.
       requires: [null as never],
       cwd: workspace,
     }, {})).rejects.toThrow("Sandbox requirements must be commands or direct command checks");
@@ -635,7 +636,6 @@ describe("createCrabboxRuntime", () => {
           }
         }
         expect(failure).toBeInstanceOf(Error);
-        // SAFETY: the preceding assertion verifies the captured value is an Error.
         expect((failure as Error).message).toContain("Crabbox state lease was lost");
         await expect(session.destroy?.()).rejects.toThrow("Crabbox state lease was lost");
         const remaining = await readdir(stateRoot);
@@ -789,6 +789,7 @@ describe("createCrabboxRuntime", () => {
         const sessionHost = sandboxProvider(sandbox)
       const session = await sessionHost.createSession()
       const cacheRoot = dirname(session.defaultWorkingDirectory)
+      expect(session.workspaceTarget).toBeUndefined()
 
       await session.writeTextFile({ content: "cache", path: "cache.txt" })
       await session.writeTextFile({ content: "CACHE", path: "cache.txt" })
@@ -1142,7 +1143,6 @@ describe("createCrabboxRuntime", () => {
             cwd: workspace,
       }, {})
       const sessionHost = sandboxProvider(sandbox)
-      // SAFETY: this test configures a failing requirement, so session creation rejects with Error.
       const failure = await sessionHost.createSession().catch((error: unknown) => error as Error) as Error
       expect(failure.message).toContain('Sandbox requirement "GitHub CLI" failed: exit code 1')
       expect(failure.message).toContain("token=[redacted] not logged in")

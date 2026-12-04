@@ -3,7 +3,7 @@ import { readdir, readFile, writeFile } from "node:fs/promises"
 import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { editViteHubConfig } from "@vite-hub/internal/config-edit"
+import { editViteHubConfig, locateViteHubConfig } from "@vite-hub/internal/config-edit"
 import { featureIds, features, featureSupport } from "@vite-hub/internal/features"
 import { describe, expect, it } from "vitest"
 
@@ -57,7 +57,7 @@ const developerInputs: Record<string, readonly string[]> = {
   "i18n.locales": ["--option", 'i18n.locales=["en","es"]'],
   "mcp.auth": ["--option", "mcp.auth=false"],
   "sandboxTask.driver": ["--option", "sandboxTask.driver=vercel"],
-  "workspace.store": ["--option", "workspace.store.driver=github", "--option", "workspace.store.repository=owner/repo"],
+  "workspace.store": ["--option", "workspace.store.driver=github", "--option", "workspace.store.repo=owner/repo"],
 }
 
 type AddResult = SetupAddPlan & { error?: SetupError, missing?: SetupMissing[], rerun?: string }
@@ -104,6 +104,24 @@ async function addFeature(id: FeatureId, root: string, extra: readonly string[] 
   expect(second.exitCode, `${id} ${args.join(" ")}: ${JSON.stringify(second.json.error)}`).toBe(0)
   return { args, first: first.json, firstExit: 2, result: second.json }
 }
+
+it.each(forms.filter(({ host }) => host === "deno" || host === "netlify"))("writes the GitHub Workspace store from the hint on $host ($framework)", async (form) => {
+  const root = await project(form)
+  const first = await add(["workspace"], root)
+
+  expect(first.exitCode).toBe(2)
+  expect(first.json.error?.code).toBe("SETUP_INPUT_NEEDED")
+  expect(first.json.rerun).toBeUndefined()
+  const options = Array.from((first.json.error?.fix ?? "").matchAll(/`--option ([^`]+)`/gu), ([, option]) => option)
+  expect(options).toEqual(["workspace.store.driver=github", "workspace.store.repo=<owner>/<repo>"])
+
+  const second = await add(["workspace", ...options.flatMap(option => ["--option", option.replace("<owner>/<repo>", "example/app")])], root)
+  expect(second.exitCode, JSON.stringify(second.json.error)).toBe(0)
+  expect(second.json.status).toBe("applied")
+  const config = await readFile(join(root, form.configFile), "utf8")
+  const located = locateViteHubConfig(form.configFile, config)
+  expect(located).toHaveProperty(["site", "keys", "workspace", "value", "store"], { driver: "github", repo: "example/app" })
+})
 
 describe.each(forms)("setup commands on $host ($framework)", (form) => {
   it("reads the host from config and the support of every feature from the catalog", async () => {

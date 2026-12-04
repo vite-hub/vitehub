@@ -53,19 +53,60 @@ export function discoverAuthDefinitions(rootDir: string, options: { serverDirs?:
   return layerDefinitions
 }
 
-/** Finds the app's Auth client options, `auth.client.ts`, in the Vite root, which is `app/` in a Nuxt app. */
-export function discoverAuthClient(appDir: string): string | undefined {
-  return authDefinitionExtensions.map(extension => resolve(appDir, `auth.client${extension}`)).find(file => existsSync(file))
+/** The Auth Definitions of Nuxt layers. The first server directory is the application. */
+export function discoverLayerAuthDefinitions(serverDirs: readonly string[] = []): DiscoveredAuthDefinition[] {
+  return existingDefinitions(serverDirs.slice(1).flatMap(serverAuthCandidates))
+}
+
+/**
+ * Finds the Auth client options, `auth.client.ts`, in the Vite root, which is `app/` in a Nuxt app. Without an
+ * application file, one Nuxt layer can supply its `app/auth.client.ts`. A layer file that Auth would not load fails
+ * discovery.
+ */
+export function discoverAuthClient(appDir: string, options: { layerAppDirs?: readonly string[] } = {}): string | undefined {
+  const clientIn = (directory: string) => authDefinitionExtensions.map(extension => resolve(directory, `auth.client${extension}`)).find(file => existsSync(file))
+  const app = clientIn(appDir)
+  const layers = [...new Set((options.layerAppDirs ?? []).flatMap(directory => clientIn(directory) ?? []))].filter(file => file !== app)
+  if (layers.length > (app ? 0 : 1)) throw authErrorDiagnostics.AUTH_LAYER_CLIENT_IGNORED({ files: layers, ...(app ? { app } : {}) })
+  return app ?? layers[0]
+}
+
+/**
+ * The parts of the Auth Definition, `server/auth.extend.ts`: the file of the application first, then the files of
+ * Nuxt layers in priority order.
+ */
+export function discoverAuthExtensions(rootDir: string, options: { serverDirs?: readonly string[] } = {}): string[] {
+  const serverDirs = options.serverDirs ?? [resolve(rootDir, "server")]
+  return serverDirs.flatMap(serverDir => authDefinitionExtensions.map(extension => resolve(serverDir, `auth.extend${extension}`)).find(file => existsSync(file)) ?? [])
+}
+
+/**
+ * The parts of the Auth client options, `auth.client.extend.ts`: the file in the Vite root first, which is `app/` in a
+ * Nuxt app, then the `app/auth.client.extend.ts` of Nuxt layers in priority order.
+ */
+export function discoverAuthClientExtensions(appDir: string, options: { layerAppDirs?: readonly string[] } = {}): string[] {
+  const appDirs = new Set([appDir, ...options.layerAppDirs ?? []])
+  return [...appDirs].flatMap(directory => authDefinitionExtensions.map(extension => resolve(directory, `auth.client.extend${extension}`)).find(file => existsSync(file)) ?? [])
 }
 
 export function discoverAuthDefinition(rootDir: string, options: { serverDirs?: string[] } = {}): DiscoveredAuthDefinition | undefined {
   return discoverAuthDefinitions(rootDir, options)[0]
 }
 
+export function discoverProjectAuthDefinition(project: { projectRoot: string, viteRoot?: string, serverDirs?: readonly string[] }): { definition: DiscoveredAuthDefinition, rootDir: string } | undefined {
+  const discovery = { serverDirs: project.serverDirs?.slice() }
+  const rootDir = project.viteRoot ?? project.projectRoot
+  const definition = discoverAuthDefinition(rootDir, discovery)
+  if (definition) return { definition, rootDir }
+  if (rootDir === project.projectRoot) return
+  const fallback = discoverAuthDefinition(project.projectRoot, discovery)
+  if (fallback) return { definition: fallback, rootDir: project.projectRoot }
+}
+
 const abilitiesExtensions = [".ts", ".mts", ".js", ".mjs"]
 
 /** The app's candidates come first; the remaining candidates belong to Nuxt layers. */
-export function authAbilitiesCandidates(rootDir: string, options: { serverDirs?: string[] } = {}) {
+export function authAbilitiesCandidates(rootDir: string, options: { serverDirs?: string[] } = {}): { app: string[], layers: string[] } {
   const [appServerDir = resolve(rootDir, "server"), ...layerServerDirs] = options.serverDirs ?? []
   const candidates = (serverDir: string) => abilitiesExtensions.map(extension => resolve(dirname(serverDir), "shared", `abilities${extension}`))
   return { app: candidates(appServerDir), layers: layerServerDirs.flatMap(candidates) }

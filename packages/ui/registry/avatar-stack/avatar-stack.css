@@ -1,0 +1,59 @@
+@layer components {
+  /* AvatarStack: overlapping round avatars, and a "+N" item for the rest. */
+  [data-slot="avatar-stack"] {
+    --vh-avatar-size: 2rem;
+    align-items: center;
+    display: inline-flex;
+    isolation: isolate;
+  }
+
+  [data-slot="avatar-stack"][data-size="sm"] {
+    --vh-avatar-size: 1.5rem;
+  }
+
+  [data-slot="avatar-stack"][data-size="lg"] {
+    --vh-avatar-size: 2.5rem;
+  }
+
+  :is([data-slot="avatar-stack-item"], [data-slot="avatar-stack-count"]) {
+    align-items: center;
+    background: var(--vh-bg-accented);
+    border-radius: 9999px;
+    box-shadow: 0 0 0 2px var(--vh-bg);
+    color: var(--vh-highlighted);
+    display: inline-flex;
+    flex: none;
+    font-size: calc(var(--vh-avatar-size) * 0.4);
+    font-weight: 500;
+    height: var(--vh-avatar-size);
+    justify-content: center;
+    line-height: 1;
+    overflow: hidden;
+    user-select: none;
+    width: var(--vh-avatar-size);
+  }
+
+  :is([data-slot="avatar-stack-item"], [data-slot="avatar-stack-count"]) + :is([data-slot="avatar-stack-item"], [data-slot="avatar-stack-count"]) {
+    margin-inline-start: calc(var(--vh-avatar-size) * -0.15);
+  }
+
+  [data-slot="avatar-stack-count"] {
+    color: var(--vh-muted);
+    font-size: calc(var(--vh-avatar-size) * 0.34);
+  }
+
+  /* The outline ring takes the person's presence color, so each face matches its caret. */
+  [data-slot="avatar-stack"][data-variant="outline"] [data-slot="avatar-stack-item"] {
+    box-shadow: 0 0 0 2px var(--vh-bg), 0 0 0 4px var(--vh-avatar-color, var(--vh-border));
+  }
+
+  [data-slot="avatar-stack"][data-variant="outline"] :is([data-slot="avatar-stack-item"], [data-slot="avatar-stack-count"]) + :is([data-slot="avatar-stack-item"], [data-slot="avatar-stack-count"]) {
+    margin-inline-start: calc(var(--vh-avatar-size) * 0.05);
+  }
+
+  [data-slot="avatar-stack-image"] {
+    height: 100%;
+    object-fit: cover;
+    width: 100%;
+  }
+}

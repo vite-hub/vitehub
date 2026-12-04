@@ -37,7 +37,6 @@ async function createTempProject(): Promise<string> {
 
 async function configure(plugin: ReturnType<typeof hubEmail>, root: string, command: "build" | "serve" = "build"): Promise<{ config: Record<string, unknown>, definition: string }> {
   const config: Record<string, unknown> = { nitro: { baseURL: "/app/" }, root }
-  // SAFETY: the hooks are functions in hubEmail. The tests call them the way Vite does.
   await (plugin.config as ConfigHook)(config, { command, mode: command === "serve" ? "development" : "production" })
   await (plugin.configResolved as ConfigResolvedHook)({ root })
   const handler = plugin.api.getDefinition()?.handler
@@ -53,7 +52,6 @@ describe("Email development outbox output", () => {
     const cli = hubEmail({ driver: "resend" })
     await (cli.config as ConfigHook)({ root }, { command: "serve", mode: "development" })
     const cliConfig = { root, vitehubCliDiscovery: true }
-    // SAFETY: the hook is a function in hubEmail. packages/cli/src/index.ts loads the config with vitehubCliDiscovery.
     await (cli.configResolved as ConfigResolvedHook)(cliConfig)
     expect(await readFile(definition, "utf8")).toBe(devOutput)
   })
@@ -111,7 +109,7 @@ describe("Email development outbox output", () => {
       expect(source).not.toContain("createEmailDevOutboxDriver")
       expect(source).not.toContain("vitehub.email.outbox")
       await import(pathToFileURL(definition).href)
-      expect(Reflect.get(globalThis, captureState)).toBe(false)
+      expect(Reflect.get(globalThis, captureState)).toBe("build")
       expect(JSON.stringify(config.nitro)).not.toContain("email/dev")
     }
   })
@@ -239,13 +237,11 @@ describe("Email development outbox output", () => {
   })
 
   it("rejects an invalid remote value", () => {
-    // SAFETY: the cast passes an invalid runtime value that JavaScript callers can send.
     expect(() => hubEmail({ driver: "resend", remote: "true" as unknown as boolean }))
       .toThrow(expect.objectContaining({ code: "EMAIL_INVALID_REMOTE", why: "`email.remote` must be a boolean." }))
   })
 
   it("rejects invalid outbox options", () => {
-    // SAFETY: the casts pass invalid runtime values that JavaScript callers can send.
     expect(() => hubEmail({ driver: "resend", outbox: true as unknown as false })).toThrow("`email.outbox` must be `false` or an object.")
     expect(() => hubEmail({ driver: "resend", outbox: { deliver: true } as unknown as { limit: number } }))
       .toThrow(expect.objectContaining({ code: "EMAIL_INVALID_OUTBOX", why: expect.stringContaining("`email.outbox.deliver` was removed") }))

@@ -71,12 +71,19 @@ describe("resolveDefinitionFeatures", () => {
     expect(resolveDefinitionFeatures({}, { projectRoot, serverDirs: [join(projectRoot, "server"), join(projectRoot, "layers/base/server")] })).toEqual({ schedule: true })
   })
 
+  it("activates Auth for a layer extension unless explicitly disabled", () => {
+    const projectRoot = project({ "layers/base/backend/auth.extend.ts": "export default extendAuth({})\n" })
+    const discovery = { projectRoot, serverDirs: [join(projectRoot, "server"), join(projectRoot, "layers/base/backend")] }
+    expect(resolveDefinitionFeatures({}, discovery)).toEqual({ auth: true })
+    expect(resolveDefinitionFeatures({ auth: false }, discovery)).toEqual({ auth: false })
+  })
+
   it("turns Agents on for a Channel file that receives webhooks", () => {
     const stripe = "import { defineChannel } from 'vite-hub/channels'\nimport { stripe } from 'vite-hub/channels/adapters'\nexport default defineChannel({ adapter: stripe() })\n"
     const alerts = "import { defineChannel } from 'vite-hub/channels'\nexport default defineChannel({ adapter: { kind: 'log', send: () => ({}) } })\n"
     expect(resolveDefinitionFeatures({}, { projectRoot: project({ "server/channels/payments.ts": stripe }) })).toEqual({ agent: true, channels: true })
     expect(resolveDefinitionFeatures({ channels: {} }, { projectRoot: project({ "server/channels/payments.ts": stripe }) })).toEqual({ agent: true, channels: {} })
-    expect(resolveDefinitionFeatures({}, { projectRoot: project({ "server/channels/alerts.ts": alerts }) })).toEqual({ channels: true })
+    expect(resolveDefinitionFeatures({}, { projectRoot: project({ "server/channels/alerts.ts": alerts }) })).toEqual({ agent: true, channels: true })
     const off = { agent: false } as const
     expect(resolveDefinitionFeatures(off, { projectRoot: project({ "server/channels/payments.ts": stripe }) })).toEqual({ agent: false, channels: true })
     expect(resolveDefinitionFeatures({ channels: false }, { projectRoot: project({ "server/channels/payments.ts": stripe }) })).toEqual({ channels: false })
@@ -109,7 +116,7 @@ describe("resolveDefinitionFeatures", () => {
     const inbound = project({ "app/custom/server/channels/builds.ts": webhook, "server/channels/ignored.ts": alert })
     const outbound = project({ "app/custom/server/channels/alerts.ts": alert, "server/channels/ignored.ts": webhook })
     expect(resolveDefinitionFeatures(config, roots(inbound))).toEqual({ ...config, agent: true })
-    expect(resolveDefinitionFeatures(config, roots(outbound))).toBe(config)
+    expect(resolveDefinitionFeatures(config, roots(outbound))).toEqual({ ...config, agent: true })
   })
 
   it("fails with the install command when the package of a Definition file is missing", () => {
@@ -139,7 +146,6 @@ describe("definitionFeaturesRootPlugin", () => {
     const root = project({ "package.json": "{}\n", "server/auth.ts": "export default {}\n" })
     const plugin = definitionFeaturesRootPlugin({}, { projectRoot: workingDirectory })
     const configResolved = plugin.configResolved as (config: ResolvedConfig) => void
-    // SAFETY: The plugin reads only `root` and ViteHub's private keys.
     expect(() => configResolved({ root } as ResolvedConfig)).toThrow(expect.objectContaining({ code: "VITE_HUB_DEFINITION_ROOT_MISMATCH" }))
     // A key makes the feature independent of the folder.
     const keyed = definitionFeaturesRootPlugin({ auth: false }, { projectRoot: workingDirectory })

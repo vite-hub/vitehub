@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { Buffer as NodeBuffer } from "node:buffer"
+import { Readable } from "node:stream"
 import { runInNewContext } from "node:vm"
 import { Diagnostic } from "nostics"
 import { ViteHubError } from "../src/errors.ts"
@@ -46,16 +47,6 @@ describe("durable Response representation", () => {
     expect(await response.text()).toBe("test")
   })
 
-  it("keeps spoofed and hostile Blob-shaped values on the JSON path", async () => {
-    const spoof = { size: 4, type: "text/plain", arrayBuffer: () => Promise.resolve(new ArrayBuffer(4)) }
-    Object.defineProperty(spoof, Symbol.toStringTag, { value: "Blob" })
-    const hostile = Object.defineProperty({}, Symbol.toStringTag, { get() { throw new Error("boom") } })
-
-    expect(await toResponse(spoof).json()).toEqual({ size: 4, type: "text/plain" })
-    expect(await toResponse(hostile).json()).toEqual({})
-    expect(await toResponse([1, 2]).json()).toEqual([1, 2])
-  })
-
   it("does not execute spoofed Blob methods", async () => {
     const spoof = { slice: () => spoof, stream: () => { throw new Error("spoof") }, type: "text/plain" }
     expect(await toResponse(spoof).json()).toEqual({ type: "text/plain" })
@@ -75,21 +66,6 @@ describe("durable Response representation", () => {
 
     expect(response.headers.has("content-type")).toBe(false)
     expect(await response.text()).toBe("test")
-  })
-
-  it("normalizes a Response-shaped impostor instead of returning it", () => {
-    const foreignPrototype = {
-      [Symbol.toStringTag]: "Response",
-      arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)),
-      clone() { return this },
-    }
-    const foreign = Object.assign(Object.create(foreignPrototype), {
-      body: null, headers: { get: () => null, [Symbol.toStringTag]: "Headers" }, status: 200, statusText: "",
-    }) as Response
-    const normalized = toResponse(foreign)
-    expect(normalized).not.toBe(foreign)
-    expect(normalized.headers).toBeInstanceOf(Headers)
-    expect(normalized.status).toBe(200)
   })
 
   it.each([204, 205, 304])("round trips a bodyless response with status %s", async (status) => {
@@ -253,6 +229,38 @@ describe("durable Response representation", () => {
   })
 })
 
+describe("toResponse with a Response from another Fetch implementation", () => {
+  it("preserves a buffered node-fetch style body without reading it eagerly", async () => {
+    const body = NodeBuffer.from([0, 127, 255])
+    const arrayBuffer = vi.fn(async () => Uint8Array.from(body).buffer)
+    const foreign = { [Symbol.toStringTag]: "Response", status: 200, headers: new Headers(), body, arrayBuffer }
+    const response = toResponse(foreign)
+    expect(arrayBuffer).not.toHaveBeenCalled()
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(Uint8Array.from(body))
+    expect(arrayBuffer).toHaveBeenCalledOnce()
+  })
+
+  it("discards an unread buffered foreign body without reading it", async () => {
+    const body = NodeBuffer.from("done")
+    const arrayBuffer = vi.fn(async () => Uint8Array.from(body).buffer)
+    const foreign = { [Symbol.toStringTag]: "Response", status: 200, headers: new Headers(), body, arrayBuffer }
+    const stream = toResponse(foreign).body
+    expect(stream).toBeInstanceOf(ReadableStream)
+    await stream?.cancel()
+    expect(arrayBuffer).not.toHaveBeenCalled()
+  })
+
+  it("copies a node-fetch style Response with a Node stream body into a native Response", async () => {
+    const nodeFetchStandIn = { [Symbol.toStringTag]: "Response", status: 201, statusText: "Created", headers: new Headers({ "x-job": "1" }), body: Readable.from([NodeBuffer.from("do"), "ne"]) }
+    const response = toResponse(nodeFetchStandIn)
+    expect(response).toBeInstanceOf(Response)
+    expect(response.status).toBe(201)
+    expect(response.statusText).toBe("Created")
+    expect(response.headers.get("x-job")).toBe("1")
+    await expect(response.text()).resolves.toBe("done")
+  })
+})
+
 describe("toResponse with a ResultError", () => {
   it("never sends the stack, cause, or data of a plain Nostics diagnostic", async () => {
     const diagnostic = new Diagnostic({
@@ -297,6 +305,27 @@ describe("toResponse with a ResultError", () => {
     expect(response.status).toBe(500)
     expect(JSON.parse(text)).toEqual({ code: "EXAMPLE_PUBLIC", why: "The example failed." })
     expect(text).not.toMatch(/secret/)
+  })
+
+  it("answers the status of a ViteHubError", async () => {
+    const error = Object.defineProperty(new ViteHubError("EXAMPLE_CONFLICT", "Someone else saved first."), "status", { value: 409 })
+    const response = toResponse(error)
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ code: "EXAMPLE_CONFLICT", why: "Someone else saved first." })
+    expect(toResponse(Object.assign(new ViteHubError("EXAMPLE_PUBLIC", "Failed."), { status: 200 })).status).toBe(500)
+  })
+
+  it("keeps the public error body when a status getter throws", async () => {
+    class ProviderError extends ViteHubError {
+      get status(): number {
+        throw new Error("No provider response.")
+      }
+    }
+    const response = toResponse(new ProviderError("EXAMPLE_PUBLIC", "The provider failed."))
+
+    expect(response.status).toBe(500)
+    expect(await response.json()).toEqual({ code: "EXAMPLE_PUBLIC", why: "The provider failed." })
   })
 
   const errors = defineErrors({

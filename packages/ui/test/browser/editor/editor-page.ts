@@ -1,11 +1,11 @@
-// The editor parts on one page: a `MarkdownEditor` (bubble toolbar, "/" menu, drag handle) and an editor whose drag
-// handle opens a block menu, as the Console's does. `nuxt-ui/` mounts it with Nuxt UI's parts, `ui-sdk/` with
-// `uiSdkComponents`; `editor.browser.mjs` drives both the same way. Each editor shows its Markdown in an `<output>`.
+// The editor parts on one page: a `MarkdownEditor` (bubble toolbar, "/" menu, drag handle, always the ui-sdk parts) and
+// an editor whose drag handle opens a block menu, as the Console's does. `nuxt-ui/` mounts the block menu with Nuxt UI's
+// parts, `ui-sdk/` with `uiSdkComponents`; `editor.browser.mjs` drives both the same way. Each editor shows its Markdown in an `<output>`.
 import { EditorContent } from "@tiptap/vue-3";
 import { useComarkEditor } from "comark-ui/editor/vue";
 import { computed, defineComponent, h, provide, ref, shallowRef, type Component } from "vue";
 
-import { MarkdownEditor } from "../../../src/components/markdown-editor.ts";
+import { MarkdownEditor } from "../../../src/markdown-editor.ts";
 import { createEditorHandlers, editorHandlersKey, mapEditorItems } from "../../../src/editor/handlers.ts";
 import { useUIComponent } from "../../../src/internal/nuxt-ui.ts";
 

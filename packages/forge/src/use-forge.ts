@@ -9,11 +9,13 @@ import { forgeEnv, readForgeEnv } from "./env.ts"
 import { forgeErrors } from "./errors.ts"
 import { githubAppCredentials, readGitHubAppPrivateKey } from "./github-app.ts"
 import { githubInstallationFor, githubInstallationRouting } from "./github-installations.ts"
+import { githubUser } from "./github-user.ts"
 import { abortError, forgeErrorStatus, forgeProvider } from "./provider.ts"
 
 import type { ForgeEnvField } from "./env.ts"
 import type { GitHubAppCredentials } from "./github-app.ts"
 import type { GitHubInstallationRouting } from "./github-installations.ts"
+import type { ForgeUser } from "./github-user.ts"
 import type { ForgeKind } from "./provider.ts"
 
 /** Where `useForge()` reads its env: a record such as `process.env`, or a lookup by variable name. */
@@ -94,6 +96,11 @@ export interface Forge<TKind extends ForgeKind = ForgeKind> {
   /** `"app"`: GitHub App installation tokens. `"token"`: the configured token. */
   readonly auth: "app" | "token"
   readonly baseUrl: string | undefined
+  /**
+   * GitHub App user-to-server tokens, to act as a person who authorized the App.
+   * `undefined` unless the Forge is GitHub and `VITEHUB_GITHUB_CLIENT_ID` and `VITEHUB_GITHUB_CLIENT_SECRET` are set.
+   */
+  readonly user: ForgeUser | undefined
   /** A token for API calls, `git`, or `gh`. Installation tokens are cached until one minute before they expire. */
   token(options?: ForgeCallOptions): Promise<Result<ForgeToken, ForgeTokenErrorCode>>
   /** A `forges` provider that uses `token()`. Get a new one for each job: an installation token expires after one hour. */
@@ -135,26 +142,40 @@ function readGitHubApp(env: ForgeEnvSource): GitHubAppConfig | undefined {
   return { appId, installations, privateKey, privateKeyPath }
 }
 
+interface GitHubUserConfig {
+  clientId: string
+  clientSecret: string
+}
+
+function readGitHubUser(env: ForgeEnvSource): GitHubUserConfig | undefined {
+  const { github } = forgeEnv
+  const clientId = readForgeEnv(github.clientId, env)
+  const clientSecret = readForgeEnv(github.clientSecret, env)
+  if (!clientId || !clientSecret) return undefined
+  return { clientId, clientSecret }
+}
+
+async function readAppPrivateKey(config: GitHubAppConfig): Promise<string> {
+  const name = primaryName(forgeEnv.github.privateKeyPath)
+  const privateKey = await readGitHubAppPrivateKey(config.privateKey, config.privateKeyPath).catch((cause: unknown) => {
+    throw forgeErrors.FORGE_INVALID_ENV({ cause, name, problem: `names a file that cannot be read: ${config.privateKeyPath}` })
+  })
+  if (!privateKey) throw forgeErrors.FORGE_INVALID_ENV({ name, problem: `names an empty file: ${config.privateKeyPath}` })
+  return privateKey
+}
+
 function requestFailed(operation: string, cause: unknown, signal: AbortSignal | undefined) {
   if (signal?.aborted) throw abortError(signal)
   const status = forgeErrorStatus(cause) ?? (isRuntimeDiagnostic(cause) ? forgeErrorStatus(cause.cause) : undefined)
   return forgeErrors.FORGE_REQUEST_FAILED({ cause, operation, ...(status === undefined ? {} : { status }) })
 }
 
-/**
- * The Forge identity of this deployment, read from the same Server Env as Channels, Workspaces and Sources.
- * GitHub uses a GitHub App when `VITEHUB_GITHUB_APP_ID` is set, and `VITEHUB_GITHUB_TOKEN` otherwise.
- * Throws a config error when the env has no credentials. Runtime operations return `[error, data]`.
- *
- * ```ts
- * const [error, provider] = await useForge().provider({ repository: "acme/web" })
- * ```
- */
-export function useForge<TKind extends ForgeKind = "github">(options: UseForgeOptions<TKind> = {}): Forge<TKind> {
+function resolveForgeConfig<TKind extends ForgeKind>(options: UseForgeOptions<TKind>) {
   // SAFETY: Without `forge`, TKind is its "github" default.
   const kind = (options.forge ?? "github") as TKind
   const env = options.env ?? hostEnv
   const githubApp = kind === "github" ? readGitHubApp(env) : undefined
+  const githubUserConfig = kind === "github" ? readGitHubUser(env) : undefined
   const configuredToken = githubApp ? undefined : readForgeEnv(forgeEnv[kind].token, env)
   const credential: { app: GitHubAppConfig } | { token: string } | undefined = githubApp
     ? { app: githubApp }
@@ -167,19 +188,35 @@ export function useForge<TKind extends ForgeKind = "github">(options: UseForgeOp
   }
   const baseUrl = options.baseUrl ?? readForgeEnv(forgeEnv[kind].baseUrl, env)
   const webhookSecret = kind === "gitea" ? readForgeEnv(forgeEnv.gitea.webhookSecret, env) : undefined
+  return { kind, credential, baseUrl, webhookSecret, githubUserConfig }
+}
+
+/**
+ * The Forge identity of this deployment, read from the same Server Env as Channels, Workspaces and Sources.
+ * GitHub uses a GitHub App when `VITEHUB_GITHUB_APP_ID` is set, and `VITEHUB_GITHUB_TOKEN` otherwise.
+ * Throws a config error when the env has no credentials. Runtime operations return `[error, data]`.
+ *
+ * ```ts
+ * const [error, provider] = await useForge().provider({ repository: "acme/web" })
+ * ```
+ */
+export function useForge<TKind extends ForgeKind = "github">(options: UseForgeOptions<TKind> = {}): Forge<TKind> {
+  const { kind, credential, baseUrl, webhookSecret, githubUserConfig } = resolveForgeConfig(options)
   const userAgent = options.userAgent ?? "vitehub"
+  const user = githubUserConfig
+    ? githubUser({
+        ...githubUserConfig,
+        userAgent,
+        ...(baseUrl ? { baseUrl } : {}),
+        ...(options.fetch ? { fetch: options.fetch } : {}),
+        ...(options.conditionalRequests === false ? { conditionalRequests: false } : {}),
+      })
+    : undefined
 
   let credentials: Promise<GitHubAppCredentials> | undefined
   function appCredentials(config: GitHubAppConfig): Promise<GitHubAppCredentials> {
-    credentials ??= readGitHubAppPrivateKey(config.privateKey, config.privateKeyPath).then(
-      (privateKey) => {
-        if (!privateKey) throw forgeErrors.FORGE_INVALID_ENV({ name: primaryName(forgeEnv.github.privateKeyPath), problem: `names an empty file: ${config.privateKeyPath}` })
-        return githubAppCredentials({ appId: config.appId, privateKey, userAgent, ...(baseUrl ? { baseUrl } : {}), ...(options.fetch ? { fetch: options.fetch } : {}) })
-      },
-      (cause: unknown) => {
-        throw forgeErrors.FORGE_INVALID_ENV({ cause, name: primaryName(forgeEnv.github.privateKeyPath), problem: `names a file that cannot be read: ${config.privateKeyPath}` })
-      },
-    )
+    credentials ??= readAppPrivateKey(config).then(privateKey =>
+      githubAppCredentials({ appId: config.appId, privateKey, userAgent, ...(baseUrl ? { baseUrl } : {}), ...(options.fetch ? { fetch: options.fetch } : {}) }))
     credentials.catch(() => { credentials = undefined })
     return credentials
   }
@@ -218,6 +255,7 @@ export function useForge<TKind extends ForgeKind = "github">(options: UseForgeOp
     kind,
     auth: "app" in credential ? "app" : "token",
     baseUrl,
+    user,
     async token(call = {}) {
       if (call.signal?.aborted) throw abortError(call.signal)
       if (!("app" in credential)) return [undefined, { token: credential.token, expiresAt: undefined }]
@@ -258,4 +296,60 @@ export function useForge<TKind extends ForgeKind = "github">(options: UseForgeOp
     },
   }
   return forge
+}
+
+/** What `checkForge()` found: the Forge, how it signs in, and whether `forge.user` is set. */
+export interface ForgeCheck<TKind extends ForgeKind = ForgeKind> {
+  kind: TKind
+  auth: "app" | "token"
+  /** Whether the GitHub App client ID and secret are set, so `forge.user` can sign people in. */
+  user: boolean
+}
+
+/** Codes that `checkForge()` returns. */
+export type ForgeCheckErrorCode = "FORGE_MISSING_ENV" | "FORGE_INVALID_ENV"
+
+/**
+ * Checks the Forge env and sends no request, for example for a Setup page. It returns `[undefined, { kind, auth, user }]`
+ * when local configuration is valid, or `[error, undefined]` with a configuration error. It checks the base URL
+ * and signs locally with the GitHub App private key, but does not check that the forge accepts the credentials.
+ *
+ * ```ts
+ * const [error] = await checkForge()
+ * if (error) return { configured: false, fix: error.fix }
+ * ```
+ */
+export async function checkForge<TKind extends ForgeKind = "github">(options: UseForgeOptions<TKind> = {}): Promise<Result<ForgeCheck<TKind>, ForgeCheckErrorCode>> {
+  try {
+    const { kind, credential, baseUrl, githubUserConfig } = resolveForgeConfig(options)
+    const user = githubUserConfig !== undefined
+    if (baseUrl) {
+      try {
+        await forgeProvider({ forge: kind, baseUrl, ...(options.fetch ? { fetch: options.fetch } : {}) })
+      }
+      catch (error) {
+        if (!(error instanceof TypeError)) throw error
+        const name = options.baseUrl === undefined ? primaryName(forgeEnv[kind].baseUrl) : "baseUrl"
+        throw forgeErrors.FORGE_INVALID_ENV({ name, problem: "must be a valid HTTP(S) base URL without credentials, a query, or a fragment" })
+      }
+    }
+    if (!("app" in credential)) return [undefined, { kind, auth: "token", user }]
+
+    const { app } = credential
+    const privateKey = await readAppPrivateKey(app)
+    const { signRs256Jwt } = await import("forges/kit")
+    try {
+      const now = Math.floor(Date.now() / 1000)
+      await signRs256Jwt(privateKey, { iss: app.appId, iat: now, exp: now + 60 })
+    }
+    catch (cause) {
+      const name = primaryName(app.privateKey ? forgeEnv.github.privateKey : forgeEnv.github.privateKeyPath)
+      throw forgeErrors.FORGE_INVALID_ENV({ cause, name, problem: "must supply a PEM-encoded RSA private key that can sign a GitHub App JWT" })
+    }
+    return [undefined, { kind, auth: "app", user }]
+  }
+  catch (error) {
+    if (forgeErrors.FORGE_MISSING_ENV.is(error) || forgeErrors.FORGE_INVALID_ENV.is(error)) return [error, undefined]
+    throw error
+  }
 }

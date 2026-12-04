@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button"
+
+import Icon from "./console-icon.vue"
+
 /**
  * A dialog that asks before an action that changes data, such as deleting a key or cancelling a run: a title, one
  * paragraph that says what happens, Cancel, and the action. `destructive` makes the action red and the dialog an
@@ -32,14 +36,18 @@ defineSlots<{ default?: () => unknown }>();
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton variant="ghost" :label="cancelLabel" @click="open = false" />
-        <UButton
-          :color="destructive ? 'error' : undefined"
-          :label="confirmLabel"
-          :loading="loading"
-          :disabled="disabled"
+        <Button data-variant="ghost" data-size="sm" @click="open = false"><span data-slot="label">{{ cancelLabel }}</span></Button>
+        <Button
+          data-variant="solid"
+          :data-color="destructive ? 'error' : undefined"
+          data-size="sm"
+          :disabled="disabled || loading"
+          :aria-busy="loading || undefined"
           @click="emit('confirm')"
-        />
+        >
+          <Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" />
+          <span data-slot="label">{{ confirmLabel }}</span>
+        </Button>
       </div>
     </template>
   </UModal>

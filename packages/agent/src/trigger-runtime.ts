@@ -45,7 +45,8 @@ import { serverVariable } from "./internal/server-variable.ts"
 import { githubHmacSignatureFormat, stripeSignatureToleranceSeconds, verifyViteHubHmacSignature, verifyViteHubStripeSignature } from "@vite-hub/internal/secret"
 import { agentChannelTriggerQueue, channelMessageContextKey } from "./internal/channel-delivery-handlers.ts"
 import { agentCapabilityOptions, agentChannelOptions, hasAgentDefinition } from "./internal/agent-definition-options.ts"
-import type { StreamEvent } from "./messages.ts"
+import { agentDefinitionEnvIdentity } from "./internal/agent-definition-identity.ts"
+import { agentEnvIdentity } from "./internal/env-identity.ts"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { WorkspaceName } from "@vite-hub/workspace"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
@@ -282,7 +283,9 @@ export async function resolveAgentTriggers<
       }
     }
   }
-  for (const [channelId, channel] of Object.entries(agentChannelOptions(agent))) {
+  const channels = Object.entries(agentChannelOptions(agent))
+  const envIdentity = channels.length ? agentDefinitionEnvIdentity(agent, runtimeContext.agentIdentity) : undefined
+  for (const [channelId, channel] of channels) {
     const channelCapabilities = normalizeCapabilities([...capabilities, ...(channel.capabilities || [])]) as AgentCapabilityDefinition<TRuntimeConfig>[]
     const channelWebhooks = normalizeChannelWebhookRegistrations(channelId, channel.kind, channel.webhooks)
     const channelState = agentChannelTriggerState(context.request, channelId)
@@ -309,6 +312,7 @@ export async function resolveAgentTriggers<
         agentCapabilities: channelCapabilities,
         agentName: agent.name || runtimeContext.agentIdentity?.name,
         channel,
+        ...(envIdentity ? { [agentEnvIdentity]: envIdentity } : {}),
         ...(queuedInvocation ? { queuedInvocation } : {}),
         ...(triggerState ? { channelState: triggerState } : {}),
         dispatch,
@@ -380,10 +384,6 @@ export interface AgentWebhookVerificationResult {
   verified: boolean
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
-
 async function resolveWebhookSecret(
   value: unknown,
   context: AgentCallbackContext,
@@ -394,7 +394,7 @@ async function resolveWebhookSecret(
   if (typeof value === "function") {
     return unsealWebhookSecret(await value(context))
   }
-  if (isRecord(value) && Object.hasOwn(value, "resolve") && typeof value.resolve === "function") {
+  if (isRuntimeRecord(value) && Object.hasOwn(value, "resolve") && typeof value.resolve === "function") {
     return unsealWebhookSecret(await value.resolve(context))
   }
   return unsealWebhookSecret(value)
@@ -402,7 +402,7 @@ async function resolveWebhookSecret(
 
 /** A sealed Server Env secret (`{ unseal() }`) resolves to its value. */
 function unsealWebhookSecret(value: unknown): unknown {
-  return isRecord(value) && typeof value.unseal === "function" ? value.unseal() : value
+  return isRuntimeRecord(value) && typeof value.unseal === "function" ? value.unseal() : value
 }
 
 /** `signature: "bearer"` reads `Authorization` unless `secretHeader` names another header. */
@@ -430,7 +430,7 @@ type HmacSignaturePreset = Extract<NonNullable<AgentWebhookRegistrationDefinitio
 
 function hmacSignaturePreset(signature: AgentWebhookRegistrationDefinition["signature"]): HmacSignaturePreset | undefined {
   if (signature === "github") return { type: "hmac-sha256", ...githubHmacSignatureFormat }
-  if (isRecord(signature) && "type" in signature && signature.type === "hmac-sha256") return signature
+  if (isRuntimeRecord(signature) && "type" in signature && signature.type === "hmac-sha256") return signature
   return undefined
 }
 
@@ -445,7 +445,7 @@ async function constantTimeEqual(left: string, right: string): Promise<boolean> 
 
 function stripeSignatureTolerance(signature: AgentWebhookRegistrationDefinition["signature"]): number | undefined {
   if (signature === "stripe") return stripeSignatureToleranceSeconds
-  if (isRecord(signature) && "type" in signature && signature.type === "stripe") {
+  if (isRuntimeRecord(signature) && "type" in signature && signature.type === "stripe") {
     return signature.tolerance === undefined ? stripeSignatureToleranceSeconds : parseDuration(signature.tolerance, "tolerance") / 1000
   }
   return undefined
@@ -643,12 +643,13 @@ export type RunAgentTriggerExecutor<
 export type StreamAgentTriggerExecutor<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   CALL_OPTIONS = unknown,
+  TOutput = unknown,
 > = (
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
   context: AgentRuntimeContext<TRuntimeConfig>,
   input: AgentRunInput<CALL_OPTIONS>,
   options?: { output?: "events" | "ui-message-stream" },
-) => Promise<Response | AsyncIterable<StreamEvent> | unknown>
+) => Promise<TOutput>
 
 export async function resolveAgentTriggerInvocation<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
@@ -675,7 +676,7 @@ export async function resolveAgentTriggerInvocation<
   const eventTarget = channelWebhookEventTarget(trigger.definition)
   if (eventTarget && options?.rawBody !== undefined) {
     const request = context.request
-    const name = eventTarget.webhook.event?.(isRecord(input) ? input.payload : undefined, {
+    const name = eventTarget.webhook.event?.(isRuntimeRecord(input) ? input.payload : undefined, {
       headers: request ? Object.fromEntries(request.headers.entries()) : {},
       method: request?.method ?? "POST",
       url: request?.url ?? "",
@@ -897,8 +898,9 @@ export async function streamAgentTriggerWith<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   TInput = unknown,
   CALL_OPTIONS = unknown,
+  TOutput = unknown,
 >(
-  executor: StreamAgentTriggerExecutor<TRuntimeConfig, CALL_OPTIONS>,
+  executor: StreamAgentTriggerExecutor<TRuntimeConfig, CALL_OPTIONS, TOutput>,
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
   context: ResolvedAgentRuntimeContext<TRuntimeConfig>,
   triggerId: string,
@@ -907,12 +909,11 @@ export async function streamAgentTriggerWith<
     onInvocation?: (invocation: ResolvedAgentTriggerInvocation<TRuntimeConfig, CALL_OPTIONS>) => MaybePromise<void>
     output?: "events" | "ui-message-stream"
   } = {},
-): Promise<Response | AsyncIterable<StreamEvent> | unknown> {
+): Promise<Response | TOutput> {
   const invocation = await prepareAgentTriggerInvocation(await resolveAgentTriggerInvocation<TRuntimeConfig, TInput, CALL_OPTIONS>(agent, context, triggerId, input), agentInvocationName(agent, context))
   if (isResolvedAgentTriggerHandledInvocation(invocation)) return invocation.response
   await options.onInvocation?.(invocation)
   const output = options.output || (invocation.trigger.output === "ui-message-stream" ? "ui-message-stream" : "events")
-  // SAFETY: A task Agent runs with the same runtime configuration as the Agent that owns the trigger.
   const executionAgent = (invocation.agent ?? agent) as AgentInput<AgentRuntimeContext<TRuntimeConfig>>
   return await executor(executionAgent, withTaskAgentIdentity({ ...context, ...(invocation.run ? { run: invocation.run } : {}) }, invocation.agent), invocation.input, { output })
 }

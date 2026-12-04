@@ -200,7 +200,7 @@ export const rateLimitErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     RATE_LIMIT_KV_STORE_UNSUPPORTED: {
       ...dynamicError,
-      fix: "Use a KV driver that every server process shares: `kv: { driver: 'redis' }`, a Postgres Database, or Upstash. Or remove `driver: 'kv'` to let ViteHub choose.",
+      fix: "Turn KV on with a driver that every server process shares: `kv: { driver: 'redis' }`, a Postgres Database, or Upstash, which is the KV default on Vercel. Or remove `driver: 'kv'` to let ViteHub choose.",
     },
     RATE_LIMIT_KV_TIMEOUT: {
       why: "The KV store did not answer the Rate Limit within 1000 milliseconds.",
@@ -228,7 +228,7 @@ export const rateLimitErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     RATE_LIMIT_RENAMED_PROVIDER_KEY: {
       why: ({ value }: { value: string }) => `\`rateLimit.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so Rate Limit would not use the driver you chose.`,
-      fix: ({ value }: { value: string }) => `Set \`rateLimit: { driver: ${value} }\`, or run \`npx @vite-hub/codemods driver-key\` to rename it in every config file.`,
+      fix: ({ value }: { value: string }) => `Set \`rateLimit: { driver: ${value} }\`.`,
     },
   },
 })

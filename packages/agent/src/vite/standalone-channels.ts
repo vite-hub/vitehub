@@ -1,8 +1,7 @@
-import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
 import { discoverChannelDefinitions } from "@vite-hub/channels/vite"
-import { argumentExpression, objectProperties, scanModule, staticString, unwrapExpression } from "@vite-hub/internal/build/scan-module"
+import { argumentExpression, objectProperties, scanSourceFile, staticString, unwrapExpression } from "@vite-hub/internal/build/scan-module"
 import { discoverServerChannelModules, mergeDefinitions } from "@vite-hub/internal/definition-catalog"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
@@ -53,7 +52,7 @@ function standaloneChannelError(file: string, message: string): Error {
  * registrations, whether one object or an array. Returns undefined for other modules.
  */
 function readStandaloneChannelPaths(file: string, name: string): { inbound: boolean, paths: string[] } | undefined {
-  const module = scanModule(readFileSync(file, "utf8"), file)
+  const module = scanSourceFile(file)
   if (module.errors.length) throw standaloneChannelError(file, `cannot parse the module: ${module.errors[0]!.message}`)
 
   const bindings = new Map<string, Expression>()
@@ -173,10 +172,13 @@ function readStandaloneChannelPaths(file: string, name: string): { inbound: bool
  * is one Channel named after the folder, and its other files are helpers.
  */
 export function discoverStandaloneChannels(rootDir: string, serverDirs = [resolve(rootDir, "server")]): StandaloneChannel[] {
-  const modules = mergeDefinitions("channel", discoverServerChannelModules(serverDirs), discoverChannelDefinitions({ rootDir, serverDirs }))
+  const registry = discoverChannelDefinitions({ rootDir, serverDirs })
+  const registryNames = new Set(registry.map(channel => channel.name))
+  const modules = mergeDefinitions("channel", discoverServerChannelModules(serverDirs), registry)
   return modules.flatMap((module) => {
     const read = readStandaloneChannelPaths(module.handler, module.name)
-    return read ? [{ agent: `channel-${module.name}`, handler: module.handler, inbound: read.inbound, name: module.name, paths: read.paths }] : []
+    if (!read && !registryNames.has(module.name)) return []
+    return [{ agent: `channel-${module.name}`, handler: module.handler, inbound: read?.inbound ?? false, name: module.name, paths: read?.paths ?? [] }]
   })
 }
 

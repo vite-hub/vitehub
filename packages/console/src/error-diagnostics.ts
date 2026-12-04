@@ -69,6 +69,11 @@ export const consoleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Sign in again. For a token, connect again with a new one.",
       data: ({ status }: ConsoleMcpFailure) => ({ status }),
     },
+    CONSOLE_MCP_SIGN_IN_NOT_SAVED: {
+      why: ({ message }: ConsoleMcpFailure) => message,
+      fix: "Sign in to the MCP server again. The call may have run, so check its result on the server before you send it again.",
+      data: ({ status }: ConsoleMcpFailure) => ({ status }),
+    },
     CONSOLE_MCP_UNREACHABLE: {
       why: ({ message }: ConsoleMcpFailure) => message,
       fix: "Check that the server runs and that the URL is its Streamable HTTP endpoint, such as /mcp.",
@@ -79,10 +84,22 @@ export const consoleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Reload the Console to see the current data.",
       data: ({ status }: ConsoleMcpFailure) => ({ status }),
     },
+    CONSOLE_PROJECT_URL_INVALID: {
+      why: ({ value }: { value: string }) => `"${value}" is not a project URL.`,
+      fix: "Use the https:// URL of the app, such as https://app.example.com. Plain http:// works only for private hosts on a Console configured to allow them.",
+    },
+    CONSOLE_PROJECT_URL_PRIVATE: {
+      why: ({ hostname }: { hostname: string }) => `${hostname} is a private address. This Console links only apps that it can reach on the public internet.`,
+      fix: "Link a public https:// URL of the app: deploy the app, or expose it through a tunnel. If the tunnel points to a dev server, add only the tunnel hostname to Vite's `server.allowedHosts` (`vite.server.allowedHosts` in Nuxt). For a ViteHub app on Node.js, set `vitehub({ publicUrl })` to the public origin, without the mount path. Keep the mount path in the URL you link. Only a Console that you run yourself, next to its apps, can link a private address, with VITEHUB_CONSOLE_ALLOW_PRIVATE=true on that Console.",
+    },
     CONSOLE_REQUEST_INVALID: {
       why: ({ message }: ConsoleMcpFailure) => message,
       fix: "Reload the Console. If this continues, deploy the Console and the server from the same build.",
       data: ({ status }: ConsoleMcpFailure) => ({ status }),
+    },
+    CONSOLE_SITE_OPERATION_UNSUPPORTED: {
+      why: ({ operation, operations }: { operation?: unknown, operations?: unknown }) => `${String(operation)} is not an operation of a site. A site that the Console keeps comments for runs only ${String(operations)}.`,
+      fix: "Call one of these operations, or link the app as a ViteHub app to use its other operations.",
     },
     CONSOLE_VITE_HUB_BUILD_MISSING: {
       why: ({ file }: { file: string }) => `The Console needs ${file}, which the vite-hub build writes.`,

@@ -4,7 +4,7 @@ export default {
   nitro: { preset: "node-server" },
   runtimeConfig: { multiInstanceBuildRedis: process.env.REDIS_URL ? "set" : "unset" },
   vitehub: {
-    agent: false,
+    agent: { invocations: "database" },
     blob: { driver: "fs", base: process.env.MULTI_INSTANCE_SHARED_BLOB_DIR },
     database: true,
     kv: process.env.REDIS_URL ? { driver: "redis" } : true,

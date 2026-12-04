@@ -78,8 +78,10 @@ export function renderHostedCommentsSignIn(input: { site: string, state: "sign-i
   const page = renderStandalonePage({
     title: "Comments",
     script,
-    body: `      <h1>Comments</h1>
-      <p id="text">One moment.</p>
+    body: `      <div class="intro">
+        <h1>Comments</h1>
+        <p id="text">One moment.</p>
+      </div>
       <div id="page" data-site="${escapeAttribute(input.site)}" data-state="${input.state}" hidden></div>
       <div id="buttons" class="actions"></div>
       <p role="alert" hidden></p>`,

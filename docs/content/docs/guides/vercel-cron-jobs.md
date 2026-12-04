@@ -1,19 +1,19 @@
 ---
 title: Use Vercel Cron Jobs in a Vite app with ViteHub
-description: Run Vercel Cron Jobs from a Vite app with ViteHub. Write the cron and handler in one file, and the build adds the Vercel cron entry and its function.
+description: Run Vercel Cron Jobs from a Vite app with ViteHub. Write the cron and handler in one file, and the build adds the Vercel cron entry and its route.
 navigation.title: Vercel Cron Jobs
 navigation.order: 26
 navigation.group: Server work
 icon: i-simple-icons-vercel
 ---
 
-Set `host: 'vercel'` in `vitehub()`, then add a file in `server/schedules/`, which turns Schedule on, that exports `defineSchedule({ cron, handler })`. The build writes one `crons` entry and one Vercel Function per file. Vercel calls that function at the cron time, and it runs your handler. You do not edit `vercel.json`.
+Set `host: 'vercel'` in `vitehub()`, then add a file in `server/schedules/`, which turns Schedule on, that exports `defineSchedule({ cron, handler })`. The build writes one `crons` entry per file and a route for it in the app's server function. Vercel calls that route at the cron time, and it runs your handler. You do not edit `vercel.json`.
 
 ## What Vercel Cron Jobs is
 
 [Vercel Cron Jobs](https://vercel.com/docs/cron-jobs), on all plans, calls a Vercel Function on a cron schedule. At the cron time, Vercel sends an HTTP `GET` to a path of the production deployment.
 
-You write the cron expression and handler in one file. ViteHub writes the path, the cron entry, and the function.
+You write the cron expression and handler in one file. ViteHub writes the path, the cron entry, and the route.
 
 ## Set up Vercel Cron Jobs
 
@@ -73,10 +73,10 @@ The file name is the schedule name, `daily-report`. The build reads `cron` and `
 
 ### Set `CRON_SECRET`
 
-Add a `CRON_SECRET` environment variable to the Vercel project. Vercel recommends a random string of at least 16 characters. Vercel sends it as `Authorization: Bearer <CRON_SECRET>`, and the generated function returns `401` if the header does not match.
+Add a `CRON_SECRET` environment variable to the Vercel project. Vercel recommends a random string of at least 16 characters. Vercel sends it as `Authorization: Bearer <CRON_SECRET>`, and the cron route returns `401` if the header does not match.
 
 ::warning
-Without `CRON_SECRET`, the function returns `401` for every request, so no schedule runs. For a Vercel build with schedules, `vitehub deploy` stops with `SETUP_DEPLOY_ENV_MISSING` when neither the Vercel project nor your local env has `CRON_SECRET`. See [securing cron jobs](https://vercel.com/docs/cron-jobs/manage-cron-jobs#securing-cron-jobs).
+Without `CRON_SECRET`, the cron route returns `401` for every request, so no schedule runs. For a Vercel build with schedules, `vitehub deploy` stops with `SETUP_DEPLOY_ENV_MISSING` when neither the Vercel project nor your local env has `CRON_SECRET`. See [securing cron jobs](https://vercel.com/docs/cron-jobs/manage-cron-jobs#securing-cron-jobs).
 ::
 
 ## What the build generates
@@ -91,7 +91,11 @@ Without `CRON_SECRET`, the function returns `401` for every request, so no sched
 }
 ```
 
-It also writes the function in `.vercel/output/functions/api/vitehub/schedules/vercel/daily-report.func/`. The function loads the Definition, runs the handler, and returns `204`. ViteHub replaces only entries under `/api/vitehub/schedules/vercel/` and keeps your other cron entries.
+Each path is a route of the app's server function, `.vercel/output/functions/__server.func/`. The route waits for the Nitro plugins, loads the Definition, runs the handler, and returns `204`. The handler runs in the same runtime as a request, so it uses the same modules, Webhooks, Connections, and Database. ViteHub replaces only entries under `/api/vitehub/schedules/vercel/` and keeps your other cron entries.
+
+With a Nitro `baseURL`, such as `/portal/`, the cron path starts with it: `/portal/api/vitehub/schedules/vercel/daily-report`. Cron routes are never cached: a `cache`, `swr`, or `isr` route rule does not apply to them.
+
+With `providerOutput: 'standalone'`, the build writes a separate function for each schedule in `.vercel/output/functions/api/vitehub/schedules/vercel/`. That function bundles the schedule alone and runs without the Nitro plugins.
 
 ## Cron rules on Vercel
 

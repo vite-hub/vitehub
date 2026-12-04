@@ -17,14 +17,11 @@ const tempDirs: string[] = []
 function idHook(hook: unknown): (id: string) => string | undefined | Promise<string | undefined> {
   const handler: unknown = typeof hook === "function" ? hook : Reflect.get(Object(hook), "handler")
   if (typeof handler !== "function") throw new TypeError("Expected a Vite hook.")
-  // SAFETY: The Sandbox Task state hooks take an id and return a resolved id or module source.
   return handler as (id: string) => string | undefined | Promise<string | undefined>
 }
 const realpathMock = vi.hoisted(() => ({ windowsSeparators: false }))
 const runtimePreparationMock = vi.hoisted(() => ({
-  // SAFETY: The test hook assigns this callback only after the hoisted mock has been initialized.
   afterPrepare: undefined as (() => Promise<void>) | undefined,
-  // SAFETY: The test hook assigns this callback only after the hoisted mock has been initialized.
   beforePrepare: undefined as (() => Promise<void>) | undefined,
 }))
 
@@ -162,7 +159,6 @@ describe("hubSandboxTask", () => {
   it("rejects the former provider key instead of picking the host driver", async () => {
     const rootDir = await createViteRoot()
     const { hubSandboxTask } = await import("../../src/task/vite.ts")
-    // SAFETY: An app config without types still passes the former key.
     const plugin = hubSandboxTask({ provider: "vercel" } as never)
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build", mode: string }) => Promise<unknown>
 
@@ -1785,7 +1781,7 @@ describe("hubSandboxTask", () => {
         write: false,
       },
       configFile: false,
-      resolve: { alias: providerImportAliases, preserveSymlinks: true },
+      resolve: { alias: providerImportAliases, preserveSymlinks: provider === "cloudflare" },
       root: rootDir,
     })
 

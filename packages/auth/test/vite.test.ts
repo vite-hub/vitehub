@@ -7,9 +7,9 @@ import ts from "typescript"
 import { afterEach, describe, expect, it } from "vitest"
 import { createServer, mergeConfig, optimizeDeps, resolveConfig } from "vite"
 import { ownModule } from "@vite-hub/internal/build/paths"
-import { VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 
-import { AUTH_ABILITIES_ID, AUTH_CLIENT_ID, AUTH_DEFINITION_ID, AUTH_SERVER_ID, createAuthNitroConfig, hubAuth } from "../src/vite.ts"
+import { AUTH_ABILITIES_ID, AUTH_CLIENT_ID, AUTH_DEFINITION_ID, AUTH_SERVER_ID, createAuthNitroConfig, hubAuth, usesAuthDatabase } from "../src/vite.ts"
 
 const tempDirs: string[] = []
 const packageRoot = fileURLToPath(new URL("..", import.meta.url))
@@ -152,7 +152,7 @@ describe("hubAuth", () => {
 
     expect(resolveAuthServer(plugin)).toBe(`\0${AUTH_SERVER_ID}`)
     expect(loadAuthServer(plugin)).toContain(`export * from "@vite-hub/auth/server"`)
-    expect(loadAuthServer(plugin)).toContain(`export { createAuthAccessHandler, findVerifiedAuthUserId } from "@vite-hub/auth/internal/server"`)
+    expect(loadAuthServer(plugin)).toContain(`export { createAuthAccessHandler, findVerifiedAuthUserId, sendSessionCookies } from "@vite-hub/auth/internal/server"`)
     expect(loadAuthServer(plugin)).not.toContain(`export * from "@vite-hub/auth/internal/server"`)
     expect(loadAuthServer(plugin)).toContain(`export { default } from "@vite-hub/auth/server"`)
     await expect(readFile(join(root, ".vitehub", "types", "auth-server.d.ts"), "utf8")).resolves.toContain("declare module \"#vitehub/auth/server\"")
@@ -438,6 +438,56 @@ describe("hubAuth", () => {
     expect(ambientTypes).toContain("interface AuthRegistry { definition: typeof import(\"../../server/auth.js\").default; client: typeof import(\"../../app/auth.client.js\").default }")
   })
 
+  it("feeds the parts of a Nuxt layer to the runtime, the types, the client, and inspection", async () => {
+    const root = await createTempProject()
+    const appRoot = join(root, "app")
+    const layer = join(root, "layers/payments")
+    await writeFile(join(root, "package.json"), "{}")
+    const definition = await writeAuth(root)
+    const write = async (file: string, source: string) => {
+      await mkdir(dirname(file), { recursive: true })
+      await writeFile(file, source)
+      return file
+    }
+    const extension = await write(join(layer, "server/auth.extend.ts"), "import { extendAuth } from '@vite-hub/auth'\nexport default extendAuth({ plugins: [{ id: 'billing', schema: { user: { fields: { polarCustomerId: { type: 'string', required: false } } } } }] })\n")
+    const clientExtension = await write(join(layer, "app/auth.client.extend.ts"), "import { extendAuthClient } from '@vite-hub/auth/vue'\nexport default extendAuthClient({ plugins: [billingClient()] })\n")
+    await mkdir(appRoot)
+
+    const plugin = hubAuth()
+    ;(plugin.config as (config: object) => unknown)({
+      root: appRoot,
+      [VITEHUB_SERVER_DIRS]: [join(root, "server"), join(layer, "server")],
+      [VITEHUB_NUXT_AUTH_DISCOVERY]: { appDir: appRoot, layerAppDirs: [join(layer, "app")], layerAliases: {} },
+    })
+    await resolvePluginConfig(plugin, appRoot)
+    const load = (id: string) => (plugin.load as { handler: (id: string) => string | undefined }).handler(id)
+
+    expect(load(`\0${AUTH_DEFINITION_ID}`)).toContain([
+      `import authDefinition from ${JSON.stringify(definition)}`,
+      `import extension0 from ${JSON.stringify(extension)}`,
+      `import { applyAuthExtensions } from "@vite-hub/auth/runtime/server"`,
+      `const definition = applyAuthExtensions(authDefinition, "server/auth.ts", [{ file: "layers/payments/server/auth.extend.ts", extension: extension0 }])`,
+    ].join("\n"))
+    expect(resolveAuthModule(plugin, AUTH_CLIENT_ID)).toBe(RESOLVED_AUTH_CLIENT_ID)
+    expect(load(RESOLVED_AUTH_CLIENT_ID)).toBe([
+      "const options = undefined",
+      `import extension0 from ${JSON.stringify(clientExtension)}`,
+      "export default options",
+      `export const extensions = [{ file: "layers/payments/app/auth.client.extend.ts", extension: extension0 }]`,
+      "",
+    ].join("\n"))
+    const extended = `import("@vite-hub/auth").ExtendedAuthDefinition<typeof import("../../server/auth.js").default, [typeof import("../../layers/payments/server/auth.extend.js").default]>`
+    const ambientTypes = await readFile(join(root, ".vitehub", "types", "auth.d.ts"), "utf8")
+    expect(ambientTypes).toContain(`interface AuthRegistry { definition: ${extended}; client: import("@vite-hub/auth/vue").ExtendedAuthClientOptions<{}, [typeof import("../../layers/payments/app/auth.client.extend.js").default]> }`)
+    expect(ambientTypes).toContain(`AuthAuthorization<{ definition: ${extended} }>`)
+    const inspect = plugin.vitehub?.inspect
+    expect(typeof inspect === "function" && (await inspect())?.definitions?.[0]?.list()).toEqual([
+      { fields: [], file: "server/auth.ts", name: "default", source: "server-auth" },
+      { fields: [{ label: "Plugins", value: "billing" }, { label: "Fields", value: "user.polarCustomerId" }], file: "layers/payments/server/auth.extend.ts", name: "default", source: "server-auth-extend" },
+      { fields: [{ label: "Plugins", value: "billingClient()" }], file: "layers/payments/app/auth.client.extend.ts", name: "default", source: "auth-client-extend" },
+    ])
+  })
+
   it("keeps the Vue client out of dependency prebundling when the app has auth.client.ts", async () => {
     const root = await createTempProject()
     await writeAuth(root)
@@ -590,7 +640,6 @@ describe("hubAuth", () => {
     }
 
     const resolved = await resolveConfig(inlineConfig, "build")
-    // SAFETY: Vite keeps the open `nitro` key of the inline config on its resolved config.
     const nitro = (resolved as typeof resolved & { nitro: { cloudflare: { wrangler: { secrets: { required: string[] } } }, handlers: unknown[], plugins: string[] } }).nitro
 
     expect(nitro.cloudflare.wrangler.secrets.required).toEqual(["VITEHUB_TOKEN"])
@@ -781,13 +830,31 @@ describe("Auth tables in the app Database", () => {
     return await collectDatabaseContributions([plugin], { projectRoot: root, root, rootDir: root })
   }
 
+  it("fails the config of an app that sets database: false with authDatabase()", async () => {
+    const root = await createTempProject()
+    await writeAuthDatabase(root, "authDatabase()")
+    expect(usesAuthDatabase({ projectRoot: root })).toBe(true)
+    const plugin = hubAuth(undefined, { databaseDisabled: true, importBase: "vite-hub/auth" })
+    await expect(resolveConfig({ configFile: false, plugins: [plugin], root }, "build")).rejects.toMatchObject({
+      code: "AUTH_DATABASE_DISABLED",
+      message: expect.stringContaining("server/auth.ts keeps users in the app Database with `authDatabase()`, but `vitehub()` sets `database: false`."),
+    })
+  })
+
+  it("keeps the config of an app that sets database: false without authDatabase()", async () => {
+    const root = await createTempProject()
+    await writeAuth(root, "server/auth.ts", ["  database: 'memory',"])
+    expect(usesAuthDatabase({ projectRoot: root })).toBe(false)
+    await expect(resolveConfig({ configFile: false, plugins: [hubAuth(undefined, { databaseDisabled: true })], root }, "build")).resolves.toBeDefined()
+  })
+
   it("adds the Better Auth tables to the implicit default Database", async () => {
     const root = await createTempProject()
     await writeAuthDatabase(root, "authDatabase()")
     const { tables } = await contributions(root)
     expect(tables).toMatchObject([{
       database: "default",
-      definition: { export: "authSqliteSchema", module: "vite-hub/auth/schema" },
+      definition: { export: "authSqliteSchema", module: join(root, ".vitehub", "auth", "schema.ts") },
       dialect: "sqlite",
       name: "auth",
       plugin: "@vite-hub/auth/vite",
@@ -857,14 +924,31 @@ describe("Auth tables in the app Database", () => {
     expect(tables).toMatchObject([{ database: "default", definition: { export: "authSqliteSchema", module } }])
     expect(tables[0]!.tables).toMatchObject({ apikey: "apikey", subscription: "subscription", twoFactor: "two_factor", user: "user" })
     const source = await readFile(module, "utf8")
-    expect(source).toContain("from \"vite-hub/auth/schema\"")
+    expect(source).not.toContain("vite-hub/auth/schema\"")
+    expect(source).toMatch(/^export \* from ".+\/schema\.[jt]s"$/m)
     expect(source).toContain("\"plugins\":[\"apiKey\",\"stripe\",\"twoFactor\"]")
     expect(source).toContain("\"login\":{\"type\":\"string\"}")
 
-    // Without the plugins and fields, the contribution uses the package tables again.
     await writeAuthDatabase(root, "authDatabase()")
-    expect((await contributions(root)).tables).toMatchObject([{ definition: { module: "vite-hub/auth/schema" } }])
-    await expect(readFile(module, "utf8")).rejects.toThrow()
+    expect((await contributions(root)).tables).toMatchObject([{ definition: { module } }])
+    expect(await readFile(module, "utf8")).toContain("createAuthSqliteSchema({})")
+  })
+
+  it("resolves the Auth schema specifiers to the tables that Auth adds", async () => {
+    const root = await createTempProject()
+    await writeAuthDatabase(root, "authDatabase()")
+    const module = join(root, ".vitehub", "auth", "schema.ts")
+    const resolved = await resolveConfig({ configFile: false, plugins: [hubAuth(undefined, { importBase: "vite-hub/auth" })], root }, "build")
+    expect(resolved.resolve.alias).toEqual(expect.arrayContaining([
+      { find: "@vite-hub/auth/schema", replacement: module },
+      { find: "vite-hub/auth/schema", replacement: module },
+    ]))
+    expect(await readFile(join(root, ".vitehub", "types", "auth.d.ts"), "utf8")).toContain("schema: typeof import(\"../auth/schema.js\")")
+
+    const other = await createTempProject()
+    await writeFile(join(other, "server.auth.ts"), "import { defineAuth } from 'vite-hub/auth'\nexport default defineAuth({ emailAndPassword: { enabled: true } })\n")
+    const plain = await resolveConfig({ configFile: false, plugins: [hubAuth(undefined, { importBase: "vite-hub/auth" })], root: other }, "build")
+    expect(plain.resolve.alias.map(entry => entry.find)).not.toContain("vite-hub/auth/schema")
   })
 
   it("adds tables from used helper exports in the files that Vite selects", async () => {

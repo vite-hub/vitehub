@@ -10,7 +10,7 @@ icon: i-lucide-sliders-horizontal
 
 The Auth Definition is the `defineAuth()` file: `server/auth.ts` or `server.auth.ts`, also as `.mts`, `.cts`, `.js`, `.mjs`, or `.cjs`. Two Definitions fail the build.
 
-In Nuxt, a layer can supply `server/auth.ts`, and the app's own Definition replaces it. Definitions in two layers fail the build until the app defines one.
+In Nuxt, a layer can supply `server/auth.ts`, and the app's own Definition replaces it. Definitions in two layers fail the build until the app defines one. With `authDatabase()`, the app's Definition must keep the plugins and the `additionalFields` of the layer Definition it replaces. Otherwise the build and `vitehub database generate` fail with `AUTH_LAYER_DEFINITION_REPLACED` and list the tables and columns that the next migration would drop. A layer that only adds plugins or `user` fields uses [`server/auth.extend.ts`](#add-plugins-and-fields-from-a-nuxt-layer) instead.
 
 ```ts [server/auth.ts]
 import { defineAuth } from 'vite-hub/auth'
@@ -24,6 +24,41 @@ export default defineAuth({
 ```
 
 `defineAuth()` takes Better Auth server options at the top level, plus these ViteHub fields.
+
+### Add plugins and fields from a Nuxt layer
+
+A Nuxt layer that does not own the Auth Definition can add to it. The layer exports `extendAuth()` from `server/auth.extend.ts`, and the app names no layer. The app can have the file too. In a Vite app without Nuxt, the file is `server/auth.extend.ts` in the project.
+
+```ts [layers/payments/server/polar.ts]
+import type { BetterAuthPlugin } from 'better-auth'
+
+export const polar = () => ({
+  id: 'polar',
+  schema: { user: { fields: { polarCustomerId: { type: 'string', required: false } } } },
+}) satisfies BetterAuthPlugin
+```
+
+```ts [layers/payments/server/auth.extend.ts]
+import { extendAuth } from 'vite-hub/auth'
+import { polar } from './polar'
+
+export default extendAuth({
+  plugins: [polar()],
+  user: {
+    additionalFields: {
+      plan: { type: 'string', required: false },
+    },
+  },
+})
+```
+
+- `extendAuth()` takes `plugins` and `user.additionalFields` only. Each other option, such as `trustedOrigins`, stays in `defineAuth()`, or the build fails with `AUTH_EXTENSION_OPTION_INVALID` and names the file and the option. Write the object inline in the default export.
+- The file needs an Auth Definition from the app or a layer. Without one, the build fails with `AUTH_EXTENSION_WITHOUT_DEFINITION`.
+- Auth merges in a fixed order: the Definition, then the file of the app, then the files of the layers in Nuxt priority order. The plugins of each file keep their order.
+- Two files cannot add a plugin with the same id. The build fails with `AUTH_DUPLICATE_PLUGIN` and names the id and both files. The app cannot remove a plugin of a layer.
+- Two files can declare the same `user` field with the same attributes. With different attributes, the build fails with `AUTH_FIELD_CONFLICT` and names the field, the files, and the attributes.
+- With `authDatabase()`, the generated schema, `vitehub database generate`, and the types of `useAuth()` get the plugins and the fields of each file. `vitehub inspect definitions` lists each file with the plugins and the fields that it adds.
+- The dev server reads the list of files when it starts. Restart it after you add or delete one.
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -175,7 +210,7 @@ export default defineAuth(({ env, requestOrigin }) => ({
 | Callback input | Value |
 | --- | --- |
 | `env` | Typed Server Env, when the Env Vite integration is registered. `vitehub()` registers it by default. |
-| `requestOrigin` | The current request's origin. With [`advanced.trustedProxyHeaders`](#behind-a-proxy-that-ends-tls), the origin the client used. Same-origin apps need no separate auth URL variable. |
+| `requestOrigin` | The current request's origin. With [`advanced.trustedProxyHeaders`](#behind-a-proxy-that-ends-tls), the origin the client used. When `VITEHUB_PUBLIC_URL` or `vitehub({ publicUrl })` sets one public origin, that origin. Same-origin apps need no separate auth URL variable. |
 | `request` | The current request headers and URL, if there is a request. |
 
 Without a `baseURL`, Auth uses `vitehub({ publicUrl })`. It uses the request origin only when `publicUrl` is unset. When Nitro serves the app below a path, such as Nuxt `app.baseURL: '/app/'`, Auth routes and OAuth callbacks live below it, such as `/app/api/auth`. Set `baseURL` to an origin only, because Better Auth ignores `basePath` when `baseURL` has a path. Each Auth request or route guard runs the Definition callback once (twice with proxy trust, below). Each new request gets fresh options. Requests with equal options share one Better Auth instance, and all guards of one request share one session lookup. A change to a variable that the instance uses, such as `VITEHUB_SECRET`, `BETTER_AUTH_SECRET`, `VITEHUB_ADMINS`, or `VITEHUB_MEMBERS`, gives a new instance on the next request. A callback that creates plugins or adapters on each call, other than `authDatabase()`, gets a new instance on each request. Create them outside the callback when they do not depend on the request.
@@ -199,6 +234,8 @@ Turn it on only when a proxy you run sets these headers. Without one, a client c
 ::
 
 The callback first runs with the request URL's origin. If proxy trust is then on and the forwarded origin differs, they run again with that origin. If that run turns trust off, Auth drops the forwarded values and proxy trust. By default, Auth checks each request's `Origin` against the final `baseURL`.
+
+Auth keeps the `Origin` check on in dev, in tests, and in production. A `POST` that carries the session cookie, and every sign-in or sign-up `POST` that sends an `Origin`, answers `403` with `INVALID_ORIGIN` when the `Origin` is not `baseURL` or in `trustedOrigins`. Better Auth turns this check off when `TEST` or `NODE_ENV=test` is set, but Auth does not, so a server that a Vitest run starts checks the `Origin` as production does. To turn the check off, set `advanced.disableOriginCheck: true`.
 
 ## Sessions without a database
 
@@ -315,7 +352,7 @@ When a user deletes the account, this happens in order:
 | Owner | Rows that Auth deletes |
 | --- | --- |
 | [Comments](/docs/comments) | The messages of the user. A thread with no message left goes too. A thread that the user started keeps the replies of other people, without the user's name and image. A thread that the user resolved forgets who resolved it. |
-| [Forms](/docs/forms) | The submissions that the user sent while signed in. |
+| [Forms](/docs/forms/protect#what-is-stored-about-the-sender) | The submissions that the user sent while signed in. |
 | Auth | Each row of a Better Auth table with a field that references the user, and matching `apikey` rows in `deleteAccount.userApiKeyConfigIds`. An organization and its API keys stay, also when the user was its last member. |
 
 Set `deleteAccount: { userApiKeyConfigIds: ['personal'] }` if `apiKey()` uses the database and the `personal` configuration references users. Use `'default'` for an unnamed user-owned configuration. Do not list organization-owned configurations: Better Auth does not expose their ownership to Auth, and a user and an organization can have the same ID. With no IDs listed, Auth leaves API keys alone.
@@ -372,21 +409,99 @@ export default defineAuth({
 })
 ```
 
+Install Database, and Drizzle Kit to write the migration of the tables. Then generate and apply it:
+
+```bash pm
+pnpm add @vite-hub/database
+pnpm add -D drizzle-kit@1.0.0-rc.6
+```
+
 ```bash [Terminal]
 pnpm vitehub database generate
 pnpm vitehub database migrate
 ```
 
+- `authDatabase()` turns the Database on. You do not set `database` in `vitehub()`. `database: false` with `authDatabase()` fails the build with `AUTH_DATABASE_DISABLED`.
 - `authDatabase()` uses the `default` Database. For a Named Database, pass its name, such as `authDatabase('content')`. Write the call inline in `defineAuth()`, in the object or the object the callback returns, so the Vite integration can read it.
 - Keep one unconditional Database target. A callback must return one object with the inline call. Branches cannot pick another target. Other runtime options still work.
-- The tables use text IDs and references. Use Better Auth's default ID generator or a custom function that returns strings. `advanced.database.generateId` values `serial`, `uuid`, and `false` need another adapter and your own schema. `authDatabase()` rejects them with `AUTH_C0053`.
+- The tables use text IDs and references. Use Better Auth's default ID generator or a custom function that returns strings. For `uuid` IDs, see [Use uuid IDs](#use-uuid-ids). `advanced.database.generateId` values `serial` and `false` need another adapter and your own schema. `authDatabase()` rejects them with `AUTH_C0053`.
 - The tables are the Better Auth core tables (`user`, `session`, `account`, `verification`), the `jwks` and `oauth*` tables for [MCP OAuth](#sign-mcp-clients-in), the [`organization()`](https://www.better-auth.com/docs/plugins/organization) tables (`organization`, `member`, `invitation`, and `session.activeOrganizationId`), the [`passkey()`](https://www.better-auth.com/docs/plugins/passkey) table, and the `rate_limit` table of the [limiter](#rate-limiting). The [`admin()`](https://www.better-auth.com/docs/plugins/admin) fields (`user.role`, bans, and `session.impersonatedBy`) are added only when the Definition calls `admin()`. Column names follow the Better Auth CLI.
 - The tables use the target Database's dialect: SQLite, libSQL, Cloudflare D1, or Postgres. Without a Database Definition, the Database integration adds the implicit `default` Database.
 - `vitehub inspect definitions --kind database` lists the `auth` tables with `@vite-hub/auth/vite` as their plugin. Server code can read them from `useDatabase(name).schema`.
 - Model and field remapping (`modelName`, `fields`, `fieldName`) fails with `AUTH_C0056`. Each table keeps its Better Auth key.
 - Without the tables, the adapter fails with `AUTH_R0019`. It never falls back to the in-memory store.
 
-If you upgrade an existing app and want to keep the Admin columns, add `admin()` before running `vitehub database generate`. Otherwise, the generated migration drops those columns and `vitehub database migrate` refuses to apply it by default. If you intend to drop them, review the generated SQL and follow the [data-loss migration instructions](/docs/database/configure#apply-migrations).
+### Use uuid IDs
+
+Set Better Auth's `advanced.database.generateId` to `'uuid'`. Write it inline in the Auth Definition, so that the Auth Vite plugin can read it:
+
+```ts [server/auth.ts]
+import { defineAuth } from 'vite-hub/auth'
+import { authDatabase } from 'vite-hub/auth/database'
+
+export default defineAuth({
+  database: authDatabase(),
+  emailAndPassword: { enabled: true },
+  advanced: { database: { generateId: 'uuid' } },
+})
+```
+
+On Postgres, the `id` of each Auth table is `uuid` with a `gen_random_uuid()` default, and each column that references an `id`, such as `session.user_id`, is `uuid`. This includes the tables of the plugins. The database makes each ID, as Better Auth expects on Postgres.
+
+```sql [migrations/postgresql/.../migration.sql]
+CREATE TABLE "user" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+CREATE TABLE "session" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+	"user_id" uuid NOT NULL,
+```
+
+For a foreign key from your own table, use a `uuid` column and reference the generated `authPostgresSchema` table:
+
+```ts [server/databases/default.ts]
+import { pgTable, serial, uuid } from 'drizzle-orm/pg-core'
+import { authPostgresSchema } from 'vite-hub/auth/schema'
+import { defineDatabase } from 'vite-hub/database'
+
+const { user } = authPostgresSchema
+
+export const order = pgTable('order', {
+  id: serial('id').primaryKey(),
+  userId: uuid('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+})
+
+export default defineDatabase({ dialect: 'postgresql', schema: { order } })
+```
+
+- A Postgres Database that has uuid IDs with `gen_random_uuid()` defaults already needs no migration for the ID columns. A default that your schema wrote as `pg_catalog.gen_random_uuid()`, as the Better Auth CLI does, gives one `SET DEFAULT` statement that changes no row.
+- SQLite, libSQL, and Cloudflare D1 have no uuid type. There the columns stay text and Better Auth makes each UUID, so `generateId: 'uuid'` changes no table.
+- A text column that holds an ID without a foreign key, such as `session.active_organization_id` or `session.impersonated_by`, stays text. Better Auth's own schema does the same.
+- On Postgres, the adapter reports `AUTH_C0053` if `generateId` does not match the ID type declared in the Drizzle schema. This can happen when `generateId` is not written inline. This check does not read the live database. Run `vitehub database generate` and apply the migration before using Auth.
+- Do not change `generateId` on a Database that has rows. Postgres cannot change a text ID column to `uuid` without a cast that you write yourself.
+
+If you upgrade an existing app and want to keep the Admin columns, add `admin()` before running `vitehub database generate`. Otherwise, the generated migration drops those columns and `vitehub database migrate` refuses to apply it by default. If you intend to drop them, review the generated SQL and follow the [data-loss migration instructions](/docs/database/migrations#apply-migrations).
+
+### Deploy to Cloudflare D1
+
+A Cloudflare build keeps the tables in D1, and it needs the name and the ID of the D1 database. Without a Database Definition, the `default` Database has no D1 ID, and the build fails with `DATABASE_MISSING_D1_RESOURCE`. Create the database, then name it in a Database Definition. `schema: {}` is enough when the Database has only the Auth tables:
+
+```bash [Terminal]
+pnpm wrangler d1 create app-db
+```
+
+```ts [server/databases/default.ts]
+import { defineDatabase } from 'vite-hub/database'
+
+export default defineDatabase({
+  cloudflare: {
+    databaseId: process.env.CLOUDFLARE_D1_DATABASE_ID,
+    databaseName: process.env.CLOUDFLARE_D1_DATABASE_NAME,
+  },
+  schema: {},
+})
+```
+
+Set both variables before you build. To let ViteHub create the database, set only `databaseName` and run `pnpm vitehub provision run --host cloudflare`. Then generate the migration, build, and apply it with Wrangler, as [Use Cloudflare D1](/docs/guides/cloudflare-d1#generate-and-apply-the-d1-migration) shows.
 
 ### Add fields and plugin tables
 
@@ -416,7 +531,7 @@ Read and write the new columns through the tables of `useDatabase()`. ViteHub ty
 
 ```ts [server/api/settings.get.ts] fragment
 import { eq } from 'drizzle-orm'
-import { defineHandler } from 'h3'
+import { defineHandler } from 'nitro/h3'
 import { requireAuth } from 'vite-hub/auth/server'
 import { useDatabase } from 'vite-hub/database'
 
@@ -431,11 +546,12 @@ export default defineHandler(async (event) => {
 })
 ```
 
-`authSqliteSchema` and `authPostgresSchema` from `vite-hub/auth/schema` have only the core tables. Use them for foreign keys to `user` or `organization`, not to read your fields.
+`authSqliteSchema` and `authPostgresSchema` from `vite-hub/auth/schema` are the same tables, with the same columns. Use them where you build your own tables and relations.
 
 - Write `additionalFields` inline, with a literal `type` and literal `required`, `unique`, `index`, and `bigint`. A list of values, such as `['en', 'es']`, is a text column. Otherwise Auth fails with `AUTH_C0055`. On a new table, `required: true` makes the column `NOT NULL`. On an existing SQLite table, the generated types keep the snapshot's nullability and defaults, and a new required field without a default stays nullable so old rows still work.
-- Auth adds the tables of these plugins when `server/auth.ts` imports and calls them: `admin()`, `twoFactor()`, `username()`, `anonymous()`, `phoneNumber()`, and `lastLoginMethod()` from `better-auth/plugins`, `apiKey()` from `@better-auth/api-key`, and `stripe()` from `@better-auth/stripe`. Auth also finds them in the exports that `server/auth.ts` imports with a relative path, such as `authPlugins()` from `../src/server/auth-plugins.ts`, and in the code those exports use. Import each plugin by name, such as `import { admin } from "better-auth/plugins"`, or as a namespace from its package. Auth does not read a default import of a plugin, a namespace that a local file re-exports, aliases such as `~/`, or the code of other packages.
+- Auth adds the tables of these plugins when `server/auth.ts` imports and calls them: `admin()`, `twoFactor()`, `username()`, `anonymous()`, `phoneNumber()`, and `lastLoginMethod()` from `better-auth/plugins`, `apiKey()` from `@better-auth/api-key`, and `stripe()` from `@better-auth/stripe`. Auth also finds them in the exports that `server/auth.ts` imports with a relative path, such as `authPlugins()` from `../src/server/auth-plugins.ts`, or through a `#layers/<name>/` alias that Nuxt provides, and in the code those exports use. Import each plugin by name, such as `import { admin } from "better-auth/plugins"`, or as a namespace from its package. Auth does not read a default import of a plugin, a namespace that a local file re-exports, other aliases such as `~/`, or the code of other packages.
 - `genericOAuth()` adds no tables, so it works without a change.
+- A plugin that you write in these files, or in `server/auth.extend.ts` and the files it imports, can set `schema`. Auth adds each field that it declares on `user`, `session`, `account`, or `verification` to the generated schema, so you declare the field one time. Write `schema` as an inline object with literal values. When Auth cannot read it, the build fails with `AUTH_PLUGIN_SCHEMA_UNREADABLE` and names the plugin and the file. Auth does not run the plugin at build time. A field that the plugin adds to a table of another plugin, such as `organization`, fails the build with `AUTH_PLUGIN_FIELD_NOT_IN_SCHEMA`.
 - For other plugins, add their tables to the Database Definition. When the options need a table or a column that the Database does not have, the adapter fails with `AUTH_C0056` and names it, before it opens the Database.
 
 ### Move your own Better Auth tables to `authDatabase()`
@@ -459,6 +575,41 @@ Then run `vitehub database generate`. On SQLite, libSQL, and Cloudflare D1, Auth
 
 The tables of `authSqliteSchema` and `authPostgresSchema` are typed, so queries on them and foreign keys to them type-check.
 
+A Postgres app whose Better Auth IDs are `uuid` sets `generateId: 'uuid'` first. See [Use uuid IDs](#use-uuid-ids).
+
+### Relate your tables to the Auth tables
+
+Import the Auth tables from `vite-hub/auth/schema`, and pass them to Drizzle's `defineRelationsPart()` with your own tables. With `authDatabase()`, the import gives the tables that Auth adds to the Database, with the columns of your plugins and `additionalFields`. A Nuxt layer writes the same code in its own Database Definition.
+
+```ts [server/databases/default.ts]
+import { defineRelationsPart } from 'drizzle-orm'
+import { pgTable, serial, text } from 'drizzle-orm/pg-core'
+import { authPostgresSchema } from 'vite-hub/auth/schema'
+import { defineDatabase } from 'vite-hub/database'
+
+const { user } = authPostgresSchema
+
+export const order = pgTable('order', {
+  id: serial('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+})
+
+export default defineDatabase({
+  dialect: 'postgresql',
+  schema: { order },
+  relations: defineRelationsPart({ user, order }, r => ({
+    order: { user: r.one.user({ from: r.order.userId, to: r.user.id }) },
+    user: { orders: r.many.order() },
+  })),
+})
+```
+
+```ts [server/api/orders.get.ts] fragment
+const orders = await useDatabase('default').db.query.order.findMany({ with: { user: true } })
+```
+
+Each order has its `user`, with the plugin and additional columns such as `role` and `language`. If Postgres Auth uses [uuid IDs](#use-uuid-ids), use `uuid` instead of `text` for `user_id`. Use `authSqliteSchema` for SQLite, libSQL, and Cloudflare D1. Keep the Auth tables out of `schema`: Auth adds them. A relation that holds another object for an Auth table, such as a table that you build with `createAuthPostgresSchema()`, fails with `DATABASE_INVALID_RELATIONS`.
+
 Better Auth's own adapters still work. To use another database, return one from the Definition callback.
 
 ## Rate limiting
@@ -475,7 +626,7 @@ A manual host that turns requests into plain Web `Request` objects must call the
 
 ## Give the first admin role
 
-Set `VITEHUB_ADMINS` to the social accounts that get the admin role, separated by commas. Each entry is `<provider>:<account id>`, the pair that Better Auth stores in the `account` table:
+Set `VITEHUB_ADMINS` to the social accounts and emails that get the admin role, separated by commas. An account entry is `<provider>:<account id>`, the pair that Better Auth stores in the `account` table:
 
 ```bash [Terminal]
 VITEHUB_ADMINS=github:22072217 pnpm dev
@@ -487,11 +638,15 @@ When a listed account signs in, or is linked to a user, the user gets the first 
 
 On Cloudflare, store it as a Worker variable or secret, for example `pnpm exec wrangler secret put VITEHUB_ADMINS`. Without `admin()` in `plugins`, Auth fails with `AUTH_C0051`.
 
-`VITEHUB_ADMINS` takes no emails. An email and password sign-up does not prove that the person owns the email, so the first person to sign up with the admin's email would get the role. An email entry fails with `AUTH_C0058`, and the removed `VITEHUB_ADMIN_EMAILS` fails with `AUTH_C0057`.
+An email entry, such as `ada@example.com`, matches only a verified email. An email and password sign-up does not prove that the person owns the email, so the user gets the role when they open the verification link of [`emailVerification`](https://www.better-auth.com/docs/concepts/email#email-verification), or sign in with a provider that verified the email. Write the email without a prefix: `email:ada@example.com` fails with `AUTH_C0058`. The removed `VITEHUB_ADMIN_EMAILS` fails with `AUTH_C0057`.
+
+```bash [Terminal]
+VITEHUB_ADMINS=github:22072217,ada@example.com pnpm dev
+```
 
 ### Claim the admin role with a code
 
-An app with only email and password sign-in has no social account to list. Create a one-time claim code instead:
+An app with only email and password sign-in and no email verification has no account or verified email to list. Create a one-time claim code instead:
 
 ```bash [Terminal]
 $ vitehub auth claim
@@ -525,7 +680,7 @@ VITEHUB_MEMBERS=github:22072217,ada@example.com,@acme.com,github-org:acme pnpm d
 | `@acme.com` | Users with a verified email at this domain. Subdomains do not match. |
 | `github-org:acme` | Active members of this GitHub organization. Auth adds the `read:org` scope to the GitHub provider. |
 
-The accounts in `VITEHUB_ADMINS` and users with the admin role of `admin()` can always sign in.
+The accounts and verified emails in `VITEHUB_ADMINS` and users with the admin role of `admin()` can always sign in.
 
 - Auth refuses to create a user that no entry lets in, so a refused sign-up leaves no row. A refused request answers `403` with the code [`AUTH_NOT_MEMBER`](/docs/auth/diagnostics/auth_not_member). An OAuth sign-in redirects to its `errorCallbackURL` with `?error=AUTH_NOT_MEMBER`.
 - An email that is not verified does not count. With email and password sign-in, turn on `emailAndPassword.requireEmailVerification`, so the person signs in after they open the link.
@@ -651,7 +806,7 @@ Better Auth's `oauthProviderClient()` adds `oauth_query` to client requests for 
 MCP clients look for metadata at the origin root, but Better Auth serves issuer metadata only below its base path. `serveMcpOAuthDiscovery(request)` answers `/.well-known/oauth-protected-resource/mcp` (RFC 9728) for each resource, and `/.well-known/oauth-authorization-server/api/auth` and `/.well-known/openid-configuration/api/auth` for the issuer. The bare paths answer too. Other paths return `undefined`:
 
 ```ts [server/middleware/mcp-oauth.ts]
-import { defineHandler } from 'h3'
+import { defineHandler } from 'nitro/h3'
 import { serveMcpOAuthDiscovery } from 'vite-hub/auth/mcp'
 
 export default defineHandler(event => serveMcpOAuthDiscovery(event.req, {
@@ -690,7 +845,7 @@ It reads only the request URL and headers, so a Fetchable route's Request, H3's 
 - The OAuth client, which must still exist and be enabled.
 - The session, when the token names one in `sid`. It must still exist and be unexpired, so sign-out ends access. A token with the `offline_access` scope skips this: the person allowed access while signed out, and the client keeps it until its refresh token expires or the client is disabled or deleted.
 
-A token opens only the resource at the request's origin and path. To accept it on the app API too, call [`requireCaller(event)`](/docs/auth/server-api#tell-a-person-from-an-agent) there: it accepts a session or a token. `resource` takes one resource or a list. Errors are `AUTH_MCP_TOKEN_MISSING` and `AUTH_MCP_TOKEN_INVALID`. See [Limits and errors](/docs/auth/limits-and-errors#auth_mcp_token_missing).
+A token opens only the resource at the request's origin and path. With [`advanced.trustedProxyHeaders`](#behind-a-proxy-that-ends-tls), the origin is the forwarded one, for this check and for `serveMcpOAuthDiscovery()`, as for `requireCaller()`. To accept it on the app API too, call [`requireCaller(event)`](/docs/auth/server-api#tell-a-person-from-an-agent) there: it accepts a session or a token. `resource` takes one resource or a list. Errors are `AUTH_MCP_TOKEN_MISSING` and `AUTH_MCP_TOKEN_INVALID`. See [Limits and errors](/docs/auth/limits-and-errors#auth_mcp_token_missing).
 
 ### Delete abandoned registrations
 

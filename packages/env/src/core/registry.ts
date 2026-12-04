@@ -10,6 +10,7 @@ export interface RuntimeEnvEntry {
   schema?: EnvValueSchema
   schemaModule?: EnvSchemaModuleReference
   secret: boolean
+  sourcePatterns?: Record<string, string>
   source: { canonical?: string | false, kind: "env", label: string, name: string, names?: string[] }
 }
 

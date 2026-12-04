@@ -4,7 +4,7 @@ import { jwt } from "better-auth/plugins"
 
 import { isRecord } from "@vite-hub/internal/object"
 import { clientRequestOrigin } from "./client-request.ts"
-import { mcpRegistrationPluginId } from "./mcp-config.ts"
+import { mcpConsentClaim, mcpRegistrationPluginId } from "./mcp-config.ts"
 import { appAuth, baseScopes, pathOf, stateOf } from "./mcp-token.ts"
 
 import type { BetterAuthPlugin } from "better-auth"
@@ -145,6 +145,19 @@ export function mcpOAuth(options: McpOAuthOptions): McpOAuthPlugins {
       resources,
       scopes: [...new Set([...baseScopes, ...options.scopes ?? []])],
       ...options.provider,
+      extensions: [{
+        claims: {
+          async accessToken({ client, ctx, referenceId, user }) {
+            if (!user || client.skipConsent) return {}
+            const findConsent = (reference: string | null) => ctx.context.adapter.findOne<{ id: string }>({
+              model: "oauthConsent",
+              where: [{ field: "clientId", value: client.clientId }, { field: "userId", value: user.id }, { field: "referenceId", value: reference }],
+            })
+            const consent = referenceId ? await findConsent(referenceId) : await findConsent(null) ?? await findConsent("")
+            return { [mcpConsentClaim]: consent?.id ?? null }
+          },
+        },
+      }, ...options.provider?.extensions ?? []],
     }),
     registrationLimits(options),
   ]
@@ -181,7 +194,7 @@ const discoveryDocuments = ["oauth-protected-resource", "oauth-authorization-ser
  * Every answer allows any origin with CORS, and an `OPTIONS` preflight gets `204`, so MCP clients in a browser read them.
  *
  * ```ts [server/middleware/mcp-oauth.ts]
- * import { defineHandler } from "h3"
+ * import { defineHandler } from "nitro/h3"
  * import { serveMcpOAuthDiscovery } from "vite-hub/auth/mcp"
  *
  * export default defineHandler(event => serveMcpOAuthDiscovery(event.req, { resourceName: "My app" }))
@@ -203,10 +216,10 @@ export async function serveMcpOAuthDiscovery(request: Request, options: McpOAuth
 
 async function discoveryDocument(request: Request, document: typeof discoveryDocuments[number], options: McpOAuthDiscoveryOptions): Promise<Response | undefined> {
   const { pathname } = new URL(request.url)
-  const origin = clientRequestOrigin(request)
   const suffix = pathname.slice(`/.well-known/${document}`.length).replace(/\/+$/, "")
   const auth = options.auth ?? appAuth(request)
   const state = await stateOf(auth)
+  const origin = clientRequestOrigin(request, state.trustProxyHeaders)
 
   if (document === "oauth-protected-resource") {
     const resource = state.resources.find(entry => new URL(entry).origin === origin && (!suffix || pathOf(entry) === suffix))

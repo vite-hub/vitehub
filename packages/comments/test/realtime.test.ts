@@ -10,11 +10,11 @@ import { createCommentsHandler } from "../src/runtime/handler.ts"
 import { ada, anchor, createDatabase } from "./harness.ts"
 
 import { H3Event } from "h3"
-import type { RealtimeAuthorizeContext, RealtimeDefinition } from "@vite-hub/realtime"
+import type { RealtimeAuthorizeContext, RealtimeUser } from "@vite-hub/realtime"
 
 vi.mock("@vite-hub/realtime/server", async original => ({ ...await original<typeof import("@vite-hub/realtime/server")>(), notifyRealtimeRoom: vi.fn(async () => undefined) }))
 
-function authorizer(definition: RealtimeDefinition) {
+function authorizer(definition: ReturnType<typeof commentsRealtime>) {
   const { authorize } = definition
   if (typeof authorize !== "function") throw new Error("Expected an authorize() callback.")
   return authorize
@@ -103,7 +103,6 @@ describe("commentsRealtime", () => {
 
   it.each([true, false])("keeps anonymous awareness unbound while enforcing read access (%s)", async (allowed) => {
     const definition = commentsRealtime(defineComments({ authorize: ({ user }) => allowed && user === null }), { session: async () => null })
-    // SAFETY: the session reader only reads the request headers.
     const request = { req: new Request("http://site.test/_vitehub/realtime/comments/" + commentRoom("/") + "?page=%2F") } as H3Event
     const context = { definition: "comments", event: request, request: request.req }
     const user = await definition.identify!(context)
@@ -127,7 +126,6 @@ describe("commentsRealtime", () => {
   it("binds session users with guest-prefixed emails and authorizes with that identity", async () => {
     const person = { id: "guest-reviewer@example.com", email: "guest-reviewer@example.com", name: "guest-reviewer@example.com" }
     const definition = commentsRealtime(defineComments({ authorize: ({ user }) => user?.email === person.email }), { session: async () => person })
-    // SAFETY: the session reader only reads the request headers.
     const request = { req: new Request("http://site.test/_vitehub/realtime/comments/" + commentRoom("/") + "?page=%2F") } as H3Event
     const context = { definition: "comments", event: request, request: request.req }
     const user = await definition.identify!(context)
@@ -143,7 +141,7 @@ describe("commentsRealtime", () => {
     const request = event()
     const user = await definition.identify!({ definition: "comments", event: request, request: new Request("http://site.test?page=%2F") })
     expect(user).toEqual({ id: "ada", name: "Ada", email: "ada@site.test" })
-    const context = (mode: "read" | "write"): RealtimeAuthorizeContext => ({ definition: "comments", documentId: commentRoom("/"), event: request, mode, request: new Request("http://site.test?page=%2F"), user: user! })
+    const context = (mode: "read" | "write"): RealtimeAuthorizeContext<RealtimeUser> => ({ definition: "comments", documentId: commentRoom("/"), event: request, mode, request: new Request("http://site.test?page=%2F"), user: user! })
     expect(await authorizer(definition)(context("read"))).toBe(true)
     expect(await authorizer(definition)(context("write"))).toBe(false)
   })
@@ -152,7 +150,7 @@ describe("commentsRealtime", () => {
     const definition = commentsRealtime(defineComments({ identify: () => ({ id: "w", role: "writer" }), authorize: ({ user }) => user?.role === "editor" }))
     const request = event()
     await definition.identify!({ definition: "comments", event: request, request: new Request("http://site.test?page=%2F") })
-    const context = (target: H3Event): RealtimeAuthorizeContext => ({ definition: "comments", documentId: null, event: target, mode: "read", request: new Request("http://site.test?page=%2F"), user: null })
+    const context = (target: H3Event): RealtimeAuthorizeContext<RealtimeUser> => ({ definition: "comments", documentId: null, event: target, mode: "read", request: new Request("http://site.test?page=%2F"), user: null })
     expect(await authorizer(definition)(context(request))).toBe(false)
     expect(await authorizer(definition)(context(event()))).toBe(false)
   })

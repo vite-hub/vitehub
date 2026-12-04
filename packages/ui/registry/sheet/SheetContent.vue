@@ -14,11 +14,10 @@ defineSlots<SheetContentSlots>();
       <div v-bind="part" data-slot="sheet-overlay" />
     </template>
   </DrawerBackdrop>
-  <!--
-    The content keeps ui-sdk's `drawer-content` slot: ui-sdk handles Escape and the Tab trap only on an element with
-    that slot. `data-sheet` scopes the sheet styles to it.
-  -->
-  <DrawerContent v-bind="$attrs" data-sheet="">
+  <DrawerContent v-bind="$attrs">
+    <template #render="{ props: part, children }">
+      <div v-bind="part" data-slot="sheet-content"><component :is="children" /></div>
+    </template>
     <slot />
     <!-- An empty `close` slot removes the button. -->
     <slot name="close">

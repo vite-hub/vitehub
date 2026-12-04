@@ -29,6 +29,20 @@ async function createProject(config: "nuxt" | "vite") {
 
 describe("ViteHub CLI config loading", () => {
   it.each([
+    { args: ["--help"] },
+    { args: ["env", "--help"] },
+  ])("keeps the diagnostic when a project plugin cannot import Vite ($args)", async ({ args }) => {
+    const cwd = await createProject("vite")
+    const plugin = join(cwd, "linked-plugin.mjs")
+    await writeFile(plugin, "export default { name: 'linked-plugin', async config() { await import('vite') } }\n")
+    await writeFile(join(cwd, "vite.config.ts"), "import plugin from './linked-plugin.mjs'\nexport default { plugins: [plugin] }\n")
+    const stderr = vi.fn()
+
+    await expect(runViteHubCli({ args, cwd, loadConfig: loadViteHubCliConfig, stderr: { write: stderr }, stdout: { write: vi.fn() } })).resolves.toBe(1)
+    expect(stderr.mock.calls.flat().join("")).toContain("Cannot find package 'vite'")
+  })
+
+  it.each([
     "export default { vitehub: { agent: false } }\n",
     "export default { vitehub: { agent: { cli: false } } }\n",
     "import { vitehub } from 'vite-hub'\nexport default { plugins: [vitehub({ agent: false })] }\n",
@@ -258,6 +272,7 @@ describe("ViteHub CLI config loading", () => {
     }))
 
     await expect(loadViteHubCliConfig(root, "serve", undefined, { loadNuxt, resolveViteConfig })).resolves.toEqual({
+      inputs: [],
       plugins: [{ name: "nuxt-vitehub" }],
       root,
       vitehubConfigResolved: true,
@@ -367,6 +382,7 @@ describe("ViteHub CLI config loading", () => {
     }))
 
     await expect(loadViteHubCliConfig(root, "serve", undefined, { loadNuxt, resolveViteConfig })).resolves.toEqual({
+      inputs: [],
       plugins: [{ name: "nuxt-vitehub" }],
       root: join(root, "app"),
       vitehubConfigResolved: true,
@@ -385,6 +401,7 @@ describe("ViteHub CLI config loading", () => {
     const resolveViteConfig = vi.fn(async config => ({ plugins: [], root: String(config.root) }))
 
     await expect(loadViteHubCliConfig(root, "serve", mode, { loadNuxt, resolveViteConfig })).resolves.toEqual({
+      inputs: [],
       plugins: [],
       root,
       vitehubConfigResolved: true,

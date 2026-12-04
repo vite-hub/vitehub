@@ -9,24 +9,29 @@ icon: i-lucide-arrow-right-left
 
 A build that sets a removed `console` option fails with `VITE_HUB_B0020`, and the message names the fix.
 
-## Run the codemods
+## Change the config and code
 
-If your app used `console.mcpClient`, [revoke its old OAuth grants](#move-from-the-app-mcp-client) before you run these codemods.
+::copy-prompt
+Wait before upgrading if the app used `console.mcpClient`: keep its client, key and KV records until I confirm all old OAuth connections are disconnected. Then make the config and code changes and follow the sections after them in https://vitehub.dev/docs/console/migrate#change-the-config-and-code
+::
 
-`vitehub migrate` makes the config and code changes on this page that it can make safely:
+If your app used `console.mcpClient`, [revoke its old OAuth grants](#move-from-the-app-mcp-client) before you upgrade.
 
-```bash [Terminal]
-pnpm vitehub migrate --dry-run
-pnpm vitehub migrate
-```
+Make these config and code changes by hand:
 
-- `vitehub-options` removes `console.pill`, `mcpClient`, `embed`, `mcp`, `origins`, `signInPage` and `auth: 'token'`. When no option stays, it writes `console: true` (`console: {}` in a Nuxt environment override). It moves `console.databaseUrl`, `observations` and `retention` to `agent: { invocations }` only when it can preserve the effective journal. In Nuxt apps with layers, check the merged options and move these settings by hand.
-- `console-out-of-app` removes the `via === 'page'` branch of `console.authorize` and the `ConsolePageAuthorizeContext` import.
-- `runtime-contracts` reports imports of `vite-hub/console/mcp-client`.
+- Remove `console.pill`, `mcpClient`, `embed`, `mcp`, `origins`, `signInPage` and `auth: 'token'`. When no option stays, write `console: true` (`console: {}` in a Nuxt environment override).
+- Move `console.databaseUrl`, `observations` and `retention` to `agent: { invocations }`. In Nuxt apps with layers, check the merged options first.
+- Remove the `via === 'page'` branch of `console.authorize` and the `ConsolePageAuthorizeContext` import.
+- Replace each import of `vite-hub/console/mcp-client`.
+- Change `console.auth: 'app'` and Console Auth, and remove each env or Wrangler line that sets `VITEHUB_CONSOLE_MCP_KEY`.
 
-The report lists what you must change by hand, such as `console.auth: 'app'`, Console Auth, and each env or Wrangler line that sets `VITEHUB_CONSOLE_MCP_KEY`. The codemods do not change a database. Run the SQL in [Remove the Site access data](#remove-the-site-access-data) and [Drop the usage tables](#drop-the-usage-tables) yourself. See [Upgrade ViteHub](/docs/codemods/upgrade-vitehub).
+Your database does not change by itself. Run the SQL in [Remove the Site access data](#remove-the-site-access-data) and [Drop the usage tables](#drop-the-usage-tables) yourself.
 
 ## Move from auth: "app" or Console Auth
+
+::copy-prompt
+Remove `auth`, `origins`, `mcp` and `signInPage` from the `console` option of this app, move checks of the person to `console.authorize`, and remove `consoleMcpOAuth()`. Follow https://vitehub.dev/docs/console/migrate#move-from-auth-app-or-console-auth
+::
 
 Apps no longer sign people in to the Console. `console: { auth: 'app' }`, Console Auth (`auth: { ... }` with a server file, GitHub or Cloudflare Access), `auth: 'token'`, `console.origins`, `console.mcp`, `console.signInPage` and `console.embed` are removed, and so are `/_vitehub/mcp`, `/_vitehub/sign-in`, `/_vitehub/api/auth/**`, `/_vitehub/env/manage` and the Console's OAuth discovery.
 
@@ -43,6 +48,10 @@ App Auth access routes such as `/_vitehub/**` or `/**` no longer cover `POST /_v
 Live Content editing, the preview pane of a Content page, Env management and the Connections connect flow needed the app session, so they are not in the Console. **Preview** opens the page in a new tab of the app instead, see [Impersonation and Content preview](/docs/console/site-access#impersonation-and-content-preview).
 
 ## Remove the Console link check
+
+::copy-prompt
+Remove `console.pill` and the `via === 'page'` branch of `console.authorize` from this app, and set `console: true` when no Console option stays. Follow https://vitehub.dev/docs/console/migrate#remove-the-console-link-check
+::
 
 Apps do not add the Console link to their pages. The Comments pill loads its **Console** segment from the ViteHub Console, and the Console checks the person and the team. `console.pill` is removed, and `console.authorize` no longer gets `via: 'page'`. The `ConsolePageAuthorizeContext` type is removed too.
 
@@ -97,6 +106,10 @@ Apps do not add the Console link to their pages. The Comments pill loads its **C
 An app without Comments that the Console links gets the [Hosted Comments](/docs/comments/configure#add-hosted-comments) pill, and `/_vitehub` sends the browser back to the page with `?vitehub`. With `comments: false`, `/_vitehub` opens the app in the Console at `https://console.vitehub.dev`.
 
 ## Remove the Site access data
+
+::copy-prompt
+Write the Site access cleanup SQL for the database of this app to `site-access-cleanup.sql`, and show me the `vitehub database sql` commands that run it. Follow https://vitehub.dev/docs/console/migrate#remove-the-site-access-data
+::
 
 Site access now lives in the ViteHub Console. New Site access sign-ins use a token signed by the Console and do not create an app Auth user or session. Earlier releases left data in the app Database:
 
@@ -154,7 +167,7 @@ WHERE EXISTS (
 :::
 ::
 
-Save the SQL for your database in a file, and run it with [`vitehub database sql`](/docs/database/configure#run-sql-and-drop-tables). Add `--database <name>` when Auth uses a Database that is not the default one:
+Save the SQL for your database in a file, and run it with [`vitehub database sql`](/docs/database/manage-data#run-sql-and-drop-tables). Add `--database <name>` when Auth uses a Database that is not the default one:
 
 ```bash [Terminal]
 cat site-access-cleanup.sql | pnpm vitehub database sql
@@ -165,9 +178,13 @@ The SQL keeps the other roles of a member, such as `admin` or `user`, as they ar
 
 ## Drop the usage tables
 
+::copy-prompt
+Write `drop-console-usage.sql` for the Agent journal of this app, and show me the command that runs it once every running instance has the usage-index removal. Follow https://vitehub.dev/docs/console/migrate#drop-the-usage-tables
+::
+
 The Console kept an index of Agent usage next to the Agent Invocation journal. [The usage-index removal (#5409)](https://github.com/vite-hub/vitehub/pull/5409) switches those builds to reading usage directly from the journal. The old triggers still run on journal changes until you drop them.
 
-Run this SQL only after every running instance that uses the journal runs a build containing the usage-index removal. Upgrading to a build that contains only the Console migration codemods is not enough. A build that still uses the index can fail or recreate the tables after the drop.
+Run this SQL only after every running instance that uses the journal runs a build containing the usage-index removal. Upgrading the config alone is not enough. A build that still uses the index can fail or recreate the tables after the drop.
 
 ```sql [drop-console-usage.sql]
 DROP TRIGGER IF EXISTS "vitehub_console_usage_v2_insert";
@@ -187,13 +204,21 @@ The index was only on SQLite, libSQL and D1 journals, so a Postgres journal need
 
 ## Move from the MCP of the app
 
+::copy-prompt
+Remove `console.mcp` and `consoleMcpOAuth()` from this app, and point my agents at the ViteHub MCP of the Console. Follow https://vitehub.dev/docs/console/migrate#move-from-the-mcp-of-the-app
+::
+
 The per-app Console MCP at `/_vitehub/mcp`, with OAuth from `consoleMcpOAuth()`, is removed. Connect the agent to `https://console.vitehub.dev/mcp/account`, link the app in the Console, and remove `consoleMcpOAuth()` and `console.mcp`.
 
 ## Move from the app MCP client
 
+::copy-prompt
+Remove `console.mcpClient` and `VITEHUB_CONSOLE_MCP_KEY` from this app after I disconnect its old OAuth connections, and remove `@modelcontextprotocol/sdk` if nothing else uses it. Follow https://vitehub.dev/docs/console/migrate#move-from-the-app-mcp-client
+::
+
 `console.mcpClient` is removed, and so are `vite-hub/console/mcp-client`, `VITEHUB_CONSOLE_MCP_KEY` and the `/_vitehub/mcp-client/callback` page. The [MCP client section](/docs/console/mcp-client) now runs on the ViteHub Console server and keeps its connections there.
 
-Upgrading does not revoke the app's old OAuth grants. Before you upgrade or run the codemods, open the old app MCP client and select **Disconnect** for each OAuth connection. Keep `VITEHUB_CONSOLE_MCP_KEY` and the old KV records in place until you finish. The old client asks the OAuth provider to revoke the saved tokens if the provider supports it.
+Upgrading does not revoke the app's old OAuth grants. Before you upgrade, open the old app MCP client and select **Disconnect** for each OAuth connection. Keep `VITEHUB_CONSOLE_MCP_KEY` and the old KV records in place until you finish. The old client asks the OAuth provider to revoke the saved tokens if the provider supports it.
 
 If you already upgraded or **Disconnect** could not revoke the tokens, follow the OAuth provider's revocation instructions, if available. The ViteHub Console cannot list or revoke the app's old connections.
 
@@ -202,9 +227,13 @@ If you already upgraded or **Disconnect** could not revoke the tokens, follow th
 3. Remove `@modelcontextprotocol/sdk` from the app if nothing else uses it.
 4. Connect again in the Console. When an MCP server needs a fixed OAuth callback, register `<console origin>/mcp-client/callback`, such as `https://console.vitehub.dev/mcp-client/callback`.
 
-Apps also stop serving the ViteHub skill at `/_vitehub/.well-known/skills`. Install it [from the Console](/docs/getting-started/ai-resources/agent-instructions-skills#install-from-the-console).
+Apps also stop serving the ViteHub skill at `/_vitehub/.well-known/skills`. ViteHub does not publish a skill anymore. See [AI resources](/docs/getting-started/ai-resources) for the docs MCP server and raw Markdown pages.
 
 ## Move from one-time links
+
+::copy-prompt
+Move any route of this app on `/_vitehub/site` to another path, and replace checks of the removed `CONSOLE_TICKET_*` codes with `CONSOLE_SITE_TOKEN_REFUSED`. Follow https://vitehub.dev/docs/console/migrate#move-from-one-time-links
+::
 
 Impersonation and Content preview no longer use one-time links. `GET /_vitehub/rpc?ticket=` is removed, and the app no longer keeps tickets in Better Auth's verification table or in its KV store. The Console now signs an `impersonate` or `preview` token for 60 seconds, and the app checks it at `/_vitehub/site`, as it checks [Site access](/docs/console/site-access#impersonation-and-content-preview). An app without Comments serves `/_vitehub/site` too.
 
@@ -214,8 +243,16 @@ Impersonation and Content preview no longer use one-time links. `GET /_vitehub/r
 
 ## Use a self-hosted Console
 
+::copy-prompt
+Set `console.url` in this app to the origin of my self-hosted Console. Follow https://vitehub.dev/docs/console/migrate#use-a-self-hosted-console
+::
+
 Apps link to `https://console.vitehub.dev`. Set [`console.url`](/docs/console/get-started#self-host-the-console) to send `/_vitehub`, Console links, the Site access sign-in and the Comments pill to your own Console.
 
 ## Move the Agent journal options
 
-`console.databaseUrl`, `console.observations` and `console.retention` now fail the build with `VITE_HUB_B0020`, and `VITEHUB_CONSOLE_DATABASE_URL` fails the server with `AGENT_R1032`. Set `agent: { invocations: { databaseUrl, observations, retention } }` and `VITEHUB_AGENT_INVOCATIONS_DATABASE_URL` instead. The old journal lived at `.vitehub/data/console.sqlite`: to keep its records, set `databaseUrl` to that file, or pass it to [`vitehub agent invocations`](/docs/agents/invocation-storage#inspect-and-maintain-from-the-cli) with `--database`.
+::copy-prompt
+Move journal options and URL to Agent invocations, keep `file:.vitehub/data/console.sqlite` if used, and move `VITEHUB_CONSOLE_DATABASE_AUTH_TOKEN` to `VITEHUB_AGENT_INVOCATIONS_DATABASE_AUTH_TOKEN` if set without exposing it. Follow https://vitehub.dev/docs/console/migrate#move-the-agent-journal-options
+::
+
+`console.databaseUrl`, `console.observations` and `console.retention` now fail the build with `VITE_HUB_B0020`, and `VITEHUB_CONSOLE_DATABASE_URL` fails the server with `AGENT_R1032`. Set `agent: { invocations: { databaseUrl, observations, retention } }` and `VITEHUB_AGENT_INVOCATIONS_DATABASE_URL` instead. For authenticated libSQL, move the old `VITEHUB_CONSOLE_DATABASE_AUTH_TOKEN` value to `VITEHUB_AGENT_INVOCATIONS_DATABASE_AUTH_TOKEN` in the app's secrets. The old default journal lived at `.vitehub/data/console.sqlite`: to keep its records, set `databaseUrl` to `file:.vitehub/data/console.sqlite`, or pass the file to [`vitehub agent invocations`](/docs/agents/invocation-storage#inspect-and-maintain-from-the-cli) with `--database`.

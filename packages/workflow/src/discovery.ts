@@ -1,7 +1,8 @@
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
+import { existsSync, readdirSync, statSync } from "node:fs"
 import { relative } from "node:path"
 
 import { normalize, resolve } from "pathe"
+import { flatAgentProjectSourceRoot } from "@vite-hub/internal/build/colocated-agent-files"
 
 import {
   createDirectoryDefinitionSource,
@@ -16,7 +17,8 @@ import {
   resolveDefinitionScanRoots,
   sortDefinitions,
 } from "@vite-hub/internal/definition-catalog"
-import { maskLiterals, scanModule } from "@vite-hub/internal/build/scan-module"
+import { maskLiterals, scanModuleText } from "@vite-hub/internal/build/scan-module"
+import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
 
 import type { DiscoveredWorkflowDefinition } from "./types.ts"
 
@@ -130,7 +132,7 @@ function resolveAgentReExport(file: string, source: string, masked: string): str
 }
 
 function maskSourceLiterals(source: string, file: string): string {
-  return maskLiterals(scanModule(source, file))
+  return deriveFromSource("masked-literals", file, source, () => maskLiterals(scanModuleText(source, file)))
 }
 
 function isFolderAgentImplementationTarget(file: string): boolean {
@@ -143,7 +145,7 @@ function isFolderAgentImplementationTarget(file: string): boolean {
 function extractAgentRuntime(file: string, seen = new Set<string>()): { masked?: string, raw?: string } | undefined {
   if (seen.has(file)) return undefined
   seen.add(file)
-  const source = readFileSync(file, "utf8")
+  const source = readSourceText(file)
   const masked = maskSourceLiterals(source, file)
   const start = findAgentObjectStart(source, masked)
   if (start === undefined) {
@@ -203,7 +205,7 @@ function extractAgentWorkflowName(file: string, fallbackName: string): string | 
   if (/^false(?:\s+as\s+const)?$/.test(runtime.masked || "")) return undefined
   const shorthand = /^([A-Za-z_$][\w$]*)$/.exec(runtime.masked || "")?.[1]
   if (shorthand) {
-    const source = readFileSync(file, "utf8")
+    const source = readSourceText(file)
     const masked = maskSourceLiterals(source, file)
     const declaration = new RegExp(`\\b(?:const|let|var)\\s+${shorthand}\\s*(?::(?:=>|[^=])*?)?=\\s*`).exec(masked)
     if (declaration) {
@@ -291,11 +293,11 @@ function discoverSuffixAgentWorkflowDefinitions(roots: string[]): DiscoveredWork
   })
 }
 
-function discoverFlatServerAgentWorkflowDefinitions(scanDirs: string[]): DiscoveredWorkflowDefinition[] {
+function discoverFlatServerAgentWorkflowDefinitions(scanDirs: string[], projectRoot: string): DiscoveredWorkflowDefinition[] {
   const folderAgentFiles = scanDirs.flatMap(scanDir => findFolderAgentFiles(resolve(scanDir, "agents")))
   const folderAgentDirs = new Set(folderAgentFiles.map(file => normalize(resolve(file, ".."))))
   const folderAgentTargets = new Set(folderAgentFiles.flatMap((file) => {
-    const source = readFileSync(file, "utf8")
+    const source = readSourceText(file)
     const target = resolveAgentReExport(file, source, maskSourceLiterals(source, file))
     const relativeTarget = target && normalize(relative(resolve(file, ".."), target))
     return target && relativeTarget && relativeTarget !== ".." && !relativeTarget.startsWith("../") && isFolderAgentImplementationTarget(target)
@@ -331,7 +333,9 @@ function discoverFlatServerAgentWorkflowDefinitions(scanDirs: string[]): Discove
     }),
   ]).flatMap((definition) => {
     const workflowDefinition = toAgentWorkflowDefinition(definition.handler, definition.name)
-    return workflowDefinition ? [workflowDefinition] : []
+    if (!workflowDefinition) return []
+    const sourceRootDir = flatAgentProjectSourceRoot(definition.handler, scanDirs[0], projectRoot)
+    return [{ ...workflowDefinition, ...(sourceRootDir ? { sourceRootDir } : {}) }]
   })
 }
 
@@ -342,7 +346,7 @@ function discoverConfiguredServerAgentWorkflowDefinitions(scanDirs: string[]): D
     const agentsDir = resolve(scanDir, "agents")
     const files = findFolderAgentFiles(agentsDir)
     const targets = new Set(files.flatMap((file) => {
-      const source = readFileSync(file, "utf8")
+      const source = readSourceText(file)
       const target = resolveAgentReExport(file, source, maskSourceLiterals(source, file))
       const relativeTarget = target && normalize(relative(resolve(file, ".."), target))
       return target && relativeTarget && relativeTarget !== ".." && !relativeTarget.startsWith("../") ? [normalize(target)] : []
@@ -363,11 +367,11 @@ function discoverConfiguredServerAgentWorkflowDefinitions(scanDirs: string[]): D
   return sortDefinitions(definitions)
 }
 
-function discoverAgentWorkflowDefinitions(roots: string[], serverScanDirs: string[]): DiscoveredWorkflowDefinition[] {
+function discoverAgentWorkflowDefinitions(roots: string[], serverScanDirs: string[], projectRoot: string): DiscoveredWorkflowDefinition[] {
   return mergeDefinitions(
     "agent workflow",
     discoverSuffixAgentWorkflowDefinitions(roots),
-    discoverFlatServerAgentWorkflowDefinitions(serverScanDirs),
+    discoverFlatServerAgentWorkflowDefinitions(serverScanDirs, projectRoot),
     discoverConfiguredServerAgentWorkflowDefinitions(serverScanDirs),
   )
 }
@@ -422,7 +426,7 @@ function discoverFlatServerWorkflowDefinitions(scanDirs: string[], source: NonNu
 }
 
 export function discoverWorkflowDefinitions(options:
-  | { mode?: "vite-suffix" | "standalone", rootDir: string, scanDirs?: string[], serverDirs?: string[] }
+  | { mode?: "vite-suffix" | "standalone", projectRoot?: string, rootDir: string, scanDirs?: string[], serverDirs?: string[] }
   | { mode: "server-workflows", scanDirs: string[] }
 ): DiscoveredWorkflowDefinition[] {
   if (options.mode === "server-workflows") {
@@ -446,6 +450,6 @@ export function discoverWorkflowDefinitions(options:
     ]),
     discoverFlatServerWorkflowDefinitions(serverScanDirs, "server-workflows"),
     folderDefinitions,
-    options.mode === "standalone" ? [] : discoverAgentWorkflowDefinitions(roots, serverScanDirs),
+    options.mode === "standalone" ? [] : discoverAgentWorkflowDefinitions(roots, serverScanDirs, options.projectRoot ?? options.rootDir),
   )
 }

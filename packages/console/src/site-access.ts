@@ -6,6 +6,7 @@ import { decodeConsoleBase64url, encodeConsoleBase64url } from "@vite-hub/intern
 import { userAgentDevice } from "@vite-hub/internal/runtime/user-agent"
 import { isSiteTokenKind, readSiteTokenTarget, signSiteToken, siteTokenUrl } from "@vite-hub/internal/site-token"
 
+import { isPasskeyEmail } from "./accounts.ts"
 import { consoleProjects } from "./projects.ts"
 
 import type { ConsoleSigningKey } from "@vite-hub/internal/console-signature"
@@ -158,7 +159,8 @@ async function isTeamMember(db: ConsoleDatabase, teamId: string, userId: string)
 async function personOf(db: ConsoleDatabase, userId: string): Promise<ConsoleSitePerson | undefined> {
   const [row] = await db.select({ email: authUser.email, image: authUser.image, name: authUser.name }).from(authUser).where(eq(authUser.id, userId)).limit(1)
   if (!row) return undefined
-  return { id: userId, name: row.name || row.email, email: row.email, ...(row.image ? { image: row.image } : {}) }
+  const email = isPasskeyEmail(row.email) ? undefined : row.email
+  return { id: userId, name: row.name || email || "Member", ...(email ? { email } : {}), ...(row.image ? { image: row.image } : {}) }
 }
 
 /** The person of a member of the project's team, or `undefined` when they are no member. */
@@ -317,16 +319,20 @@ export function createConsoleSiteStore(db: ConsoleDatabase, projectId: string, s
         .leftJoin(authUser, eq(authUser.id, consoleSiteGrants.userId))
         .where(and(inProject(consoleSiteGrants), inSurface, isNull(consoleSiteGrants.revokedAt), gt(consoleSiteGrants.expiresAt, Date.now())))
         .orderBy(desc(consoleSiteGrants.lastSeenAt))
-      return rows.map(({ grant, email, image, userName }) => ({
-        id: grant.id,
-        kind: grant.kind === "member" ? "member" : "guest",
-        person: { id: grant.userId ?? grant.id, name: userName || grant.name, ...(grant.kind === "member" && email ? { email } : {}), ...(grant.kind === "member" && image ? { image } : {}) },
-        grants: grant.roles,
-        device: grant.device,
-        createdAt: iso(grant.createdAt),
-        lastSeenAt: iso(grant.lastSeenAt),
-        expiresAt: iso(grant.expiresAt),
-      }))
+      return rows.map(({ grant, email, image, userName }) => {
+        const isMember = grant.kind === "member"
+        const name = userName || (isMember && isPasskeyEmail(grant.name) ? "Member" : grant.name)
+        return {
+          id: grant.id,
+          kind: isMember ? "member" : "guest",
+          person: { id: grant.userId ?? grant.id, name, ...(isMember && email && !isPasskeyEmail(email) ? { email } : {}), ...(isMember && image ? { image } : {}) },
+          grants: grant.roles,
+          device: grant.device,
+          createdAt: iso(grant.createdAt),
+          lastSeenAt: iso(grant.lastSeenAt),
+          expiresAt: iso(grant.expiresAt),
+        }
+      })
     },
     async revoke(id) {
       const [revoked] = await db.update(consoleSiteGrants).set({ revokedAt: Date.now() })

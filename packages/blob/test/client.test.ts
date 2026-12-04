@@ -41,7 +41,6 @@ describe("uploadFiles", () => {
     expect(init.method).toBe("POST")
     expect(new Headers(init.headers).get("authorization")).toBe("Bearer t")
     expect(init.body).toBeInstanceOf(FormData)
-    // SAFETY: The assertion above narrows the request body to FormData.
     expect((init.body as FormData).getAll("attachments")).toHaveLength(2)
   })
 

@@ -10,7 +10,7 @@ import { getResolvedFeatureOptions, VITEHUB_FEATURES } from "@vite-hub/internal/
 
 import { hubDatabase } from "../src/nuxt.ts"
 import { resolveConfigValue } from "../src/config-value.ts"
-import { resolveRuntimeCloudflareConfig } from "../src/internal/cloudflare.ts"
+import { resolveRuntimeCloudflareConfig } from "../src/internal/cloudflare-config.ts"
 import { runtimeConfig } from "../src/runtime/definition-config.ts"
 import { createUseDatabase } from "../src/runtime/use-database.ts"
 import type { ResolvedDBViteConfig } from "../src/types.ts"
@@ -59,7 +59,6 @@ function createNuxt(options: Record<string, unknown>) {
       options,
       hook(name: string, callback: (value: Record<string, unknown>) => Promise<void> | void) {
         if (name === "builder:watch") {
-          // SAFETY: Nuxt supplies the native builder:watch event and file path to this callback.
           watchHooks.push(callback as unknown as (event: string, path: string) => Promise<void> | void)
           return
         }
@@ -181,7 +180,7 @@ describe("Database Nuxt integration", () => {
           ],
         },
       },
-      modules: [expect.any(Function), expect.any(Function), expect.any(Function)],
+      modules: [expect.any(Function), expect.any(Function)],
       exportConditions: ["vitehub-hosted", "workerd"],
       handlers: [
         {
@@ -514,6 +513,7 @@ describe("Database Nuxt integration", () => {
       } as NitroConfig)
       return {
         rootDir,
+        serverDir: nitro.options.output.serverDir,
         async compile() {
           try {
             await nitro.hooks.callHook("compiled", nitro)
@@ -529,6 +529,24 @@ describe("Database Nuxt integration", () => {
     type NitroConfig = NonNullable<Parameters<typeof import("nitro/builder")["createNitro"]>[0]>
 
     const generated = { binding: "DB", database_id: "content-id", database_name: "content-db", migrations_dir: ".vitehub/database/migrations/DB" }
+
+    it("rejects a project-only binding that shares a managed migration directory before staging SQL", async () => {
+      const { compile, rootDir, serverDir } = await writeWrangler(
+        { d1_databases: [{ binding: "LEGACY", database_name: "legacy-db" }] },
+        { d1_databases: [{ binding: "DB", database_id: "content-id", database_name: "content-db", migrations_dir: "migrations" }] },
+        { databaseId: undefined },
+      )
+      try {
+        const source = join(rootDir, "server/databases/default/migrations")
+        await mkdir(source, { recursive: true })
+        await writeFile(join(source, "0001_init.sql"), "SELECT 1;\n")
+        await expect(compile()).rejects.toMatchObject({ code: "DATABASE_D1_MIGRATIONS_DIR_OVERLAP" })
+        await expect(readFile(join(serverDir, "migrations/0001_init.sql"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+      }
+      finally {
+        await rm(rootDir, { force: true, recursive: true })
+      }
+    })
 
     it.each([
       ["a full entry", { binding: "DB", database_id: "content-id", database_name: "content-db" }],
@@ -750,23 +768,27 @@ describe("Database Nuxt integration", () => {
     }
   })
 
-  it.each([undefined, "custom-migrations"])("stages late inherited migrations in the accepted Wrangler directory: %s", async (migrationsDir) => {
+  it.each([
+    { owned: false, migrationsDir: undefined },
+    { owned: false, migrationsDir: "custom-migrations" },
+    { owned: true, migrationsDir: "custom-migrations" },
+  ])("stages migrations in the accepted Wrangler directory: $migrationsDir (owned: $owned)", async ({ owned, migrationsDir }) => {
     const rootDir = await mkdtemp(join(process.cwd(), ".vitest-nuxt-late-d1-"))
     try {
       await writeFile(join(rootDir, "package.json"), '{"private":true,"type":"module"}')
       const { hooks, nuxt } = createNuxt({ dev: false, rootDir, vite: {} })
-      await hubDatabase({ driver: "cloudflare", databaseName: "existing" })(undefined, nuxt)
+      await hubDatabase(owned ? {} : { driver: "cloudflare", databaseName: "existing" })(undefined, nuxt)
       const directory = join(rootDir, "server/databases/default")
       await mkdir(join(directory, "migrations"), { recursive: true })
       const definition = join(rootDir, "contributed.ts")
-      await writeFile(definition, "export default defineDatabase({ schema: {} })")
+      await writeFile(definition, `export default defineDatabase({ ${owned ? "cloudflare: { databaseName: 'existing' }," : ""} schema: {} })`)
       ;(nuxt.options.vite as { plugins: unknown[] }).plugins.push({ name: "late-module", vitehub: { databases: [{ name: "default", definition }] } })
       await writeFile(join(directory, "migrations/0001.sql"), "SELECT 1;")
       // Drizzle Kit 1.0 writes a folder per migration. Wrangler reads flat files, so the build writes `0000_init.sql`, the name that Drizzle Kit 0.x gave it.
       await mkdir(join(directory, "migrations/20261109120000_init"), { recursive: true })
       await writeFile(join(directory, "migrations/20261109120000_init/migration.sql"), "CREATE TABLE notes (id integer);")
       await writeFile(join(directory, "migrations/20261109120000_init/snapshot.json"), "{}")
-      const binding = { binding: "DB", database_id: "existing-id", database_name: "existing", migrations_dir: migrationsDir }
+      const binding = { binding: "DB", database_id: "existing-id", database_name: "existing", migrations_dir: migrationsDir, migrations_pattern: "nested/*.sql" }
       const config: Record<string, unknown> = { preset: "cloudflare_module", cloudflare: { wrangler: { d1_databases: [binding, { binding: "HOST_A", database_id: "a", database_name: "a" }, { binding: "HOST_B", database_id: "b", database_name: "b" }] } } }
       await callHook(hooks, "nitro:config", config)
       const callbacks: Array<() => Promise<void>> = []
@@ -777,6 +799,8 @@ describe("Database Nuxt integration", () => {
       await Promise.all(callbacks.map(callback => callback()))
       const finalBinding = (config.cloudflare as { wrangler: { d1_databases: Array<{ migrations_dir: string }> } }).wrangler.d1_databases[0]!
       expect(finalBinding.migrations_dir).toBe(migrationsDir ?? ".vitehub/database/migrations/DB")
+      expect(finalBinding).toMatchObject({ database_id: "existing-id" })
+      expect(finalBinding).not.toHaveProperty("migrations_pattern")
       await expect(readFile(join(rootDir, ".output/server", finalBinding.migrations_dir, "0001.sql"), "utf8")).resolves.toBe("SELECT 1;")
       expect((await readdir(join(rootDir, ".output/server", finalBinding.migrations_dir))).toSorted()).toEqual(["0000_init.sql", "0001.sql"])
       await expect(readFile(join(rootDir, ".output/server", finalBinding.migrations_dir, "0000_init.sql"), "utf8")).resolves.toBe("CREATE TABLE notes (id integer);")
@@ -850,6 +874,30 @@ describe("Database Nuxt integration", () => {
       const config = { preset: "cloudflare_module", cloudflare: { wrangler: { d1_databases: [{ binding: "DB", database_id: "content-id", database_name: "content" }] } } }
       await expect(callHook(hooks, "nitro:config", config)).resolves.toBeUndefined()
       expect(config.cloudflare.wrangler.d1_databases).toHaveLength(1)
+    }
+    finally {
+      await rm(rootDir, { recursive: true, force: true })
+    }
+  })
+
+  it("fails a drizzle-postgres build on an autodetected Cloudflare preset", async () => {
+    const rootDir = await mkdtemp(join(process.cwd(), ".vitest-nuxt-drizzle-postgres-host-"))
+    try {
+      await writeFile(join(rootDir, "package.json"), '{"private":true,"type":"module"}')
+      await mkdir(join(rootDir, "server/databases"), { recursive: true })
+      await writeFile(join(rootDir, "server/databases/default.ts"), "export default defineDatabase({ dialect: 'postgresql', driver: 'drizzle-postgres', schema: {} })\n")
+      const runModules = async (preset: string) => {
+        const { hooks, nuxt } = createNuxt({ dev: false, rootDir, vite: {} })
+        await hubDatabase()(undefined, nuxt)
+        // No preset yet: Nitro autodetects the host after nitro:config.
+        const nitroConfig: Record<string, unknown> = {}
+        await callHook(hooks, "nitro:config", nitroConfig)
+        for (const module of nitroConfig.modules as Array<(nitro: unknown) => unknown>) {
+          await module({ hooks: { hook: () => {} }, options: { preset, alias: {}, plugins: [], output: { serverDir: join(rootDir, ".output/server") } } })
+        }
+      }
+      await expect(runModules("cloudflare_module")).rejects.toMatchObject({ code: "DATABASE_DRIVER_HOST_UNSUPPORTED" })
+      await expect(runModules("node_server")).resolves.toBeUndefined()
     }
     finally {
       await rm(rootDir, { recursive: true, force: true })
@@ -933,8 +981,6 @@ describe("Database Nuxt integration", () => {
   it.each([
     ["default", { databaseId: "configured-id" }, "DATABASE_MISSING_D1_RESOURCE", "cloudflare.databaseName"],
     ["orders", { databaseId: "configured-id" }, "DATABASE_MISSING_D1_RESOURCE", "cloudflare.databaseName"],
-    ["default", { databaseName: "configured-db" }, "DATABASE_MISSING_D1_RESOURCE", "cloudflare.databaseId"],
-    ["orders", { databaseName: "configured-db" }, "DATABASE_MISSING_D1_RESOURCE", "cloudflare.databaseId"],
   ] as const)("rejects incomplete D1 Definition %s with %j before Vite builds", async (name, cloudflare, code, missing) => {
     const rootDir = await mkdtemp(join(process.cwd(), ".vitest-nuxt-incomplete-d1-"))
     try {
@@ -949,6 +995,27 @@ describe("Database Nuxt integration", () => {
         code,
         why: expect.stringContaining(missing),
       })
+    }
+    finally {
+      await rm(rootDir, { recursive: true, force: true })
+    }
+  })
+
+  it.each([["default", "DB"], ["orders", "DB_ORDERS"]])("writes the D1 binding of Definition %s with only a databaseName and no database_id", async (name, binding) => {
+    const rootDir = await mkdtemp(join(process.cwd(), ".vitest-nuxt-named-d1-"))
+    try {
+      await writeFile(join(rootDir, "package.json"), '{"private":true,"type":"module"}')
+      const definition = join(rootDir, "server/databases", name, "index.ts")
+      await mkdir(dirname(definition), { recursive: true })
+      await writeFile(definition, `export default defineDatabase({ name: '${name}', cloudflare: { databaseName: 'configured-db' }, schema: {} })\n`)
+      const { hooks, nuxt } = createNuxt({ dev: false, rootDir, vite: {} })
+      await hubDatabase({ driver: "cloudflare" })(undefined, nuxt)
+      const config: { cloudflare?: { wrangler?: { d1_databases?: unknown } }, preset: string } = { preset: "cloudflare_module" }
+      await callHook(hooks, "nitro:config", config)
+
+      expect(config.cloudflare?.wrangler?.d1_databases).toEqual([
+        { binding, database_name: "configured-db", migrations_dir: `.vitehub/database/migrations/${binding}` },
+      ])
     }
     finally {
       await rm(rootDir, { recursive: true, force: true })
@@ -982,7 +1049,6 @@ describe("Database Nuxt integration", () => {
     it.each([
       ["no cloudflare options", {}],
       ["only a databaseId", { databaseId: "configured-id" }],
-      ["only a databaseName", { databaseName: "configured-db" }],
     ])("writes types for a D1 Definition with %s before resources exist and keeps the build check", async (_case, cloudflare) => {
       const rootDir = await mkdtemp(join(process.cwd(), ".vitest-nuxt-prepare-d1-"))
       try {
@@ -1064,14 +1130,13 @@ describe("Database Nuxt integration", () => {
   })
 
   it.each([
-    ["the former \"d1\"", "d1", "renamed this driver to \"cloudflare\"", "npx @vite-hub/codemods driver-key"],
+    ["the former \"d1\"", "d1", "renamed this driver to \"cloudflare\"", "Set `database: { driver: \"cloudflare\" }`."],
     ["an unknown driver", "libsql", "is not a Database driver", "Set `database.driver` to \"cloudflare\""],
   ])("rejects %s as the Database driver before the build", async (_case, driver, why, fix) => {
     const rootDir = await mkdtemp(join(process.cwd(), ".vitest-nuxt-driver-"))
     try {
       await writeFile(join(rootDir, "package.json"), '{"private":true,"type":"module"}')
       const { nuxt } = createNuxt({ dev: false, rootDir, vite: {} })
-      // SAFETY: An app config without types, such as a JavaScript config or `as never`, passes any driver.
       const options = { databaseId: "id", databaseName: "anki", driver } as unknown as Parameters<typeof hubDatabase>[0]
       await expect(hubDatabase(options)(undefined, nuxt)).rejects.toMatchObject({
         code: "DATABASE_UNKNOWN_DRIVER",
@@ -1182,7 +1247,7 @@ describe("Database Nuxt integration", () => {
     delete process.env.VITEHUB_TEST_NATIVE_APP_NAME
     const inherited = access === "inherited"
     const http = access === "http" || access === "vercel"
-    const cloudflare = inherited ? "" : `binding: 'APP_DB', databaseId: ${access === "missing-name" ? "'application-id'" : "process.env.VITEHUB_TEST_NATIVE_APP_ID"}, databaseName: ${access === "missing-name" ? "process.env.VITEHUB_TEST_NATIVE_APP_NAME" : "'application-db'"}, ${http ? "http: true," : ""}`
+    const cloudflare = inherited ? "" : `binding: '${access === "libsql" ? "DB" : "APP_DB"}', databaseId: ${access === "missing-name" ? "'application-id'" : "process.env.VITEHUB_TEST_NATIVE_APP_ID"}, databaseName: ${access === "missing-name" ? "process.env.VITEHUB_TEST_NATIVE_APP_NAME" : "'application-db'"}, ${http ? "http: true," : ""}`
     try {
       await mkdir(dirname(definition), { recursive: true })
       await writeFile(definition, `export default defineDatabase({ cloudflare: { ${cloudflare} }, ${access === "libsql" ? "connection: { url: 'libsql://application.example' }," : ""} schema: {} })\n`)
@@ -1193,7 +1258,7 @@ describe("Database Nuxt integration", () => {
       const { hooks, nuxt } = createNuxt({ dev: false, rootDir, vite: {} })
       await hubDatabase({ ...(inherited ? {} : { databaseId: "content-id" }), databaseName: "content-db", driver: "cloudflare" })(undefined, nuxt)
       const nitroConfig = { cloudflare: { wrangler: { d1_databases: [{ binding: "DB", database_id: "content-id", database_name: "content-db" }] } }, output: { serverDir: join(rootDir, ".output/server") }, preset: access === "vercel" ? "vercel" : "cloudflare_module" }
-      if (access === "missing-id" || access === "missing-name") {
+      if (access === "missing-name") {
         await expect(callHook(hooks, "nitro:config", nitroConfig)).rejects.toMatchObject({ code: "DATABASE_MISSING_D1_RESOURCE" })
         await expect(readFile(join(rootDir, ".vitehub/database/cloudflare-runtime.mjs"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
         return
@@ -1202,8 +1267,9 @@ describe("Database Nuxt integration", () => {
       const plugin = (nuxt.options.vite as { plugins: Array<Plugin & { nitro: { setup: (nitro: unknown) => void } }> }).plugins[0]!
       await (plugin.configResolved as (config: unknown) => Promise<void>)({ [VITEHUB_FEATURES]: { database: getResolvedFeatureOptions(nuxt.options.vite as object, "database") }, root: rootDir })
       plugin.nitro.setup({ hooks: { hook() {} }, options: nitroConfig })
-      expect(nitroConfig.cloudflare.wrangler.d1_databases).toHaveLength(access === "provisioned-id" ? 2 : 1)
+      expect(nitroConfig.cloudflare.wrangler.d1_databases).toHaveLength(access === "provisioned-id" || access === "missing-id" ? 2 : 1)
       if (access === "provisioned-id") expect(nitroConfig.cloudflare.wrangler.d1_databases[1]).toMatchObject({ binding: "APP_DB", database_id: "application-id", database_name: "application-db" })
+      if (access === "missing-id") expect(nitroConfig.cloudflare.wrangler.d1_databases[1]).toEqual({ binding: "APP_DB", database_name: "application-db", migrations_dir: ".vitehub/database/migrations/APP_DB" })
       await expect(readFile(join(rootDir, `.vitehub/database/${access === "vercel" ? "vercel" : "cloudflare"}-runtime.mjs`), "utf8")).resolves.toContain("useDatabase")
     }
     finally {
@@ -1254,9 +1320,10 @@ describe("Database Nuxt integration", () => {
       await callHook(hooks, "nitro:config", {})
 
       const code = await readFile(join(buildDir, "vitehub/database/local-runtime.mjs"), "utf8")
-      // Development can run the Database on PGlite, so its module awaits PGlite when it has no server.
-      expect(code).toMatch(/import \{ createDevPostgresDatabase \} from "file:.+\/runtime\/pglite\.js"/)
-      expect(code).toContain("db: await createDevPostgresDatabase({ ...definition_0, relations: relations_0, schema: definition_0.schema }, {\"binding\":\"HYPERDRIVE\",\"url\":{\"kind\":\"env-variable\"")
+      expect(code).toMatch(/import \{ withDevPglite \} from "file:.+\/runtime\/pglite\.js"/)
+      expect(code).toContain("const createDevPostgresDatabase = withDevPglite(createPostgresDatabase,")
+      expect(code).toContain("db: createDevPostgresDatabase({ ...definition_0, relations: relations_0, schema: definition_0.schema }, {\"binding\":\"HYPERDRIVE\",\"url\":{\"kind\":\"env-variable\"")
+      expect(code).not.toContain("await createDevPostgresDatabase")
       expect(code).toContain(`{"dataDir":${JSON.stringify(join(rootDir, ".vitehub/data/database/pglite"))},"migrationsDir":${JSON.stringify(join(rootDir, "server/databases/default/migrations"))}}`)
       expect(code).toContain("const relations_0 = mergeDatabaseRelations(\"default\", definition_0.schema, [definition_0.relations])")
       // The Nuxt alias of `@vite-hub/database` has the same exports, so Workflow can import from it.
@@ -1632,7 +1699,7 @@ describe("Database Nuxt integration", () => {
     expect(nitroConfig.cloudflare.wrangler.d1_databases).toEqual([binding])
   })
 
-  it("does not emit an invalid Wrangler D1 binding when the resource is incomplete", async () => {
+  it("writes the D1 binding without database_id before the database is provisioned", async () => {
     const { hooks, nuxt } = createNuxt({
       dev: false,
       modules: ["@nuxt/content"],
@@ -1651,10 +1718,10 @@ describe("Database Nuxt integration", () => {
         bindingName: "DB",
       },
     })
-    expect(nuxt.options.nitro).toBeUndefined()
-    await expect(callHook(hooks, "nitro:config", { preset: "cloudflare_module" })).rejects.toThrow(
-      "Cloudflare D1 output needs `database.databaseId` or provision state for \"default\"",
-    )
+    expect(nuxt.options.nitro).toMatchObject({ cloudflare: { wrangler: { d1_databases: [{ binding: "DB", database_name: "content-db" }] } } })
+    const config: { cloudflare?: { wrangler?: { d1_databases?: unknown } }, preset: string } = { preset: "cloudflare_module" }
+    await callHook(hooks, "nitro:config", config)
+    expect(config.cloudflare?.wrangler?.d1_databases).toEqual([{ binding: "DB", database_name: "content-db", migrations_dir: ".vitehub/database/migrations/DB" }])
   })
 
   it("reports a missing D1 database name separately from a missing id", async () => {
@@ -1670,7 +1737,7 @@ describe("Database Nuxt integration", () => {
     })(undefined, nuxt)
 
     await expect(callHook(hooks, "nitro:config", { preset: "cloudflare_module" })).rejects.toThrow(
-      "Cloudflare D1 output needs `database.databaseName`",
+      "needs `database.databaseName`",
     )
     expect(nuxt.options.nitro).toBeUndefined()
   })
@@ -1717,18 +1784,21 @@ describe("Database Nuxt integration", () => {
     expect(nitroConfig.cloudflare.wrangler.d1_databases).toHaveLength(1)
   })
 
-  it("rejects a matching binding name for a different D1 database", async () => {
+  it.each(["initial", "late"])("rejects a %s binding with the same binding name for a different D1 database", async (timing) => {
+    const nitro = {
+      cloudflare: { wrangler: { d1_databases: [{ binding: "DB", database_id: "other-id", database_name: "other-db" }] } },
+      preset: "cloudflare_module",
+    }
     const { hooks, nuxt } = createNuxt({
       dev: false,
+      ...(timing === "initial" ? { nitro } : {}),
       rootDir: `${tmp}/vitehub-db-nuxt-wrong-existing-binding`,
       vite: {},
     })
     await hubDatabase({ driver: "cloudflare", databaseName: "content-db" })(undefined, nuxt)
 
-    await expect(callHook(hooks, "nitro:config", {
-      cloudflare: { wrangler: { d1_databases: [{ binding: "DB", database_id: "other-id", database_name: "other-db" }] } },
-      preset: "cloudflare_module",
-    })).rejects.toThrow("needs `database.databaseId` or provision state")
+    const config = timing === "initial" ? structuredClone(nuxt.options.nitro as typeof nitro) : nitro
+    await expect(callHook(hooks, "nitro:config", config)).rejects.toThrow("The Nuxt `database` option and the Nitro `cloudflare.wrangler` config use the same Cloudflare D1 binding \"DB\"")
   })
 
   it("uses provisioned D1 ids in Nuxt Cloudflare output", async () => {
@@ -1885,9 +1955,9 @@ describe("Database Nuxt integration", () => {
       })
       await hubDatabase({ driver: "cloudflare", databaseName: "content-db" })(undefined, nuxt)
 
-      await expect(callHook(hooks, "nitro:config", { preset: "cloudflare_module" })).rejects.toThrow(
-        "needs `database.databaseId` or provision state",
-      )
+      const config: { cloudflare?: { wrangler?: { d1_databases?: unknown } }, preset: string } = { preset: "cloudflare_module" }
+      await callHook(hooks, "nitro:config", config)
+      expect(config.cloudflare?.wrangler?.d1_databases).toEqual([{ binding: "DB", database_name: "content-db", migrations_dir: ".vitehub/database/migrations/DB" }])
     }
     finally {
       await rm(rootDir, { force: true, recursive: true })
@@ -1996,7 +2066,6 @@ describe("Database Nuxt integration", () => {
           },
         }],
       })
-      // SAFETY: The fixture exports the numeric chunks from the public aliased import above.
       const { chunks } = await import(pathToFileURL(output).href) as { chunks: number[][] }
       expect(chunks.map(chunk => chunk.length)).toEqual([49, 49, 49, 49, 9])
       expect(chunks.flat()).toEqual(Array.from({ length: 205 }, (_, id) => id))
@@ -2222,7 +2291,7 @@ describe("Database Nuxt integration", () => {
         "#vitehub/database/definition-runtime": expect.stringMatching(/\/runtime\/d1\.(?:js|ts)$/),
         "@vite-hub/database/runtime/registry": join(projectRoot, ".vitehub/database/cloudflare-runtime.mjs"),
       })
-      expect(nitroConfig.modules).toHaveLength(3)
+      expect(nitroConfig.modules).toHaveLength(2)
       // The last module tells `@vite-hub/bundle` that this D1 Worker never runs libSQL at startup.
       const rules: Array<{ owner: string, packages: string[] }> = []
       const bundleModule = (nitroConfig.modules as Array<(nitro: unknown) => void>).at(-1)!
@@ -2238,7 +2307,11 @@ describe("Database Nuxt integration", () => {
       expect(plugin.api.getConfig()?.databases.default?.cloudflare?.databaseId).toBe("application-id")
 
       await rm(join(rootDir, "app", ".vitehub/provision.json"))
-      await expect(callHook(hooks, "nitro:config", { alias: {}, modules: [], preset: "cloudflare_module" })).rejects.toMatchObject({ code: "DATABASE_MISSING_D1_RESOURCE" })
+      const unprovisioned: { alias: object, cloudflare?: { wrangler?: { d1_databases?: Array<Record<string, unknown>> } }, modules: unknown[], preset: string } = { alias: {}, modules: [], preset: "cloudflare_module" }
+      await callHook(hooks, "nitro:config", unprovisioned)
+      const appBinding = unprovisioned.cloudflare?.wrangler?.d1_databases?.find(binding => binding.binding === "APP_DB")
+      expect(appBinding).toMatchObject({ database_name: "application-db" })
+      expect(appBinding).not.toHaveProperty("database_id")
     }
     finally {
       await rm(rootDir, { force: true, recursive: true })
@@ -2320,16 +2393,63 @@ it.each([
   }
 })
 
-it("discovers a production named D1 resource before provisioning but validates the real build", async () => {
+it("builds a production named D1 resource without an id before provisioning and with the id after", async () => {
   const rootDir = await mkdtemp(join(tmp, "discovery-"))
   const { hooks, nuxt } = createNuxt({ dev: false, rootDir, vite: {}, vitehubCliDiscovery: true })
   await hubDatabase({ driver: "cloudflare", databaseName: "first-deploy" })(undefined, nuxt)
   await expect(callHook(hooks, "nitro:config", { preset: "cloudflare_module" })).resolves.toBeUndefined()
   nuxt.options.vitehubCliDiscovery = false
-  await expect(callHook(hooks, "nitro:config", { preset: "cloudflare_module" })).rejects.toMatchObject({ code: "DATABASE_MISSING_D1_RESOURCE" })
+  const unprovisioned: { cloudflare?: { wrangler?: { d1_databases?: unknown } }, preset: string } = { preset: "cloudflare_module" }
+  await callHook(hooks, "nitro:config", unprovisioned)
+  expect(unprovisioned.cloudflare?.wrangler?.d1_databases).toEqual([{ binding: "DB", database_name: "first-deploy", migrations_dir: ".vitehub/database/migrations/DB" }])
   await mkdir(join(rootDir, ".vitehub"), { recursive: true })
   await writeFile(join(rootDir, ".vitehub/provision.json"), JSON.stringify({ cloudflare: { d1Nuxt: { "first-deploy": "created-id" } } }))
   const build = createNuxt({ dev: false, rootDir, vite: {} })
   await hubDatabase({ driver: "cloudflare", databaseName: "first-deploy" })(undefined, build.nuxt)
-  await expect(callHook(build.hooks, "nitro:config", { preset: "cloudflare_module" })).resolves.toBeUndefined()
+  const provisioned: { cloudflare?: { wrangler?: { d1_databases?: unknown } }, preset: string } = { preset: "cloudflare_module" }
+  await callHook(build.hooks, "nitro:config", provisioned)
+  expect(provisioned.cloudflare?.wrangler?.d1_databases).toEqual([{ binding: "DB", database_id: "created-id", database_name: "first-deploy", migrations_dir: ".vitehub/database/migrations/DB" }])
+})
+
+it("names the libSQL URL variable that a Cloudflare build shell does not set", async () => {
+  vi.stubEnv("VITEHUB_TEST_TURSO_DATABASE_URL", undefined)
+  const rootDir = await mkdtemp(join(tmp, "turso-url-"))
+  try {
+    await mkdir(join(rootDir, "server/databases"), { recursive: true })
+    await writeFile(join(rootDir, "server/databases/default.ts"), 'import { defineDatabase } from "@vite-hub/database"\nexport default defineDatabase({ schema: {} })\n')
+    const { hooks, nuxt } = createNuxt({ dev: false, rootDir, vite: {} })
+    await hubDatabase({ driver: "cloudflare", connection: { url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_TURSO_DATABASE_URL" } } } })(undefined, nuxt)
+
+    await expect(callHook(hooks, "nitro:config", { preset: "cloudflare_module" })).rejects.toMatchObject({
+      code: "DATABASE_MISSING_D1_RESOURCE",
+      why: expect.stringContaining('For "default", set `VITEHUB_TEST_TURSO_DATABASE_URL` for `connection.url` in the shell that runs the build to use libSQL instead of D1.'),
+      fix: expect.stringContaining("a remote URL in place of a D1 resource"),
+    })
+  }
+  finally {
+    vi.unstubAllEnvs()
+    await rm(rootDir, { force: true, recursive: true })
+  }
+})
+
+it.each([undefined, "libsql://database.example"])("diagnoses a missing Nuxt D1 database name independently of libSQL: %s", async (value) => {
+  vi.stubEnv("VITEHUB_TEST_TURSO_DATABASE_URL", undefined)
+  const rootDir = await mkdtemp(join(tmp, "turso-binding-"))
+  try {
+    await mkdir(join(rootDir, "server/databases"), { recursive: true })
+    await writeFile(join(rootDir, "server/databases/default.ts"), 'import { defineDatabase } from "@vite-hub/database"\nexport default defineDatabase({ schema: {} })\n')
+    const url = { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_TURSO_DATABASE_URL" } } as const
+    vi.stubEnv("VITEHUB_TEST_TURSO_DATABASE_URL", value)
+    const { hooks, nuxt } = createNuxt({ dev: false, rootDir, vite: {} })
+    await hubDatabase({ driver: "cloudflare", binding: "APP_DB", connection: { url }, databaseId: "database-id" })(undefined, nuxt)
+    await expect(callHook(hooks, "nitro:config", { preset: "cloudflare_module" })).rejects.toMatchObject({
+      code: "DATABASE_MISSING_D1_RESOURCE",
+      why: 'The Nuxt D1 binding "APP_DB" needs `database.databaseName`.',
+      fix: expect.stringContaining("remove the module's D1 settings"),
+    })
+  }
+  finally {
+    vi.unstubAllEnvs()
+    await rm(rootDir, { force: true, recursive: true })
+  }
 })

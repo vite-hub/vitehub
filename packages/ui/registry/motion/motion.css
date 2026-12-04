@@ -1,0 +1,12 @@
+@layer components {
+  /* A spinner in SwapIcon turns. The helper moves the item, so the turn is on the icon inside it. */
+  [data-slot="swap-icon-item"][data-spin] > * {
+    animation: swap-icon-spin 1s linear infinite;
+  }
+
+  @keyframes swap-icon-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+}

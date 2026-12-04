@@ -115,6 +115,11 @@ export default defineAgent({
 })
 ```
 
+To check only that a tool ran, use `emulateModels({ strict: false })` with no
+rules and name the tool in the prompt, such as `'Use getWeather.'`. The emulator
+calls the tool that the prompt names, with arguments from its input schema. See
+[Call a tool](/docs/agents/no-ai-key#call-a-tool).
+
 Write one rule for the tool call and one rule for the turn after the tool
 result:
 

@@ -2751,32 +2751,31 @@ summary.vh-invocation-inspector__group-heading::-webkit-details-marker,
 }
 
 /* Tools: the same rows and hairlines as the lists above. A disclosure row bleeds its hover background past the column. */
-.vh-invocation-inspector .vh-agent-tool-list {
+.vh-invocation-inspector [data-slot="tool-list"] {
   gap: 0;
   margin-block-start: 0;
 }
 
-.vh-invocation-inspector .vh-agent-tool-list > * + * {
+.vh-invocation-inspector [data-slot="tool-list"] > * + * {
   border-block-start: 1px solid color-mix(in oklab, var(--vh-border) 60%, transparent);
 }
 
-.vh-invocation-inspector .vh-agent-tool-list__item {
+.vh-invocation-inspector [data-slot="tool-list-item"] > [data-slot="tool-list-row"] {
   border-radius: 0;
   min-height: 2rem;
   padding-inline: 0;
 }
 
-.vh-invocation-inspector .vh-agent-tool-list__disclosure > summary {
+.vh-invocation-inspector [data-slot="tool-list-disclosure"] > summary {
   margin-inline: -0.45rem;
   min-height: 2rem;
 }
 
-.vh-invocation-inspector .vh-agent-tool-list__item code,
-.vh-invocation-inspector .vh-agent-tool-list__disclosure > summary code,
-.vh-invocation-inspector .vh-agent-tool-list__count {
+.vh-invocation-inspector [data-slot="tool-list-row"] > code,
+.vh-invocation-inspector [data-slot="tool-list-count"] {
   font-size: 0.75rem;
 }
 
-.vh-invocation-inspector .vh-agent-tool-list__count {
+.vh-invocation-inspector [data-slot="tool-list-count"] {
   font-variant-numeric: tabular-nums;
 }

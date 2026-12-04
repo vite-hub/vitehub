@@ -7,8 +7,8 @@ navigation.order: 1
 icon: i-lucide-folder-input
 ---
 
-::product-hero{tagline="Read files from your project, GitHub, or your own data, and turn lists into paged API routes." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
-  :hero-figure{name="source"}
+::product-hero{headline="Read project files, GitHub repos, and paged lists." tagline="Define read-only loaders in `server/sources` for `useSource()`, or serve paged GET routes from `server/collections`." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
+  :landing-demo{name="source"}
 ::
 
 ::code-tree
@@ -33,7 +33,7 @@ export default github({
 ```
 
 ```ts [server/api/intro.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useSource } from 'vite-hub/source'
 
 // Read one file: docs/intro.md
@@ -44,7 +44,7 @@ export default defineEventHandler(async () => {
 ```
 
 ```ts [server/api/handbook.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useSource } from 'vite-hub/source'
 
 // List the path of every file in the repository
@@ -95,34 +95,35 @@ const { items, hasMore, loadMore } =
 ```
 ::
 
+## Pick it when
+
+Pick Source for read-only loaders and paged GET routes. Pick Workspace for writable files, path rules, diffs, or snapshots.
+
 ::product-features
-  :::product-feature-item{title="Ready-made readers" icon="i-lucide-files" to="/docs/source/configure#source-loader-options"}
-  Load a file, a folder, or a GitHub repository through a read-only reader.
+  :::product-feature-item{title="Built-in and custom readers" icon="i-lucide-files" to="/docs/source/configure#source-loader-options"}
+  Use `glob()`, `github()` with `@vite-hub/forge`, or `defineSource()`. Literal `glob()` bundles files at build time.
   :::
 
   :::product-feature-item{title="Read from any route" icon="i-lucide-code-2" to="/docs/source/server-api#source-reader-api"}
-  `useSource('docs')` opens a reader for `server/sources/docs.ts`. `keys()`, `read()`, and `list()` fetch files.
+  `useSource()` file readers give read-only `keys()`, `read()`, and `list()`. Paths outside the root fail.
   :::
 
-  :::product-feature-item{title="Bring your own data" icon="i-lucide-blocks" to="/docs/source/configure#source-object-contract"}
-  `defineSource()` reads from anywhere. Give it the keys and a way to load one item. TypeScript infers the types.
+  :::product-feature-item{title="Serve typed paged routes" icon="i-lucide-list" to="/docs/source/server-api#expose-a-typed-collection"}
+  `server/collections` generates GET routes for `useCollection()`. Use `array()` for small lists, `table()` for Drizzle.
   :::
 
-  :::product-feature-item{title="Turn a list into an API route" icon="i-lucide-list" to="/docs/source/server-api#expose-a-typed-collection"}
-  A file in `server/collections` becomes a GET route. In Vue, `useCollection()` loads it page by page.
-  :::
-
-
-  :::product-feature-item{title="Filter and search a list" icon="i-lucide-list-filter" to="/docs/source/server-api#collections-over-an-array"}
-  `array()` adds filters, search, and counts to an in-memory list.
-  :::
-
-  :::product-feature-item{title="Keep a list private" icon="i-lucide-shield-check" to="/docs/source/server-api#protect-a-collection"}
-  `authorize` allows only signed-in users and returns `401` or `403` to others.
+  :::product-feature-item{title="Require route access rules" icon="i-lucide-shield-check" to="/docs/source/server-api#protect-a-collection"}
+  Set `access: 'public'` or `authorize` with Auth. Public `table()` routes must set `transform`. `authorize` answers 401 or 403.
   :::
 ::
 
-::agent-only{skill="source"}
+## Next
+
+- [Read your first Source](/docs/source/get-started)
+- [Read the Source server API](/docs/source/server-api)
+- [Compare Source hosts](/docs/source/hosts)
+
+::agent-only
 Use Source to read files, records, or external resources through a typed, read-only loader. Sources provide context; they do not grant write authority.
 
 Choose the narrowest loader and scope its root, branch, or query. Validate source provenance and access before passing content to an Agent or route.

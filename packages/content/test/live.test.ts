@@ -19,7 +19,7 @@ import { defineContent } from "../src/index.ts"
 import { contentDocument, contentLiveSession, contentLiveTarget, contentRealtime, installContentLive } from "../src/realtime.ts"
 import { createContentConsoleActions } from "../src/runtime/console.ts"
 
-import type { RealtimeAuthorizeContext, RealtimeDefinition, RealtimeDocumentContext } from "@vite-hub/realtime"
+import type { RealtimeAuthorizeContext, RealtimeDocumentContext } from "@vite-hub/realtime"
 
 const history = await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8")
 const sessionsTable = await readFile(new URL("./fixtures/sessions.sql", import.meta.url), "utf8")
@@ -179,14 +179,11 @@ describe("contentDocument", { timeout: 30_000 }, () => {
 })
 
 describe("contentRealtime", { timeout: 30_000 }, () => {
-  function authorizer(definition: RealtimeDefinition) {
-    const { authorize } = definition
-    if (typeof authorize !== "function") throw new Error("Expected an authorize() callback.")
-    return authorize
+  function authorizer(definition: ReturnType<typeof contentRealtime>) {
+    return definition.authorize
   }
 
   function authorizeContext(documentId: string | null, mode: "read" | "write", user: { id: string, name?: string } | null): RealtimeAuthorizeContext {
-    // SAFETY: contentRealtime() reads only the request and the user of this context, never the event.
     return { definition: "content", documentId, event: {} as RealtimeAuthorizeContext["event"], mode, request: new Request("https://example.com"), user }
   }
 
@@ -217,7 +214,6 @@ describe("contentRealtime", { timeout: 30_000 }, () => {
 
   it("denies when the extra access check returns undefined", async () => {
     const { content } = await setup()
-    // SAFETY: A JavaScript caller can return undefined, which the type does not allow.
     const silent = vi.fn(() => undefined) as unknown as (context: RealtimeAuthorizeContext) => boolean
     const definition = contentRealtime(content, { authorize: silent })
     await expect(authorizer(definition)(authorizeContext("posts/hello", "write", ana))).resolves.toBe(false)

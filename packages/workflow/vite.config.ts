@@ -6,6 +6,7 @@ import packageManifest from "./package.json" with { type: "json" };
 const privateEntries = new Set([
   "./definition",
   "./operations",
+  "./runtime/cloudflare-concurrency",
   "./runtime/cloudflare-runner",
   "./runtime/cloudflare-shared",
   "./runtime/cloudflare-vite",
@@ -20,7 +21,7 @@ export default defineConfig({
     ...packDefaults,
     deps: {
       alwaysBundle: [/^@vite-hub\/internal/],
-      neverBundle: ["vite", "esbuild", "#vitehub/workflow/registry"],
+      neverBundle: ["cloudflare:workers", "vite", "esbuild", "#vitehub/workflow/registry"],
       onlyBundle: false,
     },
     entry: [
@@ -29,6 +30,7 @@ export default defineConfig({
       "src/index.ts",
       "src/vite.ts",
       "src/operations.ts",
+      "src/runtime/cloudflare-concurrency.ts",
       "src/runtime/cloudflare-runner.ts",
       "src/runtime/cloudflare-vite.ts",
       "src/runtime/cloudflare-shared.ts",

@@ -14,15 +14,17 @@ Read new mail in one or both ways:
 - [**Poll**](#poll-without-pubsub): a [Schedule](/docs/schedule) calls `pollGmailChannel()`, for example every five minutes. It needs only a Google OAuth client.
 - [**Push**](#add-instant-delivery-with-pubsub): Gmail sends a Pub/Sub notification when mail arrives, so the Channel reads it at once. It also needs a Pub/Sub topic, a push subscription, and a service account.
 
-The Channel handles push authentication, the history cursor, watch renewal, label names, and history replay. It calls the Gmail REST API with `fetch` and a Google OAuth refresh token, and runs on Node.js, Cloudflare Workers, and Vercel.
+The Channel handles push authentication, the history cursor, watch renewal, label names, and history replay. It calls the Gmail REST API with `fetch` and a Google OAuth refresh token, or through a [Connection](#call-gmail-through-a-connection), and runs on Node.js, Cloudflare Workers, and Vercel.
 
 The [`gmail()` Capability](/docs/agents/capabilities/gmail) from `vite-hub/agent/capabilities` is different: it gives an Agent search and draft tools through the `gog` CLI.
 
 ## Label new email
 
-This Agent chooses a label for each new Inbox message, and the hook applies it.
+This Agent chooses a label for each new Inbox message, and the hook applies it. Create the Channel in the Agent file so ViteHub discovers its Server Env keys. Export it so the Schedule and other server code can use the same Channel instance.
 
-```ts [server/lib/inbox.ts]
+```ts [server/agents/labeller.ts]
+import * as v from 'valibot'
+import { defineAgent } from 'vite-hub/agent'
 import { gmail } from 'vite-hub/channels/adapters'
 
 export const inbox = gmail({
@@ -41,12 +43,6 @@ export const inbox = gmail({
     },
   },
 })
-```
-
-```ts [server/agents/labeller.ts]
-import * as v from 'valibot'
-import { defineAgent } from 'vite-hub/agent'
-import { inbox } from '../lib/inbox'
 
 export default defineAgent({
   channels: { gmail: inbox },
@@ -138,7 +134,7 @@ The default prompt lists the headers, then the body. Pass `prompt: message => st
 
 Methods take label names and map them to IDs with a cached label list. System labels such as `INBOX`, `UNREAD`, and `STARRED` use their IDs as names. The first call creates a declared label that does not exist yet, with its color. A name that is neither declared nor in Gmail fails.
 
-`get()` and `thread()` read; the others write. In a [dry run](/docs/agents/channels#dry-run), writes go to the Invocation trace, not Gmail. Set `gmail({ dryRun: true })` to dry-run every pushed message and check the Agent's decisions in the Console first.
+`get()` and `thread()` read; the others write. In a [dry run](/docs/agents/channel-hooks#dry-run), writes go to the Invocation trace, not Gmail. Set `gmail({ dryRun: true })` to dry-run every pushed message and check the Agent's decisions in the Console first.
 
 ## Set up Google Cloud
 
@@ -147,7 +143,7 @@ You need a Google Cloud project and an OAuth client. Push also needs a Pub/Sub t
 1. Create a Google Cloud project and enable the **Gmail API**, plus the **Cloud Pub/Sub API** for push.
 2. Configure the **OAuth consent screen** with the scope `https://www.googleapis.com/auth/gmail.modify`. For a personal Gmail account, use the External user type and add yourself as a test user. In Testing publishing status, Google expires refresh tokens after seven days, so publish the app.
 3. Create an **OAuth client ID**. Its ID and secret are `GMAIL_CLIENT_ID` and `GMAIL_CLIENT_SECRET`.
-4. Get a mailbox refresh token with the `gmail.modify` scope, such as with the [OAuth 2.0 Playground](https://developers.google.com/oauthplayground) and your own client credentials. This is `GMAIL_REFRESH_TOKEN`.
+4. Get a mailbox refresh token with the `gmail.modify` scope, such as with the [OAuth 2.0 Playground](https://developers.google.com/oauthplayground) and your own client credentials. This is `GMAIL_REFRESH_TOKEN`. With a [Connection](#call-gmail-through-a-connection), skip this step: the Connection gets the grant when you connect the account.
 
 To only poll, stop here. For push, continue:
 
@@ -180,87 +176,7 @@ To only poll, stop here. For push, continue:
 
 ## Configure the credentials
 
-Declare the settings under `gmail` in Server Env (the typed server settings that ViteHub reads from the environment), or the Channel reads the environment variables directly. Poll needs the OAuth settings; push also needs `pubsub*`.
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-import { env } from 'vite-hub/env'
-
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    env: {
-      server: {
-        gmail: {
-          clientId: env({ source: env.source('GMAIL_CLIENT_ID') }),
-          clientSecret: env({ secret: true, source: env.source('GMAIL_CLIENT_SECRET') }),
-          refreshToken: env({ secret: true, source: env.source('GMAIL_REFRESH_TOKEN') }),
-          pubsubTopic: env({ source: env.source('GMAIL_PUBSUB_TOPIC') }),
-          pubsubAudience: env({ source: env.source('GMAIL_PUBSUB_AUDIENCE') }),
-          pubsubServiceAccount: env({ source: env.source('GMAIL_PUBSUB_SERVICE_ACCOUNT') }),
-          pubsubSubscription: env({ source: env.source('GMAIL_PUBSUB_SUBSCRIPTION') }),
-        },
-      },
-    },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      server: {
-        gmail: {
-          clientId: env({ source: env.source('GMAIL_CLIENT_ID') }),
-          clientSecret: env({ secret: true, source: env.source('GMAIL_CLIENT_SECRET') }),
-          refreshToken: env({ secret: true, source: env.source('GMAIL_REFRESH_TOKEN') }),
-          pubsubTopic: env({ source: env.source('GMAIL_PUBSUB_TOPIC') }),
-          pubsubAudience: env({ source: env.source('GMAIL_PUBSUB_AUDIENCE') }),
-          pubsubServiceAccount: env({ source: env.source('GMAIL_PUBSUB_SERVICE_ACCOUNT') }),
-          pubsubSubscription: env({ source: env.source('GMAIL_PUBSUB_SUBSCRIPTION') }),
-        },
-      },
-    },
-  }), nitro()],
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      server: {
-        gmail: {
-          clientId: env({ source: env.source('GMAIL_CLIENT_ID') }),
-          clientSecret: env({ secret: true, source: env.source('GMAIL_CLIENT_SECRET') }),
-          refreshToken: env({ secret: true, source: env.source('GMAIL_REFRESH_TOKEN') }),
-          pubsubTopic: env({ source: env.source('GMAIL_PUBSUB_TOPIC') }),
-          pubsubAudience: env({ source: env.source('GMAIL_PUBSUB_AUDIENCE') }),
-          pubsubServiceAccount: env({ source: env.source('GMAIL_PUBSUB_SERVICE_ACCOUNT') }),
-          pubsubSubscription: env({ source: env.source('GMAIL_PUBSUB_SUBSCRIPTION') }),
-        },
-      },
-    },
-  })],
-})
-```
-:::
-::
+Set the environment variables below. Poll needs the OAuth settings; push also needs `pubsub*`. When you call `gmail()` in a discovered Agent file or extend the labeller preset there, ViteHub declares these keys under `gmail` in Server Env. `inspectServerEnv()` and the Console list each key with its description. To use a different host variable, override that key under `env.server.gmail`. For example, set `refreshToken` to `env({ secret: true, source: env.source('SHOP_GMAIL_REFRESH_TOKEN') })`.
 
 | Server Env key | Environment variable | Value |
 | --- | --- | --- |
@@ -284,6 +200,40 @@ gmail({
 })
 ```
 
+### Call Gmail through a Connection
+
+To keep the Google grant in a [Connection](/docs/connections/get-started) instead of a refresh token in Server Env, pass the Connection name. The Channel then needs no `clientId`, `clientSecret`, or `refreshToken`. Push still needs the `pubsub*` settings.
+
+```ts [server/lib/inbox.ts] fragment
+export const inbox = gmail({
+  connection: 'google',
+  labels: { /* ... */ },
+})
+```
+
+```ts [server/connections/google.ts] fragment
+import { useServerEnv } from 'vite-hub/env'
+import { defineConnection } from 'vite-hub/connections'
+import { google } from 'vite-hub/connections/google'
+
+export default defineConnection({
+  provider: google({
+    clientId: () => useServerEnv().google.clientId,
+    clientSecret: () => useServerEnv().google.clientSecret.unseal(),
+  }),
+  scopes: ['https://www.googleapis.com/auth/gmail.modify'],
+  access: {
+    'agent:labeller': { read: true, write: ['fetch'], approve: false },
+  },
+})
+```
+
+The Agent that uses the Channel is the actor of each Gmail request: in pushes, polls, hooks such as `message.label()`, `gmailClient()`, `syncGmailChannel()`, and replays. The Channel sends Gmail REST requests with `fetch`, so its [access rule](/docs/connections/configure#access-rules) needs `write: ['fetch']`. Agent writes ask for approval by default, and a Channel cannot wait for one, so set `approve: false`. The Connection records each request as activity of the Agent.
+
+A Connection error, such as a denied request or a Connection that needs a reconnect, fails the sync with `AGENT_GMAIL_CONNECTION_FAILED` and the Connection error in `error.cause`. The Channel handles it like a Gmail `401` or `403`: a push answers `503`, the cursor stays, and the failure does not count toward [`maxAttempts`](#failed-messages).
+
+Outside a push, a poll, or an Invocation, such as in `gmailClient()` or `syncGmailChannel()`, the Channel acts as the one Agent of the app that uses it. When more than one Agent uses the same Channel, that call fails with `AGENT_GMAIL_CONNECTION_AGENT_UNRESOLVED`, so give each Agent its own `gmail()` Channel.
+
 ## Poll without Pub/Sub
 
 Call `pollGmailChannel()` from a [Schedule](/docs/schedule). Each call reads new Inbox messages since the stored history cursor and starts one Invocation per message:
@@ -291,7 +241,7 @@ Call `pollGmailChannel()` from a [Schedule](/docs/schedule). Each call reads new
 ```ts [server/schedules/gmail-poll.ts]
 import { defineSchedule } from 'vite-hub/schedule'
 import { pollGmailChannel } from 'vite-hub/channels/adapters'
-import { inbox } from '../lib/inbox'
+import { inbox } from '../agents/labeller'
 
 export default defineSchedule({
   cron: '*/5 * * * *',
@@ -318,6 +268,8 @@ pnpm vitehub channels sync --stage production --channel gmail --apply
 
 The first command prints the plan: labels to create, labels whose color or visibility changes, unmanaged labels to hide (with `hideUnmanagedLabels`), and the watch. `--apply` makes the changes. No `--url` is needed, because the resources belong to the Gmail account, not the deployment. See [CLI channel synchronization](/docs/cli/agents#synchronize-channel-webhooks).
 
+With `gmail({ connection })`, `channels sync` cannot call Gmail: the CLI runs outside the app, and the Connection's grant is in the app's Database. Run `syncGmailChannel(inbox, { apply: true })` in the app instead, such as from the Schedule below or an Operation.
+
 Gmail allows one active watch per mailbox. `channels sync` reads the mailbox profile first and stops before any change if you select more than one Gmail Channel for the same mailbox, even with different credentials.
 
 Gmail stops the watch seven days after the last renewal. The push route renews it when the stored expiration is under a day away, but a quiet mailbox sends no pushes. Renew it from a daily [Schedule](/docs/schedule) with `syncGmailChannel()`, which runs the same logic as `channels sync`:
@@ -325,7 +277,7 @@ Gmail stops the watch seven days after the last renewal. The push route renews i
 ```ts [server/schedules/gmail-watch.ts]
 import { defineSchedule } from 'vite-hub/schedule'
 import { syncGmailChannel } from 'vite-hub/channels/adapters'
-import { inbox } from '../lib/inbox'
+import { inbox } from '../agents/labeller'
 
 export default defineSchedule({
   cron: '0 6 * * *',
@@ -352,6 +304,7 @@ A poll runs steps 3 to 5 from a Schedule, without a notification.
 ### Mailbox identity
 
 - The first notification reads the credentials' mailbox before cursor or message changes. Later ones reuse it while credentials stay the same. A custom `client` can rotate credentials, so with `client`, every notification checks.
+- With `connection`, each push and poll reads the current mailbox profile. A push for an old mailbox is rejected even when its history ID was already covered.
 - A notification for another mailbox is rejected with HTTP 400 before any change.
 
 ### State requirements
@@ -388,7 +341,7 @@ import { gmail } from 'vite-hub/channels/adapters'
 gmail({ maxAttempts: 3 })
 ```
 
-During retries, the sync stops at a failed fetch, and the cursor stays at a failed Invocation. OAuth token refresh failures and HTTP 401, 403, and 429 errors are account problems, not message attempts. A failed Invocation is terminal: the next sync does not rerun it, and the Console shows it.
+During retries, the sync stops at a failed fetch, and the cursor stays at a failed Invocation. OAuth token refresh failures and HTTP 401, 403, and 429 errors are account problems, not message attempts. A failed Invocation is normally terminal: the next sync does not rerun it, and the Console shows it. If a Connection error fails an inline Invocation, the next sync retries that Invocation, including its Driver and hooks, without charging a message attempt.
 
 `vitehub channels status` shows sync health and messages:
 
@@ -404,14 +357,14 @@ pnpm vitehub channels status labeller gmail --url https://mail.example.com
 | `retrying` | Messages that the next sync retries, with `id`, `attempts`, and the last `error`. |
 | `skipped` | The last 100 skipped messages, newest first, with `id`, `attempts`, the last `error`, and `skippedAt`. |
 
-Errors never contain a message body; they are redacted and cut to 500 characters. Invocation failures show a generic error, because Driver (model) errors can include email content. The `channels.status` [operation](/docs/agents/channels#operations-and-commands) returns the same data through Console RPC and MCP.
+Errors never contain a message body; they are redacted and cut to 500 characters. Invocation failures show a generic error, because Driver (model) errors can include email content. The `channels.status` [operation](/docs/agents/channel-conversations#operations-and-commands) returns the same data through Console RPC and MCP.
 
 Server code reads the same status with `gmailChannelStatus()`, for example for a health route that an uptime check calls:
 
 ```ts [server/api/health.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { gmailChannelStatus } from 'vite-hub/channels/adapters'
-import { inbox } from '../lib/inbox'
+import { inbox } from '../agents/labeller'
 
 export default defineEventHandler(async () => {
   const health = await gmailChannelStatus(inbox)
@@ -443,17 +396,17 @@ pnpm vitehub channels replay --agent labeller --channel gmail --query "in:inbox 
 | `labelIds` | Label IDs that every message must have. Repeatable. |
 | `ids` | Message IDs to read instead of a search, such as skipped messages. Repeatable. |
 
-See [Replay Channel history](/docs/agents/channels#replay-channel-history) for `replayChannel()`, cursors, and `--force`.
+See [Replay Channel history](/docs/agents/channel-replay#replay-channel-history) for `replayChannel()`, cursors, and `--force`.
 
 ## Call the Gmail API
 
 `gmailClient(channel)` returns the Gmail REST client of a Channel, with the same credentials. Use it for a request that the Channel does not make, such as a search. Paths are relative to `users/me/`:
 
 ```ts [server/api/old-promotions.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { gmailClient } from 'vite-hub/channels/adapters'
 import { getRuntimeContext } from 'vite-hub/runtime'
-import { inbox } from '../lib/inbox'
+import { inbox } from '../agents/labeller'
 
 export default defineEventHandler(async (event) => {
   const gmail = await gmailClient(inbox, { runtime: getRuntimeContext(event) })

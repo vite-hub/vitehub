@@ -32,7 +32,7 @@ A file in `server/workspaces/` turns on Workspace, so you do not add a `workspac
 | Custom | `WorkspaceStore` | Your own implementation of the Store contract. |
 | Blob + Database | `createBlobDatabaseWorkspaceStore({ blob, database, workspace, prefix? })` | Folder history that works on any host, on SQLite, libSQL, D1, or Postgres. Instances that share the Blob store and the Database share the Workspace. Pass the returned Store to a Workspace Definition. |
 
-Any other `driver` fails with `WORKSPACE_UNKNOWN_STORE_DRIVER`. The former `cloudflare-artifacts` and `vercel-blob` are now `cloudflare` and `vercel`, and the former `provider` key fails with `WORKSPACE_RENAMED_STORE_PROVIDER_KEY` instead of making a local Store; `npx @vite-hub/codemods driver-key` renames them.
+Any other `driver` fails with `WORKSPACE_UNKNOWN_STORE_DRIVER`. The former `cloudflare-artifacts` and `vercel-blob` are now `cloudflare` and `vercel`, and the former `provider` key fails with `WORKSPACE_RENAMED_STORE_PROVIDER_KEY` instead of making a local Store. Rename them by hand.
 
 Vercel Blob keeps file bytes and JSON attributes in separate objects. In one process, writes and removals on the same path run one at a time across Store instances, including failed-write recovery. Readers can see writes in progress.
 
@@ -59,7 +59,7 @@ One GitHub Store serves every request of an instance, and it keeps writes until 
 
 Without a `store`, development uses Local. In production:
 
-- Cloudflare uses Memory.
+- Cloudflare uses Memory. The build prints the notice [`WORKSPACE_STORE_IN_WORKER_MEMORY`](/docs/workspace/diagnostics/workspace_store_in_worker_memory), because the files that the app writes are lost when the Worker isolate stops. Set `store: { driver: 'memory' }` to keep Memory without the notice.
 - Other hosts use Vercel Blob when `BLOB_STORE_ID` or `BLOB_READ_WRITE_TOKEN` exists at build time.
 - Without them at build time, Vercel uses Memory. On the other hosts, Workspace Definitions without `root` check the same variables at runtime and use Local when they are missing. A Workspace created only in code needs `store: { driver: 'vercel' }` to use Vercel Blob.
 

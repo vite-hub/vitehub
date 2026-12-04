@@ -79,13 +79,11 @@ it("gives the Workspace store the database of the build, with its migrations fol
   expect(await store.history.head()).toEqual(revision)
   expect(database).toHaveBeenCalledOnce()
 
-  // SAFETY: A Blob + Database Store always reports its Blob + Database target.
   const target = await resolveWorkspaceStoreTarget(store) as Extract<BlobDatabaseWorkspaceStoreTarget, { dialect: "sqlite" }>
   expect(target).toMatchObject({ dialect: "sqlite" })
   expect(target.database).toBe(databases.history!.db)
   // The contributed relation exists only in the relations that the build merged.
   await target.database.run(sql`INSERT INTO contributed_notes (id, workspace) VALUES (1, (SELECT workspace FROM workspace_history_workspaces))`)
-  // SAFETY: Without generated registry types, the relational query API of this database is untyped.
   const notes = Reflect.get(databases.history!.db.query, "notes") as { findFirst: (options: { with: { owner: true } }) => Promise<unknown> }
   await expect(notes.findFirst({ with: { owner: true } })).resolves.toMatchObject({ id: 1, owner: { deleted: false } })
 })

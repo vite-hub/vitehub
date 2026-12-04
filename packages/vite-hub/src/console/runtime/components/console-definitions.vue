@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { Status } from "@vite-hub/ui";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -11,6 +12,7 @@ import { consoleScheduleRunDescription, runConsoleScheduleDefinition } from "../
 import type { ConsoleScheduleRunView } from "../client/schedule-run";
 import { parseConsoleSectionContent } from "../definitions";
 import { isConsoleSectionReadOnly } from "../client/read-only";
+import { consoleDefinitionsDocs, consoleDefinitionsPrompt } from "../client/prompts/empty";
 import { rememberConsoleSection } from "../sections";
 import { consoleInitials, consoleStatusValue } from "../client/format";
 import ConsolePageHeader from "./console-page-header.vue";
@@ -72,6 +74,8 @@ function clearSearch(): void {
 }
 const sectionReadOnly = ref(false);
 const sectionDetails = computed(() => props.details);
+const emptyPrompt = computed(() => consoleDefinitionsPrompt(props.details.id));
+const emptyDocs = computed(() => consoleDefinitionsDocs(props.details.id));
 // A Workspace browser lists its Definitions like a catalog. The main view browses the selected Workspace.
 const workspaceBrowser = computed(() => props.details.view.kind === "workspace-browser" && Boolean(props.workspaceFilesBase));
 const catalogView = computed(() => props.details.view.kind === "definition-catalog" || props.details.view.kind === "workspace-browser");
@@ -331,11 +335,11 @@ onBeforeUnmount(() => request?.abort());
         <div v-if="!collapsed" class="vitehub-console__panel-title">
           <span class="min-w-0 flex-1 truncate">{{ sectionDetails.label }}</span>
           <UTooltip text="Refresh">
-            <UButton aria-label="Refresh definitions" icon="i-lucide-refresh-cw" size="xs" variant="ghost" :loading="loading" @click="loadDefinitions" />
+            <Button aria-label="Refresh definitions" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="loadDefinitions"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
           </UTooltip>
         </div>
         <UTooltip v-else text="Refresh" :content="{ side: 'right' }">
-          <UButton class="mx-auto" aria-label="Refresh definitions" icon="i-lucide-refresh-cw" size="xs" variant="ghost" :loading="loading" @click="loadDefinitions" />
+          <Button class="mx-auto" aria-label="Refresh definitions" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="loadDefinitions"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
         </UTooltip>
       </template>
 
@@ -385,7 +389,7 @@ onBeforeUnmount(() => request?.abort());
             size="xs"
             :icon="sectionDetails.icon"
             :title="`No ${sectionDetails.label} Definitions yet`"
-            description="Define one in the project, then reload the Console."
+            :description="emptyPrompt ? undefined : 'Define one in the project, then reload the Console.'"
           />
         </nav>
       </template>
@@ -404,18 +408,21 @@ onBeforeUnmount(() => request?.abort());
     >
       <ConsolePageHeader :title="(catalogView && selectedEntry?.id) || sectionDetails.label" :toggle="catalogView">
         <template #right>
-          <span v-if="!rateLimitBase && !workflowBase" class="hidden text-xs text-dimmed sm:inline">Read-only</span>
-          <UButton
+          <Button
             v-if="canRunSelected && catalogView"
-            icon="i-lucide-play"
-            label="Run now"
-            variant="outline"
-            :disabled="Boolean(runningSchedule)"
-            :loading="runningSchedule === selectedName"
+            data-variant="outline"
+            data-size="sm"
+            data-compact
+            :disabled="(Boolean(runningSchedule)) || (runningSchedule === selectedName)"
+            :aria-busy="(runningSchedule === selectedName) || undefined"
             @click="runSelectedSchedule"
-          />
+          >
+            <Icon v-if="runningSchedule === selectedName" name="i-lucide-loader-circle" data-slot="spinner" />
+            <Icon v-else name="i-lucide-play" data-slot="leadingIcon" />
+            <span data-slot="label">Run now</span>
+          </Button>
           <UTooltip v-if="!catalogView" text="Refresh">
-            <UButton aria-label="Refresh records" icon="i-lucide-refresh-cw" variant="ghost" :loading="loading" @click="loadDefinitions" />
+            <Button aria-label="Refresh records" data-variant="ghost" data-size="sm" data-square :disabled="loading" :aria-busy="loading || undefined" @click="loadDefinitions"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
           </UTooltip>
         </template>
       </ConsolePageHeader>
@@ -440,7 +447,7 @@ onBeforeUnmount(() => request?.abort());
           @update:model-value="setColumnFilter(column.key, $event)"
         />
         <span v-if="recordsFiltered" class="ms-auto text-xs text-muted tabular-nums" aria-live="polite">{{ visibleRecords.length }} of {{ records.length }}</span>
-        <UButton v-if="recordsFiltered" label="Clear filters" variant="ghost" @click="clearRecordFilters" />
+        <Button v-if="recordsFiltered" data-variant="ghost" data-size="sm" @click="clearRecordFilters"><span data-slot="label">Clear filters</span></Button>
       </ConsolePageToolbar>
 
       <!-- Only the load state is announced. A live region around the whole list would read every refreshed row. -->
@@ -455,8 +462,16 @@ onBeforeUnmount(() => request?.abort());
           <ConsoleState v-if="error" :error="error" :title="`Couldn't load ${sectionDetails.label}`" :retry="loadDefinitions" />
           <!-- Without rows, the empty state takes the free height above the notice, so it sits in the middle of the pane. -->
           <main v-else class="vitehub-console-page grid flex-1 gap-4" :class="visibleRecords.length ? 'content-start' : 'grid-rows-[1fr_auto]'">
+            <ConsoleState
+              v-if="!records.length && emptyPrompt"
+              class="py-16"
+              :icon="sectionDetails.icon"
+              :title="`No ${sectionDetails.label} yet`"
+              :prompt="emptyPrompt"
+              :docs="emptyDocs"
+            />
             <UEmpty
-              v-if="!records.length"
+              v-else-if="!records.length"
               variant="naked"
               class="py-16"
               :icon="sectionDetails.icon"
@@ -504,17 +519,19 @@ onBeforeUnmount(() => request?.abort());
                     </td>
                     <td v-if="recordLinks" class="px-2 text-end">
                       <UTooltip v-if="row.link" :text="row.link.label">
-                        <UButton
+                        <a
+                          data-slot="button"
                           class="relative"
                           :aria-label="`${row.link.label}: ${recordTitle(row)}`"
-                          :to="row.link.href"
-                          external
+                          data-variant="ghost"
+                          data-size="xs"
+                          data-square
+                          :href="row.link.href"
                           target="_blank"
                           rel="noopener"
-                          icon="i-lucide-arrow-up-right"
-                          size="xs"
-                          variant="ghost"
-                        />
+                        >
+                          <Icon name="i-lucide-arrow-up-right" data-slot="leadingIcon" />
+                        </a>
                       </UTooltip>
                     </td>
                   </tr>
@@ -529,6 +546,15 @@ onBeforeUnmount(() => request?.abort());
         </template>
         <!-- The page shows a load failure, as the record table does. The sidebar has no room for its details. -->
         <ConsoleState v-else-if="error" :error="error" :title="`Couldn't load ${sectionDetails.label}`" :retry="loadDefinitions" />
+        <ConsoleState
+          v-else-if="!entries.length && !loading && emptyPrompt"
+          class="py-16"
+          :icon="sectionDetails.icon"
+          :title="`No ${sectionDetails.label} yet`"
+          description="Each definition of the app shows here with its fields."
+          :prompt="emptyPrompt"
+          :docs="emptyDocs"
+        />
         <UEmpty
           v-else-if="!selectedDefinition"
           variant="naked"
@@ -584,28 +610,33 @@ onBeforeUnmount(() => request?.abort());
               <Status :label="runStatus(selectedRun).label" :tone="runStatus(selectedRun).tone" :pulse="runStatus(selectedRun).pending" />
               <p v-if="consoleScheduleRunDescription(selectedRun)" class="ps-3.5 text-xs text-muted tabular-nums">{{ consoleScheduleRunDescription(selectedRun) }}</p>
             </div>
-            <UButton
+            <Button
               v-if="canRunSelected"
               class="ms-auto"
-              icon="i-lucide-play"
-              label="Run now"
-              variant="outline"
-              :disabled="Boolean(runningSchedule)"
-              :loading="runningSchedule === selectedName"
+              data-variant="outline"
+              data-size="sm"
+              :disabled="(Boolean(runningSchedule)) || (runningSchedule === selectedName)"
+              :aria-busy="(runningSchedule === selectedName) || undefined"
               @click="runSelectedSchedule"
-            />
+            >
+              <Icon v-if="runningSchedule === selectedName" name="i-lucide-loader-circle" data-slot="spinner" />
+              <Icon v-else name="i-lucide-play" data-slot="leadingIcon" />
+              <span data-slot="label">Run now</span>
+            </Button>
           </div>
-          <UButton
+          <a
             v-if="selectedRecord.link"
+            data-slot="button"
             class="justify-self-start"
-            :to="selectedRecord.link.href"
-            external
+            data-variant="outline"
+            data-size="sm"
+            :href="selectedRecord.link.href"
             target="_blank"
             rel="noopener"
-            :label="selectedRecord.link.label"
-            trailing-icon="i-lucide-arrow-up-right"
-            variant="outline"
-          />
+          >
+            <span data-slot="label">{{ selectedRecord.link.label }}</span>
+            <Icon name="i-lucide-arrow-up-right" data-slot="trailingIcon" />
+          </a>
           <ConsoleSection v-if="selectedRecord.activity?.length" :level="3" title="Activity" :count="selectedRecord.activity.length">
             <ol class="grid gap-4">
               <li v-for="(entry, index) in selectedRecord.activity" :key="index" class="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-3 gap-y-0.5">

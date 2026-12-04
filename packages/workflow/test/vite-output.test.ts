@@ -546,6 +546,65 @@ it("bundles only the host-inferred Cloudflare output with Cloudflare Email impor
   expect(existsSync(join(rootDir, ".vercel", "output", "functions", "__server.func"))).toBe(false)
 })
 
+it("binds the Durable Object that counts runs only when a Cloudflare Workflow sets concurrency", { timeout: buildOutputTestTimeout }, async () => {
+  const rootDir = await createWorkspaceTempDir("vitehub-workflow-cloudflare-concurrency-")
+  const workflowsDir = join(rootDir, "server", "workflows")
+  await mkdir(join(workflowsDir, "review"), { recursive: true })
+  await writeFile(join(workflowsDir, "welcome.ts"), "export default { handler: async () => 'welcome' }\n")
+  const build = async () => {
+    await generateWorkflowProviderOutputs({ clientOutDir: join(rootDir, "dist", "client"), hosting: "cloudflare-module", rootDir, workflow: undefined })
+    const outputRoot = createDefaultCloudflareOutputRoot(rootDir)
+    return {
+      entry: await readFile(join(outputRoot, "worker.mjs"), "utf8"),
+      wrangler: JSON.parse(await readFile(join(outputRoot, "wrangler.json"), "utf8")) as Record<string, unknown>,
+    }
+  }
+
+  const wranglerFile = join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json")
+  const existingBinding = { class_name: "Cart", name: "CART" }
+  const existingMigration = { new_sqlite_classes: ["Cart"], tag: "cart-v1" }
+  const laterMigration = { new_sqlite_classes: ["Inventory"], tag: "inventory-v1" }
+  const plain = await build()
+  expect(plain.entry).not.toContain("ViteHubWorkflowConcurrency")
+  expect(plain.wrangler).not.toHaveProperty("durable_objects")
+  await writeFile(wranglerFile, JSON.stringify({
+    ...plain.wrangler,
+    durable_objects: { bindings: [existingBinding] },
+    migrations: [existingMigration],
+  }))
+
+  await writeFile(join(workflowsDir, "review", "index.ts"), "const review = { concurrency: 3, handler: async () => 'reviewed' }\nexport default review\n")
+  const limited = await build()
+  expect(limited.entry).toContain("ViteHubWorkflowConcurrency")
+  const bindings = [existingBinding, { class_name: "ViteHubWorkflowConcurrency", name: "VITEHUB_WORKFLOW_CONCURRENCY" }]
+  const migrations = [existingMigration, { new_sqlite_classes: ["ViteHubWorkflowConcurrency"], tag: "vitehub-workflow-concurrency-v1" }]
+  expect(limited.wrangler).toMatchObject({ durable_objects: { bindings }, migrations })
+  await writeFile(wranglerFile, JSON.stringify({ ...limited.wrangler, migrations: [...migrations, laterMigration] }))
+  expect((await build()).wrangler).toMatchObject({ durable_objects: { bindings }, migrations: [...migrations, laterMigration] })
+
+  await rm(join(workflowsDir, "review"), { recursive: true })
+  const removed = await build()
+  expect(removed.entry).not.toContain("ViteHubWorkflowConcurrency")
+  expect(removed.wrangler).toMatchObject({ durable_objects: { bindings: [existingBinding] }, migrations: [existingMigration, laterMigration] })
+
+  await writeFile(wranglerFile, JSON.stringify(limited.wrangler))
+  await generateWorkflowProviderOutputs({ clientOutDir: join(rootDir, "dist", "client"), rootDir, workflow: { driver: "openworkflow", sqlite: { path: ":memory:" } } })
+  await expect(readFile(wranglerFile, "utf8").then(JSON.parse)).resolves.toEqual({
+    durable_objects: { bindings: [existingBinding] },
+    migrations: [existingMigration],
+  })
+})
+
+it("fails a Vercel build for a Workflow that sets concurrency", { timeout: buildOutputTestTimeout }, async () => {
+  const rootDir = await createWorkspaceTempDir("vitehub-workflow-vercel-concurrency-")
+  const workflowsDir = join(rootDir, "server", "workflows")
+  await mkdir(workflowsDir, { recursive: true })
+  await writeFile(join(workflowsDir, "review.ts"), "import { defineWorkflow } from '@vite-hub/workflow'\nexport default defineWorkflow({ concurrency: 3, handler: async () => 'reviewed' })\n")
+
+  await expect(generateWorkflowProviderOutputs({ clientOutDir: join(rootDir, "dist"), rootDir, workflow: { driver: "vercel" } }))
+    .rejects.toMatchObject({ code: "WORKFLOW_CONCURRENCY_VERCEL_UNSUPPORTED" })
+})
+
 it("keeps generated native step imports scoped to each directory Workflow", async () => {
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-native-isolation-")
   for (const name of ["alpha", "beta"]) {
@@ -1556,7 +1615,16 @@ describe("Vite workflow provider outputs", () => {
     const agentDir = join(rootDir, "server", "agents", "reviewer")
     await mkdir(join(agentDir, "workspace"), { recursive: true })
     await mkdir(join(rootDir, "notes"), { recursive: true })
-    await writeFile(join(agentDir, "agent.ts"), `export default { run: () => "review" }\n`)
+    await writeFile(join(agentDir, "agent.ts"), `import { agentWorkflow, defineAgent } from "@vite-hub/agent"\nexport default defineAgent({ runtime: agentWorkflow() })\n`)
+    await writeFile(join(rootDir, "server", "agents", "docs-reader.ts"), [
+      `import { agentWorkflow, defineAgent } from "@vite-hub/agent"`,
+      `import { glob } from "@vite-hub/source"`,
+      `export default defineAgent({ runtime: agentWorkflow(), workspace: { sources: { docs: glob({ cwd: "docs", include: "**/*.md" }) } } })`,
+      "",
+    ].join("\n"))
+    await mkdir(join(rootDir, "docs"), { recursive: true })
+    await writeFile(join(rootDir, "docs", "guide.md"), "Deployed guide.\n")
+    await writeFile(join(rootDir, "docs", "draft.txt"), "not a Source file\n")
     await writeFile(join(agentDir, "workspace", "context.md"), "Deployed workspace context.\n")
     await writeFile(join(agentDir, "workspace", ".env"), "WORKSPACE_SECRET=fake-test-value\n")
     for (const dir of [rootDir, workspaceDir]) {
@@ -1581,6 +1649,9 @@ describe("Vite workflow provider outputs", () => {
       const contexts = (await listOutputEntries(sources)).filter(entry => entry.endsWith(join("reviewer", "workspace", "context.md")))
       expect(contexts).toHaveLength(1)
       await expect(readFile(join(sources, contexts[0]!), "utf8")).resolves.toBe("Deployed workspace context.\n")
+      const docs = (await listOutputEntries(sources)).filter(entry => entry.includes(join("agent-sources", "server", "agents", "docs-reader")))
+      expect(docs.filter(entry => entry.endsWith(join("docs", "guide.md")))).toHaveLength(1)
+      expect(docs.filter(entry => entry.endsWith("draft.txt"))).toEqual([])
     }
   }, buildOutputTestTimeout * 2)
 

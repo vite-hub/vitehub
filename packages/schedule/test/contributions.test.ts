@@ -137,7 +137,6 @@ describe("collectScheduleContributions", () => {
     [{ definition: { module: "/abs/publish.ts" }, name: "content/publish", reason: "" }, "`reason` of Schedule \"content/publish\" must be a non-empty string"],
     ["content/publish", "expected { name, definition: { module, export? }, reason? }"],
   ])("rejects an invalid contribution %#", async (contribution, message) => {
-    // SAFETY: Each case passes invalid input that the collector must reject at runtime.
     const invalid = contribution as unknown as CollectedScheduleContribution
     await expect(collectScheduleContributions([contributor([invalid])], context)).rejects.toMatchObject({
       code: "SCHEDULE_B0007",
@@ -397,7 +396,7 @@ describe("contributed Schedule inspection", () => {
     const { root } = await createRoot({ file: false })
     await mkdir(join(root, "server", "schedules"), { recursive: true })
     await writeFile(join(root, "server", "schedules", "zone.ts"), "export default defineSchedule({ cron: '0 9 * * *', timeZone: 'Mars/Olympus', handler: () => {} })\n", "utf8")
-    await writeFile(join(root, "server", "schedules", "range.ts"), "export default defineSchedule({ cron: '99 9 * * *', timeZone: 'Europe/Madrid', handler: () => {} })\n", "utf8")
+    await writeFile(join(root, "server", "schedules", "range.ts"), "export default defineSchedule({ cron: '0 9 * JAN *', timeZone: 'Europe/Madrid', handler: () => {} })\n", "utf8")
     await writeFile(join(root, "server", "schedules", "days.ts"), "export default defineSchedule({ cron: '0 9 1 * 1', timeZone: 'Europe/Madrid', handler: () => {} })\n", "utf8")
     await writeFile(join(root, "server", "schedules", "computed.ts"), "export default defineSchedule({ cron: every, handler: () => {} })\n", "utf8")
 

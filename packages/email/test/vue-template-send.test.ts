@@ -29,7 +29,6 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
-// SAFETY: these tests send templates of their own temp project, which the typed registry of this package does not list.
 const untyped = (email: EmailClient<EmailSendMessage>) => email.send as UntypedSend
 
 const envelope = { from: "hello@example.com", to: "ada@example.com" }
@@ -97,7 +96,6 @@ async function createProject(options: { vue: boolean }): Promise<string> {
 
 async function configure(root: string, plugins: Plugin[]) {
   const plugin = hubEmail({ driver: "resend" })
-  // SAFETY: the hooks are functions in hubEmail. The test calls them the way Vite does.
   await (plugin.config as ConfigHook)({ root }, { command: "serve", mode: "development" })
   await (plugin.configResolved as ConfigResolvedHook)({ plugins, root })
   return plugin
@@ -193,6 +191,16 @@ it("types Vue props without promising that a component renders a subject", async
   expect((await render("conditional")).subject).toBeUndefined()
   expect((await render("commented")).subject).toBeUndefined()
   expect((await render("partial")).subject).toBe("Partial")
+})
+
+it("leaves a false `v-if` inside `<EmailSubject>` out of the subject", async () => {
+  const root = await createProject({ vue: true })
+  await writeFile(join(root, "server/emails", "trial.vue"), '<script setup lang="ts">import { EmailSubject } from "@vite-hub/email/vue"; defineProps<{ team: string, trial: boolean }>()</script><template><EmailSubject>Join {{ team }}<template v-if="trial"> (free trial)</template><!-- note --></EmailSubject><p>Body</p></template>')
+  await configure(root, [hostVuePlugin])
+
+  const { default: render } = await import(pathToFileURL(join(root, ".vitehub/email/templates", "trial.mjs")).href)
+  expect((await render({ team: "Docs", trial: true })).subject).toBe("Join Docs (free trial)")
+  expect((await render({ team: "Docs", trial: false })).subject).toBe("Join Docs")
 })
 
 it("defers Cloudflare Nuxt replay until TypeScript project references exist", async () => {

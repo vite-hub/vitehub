@@ -133,9 +133,7 @@ export async function streamTranscription(options: StreamTranscriptionOptions): 
 function isAudioPart(part: unknown): part is AudioPart {
   return !!part
     && typeof part === "object"
-    // SAFETY: Transcription input normalization establishes the asserted media contract.
     && (part as { type?: unknown }).type === "audio"
-    // SAFETY: Transcription input normalization establishes the asserted media contract.
     && typeof (part as { mediaType?: unknown }).mediaType === "string"
 }
 
@@ -343,7 +341,6 @@ async function runTranscription(options: StaticTranscribeOptions, audio: AudioPa
     ...transcribeOptions
   } = options
   const maxBytes = normalizeMaxBytes(maxBytesOption)
-  // SAFETY: Transcription input normalization establishes the asserted media contract.
   const aiSdk = await loadAiSdk() as typeof import("ai") & {
     experimental_transcribe?: AiSdkTranscribe
     transcribe?: AiSdkTranscribe
@@ -430,7 +427,6 @@ async function resolveArtifactValue<T>(
   input: TranscribeArtifactTemplateInput,
 ): Promise<T> {
   return typeof value === "function"
-    // SAFETY: Transcription input normalization establishes the asserted media contract.
     ? await (value as (input: TranscribeArtifactTemplateInput) => MaybePromise<T>)(input)
     : value
 }
@@ -527,7 +523,6 @@ async function writeTranscriptionArtifacts(
     )
     input = { ...input, audioPath }
     const mediaType = audioOptions.mediaType ? await resolveArtifactValue(audioOptions.mediaType, input) : audio.mediaType
-    // SAFETY: Transcription input normalization establishes the asserted media contract.
     await context.workspace.fs.writeFile(audioPath as never, await audioBytes(audio, { maxBytes }), { mediaType })
   }
 
@@ -549,7 +544,6 @@ async function writeTranscriptionArtifacts(
     const mediaType = transcriptOptions.mediaType
       ? await resolveArtifactValue(transcriptOptions.mediaType, input)
       : transcriptOptions.format === "markdown" || transcriptMediaTypeExtension === "md" ? "text/markdown" : "text/plain"
-    // SAFETY: Transcription input normalization establishes the asserted media contract.
     await context.workspace.fs.writeFile(transcriptPath as never, content, { mediaType })
   }
 
@@ -590,6 +584,7 @@ export function transcribe(options: TranscribeOptions): AgentCapabilityDefinitio
     id: "transcribe",
     metadata: {
       kind: "transcribe",
+      ...(typeof options === "function" ? { mayHoldChannelAuthority: true } : {}),
     },
     input: async (context) => {
       const messages = []
@@ -610,14 +605,12 @@ export function transcribe(options: TranscribeOptions): AgentCapabilityDefinitio
 
         const resolved = await getResolvedOptions()
         const maxBytes = normalizeMaxBytes(resolved.maxBytes)
-        // SAFETY: Transcription input normalization establishes the asserted media contract.
         validateTranscriptionArtifactsWorkspace(context as AgentCapabilityRuntimeContext<AgentRuntimeConfig, WorkspaceName>, resolved.artifacts)
         const transcripts = await Promise.all(
           audioParts.map(part => runTranscription(resolved, part, context.input.get().abortSignal)),
         )
         const messageResults = await Promise.all(
           audioParts.map((part, index) => writeTranscriptionArtifacts(
-            // SAFETY: Transcription input normalization establishes the asserted media contract.
             context as AgentCapabilityRuntimeContext<AgentRuntimeConfig, WorkspaceName>,
             resolved.artifacts,
             message,

@@ -5,6 +5,7 @@ import type {
   AuthConsoleMutation,
   AuthConsoleValue,
 } from "@vite-hub/auth/console";
+import { Button } from "@ui-sdk/vue/button";
 import { computed, ref, watch } from "vue";
 import { changeAuthConsole } from "../client/auth-management";
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
@@ -226,14 +227,22 @@ async function submit() {
         </UFormField>
         <p v-if="error" role="alert" class="text-sm text-error">{{ error }}</p>
         <div class="flex justify-end gap-2">
-          <UButton variant="ghost" :disabled="pending" @click="emit('close')"
-            >Cancel</UButton
-          ><UButton
-            type="submit"
-            :color="destructive ? 'error' : 'primary'"
+          <Button
+            data-variant="ghost"
+            data-size="sm"
             :disabled="pending"
-            >{{ pending ? copy.pending : copy.submit }}</UButton
+            @click="emit('close')"
           >
+            Cancel
+          </Button><Button
+            data-variant="solid"
+            :data-color="destructive ? 'error' : 'primary'"
+            data-size="sm"
+            type="submit"
+            :disabled="pending"
+          >
+            {{ pending ? copy.pending : copy.submit }}
+          </Button>
         </div>
       </form>
     </template>

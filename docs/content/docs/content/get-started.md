@@ -18,6 +18,10 @@ In this tutorial, you write `docs/intro.md`. Then you read it as a document from
 ::tutorial-step{title="Install and configure"}
 ## Install and configure
 
+:::copy-prompt
+Add ViteHub Content to this app with a `server/content.ts` file that defines one collection. Follow https://vitehub.dev/docs/content/get-started#install-and-configure
+:::
+
 Install Content in your app:
 
 ```bash pm [commands/install]
@@ -57,7 +61,7 @@ This page came from a local Source.
 Create an API route that reads it:
 
 ```ts [server/api/guide.get.ts]
-import { defineEventHandler, HTTPError } from 'h3'
+import { defineEventHandler, HTTPError } from 'nitro/h3'
 import content from '../content'
 
 export default defineEventHandler(async () => {

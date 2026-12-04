@@ -2,7 +2,7 @@ import { memoryAdapter } from "better-auth/adapters/memory"
 import { APIError, betterAuth } from "better-auth"
 import { describe, expect, it, vi } from "vitest"
 import { defineAuth } from "../src/index.ts"
-import { createAuth, handleAuthRequest, withAuth } from "../src/internal/server.ts"
+import { createAuth, handleAuthRequest, sendSessionCookies, withAnonymousAuthorization, withAuth } from "../src/internal/server.ts"
 import { getAuthenticationSession } from "../src/session.ts"
 
 import type { AuthDefinition, AuthSessionRefresh } from "../src/index.ts"
@@ -133,6 +133,21 @@ describe("session.onRefresh with a database", () => {
     expect(response.status).toBe(401)
     expect(handler).not.toHaveBeenCalled()
     expect(db.session).toHaveLength(0)
+  })
+
+  it.each([true, false])("sends cookies when a route reads its identity before answering (clear: %s)", async (endSession) => {
+    const { definition, db } = createStoredAuth(({ clear, refresh }) => endSession ? clear() : refresh())
+    const cookie = await signUp(definition)
+    expireSoon(db)
+    const request = new Request(`${origin}/form`, { method: "POST", headers: { cookie } })
+    const read = withAnonymousAuthorization(() => true, (_, { user }) => user, definition)
+
+    const user = await read(request)
+    expect(user).toEqual(endSession ? null : expect.objectContaining({ email: "ada@example.com" }))
+    const response = sendSessionCookies(request, new Response(null, { status: user ? 201 : 401 }))
+    const token = response.headers.getSetCookie().find(value => value.startsWith("better-auth.session_token="))
+    expect(token).toMatch(endSession ? /^better-auth\.session_token=;.*Max-Age=0/i : /^better-auth\.session_token=[^;]+;/)
+    expect(response.headers.get("cache-control")).toBe("private")
   })
 
   it("runs on refreshes from other session endpoints", async () => {

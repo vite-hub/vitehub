@@ -1,10 +1,10 @@
-import { readFileSync } from "node:fs"
 import { resolve, sep } from "node:path"
 
 import { forgeEnv } from "@vite-hub/internal/forge"
 import { discoverServerChannelModules, listMatchingFiles, listSourceFiles } from "@vite-hub/internal/definition-catalog"
+import { readSourceText } from "@vite-hub/internal/source-files"
 import { builtInChannelEnv } from "./channel-env.ts"
-import { discoverAgentDefinitions, tokenizeAgentSource } from "./discovery.ts"
+import { discoverAgentDefinitions, tokenizeAgentSource, valueModuleSpecifiers } from "./discovery.ts"
 import { simulatedChannelKinds } from "./internal/channel-simulation.ts"
 import { agentForges } from "./internal/forge-kind.ts"
 import { builtInGatewayEnv } from "./internal/gateway-env.ts"
@@ -15,6 +15,7 @@ const channelFactoryModules = new Set(["@vite-hub/agent/channels", "vite-hub/cha
 const capabilityFactoryModules = new Set(["@vite-hub/agent/capabilities", "vite-hub/agent/capabilities"])
 const gatewayFactoryModules = new Set(["@vite-hub/gateways", "vite-hub/gateways"])
 const agentModules = new Set(["@vite-hub/agent", "vite-hub/agent"])
+const labellerPresetModules = new Set(["vite-hub/presets/labeller", "@vite-hub/presets/labeller"])
 
 /** One built-in Channel use in an Agent file. `optionKeys` is undefined when the options are not a static object literal. */
 export interface DiscoveredChannelUse {
@@ -24,7 +25,7 @@ export interface DiscoveredChannelUse {
 }
 
 /** Server Env that the Agents of an application need for their built-in Channels. */
-export type AgentChannelEnv = Record<string, Record<string, { names: string[], required: boolean, secret: boolean, canonical?: false }>>
+export type AgentChannelEnv = Record<string, Record<string, { names: string[], required: boolean, secret: boolean, canonical?: false, description: string }>>
 
 function isStringToken(token: string | undefined): boolean {
   return /^["'`]/.test(token ?? "")
@@ -936,11 +937,13 @@ export function discoverAgentChannelEnv(options: { rootDir: string, serverDirs?:
       .filter(handler => !channelDirectories.some(directory => resolve(handler).startsWith(directory))),
   ])
   for (const handler of handlers) {
-    const source = readFileSync(handler, "utf8")
-    for (const { kind, optionKeys } of discoverBuiltInChannelUses(source, Object.keys(fields), { typescript: /\.(?:c|m)?ts$/i.test(handler) })) {
+    const source = readSourceText(handler)
+    const channelUses = discoverBuiltInChannelUses(source, Object.keys(fields), { typescript: /\.(?:c|m)?ts$/i.test(handler) })
+    if (valueModuleSpecifiers(source, handler).some(specifier => labellerPresetModules.has(specifier))) channelUses.push({ kind: "gmail" })
+    for (const { kind, optionKeys } of channelUses) {
       const group = declared[kind] ??= {}
       for (const [field, spec] of Object.entries(fields[kind] ?? {})) {
-        const entry = group[field] ??= { names: [...spec.names], required: false, secret: spec.secret === true, ...(spec.canonical === false ? { canonical: false as const } : {}) }
+        const entry = group[field] ??= { names: [...spec.names], required: false, secret: spec.secret === true, ...(spec.canonical === false ? { canonical: false as const } : {}), description: spec.description }
         if (simulated && simulatedChannelKinds.has(kind)) continue
         if (optionKeys && spec.requiredUnless && !spec.requiredUnless.some(key => optionKeys.has(key))) entry.required = true
       }
@@ -956,7 +959,7 @@ export function discoverAgentChannelEnv(options: { rootDir: string, serverDirs?:
         if (selected !== undefined && selected !== forge) continue
         const group = declared[forge] ??= {}
         for (const [field, spec] of Object.entries(forgeEnv[forge])) {
-          group[field] ??= { names: [...spec.names], required: false, secret: "secret" in spec && spec.secret === true }
+          group[field] ??= { names: [...spec.names], required: false, secret: "secret" in spec && spec.secret === true, description: spec.description }
         }
       }
     }
@@ -979,7 +982,7 @@ export function discoverAgentGatewayEnv(options: { rootDir: string, serverDirs?:
     ...listMatchingFiles(options.rootDir, name => /\.channel\.(?:c|m)?[jt]s$/i.test(name)),
   ])
   for (const handler of files) {
-    const source = readFileSync(handler, "utf8")
+    const source = readSourceText(handler)
     // Every gateway module path ends in `vite-hub/gateways`, so a file without it uses no preset.
     if (!source.includes("vite-hub/gateways")) continue
     const uses = discoverBuiltInChannelUses(source, Object.keys(fields), {
@@ -990,7 +993,7 @@ export function discoverAgentGatewayEnv(options: { rootDir: string, serverDirs?:
     for (const { kind } of uses) {
       const group = declared[kind] ??= {}
       for (const [field, spec] of Object.entries(fields[kind] ?? {})) {
-        group[field] ??= { names: [...spec.names], required: false, secret: spec.secret === true }
+        group[field] ??= { names: [...spec.names], required: false, secret: spec.secret === true, description: spec.description }
       }
     }
   }

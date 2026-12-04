@@ -61,7 +61,7 @@ Write each message inside ``t`...` ``. Templates need no import:
 Server code imports `t` and `plural` from `vite-hub/i18n`. `t` reads the locale of the request that runs it:
 
 ```ts [server/api/greeting.ts]
-import { defineEventHandler } from "h3"
+import { defineEventHandler } from "nitro/h3"
 import { plural, t } from "vite-hub/i18n"
 
 export default defineEventHandler(() => ({
@@ -69,6 +69,8 @@ export default defineEventHandler(() => ({
   items: plural(2, { one: "# item", other: "# items" }),
 }))
 ```
+
+Nitro's default cache keys for `swr`, `cache`, and `defineCachedHandler()` include the resolved locale through the `x-vitehub-locale` request header. If you pass `varies` to `defineCachedHandler()`, add that header to it. A custom `getKey` must include the resolved locale itself. Locale-dependent responses get `Vary: cookie, accept-language`. If a CDN or platform ISR cache does not honor these fields, configure it to key on the locale or bypass its cache for those routes.
 
 ## Translate
 

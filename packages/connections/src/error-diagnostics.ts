@@ -56,14 +56,15 @@ const codes = {
     fix: "Pass the required parameters, and send a `fetch()` body as a string, for example `JSON.stringify(body)`.",
   },
   CONNECTIONS_NEEDS_RECONNECT: {
-    why: ({ apiKey, connection, problem }: { apiKey?: boolean, connection: string, problem?: "approval" | "mutation" | "refresh-token" | "rejected" }): string => {
+    why: ({ apiKey, connection, message, problem }: { apiKey?: boolean, connection: string, message?: string, problem?: "approval" | "mutation" | "refresh-token" | "rejected" | "unauthorized" }): string => {
       if (apiKey) return `The API key of Connection "${connection}" must be set again.`
+      if (problem === "unauthorized") return `The provider rejected a new access token of Connection "${connection}" with 401${message ? `: ${message}` : ""}. The grant behind the token is no longer valid. ${connect(connection)}`
       if (problem === "approval") return `Connection "${connection}" must be connected again before requesting approval.`
       if (problem === "mutation") return `Connection "${connection}" has an unconfirmed token mutation. Confirm the provider outcome and repair its mutation lease before connecting again.`
       if (problem === "refresh-token") return `Connection "${connection}" has no refresh token. Connect it again.`
       return `Connection "${connection}" must be connected again. ${connect(connection)}`
     },
-    fix: ({ apiKey, connection, problem }: { apiKey?: boolean, connection: string, problem?: "approval" | "mutation" | "refresh-token" | "rejected" }): string => {
+    fix: ({ apiKey, connection, problem }: { apiKey?: boolean, connection: string, message?: string, problem?: "approval" | "mutation" | "refresh-token" | "rejected" | "unauthorized" }): string => {
       if (problem === "mutation") return `Check at the provider if the last token change of Connection "${connection}" completed. Then remove the mutation lease of "${connection}" from the Connections store, for example its row in \`vitehub_connection_refresh_leases\`. Then run \`vitehub connections connect ${arg(connection)}\`.`
       if (apiKey) return `Run \`vitehub connections set-key ${arg(connection)}\` to replace the key.`
       return `Run \`vitehub connections connect ${arg(connection)}\`, and follow the setup notes of the Connection, if it has them.`
@@ -143,7 +144,8 @@ const codes = {
     },
   },
   CONNECTIONS_INVALID_DEFINITION: {
-    why: ({ bucket, connection, problem, provider }: { bucket?: string, connection?: string, problem: "client-id" | "definition" | "instance" | "registration" | "request-bucket" | "revocation" | "verify-result", provider?: string }): string => {
+    why: ({ bucket, connection, problem, provider, variable }: { bucket?: string, connection?: string, problem: "client-id" | "definition" | "instance" | "not-configured" | "registration" | "request-bucket" | "revocation" | "verify-result", provider?: string, variable?: string }): string => {
+      if (problem === "not-configured") return `Provider "${provider}" is not configured: \`${variable}\` has no value. Set it in Server Env, or pass the value to \`${provider}()\`.`
       if (problem === "request-bucket") return `Connections that share request bucket "${bucket}" use different rate intervals.`
       if (problem === "client-id") return `Provider "${provider}" has no client id.`
       if (problem === "instance") return `The Connection Definition of instance "${connection}" is invalid.`
@@ -264,7 +266,7 @@ const codes = {
     why: ({ problem }: { problem: "cross-site" | "origin" }): string => problem === "cross-site"
       ? "The browser marked this request as cross-site."
       : "The browser origin does not match the origin that the server sees.",
-    fix: "Behind a TLS-terminating proxy, set vitehub({ publicUrl }) to the public https origin, or make the server trust X-Forwarded-Proto and X-Forwarded-Host. Otherwise, send the request from the app origin.",
+    fix: "Behind a TLS-terminating proxy, set vitehub({ publicUrl }) or the VITEHUB_PUBLIC_URL server variable to the public https origin, or make the server trust X-Forwarded-Proto and X-Forwarded-Host. Otherwise, send the request from the app origin.",
   },
   CONNECTIONS_REQUEST_FAILED: {
     why: "The Connections request failed.",

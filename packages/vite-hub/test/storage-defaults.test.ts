@@ -60,6 +60,8 @@ describe("Node storage defaults", () => {
       const { plugin } = await generatedJournalPlugin(options, command)
       expect(plugin).toContain(`default: {"databaseUrl":${databaseUrl}}`)
       expect(plugin).toContain("journal: { projectRoot: ")
+      if (command === "build") expect(plugin).toContain("defaultFileInCwd: true")
+      else expect(plugin).not.toContain("defaultFileInCwd")
     }
     const explicit = withDataDir({ host: "node", dataDir, agent: { invocations: { databaseUrl: "libsql://journal.example.com", retention: { maxAge: "14d" } } } })
     expect(explicit.agent).toEqual({ invocations: { databaseUrl: "libsql://journal.example.com", retention: { maxAge: "14d" } }, providers: { state: { driver: "libsql", url: pathToFileURL(join(dataDir, "agent-state.sqlite")).href } } })
@@ -354,7 +356,6 @@ describe("Default Agent State on a Node Postgres Database", () => {
 })
 
 describe("Connections database default", () => {
-  // SAFETY: vitehub() returns a flat list of concrete plugins in these tests.
   const pluginNames = (options: ViteHubOptions) => (vitehub(options) as Plugin[]).map(plugin => plugin.name)
 
   it("enables database when connections is set and database is unset", () => {

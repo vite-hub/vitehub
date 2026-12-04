@@ -1,4 +1,4 @@
-import { createCloudflareProvisionClient, isShellSafeProvisionValue, listCloudflarePages, resolveCloudflareProvisionConfig } from "@vite-hub/internal/provision"
+import { cloudflareProvisionSkipWarning, createCloudflareProvisionClient, isShellSafeProvisionValue, listCloudflarePages, resolveCloudflareProvisionConfig } from "@vite-hub/internal/provision"
 
 import { getCloudflareQueueName } from "./internal/cloudflare-resource-name.ts"
 
@@ -46,7 +46,7 @@ export function createQueueProvisionStep(
     async plan(context) {
       const config = resolveCloudflareProvisionConfig(context.env)
       if (!config) {
-        context.logger.warn("queue: skipping Cloudflare queues, missing CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN.")
+        context.logger.warn(cloudflareProvisionSkipWarning("queue: skipping Cloudflare queues"))
         context.markPlanUnchecked?.()
         return []
       }

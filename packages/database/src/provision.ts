@@ -1,11 +1,11 @@
-import { createCloudflareProvisionClient, isShellSafeProvisionValue, listCloudflarePages, resolveCloudflareProvisionConfig } from "@vite-hub/internal/provision"
+import { cloudflareProvisionSkipWarning, createCloudflareProvisionClient, isShellSafeProvisionValue, listCloudflarePages, resolveCloudflareProvisionConfig } from "@vite-hub/internal/provision"
 
 import { resolveConfigValue } from "./config-value.ts"
 import { resolveDBViteConfig } from "./config.ts"
 
-import type { ProvisionAction, ProvisionStep } from "@vite-hub/internal/provision"
+import type { CloudflareProvisionRequest, ProvisionAction, ProvisionStep } from "@vite-hub/internal/provision"
 import type { CollectedDatabaseContributions } from "./contributions.ts"
-import type { DatabaseOptions } from "./types.ts"
+import type { DatabaseConfigValue, DatabaseOptions } from "./types.ts"
 import { databaseErrorDiagnostics } from "./error-diagnostics.ts"
 
 type DatabaseProvisionOptions = DatabaseOptions | (Exclude<DatabaseOptions, false> & { nuxtHostResource: true })
@@ -19,7 +19,8 @@ interface CloudflareD1Database {
 const CLOUDFLARE_D1_LIST_PER_PAGE = 100
 
 interface PlannedDatabase {
-  databaseName: string
+  databaseId?: string
+  databaseName?: string
   definitions: string[]
   nuxt: boolean
   readReplication: boolean
@@ -40,7 +41,6 @@ export function getDatabaseNuxtProvisionStateKey(databaseName: string) {
   return encodeURIComponent(databaseName.trim())
 }
 
-// Provision State is a file that developers can edit, so a key may not decode.
 function decodeStateKey(key: string): string {
   try {
     return decodeURIComponent(key)
@@ -56,37 +56,29 @@ export interface DatabaseProvisionContext {
   serverDirs?: string[]
 }
 
-// Resolves discovered Cloudflare D1 databases keyed by Database Definition name.
-function planDatabases(rootDir: string, options: DatabaseProvisionOptions | undefined, context?: DatabaseProvisionContext): PlannedDatabase[] {
+function planDatabases(rootDir: string, options: DatabaseProvisionOptions | undefined, env: NodeJS.ProcessEnv, context?: DatabaseProvisionContext): PlannedDatabase[] {
   const nuxtHostResource = Boolean(options && "nuxtHostResource" in options && options.nuxtHostResource === true)
-  // An enabled Vite database always has a default Database. The Nuxt host resource is the Nuxt default Database.
-  const config = resolveDBViteConfig(options, rootDir, { implicitDefault: !nuxtHostResource, contributions: context?.contributions, serverDirs: context?.serverDirs })
-  const plannedByName = new Map<string, PlannedDatabase>()
+  const config = resolveDBViteConfig(options, rootDir, { implicitDefault: !nuxtHostResource, contributions: context?.contributions, provisionState: {}, serverDirs: context?.serverDirs })
+  const planned = new Map<string, PlannedDatabase>()
+  function add(resource: { databaseId?: DatabaseConfigValue, databaseName?: DatabaseConfigValue, readReplication?: boolean }, definition?: string) {
+    const databaseId = resolveConfigValue(resource.databaseId, env)?.trim() || undefined
+    const databaseName = resolveConfigValue(resource.databaseName, env)
+    if (!databaseId && !databaseName) return
+    const key = databaseId ? `id:${databaseId}` : `name:${databaseName}`
+    const readReplication = resource.readReplication === true
+    const matching = planned.get(key)
+    const entry = matching ?? { databaseId, databaseName, definitions: [], nuxt: false, readReplication }
+    if (definition) entry.definitions.push(definition)
+    else entry.nuxt = true
+    entry.readReplication ||= readReplication
+    planned.set(key, entry)
+  }
   for (const definition of config?.databaseNames ?? []) {
     const cloudflare = config?.databases[definition]?.cloudflare
-    const databaseName = resolveConfigValue(cloudflare?.databaseName)
-    if (!databaseName) continue
-    const readReplication = cloudflare?.readReplication === true
-    const matching = plannedByName.get(databaseName)
-    if (matching) {
-      matching.definitions.push(definition)
-      matching.readReplication ||= readReplication
-    }
-    else plannedByName.set(databaseName, { databaseName, definitions: [definition], nuxt: false, readReplication })
+    if (cloudflare) add(cloudflare, definition)
   }
-  const integrationDatabaseName = options && options.driver === "cloudflare" && nuxtHostResource
-    ? resolveConfigValue(options.databaseName)
-    : undefined
-  if (integrationDatabaseName) {
-    const readReplication = options !== false && options?.readReplication === true
-    const matching = plannedByName.get(integrationDatabaseName)
-    if (matching) {
-      matching.nuxt = true
-      matching.readReplication ||= readReplication
-    }
-    else plannedByName.set(integrationDatabaseName, { databaseName: integrationDatabaseName, definitions: [], nuxt: true, readReplication })
-  }
-  return [...plannedByName.values()]
+  if (options && options.driver === "cloudflare" && nuxtHostResource) add(options)
+  return [...planned.values()]
 }
 
 export function createDatabaseProvisionStep(
@@ -97,15 +89,18 @@ export function createDatabaseProvisionStep(
   return {
     id: "database:cloudflare-d1",
     provider: "cloudflare",
-    recordedState() {
-      const planned = planDatabases(resolveRootDir(), options, resolveContext?.())
+    hasResources({ env }) {
+      return planDatabases(resolveRootDir(), options, env, resolveContext?.()).some(database => !database.databaseId || database.readReplication)
+    },
+    recordedState({ env }) {
+      const planned = planDatabases(resolveRootDir(), options, env, resolveContext?.())
       return [{
         category: "d1",
         declared: planned.flatMap(database => database.definitions),
         deleteHint: ({ id }) => `delete D1 database ${id} in the Cloudflare dashboard, or find its name with \`wrangler d1 list\` and run \`wrangler d1 delete <name>\``,
       }, {
         category: "d1Nuxt",
-        declared: planned.filter(database => database.nuxt).map(database => getDatabaseNuxtProvisionStateKey(database.databaseName)),
+        declared: planned.flatMap(database => database.nuxt && database.databaseName ? [getDatabaseNuxtProvisionStateKey(database.databaseName)] : []),
         deleteHint: ({ key }) => {
           const name = decodeStateKey(key)
           return isShellSafeProvisionValue(name) ? `run \`wrangler d1 delete ${name}\`` : "delete the D1 database in the Cloudflare dashboard"
@@ -115,23 +110,27 @@ export function createDatabaseProvisionStep(
     async plan(context) {
       const config = resolveCloudflareProvisionConfig(context.env)
       if (!config) {
-        context.logger.warn("database: skipping Cloudflare D1, missing CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN.")
+        context.logger.warn(cloudflareProvisionSkipWarning("database: skipping Cloudflare D1"))
         context.markPlanUnchecked?.()
         return []
       }
 
-      const planned = planDatabases(resolveRootDir(), options, resolveContext?.())
+      const planned = planDatabases(resolveRootDir(), options, context.env, resolveContext?.())
       if (!planned.length) return []
 
       const request = createCloudflareProvisionClient(config, context.fetch)
-      const listed = await listCloudflarePages(request, "/d1/database", { parse: parseDatabases, perPage: CLOUDFLARE_D1_LIST_PER_PAGE })
+      const named = planned.filter((database): database is PlannedDatabase & { databaseName: string } => !database.databaseId && Boolean(database.databaseName))
+      const listed = named.length ? await listCloudflarePages(request, "/d1/database", { parse: parseDatabases, perPage: CLOUDFLARE_D1_LIST_PER_PAGE }) : []
       const idByName = new Map(listed
         .filter((database): database is { name: string, uuid: string } => Boolean(database.name && database.uuid))
         .map(database => [database.name, database.uuid]))
 
-      return await Promise.all(planned.map(async ({ databaseName, definitions, nuxt, readReplication }): Promise<ProvisionAction> => {
+      const replicationOfSetIds = await Promise.all(planned.flatMap(({ databaseId, readReplication }) => databaseId && readReplication
+        ? [setIdReplicationAction(request, databaseId)]
+        : []))
+
+      return [...replicationOfSetIds, ...await Promise.all(named.map(async ({ databaseName, definitions, nuxt, readReplication }): Promise<ProvisionAction> => {
         const existingId = idByName.get(databaseName)
-        // The list response has no replication mode, so read it from the database itself.
         const replicationMode = existingId && readReplication
           ? (await request(`/d1/database/${encodeURIComponent(existingId)}`, { parse: parseDatabase })).result?.read_replication?.mode
           : undefined
@@ -145,7 +144,6 @@ export function createDatabaseProvisionStep(
           ...(update ? { pending: true, update } : {}),
           apply: async () => {
             let id = existingId
-            // D1 places replicas itself. Reads use them only when the Definition sets `readReplication`.
             const replication = readReplication ? { read_replication: { mode: "auto" } } : {}
             if (!id) {
               const created = await request("/d1/database", { method: "POST", body: { name: databaseName, ...replication }, parse: parseDatabase })
@@ -162,7 +160,24 @@ export function createDatabaseProvisionStep(
             } } }
           },
         }
-      }))
+      }))]
+    },
+  }
+}
+
+async function setIdReplicationAction(request: CloudflareProvisionRequest, databaseId: string): Promise<ProvisionAction> {
+  const path = `/d1/database/${encodeURIComponent(databaseId)}`
+  const database = (await request(path, { parse: parseDatabase })).result
+  const mode = database?.read_replication?.mode
+  const update = mode === "auto" ? undefined : `read replication: ${typeof mode === "string" ? mode : "unknown"} -> auto`
+  return {
+    kind: "cloudflare-d1",
+    name: database?.name || databaseId,
+    exists: true,
+    ...(update ? { pending: true, update } : {}),
+    apply: async () => {
+      if (update) await request(path, { method: "PATCH", body: { read_replication: { mode: "auto" } }, parse: parseDatabase })
+      return {}
     },
   }
 }

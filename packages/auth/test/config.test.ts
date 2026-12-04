@@ -303,6 +303,15 @@ describe("resolveAuthViteConfig", () => {
     expect(resolveAuthViteConfig(undefined, rootDir)?.access).toEqual({ routes: [], pages: { "/dashboard/**": "user", "/dashboard/pricing": false, "/login": "guest" } })
   })
 
+  it("resolves the roles of access.pages and marks a route with a role for its runtime check", async () => {
+    const rootDir = await createTempProject()
+    await writeAuth(rootDir, "server/auth.ts", ["  access: { pages: { '/dashboard/**': { role: ['team', 'admin'] }, '/login': 'guest' }, routes: [{ route: '/api/**', role: 'team' }] },"])
+    expect(resolveAuthViteConfig(undefined, rootDir)?.access).toEqual({
+      routes: [{ role: true, route: "/api/**" }],
+      pages: { "/dashboard/**": { role: ["team", "admin"] }, "/login": "guest" },
+    })
+  })
+
   it.each([
     "pages: pageMap",
     "pages: { ...pageMap }",
@@ -872,7 +881,17 @@ describe("resolveAuthViteConfig", () => {
     expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toBe(false)
   })
 
-  it.each(["'serial'", "'uuid'", "false"])("rejects ID strategies incompatible with owned text IDs: %s", async (strategy) => {
+  it("reads `generateId: 'uuid'` so that Postgres gets uuid IDs", async () => {
+    const rootDir = await createTempProject()
+    await writeAuthSource(rootDir, "server/auth.ts", [
+      "import { defineAuth } from 'vite-hub/auth'",
+      "import { authDatabase } from 'vite-hub/auth/database'",
+      "export default defineAuth({ database: authDatabase(), advanced: { database: { generateId: 'uuid' } } })",
+    ])
+    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({ database: "default", schema: { generateId: "uuid" } })
+  })
+
+  it.each(["'serial'", "false"])("rejects ID strategies that the owned tables cannot store: %s", async (strategy) => {
     const rootDir = await createTempProject()
     await writeAuthSource(rootDir, "server/auth.ts", [
       "import { defineAuth } from 'vite-hub/auth'",

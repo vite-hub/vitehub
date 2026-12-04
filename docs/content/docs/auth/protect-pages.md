@@ -109,12 +109,13 @@ export default defineAuth({
 - `'user'` sends a visitor without a session to [`access.signIn`](#choose-where-visitors-go), `/login?redirect=<the page>` by default. A direct load and a navigation in the browser go to the same page.
 - `'guest'` sends a signed-in user to `access.afterSignIn`, `/` by default. Use it for the login and sign-up pages.
 - `false` removes the guard of a wider pattern. Here, `/dashboard/pricing` is public.
+- `{ role: 'team' }` or `{ role: ['team', 'admin'] }` works like `'user'`, and a signed-in user without one of the roles gets a 403 error page. See [Check a role](#check-a-role).
 - A key is a Nuxt route rule pattern with static segments, `:name` for one segment, and a last `/**` for the path and every path below it. When patterns overlap, the most specific pattern wins: Nuxt compares the segments from the left, and a static segment wins over `:name`, which wins over `**`.
 - Optional, repeated, and regex params, such as `/account/:id?`, stop the build with `AUTH_PAGE_ROUTES_INVALID`, because Nuxt then orders the patterns by their position and not by how specific they are. For an optional segment, add one key with the segment and one key without it. A `*` also stops the build, because Nuxt reads a last `*` as `**`: use `:name` for one segment and `/**` for every depth. Two keys that match the same pages also stop the build: keys that differ only in param names, such as `/team/:id` and `/team/:slug`, in letter case, such as `/Team` and `/team`, or in percent-encoding, such as `/caf%C3%A9` and `/café`.
 
 The Nuxt module reads `access.pages` at build time, like `access.signIn`. Write it as an object in the `defineAuth()` call, with string keys and literal values, and do not use a spread or a computed key in `access`. ViteHub adds the guard to the `appMiddleware` route rule of each pattern and keeps the other rules of the pattern. A wrong key or value, or a value that the build cannot read, stops the build with `AUTH_PAGE_ROUTES_INVALID`. `access` must be an object in the call too: when it is a variable or a call, the build cannot see `access.pages`, so the build stops with the same code. In a `defineAuth()` callback, the build reads the object that the callback returns first. When Auth resolves a callback that returns other `access.pages`, that request fails with the same code. `access.pages` guards Nuxt pages only. It is not `access.routes`, which guards server routes.
 
-To guard a page from its own file, use `definePageMeta({ auth })`. It takes `'user'`, `'guest'`, `false`, or `{ only, redirectTo }`. Page meta wins over `access.pages`, so `definePageMeta({ auth: false })` makes one page public inside a `'user'` pattern.
+To guard a page from its own file, use `definePageMeta({ auth })`. It takes `'user'`, `'guest'`, `false`, or `{ only, redirectTo, role }`. Page meta wins over `access.pages`, so `definePageMeta({ auth: false })` makes one page public inside a `'user'` pattern.
 
 > [!NOTE]
 > A wide pattern such as `'/**': 'user'` also covers the sign-in page, and a signed-out visitor could never open it. If `access.pages` applies a `'user'` guard to `access.signIn` or to a `redirectTo` that sends signed-out visitors there, the build stops with `AUTH_PAGE_ROUTES_INVALID`. Set the sign-in page to `'guest'` so signed-out visitors can open it. `definePageMeta({ auth: 'guest' })` on that page works too. A guest-only page can still redirect signed-in users to a `'user'` page.
@@ -152,8 +153,33 @@ definePageMeta({ auth: { only: 'user', redirectTo: '/pricing' } })
 | `'user'` or `true` | Visitors with a session | `access.signIn`, with `?redirect=<the page>` |
 | `'guest'` | Visitors without a session | `access.afterSignIn` |
 | `{ only, redirectTo }` | `only` is `'user'` (default) or `'guest'` | `redirectTo`. A `'user'` page also adds `?redirect=<the page>`. |
+| `{ role }` | Signed-in users with one of the roles | Visitors without a session go to `access.signIn`. Users without the role get a 403 error page. |
 | `false` | Everyone | |
 | Not set | The policy of the most specific `access.pages` pattern, or everyone if no pattern matches | |
+
+### Check a role
+
+Give `role` a role name or a list of role names. A user passes with any of them. ViteHub reads `user.role`, where Better Auth's `admin()` plugin stores the roles of a user separated by commas, such as `'team,admin'`. Use the same rule for the pages and for the API routes that they call:
+
+```ts [server/auth.ts]
+import { admin } from 'better-auth/plugins'
+import { defineAuth } from 'vite-hub/auth'
+import { authDatabase } from 'vite-hub/auth/database'
+
+export default defineAuth({
+  database: authDatabase(),
+  plugins: [admin()],
+  access: {
+    pages: {
+      '/dashboard/**': { role: ['team', 'admin'] },
+      '/team-access': 'user',
+    },
+    routes: [{ route: '/api/dashboard/**', role: ['team', 'admin'] }],
+  },
+})
+```
+
+To check the same rule in a component or a handler, call `hasRole(user, ['team', 'admin'])` from `vite-hub/auth`.
 
 The page guard is for Nuxt only. In a Vite app without Nuxt, `access.signIn` with a provider still serves the [sign-in link](/docs/auth/server-api#sign-in-and-out-with-a-link).
 
@@ -178,7 +204,7 @@ export default defineAuth({
 - A route that ends in `/**` matches its base path and every path below it.
 - All other routes are literal paths. `/api/users/:id` and `/api/admin/*` fail the build. Use `/api/users/**` and check the id in the handler.
 - An API request without a session gets `401` with `{ "status": 401, "statusText": "Unauthorized", "message": "Unauthorized.", "data": { "code": "SIGNED_OUT" } }`. Your handler does not run. See [Read a refusal](/docs/auth/limits-and-errors#read-a-refusal).
-- To check a role, use a route object with `authorize`. See [Authorize access routes](/docs/auth/server-api#authorize-access-routes).
+- To check a role, use a route object with `role`, such as `{ route: '/api/admin/**', role: 'admin' }`. A signed-in user without the role gets `403`. For other rules, use `authorize`. See [Authorize access routes](/docs/auth/server-api#authorize-access-routes).
 - To guard one handler, and to read the user in it, wrap the handler in [`withAuth()`](/docs/auth/server-api#use-it-at-runtime).
 
 Use both guards. The page guard gives the visitor the correct page. The server guard keeps the data safe.

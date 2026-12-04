@@ -1,7 +1,7 @@
-import { asUnknownBoundary, isRuntimeRecord } from "./runtime-type.ts"
+import { isRuntimeRecord } from "./runtime-type.ts"
 
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
-import { requireViteHubDevServerUrl } from "@vite-hub/internal/cli"
+import { requireViteHubDevServerUrl, type ViteHubCliContext } from "@vite-hub/internal/cli"
 import { callOperationFromCli } from "@vite-hub/internal/operations"
 import { formatRuntimeDiagnosticError, isExecutionAuthority, isRuntimeDiagnostic, type ExecutionAuthority } from "@vite-hub/runtime"
 
@@ -12,6 +12,7 @@ import type { AgentInspectionMetadata } from "../types.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 
 interface AgentInfoCliContext {
+  consoleRoute?: ViteHubCliContext["consoleRoute"]
   env: NodeJS.ProcessEnv
   rootDir: string
   stderr: { write: (chunk: string | Uint8Array) => unknown }
@@ -166,6 +167,20 @@ function agentInfoNames(values: Array<{ id?: string, name?: string }>, fallback:
   return values.length > names.length ? `${names.join(", ")}, +${values.length - names.length} more` : names.join(", ")
 }
 
+const inspectionLists = ["capabilities", "files", "instructions", "invokerProfiles", "tools", "warnings"] as const
+
+function parseInspectionMetadata(value: unknown): AgentInspectionMetadata | undefined {
+  if (
+    !isRuntimeRecord(value)
+    || inspectionLists.some(key => value[key] !== undefined && !Array.isArray(value[key]))
+    || (value.config !== undefined && !isRuntimeRecord(value.config))
+    || (value.name !== undefined && typeof value.name !== "string")
+    || (value.version !== undefined && typeof value.version !== "string")
+  ) return undefined
+  // SAFETY: The Agent inspection route of the app writes this record, and the checks above cover its top-level fields.
+  return value as AgentInspectionMetadata
+}
+
 function writeAgentInfo(context: AgentInfoCliContext, metadata: AgentInspectionMetadata, emulator: AgentEmulatorInfo | undefined): void {
   const files = countAgentInfoFiles(metadata.files || [])
   const authority = metadata.config?.driver?.executionAuthority
@@ -173,9 +188,9 @@ function writeAgentInfo(context: AgentInfoCliContext, metadata: AgentInspectionM
     `Agent: ${metadata.name || "unknown"}`,
     "Metadata: ready",
     `Driver: ${agentInfoDriver(metadata.config)}`,
-    // The dev server reports the emulator for the whole project. Provider status tells if this Driver runs on it.
-    ...(emulator ? [`AI emulator: ${emulator.url} (the dev server sets VITEHUB_MODELS=emulate)`] : []),
+    ...(emulator ? [`AI emulator: ${emulator.url}`] : []),
     `Capacity: ${agentInfoCapacity(metadata.config)}`,
+    ...Object.entries(metadata.config?.channelDrivers ?? {}).map(([channel, driver]) => `Channel ${channel}: ${agentInfoDriver({ driver })}; capacity ${agentInfoCapacity({ driver })}`),
     ...(isExecutionAuthority(authority) ? agentInfoExecutionAuthority(authority) : ["Execution authority: unavailable"]),
     `Capabilities: ${plural(metadata.capabilities?.length || 0, "Capability", "Capabilities")} (${agentInfoNames(metadata.capabilities || [], "none")})`,
     `Tools: ${plural(metadata.tools?.length || 0, "tool")} (${agentInfoNames(metadata.tools || [], "none")})`,
@@ -187,7 +202,6 @@ function writeAgentInfo(context: AgentInfoCliContext, metadata: AgentInspectionM
   ].join("\n"))
 }
 
-/** The AI emulator that the dev server reports when `VITEHUB_MODELS=emulate` is set. */
 interface AgentEmulatorInfo {
   url: string
 }
@@ -229,6 +243,7 @@ async function fetchAgentInfo(url: string, rootDir: string, fetchImpl: typeof fe
 
 async function readDeployedAgent(parsed: ParsedInfoArgs, context: AgentInfoCliContext, options: AgentInfoCliOptions): Promise<number> {
   const result = await callOperationFromCli({
+    consoleRoute: context.consoleRoute,
     env: context.env,
     ...(options.fetch ? { fetch: options.fetch } : {}),
     rootDir: context.rootDir,
@@ -313,12 +328,11 @@ export async function runAgentInfoCli<TContext extends AgentInfoCliContext>(
     context.stderr.write(`Compatible Vite Development Server root mismatch: ${result.root}\n`)
     return 1
   }
-  if (!isRuntimeRecord(result.inspection)) {
+  const inspection = parseInspectionMetadata(result.inspection)
+  if (!inspection) {
     context.stderr.write(`Agent inspection returned an invalid response from ${parsed.url}.\n`)
     return 1
   }
-  // SAFETY: The discovery response parser verifies that inspection metadata is a record before its owned fields are rendered.
-  const inspection = asUnknownBoundary(result.inspection) as AgentInspectionMetadata
 
   const emulator = agentEmulatorInfo(result)
   if (parsed.json) context.stdout.write(`${JSON.stringify(agentInfoMetadata(inspection, emulator), null, 2)}\n`)

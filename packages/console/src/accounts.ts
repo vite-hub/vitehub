@@ -1,4 +1,7 @@
-import { asc, eq } from "drizzle-orm"
+import { hasAuthMembers } from "@vite-hub/auth/server"
+import { APIError } from "better-auth"
+import { and, asc, eq, ne, sql } from "drizzle-orm"
+import { alias } from "drizzle-orm/sqlite-core"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
 import { listConsoleProjects } from "./projects.ts"
@@ -6,7 +9,8 @@ import { listConsoleProjects } from "./projects.ts"
 import type { GenericEndpointContext } from "better-auth"
 import type { ConsoleDatabase, ConsoleProject } from "./projects.ts"
 
-const { member, organization } = authSqliteSchema
+const { member, organization, user: authUser } = authSqliteSchema
+const personalTeamSlugPrefix = "personal-"
 
 /**
  * People who sign up with only a passkey have no email address. Better Auth needs one, so the Console gives them an
@@ -23,8 +27,11 @@ export interface ConsoleAccountAnswer {
   user: { id: string, name: string, email: string, image: string | null }
   /** `false` for an account that signed up with a passkey and has no email address. */
   hasEmail: boolean
-  /** The teams of the person, the oldest membership first. */
-  teams: { id: string, name: string, slug: string }[]
+  /**
+   * The teams of the person, the oldest membership first. Every personal team is called "Personal", so a personal team
+   * of another person has `owner`, the name of that person.
+   */
+  teams: { id: string, name: string, slug: string, owner?: string }[]
   /** The team that the session opens. Not set when the session has no team, or the person left it. */
   teamId?: string
   /** The roles of the person in that team, such as `owner`. */
@@ -43,21 +50,30 @@ export async function readConsoleAccount(
   user: { id: string, name?: unknown, email?: unknown, image?: unknown },
   sessionTeam: string | undefined,
 ): Promise<ConsoleAccountAnswer> {
+  const personalMember = alias(member, "personal_member")
+  const ownerName = db.select({ name: authUser.name })
+    .from(personalMember)
+    .innerJoin(authUser, eq(authUser.id, personalMember.userId))
+    .where(and(
+      eq(personalMember.organizationId, organization.id),
+      eq(organization.slug, sql`${personalTeamSlugPrefix} || lower(${authUser.id})`),
+      ne(organization.slug, personalTeam(user.id).slug),
+    ))
+    .limit(1)
   const [memberships, projects] = await Promise.all([
-    db.select({ id: organization.id, name: organization.name, slug: organization.slug, role: member.role })
+    db.select({ id: organization.id, name: organization.name, slug: organization.slug, role: member.role, owner: sql<string | null>`(${ownerName})` })
       .from(member)
       .innerJoin(organization, eq(organization.id, member.organizationId))
       .where(eq(member.userId, user.id))
       .orderBy(asc(member.createdAt), asc(organization.id)),
     sessionTeam ? listConsoleProjects(db, sessionTeam) : [],
   ])
-  const teams = memberships.map(team => ({ id: String(team.id), name: String(team.name), slug: String(team.slug), role: String(team.role) }))
-  const active = teams.find(team => team.id === sessionTeam)
+  const active = memberships.find(team => team.id === sessionTeam)
   const email = String(user.email ?? "")
   return {
     user: { id: user.id, name: String(user.name ?? ""), email, image: typeof user.image === "string" ? user.image : null },
     hasEmail: !isPasskeyEmail(email),
-    teams: teams.map(({ id, name, slug }) => ({ id, name, slug })),
+    teams: memberships.map(({ id, name, slug, owner }) => ({ id, name, slug, ...(owner !== null ? { owner } : {}) })),
     ...(active ? { teamId: active.id } : {}),
     roles: active ? active.role.split(",").map(role => role.trim()).filter(Boolean) : [],
     projects: active ? projects : [],
@@ -72,7 +88,7 @@ export function accountName(context: string | null | undefined): string {
 
 /** Every account has a personal team, like Executor. The slug is the user id, so it cannot collide. */
 export function personalTeam(userId: string): { name: string, slug: string } {
-  return { name: "Personal", slug: `personal-${userId.toLowerCase()}` }
+  return { name: "Personal", slug: `${personalTeamSlugPrefix}${userId.toLowerCase()}` }
 }
 
 interface Row { id: string, organizationId?: string }
@@ -92,18 +108,28 @@ export async function sessionTeam(userId: string, context: GenericEndpointContex
   return team.id
 }
 
+function passkeySignUpClosed(): APIError {
+  return new APIError("FORBIDDEN", {
+    code: "AUTH_NOT_MEMBER",
+    message: "This Console accepts new accounts only through GitHub. Sign in with GitHub, then add a passkey in Account settings.",
+  })
+}
+
 /**
  * Passkey sign-up: the first passkey makes the account. `resolveUser` gives the browser a provisional id and the name
  * that the person typed. After the browser proves the new passkey, `afterVerification` creates the user, and the
- * passkey and the session belong to it.
+ * passkey and the session belong to it. With `VITEHUB_MEMBERS` set, both steps refuse a new account. A signed-in person
+ * still adds passkeys, because Better Auth then uses the session and calls neither step for a new user.
  */
 export const passkeySignUp = {
   requireSession: false,
-  resolveUser({ context }: { context?: string | null }) {
+  resolveUser({ ctx, context }: { ctx: GenericEndpointContext, context?: string | null }) {
+    if (hasAuthMembers(ctx.context)) throw passkeySignUpClosed()
     return { id: crypto.randomUUID(), name: accountName(context) }
   },
-  async afterVerification({ ctx, user }: { ctx: GenericEndpointContext, user: { id: string, name: string } }) {
+  async afterVerification({ ctx, user }: { ctx: Pick<GenericEndpointContext, "context">, user: { id: string, name: string } }) {
     if (await ctx.context.internalAdapter.findUserById(user.id)) return {}
+    if (hasAuthMembers(ctx.context)) throw passkeySignUpClosed()
     const created = await ctx.context.internalAdapter.createUser({ email: `${user.id}@${passkeyEmailDomain}`, emailVerified: false, name: user.name }, { method: "passkey" })
     return { userId: created.id }
   },

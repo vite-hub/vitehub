@@ -24,6 +24,7 @@
     {
       "name": "core",
       "type": "registry:file",
+      "dependencies": ["tw-animate-css"],
       "title": "ViteHub core",
       "description": "vitehub.css: the ui-sdk stylesheet, the shadcn tokens mapped onto its --ui-* variables, the status colors, and the focus ring. Every component item imports it.",
       "css": {
@@ -43,6 +44,30 @@
       "type": "registry:component",
       "title": "Copy button",
       "description": "A button that copies text and shows a check for a moment."
+    },
+    {
+      "name": "message",
+      "type": "registry:component",
+      "title": "Message",
+      "description": "One turn of a conversation: avatar, header, content, and footer, aligned to the start or end."
+    },
+    {
+      "name": "bubble",
+      "type": "registry:component",
+      "title": "Bubble",
+      "description": "A frame for message text in five variants and a tone, with groups and reactions."
+    },
+    {
+      "name": "attachment",
+      "type": "registry:component",
+      "title": "Attachment",
+      "description": "A file with its upload status as a row or a tile, with media, actions, and a group that scrolls."
+    },
+    {
+      "name": "prompt-input",
+      "type": "registry:component",
+      "title": "Prompt input",
+      "description": "A chat input with file attachments and a submit button that follows the AI SDK chat status."
     },
     {
       "name": "button",
@@ -183,6 +208,96 @@
       "description": "An app layout: a sidebar of grouped links and a header that sticks to the top of the page."
     },
     {
+      "name": "motion",
+      "type": "registry:component",
+      "title": "Motion",
+      "description": "Text that morphs, a number that rolls, an icon that swaps, and a list whose items move into place. The motion engine comes from @vite-hub/ui/motion."
+    },
+    {
+      "name": "sync-status",
+      "type": "registry:component",
+      "title": "Sync status",
+      "description": "The save state of a document: loading, saving, saved, or not saved."
+    },
+    {
+      "name": "connection-status",
+      "type": "registry:component",
+      "title": "Connection status",
+      "description": "The state of a live connection, with a delay so a short drop does not flash."
+    },
+    {
+      "name": "progress",
+      "type": "registry:component",
+      "title": "Progress",
+      "description": "A bar for a known or unknown amount of work that finishes with a sweep."
+    },
+    {
+      "name": "drop-field",
+      "type": "registry:component",
+      "title": "Drop field",
+      "description": "A place to drop or pick files, with a grid of dots that leans toward the dragged file."
+    },
+    {
+      "name": "hold-to-delete",
+      "type": "registry:component",
+      "title": "Hold to delete",
+      "description": "A button that deletes on a long press and offers Undo before the real delete."
+    },
+    {
+      "name": "avatar-stack",
+      "type": "registry:component",
+      "title": "Avatar stack",
+      "description": "The people on a page as overlapping avatars, with a +N item."
+    },
+    {
+      "name": "marker",
+      "type": "registry:component",
+      "title": "Marker",
+      "description": "A short inline label with an icon, such as a branch or a step, and a separator."
+    },
+    {
+      "name": "relative-time",
+      "type": "registry:component",
+      "title": "Relative time",
+      "description": "When something happened as words that stay current, such as 5 minutes ago, with the full date in a tooltip."
+    },
+    {
+      "name": "filter-search",
+      "type": "registry:component",
+      "title": "Filter search",
+      "description": "A text box that turns typed words into filter choices through useChoices()."
+    },
+    {
+      "name": "device-frame",
+      "type": "registry:component",
+      "title": "Device frame",
+      "description": "A page at a phone's, a tablet's, or any size, with a device toolbar above it."
+    },
+    {
+      "name": "code-block",
+      "type": "registry:component",
+      "title": "Code block",
+      "description": "A frame for code with a header, a title, actions, a copy button, numbered lines, and added, removed, or highlighted lines. It does not highlight syntax: give it HTML from useHighlightedCode of @vite-hub/ui/highlight."
+    },
+    {
+      "name": "code-view",
+      "type": "registry:component",
+      "title": "Code view",
+      "description": "Diffs and files with syntax highlighting: a patch, two files, a parsed diff, one file, a file with conflicts, and a list of files. The Pierre engine loads from @vite-hub/ui/diffs only when one renders."
+    },
+    {
+      "name": "file-tree",
+      "type": "registry:component",
+      "title": "File tree",
+      "description": "A file tree with search and a selected path, on the Pierre tree engine of @vite-hub/ui/file-tree."
+    },
+    {
+      "name": "comments",
+      "type": "registry:component",
+      "title": "Comments",
+      "description": "The comment parts: a pin, the selection bar, the agent send panel, the filters, the list of threads, and the toolbar. They read the state of useComments() from @vite-hub/ui/headless."
+    },
+    {
       "name": "example-status",
       "type": "registry:block",
       "title": "Status example",
@@ -193,6 +308,30 @@
       "type": "registry:block",
       "title": "Copy button example",
       "description": "An icon-only copy button and one with a label."
+    },
+    {
+      "name": "example-message",
+      "type": "registry:block",
+      "title": "Message example",
+      "description": "A question from the user and an answer with a header and footer."
+    },
+    {
+      "name": "example-bubble",
+      "type": "registry:block",
+      "title": "Bubble example",
+      "description": "A group of bubbles with a reaction and a button, and the outline and destructive variants."
+    },
+    {
+      "name": "example-attachment",
+      "type": "registry:block",
+      "title": "Attachment example",
+      "description": "Attachments in three sizes and statuses, and a group of chips."
+    },
+    {
+      "name": "example-prompt-input",
+      "type": "registry:block",
+      "title": "Prompt input example",
+      "description": "A prompt that takes text and files and shows what it sent."
     },
     {
       "name": "example-button",
@@ -333,18 +472,232 @@
       "description": "An app shell with a group of links and a group that opens."
     },
     {
-      "name": "vitehub-ui-skill",
-      "type": "registry:item",
-      "title": "ViteHub UI agent skill",
-      "description": "A skill that tells a coding agent how to use, style, and install ViteHub UI parts.",
-      "dependencies": ["tw-animate-css"],
-      "files": [
-        {
-          "path": "skill/SKILL.md",
-          "type": "registry:file",
-          "target": "~/.agents/skills/vitehub-ui/SKILL.md"
-        }
+      "name": "example-motion",
+      "type": "registry:block",
+      "title": "Motion example",
+      "description": "A save button whose icon, label, count, and list move."
+    },
+    {
+      "name": "example-sync-status",
+      "type": "registry:block",
+      "title": "Sync status example",
+      "description": "Every sync state, and a custom label."
+    },
+    {
+      "name": "example-connection-status",
+      "type": "registry:block",
+      "title": "Connection status example",
+      "description": "Every connection state."
+    },
+    {
+      "name": "example-progress",
+      "type": "registry:block",
+      "title": "Progress example",
+      "description": "A known amount, an unknown amount, and done."
+    },
+    {
+      "name": "example-drop-field",
+      "type": "registry:block",
+      "title": "Drop field example",
+      "description": "A drop field for images that lists the picked files."
+    },
+    {
+      "name": "example-hold-to-delete",
+      "type": "registry:block",
+      "title": "Hold to delete example",
+      "description": "A row that hold to delete removes, and an icon button."
+    },
+    {
+      "name": "example-avatar-stack",
+      "type": "registry:block",
+      "title": "Avatar stack example",
+      "description": "Four people in a stack of three."
+    },
+    {
+      "name": "example-marker",
+      "type": "registry:block",
+      "title": "Marker example",
+      "description": "Markers with icons, a separator, an outline marker, and a link."
+    },
+    {
+      "name": "example-relative-time",
+      "type": "registry:block",
+      "title": "Relative time example",
+      "description": "A list of deploys with the time of each one."
+    },
+    {
+      "name": "example-filter-search",
+      "type": "registry:block",
+      "title": "Filter search example",
+      "description": "A filter box over a list of suppliers, with a local resolver."
+    },
+    {
+      "name": "example-device-frame",
+      "type": "registry:block",
+      "title": "Device frame example",
+      "description": "A page shown at the size of an iPhone."
+    },
+    {
+      "name": "example-code-block",
+      "type": "registry:block",
+      "title": "Code block example",
+      "description": "Highlighted code with a title and a copy button, and a numbered diff with added and removed lines."
+    },
+    {
+      "name": "example-code-view",
+      "type": "registry:block",
+      "title": "Code view example",
+      "description": "A patch shown as a diff."
+    },
+    {
+      "name": "example-file-tree",
+      "type": "registry:block",
+      "title": "File tree example",
+      "description": "A file tree with a selected file and the path it selects."
+    },
+    {
+      "name": "markdown",
+      "type": "registry:component",
+      "title": "Markdown",
+      "description": "Renders Markdown or a Comark tree with the comark-ui preset, KaTeX math, and streaming. Code fences use the code-block item, and an image opens in a dialog. The parser loads from @vite-hub/ui/markdown with the first Markdown that renders."
+    },
+    {
+      "name": "markdown-editor",
+      "type": "registry:component",
+      "title": "Markdown editor",
+      "description": "A Markdown editor on comark-ui's Tiptap editor, with a bubble toolbar, a \"/\" menu, a drag handle, and uploads. Bind it with v-model. The editor logic is useMarkdownEditor of @vite-hub/ui/editor.",
+      "dependencies": [
+        "@tiptap/core",
+        "@tiptap/pm",
+        "@tiptap/starter-kit",
+        "@tiptap/extension-image",
+        "@tiptap/extension-list",
+        "@tiptap/extension-table",
+        "@tiptap/extension-drag-handle",
+        "@tiptap/extension-drag-handle-vue-3",
+        "@tiptap/vue-3",
+        "@floating-ui/dom"
       ]
+    },
+    {
+      "name": "example-markdown",
+      "type": "registry:block",
+      "title": "Markdown example",
+      "description": "Markdown with a heading, inline math, a code fence with a file name, an image, and a list."
+    },
+    {
+      "name": "example-markdown-editor",
+      "type": "registry:block",
+      "title": "Markdown editor example",
+      "description": "A Markdown editor bound with v-model, and the Markdown it writes."
+    },
+    {
+      "name": "example-comments",
+      "type": "registry:block",
+      "title": "Comments example",
+      "description": "A pin, the selection bar, and the toolbar and list of one thread in memory."
+    },
+    {
+      "name": "chat",
+      "type": "registry:component",
+      "title": "Chat",
+      "description": "A conversation that follows new messages, with the Message Scroller parts, a status line, a jump-to-end button, and a slot for the composer."
+    },
+    {
+      "name": "chat-message",
+      "type": "registry:component",
+      "title": "Chat message",
+      "description": "One AI SDK message: a user bubble or assistant parts, with slots for the avatar, header, actions, and each part."
+    },
+    {
+      "name": "message-parts",
+      "type": "registry:component",
+      "title": "Message parts",
+      "description": "The parts of an AI SDK message: streaming Markdown, reasoning, tools, sources, and images, drawn by comark-chat."
+    },
+    {
+      "name": "tool-list",
+      "type": "registry:component",
+      "title": "Tool list",
+      "description": "The tools an Agent can call, with call counts and the input and output schema of each tool."
+    },
+    {
+      "name": "chat-session",
+      "type": "registry:component",
+      "title": "Chat session",
+      "description": "A titled chat with header and footer slots."
+    },
+    {
+      "name": "example-chat",
+      "type": "registry:block",
+      "title": "Chat example",
+      "description": "A short conversation with a prompt input as the composer."
+    },
+    {
+      "name": "example-chat-message",
+      "type": "registry:block",
+      "title": "Chat message example",
+      "description": "A user message and an assistant reply with Markdown and a tool call."
+    },
+    {
+      "name": "example-message-parts",
+      "type": "registry:block",
+      "title": "Message parts example",
+      "description": "Text, reasoning, a tool call, and a source in one assistant message."
+    },
+    {
+      "name": "example-tool-list",
+      "type": "registry:block",
+      "title": "Tool list example",
+      "description": "Two tools with schemas and call counts."
+    },
+    {
+      "name": "example-chat-session",
+      "type": "registry:block",
+      "title": "Chat session example",
+      "description": "A titled session with two messages."
+    },
+    {
+      "name": "chat-app",
+      "type": "registry:block",
+      "title": "Chat app",
+      "description": "A chat screen: a list of sessions next to the open session and a prompt input."
+    },
+    {
+      "name": "trace",
+      "type": "registry:component",
+      "title": "Trace",
+      "description": "Lines of a run or a tool call, with a status, a title, a description, and parts that fold."
+    },
+    {
+      "name": "trace-run",
+      "type": "registry:component",
+      "title": "Trace run",
+      "description": "A run and its steps as a trace, with each step's attributes in a code block."
+    },
+    {
+      "name": "agent-session",
+      "type": "registry:component",
+      "title": "Agent session",
+      "description": "An agent session: a timeline, a details card, and a right panel of surfaces in tabs."
+    },
+    {
+      "name": "example-trace",
+      "type": "registry:block",
+      "title": "Trace example",
+      "description": "A trace with a done line, a running line that folds, and a failed line."
+    },
+    {
+      "name": "example-trace-run",
+      "type": "registry:block",
+      "title": "Trace run example",
+      "description": "A completed run with two steps."
+    },
+    {
+      "name": "example-agent-session",
+      "type": "registry:block",
+      "title": "Agent session example",
+      "description": "An agent session with a timeline, a details card, and two surfaces."
     }
   ]
 }

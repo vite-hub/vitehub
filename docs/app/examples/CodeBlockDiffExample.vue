@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { CodeBlockLineVariant } from "@vite-hub/ui";
+import type { CodeBlockLineKind } from "@vite-hub/ui";
 
 const patch = ` <template>
 -  <p>Hello, {{ name }}</p>
@@ -8,10 +8,10 @@ const patch = ` <template>
 +  </p>
  </template>`;
 
-function getVariant(line: string): CodeBlockLineVariant {
+function getKind(line: string): CodeBlockLineKind | undefined {
   if (line.startsWith("+")) return "added";
   if (line.startsWith("-")) return "removed";
-  return "default";
+  return undefined;
 }
 </script>
 
@@ -25,7 +25,7 @@ function getVariant(line: string): CodeBlockLineVariant {
         </CodeBlockActions>
       </CodeBlockHeader>
       <CodeBlockContent>
-        <CodeBlockLine v-for="(line, index) in patch.split('\n')" :key="index" :variant="getVariant(line)">{{ line.slice(1) }}</CodeBlockLine>
+        <CodeBlockLine v-for="(line, index) in patch.split('\n')" :key="index" :kind="getKind(line)">{{ line.slice(1) }}</CodeBlockLine>
       </CodeBlockContent>
     </CodeBlock>
   </div>

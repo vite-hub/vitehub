@@ -10,7 +10,6 @@ import type { SyncViewContext } from "../src/client/view.ts"
 const meta: SyncMeta = { key: "id", cursor: 4, scope: { id: "scope-ada", values: { ownerId: "ada", teamId: ["t1", "t2"] } }, account: "account-ada", version: "v1", defaults: { done: false, note: null } }
 
 function write(seq: number, fields: Partial<SyncQueuedWrite> & Pick<SyncQueuedWrite, "op" | "key">): SyncQueuedWrite {
-  // SAFETY: each test passes the fields of its op.
   return { seq, id: `m${seq}`, account: "account-ada", ...fields } as SyncQueuedWrite
 }
 
@@ -51,9 +50,9 @@ describe("buildView", () => {
     expect(view.pending.size).toBe(0)
   })
 
-  it("keys an insert with `id` before the first pull, and adds the subset", () => {
+  it("shows a temporary id for an insert before the first pull, and adds the subset", () => {
     const view = buildView(new Map(), [write(1, { op: "insert", key: "k", account: null, value: { title: "Milk" } })], context({ meta: undefined, where: { issueId: "i1" } }))
-    expect([...view.rows.values()]).toEqual([{ id: "k", issueId: "i1", title: "Milk" }])
+    expect([...view.rows.entries()]).toEqual([["k", { id: "k", issueId: "i1", title: "Milk" }]])
   })
 
   it("runs the optimistic function of an action, with keys from the action id", () => {

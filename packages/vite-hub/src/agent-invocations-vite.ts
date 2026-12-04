@@ -39,6 +39,11 @@ export interface AgentJournalHostStore {
 }
 
 export interface AgentInvocationsRenderOptions {
+  /**
+   * A production build. Its default journal file resolves from the working directory of the server, as the Database
+   * file does, because the build folder does not exist where the output runs, such as in a Docker image.
+   */
+  build?: boolean
   /** Load the Database store, so `invocations: "database"` works in Agent Definitions. */
   database: boolean
   default?: AgentInvocationsDefault
@@ -64,21 +69,27 @@ export interface AgentInvocationsPluginOptions {
   /** The deployment host. A production build for a host without a persistent filesystem warns about the local file. */
   host?: string
   /** The D1 binding of the default Database Definition on Cloudflare. A production build stores the default journal there. */
-  resolveD1Binding?: (root: string, serverDirs: string[] | undefined) => string | undefined
+  resolveD1Binding?: (config: object, root: string, serverDirs: string[] | undefined) => string | undefined
   /** The `file:` Agent State URL that the default journal goes next to. See `agentJournalStateUrl()`. */
   stateUrl?: string
 }
 
-const hostsWithoutPersistentFiles = new Set(["deno", "netlify", "vercel"])
+const hostsWithoutPersistentFiles = new Set(["deno", "vercel"])
 
 export function cloudflareAgentJournalHint(host: string | undefined, d1Binding: string | undefined, databaseUrl: string | undefined) {
   if (host === "cloudflare" && !d1Binding && !databaseUrl) return viteHubErrorDiagnostics.VITE_HUB_AGENT_JOURNAL_IN_WORKER_MEMORY()
 }
 
+function hasRemoteJournalUrlInEnv(): boolean {
+  const url = process.env.VITEHUB_AGENT_INVOCATIONS_DATABASE_URL?.trim()
+  return Boolean(url) && !/^file:/i.test(url ?? "")
+}
+
 function journalStorageWarning(options: { build: boolean, d1Binding?: string, databaseUrl?: string, host?: string }) {
   if (!options.build || options.databaseUrl) return
   if (hostsWithoutPersistentFiles.has(options.host ?? "")) {
-    return `[vitehub] Agent Invocation journal: the ${options.host} host has no persistent filesystem, so the default journal file .vitehub/data/agent-invocations.sqlite does not keep records. Set agent.invocations to "database", or set agent.invocations.databaseUrl to a remote libSQL URL.`
+    if (hasRemoteJournalUrlInEnv()) return
+    return `[vitehub] Agent Invocation journal: the ${options.host} host has no persistent filesystem, so the default journal file .vitehub/data/agent-invocations.sqlite does not keep records, and the Console cannot find Invocations from other function instances. Set VITEHUB_AGENT_INVOCATIONS_DATABASE_URL to a remote libSQL URL in the ${options.host} environment, set agent.invocations.databaseUrl to one, or set agent.invocations to "database".`
   }
   return cloudflareAgentJournalHint(options.host, options.d1Binding, options.databaseUrl)
 }
@@ -127,6 +138,7 @@ export function renderAgentInvocationsNitroPlugin(options: AgentInvocationsRende
   const journal = options.projectRoot !== undefined && isDefaultAgentJournal(options.default)
     ? [
         `projectRoot: ${JSON.stringify(options.projectRoot)}`,
+        ...(options.build ? ["defaultFileInCwd: true"] : []),
         ...(options.d1Binding ? [`d1: { binding: ${JSON.stringify(options.d1Binding)}, env: async () => (await import("cloudflare:workers")).env }`] : []),
         ...(options.journalDatabase ? [`database: ${JSON.stringify(options.journalDatabase)}`] : []),
         ...(options.libsql === false ? [] : [`libsql: () => import(${JSON.stringify(agentInvocationsLibsqlModule)})`]),
@@ -250,7 +262,7 @@ export function agentInvocationsVitePlugin(options: AgentInvocationsPluginOption
         const hostStore = viteConfig[VITEHUB_AGENT_JOURNAL_STORE]
         const build = environment?.command === "build" && !setting?.databaseUrl
         const serverDirs = viteConfig[VITEHUB_SERVER_DIRS]
-        d1Binding = build ? hostStore ? hostStore.d1 : options.resolveD1Binding?.(root, serverDirs) : undefined
+        d1Binding = build ? hostStore ? hostStore.d1 : options.resolveD1Binding?.(config, root, serverDirs) : undefined
         if (build && options.database && options.host === "node") postgresJournalRoot = projectRoot
         if (!postgresJournalRoot) assertAgentInvocationsRetention(setting?.retention, { d1: d1Binding }, setting?.databaseUrl)
         libsql = defaultJournalNeedsLibsql({ build: environment?.command === "build", databaseUrl: setting?.databaseUrl, host: options.host })
@@ -262,7 +274,7 @@ export function agentInvocationsVitePlugin(options: AgentInvocationsPluginOption
         libsql = true
         storageWarning = undefined
       }
-      const plugin = await writeAgentInvocationsNitroPlugin({ database: options.database, d1Binding, default: options.default, journalDatabase, libsql, projectRoot, stateUrl: options.stateUrl })
+      const plugin = await writeAgentInvocationsNitroPlugin({ build: environment?.command === "build", database: options.database, d1Binding, default: options.default, journalDatabase, libsql, projectRoot, stateUrl: options.stateUrl })
       const kit = createNitroServerKit(viteConfig.nitro)
       kit.addPlugin(plugin, "start")
       viteConfig.nitro = kit.config
@@ -271,10 +283,12 @@ export function agentInvocationsVitePlugin(options: AgentInvocationsPluginOption
       if (postgresJournalRoot && isDefaultAgentJournal(options.default)) {
         const owner = config.plugins?.find((plugin): plugin is DBVitePlugin => plugin.name === "@vite-hub/database/vite")
         await owner?.api.whenConfigResolved?.()
-        journalDatabase = owner?.api.getConfig()?.databases.default?.dialect === "postgresql" ? "default" : undefined
+        const database = owner?.api.getConfig()?.databases.default
+        journalDatabase = database?.dialect === "postgresql" ? "default" : undefined
+        if (journalDatabase && config.command === "build") requireOptionalOwner(ownerModules.agentVite, "agent").assertAgentInvocationsPostgresDriver(journalDatabase, database?.driver)
         assertAgentInvocationsRetention(options.default?.retention, { database: journalDatabase })
         if (journalDatabase) {
-          await writeAgentInvocationsNitroPlugin({ database: true, default: options.default, journalDatabase, libsql, projectRoot: postgresJournalRoot, stateUrl: options.stateUrl })
+          await writeAgentInvocationsNitroPlugin({ build: true, database: true, default: options.default, journalDatabase, libsql, projectRoot: postgresJournalRoot, stateUrl: options.stateUrl })
         }
       }
       if (typeof storageWarning === "string") config.logger?.warn(storageWarning)

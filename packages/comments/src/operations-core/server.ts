@@ -47,11 +47,11 @@ function toUser(record: Record<string, unknown>): CommentUser | undefined {
 }
 
 /** People from a Better Auth instance, through its internal adapter. The generated Nitro plugin passes it when the app has Auth. */
-export function createAuthUsers(getAuth: () => object | Promise<object>): CommentsPeople {
+export function createAuthUsers(getAuth: () => object | Promise<object>) {
   // SAFETY: Better Auth instances, and the Auth of ViteHub, have `$context` with this internal adapter.
   const adapter = async () => (await (await getAuth() as BetterAuthUsers).$context).internalAdapter
   return {
-    async byIds(ids) {
+    async byIds(ids): Promise<CommentUser[]> {
       if (!ids.length) return []
       const found = await (await adapter()).listUsers(ids.length, 0, undefined, [{ field: "id", operator: "in", value: [...ids] }])
       return found.flatMap(record => {
@@ -59,15 +59,14 @@ export function createAuthUsers(getAuth: () => object | Promise<object>): Commen
         return person ? [{ ...record, ...person }] : []
       })
     },
-    async search(query, limit) {
+    async search(query, limit): Promise<CommentUser[]> {
       const found = await (await adapter()).listUsers(limit, 0, undefined, [{ field: "name", operator: "contains", value: query, mode: "insensitive" }])
-      // The full records, so `canMention` and `authorize` read fields such as `role`. Suggestions keep only public ones.
       return found.flatMap(record => {
         const person = toUser(record)
         return person ? [{ ...record, ...person }] : []
       })
     },
-  }
+  } satisfies CommentsPeople
 }
 export { createCommentsStore } from "./store.ts"
 export { validateCommentsDefinition } from "./define.ts"

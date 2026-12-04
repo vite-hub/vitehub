@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/ui",
-  "version": "0.6.1",
+  "version": "0.8.0",
   "description": "AI interface primitives for Vue and Nuxt.",
   "keywords": [
     "ai",
@@ -38,15 +38,45 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./diffs": {
+      "types": "./dist/diffs.d.ts",
+      "import": "./dist/diffs.js",
+      "default": "./dist/diffs.js"
+    },
+    "./editor": {
+      "types": "./dist/editor.d.ts",
+      "import": "./dist/editor.js",
+      "default": "./dist/editor.js"
+    },
+    "./file-tree": {
+      "types": "./dist/file-tree.d.ts",
+      "import": "./dist/file-tree.js",
+      "default": "./dist/file-tree.js"
+    },
     "./headless": {
       "types": "./dist/headless.d.ts",
       "import": "./dist/headless.js",
       "default": "./dist/headless.js"
     },
+    "./highlight": {
+      "types": "./dist/highlight.d.ts",
+      "import": "./dist/highlight.js",
+      "default": "./dist/highlight.js"
+    },
+    "./markdown": {
+      "types": "./dist/markdown.d.ts",
+      "import": "./dist/markdown.js",
+      "default": "./dist/markdown.js"
+    },
     "./markdown-editor": {
       "types": "./dist/markdown-editor.d.ts",
       "import": "./dist/markdown-editor.js",
       "default": "./dist/markdown-editor.js"
+    },
+    "./message-parts": {
+      "types": "./dist/message-parts.d.ts",
+      "import": "./dist/message-parts.js",
+      "default": "./dist/message-parts.js"
     },
     "./motion": {
       "types": "./dist/motion.d.ts",
@@ -90,17 +120,17 @@
   },
   "scripts": {
     "bench:headless": "node scripts/headless-weight.ts",
+    "contract:api": "node contract/generate.ts",
     "build": "vp pack",
     "build:registry": "node registry/build.ts",
     "dev": "vp pack --watch",
-    "typecheck": "vp run --cache -t @vite-hub/ui#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json",
+    "typecheck": "vp run --cache -t @vite-hub/ui#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json && vue-tsc --noEmit -p ./tsconfig.vue.json",
     "test": "vp run --cache -t @vite-hub/runtime#build && vp run --cache -t @vite-hub/ui#build && vp test",
     "test:browser": "vp run --cache -t @vite-hub/ui#build && node --test test/browser/workspace.browser.mjs",
     "test:bridge": "node --test test/browser/tailwind-bridge.browser.mjs",
     "test:kit-parts": "node --test test/browser/kit-parts.browser.mjs",
     "test:parity": "node --test test/browser/parity.browser.mjs",
     "test:anchored": "node --test test/browser/anchored.browser.mjs",
-    "test:comment-send": "node --test test/browser/comment-send.browser.mjs",
     "test:ui-sdk": "node --test test/browser/ui-sdk.browser.mjs",
     "test:editor": "node --test test/browser/editor.browser.mjs",
     "test:workspace-parts": "node --test test/browser/workspace-parts.browser.mjs test/browser/workspace-start.browser.mjs",
@@ -115,8 +145,8 @@
     "@shikijs/themes": "4.6.0",
     "@types/node": "catalog:tooling",
     "@vite-hub/comments": "workspace:*",
-    "@ui-sdk/core": "0.1.0-beta.19",
-    "@ui-sdk/vue": "0.1.0-beta.19",
+    "@ui-sdk/core": "0.1.0-beta.20",
+    "@ui-sdk/vue": "0.1.0-beta.20",
     "nostics": "catalog:runtime",
     "katex": "^0.19.1",
     "shiki": "^4.6.0",
@@ -169,6 +199,7 @@
     "vite-plus": "catalog:tooling",
     "vitest": "catalog:tooling",
     "vue": "catalog:ui",
+    "vue-component-meta": "3.3.14",
     "vue-tsc": "catalog:tooling",
     "@types/markdown-it": "^14.2.0",
     "comark-ui": "catalog:markdown-ui",
@@ -188,7 +219,6 @@
   "peerDependencies": {
     "@floating-ui/dom": "^1.0.0",
     "@iconify-json/lucide": "catalog:ui",
-    "@nuxt/ui": "^4.11.0",
     "@tiptap/core": "catalog:realtime",
     "@tiptap/extension-drag-handle": "^3.23.6",
     "@tiptap/extension-drag-handle-vue-3": "^3.23.6",
@@ -207,9 +237,6 @@
       "optional": true
     },
     "@iconify-json/lucide": {
-      "optional": true
-    },
-    "@nuxt/ui": {
       "optional": true
     },
     "@tiptap/core": {

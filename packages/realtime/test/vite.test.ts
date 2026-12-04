@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -13,7 +13,6 @@ const tempDirs: string[] = []
 function hookHandler(hook: unknown): (id: string) => string {
   const handler: unknown = typeof hook === "function" ? hook : Reflect.get(Object(hook), "handler")
   if (typeof handler !== "function") throw new TypeError("Expected a Vite hook.")
-  // SAFETY: The Realtime availability hooks take an id and return module source or a resolved id.
   return handler as (id: string) => string
 }
 
@@ -24,7 +23,6 @@ afterEach(async () => {
 describe("hubRealtime", () => {
   it("rejects the former authority key instead of picking the host driver", async () => {
     const { hubRealtime } = await import("../src/vite.ts")
-    // SAFETY: An app config without types still passes the former key.
     expect(() => hubRealtime({ authority: "redis" } as never)).toThrow(expect.objectContaining({
       code: "REALTIME_RENAMED_AUTHORITY_KEY",
       fix: expect.stringContaining('`realtime: { driver: "redis" }`'),
@@ -237,10 +235,34 @@ describe("hubRealtime", () => {
     await mkdir(join(root, "server/realtime"), { recursive: true })
     await writeFile(join(root, "server/realtime/document.ts"), "export default {}\n")
     const { hubRealtime } = await import("../src/vite.ts")
-    const config = { root, environments: { nitro: { resolve: { noExternal: [/^nitro/] } } } } as Record<string, unknown>
-    const hook = hubRealtime({ driver: "memory" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
+    const plugin = hubRealtime({ driver: "memory" })
+    const config = { root } as Record<string, unknown>
+    const hook = plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>
+    const configEnvironment = plugin.configEnvironment as unknown as (name: string, config: Record<string, unknown>) => unknown
     await hook(config)
-    expect(config).toMatchObject({ environments: { nitro: { resolve: { noExternal: expect.arrayContaining([/^nitro/, "yjs", "y-protocols", "lib0", "@tiptap/y-tiptap"]) } } } })
+    expect(config).not.toHaveProperty("environments")
+    expect(configEnvironment("ssr", {})).toBeUndefined()
+    expect(configEnvironment("nitro", { resolve: { noExternal: [/^nitro/] } })).toMatchObject({ resolve: { noExternal: expect.arrayContaining(["yjs", "y-protocols", "lib0", "@tiptap/y-tiptap"]) } })
+  })
+
+  it("leaves unchanged generated files untouched, so a CLI command does not rebuild the running dev server", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
+    tempDirs.push(root)
+    await mkdir(join(root, "server/realtime"), { recursive: true })
+    await writeFile(join(root, "server/realtime/document.ts"), "export default {}\n")
+    const { hubRealtime } = await import("../src/vite.ts")
+    const hook = hubRealtime({ driver: "memory" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
+    await hook({ root })
+    const directory = join(root, ".vitehub/nitro/realtime")
+    const files = (await readdir(directory)).map(name => join(directory, name))
+    const written = new Date("2020-01-01T00:00:00Z")
+    await Promise.all(files.map(file => utimes(file, written, written)))
+
+    await hook({ root })
+
+    const modified = await Promise.all(files.map(async file => (await stat(file)).mtime.toISOString()))
+    expect(files.length).toBeGreaterThan(1)
+    expect(new Set(modified)).toEqual(new Set([written.toISOString()]))
   })
 
   it("requires an explicit driver for a production host without a room driver", async () => {

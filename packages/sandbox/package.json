@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/sandbox",
-  "version": "0.6.1",
+  "version": "0.8.0",
   "description": "Portable, isolated Sandboxes for ViteHub Agents, and Sandbox Tasks that run named package projects in them.",
   "keywords": [
     "agent",
@@ -125,6 +125,7 @@
     "test": "vp run --cache -t @vite-hub/sandbox#build && vp test"
   },
   "dependencies": {
+    "@vercel/oidc": "4.0.9",
     "@vite-hub/runtime": "workspace:*",
     "local-pkg": "catalog:tooling",
     "mlly": "catalog:unjs",

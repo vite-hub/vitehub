@@ -4,9 +4,10 @@ import { basename, dirname, parse, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { readViteHubDevServerFile, removeViteHubDevServerFile, writeViteHubDevServerFile } from "../cli.ts"
+import { isRecord } from "../object.ts"
 
 import type { NuxtServerDirOptions } from "./paths.ts"
-import type { ConfigEnv, EnvironmentOptions, ViteDevServer } from "vite"
+import type { ConfigEnv, EnvironmentOptions, UserConfig, ViteDevServer } from "vite"
 
 export type { NuxtServerDirOptions } from "./paths.ts"
 export { addNuxtVueImports, type NuxtVueImportContext } from "./nuxt-vue-imports.ts"
@@ -248,11 +249,107 @@ export const VITEHUB_APP_BASE_URL = "__vitehubAppBaseURL" as const
  * Later entries are Nuxt layers in Nuxt priority order.
  */
 export const VITEHUB_SERVER_DIRS = "__vitehubServerDirs" as const
+export const VITEHUB_NUXT_AUTH_DISCOVERY = "__vitehubNuxtAuthDiscovery" as const
+
+export interface NuxtAuthDiscovery {
+  appDir: string | undefined
+  layerAppDirs: string[]
+  layerAliases: Readonly<Record<string, string>>
+}
+
+export function resolveNuxtAuthDiscovery(options: NuxtServerDirOptions & { alias?: Record<string, string> }): NuxtAuthDiscovery {
+  const appDir = options.srcDir
+  const appRoot = options.rootDir && resolve(options.rootDir)
+  const layerAppDirs = (options._layers ?? []).flatMap((layer) => {
+    const root = layer.config?.rootDir ?? layer.cwd
+    const source = layer.config?.srcDir ?? layer.cwd ?? root
+    return source && (!root || resolve(root) !== appRoot) ? [resolve(source)] : []
+  })
+  const layerAliases = Object.fromEntries(Object.entries(options.alias ?? {}).filter(([name]) => name.startsWith("#layers/")))
+  return { appDir, layerAppDirs, layerAliases }
+}
 /**
  * Server Env declarations that ViteHub features add before `hubEnv()` builds the registry, such as the Server Env of
  * discovered Channels. The application's `env.server` wins field by field.
  */
 export const VITEHUB_ENV_SERVER = "__vitehubEnvServer" as const
+
+/** A host variable that a ViteHub package reads for the provider that the application configured. */
+export interface PackageServerEnvField {
+  /** The host variable names, in read order. The first name that is set supplies the value. */
+  names: readonly string[]
+  /** One sentence that says what the value unlocks. `inspectServerEnv()` and Setup pages show it. */
+  description: string
+  secret: boolean
+  sourcePatterns?: Record<string, string>
+}
+
+/** Server Env fields by key. A nested object groups the fields of one store or Definition. */
+export interface PackageServerEnvFields { [key: string]: PackageServerEnvField | PackageServerEnvFields }
+
+function isPackageServerEnvField(value: PackageServerEnvField | PackageServerEnvFields): value is PackageServerEnvField {
+  return Array.isArray(value.names)
+}
+
+/** The kind of a contributed field. `hubEnv()` declares it as an optional `env()` with a non-canonical source. */
+export const PACKAGE_SERVER_ENV_FIELD = "vitehub-package-env-field" as const
+function packageServerEnvDeclarations(fields: PackageServerEnvFields): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(fields).flatMap(([key, field]) => {
+    if (!isPackageServerEnvField(field)) {
+      const group = packageServerEnvDeclarations(field)
+      return Object.keys(group).length ? [[key, group]] : []
+    }
+    return [[key, { kind: PACKAGE_SERVER_ENV_FIELD, names: [...field.names], description: field.description, secret: field.secret, sourcePatterns: field.sourcePatterns }]]
+  }))
+}
+function isServerEnvGroup(value: unknown): value is Record<string, unknown> {
+  return isRecord(value) && value.kind !== "env-variable" && value.kind !== PACKAGE_SERVER_ENV_FIELD
+}
+
+function mergeServerEnvGroups(base: Record<string, unknown>, added: Record<string, unknown>): Record<string, unknown> {
+  const merged = { ...base }
+  for (const [key, value] of Object.entries(added)) {
+    const current = merged[key]
+    merged[key] = isServerEnvGroup(current) && isServerEnvGroup(value) ? mergeServerEnvGroups(current, value) : current ?? value
+  }
+  return merged
+}
+
+/**
+ * Declare in Server Env the host variables that a package reads for its configured provider, under
+ * `env.server.<group>`, so `inspectServerEnv()` and Setup pages list them with a description. Each value is optional:
+ * the package reports a missing value when it uses the provider, and `deployment.json` keeps the deploy rule. The
+ * source claims no canonical name, so the application can also read the variable under its own key. Declarations
+ * that another feature already added at the same path stay, and the application's `env.server` wins field by field.
+ */
+export function contributeServerEnv(config: object, group: string, fields: PackageServerEnvFields): void {
+  const declarations = packageServerEnvDeclarations(fields)
+  if (!Object.keys(declarations).length) return
+  const contributed: unknown = Reflect.get(config, VITEHUB_ENV_SERVER)
+  const server = isRecord(contributed) ? contributed : {}
+  Reflect.set(config, VITEHUB_ENV_SERVER, mergeServerEnvGroups(server, { [group]: declarations }))
+}
+
+const deferredServerEnv = "__vitehubDeferredServerEnv"
+
+type ServerEnvContributor = (config: UserConfig) => void
+
+function serverEnvContributors(config: object): ServerEnvContributor[] {
+  const contributors: unknown = Reflect.get(config, deferredServerEnv)
+  return Array.isArray(contributors) ? contributors : []
+}
+
+/** Register a contribution that needs the root returned by application config hooks. */
+export function deferServerEnv(config: object, contribute: ServerEnvContributor): void {
+  Reflect.set(config, deferredServerEnv, [...serverEnvContributors(config), contribute])
+}
+
+/** Collect static and deferred Server Env declarations without changing the config. */
+export function collectServerEnv(config: object): unknown {
+  const collected = { ...config }
+  for (const contribute of serverEnvContributors(config)) contribute(collected)
+  return Reflect.get(collected, VITEHUB_ENV_SERVER)
+}
 /** The deployment host that `vitehub()` selected, such as `"cloudflare"`. */
 export const VITEHUB_DEPLOYMENT_HOST = "__vitehubDeploymentHost" as const
 /**
@@ -282,6 +379,11 @@ export function setResolvedFeatureOptions(config: object, feature: ViteHubResolv
 export function getDeploymentHost(config: object): string | undefined {
   const host: unknown = Reflect.get(config, VITEHUB_DEPLOYMENT_HOST)
   return typeof host === "string" ? host : undefined
+}
+
+/** The prefix of the Cloudflare resources of a deployment, such as its Worker name. */
+export function cloudflareResourceScope(deploymentName: string): string {
+  return deploymentName.slice(0, 48).replace(/-+$/g, "")
 }
 /**
  * Set by `vite-hub/nuxt` when it replays Vite config hooks for `nuxt prepare`. Prepare uses `command: "build"` to write
@@ -438,24 +540,55 @@ export function installsPackage(root: string, name: string): boolean {
   }
 }
 
+/**
+ * The process that owns a generated-code directory: the dev server or build of the app, a CLI command that loads the
+ * project, or the Node test runner of `vite-hub/test/register`. Each one writes only its own directory, so a CLI
+ * command or a test run never rewrites the files that a running dev server reads.
+ */
+export type ViteHubGeneratedOwner = "app" | (typeof viteHubNestedGeneratedOwners)[number]
+
+/** The owners whose generated code sits in a folder of the same name inside `.vitehub`. */
+export const viteHubNestedGeneratedOwners = ["cli", "node-test"] as const
+
+/** The owner of the generated code that a Vite or Nuxt config writes, from the CLI discovery and Node test markers. */
+export function viteHubGeneratedOwner(config: object): ViteHubGeneratedOwner {
+  if (Reflect.get(config, "vitehubNodeTest") === true) return "node-test"
+  return Reflect.get(config, "vitehubCliDiscovery") === true ? "cli" : "app"
+}
+
+/**
+ * The generated-code folder of an owner, relative to the project root: `.vitehub` for the app, `.vitehub/cli` and
+ * `.vitehub/node-test` for the others. State that the processes share, such as the Email outbox or the Env secret,
+ * stays in `.vitehub`, and so do the declaration files that TypeScript reads, because their contents follow only the
+ * Definitions.
+ */
+export function viteHubGeneratedCodeDir(owner: ViteHubGeneratedOwner = "app"): string {
+  return owner === "app" ? ".vitehub" : `.vitehub/${owner}`
+}
+
+/** The absolute generated-code folder of an owner. See {@link viteHubGeneratedCodeDir}. */
+export function viteHubGeneratedCodeRoot(projectRoot: string, owner: ViteHubGeneratedOwner = "app"): string {
+  return resolve(projectRoot, viteHubGeneratedCodeDir(owner))
+}
+
 export function viteHubEnvAmbientTypesPath(root: string): string {
   return resolve(root, ".vitehub", "types", "env.d.ts")
 }
 
-export function viteHubEnvPublicModulePath(root: string): string {
-  return resolve(root, ".vitehub", "env", "public.mjs")
+export function viteHubEnvPublicModulePath(root: string, owner?: ViteHubGeneratedOwner): string {
+  return resolve(viteHubGeneratedCodeRoot(root, owner), "env", "public.mjs")
 }
 
 export function viteHubEnvPublicModuleTypesPath(root: string): string {
   return resolve(root, ".vitehub", "env", "public.d.ts")
 }
 
-export function viteHubEnvServerModulePath(root: string): string {
-  return resolve(root, ".vitehub", "env", "server.mjs")
+export function viteHubEnvServerModulePath(root: string, owner?: ViteHubGeneratedOwner): string {
+  return resolve(viteHubGeneratedCodeRoot(root, owner), "env", "server.mjs")
 }
 
-export function viteHubEnvDescriptionModulePath(root: string): string {
-  return resolve(root, ".vitehub", "env", "description.mjs")
+export function viteHubEnvDescriptionModulePath(root: string, owner?: ViteHubGeneratedOwner): string {
+  return resolve(viteHubGeneratedCodeRoot(root, owner), "env", "description.mjs")
 }
 
 export function viteHubEnvServerModuleTypesPath(root: string): string {

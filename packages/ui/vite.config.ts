@@ -37,7 +37,7 @@ export default defineConfig({
         },
       },
     ],
-    copy: [{ from: "theme.css", to: "dist" }, { from: "theme-focus-ring.css", to: "dist" }, { from: "comment-marks.css", to: "dist" }, { from: "comment-send.css", to: "dist" }],
+    copy: [{ from: "theme.css", to: "dist" }, { from: "theme-focus-ring.css", to: "dist" }, { from: "comment-marks.css", to: "dist" }],
     deps: {
       alwaysBundle: [/@pierre\//, "@vite-hub/icons", "@vite-hub/runtime", "@vite-hub/blob/client", /^comark-(?!chat(?:\/|$))/, "vega-canvas"],
       // Keep vega-loader's Node/browser exports selectable by the consuming host.
@@ -68,12 +68,18 @@ export default defineConfig({
       ...parts,
       index: "src/index.ts",
       headless: "src/headless.ts",
+      diffs: "src/diffs.ts",
+      "file-tree": "src/file-tree.ts",
+      highlight: "src/highlight.ts",
+      markdown: "src/markdown.ts",
+      editor: "src/editor.ts",
       // Apps import the theme from nuxt.config, so it must load without the components of the root.
       theme: "src/theme.ts",
       // Share links and zips, with no UI. They run in Node too, so a build or a server can write links.
       playground: "src/playground.ts",
       // Outside the root barrel, so pages that only render Markdown never load Tiptap.
       "markdown-editor": "src/markdown-editor.ts",
+      "message-parts": "src/message-parts.ts",
       // The motion layer has no Vue, so plain TypeScript surfaces such as the page pill load it alone.
       motion: "src/motion.ts",
       // The same layer, where `installMotion` runs only the effects it is given, so a surface bundles only those.

@@ -3,7 +3,8 @@ import { hkdfSync } from "node:crypto"
 import { defineAuth } from "@vite-hub/auth"
 import { stateless } from "@vite-hub/auth/presets"
 import { getActiveCloudflareBinding } from "@vite-hub/internal/runtime/cloudflare-env"
-import { forwardedRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
+import { clientRequest } from "@vite-hub/internal/runtime/client-request"
+import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { readViteHubSecret, viteHubSecretMinimumLength, viteHubSecretSalt } from "@vite-hub/internal/secret"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import * as v from "valibot"
@@ -82,7 +83,7 @@ export function createCommentsGitHubLogin(options: { repository?: string, apiUrl
     const clientId = serverEnv(githubLoginEnv.clientId)!
     const clientSecret = serverEnv(githubLoginEnv.clientSecret)!
     const secret = sessionSecret()
-    const origin = forwardedRequestOrigin(request)
+    const origin = applicationRequestOrigin(clientRequest(request))
     const key = [origin, clientId, clientSecret, secret].join("\0")
     let instance = instances.get(key)
     if (!instance) {

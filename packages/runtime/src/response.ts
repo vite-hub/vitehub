@@ -1,4 +1,5 @@
-import { isNativeError, isRuntimeDiagnostic } from "./diagnostics.ts"
+import { isRuntimeDiagnostic } from "./diagnostics.ts"
+import { isNativeError } from "./internal/runtime-type.ts"
 import { runtimeErrorDiagnostics } from "./error-diagnostics.ts"
 import { getViteHubErrorShape } from "./errors.ts"
 
@@ -103,15 +104,61 @@ function isArrayBufferValue(value: unknown): value is ArrayBuffer {
 
 const jsonHeaders = { "content-type": "application/json; charset=utf-8" }
 
+function hasWebBody(response: Response): boolean {
+  const body: unknown = response.body
+  return body === null || body instanceof ReadableStream || Object.prototype.toString.call(body) === "[object ReadableStream]"
+}
+
+function isAsyncIterable(value: unknown): value is AsyncIterable<Uint8Array | string> {
+  return typeof value === "object" && value !== null && Symbol.asyncIterator in value && typeof value[Symbol.asyncIterator] === "function"
+}
+
+function webBodyFromIterable(body: AsyncIterable<Uint8Array | string>): ReadableStream<Uint8Array> {
+  const iterator = body[Symbol.asyncIterator]()
+  const encoder = new TextEncoder()
+  return new ReadableStream({
+    async pull(controller) {
+      const chunk = await iterator.next()
+      if (chunk.done) controller.close()
+      else controller.enqueue(typeof chunk.value === "string" ? encoder.encode(chunk.value) : chunk.value)
+    },
+    async cancel(reason) {
+      if ("destroy" in body && typeof body.destroy === "function") body.destroy()
+      await iterator.return?.(reason)
+    },
+  }, { highWaterMark: 0 })
+}
+
+function normalizedForeignBody(response: Response): ReadableStream<Uint8Array> | null {
+  if (response.status === 204 || response.status === 205 || response.status === 304) return null
+  const body: unknown = response.body
+  if (isAsyncIterable(body)) return webBodyFromIterable(body)
+  if (body == null || typeof response.arrayBuffer !== "function") return null
+  return webBodyFromIterable({
+    async *[Symbol.asyncIterator]() {
+      yield new Uint8Array(await response.arrayBuffer())
+    },
+  })
+}
+
+function copyForeignResponse(response: Response): Response {
+  return new Response(normalizedForeignBody(response), {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  })
+}
+
 /**
  * Normalize a primitive value into the native Web Response contract.
+ * A Response whose body is not a Web stream, such as a `node-fetch` Response, is copied into a native Response.
  * An error answers with `{ code, why, fix }` and never with its `stack`, `cause`, or `data`:
  * - A ResultError or other Nostics diagnostic answers its `status`, or 500, so a route can `return toResponse(error)`.
- * - A `ViteHubError` answers 500 with its `code` and its message as `why`.
+ * - A `ViteHubError` answers its `status`, or 500, with its `code` and its message as `why`.
  * - Any other `Error` answers 500 with `RUNTIME_HIDDEN_ERROR`, because its message can hold server details.
  */
 export function toResponse(value: unknown): Response {
-  if (isResponse(value)) return value
+  if (isResponse(value)) return hasWebBody(value) ? value : copyForeignResponse(value)
   if (isNativeError(value)) return errorResponse(value)
   if (value === undefined) return new Response(null, { status: 204 })
   if (typeof value === "string" || value instanceof Blob || isArrayBufferValue(value) || ArrayBuffer.isView(value)) {
@@ -139,7 +186,15 @@ function errorResponse(error: Error): Response {
   }
   else {
     const shape = getViteHubErrorShape(error)
-    if (shape) body = { code: shape.code, why: shape.message, fix: undefined }
+    if (shape) {
+      body = { code: shape.code, why: shape.message, fix: undefined }
+      try {
+        status = Reflect.get(error, "status")
+      }
+      catch {
+        status = 500
+      }
+    }
   }
   if (!body || typeof body.code !== "string" || typeof body.why !== "string" || (body.fix !== undefined && typeof body.fix !== "string")) {
     const hidden = runtimeErrorDiagnostics.RUNTIME_HIDDEN_ERROR()
@@ -152,20 +207,20 @@ function errorResponse(error: Error): Response {
   })
 }
 
-/** Recognize Responses created by another realm from their standard tag and surface. */
+/**
+ * Return whether `value` is a Response of this runtime, of another realm, or of another Fetch implementation such as
+ * `undici` or Happy DOM. A value from another realm fails `instanceof`, so the check also accepts the `Response` tag.
+ */
 export function isResponse(value: unknown): value is Response {
-  if (value instanceof Response) return true
-  if (!isRuntimeObject(value)) return false
-  try {
-    if (Object.prototype.toString.call(value) !== "[object Response]") return false
-    const headers = Object.getOwnPropertyDescriptor(Response.prototype, "headers")?.get?.call(value)
-    if (!headers) return false
-    Array.from(Headers.prototype.entries.call(headers))
-    return true
-  }
-  catch {
-    return false
-  }
+  return value instanceof Response || Object.prototype.toString.call(value) === "[object Response]"
+}
+
+/**
+ * Return whether `value` is a Request of this runtime, of another realm, or of another Fetch implementation such as
+ * `undici` or Happy DOM. A value from another realm fails `instanceof`, so the check also accepts the `Request` tag.
+ */
+export function isRequest(value: unknown): value is Request {
+  return value instanceof Request || Object.prototype.toString.call(value) === "[object Request]"
 }
 
 /** Convert a native Response into a JSON-safe record. The body is fully buffered. */

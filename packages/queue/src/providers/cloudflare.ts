@@ -1,16 +1,18 @@
 import { readQueueTimes } from "../duration.ts"
 import { normalizeQueueEnqueueInput } from "../enqueue.ts"
-import { normalizePublicQueueIdentifier, queueProviderResult, queueRemovedOptionsError, queueUnsupportedOptionsError } from "../errors.ts"
+import { normalizePublicQueueIdentifier, queueBatchOptionsError, queueProviderResult, queueRemovedOptionsError, queueUnsupportedOptionsError } from "../errors.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { getCloudflareQueueDefinitionName } from "../integrations/cloudflare.ts"
 import { isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { checkQueueHandlerResponse } from "../internal/handler-response.ts"
+import { queueRetryPolicy } from "../internal/retries.ts"
 
 import { parseDuration } from "@vite-hub/runtime"
 
 import type { Result } from "@vite-hub/runtime"
+import type { QueueRetryPolicy } from "../internal/retries.ts"
 
-import type { CloudflareQueueBatchErrorAction, CloudflareQueueBatchHandlerOptions, CloudflareQueueBinding, CloudflareQueueClient, CloudflareQueueMessage, CloudflareQueueMessageBatch, CloudflareQueueDriverOptions, QueueEnqueueOptions } from "../types.ts"
+import type { CloudflareQueueBatchErrorAction, CloudflareQueueBatchHandlerOptions, CloudflareQueueClient, CloudflareQueueMessage, CloudflareQueueMessageBatch, CloudflareQueueDriverOptions, QueueEnqueueOptions } from "../types.ts"
 
 interface CloudflareSendOptions {
   contentType?: QueueEnqueueOptions["contentType"]
@@ -18,47 +20,6 @@ interface CloudflareSendOptions {
 }
 
 const cloudflareBindingName = /^[A-Z_]\w{0,127}$/i
-
-function isCloudflareQueueBinding(binding: unknown): binding is CloudflareQueueBinding {
-  if (binding === null || typeof binding !== "object" || Array.isArray(binding)) return false
-
-  const hasCallableMethod = (name: "send" | "sendBatch") => {
-    let owner: object | null = binding
-    while (owner && owner !== Object.prototype) {
-      let descriptor: PropertyDescriptor | undefined
-      try {
-        descriptor = Object.getOwnPropertyDescriptor(owner, name)
-      }
-      catch {
-        return false
-      }
-      if (descriptor) {
-        if (owner !== binding) {
-          const constructor = Object.getOwnPropertyDescriptor(owner, "constructor")
-          if (!constructor || !("value" in constructor) || typeof constructor.value !== "function" || constructor.value.prototype !== owner) {
-            return false
-          }
-        }
-        if ("value" in descriptor) return typeof descriptor.value === "function"
-        try {
-          return typeof Reflect.get(binding, name) === "function"
-        }
-        catch {
-          return false
-        }
-      }
-      try {
-        owner = Object.getPrototypeOf(owner)
-      }
-      catch {
-        return false
-      }
-    }
-    return false
-  }
-
-  return hasCallableMethod("send") && hasCallableMethod("sendBatch")
-}
 
 function toSendOptions(options: QueueEnqueueOptions = {}): Result<CloudflareSendOptions, "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"> {
   const error = queueUnsupportedOptionsError(options, "cloudflare")
@@ -72,7 +33,11 @@ function toSendOptions(options: QueueEnqueueOptions = {}): Result<CloudflareSend
   }]
 }
 
-function resolveAction(action: CloudflareQueueBatchErrorAction | void, message: CloudflareQueueMessage, fallback: "ack" | "retry") {
+function retryWithDelay(message: CloudflareQueueMessage, retries: QueueRetryPolicy) {
+  message.retry({ delaySeconds: Math.ceil(retries.delayMs(typeof message.attempts === "number" ? Math.max(1, message.attempts) : 1) / 1000) })
+}
+
+function resolveAction(action: CloudflareQueueBatchErrorAction | void, message: CloudflareQueueMessage, fallback: "ack" | "retry", retries: QueueRetryPolicy) {
   if (action && typeof action === "object" && !Array.isArray(action) && Object.hasOwn(action, "retry")) {
     const removed = queueRemovedOptionsError("cloudflare", action.retry)
     if (removed) throw removed
@@ -85,13 +50,14 @@ function resolveAction(action: CloudflareQueueBatchErrorAction | void, message: 
   if (resolvedAction === "ack") {
     message.ack()
   } else {
-    message.retry()
+    retryWithDelay(message, retries)
   }
 }
 
 export function createCloudflareQueueBatchHandler<TPayload = unknown>(options: CloudflareQueueBatchHandlerOptions<TPayload>) {
   const requested = Number(options.concurrency ?? 1)
   const concurrency = Number.isFinite(requested) ? Math.max(1, Math.floor(requested)) : 1
+  const retries = queueRetryPolicy(options.retries)
 
   return async (batch: CloudflareQueueMessageBatch<TPayload>): Promise<void> => {
     const messages = Array.isArray(batch?.messages) ? batch.messages : []
@@ -124,11 +90,11 @@ export function createCloudflareQueueBatchHandler<TPayload = unknown>(options: C
             }
           }
           try {
-            resolveAction(action, message, isNonRetryableQueueError(error) ? "ack" : "retry")
+            resolveAction(action, message, isNonRetryableQueueError(error) ? "ack" : "retry", retries)
           }
           catch (actionError) {
             reportQueueDeliveryError(actionError, reportContext)
-            message.retry()
+            retryWithDelay(message, retries)
           }
         }
       }
@@ -144,11 +110,11 @@ export function createCloudflareQueueClient(provider: CloudflareQueueDriverOptio
     throw queueErrorDiagnostics.QUEUE_BINDING_NOT_FOUND({ binding })
   }
 
-  if (!isCloudflareQueueBinding(provider.binding)) {
+  const binding = provider.binding
+  if (typeof binding?.send !== "function" || typeof binding.sendBatch !== "function") {
     throw queueErrorDiagnostics.QUEUE_INVALID_BINDING()
   }
 
-  const binding = provider.binding
   return {
     provider: "cloudflare",
     native: binding,
@@ -162,7 +128,7 @@ export function createCloudflareQueueClient(provider: CloudflareQueueDriverOptio
       return [undefined, { status: "queued" }]
     },
     async sendBatch(items, options) {
-      const removed = queueRemovedOptionsError("cloudflare", options, items)
+      const removed = queueBatchOptionsError("cloudflare", options, items)
       if (removed) return [removed, undefined]
       const messages: ({ body: unknown } & CloudflareSendOptions)[] = []
       for (const item of items) {

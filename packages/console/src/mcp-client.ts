@@ -9,9 +9,9 @@ import { allowPrivateVariable, isPrivateHost } from "./project-url.ts"
 import type { OAuthClientProvider, OAuthDiscoveryState } from "@modelcontextprotocol/sdk/client/auth.js"
 import type { OAuthClientMetadata } from "@modelcontextprotocol/sdk/shared/auth.js"
 import type { ConsoleMcpRecords, PendingAuthorization, StoredConnection } from "./mcp-client-records.ts"
-import type { ConsoleMcpCandidate, ConsoleMcpConnection, ConsoleMcpConnectResult, ConsoleMcpIdentity, ConsoleMcpListKind, ConsoleMcpOutcome, ConsoleMcpOverview, ConsoleMcpPage, ConsoleMcpServerInfo } from "./mcp-client-types.ts"
+import type { ConsoleMcpCandidate, ConsoleMcpCompletion, ConsoleMcpConnection, ConsoleMcpConnectResult, ConsoleMcpIdentity, ConsoleMcpListKind, ConsoleMcpOutcome, ConsoleMcpOverview, ConsoleMcpPage, ConsoleMcpServerInfo } from "./mcp-client-types.ts"
 
-const consoleMcpErrorCodes = ["CONSOLE_CONFLICT", "CONSOLE_MCP_AUTHORIZATION_FAILED", "CONSOLE_MCP_LIST_TOO_LONG", "CONSOLE_MCP_SIGNED_OUT", "CONSOLE_MCP_UNREACHABLE", "CONSOLE_NOT_FOUND", "CONSOLE_REQUEST_INVALID"] as const
+const consoleMcpErrorCodes = ["CONSOLE_CONFLICT", "CONSOLE_MCP_AUTHORIZATION_FAILED", "CONSOLE_MCP_LIST_TOO_LONG", "CONSOLE_MCP_SIGN_IN_NOT_SAVED", "CONSOLE_MCP_SIGNED_OUT", "CONSOLE_MCP_UNREACHABLE", "CONSOLE_NOT_FOUND", "CONSOLE_REQUEST_INVALID"] as const
 
 type ConsoleMcpErrorCode = typeof consoleMcpErrorCodes[number]
 type ConsoleMcpChallenge = ReturnType<typeof extractWWWAuthenticateParams>
@@ -33,6 +33,8 @@ export function isConsoleMcpError(error: unknown): error is ConsoleMcpError {
 export interface ConsoleMcpScope {
   userId: string
   projectId: string
+  /** The team of the project. A finished sign-in returns it, so the page can open the project in its team. */
+  teamId: string
   /** The origin of the project's app. A path such as `/mcp` resolves against it, and its servers are "this app". */
   appOrigin: string
   /** Where authorization servers send the browser back, `<Console origin>/mcp-client/callback`. */
@@ -69,7 +71,7 @@ const maximumConnections = 20
 const maximumPages = 20
 const clientInfo = { name: "vitehub-console", title: "ViteHub Console", version: "1.0.0" }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isObjectInstance(value: unknown): value is Record<string, unknown> {
   return value instanceof Object && !Array.isArray(value)
 }
 
@@ -100,13 +102,14 @@ function hasCredentials(request: Request): boolean {
 }
 
 function withTimeout(timeoutMs: number, policy: UrlPolicy): typeof fetch {
+  const send = policy.fetch
   return async (input, init) => {
     let request = new Request(input, init)
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(timeoutMs)])
     for (let redirects = 0; ; redirects++) {
       signal.throwIfAborted()
       consoleMcpServerUrl(request.url, policy)
-      const response = await policy.fetch(request.clone(), { redirect: "manual", signal })
+      const response = await send(request.clone(), { redirect: "manual", signal })
       const location = response.headers.get("location")
       if (!redirectStatuses.has(response.status) || location === null || request.redirect === "manual") return response
       await response.body?.cancel()
@@ -153,7 +156,7 @@ function jwtClaims(token: string | undefined): Record<string, unknown> | undefin
   try {
     const binary = atob(payload.replaceAll("-", "+").replaceAll("_", "/"))
     const claims: unknown = JSON.parse(new TextDecoder().decode(Uint8Array.from(binary, character => character.charCodeAt(0))))
-    return isRecord(claims) ? claims : undefined
+    return isObjectInstance(claims) ? claims : undefined
   }
   catch {
     return undefined
@@ -183,7 +186,7 @@ async function readIdentity(scope: ConsoleMcpScope, connection: StoredConnection
   if (userinfo) {
     const response = await withTimeout(requestTimeoutMs, scope)(userinfo, { headers: { accept: "application/json", authorization: `Bearer ${tokens.access_token}` } }).catch(() => undefined)
     const claims: unknown = response?.ok ? await response.json().catch(() => undefined) : undefined
-    const identity = identityFrom(isRecord(claims) ? claims : undefined)
+    const identity = identityFrom(isObjectInstance(claims) ? claims : undefined)
     if (identity) return { ...fromIdToken, ...identity }
   }
   return fromIdToken ?? identityFrom(jwtClaims(tokens.access_token))
@@ -250,6 +253,7 @@ function oauthProvider(scope: ConsoleMcpScope, connection: StoredConnection, onA
     saveTokens: (tokens) => {
       oauth.tokens = tokens
       oauth.receivedAt = Date.now()
+      oauth.revision = randomId(12)
     },
     state: () => pending().state,
     tokens: () => oauth.tokens,
@@ -262,7 +266,7 @@ function serverInfo(client: Client, protocolVersion: string | undefined): Consol
   const capabilities = client.getServerCapabilities() ?? {}
   const details: Record<string, unknown> = version
   const icons = Array.isArray(details.icons) ? details.icons : []
-  const icon = icons.map(entry => isRecord(entry) ? text(entry.src) : undefined).find(source => source?.startsWith("https://") || source?.startsWith("http://") || source?.startsWith("data:image/"))
+  const icon = icons.map(entry => isObjectInstance(entry) ? text(entry.src) : undefined).find(source => source?.startsWith("https://") || source?.startsWith("http://") || source?.startsWith("data:image/"))
   const info: ConsoleMcpServerInfo = {
     capabilities: {
       completions: Boolean(capabilities.completions),
@@ -423,6 +427,28 @@ async function save(scope: ConsoleMcpScope, connection: StoredConnection): Promi
   return !connectionRuntimes.get(connection.id)?.closing && scope.records.save(connection)
 }
 
+async function saveKeepingRotatedTokens(scope: ConsoleMcpScope, connection: StoredConnection, revisionWhenRead: string | undefined): Promise<boolean> {
+  if (await save(scope, connection)) return true
+  const oauth = connection.oauth
+  if (!oauth?.tokens || oauth.revision === revisionWhenRead) return false
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (connectionRuntimes.get(connection.id)?.closing) return false
+    const current = await scope.records.connection(connection.userId, connection.projectId, connection.id)
+    const stored = current?.oauth
+    if (!current || !stored || stored.pending || stored.revision !== revisionWhenRead) return false
+    if (!stored.tokens) {
+      current.status = connection.status
+      if (connection.error) current.error = connection.error
+      else delete current.error
+    }
+    stored.tokens = oauth.tokens
+    stored.revision = oauth.revision
+    if (oauth.receivedAt) stored.receivedAt = oauth.receivedAt
+    if (await save(scope, current)) return true
+  }
+  throw consoleMcpError(409, "CONSOLE_MCP_SIGN_IN_NOT_SAVED", "Other requests kept changing this MCP connection, so the Console could not save the sign-in that it refreshed. The MCP server may have run the call.")
+}
+
 async function owned(scope: ConsoleMcpScope): Promise<StoredConnection[]> {
   const connections = await scope.records.connections(scope.userId, scope.projectId)
   await Promise.all(connections.filter(connection => prune(connection)).map(connection => save(scope, connection)))
@@ -443,16 +469,17 @@ async function withConnection<T>(scope: ConsoleMcpScope, id: string, change: (co
     const connection = await connectionOf(scope, id)
     runtime.connection = connection
     const state = connection.oauth?.pending?.state
+    const revision = connection.oauth?.revision
     let value: T
     try {
       value = await change(connection)
       assertOpen(runtime)
     }
     catch (error) {
-      await save(scope, connection)
+      await saveKeepingRotatedTokens(scope, connection, revision)
       throw error
     }
-    if (!await save(scope, connection) && connection.oauth?.pending?.state !== state) throw consoleMcpError(409, "CONSOLE_CONFLICT", "Another request changed this MCP connection at the same time, so the sign-in was not saved. Try again.")
+    if (!await saveKeepingRotatedTokens(scope, connection, revision) && connection.oauth?.pending?.state !== state) throw consoleMcpError(409, "CONSOLE_CONFLICT", "Another request changed this MCP connection at the same time, so the sign-in was not saved. Try again.")
     return value
   })
 }
@@ -464,7 +491,7 @@ async function discoverAppServers(scope: ConsoleMcpScope): Promise<ConsoleMcpCan
   const servers: ConsoleMcpCandidate[] = []
   const response = await withTimeout(5_000, scope)(`${origin}/.well-known/oauth-protected-resource`, { headers: { accept: "application/json" } }).catch(() => undefined)
   const metadata: unknown = response?.ok ? await response.json().catch(() => undefined) : undefined
-  if (isRecord(metadata)) {
+  if (isObjectInstance(metadata)) {
     const resource = text(metadata.resource)
     const url = resource && URL.canParse(resource) ? new URL(resource) : undefined
     if (url && url.origin === origin) {
@@ -500,6 +527,7 @@ async function authorize(scope: ConsoleMcpScope, connection: StoredConnection, p
   const oauth = connection.oauth!
   oauth.pending = { expiresAt: Date.now() + pendingLifetimeMs, state: newState(connection), ...(prompt ? { prompt } : {}) }
   oauth.tokens = undefined
+  oauth.revision = randomId(12)
   const fetchFn = withTimeout(requestTimeoutMs, scope)
   try {
     const known = oauth.discovery?.resourceMetadataUrl
@@ -570,15 +598,15 @@ interface CompleteInput {
   state: string
 }
 
-/** Finish the sign-in that the authorization server sent the browser back from. */
-export async function completeConsoleMcp(scope: ConsoleMcpScope, input: CompleteInput): Promise<ConsoleMcpConnection> {
+/** Finish the sign-in that the authorization server sent the browser back from, and name the team of its project. */
+export async function completeConsoleMcp(scope: ConsoleMcpScope, input: CompleteInput): Promise<ConsoleMcpCompletion> {
   const connection = (await owned(scope)).find(candidate => candidate.oauth?.pending?.state === input.state)
   if (!connection?.oauth?.pending || completingAuthorizations.has(input.state)) throw consoleMcpError(404, "CONSOLE_MCP_AUTHORIZATION_FAILED", "This sign-in is not known. It expired, finished already, was started by someone else, or on another project. Start it again.")
   completingAuthorizations.add(input.state)
   try {
     return await withConnection(scope, connection.id, async (current) => {
       if (current.oauth?.pending?.state !== input.state) throw consoleMcpError(404, "CONSOLE_MCP_AUTHORIZATION_FAILED", "This sign-in is not known. Start it again.")
-      return finishSignIn(scope, current, input)
+      return { connection: await finishSignIn(scope, current, input), teamId: scope.teamId }
     })
   }
   finally {
@@ -699,7 +727,7 @@ export async function listConsoleMcpItems(scope: ConsoleMcpScope, input: { id: s
         for (let page = 0; page < maximumPages; page++) {
           const result = await client.request({ method, params: cursor ? { cursor } : {} }, ResultSchema, { timeout: requestTimeoutMs })
           const values: unknown = Reflect.get(result, field)
-          if (Array.isArray(values)) items.push(...values.filter(isRecord))
+          if (Array.isArray(values)) items.push(...values.filter(isObjectInstance))
           cursor = text(Reflect.get(result, "nextCursor"))
           if (!cursor) break
         }

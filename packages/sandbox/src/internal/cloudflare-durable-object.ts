@@ -1,5 +1,6 @@
 import { sandboxErrorDiagnostics } from "../error-diagnostics.ts";
 import { readCloudflareFailure } from "./cloudflare-failure.ts";
+import { writeCommandInput } from "./command-input.ts";
 
 export interface CloudflareContainerExecProcess {
   readonly exitCode: Promise<number>;
@@ -194,6 +195,7 @@ class SandboxProcessRecord {
 
 /** The RPC methods of the generated Sandbox Durable Object, matching `CloudflareSandboxStub`. */
 export interface CloudflareSandboxDurableObject {
+  check(includeStartFailure?: boolean): Promise<void>;
   configure(configuration: CloudflareSandboxConfiguration): Promise<void>;
   deleteFile(path: string): Promise<{ success: boolean }>;
   destroy(): Promise<void>;
@@ -225,6 +227,7 @@ export interface CloudflareExecOptions {
   env?: Record<string, string | undefined>;
   /** Names the command for `cancelExec`. */
   id?: string;
+  stdin?: Uint8Array;
   timeout?: number;
 }
 
@@ -312,6 +315,11 @@ export function createCloudflareSandboxDurableObject(
       if (this.#ctx.container?.running) await this.#ctx.container.destroy();
     }
 
+    async check(includeStartFailure = true) {
+      this.#container();
+      if (includeStartFailure && this.#startFailure && Date.now() < this.#startFailure.until) throw this.#startFailure.error;
+    }
+
     async cancelExec(id: string) {
       const exec = this.#execs.get(id);
       if (!exec) {
@@ -331,12 +339,25 @@ export function createCloudflareSandboxDurableObject(
         const commandLine = ["/bin/bash", "-c", command];
         const process = await container.exec(options.timeout
           ? ["timeout", "--signal=KILL", `${options.timeout / 1000}s`, "/bin/bash", "-c", timedExecShell, "--", command]
-          : commandLine, execOptions(options));
+          : commandLine, {
+          ...execOptions(options),
+          ...(options.stdin === undefined ? {} : { stdin: "pipe" as const }),
+        });
         if (options.id) {
           this.#execs.set(options.id, { process, timed: Boolean(options.timeout) });
           if (this.#cancelled.delete(options.id)) await this.cancelExec(options.id);
         }
-        const output = await process.output();
+        let output: Awaited<ReturnType<CloudflareContainerExecProcess["output"]>>;
+        try {
+          if (options.stdin !== undefined && !process.stdin) throw sandboxErrorDiagnostics.SANDBOX_EXEC_STDIN_UNSUPPORTED();
+          [output] = await Promise.all([
+            process.output(),
+            options.stdin === undefined ? undefined : writeCommandInput(process.stdin!, options.stdin),
+          ]);
+        } catch (error) {
+          if (options.stdin !== undefined) process.kill(options.timeout ? signals.ALRM : signals.KILL);
+          throw error;
+        }
         if (timedOut) throw sandboxErrorDiagnostics.SANDBOX_CLOUDFLARE_COMMAND_TIMED_OUT({ timeout: options.timeout ?? 0 });
         const decoder = new TextDecoder();
         return {

@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/kv",
-  "version": "0.6.1",
+  "version": "0.8.0",
   "description": "Vite-first key-value storage primitives and integration for ViteHub.",
   "keywords": [
     "cloudflare",
@@ -88,12 +88,15 @@
   },
   "devDependencies": {
     "@types/node": "catalog:tooling",
+    "@electric-sql/pglite": "catalog:database",
     "@libsql/client": "catalog:database",
     "@vite-hub/database": "workspace:*",
+    "@types/pg": "catalog:database",
     "@types/proper-lockfile": "catalog:",
     "@vite-hub/internal": "workspace:*",
     "miniflare": "4.20260730.0",
     "ofetch": "catalog:unjs",
+    "pg": "catalog:database",
     "postgres": "catalog:database",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",

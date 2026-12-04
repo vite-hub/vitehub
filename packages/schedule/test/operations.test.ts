@@ -6,7 +6,7 @@ import { defineSchedule } from "../src/index.ts"
 import { scheduleOperations } from "../src/operations.ts"
 import { executeStaticSchedule } from "../src/runtime/execute.ts"
 import { summarizeScheduleRun } from "../src/runtime/operations.ts"
-import { registerProcessScheduleDefinitions, resetScheduleRuntime, setHostScheduleInventory, setScheduleRunStore, setScheduleRuntimeRegistry } from "../src/runtime/state.ts"
+import { registerProcessScheduleDefinitions, resetScheduleRuntime, setHostScheduleInventory, setProcessScheduleRuntimeInstallation, setScheduleRunStore, setScheduleRuntimeRegistry } from "../src/runtime/state.ts"
 import { createMemoryStartedScheduleStore, installStartedSchedules } from "../src/runtime/started.ts"
 import { createMemoryScheduleRunStore } from "../src/runtime/store.ts"
 
@@ -23,7 +23,6 @@ async function call(name: string, input: unknown, access: OperationAccess = { mo
 function scheduleListFormatter(): (output: unknown) => string {
   const cli = scheduleOperations.find(operation => operation.name === "schedule.list")?.cli
   if (!cli || !cli.format) throw new Error("Missing CLI formatter for schedule.list")
-  // SAFETY: The tests pass the output of schedule.list or a fixture of that shape.
   return cli.format as (output: unknown) => string
 }
 
@@ -42,6 +41,13 @@ afterEach(() => {
 })
 
 describe("schedule operations", () => {
+  it("reports a failed Process Runtime install from schedule.start as unavailable", async () => {
+    installStartedSchedules({ registry: { reminder: async () => defineSchedule({ handler: () => {} }) }, store: createMemoryStartedScheduleStore() })
+    setProcessScheduleRuntimeInstallation(Promise.reject(new Error("runtime did not install")))
+
+    expect(await call("start", { name: "reminder", cron: "0 9 * * *" })).toMatchObject({ code: "SCHEDULE_RUNTIME_INSTALL_FAILED", ok: false, status: 503 })
+  })
+
   it("are the `vitehub schedule` commands of the Schedules section", () => {
     expect(scheduleOperations.map(operation => [operation.name, operation.kind, operation.section, operationCliPath(operation)])).toEqual([
       ["schedule.runs", "read", "schedules", { command: "runs list", namespace: "schedule" }],

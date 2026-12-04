@@ -175,7 +175,6 @@ describe("gateway.ask()", () => {
   it("fails with a diagnostic when a model-only gateway is asked anyway", async () => {
     const gateways = [cliproxy({ apiKey: "k", url: "https://proxy.example" }), defineAiGateway({ apiKey: "k", baseURL: { codex: "https://proxy.example/v1" }, name: "internal" })]
     for (const gateway of gateways) {
-      // SAFETY: The types reject ask() on these gateways; the call checks the runtime diagnostic.
       await expect((gateway as unknown as ReturnType<typeof typesafe>).ask("state", questions)).rejects.toMatchObject({
         code: "GATEWAYS_R0005",
         message: expect.stringContaining(`Gateway "${gateway.name}" routes model requests and cannot answer Jev questions`),

@@ -1,6 +1,6 @@
 {
   "name": "vite-hub",
-  "version": "0.6.1",
+  "version": "0.8.0",
   "description": "The cohesive ViteHub framework distribution for Vite applications and agents.",
   "keywords": [
     "agent",
@@ -222,6 +222,11 @@
       "import": "./dist/browser/controllers/playwright.js",
       "default": "./dist/browser/controllers/playwright.js"
     },
+    "./browser/providers/cdp": {
+      "types": "./dist/browser/providers/cdp.d.ts",
+      "import": "./dist/browser/providers/cdp.js",
+      "default": "./dist/browser/providers/cdp.js"
+    },
     "./browser/providers/cloudflare": {
       "types": "./dist/browser/providers/cloudflare.d.ts",
       "import": "./dist/browser/providers/cloudflare.js",
@@ -256,6 +261,11 @@
       "types": "./dist/channels/server.d.ts",
       "import": "./dist/channels/server.js",
       "default": "./dist/channels/server.js"
+    },
+    "./channels/simulator": {
+      "types": "./dist/channels/simulator.d.ts",
+      "import": "./dist/channels/simulator.js",
+      "default": "./dist/channels/simulator.js"
     },
     "./choices": {
       "types": "./dist/choices.d.ts",
@@ -692,6 +702,11 @@
       "import": "./dist/runtime/durability.js",
       "default": "./dist/runtime/durability.js"
     },
+    "./runtime/event-loop": {
+      "types": "./dist/runtime/event-loop.d.ts",
+      "import": "./dist/runtime/event-loop.js",
+      "default": "./dist/runtime/event-loop.js"
+    },
     "./sandbox": {
       "types": "./dist/sandbox.d.ts",
       "import": "./dist/sandbox.js",
@@ -1095,8 +1110,8 @@
     "@tiptap/starter-kit": "catalog:realtime",
     "@tiptap/vue-3": "catalog:realtime",
     "@tiptap/y-tiptap": "catalog:realtime",
-    "@ui-sdk/core": "0.1.0-beta.19",
-    "@ui-sdk/vue": "0.1.0-beta.19",
+    "@ui-sdk/core": "0.1.0-beta.20",
+    "@ui-sdk/vue": "0.1.0-beta.20",
     "@vercel/sandbox": "catalog:sandbox",
     "@vite-hub/agent": "workspace:*",
     "@vite-hub/auth": "workspace:*",
@@ -1105,7 +1120,6 @@
     "@vite-hub/channels": "workspace:*",
     "@vite-hub/choices": "workspace:*",
     "@vite-hub/cms": "workspace:*",
-    "@vite-hub/codemods": "workspace:*",
     "@vite-hub/comments": "workspace:*",
     "@vite-hub/connections": "workspace:*",
     "@vite-hub/content": "workspace:*",
@@ -1187,7 +1201,6 @@
     "@json-render/vue": "^0.23.2",
     "@libsql/client": "catalog:database",
     "@modelcontextprotocol/sdk": "catalog:ai",
-    "@nuxt/ui": "^4.11.0",
     "@vercel/functions": "catalog:vercel",
     "@vite-hub/agent": "workspace:*",
     "@vite-hub/auth": "workspace:*",
@@ -1196,7 +1209,6 @@
     "@vite-hub/channels": "workspace:*",
     "@vite-hub/choices": "workspace:*",
     "@vite-hub/cms": "workspace:*",
-    "@vite-hub/codemods": "workspace:*",
     "@vite-hub/comments": "workspace:*",
     "@vite-hub/connections": "workspace:*",
     "@vite-hub/content": "workspace:*",
@@ -1286,9 +1298,6 @@
     "@modelcontextprotocol/sdk": {
       "optional": true
     },
-    "@nuxt/ui": {
-      "optional": true
-    },
     "@vercel/functions": {
       "optional": true
     },
@@ -1311,9 +1320,6 @@
       "optional": true
     },
     "@vite-hub/cms": {
-      "optional": true
-    },
-    "@vite-hub/codemods": {
       "optional": true
     },
     "@vite-hub/comments": {

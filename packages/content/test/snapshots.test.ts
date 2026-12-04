@@ -112,7 +112,6 @@ describe("Content snapshots", () => {
           }),
         }
       })
-    // SAFETY: The snapshot reads only its loader and the Source keys; it keeps the origin for refresh() alone.
     const parsed = withContentSnapshot({} as never, load, async () => Object.keys(docs))
 
     await expect(parsed.manifest!()).rejects.toThrow("transient snapshot failure")
@@ -208,6 +207,22 @@ describe("Content snapshots", () => {
 
     expect(Object.keys((await buildContentSnapshots(content)).snapshots)).toEqual(["docs"])
   })
+
+  it("does not snapshot colliding public paths or run index hooks", async () => {
+    const { record, plugin } = recorder()
+    const source = files({ "guide.md": "# Guide", "guide/index.md": "# Index" })
+    const content = defineContent({ sources: { docs: source }, plugins: [plugin] })
+    const { snapshots, skipped } = await buildContentSnapshots(content)
+    expect(snapshots).toEqual({})
+    expect(skipped.docs).toContain('public path "/guide": "guide.md" and "guide/index.md"')
+    expect(record.bulk).toEqual([])
+    await expect(content.check()).resolves.toMatchObject({
+      ok: false,
+      findings: [expect.objectContaining({ message: expect.stringContaining('public path "/guide": "guide.md" and "guide/index.md"') })],
+    })
+    expect(record.bulk).toEqual([])
+    await content.dispose()
+  })
 })
 
 describe("Content snapshot build", () => {
@@ -274,7 +289,6 @@ describe("Content snapshot build", () => {
     const kvModule = join(import.meta.dirname, "../src/kv.ts")
     await writeFile(entry, `export { default } from "./content.ts"\nexport { contentKV } from ${JSON.stringify(kvModule)}\n`)
     const plugin = hubContent({ importBase })
-    // SAFETY: The hook reads only the root, aliases, and plugin names.
     Reflect.apply(plugin.configResolved as (config: object) => void, {}, [{ root: project, [VITEHUB_SERVER_DIRS]: [serverDir], resolve: { alias: [] }, plugins: [{ name: "@vite-hub/kv/vite" }] }])
     const options = { dev: false, rollupConfig: { plugins: [] as RolldownPlugin[] } }
     plugin.nitro.setup({ options })

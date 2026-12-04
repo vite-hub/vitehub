@@ -18,6 +18,10 @@ In this tutorial, you allow two requests per minute on a route and check that th
 ::tutorial-step{title="Install and configure"}
 ## Install and configure
 
+:::copy-prompt
+Install `@vite-hub/rate-limit`, set `rateLimit: true` in the ViteHub options of this app, and protect one route with a limit. Follow https://vitehub.dev/docs/rate-limit/get-started#install-and-configure
+:::
+
 Install the Rate Limit package:
 
 ```bash pm [commands/install]
@@ -70,7 +74,7 @@ To use Rate Limit on another host, see [Hosts](/docs/rate-limit/hosts).
 Create `server/api/image-upload.post.ts` and call `requireRateLimit()` at the top of the handler. You do not need a dedicated folder, file suffix, or module-scope declaration.
 
 ```ts [server/api/image-upload.post.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { requireRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
@@ -131,7 +135,7 @@ pnpm vitehub inspect definitions --kind rate-limit
 The output shows your rate limit along with its settings and source location:
 
 ```text [output/inspect.txt]
-Rate Limits (rate-limit): 1
+Rate limits (rate-limit): 1
   image-upload  server/api/image-upload.post.ts  [require-rate-limit]
     Limit: 2
     Window: 1m

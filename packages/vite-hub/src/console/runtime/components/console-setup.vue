@@ -1,13 +1,17 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { MultiFileDiff } from "@vite-hub/ui";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 
 import { ConsoleRequestError } from "../client/request";
 import { loadConsoleNavigation } from "../client/sections";
 import { connectSetup, setupCommand, waitForSetupRestart } from "../client/setup";
+import { consoleHostPrompt } from "../client/prompts/add";
+import { consoleFixPrompt } from "../client/prompts/problem";
 import { rememberConsoleSection } from "../sections";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
 
@@ -37,6 +41,8 @@ const plan = ref<SetupPlanDocument>();
 const planning = ref(false);
 const result = ref<SetupPlanDocument>();
 const failure = ref<SetupPlanDocument>();
+const failurePrompt = computed(() => failure.value?.error && !failure.value.missing?.length ? consoleFixPrompt(failure.value.error) : undefined);
+const failureWhy = computed(() => failure.value?.error && failure.value.error.why !== failure.value.error.message ? failure.value.error.why : "");
 const logs = ref("");
 const values = ref<Record<string, string>>({});
 const restartFailed = ref(false);
@@ -47,7 +53,7 @@ const appliedKey = "vitehub:setup:applied";
 const hostName = computed(() => status.value?.host.name ?? "node");
 const states = computed(() => new Map((status.value?.features ?? []).map(feature => [feature.id, feature])));
 const frameworkLabel = computed(() => ({ none: "None found", nuxt: "Nuxt", vite: "Vite" })[status.value?.framework ?? "none"]);
-const hostSource = computed(() => ({ config: "from preset in vitehub()", default: "the default", env: "from the environment" })[status.value?.host.source ?? "default"]);
+const hostSource = computed(() => ({ config: "from host in vitehub()", default: "the default", env: "from the environment" })[status.value?.host.source ?? "default"]);
 
 function support(feature: SetupCatalogFeature): { level: SetupLevel, detail: string, display?: string, option?: string } {
   return states.value.get(feature.id)?.support ?? feature.hosts[hostName.value] ?? { detail: "", level: "unknown" };
@@ -272,7 +278,7 @@ onBeforeUnmount(() => events?.abort());
     <ConsolePageHeader title="Setup" description="development only" :toggle="false">
       <template #right>
         <UTooltip text="Read the project again">
-          <UButton aria-label="Read the project again" icon="i-lucide-refresh-cw" size="sm" variant="ghost" :loading="loading" :disabled="step === 'apply' || step === 'restart'" @click="load" />
+          <Button aria-label="Read the project again" data-variant="ghost" data-size="sm" data-square :disabled="(step === 'apply' || step === 'restart') || loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
         </UTooltip>
       </template>
     </ConsolePageHeader>
@@ -280,7 +286,7 @@ onBeforeUnmount(() => events?.abort());
     <ConsoleState v-if="loadError" :error="loadError" title="Could not open Setup" :retry="load" />
     <div v-else class="flex min-h-0 flex-1 flex-col md:flex-row">
       <nav class="flex max-h-[45vh] min-h-0 shrink-0 flex-col overflow-y-auto border-b border-default md:max-h-none md:w-80 md:border-r md:border-b-0" aria-label="Features">
-        <dl class="vitehub-setup__project grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 border-b border-default px-4 py-3 text-xs">
+        <dl class="vitehub-setup__project grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 px-4 py-3 text-xs">
           <dt class="text-muted">Framework</dt>
           <dd class="min-w-0 truncate text-highlighted">
             <USkeleton v-if="loading && !status" class="h-3.5 w-16" />
@@ -358,13 +364,25 @@ onBeforeUnmount(() => events?.abort());
                   :color="failure.missing?.length ? 'warning' : 'error'"
                   variant="subtle"
                   :title="failure.error.message"
-                  :description="[failure.error.why === failure.error.message ? '' : failure.error.why, failure.error.fix].filter(Boolean).join(' ')"
-                />
+                >
+                  <template v-if="failureWhy || failure.error.fix" #description>
+                    {{ failureWhy }}
+                    <template v-if="!failurePrompt">{{ failure.error.fix }}</template>
+                  </template>
+                </UAlert>
+                <ConsoleCopyPrompt v-if="failurePrompt" :prompt="failurePrompt">
+                  <p class="text-sm text-pretty text-muted">{{ failure?.error?.fix }}</p>
+                </ConsoleCopyPrompt>
                 <div class="flex gap-2">
-                  <UButton type="submit" :label="action === 'add' ? 'Show the changes' : 'Show what goes'" :icon="action === 'add' ? 'i-lucide-plus' : 'i-lucide-minus'" :loading="planning" />
+                  <Button data-variant="solid" data-size="sm" type="submit" :disabled="planning" :aria-busy="planning || undefined"><Icon v-if="planning" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else :name="action === 'add' ? 'i-lucide-plus' : 'i-lucide-minus'" data-slot="leadingIcon" /><span data-slot="label">{{ action === 'add' ? 'Show the changes' : 'Show what goes' }}</span></Button>
                 </div>
               </form>
-              <p v-else class="text-sm text-muted">{{ selected.title }} does not run on {{ hostName }}. Set another preset in vitehub() to use it.</p>
+              <div v-else class="grid gap-3">
+                <p class="text-sm text-muted">{{ selected.title }} does not run on {{ hostName }}.</p>
+                <ConsoleCopyPrompt :prompt="consoleHostPrompt(selected.title)">
+                  <p class="text-sm text-muted">Set another <code>host</code> in <code>vitehub()</code>.</p>
+                </ConsoleCopyPrompt>
+              </div>
             </template>
 
             <!-- Plan and apply: the diff, the packages, and the Apply button. -->
@@ -388,12 +406,20 @@ onBeforeUnmount(() => events?.abort());
                 <p v-if="plan?.restart" class="text-xs text-muted">The config changes, so the dev server restarts after Apply.</p>
                 <p v-else-if="plan?.restartRequired" class="text-xs text-muted">Restart the dev server after Apply to load the new feature configuration.</p>
               </template>
-              <UAlert v-if="failure?.error" color="error" variant="subtle" :title="failure.error.message" :description="[failure.error.why === failure.error.message ? '' : failure.error.why, failure.error.fix].filter(Boolean).join(' ')" />
+              <UAlert v-if="failure?.error" color="error" variant="subtle" :title="failure.error.message">
+                <template v-if="failureWhy || failure.error.fix" #description>
+                  {{ failureWhy }}
+                  <template v-if="!failurePrompt">{{ failure.error.fix }}</template>
+                </template>
+              </UAlert>
+              <ConsoleCopyPrompt v-if="failurePrompt" :prompt="failurePrompt">
+                <p class="text-sm text-pretty text-muted">{{ failure?.error?.fix }}</p>
+              </ConsoleCopyPrompt>
               <pre v-if="logs" class="max-h-56 overflow-auto rounded-md border border-default bg-elevated/50 p-3 font-mono text-xs leading-5 text-toned" aria-label="Install output" aria-live="polite">{{ logs }}</pre>
               <div class="flex gap-2">
-                <UButton v-if="plan?.planId && !readOnly" label="Apply" icon="i-lucide-check" :loading="step === 'apply'" @click="apply" />
-                <UButton v-else-if="failure?.error" label="Plan again" icon="i-lucide-refresh-cw" @click="makePlan" />
-                <UButton label="Back" variant="ghost" :disabled="step === 'apply'" @click="select(selected.id)" />
+                <Button v-if="plan?.planId && !readOnly" data-variant="solid" data-size="sm" :disabled="step === 'apply'" :aria-busy="(step === 'apply') || undefined" @click="apply"><Icon v-if="step === 'apply'" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-check" data-slot="leadingIcon" /><span data-slot="label">Apply</span></Button>
+                <Button v-else-if="failure?.error" data-variant="solid" data-size="sm" @click="makePlan"><Icon name="i-lucide-refresh-cw" data-slot="leadingIcon" /><span data-slot="label">Plan again</span></Button>
+                <Button data-variant="ghost" data-size="sm" :disabled="step === 'apply'" @click="select(selected.id)"><span data-slot="label">Back</span></Button>
               </div>
             </template>
 
@@ -419,7 +445,7 @@ onBeforeUnmount(() => events?.abort());
           <span class="shrink-0 text-xs text-muted">CLI</span>
           <code class="min-w-0 flex-1 truncate font-mono text-xs text-highlighted" :title="command">{{ command }}</code>
           <UTooltip text="Copy the command">
-            <UButton aria-label="Copy the command" icon="i-lucide-copy" size="xs" variant="ghost" @click="copyCommand" />
+            <Button aria-label="Copy the command" data-variant="ghost" data-size="xs" data-square @click="copyCommand"><Icon name="i-lucide-copy" data-slot="leadingIcon" /></Button>
           </UTooltip>
         </footer>
       </section>

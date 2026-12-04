@@ -5,6 +5,7 @@ import type { AuthConsoleDescription, AuthConsoleOverview } from "@vite-hub/auth
 import ConsoleAuthChart from "./console-auth-chart.vue";
 import ConsoleAuthEventList from "./console-auth-event-list.vue";
 import ConsoleAuthEventSetup from "./console-auth-event-setup.vue";
+import Icon from "./console-icon.vue";
 import ConsoleSection from "./console-section.vue";
 import ConsoleStatGrid from "./console-stat-grid.vue";
 
@@ -33,7 +34,7 @@ const methodLabel = (method: string) =>
 <template>
   <div class="min-h-0 flex-1 overflow-y-auto">
     <div class="w-full max-w-[78rem] sm:p-2">
-    <ConsoleStatGrid :items="metrics" size="lg" :columns="5" label="Auth totals" class="border-b border-default p-4" />
+    <ConsoleStatGrid :items="metrics" size="lg" :columns="5" label="Auth totals" class="p-4" />
     <p v-if="!description.storage.enabled" class="px-4 pt-3 text-xs text-muted">
       {{ description.storage.reason }}
     </p>
@@ -69,15 +70,17 @@ const methodLabel = (method: string) =>
           </ul>
         </ConsoleSection>
       </div>
-      <ConsoleSection title="Recent activity" class="border-t border-default px-4 pt-3">
+      <ConsoleSection title="Recent activity" class="px-4 pt-4">
         <template #actions>
-          <UButton
+          <RouterLink
+            data-slot="button"
+            data-variant="ghost"
+            data-size="xs"
             :to="{ name: 'vitehub-console-auth', params: { page: 'activity' } }"
-            variant="ghost"
-            size="xs"
-            trailing-icon="i-lucide-arrow-right"
-            >View activity</UButton
           >
+            View activity
+            <Icon name="i-lucide-arrow-right" data-slot="trailingIcon" />
+          </RouterLink>
         </template>
         <!-- The event rows have their own inline padding, so the list spans the section. -->
         <ConsoleAuthEventList :events="data.recent.events" class="-mx-4" />

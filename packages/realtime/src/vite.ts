@@ -1,16 +1,17 @@
 import { readFileSync } from "node:fs"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir } from "node:fs/promises"
 import { basename, dirname, relative, resolve } from "node:path"
 
-import { createRuntimeRegistryContents } from "@vite-hub/internal/definition-catalog"
+import { createRuntimeRegistryContents, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { durabilityModuleFile } from "@vite-hub/internal/durability"
-import { VITEHUB_SERVER_DIRS, isProductionBuild, resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
+import { VITEHUB_SERVER_DIRS, contributeServerEnv, isProductionBuild, resolveViteHubProjectRoot, viteHubGeneratedCodeRoot, viteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
 import { viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { createNitroServerKit, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
 import { getHostingProvider, resolveHost } from "@vite-hub/internal/hosting"
 import { cloneRecord as record } from "@vite-hub/internal/object"
 
 import { realtimeDeploymentEnv } from "./deployment-env.ts"
+import { realtimeServerEnv } from "./server-env.ts"
 import { discoverRealtimeDefinitions } from "./discovery.ts"
 export { discoverRealtimeDefinitions } from "./discovery.ts"
 import { realtimeKeepalivePing, realtimeKeepalivePong } from "./protocol.ts"
@@ -213,7 +214,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
 
   async function writeHandlerFiles(files: NonNullable<typeof handlerFiles>) {
     const contents = renderNodeFiles({ ...files, database: files.postgres ? databaseImport : undefined })
-    await Promise.all(contents.map(([file, source]) => writeFile(file, source)))
+    await Promise.all(contents.map(([file, source]) => writeFileIfChanged(file, source)))
   }
 
   async function updateNodeHandler(shared: boolean) {
@@ -258,6 +259,10 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
         }],
       }),
     },
+    configEnvironment(name, config) {
+      if (name !== "nitro" || !handlerFiles || config.resolve?.noExternal === true) return
+      return { resolve: { noExternal: [...realtimeServerYjsPackages] } }
+    },
     async config(config, environment) {
       const root = resolveViteHubProjectRoot(resolve(config.root || process.cwd()), options)
       const serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
@@ -269,7 +274,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       const host = resolveHost({ nitro })
       const provider = getHostingProvider(host)
       const driver = options.driver || "auto"
-      const directory = resolve(root, ".vitehub/nitro/realtime")
+      const directory = resolve(viteHubGeneratedCodeRoot(root, viteHubGeneratedOwner(config)), "nitro", "realtime")
       const build = isProductionBuild(config, environment)
       const shared = host === "vercel"
       const node = !host || host === "node" || shared
@@ -299,16 +304,6 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
         ...config.resolve,
         dedupe: [...new Set([...(config.resolve?.dedupe || []), "yjs"])],
       }
-      const environments = { ...(config as { environments?: Record<string, Record<string, unknown>> }).environments }
-      const nitroEnvironment = { ...environments.nitro }
-      const nitroResolve = { ...nitroEnvironment.resolve as Record<string, unknown> }
-      const noExternal = nitroResolve.noExternal
-      if (noExternal !== true) {
-        nitroResolve.noExternal = [...(Array.isArray(noExternal) ? noExternal : noExternal ? [noExternal] : []), ...realtimeServerYjsPackages]
-        nitroEnvironment.resolve = nitroResolve
-        environments.nitro = nitroEnvironment
-        ;(config as { environments?: Record<string, Record<string, unknown>> }).environments = environments
-      }
       config.define = {
         __VITEHUB_APP_BASE_URL__: JSON.stringify(applicationBaseURL(config.base)),
         ...config.define,
@@ -321,9 +316,10 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       const postgres = !!nodeDriver && hasPostgresBusDatabase(databasePlugin)
       const namespace = options.namespace?.trim() || defaultNamespace(root)
       handlerFiles = { busPlugin, handlerFile, importBase, namespace, nodeDriver, postgres, registryFile, shared: false }
+      contributeServerEnv(config, "realtime", realtimeServerEnv({ driver, postgresDatabase: postgres }, shared ? "vercel" : node ? "node" : String(host)))
       await mkdir(directory, { recursive: true })
       await Promise.all([
-        writeFile(registryFile, createRuntimeRegistryContents(registryFile, definitions)),
+        writeFileIfChanged(registryFile, createRuntimeRegistryContents(registryFile, definitions)),
         writeHandlerFiles(handlerFiles),
       ])
 
@@ -335,7 +331,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
         inspectionDriver = "cloudflare"
         configureCloudflareRealtime(nitro)
         durablePlugin = resolve(directory, "durable-object.mjs")
-        await writeFile(durablePlugin, [
+        await writeFileIfChanged(durablePlugin, [
           "export default (nitroApp) => {",
           "  nitroApp.hooks.hook(\"cloudflare:durable:init\", (_durable, { state }) => {",
           "    // Answer the clients' keepalive without waking the Durable Object from hibernation.",

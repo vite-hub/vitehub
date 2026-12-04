@@ -193,33 +193,34 @@ function quoteIdentifier(name: string): string {
 }
 
 function readD1Rows(payload: unknown, write: boolean): unknown[] | undefined {
-  if (!isRecord(payload) || payload.success !== true || !Array.isArray(payload.result)) return
-  if (payload.result.some(result => !isRecord(result) || result.success === false)) return
+  if (!hasObjectTag(payload) || payload.success !== true || !Array.isArray(payload.result)) return
+  if (payload.result.some(result => !hasObjectTag(result) || result.success === false)) return
   const last: unknown = payload.result.at(-1)
-  if (!isRecord(last)) return
-  if (write && payload.result.every(result => isRecord(result) && result.success === true)
-    && (last.results === undefined || (isRecord(last.results) && last.results.rows === undefined))) return []
+  if (!hasObjectTag(last)) return
+  if (write && payload.result.every(result => hasObjectTag(result) && result.success === true)
+    && (last.results === undefined || (hasObjectTag(last.results) && last.results.rows === undefined))) return []
   const rows = Array.isArray(last.results)
     ? last.results
-    : isRecord(last.results) && Array.isArray(last.results.rows) ? last.results.rows : undefined
+    : hasObjectTag(last.results) && Array.isArray(last.results.rows) ? last.results.rows : undefined
   if (!rows) return
-  return rows.every(row => Array.isArray(row) || isRecord(row)) ? rows : undefined
+  return rows.every(row => Array.isArray(row) || hasObjectTag(row)) ? rows : undefined
 }
 
 function readRowValue(row: unknown, key: string, index: number): unknown {
   if (Array.isArray(row)) return row[index]
-  return isRecord(row) ? row[key] : undefined
+  return hasObjectTag(row) ? row[key] : undefined
 }
 
 function describeD1Errors(payload: unknown): string {
-  if (!isRecord(payload)) return ""
+  if (!hasObjectTag(payload)) return ""
   const results = Array.isArray(payload.result) ? payload.result : []
   const messages = [...Array.isArray(payload.errors) ? payload.errors : [], ...results]
-    .map(error => isRecord(error) ? (typeof error.message === "string" ? error.message : typeof error.error === "string" ? error.error : "") : "")
+    .map(error => hasObjectTag(error) ? (typeof error.message === "string" ? error.message : typeof error.error === "string" ? error.error : "") : "")
     .filter(Boolean)
   return messages.length ? `: ${messages.join("; ")}` : ""
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+/** A value whose `Object.prototype.toString` tag is `[object Object]`. Arrays and class instances with a custom tag do not pass. */
+export function hasObjectTag(value: unknown): value is Record<string, unknown> {
   return Object.prototype.toString.call(value) === "[object Object]"
 }

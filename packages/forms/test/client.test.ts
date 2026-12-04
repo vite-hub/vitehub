@@ -14,6 +14,22 @@ function server(store = createMemoryFormsStore()): typeof fetch {
 }
 
 describe("submitForm", () => {
+  it("does not report an authorization redirect as a sent message", async () => {
+    const form = defineForm({
+      schema: v.object({ message: v.string() }),
+      authorize: () => Response.redirect("https://site.test/sign-in", 303),
+    })
+    const [error, data] = await submitForm("feedback", { message: "Hello" }, {
+      fetch: async (input, init) => {
+        const request = new Request(new URL(String(input), "https://site.test"), init)
+        const response = await handleFormRequest("feedback", form, request)
+        return request.redirect === "manual" ? response : new Response("Sign in")
+      },
+    })
+    expect(error).toBeDefined()
+    expect(data).toBeUndefined()
+  })
+
   it("posts to the form route with the page and anchor", async () => {
     const store = createMemoryFormsStore()
     const [error, data] = await submitForm("feedback", { message: "Hello" }, { fetch: server(store), page: "/docs", anchor: { selector: "main p", exact: "selected", prefix: "", suffix: "" } })

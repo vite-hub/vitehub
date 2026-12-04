@@ -1,7 +1,16 @@
-// App Auth API. Generated code and sibling packages use the private server entry.
+import { findAccessPolicyPlugin } from "./access-policy.ts"
+
+import type { AuthContext } from "better-auth"
+
+/** Whether the resolved Auth context applies `VITEHUB_MEMBERS`. */
+export function hasAuthMembers(context: Pick<AuthContext, "options">): boolean {
+  return Boolean(findAccessPolicyPlugin(context.options.plugins)?.members)
+}
+
 export {
   AbilityError,
   aggregateAuthEvents,
+  authMiddleware,
   can,
   checkAuthMember,
   createAuthHandler,

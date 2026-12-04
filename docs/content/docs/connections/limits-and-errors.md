@@ -68,6 +68,8 @@ Bad `basePath`, `activityRetention`, or `database`. The fix names the option and
 
 The Connection Definition is invalid.
 
+`google()` throws this code when `GOOGLE_CLIENT_ID` or `GOOGLE_CLIENT_SECRET` has no value. The message names the variable.
+
 ### CONNECTIONS_INVALID_INPUT
 
 A parameter is missing, or a body is not a string.

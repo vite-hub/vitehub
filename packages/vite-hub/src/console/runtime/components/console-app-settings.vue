@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { Status, type StatusTone } from "@vite-hub/ui";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -10,12 +11,15 @@ import { useConsoleApp } from "../client/app-identity";
 import { canManageConsoleProjects, useConsoleProjects } from "../client/project-session";
 import { loadConsoleNavigation, resolveConsoleSectionDetails, subscribeConsoleNavigation } from "../client/sections";
 import { consoleAddPrimitiveOpen } from "../client/sidebar";
+import { consoleUpdatePrompt } from "../client/prompts/empty";
+import { consoleUnlinkDocs, consoleUnlinkPrompt } from "../client/prompts/link";
 import { hostedCommentsInstallInstructions } from "../client/site-access";
 import { resolveConsoleRouteName } from "../console-route";
 import { consoleSectionGroupLabels, groupConsoleSections, resolveConsoleSectionGroup } from "../sections";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
 import ConsoleHostedCommentsEmbed from "./console-hosted-comments-embed.vue";
 import ConsoleAppLogo from "./console-app-logo.vue";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSectionIcon from "./console-section-icon.vue";
 import ConsoleSettings from "./console-settings.vue";
@@ -32,6 +36,7 @@ const app = useConsoleApp();
 const current = computed(() => projects.current.value);
 const link = computed(() => projects.mode === "account" ? projects.account.value?.projects.find(project => project.id === current.value?.id) : undefined);
 const manage = computed(() => projects.account.value ? canManageConsoleProjects(projects.account.value) : false);
+const updatePrompt = consoleUpdatePrompt();
 const origin = computed(() => current.value ? new URL(current.value.url).origin : window.location.origin);
 
 const sections = computed(() => [
@@ -132,7 +137,8 @@ onBeforeUnmount(() => unsubscribe?.());
             <ConsoleSettingsCard title="App name">
               <ConsoleSettingsValue label="App name" :value="app.name" />
               <template #footer>
-                <template v-if="projects.info.value?.name || navigation?.projectName">Set by <code>name</code> in the app's <code>package.json</code>, or its folder name. Change it there and deploy.</template>
+                <template v-if="app.nameSource === 'label'">Set in the Console with <strong>Rename app</strong>, in the app's menu on the Apps page. Clear it there to show the name in the app's <code>package.json</code>.</template>
+                <template v-else-if="app.nameSource === 'app'">Set by <code>name</code> in the app's <code>package.json</code>, or its folder name. Change it there and deploy.</template>
                 <template v-else>The app did not report a name, so the Console shows its address.</template>
               </template>
             </ConsoleSettingsCard>
@@ -140,7 +146,7 @@ onBeforeUnmount(() => unsubscribe?.());
             <ConsoleSettingsCard title="App icon">
               <ConsoleAppLogo :app="app" class="vitehub-app-settings__logo" />
               <template #footer>
-                <span>The site's <a :href="`${origin}/favicon.ico`" target="_blank" rel="noreferrer" class="hover:underline"><code>/favicon.ico</code></a>, or the first letter of the name. Replace the file and deploy.</span>
+                <span>The first of the site's <a :href="`${origin}/favicon.ico`" target="_blank" rel="noreferrer" class="hover:underline"><code>/favicon.ico</code></a>, <code>/favicon.svg</code>, <code>/favicon.png</code>, or <code>/icon.svg</code> that loads, or the first letter of the name. Replace the file and deploy.</span>
               </template>
             </ConsoleSettingsCard>
 
@@ -161,7 +167,10 @@ onBeforeUnmount(() => unsubscribe?.());
 
             <ConsoleSettingsCard v-if="projects.info.value?.vitehub" title="ViteHub version">
               <ConsoleSettingsValue label="ViteHub version" :value="projects.info.value.vitehub" mono />
-              <template #footer>The app reports it to the Console. Update <code>vite-hub</code> in <code>package.json</code> and deploy.</template>
+              <ConsoleCopyPrompt :prompt="updatePrompt" class="mt-4">
+                <p class="text-sm text-pretty text-muted">Run <code>vitehub update</code> in the app folder, or update <code>vite-hub</code> in <code>package.json</code>, then deploy.</p>
+              </ConsoleCopyPrompt>
+              <template #footer>The app reports it to the Console.</template>
             </ConsoleSettingsCard>
           </template>
 
@@ -175,7 +184,7 @@ onBeforeUnmount(() => unsubscribe?.());
               </template>
               <div v-else-if="navigationFailed" class="vitehub-app-settings__row">
                 <span class="flex-1 text-muted" role="alert">The primitives did not load.</span>
-                <UButton size="xs" color="neutral" variant="ghost" label="Retry" @click="loadNavigation" />
+                <Button data-variant="ghost" data-size="xs" @click="loadNavigation"><span data-slot="label">Retry</span></Button>
               </div>
               <p v-else-if="!primitiveGroups.length" class="text-sm text-muted">No primitive in this app has a Console page yet.</p>
               <div v-for="group in primitiveGroups" :key="group.label" class="vitehub-app-settings__group">
@@ -195,7 +204,7 @@ onBeforeUnmount(() => unsubscribe?.());
                 <template v-else>Set in the ViteHub config of the app, such as <code>vite.config.ts</code> or <code>nuxt.config.ts</code>.</template>
               </template>
               <template #action>
-                <UButton size="sm" icon="i-lucide-plus" label="Add primitive" @click="addPrimitive" />
+                <Button data-variant="solid" data-size="sm" @click="addPrimitive"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Add primitive</span></Button>
               </template>
             </ConsoleSettingsCard>
           </template>
@@ -235,18 +244,18 @@ onBeforeUnmount(() => unsubscribe?.());
               </p>
               <template #footer><span class="tabular-nums">{{ checkNote }}</span></template>
               <template #action>
-                <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-refresh-cw" label="Check again" :loading="checking" @click="runCheck" />
+                <Button data-variant="outline" data-size="sm" :disabled="checking" :aria-busy="checking || undefined" @click="runCheck"><Icon v-if="checking" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /><span data-slot="label">Check again</span></Button>
               </template>
             </ConsoleSettingsCard>
           </template>
 
           <template v-else-if="section === 'danger' && link">
             <ConsoleSettingsCard title="Unlink app" :description="`Unlink ${app.name} for the whole team and permanently delete its hosted comments. The site keeps running.`" danger>
-              <template #footer>
-                <template v-if="link.keyVariable">After this, <code class="break-all">{{ link.keyVariable }}</code> stops working. Remove it from the app.</template>
-              </template>
+              <ConsoleCopyPrompt v-if="link.keyVariable" :prompt="consoleUnlinkPrompt(link.keyVariable)">
+                <p class="text-sm text-pretty text-muted">After unlinking, remove <code class="break-all">{{ link.keyVariable }}</code> from the host. Follow the <a class="text-primary underline" :href="consoleUnlinkDocs">unlink steps</a> to deploy without linking the app again.</p>
+              </ConsoleCopyPrompt>
               <template #action>
-                <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-unlink" label="Unlink app" @click="unlinking = true" />
+                <Button data-variant="outline" data-size="sm" @click="unlinking = true"><Icon name="i-lucide-unlink" data-slot="leadingIcon" /><span data-slot="label">Unlink app</span></Button>
               </template>
             </ConsoleSettingsCard>
             <ConsoleAccountUnlink v-model:open="unlinking" :project-id="link.id" :name="app.name" />

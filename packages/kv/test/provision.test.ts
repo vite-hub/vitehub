@@ -193,7 +193,7 @@ describe("KV Cloudflare provision step", () => {
     const { context, warn } = createContext(handler, {})
 
     await expect(createKVCloudflareProvisionStep(() => namedStore("app-cache")).plan({ ...context, markPlanUnchecked })).resolves.toEqual([])
-    expect(warn).toHaveBeenCalledWith("kv: skipping Cloudflare KV, missing CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN.")
+    expect(warn).toHaveBeenCalledWith("kv: skipping Cloudflare KV, missing CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN. Install Wrangler in the project and run `npx wrangler login`, or set both variables. With more than one Cloudflare account, also set CLOUDFLARE_ACCOUNT_ID.")
     expect(markPlanUnchecked).toHaveBeenCalledExactlyOnceWith()
     expect(handler).not.toHaveBeenCalled()
   })

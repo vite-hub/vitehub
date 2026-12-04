@@ -7,7 +7,7 @@ import { getTableColumns, is, isTable } from "drizzle-orm"
 import { PgAsyncDatabase } from "drizzle-orm/pg-core"
 
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
-import { assertAuthDatabaseIdStrategy, authDatabaseSchemaError } from "./database-options.ts"
+import { assertAuthDatabaseIdStrategy, authDatabaseIdColumnError, authDatabaseSchemaError } from "./database-options.ts"
 import { assertAuthDatabaseNames } from "./database-schema-options.ts"
 
 import type { BetterAuthOptions } from "better-auth"
@@ -17,14 +17,18 @@ export type { AuthAppDatabase } from "./types.ts"
 
 /**
  * Compares the tables and fields that the options need, with the plugins and additional fields, against the Drizzle
- * tables of the Database, before the adapter opens it.
+ * tables of the Database. On Postgres, it compares the declared ID column type against the ID strategy. It does not
+ * query the live database.
  */
-function assertAuthDatabaseSchema(options: BetterAuthOptions, schema: Readonly<Record<string, unknown>>, database: string): void {
+function assertAuthDatabaseSchema(options: BetterAuthOptions, schema: Readonly<Record<string, unknown>>, database: string, postgres: boolean): void {
+  const uuidIds = options.advanced?.database?.generateId === "uuid"
   const fix = "Import the plugin by name from its package, such as `import { admin } from \"better-auth/plugins\"`, and call it in `server/auth.ts` or in a file that it imports with a relative path. Auth does not read a default import of the plugin, or a namespace that a local file re-exports. Write `additionalFields` inline in `server/auth.ts`, so that the Auth Vite plugin adds the columns. Then run `vitehub database generate` and apply the migration"
   for (const [model, table] of Object.entries(getAuthTables(options))) {
     const drizzleTable = Object.hasOwn(schema, model) ? schema[model] : undefined
     if (!isTable(drizzleTable)) throw authDatabaseSchemaError(`the ${JSON.stringify(database)} Database has no \`${model}\` table. ${fix}`)
     const columns = getTableColumns(drizzleTable)
+    const uuidColumn = columns.id?.getSQLType() === "uuid"
+    if (postgres && uuidColumn !== uuidIds) throw authDatabaseIdColumnError(database, model, uuidColumn)
     for (const key of Object.keys(table.fields)) {
       if (!Object.hasOwn(columns, key)) throw authDatabaseSchemaError(`the \`${model}\` table of the ${JSON.stringify(database)} Database has no \`${key}\` column. ${fix}`)
     }
@@ -44,10 +48,11 @@ export function authDatabase(name: string = "default"): AuthAppDatabase {
     assertAuthDatabaseNames(options)
     const entry = Object.hasOwn(databases, name) ? databases[name] : undefined
     if (!entry || !Object.hasOwn(entry.schema, "user")) {
-      throw authErrorDiagnostics.AUTH_R0019({ message: `[vitehub] \`authDatabase(${JSON.stringify(name)})\` found no Better Auth tables in the ${JSON.stringify(name)} Database. Pass \`authDatabase()\` inline as the \`database\` of \`defineAuth()\` so that Auth adds them, enable the Database integration, and run \`vitehub database generate\`. \`vitehub inspect definitions --kind database\` lists the tables of each Database.` })
+      throw authErrorDiagnostics.AUTH_R0019({ message: `[vitehub] \`authDatabase(${JSON.stringify(name)})\` found no Better Auth tables in the ${JSON.stringify(name)} Database. Pass \`authDatabase()\` inline as the \`database\` of \`defineAuth()\` so that Auth adds them, then run \`vitehub database generate\` and \`vitehub database migrate\`. \`vitehub inspect definitions --kind database\` lists the tables of each Database.` })
     }
-    assertAuthDatabaseSchema(options, entry.schema, name)
-    return drizzleAdapter(entry.db, { provider: is(entry.db, PgAsyncDatabase) ? "pg" : "sqlite", schema: entry.schema })(options)
+    const postgres = is(entry.db, PgAsyncDatabase)
+    assertAuthDatabaseSchema(options, entry.schema, name, postgres)
+    return drizzleAdapter(entry.db, { provider: postgres ? "pg" : "sqlite", schema: entry.schema })(options)
   }
   return Object.assign(adapter, { vitehubDatabase: name })
 }

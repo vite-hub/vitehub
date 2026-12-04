@@ -83,6 +83,25 @@ export default defineRealtime({ authorize: () => true, document: false })
     })
   })
 
+  it("describes a const-asserted Agent page definition", async () => {
+    const file = ".vitehub/realtime/agent-pages.mjs"
+    const root = await project({
+      [file]: `export default /** @type {const} */ ({ access: "public", document: false, requests: true, scope: "user" })`,
+    })
+
+    const [summary] = await inspectRealtimeDefinitions({
+      contributed: [{ handler: join(root, file), name: "agent-pages", source: "contributed" }],
+      driver: "memory",
+      projectRoot: root,
+    })
+
+    expect(summary?.fields).toEqual(expect.arrayContaining([
+      { label: "Document", value: "none: presence only, nothing stored" },
+      { label: "Identity", value: "anonymous; presence names are client-asserted" },
+      { label: "Access", value: "public: anyone may read and write" },
+    ]))
+  })
+
   it("shows public access and a definition that sets no access rule", async () => {
     const root = await project({
       "server/realtime/open.ts": `import { defineRealtime } from "vite-hub/realtime"

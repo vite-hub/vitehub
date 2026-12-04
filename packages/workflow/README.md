@@ -173,7 +173,7 @@ Keep this process running while it should consume queued runs, and do not start 
 ```ts fragment
 // server/api/onboard.post.ts
 import { getWorkflowRun, startWorkflow } from "@vite-hub/workflow";
-import { defineEventHandler, readBody } from "h3";
+import { defineEventHandler, readBody } from "nitro/h3";
 import { installWorkflowRuntime } from "../workflow-runtime.ts";
 
 installWorkflowRuntime();
@@ -227,6 +227,30 @@ const [error, run] = await startWorkflow("send-reminder", { email }, { delay: "3
 | Inline runs (`vite dev`, Agent turns and `createWorkflow()` on Vercel) | A timer in the process. It is not durable: a restart loses the run. Outside `vite dev`, the first delayed run of each Workflow logs a warning. | `queued` |
 
 For a recurring run, call `startWorkflow()` from a [Schedule](https://vitehub.dev/docs/schedule) handler.
+
+## Limit runs at once
+
+Set `concurrency` on the Workflow to let at most that number of its runs execute at the same time, on all servers. A Queue `concurrency` only limits starts.
+
+```ts
+import { defineWorkflow } from "@vite-hub/workflow";
+
+export default defineWorkflow<{ pullRequest: number }>({
+  concurrency: 3,
+  handler: async ({ payload }) => ({ reviewed: payload.pullRequest }),
+});
+```
+
+A run that finds no free place sleeps before its handler and tries again, after 1 second and then after up to 60 seconds. A run that ends without freeing its place loses it at the next try.
+
+| Driver | Count kept in |
+| --- | --- |
+| Cloudflare | The `ViteHubWorkflowConcurrency` Durable Object, one per Workflow. The build exports it and binds it as `VITEHUB_WORKFLOW_CONCURRENCY`. A missing binding fails the run with `WORKFLOW_CONCURRENCY_BINDING_MISSING`. |
+| OpenWorkflow | The `vitehub_workflow_slots` table of the OpenWorkflow database. |
+| Inline | The process. |
+| Vercel | Not supported. The build fails with `WORKFLOW_CONCURRENCY_VERCEL_UNSUPPORTED`. |
+
+The build reads `concurrency` from the default export of the Workflow file, so set it in the object literal. A value that is not a whole number of 1 or more throws `WORKFLOW_CONCURRENCY_INVALID`.
 
 ## Make a Vercel workflow durable
 
@@ -297,7 +321,7 @@ export const retries = { limit: 5, delay: "30 seconds", backoff: "exponential" }
 export const timeout = "2 minutes";
 ```
 
-Cloudflare gets both in `step.do()`. OpenWorkflow gets `retries` as its `retryPolicy`, and a generated Vercel step gets `limit` as `maxRetries`. Vercel steps cannot set `delay` or `backoff`, so the build fails with `WORKFLOW_STEP_RETRY_DELAY_UNSUPPORTED`. Outside Cloudflare, ViteHub enforces `timeout` itself: it aborts the `signal` that the step function gets as its second argument and fails the attempt. Code that ignores the signal keeps running. An inline run does not retry. See [Retries and sleeps](https://vitehub.dev/docs/workflows/limits-and-errors#retries-and-sleeps).
+Cloudflare gets both in `step.do()`. OpenWorkflow gets `retries` as its `retryPolicy`, with each wait at most 365 days, and a generated Vercel step gets `limit` as `maxRetries`. Vercel steps cannot set `delay` or `backoff`, so the build fails with `WORKFLOW_STEP_RETRY_DELAY_UNSUPPORTED`. Outside Cloudflare, ViteHub enforces `timeout` itself: it aborts the `signal` that the step function gets as its second argument and fails the attempt. Code that ignores the signal keeps running. An inline run does not retry. See [Retries and sleeps](https://vitehub.dev/docs/workflows/limits-and-errors#retries-and-sleeps).
 
 Throw `NonRetryableError` when another attempt cannot succeed. The run fails at once on every provider. `getWorkflowRun()` reports the error `message` and `name` in `error` on every provider, and inline runs also keep `code`. OpenWorkflow also reports the original message on the failed step in `steps`. Native Vercel can report a generic step error if it cannot read the provider's step error message. Cloudflare also keeps the error in its status record in `metadata`.
 

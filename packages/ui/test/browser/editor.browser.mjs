@@ -13,17 +13,19 @@ import nuxtUi from "@nuxt/ui/vite"
 import vue from "@vitejs/plugin-vue"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
+import { registrySourceStyles } from "../../registry/source-styles.ts"
 
 const screenshots = process.env.EDITOR_SCREENSHOTS
 if (screenshots) mkdirSync(screenshots, { recursive: true })
 
 const sets = {
-  "nuxt-ui": { plugins: [vue(), nuxtUi({ dts: false })] },
+  "nuxt-ui": { plugins: [registrySourceStyles(), vue(), nuxtUi({ dts: false })] },
   "ui-sdk": {
     // The dependency scan follows the parts' Nuxt UI imports and fails on its `#build` aliases, which would leave the
     // optimizer to find dependencies while the test runs and reload the page.
     optimizeDeps: { exclude: ["@nuxt/ui"] },
     plugins: [
+    registrySourceStyles(),
     vue(),
     {
       // The ui-sdk set loads no Nuxt UI. Each import of it becomes a component that fails the page when it renders.
@@ -150,10 +152,8 @@ for (const [set, config] of Object.entries(sets)) {
       assert.match(await output("markdown-editor"), /\n> Said\n$/)
     })
 
-    // How each set marks a pressed toolbar button: ui-sdk's toggle says it, Nuxt UI's button only looks it.
-    const isPressed = async (button) => set === "ui-sdk"
-      ? (await button.getAttribute("aria-pressed")) === "true"
-      : (await button.getAttribute("class")).split(" ").includes("bg-primary/10")
+    // MarkdownEditor's toolbar is ui-sdk's in both sets, and its toggle says when it is pressed.
+    const isPressed = async (button) => (await button.getAttribute("aria-pressed")) === "true"
     // The toolbar follows the editor's state a frame after it changes.
     async function pressed(button, expected) {
       for (let attempt = 0; attempt < 50 && await isPressed(button) !== expected; attempt++) await page.waitForTimeout(20)

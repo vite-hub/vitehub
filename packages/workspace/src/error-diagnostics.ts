@@ -126,18 +126,18 @@ export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     // Config errors. The Vite plugin and the runtime throw them because the `store` option must change.
     WORKSPACE_RENAMED_STORE_PROVIDER_KEY: {
       why: ({ provider }: { driver: string, provider: string }) => `The Workspace \`store\` sets \`provider: ${provider}\`. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so the Store would not be the one you chose.`,
-      fix: ({ driver }: { driver: string, provider: string }) => `Set \`store: { driver: ${driver} }\`, or run \`npx @vite-hub/codemods driver-key\` to rename it in every config file.`,
+      fix: ({ driver }: { driver: string, provider: string }) => `Set \`store: { driver: ${driver} }\`.`,
     },
     WORKSPACE_RENAMED_STORE_REPOSITORY_KEY: {
       why: () => "The GitHub Workspace `store` sets `repository`. ViteHub renamed this key to `repo`, and it does not read `repository`, so the Store would use `VITEHUB_WORKSPACE_GITHUB_REPOSITORY` or no repository.",
-      fix: () => "Rename `repository` to `repo` in `store: { driver: \"github\" }`, or run `vitehub migrate` to rename it in every file.",
+      fix: () => "Rename `repository` to `repo` in `store: { driver: \"github\" }`.",
     },
     WORKSPACE_UNKNOWN_STORE_DRIVER: {
       why: ({ driver, renamed }: { driver: string, renamed?: string }) => renamed
         ? `The Workspace \`store.driver\` is ${driver}. ViteHub renamed this driver to "${renamed}", and it does not read ${driver}.`
         : `The Workspace \`store.driver\` ${driver} is not a Workspace Store driver.`,
       fix: ({ renamed }: { driver: string, renamed?: string }) => renamed
-        ? `Set \`store: { driver: "${renamed}" }\`, or run \`npx @vite-hub/codemods driver-key\` to rename it in every config file.`
+        ? `Set \`store: { driver: "${renamed}" }\`.`
         : "Set `store.driver` to \"local\", \"memory\", \"github\", \"cloudflare\", or \"vercel\", or pass a Store object.",
     },
     // History errors.
@@ -153,6 +153,10 @@ export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     WORKSPACE_REGISTRY_LOAD_FAILED: {
       why: ({ reason, workspace }: { reason: string, workspace: string }) => `The module of Workspace "${workspace}" did not load: ${reason}`,
       fix: "Read `error.cause` for the first error. Make sure that the module of the Workspace loads without errors and exports its Definition: the default export of a file in `server/workspaces/`, or the export that the Vite plugin names in its Workspace contribution. Then restart the dev server or build again.",
+    },
+    WORKSPACE_STORE_IN_WORKER_MEMORY: {
+      why: "At least one Workspace in this Cloudflare build uses the default Memory Store. It keeps the files that the app writes in the memory of the Worker isolate. The files are lost when the isolate stops, and other isolates do not see them. Sources still read from the bundle.",
+      fix: "Set `workspace: { store: { driver: \"cloudflare\" } }` in `vitehub()` to keep the files in Cloudflare Artifacts, or use `{ driver: \"github\" }`. To keep the memory Store on purpose, set `store: { driver: \"memory\" }`, and the build does not print this notice.",
     },
 
     // Source errors. The build checks the Sources that the app reads after deploy.

@@ -177,15 +177,27 @@ The CLI covers these tasks, but a Console login and a direct app signing key giv
 
 The `--url` commands above call the app directly. Give the CLI [its own app signing key](/docs/console/signed-requests#make-a-key-for-the-cli). `vitehub login` alone does not sign direct app requests.
 
-The Console runs each operation with a [signed request](/docs/console/signed-requests), as its UI does, so the app's `console.authorize` gets `via: "console"` and your Console user and decides what the agent may do. The agent's sign-in and the link's key never reach your app or the agent. An operation's `mcp` field can hide it (`false`). Clients that prompt only for tools marked destructive let agents reply to and resolve comments through `run_operation` without asking. Other changes use `run_destructive_operation`, which is marked destructive. The client decides whether to prompt based on that hint. The agent must ask before passing `confirm: true`: this is the caller's assertion, not proof of consent. The app refuses other changes from signed MCP callers without signed confirmation.
+### Where the MCP and the CLI differ
+
+The MCP and the CLI share an operation catalog, but listing an operation is not the same as being able to run it. For example, `vitehub project get` can list `site.access` even though it has no CLI command. The MCP can run it when the app has Site access and the caller has permission.
+
+**Operations that the MCP hides.** An operation with `mcp: false` is not in `list_operations`, and the app refuses it when the MCP calls it. The Console page can still run it, and `vitehub project get` can still list it. These built-in operations set `mcp: false`. Each one exists only when the app uses its primitive:
+
+| Section | Operations |
+| --- | --- |
+| Auth | All 19 `auth.*` operations: `auth.activity`, `auth.agents`, `auth.ban`, `auth.describe`, `auth.edit-field`, `auth.impersonate`, `auth.organization`, `auth.organizations`, `auth.overview`, `auth.remove`, `auth.revoke-consent`, `auth.revoke-session`, `auth.revoke-sessions`, `auth.sessions`, `auth.set-role`, `auth.stop-impersonating`, `auth.unban`, `auth.user`, `auth.users` |
+| Agents | `channels.replay` |
+| Comments | `comments.upload`, `comments.attachment` |
+| Content | `documents.action`, `documents.preview` |
+| Blob | `media.action`, `media.upload` |
+
+**Confirmation.** The CLI requires confirmation for `destructive` operations that make changes. Confirm at the prompt or pass `--yes`. It runs `write` operations such as `kv.set` without a prompt. For MCP changes, use `run_destructive_operation` with `confirm: true`, even for `write` operations. The tool rejects a missing or false `confirm` before it contacts the app. The exceptions are `comments.reply` and `comments.resolve`, which use `run_operation` without confirmation.
+
+The Console runs each operation with a [signed request](/docs/console/signed-requests), as its UI does, so the app's `console.authorize` gets `via: "console"` and your Console user and decides what the agent may do. The agent's sign-in and the link's key never reach your app or the agent. An operation with `mcp: false` is [hidden from the MCP](#where-the-mcp-and-the-cli-differ). Clients that prompt only for tools marked destructive let agents reply to and resolve comments through `run_operation` without asking. Other changes use `run_destructive_operation`, which is marked destructive. The client decides whether to prompt based on that hint. The agent must ask before passing `confirm: true`: this is the caller's assertion, not proof of consent. The app refuses other changes from signed MCP callers without signed confirmation.
 
 ### Comments that an agent handles
 
 `comments.threads` lists the open comment threads of an app. After the agent makes the change that a thread asks for, it resolves the thread with `comments.resolve` and a reply that says what changed, such as the commit or a link. Resolved threads leave the page, and open ones stay on it. The agent resolves all the threads that it handled in one `run_operation` call, with `{ threads: [{ threadId, reply }] }`. See [Resolve what you handled](/docs/comments/operations/server-api#resolve-what-you-handled).
-
-## Use it with the ViteHub skill
-
-The [ViteHub skill](/docs/getting-started/ai-resources/agent-instructions-skills) tells the agent how to work in a ViteHub project and prove the result, and the MCP gives it the current docs. Install both when the agent builds ViteHub apps, or only the docs address when you only ask about the docs.
 
 ::note
 Earlier releases served a Console MCP in each app at `/_vitehub/mcp`. See [Move from earlier releases](/docs/console/migrate#move-from-the-mcp-of-the-app).

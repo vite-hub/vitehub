@@ -70,6 +70,8 @@ const viteHubAppEntries = [
   "server/databases/**/index.{ts,mts,js,mjs}",
   "server/sandbox-tasks/**/index.{ts,mts,js,mjs}",
   "server/{auth,comments,content}.{ts,mts,js,mjs}",
+  "server/{forms,mcp,sync,webhooks}/**/*.{ts,mts,js,mjs}",
+  "server/databases/**/seed.{ts,mts,js,mjs}",
   "server.auth.{ts,mts,js,mjs}",
   "src/database.ts",
   "src/**/*.{agent,browser,channel,connection,database,queue,sandbox-task,schedule,workflow,workspace}.{ts,mts,js,mjs}",
@@ -108,7 +110,7 @@ const bundledInternal: Record<string, string[]> = {
   workspace: ["@valibot/to-json-schema", "@vercel/nft", "birpc"],
 };
 
-const packsWithPublint = ["forge", "gateways", "presets", "runtime", "shell"];
+const packsWithPublint = ["create-vitehub", "forge", "gateways", "presets", "runtime", "shell"];
 
 const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   agent: {
@@ -135,13 +137,14 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
       "nuxt-og-image",
       "nuxt-site-config",
       "@takumi-rs/core",
+      "@vite-hub/kit",
     ],
   },
-  email: { ignoreDependencies: ["@vitejs/plugin-vue"] },
   env: { ignoreDependencies: ["nuxt"] },
   i18n: { ignoreDependencies: ["@diglot/cli"] },
   internal: {
     ignoreDependencies: [
+      "jiti",
       "rolldown",
       "sharp",
     ],
@@ -151,7 +154,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   sandbox: { ignoreDependencies: ["@cloudflare/sandbox"] },
   schedule: { ignoreBinaries: ["systemd-analyze"] },
   ui: {
-    entry: ["registry/build.ts", "registry/example-*/*.vue"],
+    entry: ["registry/example-*/*.vue", "registry/hold-to-delete/frame.ts", "registry/chat-app/index.ts", "test/trace-run-consumer.vue"],
     ignoreBinaries: ["ffmpeg", "ffprobe"],
     ignoreUnresolved: ["/@uploads-today"],
     ignoreDependencies: [
@@ -206,17 +209,19 @@ const config: KnipConfiguration = {
       .map(match => `import ${JSON.stringify(match[1])};`).join("\n"),
   },
   ignoreUnresolved: [/^#vitehub\//, /^#docs\//, "#app", "#console-assets", "#console-outbound-fetch", "#console-page"],
-  ignoreBinaries: ["crabbox"],
+  ignoreBinaries: ["crabbox", "java"],
   workspaces: {
     ".": {
       entry: [
         "scripts/*.mjs",
+        "scripts/bench/*.mjs",
         "scripts/bench-vercel-runtime-packages/*.mjs",
+        "scripts/formal/*.mjs",
         "scripts/lint/delete-comments.mjs",
+        "scripts/lint/update-baseline.mjs",
         "scripts/lint/update-comment-baseline.mjs",
         ".github/scripts/claim-npm-packages.mjs",
         "test/local/vercel-bridge-server.mjs",
-        "test/registry-install/install.mjs",
         "test/local/vercel-bridge.d.mts",
         ...matching("playground/vite", ["vite.config.ts", ...viteConfigEntries("playground/vite"), ...viteHubAppEntries])
           .map(pattern => `playground/vite/${pattern}`),
@@ -224,6 +229,7 @@ const config: KnipConfiguration = {
       ignoreDependencies: [
         "oxlint",
         "@vercel/blob",
+        "@vite-hub/source",
         "sharp",
       ],
       vitest: { config: ["vitest.config.ts", "test/consumer/vitest.config.ts", "test/output/vitest.config.ts", "test/templates/vitest.config.ts"] },
@@ -278,6 +284,16 @@ const config: KnipConfiguration = {
     },
     "playground/logs": { entry: appEntries("playground/logs"), vite: false },
     "templates/nuxt/*": { ignoreDependencies: ["vue-tsc"] },
+    "templates/nuxt/dashboard": { entry: [...matching("templates/nuxt/dashboard", viteHubAppEntries), "app/components/**/*.vue", "app/composables/*.ts", "server/mcp.ts"], ignoreDependencies: ["vue-tsc"], paths: { "@/*": ["app/*"], "~~/*": ["./*"] } },
+    "templates/nuxt/jobs": {
+      entry: [
+        ...appEntries("templates/nuxt/jobs"),
+        "app/{pages,layouts,components}/**/*.vue",
+        "app/composables/*.ts",
+      ],
+      paths: { "@/*": ["./app/*"], "~/*": ["./app/*"], "#shared/*": ["./shared/*"] },
+      ignoreDependencies: ["vue-tsc"],
+    },
   },
   ignoreWorkspaces: [
     "fixtures/tutorials/chat-app",

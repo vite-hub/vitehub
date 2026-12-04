@@ -60,9 +60,9 @@ export function isConsoleRpcPath(pathname: string): boolean {
  * the `VITEHUB_CONSOLE_KEY_<NAME>` variables of the host env on each request, so a deploy or a Worker secret change
  * takes effect without a build.
  *
- * The signed origin must be the origin of this app: `vitehub({ publicUrl })` when it is set, else the URL of the request
- * as the host routed it. Node adapters build that URL from the caller's Host header, so they require a configured
- * public URL. Forwarding headers never supply the deployment identity.
+ * The signed origin must be the origin of this app: `vitehub({ publicUrl })` or `VITEHUB_PUBLIC_URL` when one is set,
+ * else the URL of the request as the host routed it. Node adapters build that URL from the caller's Host header, so they
+ * require a configured public URL. Forwarding headers never supply the deployment identity.
  *
  * A match carries the signed body digest. The RPC route compares it with the bytes that it reads before it runs a call.
  * Signed requests reach only `POST /_vitehub/rpc`.
@@ -82,7 +82,7 @@ export async function checkConsoleSignature(request: Request, event: ConsoleRequ
   if (!origin) {
     // An unsigned request is an error of the caller. A signed request is an error of the app setup.
     if (!request.headers.has(consoleSignatureHeader)) return { ok: false, response: consoleSignatureRejection(401, "CONSOLE_SIGNATURE_MISSING", "This request is not signed.") }
-    const message = "Signed requests on Node require vitehub({ publicUrl }) to identify this deployment. The request Host cannot supply its identity."
+    const message = "Signed requests on Node require VITEHUB_PUBLIC_URL or vitehub({ publicUrl }) to identify this deployment. The request Host cannot supply its identity."
     logSetupFailure("CONSOLE_SIGNATURE_ORIGIN", message)
     return { ok: false, response: consoleSignatureRejection(500, "CONSOLE_SIGNATURE_ORIGIN", message) }
   }

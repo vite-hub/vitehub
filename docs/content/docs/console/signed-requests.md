@@ -11,18 +11,22 @@ Every call to the Console endpoint carries an Ed25519 signature, so reading the 
 
 ## Call through the Console
 
-After `vitehub login`, generated operation commands such as `logs list` can use `--url` without a separate private key. The CLI finds the app in the Console, and the Console signs the call for you with your role in the team:
+After `vitehub login`, operation commands such as `logs list`, `kv list`, `blob list`, `email outbox list`, `rate-limit peek`, `env list`, and `agent get` can use `--url` without a separate private key. The CLI finds the app in the Console, and the Console signs the call for you with your role in the team:
 
 ```bash [Terminal]
 pnpm vitehub login
 pnpm vitehub logs list --url https://app.example.com
 ```
 
-The app must be linked in that Console, such as by [`vitehub deploy`](/docs/cli/project#link-the-app-in-the-console) or `vitehub apps link`, and both the Console and the deployed app must support CLI forwarding. If the Console does not support forwarding, has no matching link, or a `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` is set, the CLI calls the app directly. Dedicated commands such as the [Content CLI](/docs/content/cli) always call the app directly and still need a private key for signed requests.
+The app must be linked in that Console, such as by [`vitehub deploy`](/docs/cli/project#link-the-app-in-the-console) or `vitehub apps link`, and both the Console and the deployed app must support CLI forwarding. If the Console does not support forwarding, has no matching link, or a `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` is set, the CLI calls the app directly. The [Content CLI](/docs/content/cli) and the Workspace checkout commands `vitehub pull` and `vitehub push` always call the app directly and still need a private key for signed requests.
 
 Discovery and the operation share the `--timeout` budget. If discovery fails, the CLI warns and calls the app directly if time remains. Once a call is sent through the Console, the CLI does not retry it directly.
 
 ## Make a key for the CLI
+
+::copy-prompt
+Ask me to run `vitehub secret console-key ci` in my own terminal outside agent tools and store the private key in the CLI's secret store, then use only the public key to configure this app's deployment. Follow https://vitehub.dev/docs/console/signed-requests#make-a-key-for-the-cli
+::
 
 The [Console](/docs/console/get-started#link-a-deployed-app) gives you the line for its own key. For the CLI, make a key pair:
 
@@ -62,7 +66,7 @@ To rotate with no downtime, add the public key of a new pair under a new name an
 
 ## Set the app origin
 
-The signature covers the app origin, so a request signed for one app, such as a preview, fails on another app with the same key. The origin comes from `vitehub({ publicUrl })` when it is set. On Node.js it is required, because Node.js adapters build the request URL from the caller's `Host`, and signed requests without a matching origin fail with `500 CONSOLE_SIGNATURE_ORIGIN`. Use the string form for one deployment origin; the function form permits its configured Agent origins. Other hosts can use the request URL as the platform routed it. Forwarding headers never set the origin.
+The signature covers the app origin, so a request signed for one app, such as a preview, fails on another app with the same key. The origin comes from `vitehub({ publicUrl })` when it is set, else from the `VITEHUB_PUBLIC_URL` variable of the server. On Node.js one of them is required, because Node.js adapters build the request URL from the caller's `Host`, and signed requests without a matching origin fail with `500 CONSOLE_SIGNATURE_ORIGIN`. Set `VITEHUB_PUBLIC_URL` when one build, such as a Docker image, runs on several URLs; a change needs a restart, not a new build. Use the string form for one deployment origin; the function form permits its configured Agent origins. Other hosts can use the request URL as the platform routed it. Forwarding headers never set the origin.
 
 A signature is valid for 5 minutes, and within them the same request can run again on the same app. TLS keeps others from reading it.
 

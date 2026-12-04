@@ -169,7 +169,7 @@ describe.skipIf(process.env.VITEHUB_CONSUMER_CONTRACT !== "1")("published vite-h
       await installApp(appDir, "--strict-peer-dependencies")
       const vite = join(appDir, "node_modules/vite/bin/vite.js")
       const env = { PATH: process.env.PATH, HOME: process.env.HOME, CI: "1", NO_COLOR: "1" }
-      await withDevServer(process.execPath, [vite, "--strictPort"], appDir, /Local:/, async (origin) => {
+      await withDevServer(process.execPath, [vite], appDir, /Local:\s+(?<origin>http:\/\/127\.0\.0\.1:\d+)\//, async (origin) => {
         const response = await fetch(`${origin}/api/settings`, {
           body: JSON.stringify({ theme: "system" }),
           headers: { "content-type": "application/json" },
@@ -646,6 +646,11 @@ export default {
             return { value: value ?? null }
           })
         `),
+        writeFile(join(appDir, "server/api/env.get.ts"), `
+          import { defineEventHandler } from "nuxt/server"
+
+          export default defineEventHandler(event => ({ env: typeof useServerEnv(event) }))
+        `),
         writeFile(join(appDir, "package.json"), JSON.stringify({
           dependencies: {
             "@vite-hub/kv": specs["@vite-hub/kv"],
@@ -679,6 +684,7 @@ export default {
         const queued = await fetch(`${origin}/api/welcome?id=first`, { method: "POST" })
         expect(queued.status).toBe(200)
         expect(await queued.json()).toEqual({ env: "object", queued: true })
+        expect(await (await fetch(`${origin}/api/env`)).json()).toEqual({ env: "object" })
         await expect.poll(async () => (await (await fetch(`${origin}/api/welcome?id=first`)).json()) as unknown, { timeout: 10_000 })
           .toEqual({ value: "done" })
       })
@@ -919,8 +925,7 @@ export default {
 
       expect(server.value.sections.status, server.value.sections.body).toBe(200)
       const sections = JSON.parse(server.value.sections.body)
-      expect(sections).toMatchObject({ i: "sections", r: { sections: expect.arrayContaining(["kv"]) }, t: "s" })
-      expect(sections.r.sections).not.toContain("env")
+      expect(sections).toMatchObject({ i: "sections", r: { sections: expect.arrayContaining(["kv", "env"]) }, t: "s" })
     }
     finally {
       await rm(root, { recursive: true, force: true })

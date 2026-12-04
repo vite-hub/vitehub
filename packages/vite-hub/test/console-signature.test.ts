@@ -10,6 +10,9 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { forwardProjectRequest } from "../../console/src/forward.ts"
 import { consoleCallerOf, consoleCallerUser } from "../../console/src/caller.ts"
+import { connectionsOperations } from "../../connections/src/operations.ts"
+import { setConnectionsRuntime } from "../../connections/src/runtime/state.ts"
+import { createStore, mailConnection } from "../../connections/test/helpers.ts"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
 import { installConsoleAccess } from "../src/console/runtime/server/access.ts"
 import { installConsoleOperations } from "../src/console/runtime/server/operation-contributions.ts"
@@ -90,9 +93,14 @@ afterEach(() => {
 })
 
 describe("signed Console requests", () => {
-  it.each([undefined, "http://production.example.com"])("rejects preview replays through the Node adapter with publicUrl %s", async (publicUrl) => {
+  const production = "http://production.example.com"
+  it.each([
+    { source: "no public URL", publicUrl: undefined, configure: () => {} },
+    { source: "vitehub({ publicUrl })", publicUrl: production, configure: () => vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { url: production }) },
+    { source: "only VITEHUB_PUBLIC_URL", publicUrl: production, configure: () => vi.stubEnv("VITEHUB_PUBLIC_URL", production) },
+  ])("rejects preview replays through the Node adapter with $source", async ({ publicUrl, configure }) => {
     stubKeys(ci.env)
-    vi.stubGlobal("__VITEHUB_PUBLIC_URL__", publicUrl ? { url: publicUrl } : undefined)
+    configure()
     install()
     const server = createServer(toNodeHandler(new H3().all("/**", consoleRpcHandler)))
     server.listen(0, "127.0.0.1")
@@ -357,6 +365,27 @@ describe("calls of the ViteHub MCP in the Console", () => {
       return { body: await response.json().catch(() => undefined), response }
     })
   }
+
+  it("recovers only the signed actor's pending Connection link without write confirmation", async () => {
+    stubKeys(link.env)
+    install()
+    installConsoleOperations([{ operations: connectionsOperations, plugin: "connections" }])
+    const store = createStore()
+    setConnectionsRuntime({ definitions: { mail: mailConnection() }, store })
+    const input = { name: "mail" }
+    const reader: ConsoleCaller = { ...person, readOnly: true, surface: "mcp" }
+    try {
+      await expect(callAsMcp("connections.pending-sign-in", input, reader)).resolves.toMatchObject({ ok: true, value: null })
+      await expect(callAsMcp("connections.connect", input)).resolves.toMatchObject({ error: { status: 409 }, ok: false })
+      const started = await callAsMcp("connections.connect", input, mcpCaller(true))
+      expect(started).toMatchObject({ ok: true, value: { expiresAt: expect.any(String), url: expect.any(String) } })
+      await expect(callAsMcp("connections.pending-sign-in", input, reader)).resolves.toMatchObject({ ok: true, value: started.ok && started.value })
+      await expect(callAsMcp("connections.pending-sign-in", input, { ...reader, user: { id: "user-2" } })).resolves.toMatchObject({ ok: true, value: null })
+    }
+    finally {
+      setConnectionsRuntime(undefined)
+    }
+  })
 
   it("runs operations with the mcp surface and tells authorize", async () => {
     stubKeys(link.env)

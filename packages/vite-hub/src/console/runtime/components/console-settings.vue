@@ -1,9 +1,9 @@
 <script setup lang="ts">
-defineProps<{
-  sections: readonly { id: string, label: string, href: string }[];
-  current: string;
-  label: string;
-}>();
+withDefaults(defineProps<{
+  sections?: readonly { id: string, label: string, href: string }[];
+  current?: string;
+  label?: string;
+}>(), { sections: () => [] });
 
 const emit = defineEmits<{ select: [id: string] }>();
 
@@ -51,8 +51,10 @@ function follow(event: MouseEvent, id: string): void {
 }
 
 .vitehub-settings__menu-item {
+  align-items: center;
   border-radius: 0.375rem;
   color: var(--muted-foreground);
+  display: inline-flex;
   font-size: 0.875rem;
   padding: 0.375rem 0.625rem;
 }

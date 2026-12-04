@@ -27,7 +27,6 @@ function fakeD1() {
   class Statement {
     constructor(readonly query: string, readonly values: SQLInputValue[] = []) {}
     bind(...values: unknown[]) {
-      // SAFETY: Drizzle binds only SQLite values.
       return new Statement(this.query, values as SQLInputValue[])
     }
     prepared() {

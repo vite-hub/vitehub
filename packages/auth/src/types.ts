@@ -4,6 +4,7 @@ import type { ViteHubContext } from "@vite-hub/runtime/internal/h3"
 import type { Auth, BetterAuthOptions, DBAdapter, Session, User } from "better-auth"
 import type { AuthEventsConfiguration } from "./events.ts"
 import type { AuthPages } from "./nuxt-types.ts"
+import type { AuthRole } from "./roles.ts"
 import type { AuthConsoleOptions } from "./console-types.ts";
 import type { AuthPreset } from "./presets.ts"
 import type { AuthSchemaOptions } from "./table-specs.ts"
@@ -97,6 +98,8 @@ export interface AuthSignInConfiguration {
 export interface AuthAccessRouteConfiguration {
   authorize?: AuthAccessAuthorize
   method?: string
+  /** The role, or one of the roles, that `user.role` must have. A signed-in user without it gets `403`. `authorize` runs after it. */
+  role?: AuthRole
   route: string
 }
 
@@ -108,7 +111,9 @@ export type AuthAccessAuthorize<TEvent = ViteHubContext> = AccessAuthorize<TEven
 
 /** The Session and user that the app's Auth Definition returns, with the fields of its plugins and `additionalFields`. */
 type RegisteredSession<TRegistry> = RegisteredAuth<TRegistry>["$Infer"]["Session"]
-type GuardSession<TSession> = Pick<TSession, Extract<keyof TSession, keyof Session>> & Partial<Omit<TSession, keyof Session>>
+type GuardSession<TSession> = TSession extends object
+  ? Pick<TSession, Extract<keyof TSession, keyof Session>> & Partial<Omit<TSession, keyof Session>>
+  : never
 
 /**
  * The checked request, Session, and user that a guarded handler receives. Only Auth guards create it.
@@ -246,6 +251,18 @@ export interface AuthDefinition<TOptions extends AuthDefinitionInput = AuthDefin
   options: TOptions
 }
 
+/** One file of the resolved source list, with what it adds. `vitehub inspect definitions` lists them. */
+export interface AuthSourceSummary {
+  /** The absolute path of the file. */
+  file: string
+  /** The path from the project root, which diagnostics and `vitehub inspect definitions` show. */
+  name: string
+  /** The entries of `plugins` as the file writes them, without arguments, such as `admin()`. */
+  plugins: string[]
+  /** The fields that the file declares, as `model.field`. */
+  fields: string[]
+}
+
 export interface DiscoveredAuthDefinition {
   handler: string
   name: "default"
@@ -253,8 +270,11 @@ export interface DiscoveredAuthDefinition {
 }
 
 export interface ResolvedAuthAccessRoute {
+  /** `authorize` is set, so a request needs the Definition's callback at runtime. */
   authorize?: true
   method?: string
+  /** `role` is set, so a request needs the Definition's role at runtime. */
+  role?: true
   route: string
 }
 
@@ -283,6 +303,13 @@ export interface ResolvedAuthViteConfig {
   /** `true` when the static Definition sets no `database` or `preset`, so only a development server can run it. */
   implicitMemory?: true
   definition: DiscoveredAuthDefinition
+  /** The project root for generated Auth files, independent of the Definition discovery root. */
+  projectRoot: string
+  /**
+   * The resolved source list: the Auth Definition first, then each `server/auth.extend.ts` in merge order, with the
+   * plugins and fields that the file adds.
+   */
+  sources: AuthSourceSummary[]
   rootDir: string
   route: false | string
 }

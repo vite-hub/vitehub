@@ -12,6 +12,10 @@ Start with a ViteHub app from [Installation](/docs/getting-started/installation)
 ::tutorial-step{title="Install Webhooks"}
 ## Install Webhooks
 
+:::copy-prompt
+Add ViteHub Webhooks to this app with one webhook Definition, and turn on Queue and Database for it. Follow https://vitehub.dev/docs/webhooks/get-started#install-webhooks
+:::
+
 Install Webhooks and the Queue and Database packages it uses:
 
 ```bash [commands/install]
@@ -99,7 +103,7 @@ vitehub database migrate
 Add the receiver route. [`verifyWebhook()`](/docs/env/webhooks) checks the `x-hub-signature-256` header with the same secret, `TEAM_WEBHOOK_SECRET`:
 
 ```ts [server/api/hooks/team.post.ts]
-import { defineEventHandler, HTTPError } from 'h3'
+import { defineEventHandler, HTTPError } from 'nitro/h3'
 import { verifyWebhook } from 'vite-hub/env'
 
 export default defineEventHandler(async (event) => {
@@ -119,7 +123,7 @@ export default defineEventHandler(async (event) => {
 Call `sendWebhook()` from server code. ViteHub types the `'team'` name from the files in `server/webhooks/`:
 
 ```ts [server/api/ping.post.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { sendWebhook } from 'vite-hub/webhooks'
 
 export default defineEventHandler(async () => {

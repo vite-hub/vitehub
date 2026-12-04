@@ -71,7 +71,7 @@ An Agent can reply with UI instead of text, such as an approval card. It writes 
 }
 ```
 
-A spec has no inputs of its own. To ask for values, a `Form` names a form from `@vite-hub/forms`, so one schema makes the web form, the MCP elicitation, and the Slack modal. [Agent UI](/docs/agents/ui) shows how to define the catalog, check a spec, and render it. See also [one schema on every surface](/docs/forms/server-api#one-schema-on-every-surface) and [Forms in Vue](/docs/forms/vue).
+A spec has no inputs of its own. To ask for values, a `Form` names a form from `@vite-hub/forms`, so one schema makes the web form, the MCP elicitation, and the Slack modal. [Agent UI](/docs/agents/ui) shows how to define the catalog, check a spec, and render it. See also [one schema in MCP and chat](/docs/forms/mcp-and-chat) and [Forms in Vue](/docs/forms/vue).
 
 ## Work the live page
 
@@ -96,6 +96,6 @@ Read [Page](/docs/agents/capabilities/page) for client setup, undo, and the secu
 - [Get started](/docs/ui/get-started) installs the parts and styles, renders a field, and connects the page.
 - [Where does it belong?](/docs/ui/where-does-it-belong) maps each UI layer to its owner and tests.
 - [From Reka UI](/docs/ui/from-reka-ui) and [From Nuxt UI](/docs/ui/from-nuxt-ui) migrate an app to ui-sdk parts.
-- [AI components](/docs/ui/ai-components) covers chat, sessions, Agent runs, and code views on Nuxt UI.
+- [AI components](/docs/ui/ai-components) covers chat, sessions, Agent runs, and code views on Nuxt UI. Try the [live Chat App demo](/docs/ui/blocks/chat-app) to see a Console-style chat layout in action.
 - [Playground](/playground?template=ui) lets you edit a Vue app with ui-sdk parts in the browser.
 - [Import paths](/docs/reference/import-paths) lists every entry of `vite-hub/agent/ui`, `vite-hub/agent/page`, and `vite-hub/forms`.

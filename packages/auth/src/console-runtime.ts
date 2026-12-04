@@ -313,7 +313,9 @@ function adminsAccess(plugins: BetterAuthOptions["plugins"]): string[] {
   const admins: unknown = Reflect.get(options, "admins");
   const role: unknown = Reflect.get(options, "role");
   if (!Array.isArray(admins) || typeof role !== "string") return [];
-  return [`${adminsVariable} gives the ${role} role to ${admins.join(", ")} on sign-in.`];
+  const emails = admins.filter((entry) => typeof entry === "string" && entry.includes("@")).length;
+  const listed = [...admins.filter((entry) => typeof entry === "string" && !entry.includes("@")), ...(emails ? [`${emails} verified ${emails === 1 ? "email" : "emails"}`] : [])];
+  return [`${adminsVariable} gives the ${role} role to ${listed.join(", ")} on sign-in.`];
 }
 
 /** The `VITEHUB_MEMBERS` rule as an access note, so the Console shows who may sign in. */

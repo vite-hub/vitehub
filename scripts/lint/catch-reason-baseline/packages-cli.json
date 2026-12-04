@@ -1,0 +1,5 @@
+{
+  "packages/cli/src/index.ts": 1,
+  "packages/cli/src/setup/deploy/host.ts": 1,
+  "packages/cli/src/setup/project.ts": 1
+}

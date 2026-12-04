@@ -176,7 +176,6 @@ describe("workspace types", () => {
           jsonSchema: {
             input: () => ({ type: "object" }),
           },
-          // SAFETY: The type-only schema fixture models a validator accepting this record contract.
           validate: (input: unknown) => ({ value: input as Record<string, unknown> }),
         },
       },
@@ -255,7 +254,6 @@ describe("workspace types", () => {
 
     const readonly = useWorkspace("typed")
     const writable = useWorkspace("typed", { mode: "write" })
-    // SAFETY: This type-only fixture is never evaluated and exists to exercise runtime-only methods.
     const runtimeWorkspace: Workspace = undefined!
 
     expectTypeOf(definition).toMatchTypeOf<object>()
@@ -287,7 +285,6 @@ describe("workspace types", () => {
     expectTypeOf(workspaceOptions).toMatchTypeOf<WorkspaceOptions>()
     expectTypeOf(githubWorkspaceOptions).toMatchTypeOf<WorkspaceOptions>()
     expectTypeOf(lazyGithubWorkspaceOptions).toMatchTypeOf<WorkspaceOptions>()
-    // SAFETY: This type-only fixture is never evaluated and exists to exercise the session surface.
     const session: Awaited<ReturnType<typeof writable.startSession>> = undefined!
     // @ts-expect-error runtime selection belongs to Sandbox, not Workspace session options
     await writable.startSession({ runtime: "local" })

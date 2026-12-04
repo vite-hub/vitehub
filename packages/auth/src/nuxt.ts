@@ -4,14 +4,15 @@ import { fileURLToPath } from "node:url"
 import { kebabCase, pascalCase, splitByCase } from "scule"
 
 import { createEnvImportAliases, hubEnv } from "@vite-hub/env/vite"
-import { addNuxtVueImports, resolveNuxtServerDirs, resolveViteHubProjectRoot, type NuxtServerDirOptions, type NuxtVueImportContext } from "@vite-hub/internal/build/vite"
+import { addNuxtVueImports, resolveNuxtAuthDiscovery, resolveNuxtServerDirs, resolveViteHubProjectRoot, VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_SERVER_DIRS, type NuxtServerDirOptions, type NuxtVueImportContext } from "@vite-hub/internal/build/vite"
 
 import { assertNoCachedPageGuards, assertSignInPagesOpen, type NuxtPageLike } from "./page-guard-cache.ts"
-import { AUTH_VITE_PLUGIN_NAME, createAuthNitroConfig, hubAuth, resolveAuthViteConfig, writeNuxtAuthDefinition } from "./vite.ts"
+import { AUTH_VITE_PLUGIN_NAME, authSchemaModule, authSchemaSpecifiers, createAuthNitroConfig, hubAuth, resolveAuthViteConfig, writeNuxtAuthDefinition } from "./vite.ts"
 
 import { authAbilitiesCandidates } from "./discovery.ts"
 
 import type { AuthPageGuardConfig, AuthPages } from "./nuxt-types.ts"
+import type { AuthRole } from "./roles.ts"
 import type { AuthOptions } from "./types.ts"
 import type { EnvVitePlugin } from "@vite-hub/env/vite"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
@@ -57,6 +58,8 @@ type NuxtLike = {
     srcDir?: string
     ssr?: boolean
     vite?: {
+      [VITEHUB_NUXT_AUTH_DISCOVERY]?: ReturnType<typeof resolveNuxtAuthDiscovery>
+      [VITEHUB_SERVER_DIRS]?: string[]
       define?: Record<string, unknown>
       plugins?: unknown[]
       root?: string
@@ -108,15 +111,34 @@ function resolveBetterAuthVueClient(): string | undefined {
 /**
  * Attaches the page guard to the pages of `access.pages` with the `appMiddleware` route rule. Nuxt runs it on the server
  * render and on navigation in the browser. Nuxt merges the rules of all matching patterns and the most specific pattern
- * wins, so each rule sets both modes: `false` and a narrower other mode remove the mode of a wider pattern.
- * `assertAuthPages()` accepts only the patterns that keep this order.
+ * wins, so each rule sets every mode: `false` and a narrower other mode remove the mode of a wider pattern.
+ * `assertAuthPages()` accepts only the patterns that keep this order. A `{ role }` value gets the middleware
+ * `vitehub-auth-role-<i>`, where `i` is the index of its role in `pageRoles`.
  */
-function guardPages(routeRules: NonNullable<NuxtLike["options"]["routeRules"]>, pages: AuthPages): void {
+function guardPages(routeRules: NonNullable<NuxtLike["options"]["routeRules"]>, pages: AuthPages, pageRoles: readonly AuthRole[]): void {
   for (const [path, mode] of Object.entries(pages)) {
     const rule = routeRules[path] ??= {}
+    const role = typeof mode === "object" ? pageRoleIndex(pageRoles, mode.role) : -1
     // Keep the middleware that the app attaches to the same pattern.
-    rule.appMiddleware = { ...appMiddlewareRecord(rule.appMiddleware), "vitehub-auth-user": mode === "user", "vitehub-auth-guest": mode === "guest" }
+    rule.appMiddleware = {
+      ...appMiddlewareRecord(rule.appMiddleware),
+      "vitehub-auth-user": mode === "user",
+      "vitehub-auth-guest": mode === "guest",
+      ...Object.fromEntries(pageRoles.map((_, index) => [`vitehub-auth-role-${index}`, index === role])),
+    }
   }
+}
+
+function pageRoleIndex(pageRoles: readonly AuthRole[], role: AuthRole): number {
+  return pageRoles.findIndex(other => JSON.stringify(other) === JSON.stringify(role))
+}
+
+function pageRolesOf(pages: AuthPages | undefined): AuthRole[] {
+  const roles: AuthRole[] = []
+  for (const mode of Object.values(pages ?? {})) {
+    if (typeof mode === "object" && pageRoleIndex(roles, mode.role) < 0) roles.push(mode.role)
+  }
+  return roles
 }
 
 /** `appMiddleware` as a record. Nuxt reads a name or a list as `{ [name]: true }`. */
@@ -166,6 +188,9 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
 
   nuxt.options.vite ??= {}
   nuxt.options.vite.plugins ??= []
+  const nuxtDiscovery = resolveNuxtAuthDiscovery(nuxt.options)
+  nuxt.options.vite[VITEHUB_NUXT_AUTH_DISCOVERY] = nuxtDiscovery
+  nuxt.options.vite[VITEHUB_SERVER_DIRS] ??= resolveNuxtServerDirs(nuxt.options)
   const vitePlugins = nuxt.options.vite.plugins.flat(Infinity) as Array<{ name?: string }>
   const viteRoot = nuxt.options.vite.root || nuxt.options.rootDir || process.cwd()
   const configuredEnvProjectRoot = resolve(viteRoot, options.env === false ? "." : options.env?.projectRoot || ".")
@@ -183,16 +208,17 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
     ...nuxt.options.vite.define,
     __VITEHUB_AUTH_APP_BASE_URL__: JSON.stringify(nuxt.options.app?.baseURL || "/"),
   }
-  const authPlugin = vitePlugins.find(plugin => plugin?.name === AUTH_VITE_PLUGIN_NAME) || hubAuth(options.auth)
+  const authPlugin = vitePlugins.find(plugin => plugin?.name === AUTH_VITE_PLUGIN_NAME) || hubAuth(options.auth, { layerAliases: nuxtDiscovery.layerAliases })
   if (!vitePlugins.some(plugin => plugin?.name === AUTH_VITE_PLUGIN_NAME)) nuxt.options.vite.plugins.push(authPlugin)
 
   const resolveAuthOptions = () => options.auth
   const resolveAuthConfig = () => {
-    const configRoot = resolve(viteRoot)
-    const serverDirs = resolveNuxtServerDirs(nuxt.options)
-    const authOptions = resolveAuthOptions()
-    return resolveAuthViteConfig(authOptions, configRoot, { serverDirs })
-      ?? resolveAuthViteConfig(authOptions, resolveViteHubProjectRoot(configRoot), { serverDirs })
+    const root = resolve(nuxt.options.rootDir || process.cwd())
+    return resolveAuthViteConfig(resolveAuthOptions(), resolve(root, viteRoot), {
+      projectRoot: resolveViteHubProjectRoot(root),
+      serverDirs: resolveNuxtServerDirs(nuxt.options),
+      layerAliases: nuxtDiscovery.layerAliases,
+    })
   }
 
   if (options.nitro !== false && !nitroRegistered.has(nuxt)) {
@@ -213,6 +239,7 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
         nitro: nitroConfig,
         projectRoot: viteRoot,
         serverDirs: resolveNuxtServerDirs(nuxt.options),
+        nuxtDiscovery,
       }))
     })
   }
@@ -228,18 +255,25 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
 
   // The session bridge and page guard share the discovered Auth path and the sign-in pages of `access`.
   const authConfig = resolveAuthOptions() === false ? undefined : resolveAuthConfig()
+  if (authConfig?.tables) {
+    const schemaAliases = Object.fromEntries(authSchemaSpecifiers.map(specifier => [specifier, authSchemaModule(authConfig)]))
+    nuxt.options.alias = { ...nuxt.options.alias, ...schemaAliases }
+    nuxt.options.nitro = { ...nuxt.options.nitro, alias: { ...nuxt.options.nitro?.alias, ...schemaAliases } }
+  }
   const signIn = authConfig?.access.signIn
   const signInPage = signIn && "provider" in signIn ? null : signIn?.page ?? "/login"
   nuxt.options.runtimeConfig ??= {}
   nuxt.options.runtimeConfig.public ??= {}
+  const accessPages = authConfig?.access.pages
+  const pageRoles = pageRolesOf(accessPages)
   nuxt.options.runtimeConfig.public.vitehubAuth = resolveAuthOptions() === false ? false : {
     basePath: authConfig?.basePath ?? "/api/auth",
     signInPage,
     afterSignIn: authConfig?.access.afterSignIn ?? "/",
+    ...pageRoles.length ? { pageRoles } : {},
   } satisfies AuthPageGuardConfig
-  const accessPages = authConfig?.access.pages
   if (accessPages) {
-    guardPages(nuxt.options.routeRules ??= {}, accessPages)
+    guardPages(nuxt.options.routeRules ??= {}, accessPages, pageRoles)
     // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- `NuxtLike` types only the hook that every caller passes; Nuxt calls `pages:resolved` before it merges the rules of the pages, and nuxt.test.ts checks it.
     if (nuxt.hook) (nuxt.hook as unknown as (name: "pages:resolved", handler: (pages: PageWithRules[]) => Promise<void>) => void)("pages:resolved", async (pages) => {
       const { vueRouterToRou3 } = await import("unrouting")

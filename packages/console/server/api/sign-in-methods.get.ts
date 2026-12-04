@@ -1,5 +1,9 @@
+import { hasAuthMembers } from "@vite-hub/auth/server"
+import { useAuth } from "vite-hub/auth/server"
+
 export default {
-  fetch(): Response {
-    return Response.json({ github: Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET) }, { headers: { "cache-control": "no-store" } })
+  async fetch(request: Request): Promise<Response> {
+    const auth = await useAuth(request).$context
+    return Response.json({ github: auth.socialProviders.some(provider => provider.id === "github"), passkeySignUp: !hasAuthMembers(auth) }, { headers: { "cache-control": "no-store" } })
   },
 }

@@ -216,7 +216,7 @@ Agent turns are durable with OpenWorkflow (the default on Node and Docker) or Cl
 | `invoker` | Configures Agent Invoker profiles and resolution. |
 | `runtime` | Selects inline or Workflow-backed hosted execution. |
 | `invocations` | Selects the [Invocation journal](/docs/agents/invocation-storage) and its storage policy. |
-| `hooks` | Observes input, completion, failure, Capability lifecycle, or hook execution. Finish and error hooks act on the Channel message through [`event.message`](/docs/agents/channels#act-on-the-channel-message-in-hooks). |
+| `hooks` | Observes input, completion, failure, Capability lifecycle, or hook execution. Finish and error hooks act on the Channel message through [`event.message`](/docs/agents/channel-hooks#act-on-the-channel-message-in-hooks). |
 | `runEvents` | Publishes application-owned progress for an invocation with a stable run id. |
 | `name`, `description`, `version` | Explicit discovery and inspection metadata. |
 | `cli.capabilities` | Turns Capability-contributed CLI commands on or off. |

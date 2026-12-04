@@ -18,6 +18,10 @@ In this tutorial, you save a theme setting under the key `settings` in one API r
 ::tutorial-step{title="Enable KV"}
 ## Enable KV
 
+:::copy-prompt
+Install `@vite-hub/kv` and set `kv: true` in the ViteHub options of this app, and keep its other plugins and options. Follow https://vitehub.dev/docs/kv/get-started#enable-kv
+:::
+
 Install the KV package in the app:
 
 ```bash pm [commands/install-kv]
@@ -70,7 +74,7 @@ export default defineConfig({
 Create `server/api/settings.put.ts` for `PUT /api/settings`. It saves the theme that you send:
 
 ```ts [server/api/settings.put.ts]
-import { defineEventHandler, HTTPError, readBody } from 'h3'
+import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
 import { kv } from 'vite-hub/kv'
 
 export default defineEventHandler(async (event) => {
@@ -98,7 +102,7 @@ export default defineEventHandler(async (event) => {
 Create `server/api/settings.get.ts` for `GET /api/settings`. This route only reads the value:
 
 ```ts [server/api/settings.get.ts]
-import { defineEventHandler, HTTPError } from 'h3'
+import { defineEventHandler, HTTPError } from 'nitro/h3'
 import { kv } from 'vite-hub/kv'
 
 export default defineEventHandler(async () => {

@@ -65,6 +65,7 @@ export interface ProvisionStep {
   id: string
   provider: ProvisionProvider
   plan: (context: ProvisionContext) => Promise<ProvisionAction[]>
+  hasResources?: (context: Pick<ProvisionContext, "env">) => boolean
   /** Describes the Provision State this step records. Runs without network access, also without credentials. */
   recordedState?: (context: Pick<ProvisionContext, "env">) => ProvisionStateCategory[]
 }
@@ -110,6 +111,14 @@ export async function planProvisionSteps(
 export interface CloudflareProvisionConfig {
   accountId: string
   token: string
+}
+
+/**
+ * The warning of a Cloudflare Provision Step that skips without credentials. `vitehub provision` and `vitehub deploy`
+ * read a `wrangler login` of the Wrangler installed in the project, so the warning names it.
+ */
+export function cloudflareProvisionSkipWarning(skipping: string): string {
+  return `${skipping}, missing CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN. Install Wrangler in the project and run \`npx wrangler login\`, or set both variables. With more than one Cloudflare account, also set CLOUDFLARE_ACCOUNT_ID.`
 }
 
 export function resolveCloudflareProvisionConfig(env: Record<string, string | undefined>): CloudflareProvisionConfig | undefined {

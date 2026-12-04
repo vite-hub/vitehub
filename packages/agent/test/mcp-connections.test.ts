@@ -58,7 +58,6 @@ it.each([undefined, true, false])("discovers MCP tools only with immediate Conne
 })
 
 function mcpEndpointConnection(): ConnectionOAuthDefinition {
-  // SAFETY: The helper narrows the typed Mail API to the runtime definition shape, like mailConnection().
   return defineConnection({
     access: { "agent:agent": { read: true, write: ["fetch"], approve: false } },
     provider: { ...testProvider(), mcp: "https://mcp.example.com/mcp" },
@@ -82,8 +81,8 @@ function fakeMcpServer(test: ReturnType<typeof createTestRuntime>) {
   return { fetch, urls }
 }
 
-function resolveWith(connections: ConnectionsRuntime, servers: McpCapabilityOptions["servers"]) {
-  return resolveAgentCapabilities({ capabilities: [mcp({ servers })] }, {
+function resolveWith(connections: ConnectionsRuntime, servers: McpCapabilityOptions["servers"], options: Omit<McpCapabilityOptions, "servers"> = {}) {
+  return resolveAgentCapabilities({ capabilities: [mcp({ ...options, servers })] }, {
     agentIdentity: createAgentEnvIdentity({ name: "agent" }),
     capabilities: { connections: { runtime: () => connections } },
     memo: vi.fn(), runtime: "unknown", runtimeConfig: {}, waitUntil: vi.fn(),
@@ -152,9 +151,10 @@ it("skips an optional server until its Connection is connected", async () => {
   const server = fakeMcpServer(test)
   const connections = createConnectionsRuntime({ definitions: { mail: definition }, fetch: server.fetch, store: test.store })
 
-  const skipped = await resolveWith(connections, { mail: { connection: "mail", optional: true } })
+  const skipped = await resolveWith(connections, { mail: { connection: "mail", optional: true } }, { unavailableNotice: true })
   try {
     expect(skipped.tools?.mcp_mail_search).toBeUndefined()
+    expect(skipped.input.context).toBeUndefined()
     expect(server.urls).toEqual([])
   }
   finally { await skipped.close() }
@@ -163,6 +163,40 @@ it("skips an optional server until its Connection is connected", async () => {
   const resolved = await resolveWith(connections, { mail: { connection: "mail", optional: true } })
   try { expect(resolved.tools?.mcp_mail_search).toBeDefined() }
   finally { await resolved.close() }
+
+  const state = await test.store.state.get("mail")
+  await test.store.state.put({ ...state!, status: "revoked" })
+  const revoked = await resolveWith(connections, { mail: { connection: "mail", optional: true } }, { unavailableNotice: true })
+  try {
+    expect(revoked.tools?.mcp_mail_search).toBeUndefined()
+    expect(revoked.input.context).toBeUndefined()
+  }
+  finally { await revoked.close() }
+})
+
+it("asks to reconnect an optional server whose Connection needs reconnecting", async () => {
+  const { getMcpWarnings } = await import("../src/capabilities/mcp.ts")
+  const definition = mcpEndpointConnection()
+  const test = createTestRuntime(definition)
+  const server = fakeMcpServer(test)
+  const connections = createConnectionsRuntime({ definitions: { mail: definition }, fetch: server.fetch, store: test.store })
+  await connect({ ...test, runtime: connections })
+  const state = await test.store.state.get("mail")
+  await test.store.state.put({ ...state!, status: "reauth_required" })
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+  try {
+    const resolved = await resolveWith(connections, { mail: { connection: "mail", optional: true } }, { unavailableNotice: true })
+    try {
+      expect(resolved.tools?.mcp_mail_search).toBeUndefined()
+      expect(getMcpWarnings(resolved.input)).toEqual([expect.objectContaining({ code: "CONNECTIONS_NEEDS_RECONNECT", kind: "credential", server: "mail" })])
+      expect(resolved.input.context?.["vitehub.chat.final-reply.notices"]).toEqual([
+        "> ⚠️ mail needs to be reconnected in the Console, so I answered without its tools.",
+      ])
+      expect(server.urls).toEqual([])
+    }
+    finally { await resolved.close() }
+  }
+  finally { warn.mockRestore() }
 })
 
 it("fails clearly when the provider declares no mcp endpoint", async () => {
@@ -187,7 +221,7 @@ it("leaves out a connected server whose MCP endpoint rejects the credential", as
   const resolved = await resolveWith(connections, { mail: { connection: "mail", optional: true }, docs })
   try {
     expect(Object.keys(resolved.tools ?? {})).toEqual(["mcp_docs_lookup"])
-    expect(getMcpWarnings(resolved.input)).toEqual([{ code: "CONNECTIONS_NEEDS_RECONNECT", phase: "discovery", server: "mail" }])
+    expect(getMcpWarnings(resolved.input)).toEqual([expect.objectContaining({ code: "CONNECTIONS_NEEDS_RECONNECT", kind: "credential", phase: "discovery", server: "mail" })])
   }
   finally { await resolved.close() }
 })

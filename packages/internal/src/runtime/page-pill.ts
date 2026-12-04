@@ -9,6 +9,7 @@
 import { createMotionList, createSpring, getMotionSlowFactor, installMotion, prefersReducedMotion, pressEffect, springs, writeMotionStyle } from "@vite-hub/ui/motion/core"
 
 import { viteHubPillButtonStyles } from "./page-tools-shared.ts"
+import { keepViteHubPageToolAboveTopLayer } from "./page-top-layer.ts"
 
 import type { ViteHubPageToolsDock, ViteHubPageToolsEdge } from "./page-tools-window.ts"
 
@@ -58,14 +59,16 @@ function between(from: ClipPoints, to: ClipPoints, amount: number): string {
   const b = amount.toFixed(4)
   return polygon(from.map(([x, y], index) => [`calc(${x} * ${a} + ${to[index]![0]} * ${b})`, `calc(${y} * ${a} + ${to[index]![1]} * ${b})`]))
 }
+/** The ViteHub mark, a hexagon with soft corners, in a 20 by 18 box. */
+export const viteHubPageMarkPath = "M19.734 8.156 15.576.844A1.66 1.66 0 0 0 14.135 0H5.819C5.226 0 4.677.32 4.38.844L.222 8.156a1.71 1.71 0 0 0 0 1.688l4.158 7.312c.297.523.846.844 1.439.844h8.316c.593 0 1.142-.32 1.438-.844l4.158-7.312c.3-.523.3-1.165.003-1.688Z"
 const pillBar = polygon(barPoints)
 const pillHexagon = polygon(hexagonPoints)
 const pillMarkBox = polygon(markBoxPoints)
 const along = (size: string) => `calc(var(--start) + ${size} / 2 + (100% - var(--start) - var(--end) - ${size}) * var(--at) / 100)`
 /** The pill's styles. A pill of its own, such as the small mark that stays when the tools are off, can reuse them. */
-export const viteHubPagePillStyles: string = `:host{all:initial;position:fixed;z-index:2147483001;pointer-events:none;filter:drop-shadow(0 8px 24px rgb(0 0 0/25%));color-scheme:dark;font:500 12px/1 ui-sans-serif,system-ui,sans-serif;color:#d4d4d4;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;--vitehub-pill-text:#d4d4d4;--vitehub-pill-strong:#fafafa;--vitehub-pill-muted:#a3a3a3;--vitehub-pill-hover:rgb(255 255 255/8%);--vitehub-pill-on:#fafafa;--vitehub-pill-on-text:#0a0a0a;--vitehub-pill-line:rgb(255 255 255/12%);--vitehub-pill-surface:#111;--vitehub-pill-flow:row;--vitehub-hex-h:24px;--vitehub-hex-w:calc(var(--vitehub-hex-h) * 10 / 9);--vitehub-pill-fade:opacity 160ms ease-out 80ms,visibility 0s;--vitehub-pill-fade-end:opacity 160ms ease-out 120ms,visibility 0s;--at:50;--margin:16px;--safe-top:env(safe-area-inset-top,0px);--safe-right:env(safe-area-inset-right,0px);--safe-bottom:env(safe-area-inset-bottom,0px);--safe-left:env(safe-area-inset-left,0px)}
+export const viteHubPagePillStyles: string = `:host{all:initial;position:fixed;z-index:2147483001;pointer-events:none;filter:drop-shadow(0 8px 24px rgb(0 0 0/25%));color-scheme:dark;font:500 12px/1 ui-sans-serif,system-ui,sans-serif;color:#d4d4d4;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;--vitehub-pill-text:#d4d4d4;--vitehub-pill-strong:#fafafa;--vitehub-pill-muted:#a3a3a3;--vitehub-pill-hover:rgb(255 255 255/8%);--vitehub-pill-on:#fafafa;--vitehub-pill-on-text:#0a0a0a;--vitehub-pill-line:rgb(255 255 255/12%);--vitehub-pill-surface:#111;--vitehub-pill-flow:row;--vitehub-hex-h:20px;--vitehub-hex-w:calc(var(--vitehub-hex-h) * 10 / 9);--vitehub-pill-fade:opacity 160ms ease-out 80ms,visibility 0s;--vitehub-pill-fade-end:opacity 160ms ease-out 120ms,visibility 0s;--at:50;--margin:16px;--safe-top:env(safe-area-inset-top,0px);--safe-right:env(safe-area-inset-right,0px);--safe-bottom:env(safe-area-inset-bottom,0px);--safe-left:env(safe-area-inset-left,0px)}
 :host([collapsed]){--margin:2px;--vitehub-pill-fade:opacity 80ms ease-out,visibility 0s 80ms;--vitehub-pill-fade-end:opacity 40ms ease-out,visibility 0s 40ms}
-:host(:is([edge=top],[edge=bottom])){left:${along("0px")};--start:max(var(--margin),var(--safe-left));--end:max(var(--margin),var(--safe-right));--x:calc(var(--at) * -1%)}
+:host(:is([edge=top],[edge=bottom])){left:${along("0px")};width:max-content;--start:max(var(--margin),var(--safe-left));--end:max(var(--margin),var(--safe-right));--x:calc(var(--at) * -1%)}
 :host(:is([edge=left],[edge=right])){top:${along("0px")};--start:max(var(--margin),var(--safe-top));--end:max(var(--margin),var(--safe-bottom));--y:calc(var(--at) * -1%);--vitehub-pill-flow:column;--vitehub-pill-justify:flex-start}
 :host([edge=bottom]){bottom:max(16px,var(--safe-bottom))}
 :host([edge=top]){top:max(16px,var(--safe-top))}
@@ -81,13 +84,19 @@ export const viteHubPagePillStyles: string = `:host{all:initial;position:fixed;z
 :host([dragging]){transition:none;cursor:grabbing;user-select:none;-webkit-user-select:none}
 div{position:relative;box-sizing:border-box;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);overflow:auto;scrollbar-width:none;display:flex;flex-direction:var(--vitehub-pill-flow);align-items:center;gap:8px;padding:4px;border:1px solid var(--vitehub-pill-line);border-radius:12px;background:rgb(17 17 17/92%);pointer-events:auto;clip-path:${pillBar};transition:background-color 150ms ease-out}
 :host(:is([edge=left],[edge=right])) div{display:grid;grid-template-columns:auto 1fr;align-items:stretch;gap:8px 2px}
-:host([collapsed]) div{clip-path:${pillHexagon}}
-@media(hover:hover){:host([collapsed]) div:hover{background:rgb(38 38 38/94%)}}
+:host([collapsed]) div{clip-path:${pillHexagon};background-color:rgb(32 32 32/94%)}
+@media(hover:hover){:host([collapsed]) div:hover{background-color:rgb(52 52 52/94%)}}
+:host([collapsed]:not([folding],[fold=mark])) div{clip-path:${pillMarkBox};background-color:transparent;border-color:transparent}
+.pill-hexagon{display:none;position:absolute;left:50%;top:50%;translate:-50% -50%;width:var(--vitehub-hex-w);height:var(--vitehub-hex-h);pointer-events:none;fill:rgb(32 32 32/94%)}
+.pill-hexagon path{clip-path:path("${viteHubPageMarkPath}") view-box;stroke:#9e9e9e}
+:host([collapsed]:not([folding],[fold=mark])) .pill-hexagon{display:block}
+@media(hover:hover){div:hover>.pill-hexagon{fill:rgb(52 52 52/94%)}}
 :host([dragging]) div{transition:none}
 ::slotted(*){flex-shrink:0;display:flex;flex-direction:var(--vitehub-pill-flow);align-items:center;gap:2px;transition:var(--vitehub-pill-fade)}
 :host(:is([edge=left],[edge=right])) ::slotted(*){grid-column:1/-1;align-items:stretch}
 ::slotted([hidden]){display:none!important}
 :host([collapsed]) ::slotted(*),:host([collapsed]) .exit{opacity:0;visibility:hidden}
+.page-bar{position:absolute;bottom:0;width:0;height:var(--vitehub-page-bar,0px);visibility:hidden;pointer-events:none}
 .tabs{position:absolute;display:flex;width:max-content;height:max-content;max-width:calc(100vw - max(16px,var(--safe-left)) - max(16px,var(--safe-right)));max-height:calc(100dvh - max(16px,var(--safe-top)) - max(16px,var(--safe-bottom)));gap:4px;overflow:auto;pointer-events:auto}
 :host([collapsed]) .tabs{visibility:hidden}
 :host(:is([edge=top],[edge=bottom])) .tabs{left:calc(var(--at) * 1%);translate:calc(var(--at) * -1%) 0;max-height:calc(100dvh - max(16px,var(--safe-top)) - max(16px,var(--safe-bottom)) - 100%)}
@@ -132,6 +141,14 @@ export function viteHubPageSvgIcon(viewBox: string, path: string, attributes: Re
   const shape = document.createElementNS("http://www.w3.org/2000/svg", "path")
   shape.setAttribute("d", path)
   svg.append(shape)
+  return svg
+}
+
+function createPillHexagon(): SVGSVGElement {
+  const svg = viteHubPageSvgIcon("0 0 20 18", viteHubPageMarkPath, { class: "pill-hexagon" })
+  const path = svg.querySelector("path")!
+  path.setAttribute("stroke-width", "2")
+  path.setAttribute("vector-effect", "non-scaling-stroke")
   return svg
 }
 
@@ -189,6 +206,32 @@ export interface ViteHubPagePillPlace extends ViteHubPageToolsDock {
   collapsed: boolean
 }
 
+/** The safe-area insets of the screen, in pixels. */
+export interface ViteHubPageSafeArea {
+  top: number
+  right: number
+  bottom: number
+  left: number
+}
+
+/**
+ * Where a tool window goes next to the open pill that stands upright in the bottom corner, and the most room that the
+ * window styles of `page-tools-window.ts` give it there: inside the safe area, 16px from the sides, 8px above the bar,
+ * and below the whole-page comments island, or below the safe top on the phone sheet up to 640px wide. It stands `beside`
+ * the pill when it is 300px wide there, else `above` it when it is 240px high there, else the pill folds to its mark
+ * (`fold`) while the window is shown. Beside the pill and folded, the window stands on the default bar, 54px high when
+ * `coarse` and 38px otherwise, so it keeps all the height above the bar; above the pill it keeps the full width.
+ * `pageBar` is `--vitehub-page-bar` in pixels: the window also stays 8px above the page's own bottom bar.
+ */
+export function viteHubPageWindowRoom(viewport: { width: number, height: number }, pill: { width: number, height: number }, coarse: boolean, safe: ViteHubPageSafeArea = { top: 0, right: 0, bottom: 0, left: 0 }, pageBar = 0): { fit: "beside" | "above" | "fold", width: number, height: number } {
+  const width = viewport.width - Math.max(16, safe.left) - Math.max(16, safe.right)
+  const top = viewport.width > 640 ? Math.max(12, safe.top) + 40 : safe.top
+  const height = (bar: number) => viewport.height - top - Math.max(Math.max(16, safe.bottom) + bar, pageBar) - 8
+  if (width - pill.width - 8 >= 300) return { fit: "beside", width: width - pill.width - 8, height: height(coarse ? 54 : 38) }
+  if (height(pill.height) >= 240) return { fit: "above", width, height: height(pill.height) }
+  return { fit: "fold", width, height: height(coarse ? 54 : 38) }
+}
+
 export interface ViteHubPagePillOptions {
   /**
    * The name of the pill element. Page styles and queries find it by this name, and it names the pill's View
@@ -231,6 +274,16 @@ export interface ViteHubPagePillOptions {
   }
   /** Reports the anchor for tool windows when the pill docks or changes size. */
   onPlace?: (place: ViteHubPagePillPlace) => void
+  /**
+   * The tool windows. While one is shown and `viteHubPageWindowRoom` has no room for it next to the open pill in the
+   * bottom corner, the pill folds to its mark. It opens again when the windows hide, and pressing the mark hides them.
+   */
+  windows?: {
+    shown: () => boolean
+    hide: () => void
+    /** Calls `change` when a window shows or hides, until `signal` aborts. */
+    watch: (change: () => void, signal: AbortSignal) => void
+  }
   /** The node that holds the pill. Default: the root element, so a router that replaces the body keeps it. */
   parent?: ParentNode
   /** Removes the pill. */
@@ -273,6 +326,7 @@ function createPillFold(pill: HTMLElement, toolbar: HTMLElement, mark: HTMLEleme
   let waiting: ReturnType<typeof setTimeout> | undefined
   let resting: Array<() => void> = []
   const draw = () => {
+    pill.toggleAttribute("folding", holding || folded.active)
     if (!holding && !folded.active && !x.active && !y.active) {
       writeMotionStyle(toolbar, { "clip-path": null })
       writeMotionStyle(pill, { translate: null })
@@ -286,7 +340,7 @@ function createPillFold(pill: HTMLElement, toolbar: HTMLElement, mark: HTMLEleme
     }
     const collapsed = pill.hasAttribute("collapsed")
     const amount = folded.value
-    writeMotionStyle(toolbar, { "clip-path": between(barPoints, collapsedPoints(), amount) })
+    writeMotionStyle(toolbar, { "clip-path": holding || folded.active ? between(barPoints, collapsedPoints(), amount) : null })
     writeMotionStyle(pill, { translate: `${x.value.toFixed(2)}px ${y.value.toFixed(2)}px` })
     // The stylesheet puts the collapsed mark at the center. The spring draws the way from where the stylesheet puts it now.
     const rest = collapsed ? markPlace : { x: 0, y: 0 }
@@ -360,6 +414,7 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   const toolbar = document.createElement("div")
   toolbar.setAttribute("role", "toolbar")
   toolbar.setAttribute("aria-label", options.label)
+  if (options.fold !== "mark") toolbar.append(createPillHexagon())
   // The mark collapses the pill to itself. The tools keep running: their windows, pins, and modes stay.
   const mark = document.createElement("button")
   mark.className = "mark"
@@ -380,21 +435,29 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   let opened = options.markOnly?.opened === true
   const folded = () => markOnly() ? !opened : storedCollapsed(options.storage.collapsed) ?? initiallyCollapsed
   collapse(folded())
-  mark.addEventListener("click", () => {
-    if (dragged()) return
-    const collapsed = !pill.hasAttribute("collapsed")
+  const foldTo = (collapsed: boolean) => {
     const from = shown
+    // A fold hides the focused button of a segment. The focus moves to the mark, which stays, and not to the page.
+    const focused = collapsed && pill.contains(document.activeElement)
     foldingFromSide = undefined
     if (collapsed && from.edge !== "bottom" && bottomMarkDock(dock)) foldingFromSide = from
     // Folding waits 40ms, so the ends of the bar fade before the shape cuts through them.
     void fold.move(() => {
       collapse(collapsed)
       place(dock)
-    }, collapsed ? 40 : 0).then(() => {
+    }, collapsed && !pill.hasAttribute("collapsed") ? 40 : 0).then(() => {
       if (!foldingFromSide) return
       foldingFromSide = undefined
       if (pill.hasAttribute("collapsed")) place(dock)
     })
+    if (focused) mark.focus({ preventScroll: true })
+  }
+  mark.addEventListener("click", () => {
+    if (dragged()) return
+    const collapsed = !pill.hasAttribute("collapsed")
+    crowded = false
+    foldTo(collapsed)
+    if (!collapsed && cramped()) options.windows?.hide()
     if (markOnly()) {
       opened = !collapsed
       return
@@ -426,7 +489,9 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   const tabs = document.createElement("slot")
   tabs.name = "tab"
   tabs.className = "tabs"
-  shadow.append(style, tabs, toolbar)
+  const pageBar = document.createElement("span")
+  pageBar.className = "page-bar"
+  shadow.append(style, tabs, toolbar, pageBar)
   if (button && exit?.menu) shadow.append(...exit.menu(button))
   for (const name of options.slots) {
     const slot = document.createElement("slot")
@@ -441,7 +506,22 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
       ? { edge: "bottom", at: next.at < 50 ? 0 : 100 }
       : undefined
   const vertical = () => shown.edge === "left" || shown.edge === "right"
-  const phoneSheet = matchMedia("(max-width: 640px)")
+  const coarse = matchMedia("(any-pointer: coarse)")
+  let upright = { width: 0, height: 0 }
+  let crowded = false
+  const windowRoom = () => {
+    const style = getComputedStyle(pill)
+    const inset = (side: keyof ViteHubPageSafeArea) => Number.parseFloat(style.getPropertyValue(`--safe-${side}`)) || 0
+    const barTop = Number.parseFloat(getComputedStyle(pageBar).height) || 0
+    return viteHubPageWindowRoom({ width: innerWidth, height: innerHeight }, upright, coarse.matches, { top: inset("top"), right: inset("right"), bottom: inset("bottom"), left: inset("left") }, barTop)
+  }
+  const cramped = () => options.windows?.shown() === true && bottomMarkDock(dock) !== undefined && windowRoom().fit === "fold"
+  const refit = () => {
+    const next = !folded() && cramped()
+    if (next === crowded || pill.hasAttribute("dragging")) return
+    crowded = next
+    foldTo(folded() || crowded)
+  }
   const place = (next: ViteHubPageToolsDock) => {
     dock = next
     const collapsed = pill.hasAttribute("collapsed")
@@ -452,8 +532,8 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
     pill.style.setProperty("--at", String(shown.at))
     const hexagon = viteHubPageHexagonSize(pill)
     const thickness = collapsed ? vertical() ? hexagon.width : hexagon.height : vertical() ? toolbar.offsetWidth : toolbar.offsetHeight
-    // Open in the corner, the window stands 8px beside the upright pill, which can wrap, at the default bar height. The phone sheet spans the screen, so it stands above the pill.
-    const besidePill = corner && !collapsed && !phoneSheet.matches ? { beside: toolbar.offsetWidth + 8 } : { thickness: toolbar.offsetHeight }
+    if (corner && !collapsed) upright = { width: toolbar.offsetWidth, height: toolbar.offsetHeight }
+    const besidePill = corner && !collapsed && windowRoom().fit === "beside" ? { beside: upright.width + 8 } : { thickness: toolbar.offsetHeight }
     options.onPlace?.(corner ? { ...corner, collapsed: false, ...besidePill } : { ...shown, collapsed, thickness })
     // Collapsed, the mark moves to the hexagon at the bar's center. It only translates, so the bar keeps its size and
     // the clip morph is not cut short by the resize animation below.
@@ -476,7 +556,7 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
     place,
     // A drop can move the pill aside, where the page asks for its mark. It glides there.
     drop: () => {
-      void fold.move(() => place(dock))
+      void fold.move(() => place(dock)).then(refit)
       try { localStorage.setItem(options.storage.dock, JSON.stringify({ edge: dock.edge, at: dock.at })) }
       catch {}
     },
@@ -507,10 +587,12 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
     for (const stop of stopMotion) stop()
     return pill
   }
-  const resized = new ResizeObserver(() => {
+  const resized = new ResizeObserver((entries) => {
+    place(dock)
+    refit()
+    if (!entries.some(entry => entry.target === toolbar)) return
     const before = box
     box = { width: toolbar.offsetWidth, height: toolbar.offsetHeight }
-    place(dock)
     // The first observation only measures: the pill must not move when the page loads. A folded or moving pill measures
     // when it comes to rest.
     if (pill.hasAttribute("collapsed") || pill.hasAttribute("dragging") || fold.moving) return
@@ -540,22 +622,22 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   // A router may replace the body. By default the tools stay connected as siblings of it throughout the swap.
   const parent = options.parent ?? document.documentElement
   parent.append(pill)
+  keepViteHubPageToolAboveTopLayer(pill, signal)
   place(dock)
   // The first observation only measures: the pill must not glide in when the page loads.
   // The initial placement callback can also end the owner's lifetime.
   if (!signal.aborted) {
     resized.observe(toolbar)
-    phoneSheet.addEventListener("change", () => place(dock), { signal })
+    resized.observe(pageBar)
+    addEventListener("resize", () => {
+      place(dock)
+      refit()
+    }, { signal })
+    options.windows?.watch(refit, signal)
     options.markOnly?.watch(() => {
       opened = false
-      // A fold hides the focused button of a segment. The focus moves to the mark, which stays, and not to the page.
-      const focused = pill.contains(document.activeElement)
-      const collapsed = folded()
-      void fold.move(() => {
-        collapse(collapsed)
-        place(dock)
-      }, collapsed && !pill.hasAttribute("collapsed") ? 40 : 0)
-      if (focused && pill.hasAttribute("collapsed")) mark.focus({ preventScroll: true })
+      crowded = false
+      foldTo(folded())
     }, signal)
   }
   return pill
@@ -665,7 +747,7 @@ export function dragViteHubPageDock(options: ViteHubPageDragOptions): () => bool
 
 /** The collapsed hexagon's size, from the CSS of a pill or of its off mark. */
 export function viteHubPageHexagonSize(pill: HTMLElement): { width: number, height: number } {
-  const height = Number.parseFloat(getComputedStyle(pill).getPropertyValue("--vitehub-hex-h")) || 24
+  const height = Number.parseFloat(getComputedStyle(pill).getPropertyValue("--vitehub-hex-h")) || 20
   return { width: height * 10 / 9, height }
 }
 

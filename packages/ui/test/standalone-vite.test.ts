@@ -21,6 +21,6 @@ describe("standaloneUI()", () => {
     const css = transform(`${stylesheet}${query}`);
     expect(css).not.toContain("comark-chat/style.css");
     expect(css).not.toContain("@xterm/xterm/css/xterm.css");
-    expect(css).toContain("[data-slot=\"comment-layer\"]");
+    expect(css).toContain("@import \"./registry/comments/comments.css\";");
   });
 });

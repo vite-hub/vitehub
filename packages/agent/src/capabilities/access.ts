@@ -1,3 +1,4 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { attachedWorkspaceOverride, isTrustedSourceFreeInspection, grantWorkspaceAccessScope, markTrustedWorkspaceSourceResolutionDefinition, registerWorkspaceAccessWrapper } from "../access-runtime.ts"
 import { defineCapability } from "../capability-runtime.ts"
 import { agentInvocationSourceContext } from "../invocation-context.ts"
@@ -219,6 +220,12 @@ export interface AccessChatContext<TRuntimeConfig extends AgentRuntimeConfig = A
   input?: unknown
   provider: string
   request: Request
+  /**
+   * True when the message comes from the dev Channel simulator (`channels: { simulate: true }`). The simulator is a
+   * Chat SDK adapter that ViteHub creates only in `vite dev`, so no request can set this, and it is always false in a
+   * production build. Admit the simulated user with `simulated || <your rule>`.
+   */
+  simulated: boolean
   webhook: AgentWebhookRegistrationDefinition
 }
 
@@ -340,7 +347,6 @@ function isAccessMetadata(value: unknown): value is AccessCapabilityMetadata {
   if (!isRecord(value) || value.kind !== "access" || !isRecord(value.access)) {
     return false
   }
-  // SAFETY: capability metadata is constructed by access() with this options shape.
   return true
 }
 
@@ -350,6 +356,16 @@ export function getAccessCapabilityOptions(
   return capabilities
     .map(capability => capability.id === "access" && isAccessMetadata(capability.metadata) ? capability.metadata.access : undefined)
     .filter((options): options is AccessCapabilityOptions => !!options)
+}
+
+/**
+ * The ids of the normalized Capabilities that hold write or Connection authority, including authority selected at
+ * Invocation time. Chat Channels of an Agent with any of them need `access({ chat })`.
+ */
+export function channelAuthorityCapabilityIds(capabilities: readonly AgentCapabilityDefinition[]): string[] {
+  return [...new Set(capabilities.filter(capability => capability.mode === "write"
+    || capability.requires?.some(requirement => requirement.primitive === "connections" || requirement.workspace?.mode === "write") === true
+    || capability.metadata?.mayHoldChannelAuthority === true).map(capability => capability.id))]
 }
 
 export function access<
@@ -423,7 +439,6 @@ export function access(options: AccessCapabilityOptions): AgentCapabilityDefinit
       const workspaceForScope = hasSourceResolvers ? sourceResolution.workspace : context.workspace
       const scopedWorkspace = finalScope.all
         ? workspaceForScope
-        // SAFETY: Access scope normalization establishes the asserted Workspace facade contract.
         : createScopedWorkspaceFacade(workspaceForScope as ReadonlyWorkspaceFacade<WorkspaceName>, finalScope, workspaceRuntime)
       const modelSafeWorkspace = createModelSafeWorkspaceFacade(scopedWorkspace as ReadonlyWorkspaceFacade<WorkspaceName>, workspaceRuntime)
       grantWorkspaceAccessScope(context.context, finalScope)
@@ -520,10 +535,6 @@ function overridePrototypeMethods<T extends object>(target: T, overrides: Partia
   })
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
 function toWorkspaceSelectedScope(scope: ResolvedWorkspaceScope) {
   return {
     all: scope.all,
@@ -589,7 +600,6 @@ function withProviderWorkspacePaths(scope: ResolvedWorkspaceScope, paths: readon
 }
 
 function workspaceMaterializationPaths(context: AgentCapabilityRuntimeContext): readonly string[] {
-  // SAFETY: Access scope normalization establishes the asserted Workspace facade contract.
   return (context as WorkspaceMaterializationContext).workspaceMaterializationPaths || []
 }
 
@@ -604,7 +614,6 @@ async function resolveSelection<
 ): Promise<AccessWorkspaceScopeSelectionInput<TSourceName> | undefined> {
   if (options.resolve !== undefined) {
     const resolved = typeof options.resolve === "function"
-      // SAFETY: Access scope normalization establishes the asserted Workspace facade contract.
       ? await options.resolve(context as AccessWorkspaceResolverContext<TRuntimeConfig, Name, TInputContext>)
       : options.resolve
     return normalizeSelection(resolved) ? resolved : options.defaultScope
@@ -637,7 +646,6 @@ function hasInlineScopeDefinition(value: Record<string, unknown>): boolean {
 function normalizeSelection(value: unknown): NormalizedWorkspaceScopeSelection | undefined {
   if (typeof value === "string" && value.trim()) return { scope: value }
   if (!value || typeof value !== "object") return undefined
-  // SAFETY: Access scope normalization establishes the asserted Workspace facade contract.
   const candidate = value as { role?: unknown, scope?: unknown }
   if (typeof candidate.scope !== "string" || !candidate.scope.trim()) return undefined
   return {
@@ -910,7 +918,6 @@ function createScopedWorkspaceFacade<Name extends WorkspaceName>(
     async readFile(path, options) {
       const normalized = normalizeScopePath(path)
       if (!isReadablePath(scope, normalized)) throw notFound(normalized)
-      // SAFETY: Access scope normalization establishes the asserted Workspace facade contract.
       return await workspace.fs.readFile(path, options as never)
     },
     async stat(path) {
@@ -977,9 +984,7 @@ function createScopedWorkspaceFacade<Name extends WorkspaceName>(
     sourceRequests: options?.sourceRequests,
     timeout: options?.timeout,
   })
-  // SAFETY: Access scope normalization establishes the asserted Workspace facade contract.
   const tools = createTools() as ReadonlyWorkspaceFacade<Name>["tools"]
-  // SAFETY: Access scope normalization establishes the asserted Workspace facade contract.
   tools.inspect = createTools as ReadonlyWorkspaceFacade<Name>["tools"]["inspect"]
   tools.none = () => ({})
 
@@ -1044,10 +1049,8 @@ async function readSourceRequestDescriptor(
   try {
     const value = JSON.parse(await fs.readFile(path))
     if (!value || typeof value !== "object") return undefined
-    // SAFETY: Access scope normalization establishes the asserted Workspace facade contract.
     const descriptor = value as Partial<WorkspaceSourceRequestDescriptor>
     if (typeof descriptor.method !== "string" || typeof descriptor.url !== "string") return undefined
-    // SAFETY: Access scope normalization establishes the asserted Workspace facade contract.
     return descriptor as WorkspaceSourceRequestDescriptor
   }
   catch {

@@ -19,6 +19,10 @@ In this tutorial, you list Markdown files from a local folder. Then you write a 
 ::tutorial-step{title="Install"}
 ## Install
 
+:::copy-prompt
+Add a ViteHub Workspace to this app with a Definition and routes that read and write its files. Follow https://vitehub.dev/docs/workspace/get-started#install
+:::
+
 Install the Workspace package:
 
 ```bash pm [commands/install]
@@ -61,7 +65,7 @@ This document comes from a read-only Source.
 Create a route that lists the Markdown files in the Workspace:
 
 ```ts [server/api/docs.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useWorkspace } from 'vite-hub/workspace'
 
 export default defineEventHandler(async () => {
@@ -76,7 +80,7 @@ export default defineEventHandler(async () => {
 Create a second route that writes a draft:
 
 ```ts [server/api/drafts.post.ts]
-import { defineEventHandler, readValidatedBody } from 'h3'
+import { defineEventHandler, readValidatedBody } from 'nitro/h3'
 import * as v from 'valibot'
 import { useWorkspace } from 'vite-hub/workspace'
 

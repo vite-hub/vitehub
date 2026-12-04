@@ -1,0 +1,17 @@
+.git
+.env
+.env.*
+.dev.vars*
+**/node_modules
+**/.output
+**/.vitehub
+**/.nuxt
+**/.nitro
+**/.data
+**/.wrangler
+**/.vercel
+**/.cache
+**/dist
+coverage
+reports
+test-results

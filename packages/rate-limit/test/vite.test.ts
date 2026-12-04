@@ -15,12 +15,11 @@ afterEach(async () => {
 })
 
 function runBuildEnd(plugin: ReturnType<typeof hubRateLimit>): void {
-  // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- SAFETY: hubRateLimit owns this callable Vite lifecycle hook in the focused test.
+  // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
   ;(plugin.buildEnd as unknown as () => void)()
 }
 
 async function runBuildStart(plugin: ReturnType<typeof hubRateLimit>): Promise<void> {
-  // SAFETY: This focused test invokes Rate Limit's buildStart hook without a Rollup context; it does not use one.
   await (plugin.buildStart as () => Promise<void>)()
 }
 
@@ -66,6 +65,7 @@ describe("hubRateLimit", () => {
 
     const generated = await readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")
     expect(generated).toContain('import { getKVStoreDriver, kv } from "vite-hub/kv"')
+    expect(generated).toContain("if (import.meta.prerender) return setRateLimitRuntimeConfig({ driver: 'memory' }, undefined, true)")
     expect(generated).toContain("setRateLimitRuntimeConfig(config, { driver: () => getKVStoreDriver(), storage: kv, store: 'default' })")
     expect(generated).toContain("resolveRateLimitDriver()")
     const manifest = JSON.parse(await readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8"))
@@ -178,7 +178,6 @@ describe("hubRateLimit", () => {
   it("rejects the former provider key instead of picking the host driver", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-provider-key-"))
     roots.push(root)
-    // SAFETY: An app config without types still passes the former key.
     const plugin = hubRateLimit({ provider: "kv" } as never)
     const config = (typeof plugin.config === "function" ? plugin.config : plugin.config!.handler) as unknown as (config: Record<string, unknown>, env: { command: "build" }) => void
 
@@ -404,10 +403,10 @@ describe("hubRateLimit", () => {
   })
 
   it("fails automatic hosted fallback where no native driver exists", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-vercel-"))
+    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-netlify-"))
     roots.push(root)
     const previousHosting = process.env.VITEHUB_HOST
-    process.env.VITEHUB_HOST = "vercel"
+    process.env.VITEHUB_HOST = "netlify"
     try {
       const plugin = hubRateLimit()
       const configResolved = plugin.configResolved as (config: unknown) => Promise<void>
@@ -417,12 +416,49 @@ describe("hubRateLimit", () => {
         plugins: [],
         resolve: { alias: [] },
         root,
-      } as never)).rejects.toThrow("no native vercel driver")
+      } as never)).rejects.toThrow("no native netlify driver")
     }
     finally {
       if (previousHosting === undefined) delete process.env.VITEHUB_HOST
       else process.env.VITEHUB_HOST = previousHosting
     }
+  })
+
+  it("counts in KV on Vercel and fails when the app has no KV store", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-vercel-"))
+    roots.push(root)
+    await writeCloudflareDeclaration(root)
+    vi.stubEnv("VITEHUB_HOST", "vercel")
+    try {
+      const upstash = { api: { getConfig: () => ({ kv: { store: { driver: "upstash" } } }) }, name: "@vite-hub/kv/vite" }
+      const plugin = hubRateLimit()
+      await (plugin.configResolved as (config: unknown) => Promise<void>)({ command: "build", logger: { warn: vi.fn() }, plugins: [upstash], root } as never)
+      await runBuildStart(plugin)
+      const manifest = JSON.parse(await readFile(join(root, ".vitehub/rate-limit/manifest.json"), "utf8"))
+      expect(manifest.rateLimits).toEqual([expect.objectContaining({ provider: "kv" })])
+
+      const withoutKV = hubRateLimit()
+      await (withoutKV.configResolved as (config: unknown) => Promise<void>)({ command: "build", logger: { warn: vi.fn() }, plugins: [], root } as never)
+      await expect(runBuildStart(withoutKV)).rejects.toMatchObject({
+        code: "RATE_LIMIT_KV_STORE_UNSUPPORTED",
+        message: expect.stringContaining("Rate Limit on this host counts in KV, but the app has no KV store"),
+      })
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it("uses the preset from Nitro when Vite config has no preset", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-nitro-host-"))
+    roots.push(root)
+    const plugin = hubRateLimit()
+    plugin.nitro.setup({ options: { preset: "vercel" } })
+    plugin.nitro.setup({ options: { preset: "nitro-prerender" } })
+    const kv = { api: { getConfig: () => ({ kv: { store: { driver: "upstash" } } }) }, name: "@vite-hub/kv/vite" }
+    await (plugin.configResolved as (config: unknown) => Promise<void>)({ command: "build", plugins: [kv], root } as never)
+    await runBuildStart(plugin)
+    await expect(readFile(join(root, ".vitehub/nitro/rate-limit/plugin.ts"), "utf8")).resolves.toContain('const config = {"driver":"kv"}')
   })
 
   it("requires an explicit driver for unknown production hosting", async () => {

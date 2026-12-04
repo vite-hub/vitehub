@@ -7,6 +7,7 @@ import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec"
 import type { JsonSchema } from "comark-content"
+import { isPlainRecord } from "@vite-hub/internal/object"
 
 /**
  * One frontmatter field: any Standard Schema validator, such as Zod, Valibot, ArkType, or `image()`. Plain Valibot
@@ -777,12 +778,6 @@ export async function validateFields(fields: ContentFields, frontmatter: Record<
   return { data }
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (value === null || Object(value) !== value || Array.isArray(value)) return false
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === null || Object.getPrototypeOf(prototype) === null
-}
-
 /**
  * Normalize saved frontmatter to what a reader will parse back: JSON values, with Dates and other `toJSON()` values
  * converted. Validation runs on the normalized value, so a stored file always validates. For data that is not a plain
@@ -920,7 +915,7 @@ export function parseDocumentFile(text: string, format: ContentFormat = "markdow
     if (!isPlainRecord(parsed)) return { issues: [{ message: "A YAML document must be one mapping of field names to values.", path: [] }] }
     return { frontmatter: parsed, body: "" }
   }
-  const match = /^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(source)
+  const match = /^---\r?\n(?:---|([\s\S]*?)\r?\n---)[ \t]*(?:\r?\n|$)/.exec(source)
   if (!match) return { frontmatter: {}, body: source }
   let parsed: unknown
   try {
@@ -932,6 +927,10 @@ export function parseDocumentFile(text: string, format: ContentFormat = "markdow
   if (parsed === null || parsed === undefined) parsed = {}
   if (!isPlainRecord(parsed)) return { issues: [{ message: "Frontmatter must be a YAML mapping of field names to values.", path: [] }] }
   return { frontmatter: parsed, body: source.slice(match[0].length).replace(/^\r?\n/, "") }
+}
+
+export function withComarkFrontmatter(text: string): string {
+  return text.replace(/^\uFEFF?(---)(\r?\n)(?:[ \t]*\r?\n)*(---[ \t]*(?:\r?\n|$))/, "$1$2{}$2$3")
 }
 
 /**

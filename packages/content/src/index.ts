@@ -21,6 +21,7 @@ import type { ContentListFile, ContentRegistry, RegistryData, SourceData } from 
 import { checkContentDocuments, contentCheckResult, parseContentFiles } from "./check.ts"
 import type { ContentCheckFinding, ContentCheckInput, ContentCheckOptions, ContentCheckResult } from "./check.ts"
 import { contentSource, contentSourceKeys, contentSourceKind, contentSourceNeedsExposureChoice, contentSourceRoute, contentSourceUrl, createContentInstance } from "./content-source.ts"
+import { withSourcePathRules } from "./source-paths.ts"
 import { setContentSnapshotTargets, takeContentSnapshots } from "./snapshots.ts"
 import { createContentHistory } from "./history.ts"
 import type { ContentHistoryOptions, ContentHistoryResult } from "./history.ts"
@@ -98,6 +99,7 @@ export type { ContentListFile, ContentPathsRegistry, ContentRegistry, QueryRowBa
 export { buildContentSnapshots, registerContentSnapshots } from "./snapshots.ts"
 export type { BuiltContentCommit, BuiltContentSnapshot, ContentCommitSnapshotIndex, ContentSnapshot, ContentSnapshotIndex, ContentSnapshotLoader } from "./snapshots.ts"
 export { renderContentHtml } from "./html.ts"
+export type { ContentHtmlOptions } from "./html.ts"
 export type { ContentHandlerOptions, ContentReadAccess } from "./read-gate.ts"
 export { contentKeyVariable, contentPreviewCookieName, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter, defineContentPreviewPlugin } from "./preview.ts"
 export type { ContentPreview, ContentPreviewCookie, ContentPreviewDocument, ContentPreviewEvent, ContentPreviewFrame, ContentPreviewFrameOptions, ContentPreviewHost, ContentPreviewHostLoader, ContentPreviewOptions, ContentPreviewToken } from "./preview.ts"
@@ -618,7 +620,8 @@ export function defineContent<
   const check: ContentCheckOptions = { ...checkOptions, ...(checkOptions.site ?? seo?.site ? { site: checkOptions.site ?? seo?.site } : {}) }
   // Custom plugin factories can hide options and implementations in closures. Reuse their files, then parse locally.
   const reuseParsed = !customPlugins.some(Boolean) && !options.plugins?.some(Boolean)
-  const heads = createContentSourceHeads({ ...sharedOptions, basePath: "/api/content" }, {
+  const sourceOptions = withSourcePathRules({ ...sharedOptions, basePath: "/api/content" })
+  const heads = createContentSourceHeads(sourceOptions, {
     privateBranches: presetDefaults.privateBranches ?? [],
     check,
     targets: source => loadCheckTargets([source]),
@@ -644,7 +647,7 @@ export function defineContent<
     const input = inputs[name]!
     const adapted = contentSource(input)
     const files = await Promise.all((await adapted.keys()).map(async key => ({ key, path: key, content: await adapted.getItem(key) })))
-    const parsed = await parseContentFiles(name, files, { prefix: adapted.prefix, schema: adapted.schema }, { ...sharedOptions, basePath: "/api/content" }, true)
+    const parsed = await parseContentFiles(name, files, { prefix: adapted.prefix, schema: adapted.schema }, sourceOptions, true)
     const url = contentSourceUrl(input)
     return { sha: null, input: {
       source: name,
@@ -661,13 +664,16 @@ export function defineContent<
     const kind = contentSourceKind(input)
     const commits = heads.commits(name, input, snapshots?.[name])
     if (commits) sourceCommits.set(name, commits)
-    const instance = createContentInstance(name, input, { ...sharedOptions, basePath: "/api/content" }, kind === "files" ? snapshots?.[name] : undefined, commits)
+    const instance = createContentInstance(name, input, sourceOptions, kind === "files" ? snapshots?.[name] : undefined, commits)
     heads.attach(name, instance)
     if (kind === "glob" || kind === "files") snapshotTargets.push({ name, instance, keys: () => contentSourceKeys(input) })
     else if (heads.github(name)) snapshotTargets.push({ name, instance, keys: async () => [], commit: () => heads.snapshot(name) })
     return instance
   })
-  const preview = createContentPreview({ enabled: collectionEntries.length > 0 })
+  const preview = createContentPreview({
+    enabled: collectionEntries.length > 0,
+    draftDigest: async (collection, id) => documentsRuntime ? await documentsRuntime.draftDigest(collection, id) : null,
+  })
   /** The preview of the current request: the ref of its URL, and the commit that `allow()` checked. */
   /**
    * The ref of a preview request, its commit view, held open for the whole request, and the query that internal links

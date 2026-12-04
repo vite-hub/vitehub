@@ -19,6 +19,10 @@ In this tutorial, you sign up a user with an email and password, then use the sa
 ::tutorial-step{title="Install"}
 ## Install
 
+:::copy-prompt
+Add ViteHub Auth to this app with email and password sign-in, and keep its other plugins and options. Follow https://vitehub.dev/docs/auth/get-started#install
+:::
+
 Install Auth, Better Auth, and Drizzle. Auth uses your app's `drizzle-orm`, so the app has one copy:
 
 ```bash pm [commands/install]

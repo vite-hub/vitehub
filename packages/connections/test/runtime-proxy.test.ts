@@ -7,6 +7,8 @@ import { apiKey } from "../src/api-key.ts"
 import { defineConnection } from "../src/definition.ts"
 import { connectionsErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { connect, createTestRuntime, testProvider } from "./helpers.ts"
+import * as connections from "../src/index.ts"
+import * as connectionsServer from "../src/server.ts"
 
 const definition = defineConnection({ api: { mail: ["labels.*"] }, provider: testProvider(), scopes: ["mail.modify"] })
 
@@ -17,6 +19,11 @@ declare global {
 }
 
 afterEach(() => setConnectionsRuntime(undefined))
+
+it("exports the same useConnection from both entry points", () => {
+  expect(connections.useConnection).toBe(useConnection)
+  expect(connectionsServer).toHaveProperty("useConnection", useConnection)
+})
 
 it("resolves nested API methods lazily and dispatches their input", async () => {
   const test = createTestRuntime()

@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/docs",
-  "version": "0.6.1",
+  "version": "0.8.0",
   "description": "A documentation site on ViteHub primitives: typed Markdown pages, navigation, tutorials, search, agent resources, Console editing, and a docs assistant.",
   "keywords": [
     "content",
@@ -77,7 +77,10 @@
     "@nuxt/fonts": "^1.2.0",
     "@nuxt/kit": "4.6.4",
     "@takumi-rs/core": "catalog:nuxt",
+    "@ui-sdk/core": "0.1.0-beta.20",
+    "@ui-sdk/vue": "0.1.0-beta.20",
     "@vite-hub/content": "workspace:*",
+    "@vite-hub/kit": "workspace:*",
     "@vite-hub/rate-limit": "workspace:*",
     "@vite-hub/source": "workspace:*",
     "@vite-hub/ui": "workspace:*",
