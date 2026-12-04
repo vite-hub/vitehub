@@ -1009,6 +1009,80 @@ describe("thread actions", () => {
     expect(field.element).toHaveProperty("value", "Second thought");
   });
 
+  function modelThread(onReply: (body: string, mentions: string[], files: File[]) => Promise<void> | void, draft = { files: [] as File[], mentions: [] as string[], reply: "" }) {
+    const reply = ref(draft.reply);
+    const mentions = ref(draft.mentions);
+    const files = ref(draft.files);
+    const wrapper = mount(defineComponent(() => () => h(CommentThread, {
+      files: files.value,
+      mentions: mentions.value,
+      onReply: (body: string, ids: string[], list: File[]) => onReply(body, ids, list),
+      "onUpdate:files": (value: File[]) => (files.value = value),
+      "onUpdate:mentions": (value: string[]) => (mentions.value = value),
+      "onUpdate:reply": (value: string) => (reply.value = value),
+      people: [ben],
+      reply: reply.value,
+      thread: thread(1),
+      user: ana,
+    })), { attachTo: document.body, global });
+    mounted.push(wrapper);
+    return { files, mentions, reply, wrapper };
+  }
+
+  it("shows the reply model in the box and updates it when the reader types", async () => {
+    const { reply, wrapper } = modelThread(vi.fn());
+    const field = wrapper.get("textarea");
+    reply.value = "From the app";
+    await nextTick();
+    expect(field.element).toHaveProperty("value", "From the app");
+
+    await field.setValue("Typed");
+    expect(reply.value).toBe("Typed");
+  });
+
+  it("sends the draft of the models with its mentions and files", async () => {
+    const file = new File(["x"], "shot.png", { type: "image/png" });
+    const onReply = vi.fn();
+    const { wrapper } = modelThread(onReply, { files: [file], mentions: ["ben"], reply: "See @Ben Soto" });
+    await wrapper.get("textarea").trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(onReply).toHaveBeenCalledWith("See @Ben Soto", ["ben"], [file]);
+  });
+
+  it("starts an unbound thread from defaultReply and clears it after onReply succeeds", async () => {
+    const onReply = vi.fn().mockResolvedValue(undefined);
+    const wrapper = mount(CommentThread, { attachTo: document.body, global, props: { defaultReply: "Saved draft", onReply, thread: thread(1), user: ana } });
+    mounted.push(wrapper);
+    const field = wrapper.get("textarea");
+    expect(field.element).toHaveProperty("value", "Saved draft");
+
+    await field.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(onReply).toHaveBeenCalledWith("Saved draft", [], []);
+    expect(field.element).toHaveProperty("value", "");
+  });
+
+  it("lets the app clear the models while onReply is pending, and keeps what is typed next", async () => {
+    const request = pending();
+    let models: ReturnType<typeof modelThread> | undefined;
+    const onReply = vi.fn(() => {
+      models!.reply.value = "";
+      return request.promise;
+    });
+    models = modelThread(onReply, { files: [], mentions: [], reply: "Pasted" });
+    const field = models.wrapper.get("textarea");
+    await field.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(onReply).toHaveBeenCalledWith("Pasted", [], []);
+    expect(field.element).toHaveProperty("value", "");
+
+    await field.setValue("Next one");
+    request.finish();
+    await flushPromises();
+    expect(models.reply.value).toBe("Next one");
+    expect(field.element).toHaveProperty("value", "Next one");
+  });
+
   it("keeps text typed while an edit is being saved", async () => {
     const request = pending();
     const onEdit = vi.fn().mockReturnValue(request.promise);
