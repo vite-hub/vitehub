@@ -1,6 +1,6 @@
 import "#vitehub/console/app"
 import { matchesPublicOrigin } from "@vite-hub/internal/runtime/request-origin"
-import { hostedConsoleUrl, normalizeConsoleProjectUrl } from "@vite-hub/runtime/internal/console"
+import { configuredConsoleOrigin, hostedConsoleUrl, normalizeConsoleProjectUrl } from "@vite-hub/runtime/internal/console"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { configuredPublicOrigins } from "@vite-hub/runtime/internal/public-url"
 
@@ -128,8 +128,9 @@ export function siteEntryConsoleUrl(request: Request, origin: string): string | 
   const base = at ? url.pathname.slice(0, at.index) : ""
   const page = at ? url.pathname.slice(at.index + at[0].length) : ""
   if (!normalizeConsoleProjectUrl(`${origin}${base}`)) return undefined
+  const consoleOrigin = configuredConsoleOrigin()
   try {
-    return hostedConsoleUrl(`${origin}${base}`, `${page || "/"}${url.search}`)
+    return hostedConsoleUrl(`${origin}${base}`, `${page || "/"}${url.search}`, consoleOrigin)
   }
   catch {
     return undefined

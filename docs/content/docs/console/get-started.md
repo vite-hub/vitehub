@@ -163,4 +163,8 @@ export default defineConfig({
 
 The value must be an `https://` origin without a path. `http://localhost` is allowed for a Console on your computer. The build fails with [`VITE_HUB_B0004`](/docs/development/diagnostics/vite_hub_b0004) for other values.
 
+If the app was built with `console: true` or a `console` options object without `url`, set `VITEHUB_CONSOLE_URL` on the app's server to use a self-hosted Console without rebuilding the app. This variable selects the Console origin; it does not enable `/_vitehub/rpc`. It takes the same values as `console.url`. An invalid value fails with `RUNTIME_CONSOLE_URL_INVALID`. A `console.url` in the build wins.
+
+If the build injects the Hosted Comments loader into prerendered pages, set `console.url` at build time. Those pages already contain the Console origin, so a deployment-time variable cannot change it.
+
 If the app uses an origin list in its Content Security Policy, [allow the new Console origin in `script-src`](/docs/console/site-access#content-security-policy).

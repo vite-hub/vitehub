@@ -236,6 +236,12 @@ function environmentScopes(root: ObjectExpression): Array<{ scope: string[], val
   })
 }
 
+export function hasHubSetting(root: ObjectExpression): boolean {
+  return Boolean(findProperty(root, "hub")) || environmentScopes(root).some(({ value }) =>
+    value?.type === "ObjectExpression" && findProperty(value, "hub") !== undefined,
+  )
+}
+
 function readEnvHubs(config: NuxtConfigFile, root: HubFeatures, redisSource?: RedisKVSource): EnvHub[] {
   return environmentScopes(config.root).flatMap(({ scope, value }): EnvHub[] => {
     const scopeName = scope.join(".")
