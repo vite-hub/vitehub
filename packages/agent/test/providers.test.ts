@@ -12667,7 +12667,7 @@ describe("server helpers", () => {
     await Promise.resolve()
     expect(adapter.postMessage).toHaveBeenNthCalledWith(1, "telegram:456", placeholder)
     expect(adapter.editMessage).not.toHaveBeenCalled()
-    await expect(Promise.race([responsePromise.then(() => "settled"), Promise.resolve("pending")])).resolves.toBe("pending")
+    await expect(Promise.race([responsePromise, Promise.resolve("pending")])).resolves.toBe("pending")
 
     finishRun()
     const response = await responsePromise
@@ -20634,7 +20634,7 @@ describe("server helpers", () => {
       await expect(responseError).resolves.toMatchObject({
         message: "Chat invocation timed out after 28000ms.",
       })
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", timeoutFallbackText)
+      await vi.waitFor(() => expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", timeoutFallbackText), { interval: 0 })
 
       await vi.advanceTimersByTimeAsync(2_000)
       expect(adapter.postMessage).not.toHaveBeenCalledWith("telegram:456", "late finish message")
