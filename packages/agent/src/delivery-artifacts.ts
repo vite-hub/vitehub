@@ -1,3 +1,4 @@
+import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import type { Attachment } from "chat"
 import type {
   AgentChannelDeliveryEffectContext,
@@ -30,10 +31,6 @@ export interface PublishWorkspaceArtifactsOptions {
 
 const chatImageArtifactExtensions = new Set(["gif", "jpeg", "jpg", "png", "svg", "webp"])
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
-
 export function normalizeDeliveryArtifactPath(path: string, label = "Delivery artifact path"): string {
   const normalized = path.trim().replace(/\\/g, "/").replace(/^\.\/+/, "").replace(/\/+/g, "/")
   if (!normalized || normalized === "." || normalized.startsWith("/") || normalized.split("/").includes("..")) {
@@ -48,7 +45,7 @@ function joinDeliveryArtifactPath(prefix: string | undefined, path: string): str
 }
 
 function deliveryArtifactFromUnknown(value: unknown): PublishedAgentDeliveryArtifact | undefined {
-  if (!isRecord(value) || typeof value.path !== "string") return
+  if (!isRuntimeRecord(value) || typeof value.path !== "string") return
   return {
     path: value.path,
     ...(typeof value.alt === "string" ? { alt: value.alt } : {}),

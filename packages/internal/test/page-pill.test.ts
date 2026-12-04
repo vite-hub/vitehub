@@ -31,6 +31,21 @@ afterEach(() => {
   document.documentElement.replaceChildren(document.createElement("head"), document.createElement("body"))
 })
 
+it("marks the pill as folding until the shape rests, so the hexagon's ring shows only on the closed shape", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"] })
+  try {
+    const { element, mark } = mount()
+    mark.click()
+    expect(element.hasAttribute("collapsed")).toBe(true)
+    expect(element.hasAttribute("folding")).toBe(true)
+    await vi.runAllTimersAsync()
+    expect(element.hasAttribute("folding")).toBe(false)
+  }
+  finally {
+    vi.useRealTimers()
+  }
+})
+
 describe("mountViteHubPagePill", () => {
   it("does not mount or observe when its signal is already aborted", () => {
     const controller = new AbortController()
@@ -309,10 +324,25 @@ describe("pill while the page asks for the mark", () => {
 })
 
 describe("pill folds", () => {
+  it("draws the resting hexagon and its ring inline without CSS images", () => {
+    const { element } = mount({ initial: { collapsed: true } })
+    const shadow = element.shadowRoot!
+    expect(shadow.querySelector("style")?.textContent).not.toContain("data:image")
+    const hexagon = shadow.querySelector("[role=toolbar] > svg")
+    expect(hexagon?.getAttribute("aria-hidden")).toBe("true")
+    expect(hexagon?.getAttribute("viewBox")).toBe("0 0 20 18")
+    const path = hexagon?.querySelector("path")
+    expect(path?.getAttribute("stroke-width")).toBe("2")
+    expect(path?.getAttribute("vector-effect")).toBe("non-scaling-stroke")
+    expect(shadow.querySelector("style")?.textContent).toContain(`clip-path:path("${path?.getAttribute("d")}")`)
+  })
+
   it("folds to the hexagon by default, or to the bare mark when asked", () => {
     expect(mount().element.hasAttribute("fold")).toBe(false)
     document.documentElement.replaceChildren(document.createElement("head"), document.createElement("body"))
-    expect(mount({ fold: "mark" }).element.getAttribute("fold")).toBe("mark")
+    const { element } = mount({ fold: "mark" })
+    expect(element.getAttribute("fold")).toBe("mark")
+    expect(element.shadowRoot!.querySelector("[role=toolbar] > svg")).toBeNull()
   })
 
   it("closes into its collapsed shape without keeping that as the browser's choice", async () => {

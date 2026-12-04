@@ -29,7 +29,6 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
-// SAFETY: these tests send templates of their own temp project, which the typed registry of this package does not list.
 const untyped = (email: EmailClient<EmailSendMessage>) => email.send as UntypedSend
 
 const envelope = { from: "hello@example.com", to: "ada@example.com" }
@@ -97,7 +96,6 @@ async function createProject(options: { vue: boolean }): Promise<string> {
 
 async function configure(root: string, plugins: Plugin[]) {
   const plugin = hubEmail({ driver: "resend" })
-  // SAFETY: the hooks are functions in hubEmail. The test calls them the way Vite does.
   await (plugin.config as ConfigHook)({ root }, { command: "serve", mode: "development" })
   await (plugin.configResolved as ConfigResolvedHook)({ plugins, root })
   return plugin

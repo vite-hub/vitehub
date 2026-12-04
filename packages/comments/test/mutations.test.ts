@@ -20,7 +20,6 @@ async function setup(foreignKeys = false) {
   clients.push(client)
   await client.executeMultiple(commentsMigration)
   await client.execute(`PRAGMA foreign_keys = ${foreignKeys ? "ON" : "OFF"}`)
-  // SAFETY: libSQL implements the runtime SQLite database and atomic batch contract.
   const database = drizzle({ client }) as unknown as CommentsDatabase
   const onComment = vi.fn()
   const comments = defineComments({ onComment, subjects: [defineCommentSubject({ kind: "doc", scope: id => `doc:${id}` })] })
@@ -72,7 +71,7 @@ describe("concurrent Comments mutations", () => {
     expect(updated).toMatchObject({ status: "resolved", resolvedBy: grace, resolvedAt: expect.any(Number) })
     expect(updated?.messages).toHaveLength(2)
     expect(onComment).toHaveBeenCalledTimes(1)
-    expect(onComment).toHaveBeenCalledWith({ thread: expect.objectContaining({ id: thread.id, status: "resolved" }), message: reply, mentions: [] })
+    expect(onComment).toHaveBeenCalledWith({ thread: expect.objectContaining({ id: thread.id, status: "resolved" }), message: reply, mentions: [], waitUntil: expect.any(Function) })
   })
 
   it.each([[false, false], [false, true], [true, false], [true, true]])("rejects a reply when deletion wins, with foreign keys %s and allowResolved %s", async (foreignKeys, allowResolved) => {

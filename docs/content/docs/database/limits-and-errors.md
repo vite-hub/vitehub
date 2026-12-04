@@ -141,7 +141,7 @@ A warning, printed once per database when it opens. The Database Definition has 
 
 ### DATABASE_PGLITE_NOT_INSTALLED
 
-A Postgres Database runs on PGlite in development, and the app cannot load `@electric-sql/pglite`. It runs on PGlite when the Definition sets `driver: "pglite"`, or when it has no `connection.url` and no PG* variables. Install PGlite with `pnpm add -D @electric-sql/pglite`, or set `connection.url` to a Postgres server. See [Run Postgres locally with PGlite](/docs/database/postgres#run-postgres-locally-with-pglite).
+A Postgres Database runs on PGlite in development, and the app cannot load `@electric-sql/pglite`. It runs on PGlite when the Definition sets `driver: "pglite"`, or when `driver` is unset and there is no Hyperdrive binding, `connection.url`, or PG* variable. Install PGlite with `pnpm add -D @electric-sql/pglite`, or remove `driver: "pglite"` and set `connection.url` to a Postgres server. See [Run Postgres locally with PGlite](/docs/database/postgres#run-postgres-locally-with-pglite).
 
 ### DATABASE_NOT_FOUND
 
@@ -169,7 +169,7 @@ A migrations folder has the layout of Drizzle Kit 0.x, flat `.sql` files and `me
 
 ### DATABASE_MIGRATION_DATA_LOSS
 
-A pending migration drops a table, column, or schema, deletes every row of a table, or rebuilds a SQLite table without one of its columns. A table that an earlier pending migration created or dropped does not count, because it has no old rows. For PostgreSQL, this skip needs schema-qualified table names, and for `TRUNCATE`, `ONLY` on every target without `CASCADE`. After a SQLite temporary table is created, later losses stay in the check, because unqualified names can switch between temporary and permanent tables. `error.why` names each migration and statement.
+A pending migration drops a table, column, or schema, deletes every row of a table, or rebuilds a SQLite table without one of its columns. A table that an earlier pending migration created or dropped does not count, because it has no old rows. For PostgreSQL, a table name without a schema counts until the run drops or renames that table, or runs a statement that can change the search path (`SET`, `RESET`, `SELECT`, `DO`, `CALL`, a schema statement, or `CREATE TEMP TABLE`). `TRUNCATE` needs `ONLY` on every target without `CASCADE`. After a SQLite temporary table is created, later losses stay in the check, because unqualified names can switch between temporary and permanent tables. `error.why` names each migration and statement.
 
 Run `vitehub database migrate --dry-run` to read the SQL. To keep the data, change the schema or edit the migration. To accept the loss, back up the data and run `vitehub database migrate --allow-data-loss`. With `migrateOnStart`, the server throws this at startup and handles no requests. Back up the data and set `migrateOnStart: { allowDataLoss: true }` to accept the loss, or start the built server once with `VITEHUB_DATABASE_ALLOW_DATA_LOSS=1`.
 
@@ -239,7 +239,7 @@ The options of `defineDatabase()`, or an object in them such as `schema`, `cloud
 
 ### DATABASE_INVALID_RELATIONS
 
-The `relations` of a Definition, a Nuxt layer, or a table contribution name a table that the merged database does not hold, or a table that a later Nuxt layer replaced. Drizzle builds SQL from the table objects in the relations, so they must be the tables of the database. Pass `defineRelations()` the same table objects as `schema`. When a layer replaces a table, define the relations of that table in the same layer.
+The `relations` of a Definition, a Nuxt layer, or a table contribution name a table that the merged database does not hold, or a table that a later Nuxt layer replaced. Drizzle builds SQL from the table objects in the relations, so they must be the tables of the database. Pass `defineRelations()` the same table objects as `schema`. When a layer replaces a table, define the relations of that table in the same layer. For a table that a plugin adds, such as an Auth table, pass the table that the plugin exports, not a copy.
 
 ### DATABASE_INVALID_REMOTE
 
@@ -313,7 +313,7 @@ ViteHub reads the `cloudflare` object from the source to write the D1 binding. W
 
 ### DATABASE_PGLITE_IN_BUILD
 
-A production build includes a Postgres Definition with `driver: "pglite"`. PGlite keeps its data in a local folder that one process opens, so production output does not include it. Remove `driver: "pglite"` and set `connection.url`, for example to `process.env.DATABASE_URL`. In development, a Postgres Database without a URL still runs on PGlite.
+A production build includes a Postgres Definition with `driver: "pglite"`. PGlite keeps its data in a local folder that one process opens, so production output does not include it. Remove `driver: "pglite"` and set `connection.url`, for example to `process.env.DATABASE_URL`. In development, an unset `driver` still allows the PGlite fallback when there is no Hyperdrive binding, URL, or PG* variable.
 
 ### DATABASE_PROVISION_FAILED
 

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { viteHubPageToolsIndexHtml } from "../src/build/page-tools.ts"
 import { hasViteHubPageToolsHint, injectPageToolsLoader, installViteHubPageTools, registerViteHubPageAccount, registerViteHubPageTool, respondViteHubPageSession, scriptNonce, viteHubPageSessionHandler, viteHubPageToolAllows } from "../src/runtime/page-tools.ts"
-import { readViteHubPageSession, viteHubPageToolsInlineScript, viteHubPageToolsLoader } from "../src/runtime/page-tools-shared.ts"
+import { readViteHubPageSession, viteHubPageSessionHandoffKey, viteHubPageSessionHandoffScript, viteHubPageToolsInlineScript, viteHubPageToolsLoader } from "../src/runtime/page-tools-shared.ts"
 
 import type { IncomingMessage } from "node:http"
 
@@ -352,7 +352,6 @@ describe("installViteHubPageTools on Nitro 3", () => {
 
   it("removes validators from the Node.js request of srvx and passes that same request on", async () => {
     const headers = { host: "site.test", accept: "text/html", "if-none-match": '"page"', "if-modified-since": "Mon, 02 Nov 2026 12:00:00 GMT" }
-    // SAFETY: srvx reads only these fields of a Node.js request that has no body.
     const request = new NodeRequest({ req: { method: "GET", url: "/guide/", headers, rawHeaders: Object.entries(headers).flat() } as unknown as IncomingMessage })
     const app = conditionalApp()
     const page = await app.fetch(request)
@@ -461,6 +460,196 @@ describe("installViteHubPageTools on Nitro 3", () => {
     for (const path of ["/_vitehub/content", "/api/x"]) {
       expect(await (await app.fetch(new Request(`http://site.test${path}?vitehub`))).text()).toBe("<html><body>Page</body></html>")
     }
+  })
+})
+
+describe("the session in the page", () => {
+  const lazyConsole: ViteHubPageTool = { ...pill, allowed: async ({ request }) => request.headers.get("cookie")?.includes("person=ada") ? "lazy" : false }
+  const policy = "script-src 'strict-dynamic' 'nonce-n1'"
+
+  function sessionApp(options: { render?: number, headers?: Record<string, string>, rules?: Record<string, unknown>, tools?: ViteHubPageTool[], copy?: boolean, handoff?: boolean, answer?: (request: Request) => Promise<Response> } = {}) {
+    const app = {
+      asked: [] as Request[],
+      async fetch(request: Request): Promise<Response> {
+        if (options.copy) request = new Request(request)
+        Reflect.set(request, "context", { nitro: { errors: [] }, ...(options.rules ? { routeRules: options.rules } : {}) })
+        if (new URL(request.url).pathname === "/_vitehub/page/tools") {
+          app.asked.push(request)
+          return await (options.answer ?? (async (inner: Request) => await respondViteHubPageSession(app, inner)))(request)
+        }
+        await new Promise(resolve => setTimeout(resolve, options.render ?? 20))
+        return new Response("<html><body>Page</body></html>", { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": policy, ...options.headers } })
+      },
+    }
+    for (const tool of options.tools ?? [comments, lazyConsole]) registerViteHubPageTool(app, tool)
+    installViteHubPageTools(app)
+    if (options.handoff !== false) installViteHubPageTools(app, { sessionHandoff: true })
+    return app
+  }
+
+  function navigation(cookie: string | undefined, path = "/pricing"): Request {
+    return new Request(`http://site.test${path}`, { headers: { accept: "text/html,application/xhtml+xml;q=0.9", "sec-fetch-site": "cross-site", ...(cookie ? { cookie } : {}) } })
+  }
+
+  const loader = loaderTag.replace(" data-vitehub", ' nonce="n1" data-vitehub')
+
+  it("keeps the browser request by default even if every tool would allow the navigation credentials", async () => {
+    const app = sessionApp({ handoff: false })
+    expect(await (await app.fetch(navigation("person=ada; vitehub-tools=1"))).text()).toBe(`<html><body>Page${loader}</body></html>`)
+    expect(app.asked).toHaveLength(0)
+  })
+
+  it("asks for the same explicit tool as the loader", async () => {
+    const app = sessionApp()
+    const html = await (await app.fetch(navigation("person=ada", "/pricing?vitehub=comments"))).text()
+    expect(app.asked[0]?.url).toBe("http://site.test/_vitehub/page/tools?page=%2Fpricing&open=comments")
+    expect(html).toContain('"open":"comments"')
+  })
+
+  it("hands the allowed tools to the loader in an inline script with the page's nonce, and preloads only the eager ones", async () => {
+    const app = sessionApp()
+    const page = await app.fetch(navigation("person=ada; vitehub-tools=1"))
+    const handoff = {
+      route: "/_vitehub/page/tools",
+      page: "/pricing",
+      session: { tools: [{ id: "comments", label: "COMMENTS", icon: "i-lucide-comments", script: "/comments.js" }, { id: "console", label: "CONSOLE", icon: "i-lucide-console", script: "/console.js", lazy: true, hotkey: "k" }] },
+    }
+    expect(page.headers.get("cache-control")).toBe("private, no-store")
+    const html = await page.text()
+    expect(html).toBe(`<html><body>Page${viteHubPageSessionHandoffScript(handoff, "n1")}<link rel="modulepreload" href="/comments.js" nonce="n1">${loader}</body></html>`)
+    expect(app.asked).toHaveLength(1)
+    const asked = app.asked[0]!
+    expect(asked.url).toBe("http://site.test/_vitehub/page/tools?page=%2Fpricing")
+    expect([asked.headers.get("cookie"), asked.headers.get("accept"), asked.headers.get("sec-fetch-site")]).toEqual(["person=ada; vitehub-tools=1", "application/json", "same-origin"])
+
+    const script = /<script nonce="n1">(.*?)<\/script>/.exec(html)![1]!
+    const key = Symbol.for(viteHubPageSessionHandoffKey)
+    try {
+      new Function(script)()
+      expect(Reflect.get(globalThis, key)).toEqual(handoff)
+    }
+    finally { Reflect.deleteProperty(globalThis, key) }
+  })
+
+  it("keeps markup in tool fields inside the handoff script", () => {
+    const script = viteHubPageSessionHandoffScript({ route: "/r", page: "/p", session: { tools: [{ id: "x", label: "</script><script>alert(1)</script>\u2028", icon: "", script: "/x.js" }] } })
+    expect(script.match(/<\/script>/g)).toHaveLength(1)
+    expect(script).not.toContain("\u2028")
+  })
+
+  it("gives no session and no preload to a visitor that every tool denies, or to an anonymous visitor", async () => {
+    const denied = sessionApp()
+    expect(await (await denied.fetch(navigation("person=cy; vitehub-tools=1"))).text()).toBe(`<html><body>Page${loader}</body></html>`)
+    expect(denied.asked).toHaveLength(1)
+
+    const anonymous = sessionApp()
+    expect(await (await anonymous.fetch(navigation(undefined, "/pricing?vitehub"))).text()).toBe(`<html><body>Page${loader}</body></html>`)
+    expect(anonymous.asked).toHaveLength(0)
+  })
+
+  it.each([
+    { "cache-control": "public, max-age=0, s-maxage=60" },
+    { "cache-control": "public" },
+    { "cdn-cache-control": "max-age=60" },
+    { "cloudflare-cdn-cache-control": "max-age=60" },
+    { "surrogate-control": "max-age=60" },
+  ])("never hands a session in a page that a shared cache may store (%j)", async (headers) => {
+    const app = sessionApp({ headers })
+    expect(await (await app.fetch(navigation("person=ada; vitehub-tools=1"))).text()).toBe(`<html><body>Page${loader}</body></html>`)
+  })
+
+  it.each([
+    { isr: 60 },
+    { isr: true },
+    { swr: 60 },
+    { cache: { maxAge: 60 } },
+    { prerender: true },
+  ])("never hands a session in a page whose route rules let a host or Nitro share it (%j)", async (rules) => {
+    const app = sessionApp({ rules })
+    expect(await (await app.fetch(navigation("person=ada; vitehub-tools=1"))).text()).toBe(`<html><body>Page${loader}</body></html>`)
+  })
+
+  it("hands the session in a page whose route rules share nothing, and none when Nitro did not handle the request itself", async () => {
+    const app = sessionApp({ rules: { isr: false, cache: false, headers: { "x-frame-options": "DENY" } } })
+    expect(await (await app.fetch(navigation("person=ada; vitehub-tools=1"))).text()).toContain(`Symbol.for(${JSON.stringify(viteHubPageSessionHandoffKey)})`)
+
+    const copied = sessionApp({ copy: true })
+    expect(await (await copied.fetch(navigation("person=ada; vitehub-tools=1"))).text()).toBe(`<html><body>Page${loader}</body></html>`)
+  })
+
+  it.each([
+    { "netlify-cdn-cache-control": "public, max-age=60" },
+    { "vercel-cdn-cache-control": "max-age=60" },
+  ])("never hands a session in a page with a host's CDN cache header (%j)", async (headers) => {
+    const app = sessionApp({ headers })
+    expect(await (await app.fetch(navigation("person=ada; vitehub-tools=1"))).text()).toBe(`<html><body>Page${loader}</body></html>`)
+  })
+
+  it("gives the visitor checks the host's request context of the navigation, such as Cloudflare's cf", async () => {
+    const certificate = { certPresented: "1", certVerified: "SUCCESS" }
+    const seen: unknown[] = []
+    const verified: ViteHubPageTool = { ...comments, allowed: async ({ request }) => {
+      const cf: unknown = Reflect.get(request, "cf")
+      seen.push(cf)
+      return cf !== null && typeof cf === "object" && Reflect.get(Reflect.get(cf, "tlsClientAuth") ?? {}, "certVerified") === "SUCCESS"
+    } }
+    const app = sessionApp({ tools: [verified] })
+    const request = navigation("person=ada; vitehub-tools=1")
+    Object.defineProperty(request, "cf", { value: { tlsClientAuth: certificate } })
+    const html = await (await app.fetch(request)).text()
+    expect(seen).toEqual([{ tlsClientAuth: certificate }])
+    expect(html).toContain(`Symbol.for(${JSON.stringify(viteHubPageSessionHandoffKey)})`)
+  })
+
+  it("hands a complete session that leaves out the tools and the account this visitor may not use, as the session route answers it", async () => {
+    const app = sessionApp({ tools: [comments, pill, tool("content", ["ada"])] })
+    registerViteHubPageAccount(app, async ({ request }) => request.headers.get("cookie")?.includes("person=ada") ? { name: "Ada", signOut: "/api/auth/sign-out" } : undefined)
+    const html = await (await app.fetch(navigation("person=ben; vitehub-tools=1"))).text()
+    const route = await (await respondViteHubPageSession(app, new Request("http://site.test/_vitehub/page/tools?page=%2Fpricing", { headers: { cookie: "person=ben; vitehub-tools=1" } }))).json()
+    expect(route).toEqual({ tools: [{ id: "comments", label: "COMMENTS", icon: "i-lucide-comments", script: "/comments.js" }] })
+    expect(html).toBe(`<html><body>Page${viteHubPageSessionHandoffScript({ route: "/_vitehub/page/tools", page: "/pricing", session: route }, "n1")}<link rel="modulepreload" href="/comments.js" nonce="n1">${loader}</body></html>`)
+  })
+
+  it.each([
+    ["a visitor check throws", (app: object) => registerViteHubPageTool(app, { ...pill, allowed: async () => { throw new Error("down") } })],
+    ["the account reader throws", (app: object) => registerViteHubPageAccount(app, async () => { throw new Error("down") })],
+  ])("leaves the session to the loader when %s", async (_case, fail) => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const app = sessionApp({ tools: [comments] })
+    fail(app)
+    expect(await (await app.fetch(navigation("person=ada; vitehub-tools=1"))).text()).toBe(`<html><body>Page${loader}</body></html>`)
+    expect(app.asked).toHaveLength(1)
+  })
+
+  it("leaves the session to the loader when the server's request may differ from the browser's", async () => {
+    const proxied = sessionApp()
+    const request = new Request("http://site.test/pricing", { headers: { accept: "text/html", cookie: "person=ada; vitehub-tools=1", "x-forwarded-proto": "https" } })
+    expect(await (await proxied.fetch(request)).text()).toBe(`<html><body>Page${loader}</body></html>`)
+    expect(proxied.asked).toHaveLength(0)
+  })
+
+  it.each([
+    ["never answers", () => new Promise<Response>(() => {})],
+    ["throws", async () => { throw new Error("down") }],
+    ["answers 500", async () => Response.json({}, { status: 500 })],
+    ["answers 202", async () => Response.json({ tools: [comments, pill] }, { status: 202 })],
+    ["answers without a completion header", async () => Response.json({ tools: [{ id: "comments", label: "COMMENTS", icon: "i-lucide-comments", script: "/comments.js" }] })],
+    ["answers no JSON", async () => new Response("<html>", { headers: { "content-type": "text/html" } })],
+  ])("sends the whole page without the session when the session route %s", async (_case, answer) => {
+    const app = sessionApp({ answer })
+    const started = performance.now()
+    const html = await (await app.fetch(navigation("person=ada; vitehub-tools=1"))).text()
+    expect(performance.now() - started).toBeLessThan(1000)
+    expect(html).toBe(`<html><body>Page${loader}</body></html>`)
+    expect(app.asked).toHaveLength(1)
+  })
+
+  it("sends the page as soon as it renders, even before the session route answers", async () => {
+    const answer = Promise.withResolvers<Response>()
+    const app = sessionApp({ render: 0, answer: async () => await answer.promise })
+    const html = await (await app.fetch(navigation("person=ada; vitehub-tools=1"))).text()
+    expect(html).toBe(`<html><body>Page${loader}</body></html>`)
+    answer.resolve(Response.json({ tools: [{ id: "comments", script: "/comments.js" }] }))
   })
 })
 

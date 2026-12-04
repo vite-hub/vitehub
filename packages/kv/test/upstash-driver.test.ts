@@ -46,7 +46,6 @@ it("gets and deletes through the asynchronous unstorage Upstash client", async (
 it.each(["null", "123456", '"123"', '{"singleUse": true}'])("preserves stored text %s through the real Upstash client", async (value) => {
   const data = new Map<string, string>()
   vi.stubGlobal("fetch", vi.fn(async (_url: unknown, init: RequestInit) => {
-    // SAFETY: The real Redis client sends a JSON command array to this offline REST fixture.
     const [command, key, text] = JSON.parse(String(init.body)) as string[]
     let result: string | null = data.get(key!) ?? null
     if (command === "set") {

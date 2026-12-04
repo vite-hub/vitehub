@@ -4,17 +4,18 @@ import { readNuxtConfig } from "../shared/nuxt-config.ts"
 import { nuxtServerLayout } from "../shared/nuxt-server-layout.ts"
 import { allowsNuxt5 } from "../shared/nuxt-version.ts"
 import { editPackageJson } from "../shared/package-json.ts"
-import { editConfig, moduleName, readDatabaseOptions, readHub } from "./config.ts"
-import { casingFollowUp, findLayerSchemas, moveSchema } from "./database.ts"
+import { appFeatures, editConfig, moduleName, readDatabaseOptions, readHub } from "./config.ts"
+import { findLayerSchemas, movePostgresMigrations, moveSchema } from "./database.ts"
 import { findRedisKVSource } from "./kv-env.ts"
 import { rewriteSources } from "./sources.ts"
 import { findNuxtHubModuleFollowUps } from "./modules.ts"
+import { inspectPackageLayers } from "./package-layers.ts"
 import { findGlobalH3Overrides } from "./overrides.ts"
 import { findWranglerFile, planWrangler, readCloudflareResourceOptions } from "./wrangler.ts"
 
 import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from "../types.ts"
 import type { Dialect, HubDatabaseOptions } from "./config.ts"
-import type { SchemaMove } from "./database.ts"
+import type { MigrationsMove, SchemaMove } from "./database.ts"
 
 /**
  * The Drizzle ORM and Kit versions that `@vite-hub/database` accepts. Not `^1.0.0-rc.5`: Drizzle publishes snapshot
@@ -32,14 +33,22 @@ function runner(installCommand: string): string {
 
 type DatabasePlan = HubDatabaseOptions & { dialect: Dialect }
 
-function dataFollowUps(run: string, input: { database?: DatabasePlan, d1: boolean, kv: boolean, blob: boolean, cloudflare: boolean, kvBinding: string }): FollowUp[] {
+function dataFollowUps(run: string, input: { database?: DatabasePlan, migrations?: MigrationsMove, d1: boolean, kv: boolean, blob: boolean, cloudflare: boolean, kvBinding: string }): FollowUp[] {
   const followUps: FollowUp[] = []
   if (input.database) {
     const postgres = input.database.dialect === "postgresql"
-    followUps.push(
-      postgres
-        ? { message: "Back up the existing database and stop the app. For local PGlite, copy NuxtHub's .data/db/pglite folder to ViteHub's default location with `mkdir -p .vitehub/data/database && cp -R .data/db/pglite .vitehub/data/database/pglite`." }
-        : { message: "Back up the existing database and stop the app. For local SQLite, copy NuxtHub's .data/db/sqlite.db to ViteHub's default location with `mkdir -p .vitehub/data/database && cp .data/db/sqlite.db .vitehub/data/database/sqlite.db`, together with its -wal and -shm files if they exist." },
+    if (postgres) {
+      followUps.push(
+        { message: "Before starting the ViteHub app, set vitehub: { database: { migrateOnStart: false } }. In each Nuxt environment override that sets vitehub.database to true, replace true with { migrateOnStart: false } as well. Keep startup migrations off until the dry run shows only new migrations." },
+        { message: "Back up the existing database and stop the app. For local PGlite, use pgDump with NuxtHub's PGlite version on .data/db/pglite, include _hub_migrations, and restore into a fresh database at .vitehub/data/database/pglite. See https://pglite.dev/docs/upgrade." },
+        ...(input.migrations?.followUps ?? []),
+        { message: "Keep NuxtHub's migration files. The codemod only scans server/db/migrations/. Check hub.db.migrationsDirs, Nuxt layers, and hub:db:migrations:dirs hooks for additional history. Bring over the existing Postgres SQL with the names that _hub_migrations lists and preserve the Drizzle journal and snapshots in meta/. Reconcile these files in the migrations folder of your Database Definition without overwriting existing history. Move any leading -- nuxthub:no-transaction marker to the first line as -- vitehub:no-transaction. Do not write a baseline." },
+        { message: `Run \`${run} vitehub database up\` to convert flat SQL files to migration folders. If the target already contains converted migration folders, back them up and keep them separate during conversion, then reconcile the converted history with them.` },
+        { message: `ViteHub reads NuxtHub's _hub_migrations table and does not run the migrations that it lists again. Run \`${run} vitehub database migrate --dry-run\` and check that only new migrations are pending. Then run \`${run} vitehub database migrate\`.` },
+      )
+    }
+    else followUps.push(
+      { message: "Back up the existing database and stop the app. For local SQLite, copy NuxtHub's .data/db/sqlite.db to ViteHub's default location with `mkdir -p .vitehub/data/database && cp .data/db/sqlite.db .vitehub/data/database/sqlite.db`, together with its -wal and -shm files if they exist." },
       { message: `Create the migration baseline with \`${run} vitehub database generate --name baseline\`. It writes server/databases/default/migrations/. Do not copy NuxtHub's server/db/migrations/ there.` },
       { message: "Compare the baseline SQL with the existing tables, columns, indexes, and constraints. When they match, add IF NOT EXISTS to each CREATE statement in the baseline folder's migration.sql, for example `CREATE TABLE IF NOT EXISTS`. The baseline then changes nothing in the existing database and creates the schema in a new one. Keep the folder name and snapshot.json." },
       input.d1
@@ -49,7 +58,7 @@ function dataFollowUps(run: string, input: { database?: DatabasePlan, d1: boolea
     // NuxtHub applied migrations during the build, except on D1. ViteHub never migrates during the build.
     if (input.database.migrationsDuringBuild && !input.d1) {
       followUps.push(postgres
-        ? { message: `NuxtHub applied migrations during the build. ViteHub applies Postgres migrations when a Node server starts, with database.migrateOnStart. Until the baseline is in place, set vitehub: { database: { migrateOnStart: false } }. On other hosts, run \`${run} vitehub database migrate\` before each deploy. See https://vitehub.dev/docs/database/migrations#migrate-when-the-server-starts.` }
+        ? { message: `NuxtHub applied migrations during the build. After you verify the migration history, you can turn startup migrations back on for your Node server. On other hosts, run \`${run} vitehub database migrate\` before each deploy. See https://vitehub.dev/docs/database/migrations#migrate-when-the-server-starts.` }
         : { message: `NuxtHub applied migrations during the build. ViteHub does not migrate SQLite on its own. Run \`${run} vitehub database migrate\` before each deploy, or set vitehub: { database: { migrateOnStart: true } } for a Node server. See https://vitehub.dev/docs/database/migrations#migrate-when-the-server-starts.` })
     }
   }
@@ -68,7 +77,7 @@ function dataFollowUps(run: string, input: { database?: DatabasePlan, d1: boolea
 async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<CodemodResult> {
   const config = await readNuxtConfig(cwd)
   const plan = readHub(config, await findRedisKVSource(cwd, config.fileName, config.code))
-  const { features } = plan
+  const features = appFeatures(plan)
   const wranglerFile = findWranglerFile(cwd)
   const configResult = editConfig(config, plan, wranglerFile, await readCloudflareResourceOptions(cwd, wranglerFile, plan.bindings))
   const cloudflare = configResult.host === "cloudflare"
@@ -76,9 +85,12 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
 
   let schema: SchemaMove | undefined
   const database: DatabasePlan | undefined = features.database ? { dialect: features.database, ...readDatabaseOptions(config, features.database) } : undefined
+  const packageLayers = await inspectPackageLayers(dependencyRoot, config, database)
   if (database) schema = await moveSchema(cwd, database.dialect, database)
+  let migrations: MigrationsMove | undefined
+  if (database?.dialect === "postgresql") migrations = await movePostgresMigrations(cwd, schema?.definition === true)
   const skip = new Set([config.fileName, ...(schema?.moved.values() ?? [])])
-  const sources = await rewriteSources({ cwd, features, schema, skip, layout: await nuxtServerLayout(cwd, config) })
+  const sources = await rewriteSources({ cwd, features, schema, skip, packageLayers: packageLayers.directories, layout: await nuxtServerLayout(cwd, config) })
 
   const enabled = (["database", "kv", "blob", "cache"] as const).filter(id => Boolean(features[id]))
   const packageResult = await editPackageJson(cwd, packageJson.version, {
@@ -90,27 +102,30 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
   const run = runner(packageResult.installCommand)
 
   const databaseCodeFollowUps = database
-    ? [...casingFollowUp(database, database.dialect), ...await findLayerSchemas(cwd, config, database.dialect)]
+    ? await findLayerSchemas(cwd, config, database.dialect, database.casing)
     : []
 
   const edits: FileEdit[] = [{ path: config.fileName, before: config.code, after: configResult.code }]
   if (packageResult.edit) edits.push(packageResult.edit)
   if (wrangler.edit) edits.push(wrangler.edit)
-  edits.push(...(schema?.edits ?? []), ...sources.edits)
+  edits.push(...(schema?.edits ?? []), ...(migrations?.edits ?? []), ...sources.edits)
 
   const notes = [
     await allowsNuxt5(cwd)
       ? "NuxtHub auto-imported kv, blob, db, and schema in server code. Nuxt 5 turns server auto-imports off, so the codemod imports them from vite-hub/* in each server file. Set experimental: { nitroAutoImports: true } in nuxt.config to auto-import them again."
       : "NuxtHub auto-imported kv, blob, db, and schema in server code. The codemod imports them from vite-hub/* in each server file, so the files keep working on Nuxt 5, which turns server auto-imports off.",
-    "Local data stays in .data/. ViteHub reads .vitehub/data/. The follow-ups list the commands that copy it.",
+    database?.dialect === "postgresql"
+      ? "Local data stays in .data/. ViteHub reads .vitehub/data/. See the follow-ups for how to transfer it."
+      : "Local data stays in .data/. ViteHub reads .vitehub/data/. The follow-ups list the commands that copy it.",
   ]
-  if (features.database) notes.push("NuxtHub's server/db/migrations/ stays in place for reference. ViteHub writes new migrations to server/databases/default/migrations/ and does not apply them during dev or build. Delete the old folder after the baseline.")
+  if (migrations?.moved) notes.push("NuxtHub's Postgres migrations moved to server/databases/default/migrations/ with the names that _hub_migrations lists. ViteHub writes new migrations there too and does not apply them during dev or build.")
+  else if (database?.dialect === "sqlite") notes.push("NuxtHub's server/db/migrations/ stays in place for reference. ViteHub writes new migrations to server/databases/default/migrations/ and does not apply them during dev or build. Delete the old folder after the baseline.")
   if (features.cache) notes.push("Cached handlers come from Nitro and use the cache store of cache: true. In Nitro 3, import defineCachedHandler() (formerly cachedEventHandler()) and defineCachedFunction() from nitro/cache.")
   return {
-    summary: `moved ${enabled.length ? enabled.join(", ") : "no features"} from hub to vitehub${configResult.host ? ` with host "${configResult.host}"` : ""}, rewrote ${sources.imports} import${sources.imports === 1 ? "" : "s"} and ${sources.calls} KV and Blob call${sources.calls === 1 ? "" : "s"}${schema?.moved.size ? `, and moved the schema to server/databases/default/` : ""}.`,
+    summary: `moved ${enabled.length ? enabled.join(", ") : "no features"} from hub to vitehub${configResult.host ? ` with host "${configResult.host}"` : ""}, rewrote ${sources.imports} import${sources.imports === 1 ? "" : "s"} and ${sources.calls} KV and Blob call${sources.calls === 1 ? "" : "s"}${schema?.moved.size ? `, and moved the schema to server/databases/default/` : ""}${migrations?.moved ? ` with ${migrations.files} Postgres migration${migrations.files === 1 ? "" : "s"}` : ""}.`,
     edits,
     requiresNitro3: true,
-    followUps: [...configResult.followUps, ...await findGlobalH3Overrides(cwd), ...await findNuxtHubModuleFollowUps(cwd, config, dependencyRoot), ...wrangler.followUps, ...(schema?.followUps ?? []), ...databaseCodeFollowUps, ...sources.followUps, ...dataFollowUps(run, { database, d1: wrangler.d1, kv: features.kv && !configResult.redisKV, blob: features.blob, cloudflare, kvBinding: configResult.written.kv?.binding ?? "KV" })],
+    followUps: [...configResult.followUps, ...await findGlobalH3Overrides(cwd), ...await findNuxtHubModuleFollowUps(cwd, config, dependencyRoot, database?.dialect === "postgresql"), ...wrangler.followUps, ...(schema?.followUps ?? []), ...databaseCodeFollowUps, ...packageLayers.followUps, ...sources.followUps, ...dataFollowUps(run, { database, migrations, d1: wrangler.d1, kv: features.kv && !configResult.redisKV, blob: features.blob, cloudflare, kvBinding: configResult.written.kv?.binding ?? "KV" })],
     notes,
     nextSteps: [
       `Run \`${packageResult.installCommand}\` to install ${packageResult.installs} and remove ${moduleName}.`,

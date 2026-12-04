@@ -17,7 +17,7 @@ import { readMigrationPlan } from "../src/internal/migration-plan.ts"
 import { createTestDatabaseClient } from "../src/runtime/test-database.ts"
 
 import type { InArgs } from "@libsql/client"
-import type { ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
+import type { DatabaseSchemaSource, ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
 
 const tempDirs: string[] = []
 
@@ -124,12 +124,23 @@ async function createProject() {
     migrationsDir: join(rootDir, "migrations"),
     name: "default",
   } as ResolvedDrizzleDatabaseConfig
+  const schemaSources: DatabaseSchemaSource[] = []
   const contributor = createDbCliContributor(undefined, () => ({
     databaseNames: ["default"],
     databases: { default: database },
+    definitions: [{ name: "default", schemaSources }],
     generatedDrizzleConfigFile: join(rootDir, "drizzle.config.ts"),
     rootDir,
+    tableContributionsByDatabase: {},
   }) as unknown as ResolvedDBViteConfig)!
+
+  async function declareNotes() {
+    const handler = join(rootDir, "database.ts")
+    const core = database.dialect === "sqlite" ? "sqlite-core" : "pg-core"
+    const table = database.dialect === "sqlite" ? "sqliteTable" : "pgTable"
+    await writeFile(handler, `import { integer, ${table} } from 'drizzle-orm/${core}'\nexport default { schema: { notes: ${table}('notes', { id: integer('id').primaryKey() }) } }\n`)
+    schemaSources.push({ handler })
+  }
 
   async function run(feature: "generate" | "migrate" | "reset" | "up", args: string[] = [], env: NodeJS.ProcessEnv = process.env, spawn: typeof realSpawn = realSpawn) {
     const stdout = { write: vi.fn() }
@@ -150,7 +161,7 @@ async function createProject() {
     }
   }
 
-  return { columns, database, rootDir, run, writeSchema: (columns: string[]) => writeFile(join(rootDir, "schema.ts"), notesSchema(columns)) }
+  return { columns, database, declareNotes, rootDir, run, writeSchema: (columns: string[]) => writeFile(join(rootDir, "schema.ts"), notesSchema(columns)) }
 }
 
 const drizzleKit0xFixture = join(import.meta.dirname, "fixtures/drizzle-kit-0x-migrations")
@@ -238,6 +249,85 @@ describe("vitehub database up", () => {
     // Without the conversion, Drizzle Kit writes a migration that rebuilds `members` with `email` UNIQUE.
     await expect(migrationTags(migrationsDir)).resolves.toEqual(tags)
     expect(converted.stdout).toContain("[vitehub] Database \"default\": the snapshots record 1 unique index of `.unique()` columns as UNIQUE constraints")
+  }, 120_000)
+
+  it.each(["sqlite", "postgresql"] as const)("keeps the %s columns of a NuxtHub app with hub.db.casing, once the codemod moves the casing to each table", async (dialect) => {
+    const project = await createProject()
+    if (dialect === "postgresql") {
+      Object.assign(project.database, { connection: undefined, dialect })
+      await writeFile(join(project.rootDir, "drizzle.config.ts"), "export default { dialect: 'postgresql', out: './migrations', schema: './schema.ts' }\n")
+    }
+    const migrationsDir = project.database.migrationsDir
+    await cp(join(import.meta.dirname, dialect === "sqlite" ? "fixtures/drizzle-kit-0x-casing" : "fixtures/drizzle-kit-0x-casing-postgres"), migrationsDir, { recursive: true })
+    const laterSql = 'ALTER TABLE "users" ADD CONSTRAINT "users_displayName_unique" UNIQUE("display_name");\n'
+    if (dialect === "postgresql") {
+      const metadata = join(migrationsDir, "meta")
+      const initial = JSON.parse(await readFile(join(metadata, "0000_snapshot.json"), "utf8")) as {
+        id: string
+        tables: Record<"public.users", { uniqueConstraints: Record<string, { name: string, nullsNotDistinct: boolean, columns: string[] }> }>
+      }
+      const later = { ...initial, id: "f616332b-272c-4501-9710-d607469ee93b", prevId: initial.id }
+      later.tables["public.users"].uniqueConstraints.users_displayName_unique = {
+        name: "users_displayName_unique",
+        nullsNotDistinct: false,
+        columns: ["display_name"],
+      }
+      await writeFile(join(metadata, "0001_snapshot.json"), JSON.stringify(later))
+      const journalPath = join(metadata, "_journal.json")
+      const journal = JSON.parse(await readFile(journalPath, "utf8")) as { entries: [{ idx: number, version: string, when: number, tag: string, breakpoints: boolean }] }
+      journal.entries.push({ ...journal.entries[0], idx: 1, when: journal.entries[0].when + 1_000, tag: "0001_add_unique" })
+      await writeFile(journalPath, JSON.stringify(journal))
+      await writeFile(join(migrationsDir, "0001_add_unique.sql"), laterSql)
+    }
+    await writeFile(join(project.rootDir, "schema.ts"), [
+      `import { index, integer, snakeCase, text } from 'drizzle-orm/${dialect === "sqlite" ? "sqlite" : "pg"}-core'`,
+      `export const users = snakeCase.table('users', { id: integer().primaryKey(), displayName: text().notNull()${dialect === "postgresql" ? ".unique()" : ""}, emailAddress: text().notNull().unique(), legacyId: text('legacyId') })`,
+      "export const posts = snakeCase.table('posts', { id: integer().primaryKey(), authorId: integer().notNull().references(() => users.id), postTitle: text() }, table => [index('posts_author_idx').on(table.authorId)])",
+      "",
+    ].join("\n"))
+
+    await expect(project.run("up")).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    const tags = await migrationTags(migrationsDir)
+    if (dialect === "postgresql") {
+      expect(tags).toHaveLength(2)
+      await expect(readFile(join(migrationsDir, tags[1]!, "migration.sql"), "utf8")).resolves.toBe(laterSql)
+      const later = JSON.parse(await readFile(join(migrationsDir, tags[1]!, "snapshot.json"), "utf8")) as unknown
+      expect(later).toMatchObject({ deltas: expect.arrayContaining([expect.objectContaining({ row: expect.objectContaining({ name: "users_displayName_unique", nameExplicit: false }) })]) })
+    }
+    const generated = await project.run("generate")
+    expect(generated.exitCode, `${generated.stdout}\n${generated.stderr}`).toBe(0)
+    await expect(migrationTags(migrationsDir)).resolves.toEqual(tags)
+  }, 120_000)
+
+  it.each([
+    ["the key", "emailAddress: text().notNull().unique()"],
+    ["a pinned name", "emailAddress: text().notNull().unique('users_emailAddress_unique')"],
+  ])("repairs Postgres folders that drizzle-kit up converted with cased unique names, for a schema with %s", async (_, emailAddress) => {
+    const project = await createProject()
+    Object.assign(project.database, { connection: undefined, dialect: "postgresql" })
+    await writeFile(join(project.rootDir, "drizzle.config.ts"), "export default { dialect: 'postgresql', out: './migrations', schema: './schema.ts' }\n")
+    const migrationsDir = project.database.migrationsDir
+    await cp(join(import.meta.dirname, "fixtures/drizzle-kit-0x-casing-postgres"), migrationsDir, { recursive: true })
+    await writeFile(join(project.rootDir, "schema.ts"), [
+      "import { index, integer, snakeCase, text } from 'drizzle-orm/pg-core'",
+      `export const users = snakeCase.table('users', { id: integer().primaryKey(), displayName: text().notNull(), ${emailAddress}, legacyId: text('legacyId') })`,
+      "export const posts = snakeCase.table('posts', { id: integer().primaryKey(), authorId: integer().notNull().references(() => users.id), postTitle: text() }, table => [index('posts_author_idx').on(table.authorId)])",
+      "",
+    ].join("\n"))
+    const kit = join(dirname(createRequire(import.meta.url).resolve("drizzle-kit")), "bin.js")
+    await expect(realSpawn(process.execPath, [kit, "up", "--dialect", "postgresql", "--out", migrationsDir], { cwd: project.rootDir })).resolves.toEqual({ exitCode: 0 })
+    await expect(project.run("up")).resolves.toMatchObject({ exitCode: 0, stdout: expect.stringContaining("already uses the layout of Drizzle Kit 1.0") })
+    const tags = await migrationTags(migrationsDir)
+
+    const generated = await project.run("generate")
+    expect(generated.exitCode, `${generated.stdout}\n${generated.stderr}`).toBe(0)
+    await expect(migrationTags(migrationsDir)).resolves.toEqual(tags)
+    expect(generated.stdout).toContain("[vitehub] Database \"default\": the snapshots mark 1 unique constraint name of Drizzle Kit 0.x as generated, so `generate` does not rename it: users_emailAddress_unique.")
+
+    const again = await project.run("generate")
+    expect(again).toMatchObject({ exitCode: 0 })
+    expect(again.stdout).not.toContain("unique constraint name")
+    await expect(migrationTags(migrationsDir)).resolves.toEqual(tags)
   }, 120_000)
 
   it("repairs folders that drizzle-kit up converted before ViteHub recorded the constraints, so generate keeps the tables", async () => {
@@ -902,6 +992,50 @@ describe("vitehub database migrate", () => {
     await expect(readFile(join(project.database.migrationsDir, pending, "migration.sql"), "utf8")).resolves.toBe(seed)
   }, 120_000)
 
+  it.each([
+    ["PGlite", { connection: undefined, dialect: "postgresql" }],
+    ["a Postgres URL", { connection: { url: "postgres://postgres:test@127.0.0.1:1/postgres" }, dialect: "postgresql" }],
+    ["SQLite", {}],
+    ["D1 over HTTP", { cloudflare: { binding: "DB", databaseId: "database-id", http: true } }],
+  ])("fails on %s when the Definition declares tables and no migration exists", async (_target, options) => {
+    const project = await createProject()
+    Object.assign(project.database, options)
+    await project.declareNotes()
+    const spawn = vi.fn(realSpawn)
+    const request = vi.fn<typeof fetch>()
+    vi.stubGlobal("fetch", request)
+
+    try {
+      for (const args of [[], ["--dry-run"], ["--allow-data-loss"]]) {
+        const missing = await project.run("migrate", args, {}, spawn)
+        expect(missing).toMatchObject({ exitCode: 1, stdout: "" })
+        expect(missing.stderr).toContain("DATABASE_MIGRATIONS_MISSING")
+        expect(missing.stderr).toContain(`${project.database.migrationsDir} has no migrations`)
+        expect(missing.stderr).toContain("\n  - notes")
+        expect(missing.stderr).toContain("Run `vitehub database generate`")
+        if (args.includes("--dry-run")) {
+          const unrelated = join(project.database.migrationsDir, project.database.cloudflare?.http ? "0000_init.sql" : "fixtures")
+          await mkdir(unrelated, { recursive: true })
+          await writeFile(join(unrelated, ".gitkeep"), "")
+        }
+        else await mkdir(project.database.migrationsDir, { recursive: true })
+      }
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
+    expect(spawn).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
+    expect(existsSync(join(project.rootDir, ".vitehub"))).toBe(false)
+  }, 120_000)
+
+  it("stays a no-op on PGlite when the Definition declares no tables and no migration exists", async () => {
+    const project = await createProject()
+    Object.assign(project.database, { connection: undefined, dialect: "postgresql" })
+
+    await expect(project.run("migrate", [], {})).resolves.toEqual({ exitCode: 0, stderr: "", stdout: "[vitehub] Database \"default\": migrations are up to date.\n" })
+  }, 120_000)
+
   it("migrates PGlite without drizzle-kit", async () => {
     const project = await createProject()
     Object.assign(project.database, { connection: undefined, dialect: "postgresql" })
@@ -924,6 +1058,52 @@ describe("vitehub database migrate", () => {
     await expect(project.run("migrate", ["--dry-run"], {}, spawn)).resolves.toMatchObject({ exitCode: 0, stdout: expect.stringContaining("(PGlite .vitehub/data/database/pglite): no pending migrations.") })
     expect(spawn).not.toHaveBeenCalled()
   }, 120_000)
+
+  it("applies a column drop on a new Postgres database when the same run created the table, and refuses it on a database that has the column", async () => {
+    const init = "CREATE TABLE \"account\" (\n\t\"id\" serial PRIMARY KEY,\n\t\"issuer\" text\n);\n"
+    const dropIssuer = "ALTER TABLE \"account\" DROP COLUMN \"issuer\";"
+    const accountColumns = "select column_name from information_schema.columns where table_name = 'account' order by ordinal_position"
+
+    const fresh = await createProject()
+    Object.assign(fresh.database, { connection: undefined, dialect: "postgresql" })
+    await folder(fresh.database.migrationsDir, "20260101000000_init", init)
+    await folder(fresh.database.migrationsDir, "20260102000000_drop_issuer", dropIssuer)
+    await expect(fresh.run("migrate", ["--dry-run"], {})).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    const migrated = await fresh.run("migrate", [], {})
+    expect(migrated).toMatchObject({ exitCode: 0, stderr: "" })
+    expect(migrated.stdout).toContain("[vitehub] Database \"default\": applied 20260102000000_drop_issuer.")
+    await expect(pgliteRows(fresh.rootDir, accountColumns)).resolves.toEqual([{ column_name: "id" }])
+
+    const existing = await createProject()
+    Object.assign(existing.database, { connection: undefined, dialect: "postgresql" })
+    await folder(existing.database.migrationsDir, "20260101000000_init", init)
+    await expect(existing.run("migrate", [], {})).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    await folder(existing.database.migrationsDir, "20260102000000_drop_issuer", dropIssuer)
+    const refused = await existing.run("migrate", [], {})
+    expect(refused.exitCode).toBe(1)
+    expect(refused.stderr).toContain("DATABASE_MIGRATION_DATA_LOSS")
+    expect(refused.stderr).toContain("20260102000000_drop_issuer: drops column \"issuer\" from \"account\"")
+    await expect(pgliteRows(existing.rootDir, accountColumns)).resolves.toEqual([{ column_name: "id" }, { column_name: "issuer" }])
+    await expect(existing.run("migrate", ["--allow-data-loss"], {})).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    await expect(pgliteRows(existing.rootDir, accountColumns)).resolves.toEqual([{ column_name: "id" }])
+  }, 120_000)
+
+  it.each(["drizzle-postgres", "node-postgres"] as const)("fails with `driver: \"%s\"` and no URL or PG* variable, and creates no PGlite folder", async (driver) => {
+    const project = await createProject()
+    Object.assign(project.database, { connection: undefined, dialect: "postgresql", driver })
+    await folder(project.database.migrationsDir, "20260101000000_init", "CREATE TABLE \"notes\" (\"id\" serial PRIMARY KEY NOT NULL);")
+    const spawn = vi.fn(realSpawn)
+
+    for (const args of [[], ["--dry-run"], ["--allow-data-loss"]]) {
+      const result = await project.run("migrate", args, {}, spawn)
+      expect(result.exitCode).toBe(1)
+      expect(result.stderr).toContain("DATABASE_MISSING_CONNECTION")
+      expect(result.stderr).toContain(`\`driver: "${driver}"\` turns the PGlite fallback off`)
+      expect(result.stderr).not.toContain("--allow-data-loss")
+    }
+    expect(spawn).not.toHaveBeenCalled()
+    expect(existsSync(join(project.rootDir, ".vitehub/data/database/pglite"))).toBe(false)
+  })
 
   it("shows and runs a `-- vitehub:no-transaction` migration outside a transaction on PGlite", async () => {
     const project = await createProject()
@@ -950,7 +1130,7 @@ describe("vitehub database migrate", () => {
     ])
   }, 120_000)
 
-  it("refuses conflicting generated PGlite migrations before writing a database", async () => {
+  it("refuses conflicting generated Postgres migrations before writing a database, on PGlite and on a server", async () => {
     const project = await createProject()
     Object.assign(project.database, { connection: undefined, dialect: "postgresql" })
     const kit = join(dirname(createRequire(import.meta.url).resolve("drizzle-kit")), "bin.js")
@@ -980,6 +1160,12 @@ describe("vitehub database migrate", () => {
     for (const args of [["--allow-data-loss"], ["--dry-run"], []]) {
       await expect(project.run("migrate", args, {})).resolves.toMatchObject({ exitCode: 1, stderr: expect.stringContaining("drizzle-kit check failed") })
       expect(existsSync(join(project.rootDir, ".vitehub/data/database/pglite"))).toBe(false)
+    }
+
+    const unreachableServer = "postgres://postgres:test@127.0.0.1:1/postgres"
+    Object.assign(project.database, { connection: { url: unreachableServer } })
+    for (const args of [["--allow-data-loss"], ["--dry-run"], []]) {
+      await expect(project.run("migrate", args, {})).resolves.toMatchObject({ exitCode: 1, stderr: expect.stringContaining("drizzle-kit check failed") })
     }
   }, 120_000)
 
@@ -1182,6 +1368,16 @@ describe("vitehub database migrate with an existing migrations table", () => {
 })
 
 describe("readMigrationPlan", () => {
+  it.each(["drizzle-postgres", "node-postgres"] as const)("returns a missing connection result for driver %s", async (driver) => {
+    const project = await createProject()
+    Object.assign(project.database, { connection: undefined, dialect: "postgresql", driver })
+
+    const [error, plan] = await readMigrationPlan(project.database, { env: {}, projectRoot: project.rootDir })
+
+    expect(error?.code).toBe("DATABASE_MISSING_CONNECTION")
+    expect(plan).toBeUndefined()
+  })
+
   async function d1Project() {
     const project = await createProject()
     await project.writeSchema(["title"])

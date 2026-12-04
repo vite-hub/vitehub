@@ -30,7 +30,6 @@ describe("ask.each keys", () => {
   it.each(invalidKeys)("rejects invalid key %s before building a question", (key) => {
     const question = vi.fn(() => ask.if("Continue?"))
 
-    // SAFETY: A JavaScript callback can return a value outside the declared string contract.
     expect(() => ask.each([key], { key: item => item as string, question }))
       .toThrow(expect.objectContaining({ code: "GATEWAYS_ASK_EACH_KEY_INVALID", message: "ask.each keys must be non-empty strings" }))
     expect(question).not.toHaveBeenCalled()
@@ -43,7 +42,6 @@ describe("ask.each keys", () => {
     const question = vi.fn(() => ask.if("Continue?"))
 
     for (const key of [new Proxy({}, { get }), revoked.proxy]) {
-      // SAFETY: These object keys test calls from JavaScript outside the string contract.
       expect(() => ask.each([key], { key: item => item as string, question }))
         .toThrow(expect.objectContaining({ code: "GATEWAYS_ASK_EACH_KEY_INVALID", message: "ask.each keys must be non-empty strings" }))
     }

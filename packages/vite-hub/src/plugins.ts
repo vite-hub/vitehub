@@ -43,6 +43,7 @@ import { readLinkedProject } from "./internal/linked-project.ts"
 import { agentChannelEnvPlugin } from "./agent-channel-env.ts"
 import { agentInvocationsVitePlugin } from "./agent-invocations-vite.ts"
 import { devDefinesVitePlugin } from "./dev-defines-vite.ts"
+import { nuxtLayersPlugin } from "./internal/nuxt-layers.ts"
 import { vitestInlinePlugin } from "./vitest-inline.ts"
 import { cloudflareNodeDevPlugin } from "./cloudflare-node-dev.ts"
 import { miniflareDevEnvPlugin } from "./miniflare-dev-env.ts"
@@ -1624,7 +1625,7 @@ function doctorPlugin(): Plugin {
  * turns KV on for the head commits of the Sources. See `withCmsPresetPlugins()`.
  */
 /** Builds the ViteHub plugin list for one resolved feature configuration. */
-function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boolean): PluginOption[] {
+function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boolean, layerAliases?: Readonly<Record<string, string>>): PluginOption[] {
   if (!options || typeof options !== "object") throw viteHubErrorDiagnostics.VITE_HUB_R0085({ message: "vitehub() requires an options object." })
   assertNoProviderKey(options)
   const host = resolveBuildHost(options.host)
@@ -1708,7 +1709,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     : []
   const consoleSections = resolveConsoleSectionIds({ ...options, env: options.env !== false, blob: blobEnabled, sandboxTask: sandboxTaskEnabled })
   // `.template.md` imports work when the app installed `@vite-hub/markdown-template`.
-  const plugins: unknown[] = [doctorPlugin(), viteHubHintsPlugin(), ...markdownTemplateVite ? [markdownTemplateVite.hubMarkdownTemplate()] : []]
+  const plugins: unknown[] = [nuxtLayersPlugin(), doctorPlugin(), viteHubHintsPlugin(), ...markdownTemplateVite ? [markdownTemplateVite.hubMarkdownTemplate()] : []]
   const requestedServices: HostSelectedService[] = []
   if (options.blob !== undefined && options.blob !== false && !hasExplicitBlobStore(options.blob)) requestedServices.push("blob")
   if (queueEnabled) requestedServices.push("queue")
@@ -1841,7 +1842,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
         ? (root, serverDirs) => requireOptionalOwner(ownerModules.authVite, "auth").resolveAuthViteConfig(
             undefined,
             root,
-            { serverDirs },
+            { serverDirs, layerAliases },
           )
         : undefined,
       resolveBlobStores: (blob) => {
@@ -1885,6 +1886,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       {
         databaseDisabled: options.database === false,
         importBase: "vite-hub/auth",
+        layerAliases,
       },
     ))
   }
@@ -2009,9 +2011,8 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       realtime: generatedModules.commentsRealtime,
       runtime: "vite-hub/comments/runtime",
       ...(configuredConsole ? { siteVisitor: generatedModules.consoleSiteVisitor } : {}),
-      webhooks: "vite-hub/webhooks",
     },
-    ...configuredConsole ? { pillSegments: [{ module: generatedModules.consolePill, export: "installConsolePill", options: { version: readViteHubVersion(), useCurrentGrants: configuredConsole.authorize === undefined } }] } : {},
+    ...configuredConsole ? { pillSegments: [{ module: generatedModules.consolePill, export: "installConsolePill", options: { version: readViteHubVersion(), useCurrentGrants: configuredConsole.authorize === undefined, content: Boolean(ownerModules.contentVite) } }] } : {},
   })
   if (options.realtime) {
     plugins.push(requireOptionalOwner(ownerModules.realtimeVite, "realtime").hubRealtime({
@@ -2085,7 +2086,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       ? ({ projectRoot, serverDirs }) => Boolean(requireOptionalOwner(ownerModules.authVite, "auth").resolveAuthViteConfig(
           undefined,
           projectRoot,
-          { serverDirs },
+          { serverDirs, layerAliases },
         ))
       : false,
     contentImportBase: "vite-hub/content",
@@ -2197,10 +2198,10 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
  * The ViteHub plugins without Nitro. `vitehub()` adds Nitro's Vite plugin to them. `vite-hub/nuxt` uses them as they
  * are, because Nuxt runs its own Nitro, so it never loads `nitro/vite`.
  */
-export function viteHubPlugins(options: ViteHubOptions, reportVersionError = true): PluginOption[] {
+export function viteHubPlugins(options: ViteHubOptions, reportVersionError = true, layerAliases?: Readonly<Record<string, string>>): PluginOption[] {
   assertViteHubOptions(options, "`vitehub()`")
   // Wrap each plugin list before the CMS preset variants switch between them, so every selected variant prints.
-  const create = (resolved: ViteHubOptions) => withCmsPresetPlugins(withComments(resolved), variant => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError)))
+  const create = (resolved: ViteHubOptions) => withCmsPresetPlugins(withComments(resolved), variant => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError, layerAliases)))
   // A framework integration that knows the project root, such as Nuxt, resolves the Definition features itself.
   if (featureOptionsResolved(options)) return create(options)
   const project = { projectRoot: resolveViteHubProjectRoot(process.cwd()), viteRoot: process.cwd() }

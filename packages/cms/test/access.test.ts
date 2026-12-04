@@ -92,9 +92,7 @@ describe("the default policy of defineContent({ extends: cms })", () => {
   const collections = { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) }
 
   it("rejects a roles value other than true, and the renamed access option", () => {
-    // SAFETY: the test passes values that the option types reject, as plain JavaScript can.
     expect(() => defineContent({ extends: [cms, { roles: false as never }], collections, logger: false })).toThrow('option "roles" must be true')
-    // SAFETY: an old config still sets the renamed option.
     expect(() => defineContent({ extends: [cms, { access: "roles" as never }], collections, logger: false })).toThrow(expect.objectContaining({
       code: "CONTENT_CMS_OPTION_INVALID",
       message: expect.stringContaining("Replace `access: \"roles\"` with `roles: true`."),

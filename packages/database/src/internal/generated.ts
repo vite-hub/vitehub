@@ -53,10 +53,11 @@ export function renderContributionRelationsImport(file: string, contribution: Re
 
 /**
  * Renders the merged relations of a Database: contributed relations first, then the Definition sources in layer order,
- * so the application wins a relation field.
+ * so the application wins a relation field. `contributedSchemas` are the variables of the contributed tables.
  */
-export function renderMergedRelations(database: string, schemaExpression: string, contributionVariables: readonly string[], sourceExpressions: readonly string[]) {
-  return `mergeDatabaseRelations(${JSON.stringify(database)}, ${schemaExpression}, [${[...contributionVariables, ...sourceExpressions.map(source => `${source}.relations`)].join(", ")}])`
+export function renderMergedRelations(database: string, schemaExpression: string, contributionVariables: readonly string[], sourceExpressions: readonly string[], contributedSchemas: readonly string[] = []) {
+  const parts = [...contributionVariables, ...sourceExpressions.map(source => `${source}.relations`)].join(", ")
+  return `mergeDatabaseRelations(${JSON.stringify(database)}, ${schemaExpression}, [${parts}]${contributedSchemas.length ? `, [${contributedSchemas.join(", ")}]` : ""})`
 }
 
 /** Variables of the schema sources of a Definition. One source keeps the `single` name. */
@@ -102,7 +103,7 @@ function renderGeneratedDrizzleSchema(file: string, definition: DiscoveredDataba
     ...layered ? [`const definitionSchema = { ${sourceVariables.map(variable => `...${variable}.schema`).join(", ")} }`] : [],
     ...createTableExports(parts),
     `export const schema = ${parts.length > 1 ? `{ ${parts.map(part => `...${part.expression}`).join(", ")} }` : parts[0]!.expression}`,
-    `export const relations = ${renderMergedRelations(definition.name, "schema", relationContributions.map(({ variable }) => variable), sourceVariables)}`,
+    `export const relations = ${renderMergedRelations(definition.name, "schema", relationContributions.map(({ variable }) => variable), sourceVariables, contributions.map((_, index) => `contributedSchema_${index}`))}`,
     "export default schema",
     "",
   ].join("\n")
@@ -150,7 +151,8 @@ async function writeGeneratedDrizzleSchema(config: ResolvedDBViteConfig, definit
 
 /**
  * Drizzle Kit connects to a Postgres Database like `vite dev`: with the URL, else with the PG* variables, else to the
- * PGlite folder. `driver: "pglite"` always uses the folder. The preamble goes before `export default`.
+ * PGlite folder. `driver: "pglite"` always uses the folder, and a server `driver` never does. The preamble goes before
+ * `export default`.
  */
 function renderPostgresKitConfig(database: ResolvedDrizzleDatabaseConfig): { entries: string[], preamble: string[] } {
   const pglite = `{ driver: "pglite", dbCredentials: { url: ${JSON.stringify(localPgliteDir(database.name))} } }`
@@ -159,7 +161,7 @@ function renderPostgresKitConfig(database: ResolvedDrizzleDatabaseConfig): { ent
   if (literal) return { entries: ["  dbCredentials: {", `    url: ${JSON.stringify(literal)},`, "  },"], preamble: [] }
   const url = literal === undefined ? renderConfigValueExpression(database.connection?.url) : undefined
   // Without a URL, Drizzle Kit needs `host` and `database`. Its Postgres driver reads the other PG* variables.
-  const server = `postgresEnv ? { dbCredentials: { host: process.env["PGHOST"], database: process.env["PGDATABASE"] } } : ${pglite}`
+  const server = `postgresEnv ? { dbCredentials: { host: process.env["PGHOST"], database: process.env["PGDATABASE"] } } : ${database.driver ? "{}" : pglite}`
   return {
     entries: [`  ...(${url ? `url ? { dbCredentials: { url } } : ` : ""}${server}),`],
     preamble: [
@@ -262,7 +264,7 @@ function postgresClientType(database: ResolvedDrizzleDatabaseConfig, definition:
   const client = database.driver === "node-postgres"
     ? 'import("pg").Pool'
     : database.driver === "drizzle-postgres" ? 'import("drizzle-orm/postgres/client").Pool' : 'import("postgres").Sql'
-  if (!fallback) return client
+  if (!fallback || database.driver) return client
   const url = database.connection?.url
   const fixedUrl = typeof url === "string" && url.trim() && readDatabaseDefinitionConnectionIsStatic(definition.handler)
   return fixedUrl ? client : `${client} | ${fallback}`

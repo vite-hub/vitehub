@@ -130,7 +130,6 @@ function contentModule(): string {
 }
 
 function configResolved(plugin: Plugin) {
-  // SAFETY: This fixture invokes the documented Vite configResolved hook signature.
   return plugin.configResolved as unknown as (config: {
     auth?: false | Record<string, never>
     nitro?: Record<string, unknown>
@@ -160,7 +159,6 @@ type ConfigHookInput = {
 
 function config(plugin: Plugin) {
   const hook = plugin.config instanceof Function ? plugin.config : plugin.config?.handler
-  // SAFETY: This fixture invokes the documented Vite config hook signature.
   const configHook = hook as (config: ConfigHookInput, env: { command: "build" | "serve", mode: string }) => Promise<{
     define?: Record<string, string>
     nitro?: Record<string, unknown>
@@ -171,19 +169,15 @@ function config(plugin: Plugin) {
 
 function buildStart(plugin: Plugin) {
   if (plugin.buildStart && !(plugin.buildStart instanceof Function)) {
-    // SAFETY: This fixture invokes the documented Vite buildStart hook signature.
     return plugin.buildStart.handler as () => Promise<void>
   }
-  // SAFETY: This fixture invokes the documented Vite buildStart hook signature.
   return plugin.buildStart as () => Promise<void>
 }
 
 function buildEnd(plugin: Plugin) {
   if (plugin.buildEnd && !(plugin.buildEnd instanceof Function)) {
-    // SAFETY: This fixture invokes the documented Vite buildEnd hook signature.
     return plugin.buildEnd.handler as () => Promise<void>
   }
-  // SAFETY: This fixture invokes the documented Vite buildEnd hook signature.
   return plugin.buildEnd as () => Promise<void>
 }
 
@@ -195,11 +189,9 @@ function closeBundle(plugin: Plugin, environment: TestPluginEnvironment) {
   if (plugin.closeBundle && !(plugin.closeBundle instanceof Function)) {
     const hook = plugin.closeBundle.handler
     return () => {
-      // SAFETY: This fixture invokes the documented Vite closeBundle hook with its owning environment.
       return hook.call({ environment } as never)
     }
   }
-  // SAFETY: This fixture invokes the documented Vite closeBundle hook signature.
   return () => (plugin.closeBundle as (() => Promise<void> | void)).call({ environment })
 }
 
@@ -235,7 +227,6 @@ function configureServer(
         viteServer.environments = { ...viteServer.environments }
       }
     }
-    // SAFETY: This fixture supplies the watcher and restart fields used by the Source plugin.
     rawHook.call({} as never, viteServer as never)
     return environment
   }
@@ -318,6 +309,8 @@ describe("framework generated types", () => {
       mkdir(join(root, ".vitehub/sandbox-task/.runtime-generations/current"), { recursive: true }),
       mkdir(join(root, ".vitehub/workflow/sources/0"), { recursive: true }),
       mkdir(join(root, ".vitehub/workflow-generations/one/sources/0"), { recursive: true }),
+      mkdir(join(root, ".vitehub/cli/env"), { recursive: true }),
+      mkdir(join(root, ".vitehub/node-test/nitro"), { recursive: true }),
     ])
     await Promise.all([
       writeFile(join(root, ".vitehub/types/custom.d.ts"), 'declare module "custom-module" {}\n'),
@@ -325,6 +318,8 @@ describe("framework generated types", () => {
       writeFile(join(root, ".vitehub/data/blob/upload.d.ts"), "invalid uploaded declaration\n"),
       writeFile(join(root, ".vitehub/workflow/sources/0/stale.d.ts"), "invalid retained declaration\n"),
       writeFile(join(root, ".vitehub/workflow-generations/one/sources/0/stale.d.ts"), "invalid generation declaration\n"),
+      writeFile(join(root, ".vitehub/cli/env/server.d.ts"), "invalid CLI declaration\n"),
+      writeFile(join(root, ".vitehub/node-test/nitro/stale.d.ts"), "invalid Node test declaration\n"),
       writeFile(join(root, ".vitehub/sandbox-task/.runtime-generations/current/sandbox-task.d.ts"), 'declare module "#vitehub/sandbox-task" {}\n'),
       writeFile(join(root, ".vitehub/types.d.ts"), "stale self reference\n"),
     ])
@@ -446,7 +441,6 @@ describe("framework generated types", () => {
       rootDir: viteRoot,
       stdout,
     }
-    // SAFETY: The feature uses only the rootDir and stdout fields supplied by this focused fixture.
     const context = rawContext as ViteHubCliContext
     await prepareFeature(viteHubTypesPlugin()).run([], context)
 
@@ -467,7 +461,6 @@ describe("framework generated types", () => {
     const plugin = viteHubTypesPlugin()
     await configResolved(plugin)({ root: viteRoot, [VITEHUB_SERVER_DIRS]: [serverDir] })
     const rawContext: unknown = { rootDir: viteRoot, stdout: { write: vi.fn() } }
-    // SAFETY: The feature uses only the rootDir and stdout fields supplied by this focused fixture.
     const context = rawContext as ViteHubCliContext
     await prepareFeature(plugin).run([], context)
 
@@ -532,7 +525,6 @@ describe("framework generated types", () => {
     await configResolved(source!)({ root: viteRoot })
     await configResolved(types!)({ root: viteRoot })
     const rawContext: unknown = { rootDir: viteRoot, stdout: { write: vi.fn() } }
-    // SAFETY: The feature uses only the rootDir and stdout fields supplied by this focused fixture.
     const context = rawContext as ViteHubCliContext
     if (!types || !contributesCli(types)) throw new TypeError("Expected a CLI-contributing types plugin.")
     await prepareFeature(types).run([], context)

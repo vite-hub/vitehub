@@ -10,12 +10,18 @@ const names = (entries: ReturnType<typeof commentsDeploymentEnv>) => entries.map
 describe("commentsDeploymentEnv", () => {
   it("names the GitHub sign-in, VITEHUB_SECRET, and Forge credentials of an app without Auth, all optional", () => {
     const entries = commentsDeploymentEnv({}, { host: "node" })
-    const { webhookSecret: _webhookSecret, baseUrl: _baseUrl, ...forge } = forgeEnv.github
+    const github = forgeEnv.github
     expect(names(entries)).toEqual([
       [githubLoginEnv.clientId],
       [githubLoginEnv.clientSecret],
       ["VITEHUB_SECRET"],
-      ...Object.values(forge).map(field => field.names),
+      github.appId.names,
+      github.installationId.names,
+      github.appOwner.names,
+      github.appInstallations.names,
+      github.privateKey.names,
+      github.privateKeyPath.names,
+      github.token.names,
     ])
     expect(entries.every(entry => !entry.required && entry.owners?.[0] === "comments")).toBe(true)
     expect(entries.filter(entry => entry.secret).map(entry => entry.names[0])).toEqual([

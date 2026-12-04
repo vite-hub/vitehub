@@ -1,3 +1,7 @@
+import { Buffer } from "node:buffer"
+import { Readable } from "node:stream"
+
+import { Response as UndiciResponse } from "undici"
 import { expect, it, vi } from "vitest"
 
 import { checkQueueHandlerResponse } from "../src/internal/handler-response.ts"
@@ -16,4 +20,15 @@ it("logs cancellation failure without the rejection in production", async () => 
     vi.unstubAllEnvs()
     debug.mockRestore()
   }
+})
+
+it("completes a 200 Response from another Fetch implementation with a Web stream body", () => {
+  expect(() => checkQueueHandlerResponse(new UndiciResponse("done"))).not.toThrow()
+})
+
+it("completes a 200 node-fetch style Response with a Node stream body", () => {
+  const body = Readable.from([Buffer.from("done")])
+  const nodeFetchStandIn = { [Symbol.toStringTag]: "Response", status: 200, statusText: "OK", headers: new Headers(), body }
+  expect(() => checkQueueHandlerResponse(nodeFetchStandIn)).not.toThrow()
+  expect(body.destroyed).toBe(true)
 })

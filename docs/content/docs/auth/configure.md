@@ -10,7 +10,7 @@ icon: i-lucide-sliders-horizontal
 
 The Auth Definition is the `defineAuth()` file: `server/auth.ts` or `server.auth.ts`, also as `.mts`, `.cts`, `.js`, `.mjs`, or `.cjs`. Two Definitions fail the build.
 
-In Nuxt, a layer can supply `server/auth.ts`, and the app's own Definition replaces it. Definitions in two layers fail the build until the app defines one.
+In Nuxt, a layer can supply `server/auth.ts`, and the app's own Definition replaces it. Definitions in two layers fail the build until the app defines one. With `authDatabase()`, the app's Definition must keep the plugins and the `additionalFields` of the layer Definition it replaces. Otherwise the build and `vitehub database generate` fail with `AUTH_LAYER_DEFINITION_REPLACED` and list the tables and columns that the next migration would drop.
 
 ```ts [server/auth.ts]
 import { defineAuth } from 'vite-hub/auth'
@@ -389,12 +389,60 @@ pnpm vitehub database migrate
 - `authDatabase()` turns the Database on. You do not set `database` in `vitehub()`. `database: false` with `authDatabase()` fails the build with `AUTH_DATABASE_DISABLED`.
 - `authDatabase()` uses the `default` Database. For a Named Database, pass its name, such as `authDatabase('content')`. Write the call inline in `defineAuth()`, in the object or the object the callback returns, so the Vite integration can read it.
 - Keep one unconditional Database target. A callback must return one object with the inline call. Branches cannot pick another target. Other runtime options still work.
-- The tables use text IDs and references. Use Better Auth's default ID generator or a custom function that returns strings. `advanced.database.generateId` values `serial`, `uuid`, and `false` need another adapter and your own schema. `authDatabase()` rejects them with `AUTH_C0053`.
+- The tables use text IDs and references. Use Better Auth's default ID generator or a custom function that returns strings. For `uuid` IDs, see [Use uuid IDs](#use-uuid-ids). `advanced.database.generateId` values `serial` and `false` need another adapter and your own schema. `authDatabase()` rejects them with `AUTH_C0053`.
 - The tables are the Better Auth core tables (`user`, `session`, `account`, `verification`), the `jwks` and `oauth*` tables for [MCP OAuth](#sign-mcp-clients-in), the [`organization()`](https://www.better-auth.com/docs/plugins/organization) tables (`organization`, `member`, `invitation`, and `session.activeOrganizationId`), the [`passkey()`](https://www.better-auth.com/docs/plugins/passkey) table, and the `rate_limit` table of the [limiter](#rate-limiting). The [`admin()`](https://www.better-auth.com/docs/plugins/admin) fields (`user.role`, bans, and `session.impersonatedBy`) are added only when the Definition calls `admin()`. Column names follow the Better Auth CLI.
 - The tables use the target Database's dialect: SQLite, libSQL, Cloudflare D1, or Postgres. Without a Database Definition, the Database integration adds the implicit `default` Database.
 - `vitehub inspect definitions --kind database` lists the `auth` tables with `@vite-hub/auth/vite` as their plugin. Server code can read them from `useDatabase(name).schema`.
 - Model and field remapping (`modelName`, `fields`, `fieldName`) fails with `AUTH_C0056`. Each table keeps its Better Auth key.
 - Without the tables, the adapter fails with `AUTH_R0019`. It never falls back to the in-memory store.
+
+### Use uuid IDs
+
+Set Better Auth's `advanced.database.generateId` to `'uuid'`. Write it inline in the Auth Definition, so that the Auth Vite plugin can read it:
+
+```ts [server/auth.ts]
+import { defineAuth } from 'vite-hub/auth'
+import { authDatabase } from 'vite-hub/auth/database'
+
+export default defineAuth({
+  database: authDatabase(),
+  emailAndPassword: { enabled: true },
+  advanced: { database: { generateId: 'uuid' } },
+})
+```
+
+On Postgres, the `id` of each Auth table is `uuid` with a `gen_random_uuid()` default, and each column that references an `id`, such as `session.user_id`, is `uuid`. This includes the tables of the plugins. The database makes each ID, as Better Auth expects on Postgres.
+
+```sql [migrations/postgresql/.../migration.sql]
+CREATE TABLE "user" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+CREATE TABLE "session" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+	"user_id" uuid NOT NULL,
+```
+
+For a foreign key from your own table, use a `uuid` column and reference the generated `authPostgresSchema` table:
+
+```ts [server/databases/default.ts]
+import { pgTable, serial, uuid } from 'drizzle-orm/pg-core'
+import { authPostgresSchema } from 'vite-hub/auth/schema'
+import { defineDatabase } from 'vite-hub/database'
+
+const { user } = authPostgresSchema
+
+export const order = pgTable('order', {
+  id: serial('id').primaryKey(),
+  userId: uuid('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+})
+
+export default defineDatabase({ dialect: 'postgresql', schema: { order } })
+```
+
+- A Postgres Database that has uuid IDs with `gen_random_uuid()` defaults already needs no migration for the ID columns. A default that your schema wrote as `pg_catalog.gen_random_uuid()`, as the Better Auth CLI does, gives one `SET DEFAULT` statement that changes no row.
+- SQLite, libSQL, and Cloudflare D1 have no uuid type. There the columns stay text and Better Auth makes each UUID, so `generateId: 'uuid'` changes no table.
+- A text column that holds an ID without a foreign key, such as `session.active_organization_id` or `session.impersonated_by`, stays text. Better Auth's own schema does the same.
+- On Postgres, the adapter reports `AUTH_C0053` if `generateId` does not match the ID type declared in the Drizzle schema. This can happen when `generateId` is not written inline. This check does not read the live database. Run `vitehub database generate` and apply the migration before using Auth.
+- Do not change `generateId` on a Database that has rows. Postgres cannot change a text ID column to `uuid` without a cast that you write yourself.
 
 If you upgrade an existing app and want to keep the Admin columns, add `admin()` before running `vitehub database generate`. Otherwise, the generated migration drops those columns and `vitehub database migrate` refuses to apply it by default. If you intend to drop them, review the generated SQL and follow the [data-loss migration instructions](/docs/database/migrations#apply-migrations).
 
@@ -463,11 +511,12 @@ export default defineHandler(async (event) => {
 })
 ```
 
-`authSqliteSchema` and `authPostgresSchema` from `vite-hub/auth/schema` have only the core tables. Use them for foreign keys to `user` or `organization`, not to read your fields.
+`authSqliteSchema` and `authPostgresSchema` from `vite-hub/auth/schema` are the same tables, with the same columns. Use them where you build your own tables and relations.
 
 - Write `additionalFields` inline, with a literal `type` and literal `required`, `unique`, `index`, and `bigint`. A list of values, such as `['en', 'es']`, is a text column. Otherwise Auth fails with `AUTH_C0055`. On a new table, `required: true` makes the column `NOT NULL`. On an existing SQLite table, the generated types keep the snapshot's nullability and defaults, and a new required field without a default stays nullable so old rows still work.
-- Auth adds the tables of these plugins when `server/auth.ts` imports and calls them: `admin()`, `twoFactor()`, `username()`, `anonymous()`, `phoneNumber()`, and `lastLoginMethod()` from `better-auth/plugins`, `apiKey()` from `@better-auth/api-key`, and `stripe()` from `@better-auth/stripe`. Auth also finds them in the exports that `server/auth.ts` imports with a relative path, such as `authPlugins()` from `../src/server/auth-plugins.ts`, and in the code those exports use. Import each plugin by name, such as `import { admin } from "better-auth/plugins"`, or as a namespace from its package. Auth does not read a default import of a plugin, a namespace that a local file re-exports, aliases such as `~/`, or the code of other packages.
+- Auth adds the tables of these plugins when `server/auth.ts` imports and calls them: `admin()`, `twoFactor()`, `username()`, `anonymous()`, `phoneNumber()`, and `lastLoginMethod()` from `better-auth/plugins`, `apiKey()` from `@better-auth/api-key`, and `stripe()` from `@better-auth/stripe`. Auth also finds them in the exports that `server/auth.ts` imports with a relative path, such as `authPlugins()` from `../src/server/auth-plugins.ts`, or through a `#layers/<name>/` alias that Nuxt provides, and in the code those exports use. Import each plugin by name, such as `import { admin } from "better-auth/plugins"`, or as a namespace from its package. Auth does not read a default import of a plugin, a namespace that a local file re-exports, other aliases such as `~/`, or the code of other packages.
 - `genericOAuth()` adds no tables, so it works without a change.
+- A plugin that you write in these files can set `schema`. Declare each field that it adds to a table of `authDatabase()`, such as `user`, in `additionalFields` too. Otherwise the build fails with `AUTH_PLUGIN_FIELD_NOT_IN_SCHEMA` and names the plugin and the field.
 - For other plugins, add their tables to the Database Definition. When the options need a table or a column that the Database does not have, the adapter fails with `AUTH_C0056` and names it, before it opens the Database.
 
 ### Move your own Better Auth tables to `authDatabase()`
@@ -490,6 +539,41 @@ export default defineDatabase({ schema: { budget } })
 Then run `vitehub database generate`. On SQLite, libSQL, and Cloudflare D1, Auth reads its tables from the latest migration and keeps what SQLite changes only with a table rebuild: column defaults, unique keys and indexes, and foreign keys. The migration then adds columns, tables, and indexes. A rebuild drops the old table, and D1 deletes the rows of each table that references it with `ON DELETE CASCADE`. A column that Auth adds to an existing table is nullable, because SQLite adds a `NOT NULL` column only with a default. `vitehub database migrate` refuses a migration that rebuilds a table that other tables reference with an `ON DELETE` action.
 
 The tables of `authSqliteSchema` and `authPostgresSchema` are typed, so queries on them and foreign keys to them type-check.
+
+A Postgres app whose Better Auth IDs are `uuid` sets `generateId: 'uuid'` first. See [Use uuid IDs](#use-uuid-ids).
+
+### Relate your tables to the Auth tables
+
+Import the Auth tables from `vite-hub/auth/schema`, and pass them to Drizzle's `defineRelationsPart()` with your own tables. With `authDatabase()`, the import gives the tables that Auth adds to the Database, with the columns of your plugins and `additionalFields`. A Nuxt layer writes the same code in its own Database Definition.
+
+```ts [server/databases/default.ts]
+import { defineRelationsPart } from 'drizzle-orm'
+import { pgTable, serial, text } from 'drizzle-orm/pg-core'
+import { authPostgresSchema } from 'vite-hub/auth/schema'
+import { defineDatabase } from 'vite-hub/database'
+
+const { user } = authPostgresSchema
+
+export const order = pgTable('order', {
+  id: serial('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+})
+
+export default defineDatabase({
+  dialect: 'postgresql',
+  schema: { order },
+  relations: defineRelationsPart({ user, order }, r => ({
+    order: { user: r.one.user({ from: r.order.userId, to: r.user.id }) },
+    user: { orders: r.many.order() },
+  })),
+})
+```
+
+```ts [server/api/orders.get.ts] fragment
+const orders = await useDatabase('default').db.query.order.findMany({ with: { user: true } })
+```
+
+Each order has its `user`, with the plugin and additional columns such as `role` and `language`. If Postgres Auth uses [uuid IDs](#use-uuid-ids), use `uuid` instead of `text` for `user_id`. Use `authSqliteSchema` for SQLite, libSQL, and Cloudflare D1. Keep the Auth tables out of `schema`: Auth adds them. A relation that holds another object for an Auth table, such as a table that you build with `createAuthPostgresSchema()`, fails with `DATABASE_INVALID_RELATIONS`.
 
 Better Auth's own adapters still work. To use another database, return one from the Definition callback.
 

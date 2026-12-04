@@ -7,7 +7,6 @@ async function events(args: string[], env: Record<string, string | undefined> = 
   let stderr = ""
   const feature = createAuthCliContributor({ fetch }).namespaces[0]!.features.find(entry => entry.name === "events")!
   const context = { env, stderr: { write: (text: string) => { stderr += text } }, stdout: { write: () => {} } }
-  // SAFETY: The events command reads only env, stderr, and stdout of the CLI context.
   const code = await feature.run(args, context as never)
   return { code, stderr }
 }

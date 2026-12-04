@@ -1,10 +1,11 @@
+import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { validateAgentStaticRoute } from "./internal/routes.ts"
 import { pageRealtimeDefinition } from "./internal/page.ts"
 import { channelSimulationEnv } from "./internal/channel-simulation.ts"
 import { closeViteDevModuleRunners } from "./vite/dev-module-runners.ts"
 import { randomUUID } from "node:crypto"
 import { createRequire } from "node:module"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { cp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -15,7 +16,7 @@ import { contributeProviderDeploymentOutput, createDefaultNetlifyOutputRoot, cre
 import { resolveDurabilityModule } from "@vite-hub/internal/durability"
 import { sqliteUrlInput } from "@vite-hub/runtime/durability"
 import { encodeProviderOutputAliases, resolveViteHubBundleDefines } from "@vite-hub/internal/build/bundle-options"
-import { scanModule } from "@vite-hub/internal/build/scan-module"
+import { scanModuleText } from "@vite-hub/internal/build/scan-module"
 import { flatAgentSourceSnapshotDir, resolveColocatedAgentWorkspaceRoot, resolveDiscoveredAgentSourceRoot, snapshotFlatAgentSources } from "@vite-hub/internal/build/colocated-agent-files"
 import { providerOutputAliasSources, rebasePublishedProviderSourceLinks, removeProviderOutputArtifactDir, retainProviderOutputAliases, retainProviderOutputSources, rewriteRetainedProviderSourcePaths } from "@vite-hub/internal/build/provider-output-sources"
 import { copyNodeRuntimePackages } from "@vite-hub/internal/build/vercel-runtime-packages"
@@ -23,6 +24,7 @@ import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
 import { registerViteHubNitroDevEndpoint, renderViteHubNitroDevHandler } from "@vite-hub/internal/dev-endpoint"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
+import { readSourceText } from "@vite-hub/internal/source-files"
 import type { DBVitePlugin } from "@vite-hub/database/vite"
 import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deployment-plan-output"
 import type { DurabilityPluginMetadata } from "@vite-hub/internal/durability"
@@ -680,16 +682,12 @@ type GeneratedLibsqlAgentStateOptions = Pick<AgentSqlStateProviderOptions, "jour
 
 const defaultLocalAgentStateUrl = "file:.vitehub/data/agent-state.sqlite"
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
-
 function readStringField(value: unknown, field: "host" | "preset"): string | undefined {
-  return isRecord(value) && typeof value[field] === "string" ? value[field] : undefined
+  return isRuntimeRecord(value) && typeof value[field] === "string" ? value[field] : undefined
 }
 
 function resolveAgentHosting(config: unknown): "cloudflare" | "netlify" | "vercel" | undefined {
-  const target = isRecord(config) ? config : {}
+  const target = isRuntimeRecord(config) ? config : {}
   const values = [
     readStringField(target.vitehub, "host"),
     readStringField(target.nitro, "preset"),
@@ -732,7 +730,7 @@ function shouldInstallCloudflareAgentState(
   if (state.driver !== "auto") return false
   if (state.url) return false
   if (options.runtime === "cloudflare-agents") return true
-  if (command === "serve" || (isRecord(config) && config.command === "serve")) return false
+  if (command === "serve" || (isRuntimeRecord(config) && config.command === "serve")) return false
   if (options.runtime === "vercel" || options.runtime === "deno") return false
   return resolveAgentHosting(config) === "cloudflare"
 }
@@ -750,7 +748,7 @@ function resolveLibsqlAgentState(
   const auto = driver === "auto"
   if (auto && shouldInstallCloudflareAgentState(options, config)) return
   const authTokenEnvNames = authToken ? agentStateAuthTokenEnvNames(authToken) : undefined
-  const target = isRecord(config) ? config : {}
+  const target = isRuntimeRecord(config) ? config : {}
   const localDevelopment = target.command === "serve" && options.runtime !== "cloudflare-agents" && options.runtime !== "deno"
   const projectRoot = target[VITEHUB_PROJECT_ROOT]
   const localDefaultUrl = localDevelopment && typeof target.root === "string"
@@ -808,7 +806,7 @@ function warnOpenChannelAuthority(config: ViteHubHintsConfig, serverDirs = [join
   const definitions = discoverProjectAgentDefinitions(config.root, serverDirs)
   const channels = new Map(discoverAgentChannelModules(serverDirs).map(({ name, handler }) => [name, handler]))
   for (const definition of definitions) {
-    const capabilities = discoverOpenChannelAuthority(readFileSync(definition.handler, "utf8"), definition.handler, channels)
+    const capabilities = discoverOpenChannelAuthority(readSourceText(definition.handler), definition.handler, channels)
     if (capabilities.length) reportViteHubHint(config, agentDiagnostics.AGENT_CHANNELS_REFUSE_ALL_AUTHORS({
       agent: definition.name,
       capabilities: capabilities.map(name => `${name}()`).join(", "),
@@ -841,7 +839,7 @@ function cloneStringArray(value: unknown): string[] | undefined {
 function cloneCloudflareAgentStateMigrations(value: unknown): CloudflareAgentStateMigration[] | undefined {
   if (!Array.isArray(value)) return undefined
   return value.flatMap((item): CloudflareAgentStateMigration[] => {
-    if (!isRecord(item) || typeof item.tag !== "string") return []
+    if (!isRuntimeRecord(item) || typeof item.tag !== "string") return []
     return [{
       ...item,
       ...(cloneStringArray(item.deleted_classes) ? { deleted_classes: cloneStringArray(item.deleted_classes) } : {}),
@@ -893,8 +891,8 @@ function mergeBuildExternal(config: BuildWithRolldownOptions, additions: readonl
 }
 
 function cloneNitroConfig(value: unknown): NitroConfig {
-  const nitro = isRecord(value) ? { ...value } : {}
-  if (isRecord(nitro.rollupConfig)) {
+  const nitro = isRuntimeRecord(value) ? { ...value } : {}
+  if (isRuntimeRecord(nitro.rollupConfig)) {
     const rollupConfig = { ...nitro.rollupConfig }
     if (Array.isArray(rollupConfig.plugins)) {
       rollupConfig.plugins = [...rollupConfig.plugins]
@@ -902,11 +900,11 @@ function cloneNitroConfig(value: unknown): NitroConfig {
     nitro.rollupConfig = rollupConfig
   }
 
-  if (isRecord(nitro.cloudflare)) {
+  if (isRuntimeRecord(nitro.cloudflare)) {
     const cloudflare = { ...nitro.cloudflare }
-    if (isRecord(cloudflare.wrangler)) {
+    if (isRuntimeRecord(cloudflare.wrangler)) {
       const wrangler = { ...cloudflare.wrangler }
-      if (isRecord(wrangler.durable_objects)) {
+      if (isRuntimeRecord(wrangler.durable_objects)) {
         const durableObjects = { ...wrangler.durable_objects }
         if (Array.isArray(durableObjects.bindings)) {
           durableObjects.bindings = [...durableObjects.bindings]
@@ -937,7 +935,7 @@ function mergeCloudflareAgentStateNitroConfig(value: unknown, stateImport: strin
 
 function mergeAgentNitroExternals(value: unknown): NitroConfig {
   const nitro = cloneNitroConfig(value)
-  if (isRecord(nitro.rollupConfig) && Array.isArray(nitro.rollupConfig.external)) {
+  if (isRuntimeRecord(nitro.rollupConfig) && Array.isArray(nitro.rollupConfig.external)) {
     nitro.rollupConfig.external = nitro.rollupConfig.external.filter(
       (entry): entry is string | RegExp => typeof entry === "string" || entry instanceof RegExp,
     )
@@ -1329,15 +1327,15 @@ function inlineChannelNames(program: unknown, code: string, file: string): strin
 function inlineAgentChannelNames(definitions: ReadonlyArray<{ handler: string }>, channelFiles: ReadonlyArray<{ name: string }>): string[] {
   const files = new Set(channelFiles.map(channel => channel.name))
   return [...new Set(definitions.flatMap((definition) => {
-    const code = readFileSync(definition.handler, "utf8")
-    return inlineChannelNames(scanModule(code, definition.handler).program, code, definition.handler)
+    const code = readSourceText(definition.handler)
+    return inlineChannelNames(scanModuleText(code, definition.handler).program, code, definition.handler)
   }))].filter(name => !files.has(name))
 }
 
 function listedAgentChannelNames(definitions: DiscoveredAgentDefinition[]): Set<string> {
   return new Set(definitions.flatMap((definition) => {
-    const code = readFileSync(definition.handler, "utf8")
-    return listedChannelNames(scanModule(code, definition.handler).program, code, definition.handler)
+    const code = readSourceText(definition.handler)
+    return listedChannelNames(scanModuleText(code, definition.handler).program, code, definition.handler)
   }))
 }
 
@@ -1466,8 +1464,8 @@ async function assertNamedChannelImportAcyclic(
     if (file === agent) return true
     if (visited.has(file) || !isAbsolute(file) || file.includes("/node_modules/") || !/\.(?:c|m)?[jt]sx?$/.test(file) || !existsSync(file)) return false
     visited.add(file)
-    const code = readFileSync(file, "utf8")
-    const { program } = scanModule(code, file)
+    const code = readSourceText(file)
+    const { program } = scanModuleText(code, file)
     if (!isPositionedNode(program) || !Array.isArray(program.body)) return false
     for (const statement of program.body) {
       if (!isPositionedNode(statement) || !["ImportDeclaration", "ExportNamedDeclaration", "ExportAllDeclaration"].includes(statement.type)) continue
@@ -3587,7 +3585,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         }
       }
       const applicationHandlers = (config as { nitro?: { handlers?: unknown } }).nitro?.handlers
-      const applicationOwnsReadyRoute = Array.isArray(applicationHandlers) && applicationHandlers.some(handler => isRecord(handler) && handler.route === agentReadyRoute)
+      const applicationOwnsReadyRoute = Array.isArray(applicationHandlers) && applicationHandlers.some(handler => isRuntimeRecord(handler) && handler.route === agentReadyRoute)
       const nitroHandlers = [
         ...(installPreparation && resolved && resolved.preparation
           ? [{ handler: join(generatedRoot, generatedAgentPreparationHandler), route: resolved.preparation.route || agentReadyRoute }]
@@ -3648,7 +3646,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         : cloneNitroConfig((config as { nitro?: unknown }).nitro)
       if (resolved && hasHostedAgents && !denoOutput && Object.keys(webhookAliases).length) {
         const existing = Array.isArray(nitro.handlers) ? nitro.handlers : []
-        const routes = existing.filter(isRecord).flatMap(handler => typeof handler.route === "string" ? [{ route: handler.route, middleware: handler.middleware === true }] : [])
+        const routes = existing.filter(isRuntimeRecord).flatMap(handler => typeof handler.route === "string" ? [{ route: handler.route, middleware: handler.middleware === true }] : [])
         for (const [path, target] of Object.entries(webhookAliases)) {
           if (typeof target?.agent !== "string" || !target.agent.trim() || typeof target?.webhook !== "string" || !target.webhook.trim()) {
             throw agentDiagnostics.AGENT_WEBHOOK_ALIAS_TARGET_INVALID()
@@ -3659,7 +3657,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       }
       if (installPreparation && resolved && resolved.preparation) {
         const existing = Array.isArray(nitro.handlers) ? nitro.handlers : []
-        const routes = existing.filter(isRecord).flatMap(handler => typeof handler.route === "string" ? [{ route: handler.route, middleware: handler.middleware === true }] : [])
+        const routes = existing.filter(isRuntimeRecord).flatMap(handler => typeof handler.route === "string" ? [{ route: handler.route, middleware: handler.middleware === true }] : [])
         const preparationHandler = nitroHandlers.find(handler => handler.handler === join(generatedRoot, generatedAgentPreparationHandler))!
         preparationHandler.route = validateAgentStaticRoute(preparationHandler.route, [
           ...routes,
@@ -3669,7 +3667,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       }
       if (devNitroHandlers.length) {
         const existing = Array.isArray(nitro.handlers) ? nitro.handlers : []
-        const routes = existing.filter(isRecord).flatMap(handler => typeof handler.route === "string" ? [{ route: handler.route, middleware: handler.middleware === true }] : [])
+        const routes = existing.filter(isRuntimeRecord).flatMap(handler => typeof handler.route === "string" ? [{ route: handler.route, middleware: handler.middleware === true }] : [])
         for (const handler of devNitroHandlers) {
           handler.route = validateAgentStaticRoute(handler.route, [
             ...routes,
@@ -3692,7 +3690,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         ? installAgentProviderRuntimePackages(mergedAgentNitro, root)
         : mergedAgentNitro
       if (nitroContext) {
-        const replacement = isRecord(mergedNitro.replace) ? mergedNitro.replace : {}
+        const replacement = isRuntimeRecord(mergedNitro.replace) ? mergedNitro.replace : {}
         mergedNitro.replace = {
           __VITEHUB_AGENT_APP_ROOT__: JSON.stringify(root),
           ...replacement,
@@ -3700,7 +3698,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       }
       const workerAliases = resolved && resolveAgentHosting(config) === "cloudflare" ? resolveWorkerPackageAliases() : {}
       if (resolved) {
-        const alias = isRecord(mergedNitro.alias) ? { ...mergedNitro.alias } : {}
+        const alias = isRuntimeRecord(mergedNitro.alias) ? { ...mergedNitro.alias } : {}
         alias[agentRegistryId] = join(generatedRoot, generatedAgentRegistry)
         mergedNitro.alias = { ...workerAliases, ...alias }
       }

@@ -91,7 +91,6 @@ describe("internal metadata keys", () => {
     const store = createMemoryWorkspaceStore()
     const workspace = createWorkspace({ name: "support", store })
     const key = sourceSyncMetaKey("docs", "support")
-    // SAFETY: These values simulate JavaScript callers that bypass the TypeScript contract.
     const forged = [
       { startsWith: () => false, toLowerCase: () => "app", toString: () => key },
       [key],

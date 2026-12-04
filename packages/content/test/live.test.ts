@@ -184,7 +184,6 @@ describe("contentRealtime", { timeout: 30_000 }, () => {
   }
 
   function authorizeContext(documentId: string | null, mode: "read" | "write", user: { id: string, name?: string } | null): RealtimeAuthorizeContext {
-    // SAFETY: contentRealtime() reads only the request and the user of this context, never the event.
     return { definition: "content", documentId, event: {} as RealtimeAuthorizeContext["event"], mode, request: new Request("https://example.com"), user }
   }
 
@@ -215,7 +214,6 @@ describe("contentRealtime", { timeout: 30_000 }, () => {
 
   it("denies when the extra access check returns undefined", async () => {
     const { content } = await setup()
-    // SAFETY: A JavaScript caller can return undefined, which the type does not allow.
     const silent = vi.fn(() => undefined) as unknown as (context: RealtimeAuthorizeContext) => boolean
     const definition = contentRealtime(content, { authorize: silent })
     await expect(authorizer(definition)(authorizeContext("posts/hello", "write", ana))).resolves.toBe(false)

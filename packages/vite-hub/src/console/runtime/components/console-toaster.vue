@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { createToaster, Toast, ToastAction, ToastClose, ToastRegion, ToastTitle } from "@ui-sdk/vue/toast";
 import { watch } from "vue";
 
@@ -62,12 +63,12 @@ watch(toasts, (list) => {
         <ToastTitle class="min-w-0 flex-1 py-1" />
         <ToastAction>
           <template #render="{ props }">
-            <UButton v-bind="props" variant="outline" size="xs" :label="toast.action?.label" />
+            <Button v-bind="props" data-variant="outline" data-size="xs"><span data-slot="label">{{ toast.action?.label }}</span></Button>
           </template>
         </ToastAction>
         <ToastClose>
           <template #render="{ props }">
-            <UButton v-bind="props" variant="ghost" size="xs" icon="i-lucide-x" aria-label="Dismiss" class="text-muted" />
+            <Button v-bind="props" aria-label="Dismiss" class="text-muted" data-variant="ghost" data-size="xs" data-square><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
           </template>
         </ToastClose>
       </Toast>

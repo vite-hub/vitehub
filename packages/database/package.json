@@ -149,6 +149,7 @@
     "drizzle-kit": "catalog:database",
     "drizzle-orm": "catalog:database",
     "esbuild": "catalog:tooling",
+    "fast-check": "catalog:tooling",
     "pg": "catalog:database",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
@@ -162,7 +163,7 @@
     "drizzle-kit": "1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0",
     "drizzle-orm": "1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0",
     "pg": "catalog:database",
-    "postgres": "catalog:database",
+    "postgres": "^3.4.9 || ^4.0.0",
     "vite": "catalog:vite-compat"
   },
   "peerDependenciesMeta": {

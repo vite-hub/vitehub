@@ -55,7 +55,6 @@ const params = { ancestors: true, arch: true, explicit: true, files: ["a.ts"], k
 
 it("gives each papercut, browser, budget, observability, and provider code a fix and its own docs page", () => {
   for (const code of codes) {
-    // SAFETY: each code reads only the params it declares from this shared object.
     const error = (agentDiagnostics[code] as (input: typeof params) => Error & { fix?: string, docs?: string })(params)
     expect(error.message, code).toMatch(/\S/)
     expect(error.fix, code).toMatch(/\S/)

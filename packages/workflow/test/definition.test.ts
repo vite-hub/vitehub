@@ -17,13 +17,9 @@ afterEach(async () => {
 
 describe("workflow definitions", () => {
   it("takes one object with a handler and no name", () => {
-    // SAFETY: The test intentionally crosses the public type boundary to verify runtime input validation.
     expect(() => defineWorkflow("onboard" as never, (async () => ({ ok: true })) as never)).toThrow(expect.objectContaining({ code: "WORKFLOW_C0015", message: expect.stringContaining("The file path is the Workflow name") }))
-    // SAFETY: The test intentionally crosses the public type boundary to verify runtime input validation.
     expect(() => defineWorkflow((async () => ({ ok: true })) as never)).toThrow(expect.objectContaining({ code: "WORKFLOW_C0015" }))
-    // SAFETY: The test intentionally crosses the public type boundary to verify runtime input validation.
     expect(() => defineWorkflow({ handler: async () => undefined, name: "onboard" } as never)).toThrow(/does not support the "name" option/)
-    // SAFETY: The test intentionally crosses the public type boundary to verify runtime input validation.
     expect(() => defineWorkflow({} as never)).toThrow(expect.objectContaining({ code: "WORKFLOW_C0014" }))
     const handler = async () => ({ ok: true })
     expect(defineWorkflow({ handler })).toEqual({ handler })
@@ -39,7 +35,6 @@ describe("workflow definitions", () => {
 
     const { default: definition } = await import(pathToFileURL(file).href) as { default: ReturnType<typeof defineWorkflow<{ id: string }>> }
 
-    // SAFETY: The starter handler reads only the payload.
     await expect(definition.handler({ payload: { id: "user-1" } } as never)).resolves.toEqual({ id: "user-1" })
   })
 
@@ -48,7 +43,6 @@ describe("workflow definitions", () => {
     const native = async () => ({ inline: false })
 
     expect(defineWorkflow({ handler, native })).toEqual({ handler, native })
-    // SAFETY: The test intentionally crosses the public type boundary to verify runtime input validation.
     expect(() => defineWorkflow({ handler, native: "invalid" as never })).toThrow(/native entry/)
   })
 

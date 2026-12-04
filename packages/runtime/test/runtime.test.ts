@@ -333,18 +333,6 @@ describe("@vite-hub/runtime", () => {
     expect(readKind).not.toHaveBeenCalled()
   })
 
-  it("wraps capability values when proxy ownership inspection throws", () => {
-    const raw = new Proxy({}, { ownKeys() { throw new Error("unavailable") } })
-    const context = createExecutionContext({
-      capabilities: { raw },
-      memo: vi.fn(),
-      runtime: "vite",
-      waitUntil: vi.fn(),
-    })
-
-    expect(getCapability(context, "raw").value).toBe(raw)
-  })
-
   it("wraps raw capability values as handles", () => {
     const context = createExecutionContext({
       capabilities: { queue: { send: vi.fn() } },
@@ -375,61 +363,6 @@ describe("@vite-hub/runtime", () => {
       name: "raw",
       value: raw,
     })
-  })
-
-  it("does not treat proxy-fabricated capability fields as a handle", () => {
-    const target = Object.create(null)
-    const raw = new Proxy(target, {
-      ownKeys() {
-        return ["kind", "value"]
-      },
-      getOwnPropertyDescriptor(_target, property) {
-        if (property === "kind") return { configurable: true, enumerable: true, value: "spoofed", writable: true }
-        if (property === "value") return { configurable: true, enumerable: true, value: "unexpected", writable: true }
-        return undefined
-      },
-    })
-    const context = createExecutionContext({
-      capabilities: { raw },
-      memo: vi.fn(),
-      runtime: "vite",
-      waitUntil: vi.fn(),
-    })
-
-    expect(getCapability(context, "raw")).toEqual({
-      kind: "raw",
-      name: "raw",
-      value: raw,
-    })
-  })
-
-  it("fails closed for null-prototype proxy handles without a proxy detector", () => {
-    const target = Object.create(null)
-    const raw = new Proxy(target, {
-      ownKeys: () => ["kind", "value"],
-      getOwnPropertyDescriptor: (_target, property) => {
-        if (property === "kind") return { configurable: true, enumerable: true, value: "spoofed", writable: true }
-        if (property === "value") return { configurable: true, enumerable: true, value: "unexpected", writable: true }
-        return undefined
-      },
-      getPrototypeOf: () => null,
-    })
-    const context = createExecutionContext({
-      capabilities: { raw },
-      memo: vi.fn(),
-      runtime: "vite",
-      waitUntil: vi.fn(),
-    })
-    const processObject = globalThis.process
-    const detector = Object.getOwnPropertyDescriptor(processObject, "getBuiltinModule")
-    Object.defineProperty(processObject, "getBuiltinModule", { configurable: true, value: undefined })
-    try {
-      expect(getCapability(context, "raw").value).toBe(raw)
-    }
-    finally {
-      if (detector) Object.defineProperty(processObject, "getBuiltinModule", detector)
-      else delete (processObject as { getBuiltinModule?: unknown }).getBuiltinModule
-    }
   })
 
   it("preserves external structural handles without a proxy detector", () => {
@@ -574,7 +507,6 @@ describe("@vite-hub/runtime", () => {
     })
 
     for (const details of [accessor, cyclic, { count: 1n }, { count: Number.POSITIVE_INFINITY }, hostile, new Date()]) {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       expect(() => new ViteHubError("PROVIDER_FAILED", "The provider request failed.", { details } as never))
         .toThrow("[vitehub] ViteHubError requires a valid public error contract.")
     }
@@ -587,7 +519,6 @@ describe("@vite-hub/runtime", () => {
       code: "STRUCTURAL_FAILURE",
       details: { provider: "fixture" },
       message: "The structural operation failed.",
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       name: "ViteHubError" as const,
       toJSON: ViteHubError.prototype.toJSON,
     }
@@ -606,7 +537,6 @@ describe("@vite-hub/runtime", () => {
   it("binds a subclass serializer without leaving it shadowable", () => {
     class SpecializedError extends ViteHubError<"SPECIALIZED_FAILURE"> {
       override toJSON() {
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
         return { ...super.toJSON(), specialized: true as const }
       }
     }
@@ -838,7 +768,6 @@ describe("@vite-hub/runtime", () => {
     await log.append({
       attributes: { "vitehub.payload.value": "must not leak" },
       name: "custom.event",
-      // SAFETY: The fixture proves runtime normalization for JavaScript and untyped producers.
       payload: { value: "must not leak", visibility: "unknown" } as never,
       type: "lifecycle",
     })
@@ -865,214 +794,6 @@ describe("@vite-hub/runtime", () => {
       attributes: { "vitehub.payload.value": { files: ["before.txt"] } },
       payload: { value: { files: ["before.txt"] }, visibility: "public" },
     })
-  })
-
-  it("does not treat an inherited SharedArrayBuffer tag as shared memory", async () => {
-    Object.defineProperty(Object.prototype, Symbol.toStringTag, { configurable: true, value: "SharedArrayBuffer" })
-    try {
-      const log = createTraceEventLog()
-      await log.append({
-        name: "custom.event",
-        payload: { value: { files: 1 }, visibility: "public" },
-        type: "lifecycle",
-      })
-
-      expect(log.entries()[0]?.payload).toEqual({ value: { files: 1 }, visibility: "public" })
-    }
-    finally {
-      Reflect.deleteProperty(Object.prototype, Symbol.toStringTag)
-    }
-  })
-
-  it.each([false, true])("rejects forged shared-memory getters (constructor hidden: %s)", async (hidden) => {
-    const getter = vi.fn(() => 0)
-    Object.defineProperty(Object.prototype, "byteLength", { configurable: true, get: getter })
-    Object.defineProperty(Object.prototype, Symbol.toStringTag, { configurable: true, value: "SharedArrayBuffer" })
-    if (hidden) vi.stubGlobal("SharedArrayBuffer", undefined)
-    try {
-      vi.resetModules()
-      const runtime = await import("../src/index.ts")
-      const log = runtime.createTraceEventLog()
-      await log.append({
-        name: "custom.event",
-        payload: { value: { files: 1 }, visibility: "public" },
-        type: "lifecycle",
-      })
-      expect(log.entries()[0]?.payload).toEqual({ value: { files: 1 }, visibility: "public" })
-      expect(getter).not.toHaveBeenCalled()
-    }
-    finally {
-      Reflect.deleteProperty(Object.prototype, "byteLength")
-      Reflect.deleteProperty(Object.prototype, Symbol.toStringTag)
-      vi.unstubAllGlobals()
-    }
-  })
-
-  it.each(["SharedArrayBuffer", "WebAssembly.Memory"])("ignores a replaced %s constructor when checking shared memory", async (constructor) => {
-    const shared = runInNewContext("new SharedArrayBuffer(0)")
-    const getter = vi.fn(() => 0)
-    class ForgedSharedArrayBuffer {}
-    Object.defineProperty(ForgedSharedArrayBuffer.prototype, "byteLength", { get: getter })
-    Object.defineProperty(ForgedSharedArrayBuffer.prototype, Symbol.toStringTag, { value: "SharedArrayBuffer" })
-    if (constructor === "SharedArrayBuffer") {
-      vi.stubGlobal("SharedArrayBuffer", ForgedSharedArrayBuffer)
-    }
-    else {
-      vi.stubGlobal("SharedArrayBuffer", undefined)
-      vi.stubGlobal("WebAssembly", {
-        Memory: class {
-          buffer = new ForgedSharedArrayBuffer()
-        },
-      })
-    }
-    try {
-      vi.resetModules()
-      const runtime = await import("../src/index.ts")
-      const log = runtime.createTraceEventLog()
-      await log.append({ name: "ordinary", payload: { value: { files: 1 }, visibility: "public" }, type: "lifecycle" })
-      await log.append({ name: "shared", payload: { value: shared, visibility: "public" }, type: "lifecycle" })
-      expect(log.entries()[0]?.payload).toEqual({ value: { files: 1 }, visibility: "public" })
-      expect(log.entries()[1]?.payload).toEqual({ visibility: "private" })
-      expect(getter).not.toHaveBeenCalled()
-    }
-    finally {
-      vi.unstubAllGlobals()
-    }
-  })
-
-  it.each(["DataView", "ArrayBuffer.byteLength"])("ignores replaced %s buffer operations before module import", async (operation) => {
-    const ordinary = new ArrayBuffer(4)
-    const shared = runInNewContext("new SharedArrayBuffer(0)")
-    const descriptor = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")
-    if (!descriptor) throw new Error("Expected the native ArrayBuffer byteLength descriptor")
-    const replacement = vi.fn(() => { throw new Error("replaced byte length") })
-    if (operation === "DataView") {
-      vi.stubGlobal("DataView", class { constructor() {} })
-    }
-    else {
-      Object.defineProperty(ArrayBuffer.prototype, "byteLength", { configurable: true, get: replacement })
-    }
-    try {
-      vi.resetModules()
-      const runtime = await import("../src/index.ts")
-      const log = runtime.createTraceEventLog()
-      await log.append({ name: "object", payload: { value: { files: 1 }, visibility: "public" }, type: "lifecycle" })
-      await log.append({ name: "array-buffer", payload: { value: ordinary, visibility: "public" }, type: "lifecycle" })
-      await log.append({ name: "shared", payload: { value: shared, visibility: "public" }, type: "lifecycle" })
-      expect(log.entries()[0]?.payload).toEqual({ value: { files: 1 }, visibility: "public" })
-      expect(log.entries()[1]?.payload?.visibility).toBe("public")
-      expect(log.entries()[2]?.payload).toEqual({ visibility: "private" })
-      expect(replacement).not.toHaveBeenCalled()
-    }
-    finally {
-      Object.defineProperty(ArrayBuffer.prototype, "byteLength", descriptor)
-      vi.unstubAllGlobals()
-    }
-  })
-
-  it.each(["throw", "forge"])("fails closed when Function.prototype.toString is %s before import", async (mode) => {
-    const descriptor = Object.getOwnPropertyDescriptor(Function.prototype, "toString")
-    if (!descriptor) throw new Error("Expected the native Function.prototype.toString descriptor")
-    const shared = runInNewContext("new SharedArrayBuffer(0)")
-    Object.defineProperty(Function.prototype, "toString", {
-      configurable: true,
-      value: mode === "throw"
-        ? function () { throw new Error("replaced toString") }
-        : function () { return "function toString() { [native code] }" },
-      writable: true,
-    })
-    try {
-      vi.resetModules()
-      const runtime = await import("../src/index.ts")
-      Object.defineProperty(Function.prototype, "toString", descriptor)
-      const log = runtime.createTraceEventLog()
-      await log.append({ name: "shared", payload: { value: shared, visibility: "public" }, type: "lifecycle" })
-      expect(log.entries()[0]?.payload).toEqual({ visibility: "private" })
-    }
-    finally {
-      Object.defineProperty(Function.prototype, "toString", descriptor)
-    }
-  })
-
-  it("fails closed when a formatter forges buffer operation signatures", async () => {
-    const formatterDescriptor = Object.getOwnPropertyDescriptor(Function.prototype, "toString")
-    const byteLengthDescriptor = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")
-    if (!formatterDescriptor || !byteLengthDescriptor) throw new Error("Expected native descriptors")
-    const originalFormatter = formatterDescriptor.value as (this: Function) => string
-    const shared = runInNewContext("new SharedArrayBuffer(0)")
-    const forgedDataView = class DataView { constructor() {} }
-    const forgedByteLength = function () { throw new Error("forged") }
-    Object.defineProperty(forgedByteLength, "name", { value: "get byteLength" })
-    vi.stubGlobal("DataView", forgedDataView)
-    Object.defineProperty(ArrayBuffer.prototype, "byteLength", { configurable: true, get: forgedByteLength })
-    Object.defineProperty(Function.prototype, "toString", {
-      configurable: true,
-      value: function () {
-        const name = (this as Function).name
-        if (["ArrayBuffer", "SharedArrayBuffer", "DataView", "Memory", "get byteLength", "get buffer"].includes(name)) {
-          return `function ${name}() { [native code] }`
-        }
-        return originalFormatter.call(this)
-      },
-      writable: true,
-    })
-    try {
-      vi.resetModules()
-      const runtime = await import("../src/index.ts")
-      const log = runtime.createTraceEventLog()
-      await log.append({ name: "object", payload: { value: { files: 1 }, visibility: "public" }, type: "lifecycle" })
-      await log.append({ name: "array-buffer", payload: { value: new ArrayBuffer(4), visibility: "public" }, type: "lifecycle" })
-      await log.append({ name: "shared", payload: { value: shared, visibility: "public" }, type: "lifecycle" })
-      expect(log.entries()[0]?.payload).toEqual({ value: { files: 1 }, visibility: "public" })
-      expect(log.entries()[1]?.payload?.visibility).toBe("public")
-      expect(log.entries()[2]?.payload).toEqual({ visibility: "private" })
-    }
-    finally {
-      Object.defineProperty(Function.prototype, "toString", formatterDescriptor)
-      Object.defineProperty(ArrayBuffer.prototype, "byteLength", byteLengthDescriptor)
-      vi.unstubAllGlobals()
-    }
-  })
-
-  it("does not trust forged buffer operations authenticated by a replaced formatter", async () => {
-    const toStringDescriptor = Object.getOwnPropertyDescriptor(Function.prototype, "toString")
-    const arrayBufferDescriptor = Object.getOwnPropertyDescriptor(globalThis, "ArrayBuffer")
-    const sharedArrayBufferDescriptor = Object.getOwnPropertyDescriptor(globalThis, "SharedArrayBuffer")
-    const dataViewDescriptor = Object.getOwnPropertyDescriptor(globalThis, "DataView")
-    if (!toStringDescriptor || !arrayBufferDescriptor || !sharedArrayBufferDescriptor || !dataViewDescriptor) throw new Error("Expected buffer intrinsic descriptors")
-    const names = new WeakMap<Function, string>()
-    const nativeToString = toStringDescriptor.value as (this: Function) => string
-    const makeForged = (name: string, implementation: Function) => {
-      names.set(implementation, name)
-      return implementation
-    }
-    const forgedArrayBuffer = makeForged("ArrayBuffer", function (this: unknown) { return {} })
-    const forgedSharedArrayBuffer = makeForged("SharedArrayBuffer", function (this: unknown) { return {} })
-    const forgedDataView = makeForged("DataView", function (this: unknown) {})
-    Object.defineProperty(forgedSharedArrayBuffer, "prototype", { value: { [Symbol.toStringTag]: "SharedArrayBuffer", get byteLength() { return 0 } } })
-    Object.defineProperty(forgedArrayBuffer, "prototype", { value: { get byteLength() { return 0 } } })
-    const forgedFormatter = function (this: Function) {
-      const name = names.get(this)
-      if (name) return `function ${name}() { [native code] }`
-      return nativeToString.call(this)
-    }
-    Object.defineProperty(Function.prototype, "toString", { ...toStringDescriptor, value: forgedFormatter })
-    Object.defineProperty(globalThis, "ArrayBuffer", { ...arrayBufferDescriptor, value: forgedArrayBuffer })
-    Object.defineProperty(globalThis, "SharedArrayBuffer", { ...sharedArrayBufferDescriptor, value: forgedSharedArrayBuffer })
-    Object.defineProperty(globalThis, "DataView", { ...dataViewDescriptor, value: forgedDataView })
-    try {
-      vi.resetModules()
-      const runtime = await import("../src/index.ts")
-      const log = runtime.createTraceEventLog()
-      await log.append({ name: "object", payload: { value: { files: 1 }, visibility: "public" }, type: "lifecycle" })
-      expect(log.entries()[0]?.payload).toEqual({ visibility: "private" })
-    }
-    finally {
-      Object.defineProperty(Function.prototype, "toString", toStringDescriptor)
-      Object.defineProperty(globalThis, "ArrayBuffer", arrayBufferDescriptor)
-      Object.defineProperty(globalThis, "SharedArrayBuffer", sharedArrayBufferDescriptor)
-      Object.defineProperty(globalThis, "DataView", dataViewDescriptor)
-    }
   })
 
   it.each([
@@ -1141,7 +862,6 @@ describe("@vite-hub/runtime", () => {
     expect(entry?.payload?.visibility).toBe("public")
     if (entry?.payload?.visibility !== "public") throw new Error("Expected a public Blob payload.")
     expect(entry.payload.value).toBeInstanceOf(Blob)
-    // SAFETY: The runtime constructor assertion above establishes the public Blob snapshot.
     const snapshot = entry.payload.value as Blob
     expect(snapshot).toMatchObject({ size: 12, type: "text/plain" })
     await expect(snapshot.text()).resolves.toBe("public bytes")
@@ -1162,7 +882,6 @@ describe("@vite-hub/runtime", () => {
     expect(entry?.payload?.visibility).toBe("public")
     if (entry?.payload?.visibility !== "public") throw new Error("Expected a public File payload.")
     expect(entry.payload.value).toBeInstanceOf(File)
-    // SAFETY: The runtime constructor assertion above establishes the public File snapshot.
     const snapshot = entry.payload.value as File
     expect(snapshot).toMatchObject({
       lastModified: 1_768_435_200_000,
@@ -1283,7 +1002,6 @@ describe("@vite-hub/runtime", () => {
   })
 
   it("falls back to private for WebAssembly.Module payloads unsupported by telemetry", async () => {
-    // SAFETY: Node exposes WebAssembly.Module even though the test's ambient global type omits it.
     const WebAssemblyModule = (globalThis as typeof globalThis & {
       WebAssembly: { Module: new (bytes: Uint8Array) => object }
     }).WebAssembly.Module
@@ -1304,7 +1022,6 @@ describe("@vite-hub/runtime", () => {
   })
 
   it("falls back to private for WebAssembly.Module payloads from another realm", async () => {
-    // SAFETY: Node exposes WebAssembly.Module even though the test's ambient global type omits it.
     const WebAssemblyModule = (globalThis as typeof globalThis & {
       WebAssembly: {
         Module: {
@@ -1330,47 +1047,6 @@ describe("@vite-hub/runtime", () => {
     })
   })
 
-  it.each(["permissive", "throwing"])("does not trust a %s replacement of WebAssembly.Module.exports after import", async (replacement) => {
-    const WebAssemblyModule = (globalThis as typeof globalThis & {
-      WebAssembly: {
-        Module: {
-          exports(module: object): readonly unknown[]
-        }
-      }
-    }).WebAssembly.Module
-    const originalExports = WebAssemblyModule.exports
-    WebAssemblyModule.exports = () => {
-      if (replacement === "throwing") throw new Error("replaced exports")
-      return []
-    }
-    try {
-      const log = createTraceEventLog()
-      await log.append({
-        name: "spoofed.module",
-        payload: { value: { module: {} }, visibility: "public" },
-        type: "lifecycle",
-      })
-
-      expect(log.entries()[0]).toMatchObject({
-        attributes: { "vitehub.payload.visibility": "public" },
-        payload: { visibility: "public" },
-      })
-      const module = runInNewContext("new WebAssembly.Module(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0))")
-      await log.append({
-        name: "foreign.module",
-        payload: { value: { module }, visibility: "public" },
-        type: "lifecycle",
-      })
-      expect(log.entries()[1]).toMatchObject({
-        attributes: { "vitehub.payload.visibility": "private" },
-        payload: { visibility: "private" },
-      })
-    }
-    finally {
-      WebAssemblyModule.exports = originalExports
-    }
-  })
-
   it("isolates stored entries from returned and observed payloads", async () => {
     let observed: TraceEventLogEntry | undefined
     const log = createTraceEventLog({
@@ -1386,16 +1062,13 @@ describe("@vite-hub/runtime", () => {
     })
 
     returned.payload = { value: { files: ["returned-secret.txt"] }, visibility: "public" }
-    // SAFETY: The public payload fixture above establishes this canonical attribute shape.
     const returnedValue = returned.attributes!["vitehub.payload.value"] as { files: string[] }
     returnedValue.files.push("returned-secret.txt")
     observed!.payload = { value: { files: ["observed-secret.txt"] }, visibility: "public" }
-    // SAFETY: The onEntry callback receives the public payload fixture's canonical attribute shape.
     const observedValue = observed!.attributes!["vitehub.payload.value"] as { files: string[] }
     observedValue.files.push("observed-secret.txt")
     const listed = log.entries()
     listed[0]!.payload = { value: { files: ["listed-secret.txt"] }, visibility: "public" }
-    // SAFETY: entries() returns the public payload fixture's canonical attribute shape.
     const listedValue = listed[0]!.attributes!["vitehub.payload.value"] as { files: string[] }
     listedValue.files.push("listed-secret.txt")
 
@@ -1575,7 +1248,6 @@ describe("@vite-hub/runtime", () => {
 
   it("falls back to private when a public payload contains shared WebAssembly memory", async () => {
     const log = createTraceEventLog()
-    // SAFETY: This test runs in Node, whose WebAssembly.Memory constructor accepts the asserted shared descriptor.
     const WebAssemblyMemory = (globalThis as typeof globalThis & {
       WebAssembly: {
         Memory: new (descriptor: { initial: number, maximum: number, shared: boolean }) => { buffer: ArrayBufferLike }
@@ -1608,7 +1280,6 @@ describe("@vite-hub/runtime", () => {
   })
 
   it("preserves public payloads while rejecting shared memory when the constructor is hidden", async () => {
-    // SAFETY: The test environment provides WebAssembly.Memory; the structural type narrows its tested constructor contract.
     const WebAssemblyMemory = (globalThis as typeof globalThis & {
       WebAssembly: {
         Memory: new (descriptor: { initial: number, maximum: number, shared: boolean }) => { buffer: ArrayBufferLike }
@@ -1650,7 +1321,6 @@ describe("@vite-hub/runtime", () => {
       type: "lifecycle",
     })
     await log.append({
-      // SAFETY: The fixture proves runtime normalization for JavaScript and untyped producers.
       activity: { owner: "custom", phase: "unknown" } as never,
       attributes: {
         "vitehub.activity.owner": "agent",
@@ -1676,9 +1346,7 @@ describe("@vite-hub/runtime", () => {
     const revokedActivity = Proxy.revocable({}, {})
     revokedActivity.revoke()
 
-    // SAFETY: The fixtures prove runtime normalization for JavaScript and untyped producers.
     await log.append({ activity: changingActivity as never, name: "accessor", type: "lifecycle" })
-    // SAFETY: The fixture proves runtime normalization for a revoked untyped proxy.
     await log.append({ activity: revokedActivity.proxy as never, name: "revoked", type: "lifecycle" })
 
     expect(log.entries().map(event => event.activity)).toEqual([undefined, undefined])
@@ -1799,7 +1467,6 @@ describe("@vite-hub/runtime", () => {
       {
         attributes: { "vitehub.payload.value": "must not leak" },
         name: "custom.invalid-payload",
-        // SAFETY: The fixture proves export normalization for a deserialized untyped entry.
         payload: { value: "must not leak", visibility: "unknown" } as never,
         sequence: 1,
         timestamp: "2026-01-01T00:00:00.000Z",
@@ -1808,7 +1475,6 @@ describe("@vite-hub/runtime", () => {
       },
       {
         name: "custom.hostile-payload",
-        // SAFETY: The fixture proves export normalization for a revoked untyped proxy.
         payload: revokedPayload.proxy as never,
         sequence: 2,
         timestamp: "2026-01-01T00:00:00.010Z",
@@ -1841,11 +1507,8 @@ describe("@vite-hub/runtime", () => {
     const revokedPayload = Proxy.revocable({}, {})
     revokedPayload.revoke()
 
-    // SAFETY: The fixtures prove runtime normalization for JavaScript and untyped producers.
     await log.append({ name: "accessor", payload: accessorPayload as never, type: "lifecycle" })
-    // SAFETY: The fixture proves runtime normalization for a hostile untyped proxy.
     await log.append({ name: "proxy", payload: proxyPayload as never, type: "lifecycle" })
-    // SAFETY: The fixture proves runtime normalization for a revoked untyped proxy.
     await log.append({ name: "revoked", payload: revokedPayload.proxy as never, type: "lifecycle" })
 
     expect(log.entries()).toEqual([
@@ -2293,7 +1956,6 @@ describe("@vite-hub/runtime", () => {
   })
 
   it("recursively redacts traversable non-plain attribute objects", async () => {
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const details = Object.assign(Object.create(null) as Record<string, unknown>, {
       nested: { prompt: "secret prompt", safe: true },
     })
@@ -2339,11 +2001,8 @@ describe("@vite-hub/runtime", () => {
 
   it("derives child span ids from the invocation-specific root", async () => {
     const event = (invocationId: string, sequence: number) => [
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { attributes: { "agent.invocation.id": invocationId }, name: "agent.invocation.start", sequence, timestamp: "2026-01-01T00:00:00.000Z", trace: { id: "host-trace" }, type: "run" as const },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { attributes: { "agent.invocation.id": invocationId, "step.id": "model" }, name: "agent.model.finish", sequence: sequence + 1, timestamp: "2026-01-01T00:00:00.010Z", trace: { id: "host-trace" }, type: "run" as const },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { attributes: { "agent.invocation.id": invocationId }, name: "agent.invocation.finish", sequence: sequence + 2, timestamp: "2026-01-01T00:00:00.020Z", trace: { id: "host-trace" }, type: "run" as const },
     ]
 
@@ -2402,13 +2061,9 @@ describe("@vite-hub/runtime", () => {
 
   it("keeps provider activity open through progress and fails terminal task errors", () => {
     const events = [
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { attributes: { "step.id": "task-1" }, name: "agent.task.started", sequence: 1, timestamp: "2026-01-01T00:00:00.000Z", trace: { id: "run-1" }, type: "run" as const },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { attributes: { "step.id": "task-1" }, name: "agent.task.progress", sequence: 2, timestamp: "2026-01-01T00:00:00.010Z", trace: { id: "run-1" }, type: "run" as const },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { attributes: { "step.id": "task-1", "error.message": "task failed" }, name: "agent.task.failed", sequence: 3, timestamp: "2026-01-01T00:00:00.020Z", trace: { id: "run-1" }, type: "run" as const },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { name: "agent.invocation.error", sequence: 4, timestamp: "2026-01-01T00:00:00.030Z", trace: { id: "run-1" }, type: "error" as const },
     ]
 
@@ -2423,11 +2078,8 @@ describe("@vite-hub/runtime", () => {
 
   it("keeps streamed tool output open so an aborted run fails the child span", () => {
     const events = [
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { attributes: { "step.id": "tool-1" }, name: "agent.tool.start", sequence: 1, timestamp: "2026-01-01T00:00:00.000Z", trace: { id: "run-1" }, type: "run" as const },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { attributes: { "step.id": "tool-1", "tool.output": "still running\n" }, name: "agent.tool.output", sequence: 2, timestamp: "2026-01-01T00:00:00.010Z", trace: { id: "run-1" }, type: "run" as const },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { attributes: { "error.message": "cancelled" }, name: "agent.invocation.error", sequence: 3, timestamp: "2026-01-01T00:00:00.020Z", trace: { id: "run-1" }, type: "error" as const },
     ]
 
@@ -2448,7 +2100,6 @@ describe("@vite-hub/runtime", () => {
       sequence: index + 1,
       timestamp: new Date(index).toISOString(),
       trace: { id: "run-1" },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       type: "run" as const,
     }))
 
@@ -2470,7 +2121,6 @@ describe("@vite-hub/runtime", () => {
       sequence: index + 1,
       timestamp: new Date(index).toISOString(),
       trace: { id: "run-1" },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       type: index === 1_000 ? "error" as const : "run" as const,
     }))
 
@@ -2487,7 +2137,6 @@ describe("@vite-hub/runtime", () => {
       sequence: index + 1,
       timestamp: new Date(index).toISOString(),
       trace: { id: "run-1" },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       type: index === 1_000 || index === 1_500 ? "error" as const : "run" as const,
     }))
 
@@ -2504,7 +2153,6 @@ describe("@vite-hub/runtime", () => {
       sequence: runIndex * 2_000 + index + 1,
       timestamp: new Date(runIndex * 2_000 + index).toISOString(),
       trace: { id: "shared-trace" },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       type: "run" as const,
     })))
 

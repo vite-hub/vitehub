@@ -71,7 +71,6 @@ describe("retryLater() and rejected()", () => {
       driver: { run },
     })
     await state.connect()
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const options = { agentName: "support", webhookState: state }
     const request = () => new Request("https://example.com/api/tickets/webhook", {
@@ -122,7 +121,6 @@ describe("retryLater() and rejected()", () => {
       driver: { run },
     })
     await state.connect()
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const options = { agentName: "review", webhookState: state }
     const stop = handler.resume(options)

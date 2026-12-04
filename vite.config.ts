@@ -11,13 +11,21 @@ function providerOutputTask(provider: "cloudflare" | "vercel") {
 
 export default defineConfig({
   lint: {
-    jsPlugins: ["./scripts/lint/comments.mjs"],
+    jsPlugins: ["./scripts/lint/comments.mjs", "./scripts/lint/ratchets.mjs"],
     rules: {
+      "vitehub/catch-reason": "error",
       "vitehub/no-comments": "error",
+      "vitehub-ratchet/max-file-lines": "error",
+      "vitehub-ratchet/no-local-guards": "error",
+      "vitehub-ratchet/no-realm-probes": "error",
     },
   },
   run: {
     tasks: {
+      bench: {
+        cache: false,
+        command: "node scripts/bench/lib.mjs",
+      },
       "blob:e2e": {
         cache: false,
         command: "node packages/blob/test/e2e.mjs",
@@ -53,6 +61,10 @@ export default defineConfig({
         cache: false,
         command:
           'node node_modules/vite-doctor/dist/cli.mjs . --since "${VITE_DOCTOR_SINCE:-origin/main}" --no-cache --max-warnings 0',
+      },
+      formal: {
+        cache: false,
+        command: "node scripts/formal/tlc.mjs",
       },
       "docs:build": {
         cache: false,

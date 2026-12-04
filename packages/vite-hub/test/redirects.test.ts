@@ -127,7 +127,6 @@ describe("resolveRedirectsPolicy", () => {
       expect(() => resolveRedirectsPolicy({ host }), host).toThrow(expect.objectContaining({ name: "VITE_HUB_REDIRECTS_HOST_INVALID" }))
     }
     expect(() => resolveRedirectsPolicy({ host: "example.com", previewHosts: ["https://staging.example.com"] })).toThrow(expect.objectContaining({ name: "VITE_HUB_REDIRECTS_PREVIEW_HOST_INVALID" }))
-    // SAFETY: a JavaScript config can pass any value.
     expect(() => resolveRedirectsPolicy({ trailingSlash: "strip" as "remove" })).toThrow(expect.objectContaining({ name: "VITE_HUB_REDIRECTS_TRAILING_SLASH_INVALID" }))
   })
 })

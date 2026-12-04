@@ -22,6 +22,7 @@ icon: i-lucide-code-2
 | `withAuth` from `vite-hub/auth/server` | Run a handler only when a session exists. |
 | `withAuthorization` from `vite-hub/auth/server` | Run a handler only after `true` or an `authorize` callback accepts the request. Never redirects to sign-in. |
 | `requireAuth`, `requireAuthorization` from `vite-hub/auth/server` | Check the session inside a handler. They return the checked session or throw an HTTP error. |
+| `authMiddleware` from `vite-hub/auth/server` | Check the session in route `middleware`, before H3 validates the request. See [Check access before validation](#check-access-before-validation). |
 | `requireCaller` from `vite-hub/auth/server` | Return who calls: a person with a session or an Agent with an [MCP access token](/docs/auth/configure#sign-mcp-clients-in). See [Tell a person from an Agent](#tell-a-person-from-an-agent). |
 | `requireServiceToken`, `checkServiceToken` from `vite-hub/env` | Check the bearer token of a route that a script or a runner calls. No session and no Auth setup. See [Service tokens](/docs/env/service-tokens). |
 | `defineAbilities`, `deny`, `guest` from `vite-hub/auth/abilities` | Write the rules of `shared/abilities.ts`. See [Abilities](/docs/auth/abilities). |
@@ -111,7 +112,7 @@ export default defineHandler(event => signOut(event, { redirectTo: '/login' }))
 
 ### Client plugins
 
-To use Better Auth client plugins, such as `adminClient()`, export their options from `app/auth.client.ts` in a Nuxt app, or from `auth.client.ts` in the Vite root. The default client, `useUserSession()`, `useAuthClient()`, and the Nuxt page guard then use one client with these plugins.
+To use Better Auth client plugins, such as `adminClient()`, export their options from `app/auth.client.ts` in a Nuxt app, or from `auth.client.ts` in the Vite root. The default client, `useUserSession()`, `useAuthClient()`, and the Nuxt page guard then use one client with these plugins. Auth loads one file. When the Nuxt app has none, one layer can supply `app/auth.client.ts`. A layer file that Auth would not load fails the build with `AUTH_LAYER_CLIENT_IGNORED`.
 
 ```ts [app/auth.client.ts]
 import { adminClient } from 'better-auth/client/plugins'
@@ -185,6 +186,32 @@ export default defineHandler(async (event) => {
 })
 ```
 
+### Check access before validation
+
+H3 applies `validate.query` and `validate.headers` before your handler runs. A guard inside the handler, such as `requireAuth(event)` or `withAuth()`, comes too late: a guest who sends a bad query gets `400`, and the error shows the values that your schema allows. Put `authMiddleware()` in `middleware`. H3 runs route middleware first, so the guest gets `401`:
+
+```ts [server/api/inbox.get.ts]
+import { defineValidatedHandler } from 'h3'
+import * as v from 'valibot'
+import { authMiddleware, requireAuth } from 'vite-hub/auth/server'
+
+export default defineValidatedHandler({
+  middleware: [authMiddleware()],
+  validate: { query: v.object({ view: v.picklist(['open', 'archived']) }) },
+  handler: async (event) => {
+    const { user } = await requireAuth(event)
+    return { user: user.id, view: event.url.searchParams.get('view') }
+  },
+})
+```
+
+- `authMiddleware()` rejects like `requireAuth()`: `401`, or the `access.signIn` redirect for an HTML request. `authMiddleware(authorize)` rejects like `requireAuthorization()`: `401` without a session, and `403` when `authorize` returns `false`.
+- It returns nothing when the check passes, so the route answers with its handler. Do not put `requireAuth` itself in `middleware`: H3 sends what a middleware returns, so a signed-in user gets the session object as the answer.
+- `requireAuth(event)` in the handler gives you the user. It uses the session that the middleware read, so the request reads the session once.
+- For path parameters, call H3's `getValidatedRouterParams(event, schema)` in the handler after checking access.
+- `validate.body` and `readValidatedBody()` read the body only when your handler asks for it, so a guard on the first line of the handler runs before them. Call the guard before you read the body.
+- `access.routes` also runs before validation, for every route that it matches.
+
 ### Tell a person from an Agent
 
 `requireAuth()` accepts only a session. When your app also signs MCP clients in with [`mcpOAuth()`](/docs/auth/configure#sign-mcp-clients-in), call `requireCaller(event)`. It returns `[error, caller]`. `caller.kind` is `'browser'` for a person with a session, and `'agent'` for an MCP client with the person's access token:
@@ -227,6 +254,7 @@ export default defineHandler(async (event) => {
 | `withAnonymousAuthorization(authorize, handler, definition?)` | Like `withAuthorization()`, but a signed-out caller also reaches `authorize`, with `session` and `user` set to `null`. `false` returns JSON `401` (`SIGNED_OUT`) for a signed-out caller and `403` (`FORBIDDEN`) for a signed-in one. |
 | `requireAuth(event, definition?)` | Returns the checked `authorization` when a session exists. Otherwise it throws an `HTTPError` with the status and headers of the `withAuth()` response. |
 | `requireAuthorization(event, authorize, definition?)` | Returns the checked `authorization` when allowed. Otherwise it throws an `HTTPError` with the status and headers of the `withAuthorization()` response. |
+| `authMiddleware(authorize?)` | Returns route middleware that returns nothing when the check passes. Otherwise it throws the error of `requireAuth()`, or of `requireAuthorization()` when you pass `authorize`. |
 | `requireCaller(event, definition?)` | Returns `[error, caller]`: a person with a session (`kind: 'browser'`) or an Agent with an MCP access token (`kind: 'agent'`). See [Tell a person from an Agent](#tell-a-person-from-an-agent). |
 | `requireAbility(event, name, ...args)` | Returns `authorization` when the [ability](/docs/auth/abilities) allows the caller. Else throws `AbilityError`, which H3 sends with status `401`, `403`, or the status of `deny()`, and `{ code, details }` in `data`. |
 | `can(event, name, ...args)` | Returns `true` when the ability allows the caller, else `false`. |
