@@ -423,6 +423,8 @@ export default defineDatabase({
 
 The first journal operation fails with `AGENT_INVOCATION_POSTGRES_TABLES_MISSING` when a table does not exist. The error names the tables. Run `vitehub database generate` and `vitehub database migrate`, or add `postgresAgentInvocationTables()` to the schema of the Database that the store uses.
 
+The Postgres journal records each claim that another owner replaced in a `superseded_claim_ids` column, so a replaced owner cannot claim the Invocation again. When you upgrade from a release without this column, run `vitehub database generate` and `vitehub database migrate` before you start the server, or the journal fails with this error.
+
 #### AGENT_INVOCATIONS_POSTGRES_DRIVER_UNSUPPORTED: the Postgres client is not supported
 
 A journal operation fails with `AGENT_INVOCATIONS_POSTGRES_DRIVER_UNSUPPORTED` when the Postgres Database has a client other than postgres.js, a node-postgres Pool, or PGlite. The journal does not fall back to SQLite calls. Run the Database on one of these drivers, or keep Agent Invocations in another Database.

@@ -39,11 +39,11 @@ CONSTANTS
   PromoteMax,
   DemoteMax,
   MaxClock,
-  MaxCrashes,
-  ReplaceBound  \* ticks from the crash of the holder to a new holder
+  MaxCrashes
 
 Min(a, b) == IF a < b THEN a ELSE b
 Window == TTL - Min(Interval, TTL \div 2)
+ReplaceBound == TTL + Interval + CallMax + PromoteMax
 Times == 0..(MaxClock + TTL + PromoteMax + DemoteMax + CallMax)
 
 VARIABLES
@@ -142,7 +142,7 @@ ServerTick(s) ==
                              /\ callDue' = [callDue EXCEPT ![s] = clock + CallMax]
                         ELSE UNCHANGED <<lcall, t0, callDue>>
                    /\ UNCHANGED <<term, running, retiring, demoteDue>>
-       ELSE /\ IF retiring[s] = "no" /\ lcall[s] = "none"
+       ELSE /\ IF retiring[s] = "no" /\ lcall[s] = "none" /\ ~lateRel[s]
                  THEN /\ lcall' = [lcall EXCEPT ![s] = "acq"]
                       /\ t0' = [t0 EXCEPT ![s] = clock]
                       /\ callDue' = [callDue EXCEPT ![s] = clock + CallMax]
@@ -151,7 +151,8 @@ ServerTick(s) ==
   /\ UNCHANGED <<clock, slease, alive, deadline, startup, promoteDue, lateRel, relDue, hostUp, crashes, crashedAt>>
 
 (* take(): the acquire lands. A Lease that comes after its deadline is   *)
-(* released; else the term starts and promote() runs.                    *)
+(* released, and take() waits for that release, so the server sends no   *)
+(* new acquire before it lands. Else the term starts and promote() runs. *)
 AcquireLand(s) ==
   LET free == slease.holder = NoServer \/ slease.exp <= clock
       dl == t0[s] + Window IN

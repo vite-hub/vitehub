@@ -14,8 +14,9 @@
 (*                                                                         *)
 (* Clock: one discrete clock for the store and every process (store clock  *)
 (* = process clock). One tick is 10 s: Lease 3 is CLAIM_LEASE_MS, Renew 1  *)
-(* is CLAIM_RENEW_INTERVAL_MS, SweepTTL 3 is two sweep intervals, Grace 3  *)
-(* is agentRecoverySweepGraceMs.                                           *)
+(* is CLAIM_RENEW_INTERVAL_MS, SweepTTL 3 is two sweep intervals, Grace   *)
+(* stands for agentRecoverySweepGraceMs and is 1 in the config to keep the *)
+(* model small.                                                            *)
 (*                                                                         *)
 (* Timing assumption: an owner that is not paused sends its next heartbeat *)
 (* within Renew ticks of its last claim, and its first claim in the tick   *)
@@ -233,7 +234,7 @@ FirstClaim(o) ==
                    /\ UNCHANGED <<hb, due, lastClaim>>
        ELSE /\ opc' = [opc EXCEPT ![o] = IF o \in Takers THEN "run" ELSE "gone"]
             /\ UNCHANGED <<claim, sup, hb, due, lastClaim>>
-  /\ UNCHANGED <<clock, rec, oinv, paused, lastClaim, out, leaseVars, sweepVars, ghostVars>>
+  /\ UNCHANGED <<clock, rec, oinv, paused, out, leaseVars, sweepVars, ghostVars>>
 
 (* renewClaim() from the heartbeat: expectedClaimIds: [claimId]. A false  *)
 (* result stops the heartbeat and requests cancellation; the Driver still *)
@@ -254,7 +255,7 @@ Heartbeat(o) ==
                    /\ UNCHANGED <<due, lastClaim>>
        ELSE /\ hb' = [hb EXCEPT ![o] = FALSE]
             /\ UNCHANGED <<claim, sup, opc, due, lastClaim>>
-  /\ UNCHANGED <<clock, rec, oinv, paused, lastClaim, out, leaseVars, sweepVars, ghostVars>>
+  /\ UNCHANGED <<clock, rec, oinv, paused, out, leaseVars, sweepVars, ghostVars>>
 
 DriverDone(o, x) ==
   /\ opc[o] = "run"
@@ -283,7 +284,7 @@ FinRenew(o) ==
                    /\ UNCHANGED <<due, lastClaim>>
        ELSE /\ hb' = [hb EXCEPT ![o] = FALSE]
             /\ UNCHANGED <<claim, sup, opc, due, lastClaim>>
-  /\ UNCHANGED <<clock, rec, oinv, paused, lastClaim, out, leaseVars, sweepVars, ghostVars>>
+  /\ UNCHANGED <<clock, rec, oinv, paused, out, leaseVars, sweepVars, ghostVars>>
 
 (* store.update(id, { status }, claimId). A terminal record keeps its      *)
 (* status. The journal counts the write as committed when the result has   *)
