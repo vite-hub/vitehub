@@ -59,6 +59,11 @@ const acceptsForm: Readonly<Record<ViteHubOptionValueForm, (value: unknown) => b
   "string-or-function": value => typeof value === "string" || typeof value === "function",
 }
 
+const movedNestedOptions: Readonly<Record<string, string>> = {
+  "observability.logs": "logs",
+  "logs.evlog": "observability.evlog",
+}
+
 const nestedOptionKeys: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ["cloudflare", new Set(["vars"])],
   ["logs", new Set(["source", "maxEntries", "maxEntryBytes"])],
@@ -123,7 +128,7 @@ export function assertViteHubOptions(options: object, where: string): void {
     const keys = viteHubNestedOptionKeys(key)
     if (!keys || !isRecord(value)) continue
     const unknown = Object.keys(value).find(nested => !keys.has(nested) && value[nested] !== undefined)
-    if (unknown !== undefined) throw viteHubErrorDiagnostics.VITE_HUB_UNKNOWN_OPTION({ key: `${key}.${unknown}`, suggestion: "", where })
+    if (unknown !== undefined) throw viteHubErrorDiagnostics.VITE_HUB_UNKNOWN_OPTION({ key: `${key}.${unknown}`, suggestion: movedNestedOptions[`${key}.${unknown}`] ?? "", where })
   }
 }
 

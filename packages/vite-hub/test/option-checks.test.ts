@@ -21,15 +21,16 @@ describe("unknown vitehub() options", () => {
   })
 
   it.each([
-    ["observability.logs", { observability: { logs: false } }],
-    ["logs.evlog", { logs: { evlog: { enabled: false } } }],
-    ["cloudflare.secretsFile", { cloudflare: { vars: true, secretsFile: ".env" } }],
-    ["logs.maxEntry", { logs: { maxEntry: 10 } }],
-  ])("fails on the nested key `%s`", (key, nested) => {
+    ["observability.logs", { observability: { logs: false } }, "Rename `observability.logs` to `logs`."],
+    ["logs.evlog", { logs: { evlog: { enabled: false } } }, "Rename `logs.evlog` to `observability.evlog`."],
+    ["cloudflare.secretsFile", { cloudflare: { vars: true, secretsFile: ".env" } }, "Remove `cloudflare.secretsFile`"],
+    ["logs.maxEntry", { logs: { maxEntry: 10 } }, "Remove `logs.maxEntry`"],
+  ])("fails on the nested key `%s`", (key, nested, fix) => {
     const options = { host: "node", env: false, ...nested } as ViteHubOptions
     expect(() => vitehub(options)).toThrow(expect.objectContaining({
       code: "VITE_HUB_UNKNOWN_OPTION",
       message: expect.stringContaining(`\`${key}\` in \`vitehub()\` is not a ViteHub option.`),
+      fix: expect.stringContaining(fix),
     }))
   })
 
