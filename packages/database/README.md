@@ -36,7 +36,7 @@ export default defineDatabase({
 ```ts
 // server/api/notes.get.ts
 import { useDatabase } from "@vite-hub/database"
-import { defineEventHandler } from "h3"
+import { defineEventHandler } from "nitro/h3"
 
 export default defineEventHandler(() => {
   const { db, schema } = useDatabase("default")
@@ -92,7 +92,7 @@ change must compare and update shared state without an interactive transaction.
 ```ts
 // server/api/notes/seed.post.ts
 import { useDatabase } from "@vite-hub/database"
-import { defineEventHandler } from "h3"
+import { defineEventHandler } from "nitro/h3"
 
 export default defineEventHandler(async () => {
   const { db, schema } = useDatabase("default")
@@ -109,7 +109,7 @@ A list that the handler builds works too. Type it with Drizzle's `BatchItem<"sql
 // server/api/notes/import.post.ts
 import type { BatchItem } from "drizzle-orm/batch"
 import { useDatabase } from "@vite-hub/database"
-import { defineEventHandler, readBody } from "h3"
+import { defineEventHandler, readBody } from "nitro/h3"
 
 export default defineEventHandler(async (event) => {
   const { db, schema } = useDatabase("default")

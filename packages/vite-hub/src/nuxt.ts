@@ -855,17 +855,19 @@ async function applyNitroConfig(
   }
 
   config = { ...config }
-  await finalizeNitroReplayPlugins(plugins, config, environment.command, !nuxt.options.experimental?.nitroViteEnvironment)
+  if (!nuxt.options.vitehubCliDiscovery) await finalizeNitroReplayPlugins(plugins, config, environment.command, !nuxt.options.experimental?.nitroViteEnvironment)
 
   if (!nuxt.options.dev && !nuxt.options._prepare) {
     if (!nuxt.options.experimental?.nitroViteEnvironment) {
       const workflow = plugins.find(plugin => plugin.name === "@vite-hub/workflow/vite") as WorkflowVitePlugin | undefined
       workflow?.vitehub?.workflow?.prepareSeparateNitroBuild?.(asReplayResolvedConfig(config))
     }
-    const rateLimit = plugins.find(plugin => plugin.name === "@vite-hub/rate-limit/vite")
-    // SAFETY: The canonical Rate Limit owner exposes validation for Nitro-only builds.
-    const api = rateLimit?.api as { validateNitroBuild?: (config: ResolvedConfig) => Promise<void> } | undefined
-    await api?.validateNitroBuild?.(asReplayResolvedConfig(Object.assign({}, config, { command: environment.command })))
+    if (!nuxt.options.vitehubCliDiscovery) {
+      const rateLimit = plugins.find(plugin => plugin.name === "@vite-hub/rate-limit/vite")
+      // SAFETY: The canonical Rate Limit owner exposes validation for Nitro-only builds.
+      const api = rateLimit?.api as { validateNitroBuild?: (config: ResolvedConfig) => Promise<void> } | undefined
+      await api?.validateNitroBuild?.(asReplayResolvedConfig(Object.assign({}, config, { command: environment.command })))
+    }
   }
 
   if (config.nitro) {

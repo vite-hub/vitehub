@@ -46,7 +46,7 @@ Create a route that opens a Sandbox, writes one file, and runs Node to read it.
 `requires: ['node']` checks that Node exists before the session opens.
 
 ```ts [server/api/sandbox-check.get.ts]
-import { defineEventHandler } from "h3";
+import { defineEventHandler } from "nitro/h3";
 import { resolveSandbox } from "@vite-hub/sandbox";
 
 export default defineEventHandler(async () => {

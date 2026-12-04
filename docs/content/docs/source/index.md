@@ -33,7 +33,7 @@ export default github({
 ```
 
 ```ts [server/api/intro.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useSource } from 'vite-hub/source'
 
 // Read one file: docs/intro.md
@@ -44,7 +44,7 @@ export default defineEventHandler(async () => {
 ```
 
 ```ts [server/api/handbook.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useSource } from 'vite-hub/source'
 
 // List the path of every file in the repository

@@ -9,7 +9,7 @@ icon: i-lucide-webhook
 A provider such as Stripe or GitHub signs each webhook with a secret that only you and the provider know. `verifyWebhook()` checks that signature against a server variable, checks the body with your schema, and gives you the typed body.
 
 ```ts [server/api/stripe/webhook.post.ts]
-import { defineEventHandler, HTTPError } from 'h3'
+import { defineEventHandler, HTTPError } from 'nitro/h3'
 import * as v from 'valibot'
 import { verifyWebhook } from 'vite-hub/env'
 
@@ -55,7 +55,7 @@ GitHub sends the body as JSON, or as a form when the webhook's Content type is `
 Use `'hmac'` for a provider that signs the raw body with HMAC-SHA256, such as Airtable:
 
 ```ts [server/api/airtable/webhook.post.ts]
-import { defineEventHandler, HTTPError } from 'h3'
+import { defineEventHandler, HTTPError } from 'nitro/h3'
 import * as v from 'valibot'
 import { verifyWebhook } from 'vite-hub/env'
 

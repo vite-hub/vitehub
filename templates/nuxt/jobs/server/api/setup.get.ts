@@ -1,4 +1,4 @@
-import { defineEventHandler } from "h3"
+import { defineEventHandler } from "nitro/h3"
 import { email } from "vite-hub/email"
 import { inspectServerEnv, useServerEnv } from "vite-hub/env"
 import { checkForge } from "vite-hub/forge"

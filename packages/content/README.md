@@ -423,7 +423,7 @@ Every save commits to the `draft` history ref; `publish()` copies selected docum
 // server/api/preview.post.ts
 import { withAuth } from "@vite-hub/auth/server"
 import type { H3Event } from "h3"
-import { defineEventHandler, HTTPError } from "h3"
+import { defineEventHandler, HTTPError } from "nitro/h3"
 import content from "../content"
 
 export default defineEventHandler(withAuth(async (event: H3Event, { user }) => {

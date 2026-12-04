@@ -180,7 +180,7 @@ await docs.status('guide') // { locale: 'en', translations: { es: 'current' }, .
 A catch-all page serves every locale with the calls a page already makes. `content.resolve(path)` gives the document and the locale of the path, and `get(id, { locale })` reads that locale:
 
 ```ts [server/api/page.get.ts] fragment
-import { defineEventHandler, getQuery, HTTPError } from 'h3'
+import { defineEventHandler, getQuery, HTTPError } from 'nitro/h3'
 import content from '../content'
 
 export default defineEventHandler(async (event) => {
@@ -452,7 +452,7 @@ export const pages = defineContent({ source: fs('pages') })
 A route file with the `.prerender` suffix, such as `server/routes/llms.txt.get.prerender.ts`, is part of the prerender build only. It can import Content directly. The server serves the prerendered file, and the server bundle has no code for the route. `vite dev` does not serve it either:
 
 ```ts [server/routes/llms.txt.get.prerender.ts]
-import { defineHandler } from 'h3'
+import { defineHandler } from 'nitro/h3'
 import { pages } from '../pages'
 
 export default defineHandler(async () => {
@@ -464,7 +464,7 @@ export default defineHandler(async () => {
 A route that must also work in `vite dev` loads Content behind `import.meta.dev || import.meta.prerender`. Both values are `false` in the server build, so the bundler removes the `import()` and the server bundle leaves out Content, Comark, and their plugins:
 
 ```ts [server/routes/search.json.get.ts]
-import { defineHandler, HTTPError } from 'h3'
+import { defineHandler, HTTPError } from 'nitro/h3'
 
 const loadPages = () => import.meta.dev || import.meta.prerender ? import('../pages') : undefined
 
@@ -551,7 +551,7 @@ Content's collaborative editor and the Console use `createContentEditorCodec()` 
 A server route without Vue renders a document with `renderContentHtml()` from `vite-hub/content`. It uses Content's Comark UI preset, so math and other preset components render as HTML. You do not install `@comark/html` or `comark-ui`.
 
 ```ts [server/routes/guides/[slug].get.ts]
-import { defineHandler, getRouterParam } from 'h3'
+import { defineHandler, getRouterParam } from 'nitro/h3'
 import { renderContentHtml } from 'vite-hub/content'
 import content from '../../content'
 

@@ -59,7 +59,7 @@ export default defineDatabase({
 ```
 
 ```ts [server/api/notes.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useDatabase } from 'vite-hub/database'
 
 export default defineEventHandler(() => {
@@ -90,7 +90,7 @@ export default defineDatabase({
 ```
 
 ```ts [server/api/events.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useDatabase } from 'vite-hub/database'
 
 export default defineEventHandler(() => {
@@ -105,7 +105,7 @@ On SQLite Databases (D1, D1 over HTTP, and libSQL), `db.batch()` runs a list of 
 
 ```ts [server/api/notes/import.post.ts]
 import type { BatchItem } from 'drizzle-orm/batch'
-import { defineEventHandler, readBody } from 'h3'
+import { defineEventHandler, readBody } from 'nitro/h3'
 import { useDatabase } from 'vite-hub/database'
 
 export default defineEventHandler(async (event) => {
@@ -165,7 +165,7 @@ Each array has at most `(limit - reserved) / per` values. When one value does no
 Webhook senders, queues, and browsers retry. `withIdempotency(key, fn)` runs `fn` once for each key, on every instance of the app. A repeat gets the stored result and does not run `fn`:
 
 ```ts [server/api/webhooks/payments.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'h3'
+import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
 import { withIdempotency } from 'vite-hub/database'
 
 export default defineEventHandler(async (event) => {
@@ -209,7 +209,7 @@ The keys live in the table `vitehub_idempotency_keys`, which the first call crea
 `useLeases()` lets one server at a time hold a key. A lease ends at `release()` or when its `ttl` passes, and the holder can `renew()` it while the work runs:
 
 ```ts [server/api/sync/stripe.post.ts]
-import { defineEventHandler, HTTPError } from 'h3'
+import { defineEventHandler, HTTPError } from 'nitro/h3'
 import { useLeases } from 'vite-hub/database'
 
 export default defineEventHandler(async () => {

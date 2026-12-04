@@ -1,4 +1,4 @@
-import { defineEventHandler, HTTPError, readBody } from "h3"
+import { defineEventHandler, HTTPError, readBody } from "nitro/h3"
 import { forecast } from "../utils/forecast-choices"
 
 export default defineEventHandler(async (event) => {

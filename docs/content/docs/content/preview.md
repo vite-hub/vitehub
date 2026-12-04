@@ -41,7 +41,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/preview.delete.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import content from '../content'
 
 export default defineEventHandler(event => content.preview.disable(event))

@@ -23,7 +23,7 @@ Add the SDK required by the driver you configure.
 ```ts
 // server/api/files.post.ts
 import { blob } from "@vite-hub/blob"
-import { defineEventHandler, readValidatedBody } from "h3"
+import { defineEventHandler, readValidatedBody } from "nitro/h3"
 import * as v from "valibot"
 
 export default defineEventHandler(async (event) => {
