@@ -855,7 +855,7 @@ async function applyNitroConfig(
   }
 
   config = { ...config }
-  await finalizeNitroReplayPlugins(plugins, config, environment.command, !nuxt.options.experimental?.nitroViteEnvironment)
+  if (!nuxt.options.vitehubCliDiscovery) await finalizeNitroReplayPlugins(plugins, config, environment.command, !nuxt.options.experimental?.nitroViteEnvironment)
 
   if (!nuxt.options.dev && !nuxt.options._prepare) {
     if (!nuxt.options.experimental?.nitroViteEnvironment) {

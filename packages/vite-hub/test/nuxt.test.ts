@@ -1324,6 +1324,16 @@ describe("ViteHub Nuxt integration", () => {
     expect(transform).toHaveBeenLastCalledWith('"use workflow"', "/server/workflows/native.ts", { moduleType: "js", ssr: true })
   })
 
+  it("leaves configResolved to the Vite config that the CLI resolves next", async () => {
+    const configResolved = vi.fn()
+    mocks.vitehub.mockReturnValue([{ name: "@vite-hub/workflow/vite", configResolved }])
+    const { nuxt, runNitroConfigHook } = createNuxt()
+    nuxt.options.vitehubCliDiscovery = true
+    await viteHubNuxtModule({ workflow: true, host: "node" }, nuxt)
+    await runNitroConfigHook({})
+    expect(configResolved).not.toHaveBeenCalled()
+  })
+
   it("forwards the i18n server transform in Nitro-only replay", async () => {
     const transform = vi.fn(() => ({ code: "compiled-message" }))
     const filter = { id: { include: [/\.ts$/] } }
