@@ -110,9 +110,12 @@ The Workspace gets the pull request checkout at `pullRequest.workspace.mount`.
 
 | `pullRequest.workspace` | Mount |
 | --- | --- |
-| Not set | `portal` |
-| `true` or `{}` | The Workspace root |
+| Not set or `{}` | The repository name, such as `api` for `acme/api`. A repository named `.agents` uses `.agents-checkout`. |
+| `true` | The Workspace root |
+| `{ mount: "path" }` | The specified path |
 | `false` | No checkout |
+
+To keep the former default, set `workspace: { mount: "portal" }`. To keep the root mount formerly used by `workspace: {}`, set `workspace: true`.
 
 With the Workspace, the Channel also adds the `vitehub-resolving-merge-conflicts` Skill at `.agents/skills/vitehub-resolving-merge-conflicts/SKILL.md`. The prompt tells the Agent to use it for merge and rebase conflicts. Without the Workspace, the prompt gives the same steps in one line.
 
@@ -122,7 +125,7 @@ The checkout uses the exact head SHA, so the pull request loads before the Invoc
 Only queued deliveries retry automatically. A first metadata failure happens before admission and needs redelivery, which GitHub does not do on its own. With durable webhook State and acknowledgement, the inbox replays failed admissions at startup, not while the process runs. See [Answer slow webhooks early](/docs/agents/channel-webhooks#answer-slow-webhooks-early).
 ::
 
-A GitHub Source is a repository declared as Workspace files. The pull request checkout replaces a Source with the same repository and a non-root mount for that Invocation, and reads the head SHA. The Source stays unchanged for other Invocations. Different repositories, overlapping parent or child mounts, and Sources from other Capabilities still conflict.
+A GitHub Source is a repository declared as Workspace files. The pull request checkout replaces a Source with the same repository, scope, and non-root mount for that Invocation, and reads the head SHA. The Source stays unchanged for other Invocations. Different repositories, a different `root`, `include`, or `ignore` scope, overlapping parent or child mounts, and Sources from other Capabilities still conflict.
 
 ## Forge access for Git and Drivers
 
