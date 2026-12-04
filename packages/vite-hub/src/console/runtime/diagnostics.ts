@@ -40,7 +40,6 @@ export type ConsoleDiagnosticData = {
 }
 
 interface ConsoleDiagnosticParams {
-  /** A more specific reason from the failure site. It replaces the default `why`. */
   message?: string
 }
 
@@ -58,11 +57,6 @@ const code = (why: string, fix: string, docs: string, action: ConsoleDiagnosticA
   data: { action },
 })
 
-/**
- * Console and Console management failures. Each code has a stable name, a default why, a fix, and a docs link.
- * Server routes send these fields in their JSON error body. The Console client uses the same catalog when a
- * response has no body, such as a `401` from host middleware.
- */
 const consoleDiagnostics = /*#__PURE__*/ defineDiagnostics({
   codes: {
     CONSOLE_SIGN_IN_REQUIRED: code(
@@ -263,7 +257,6 @@ export function consoleDiagnostic(code: ConsoleDiagnosticCode, message?: string)
 /** Build the JSON error fields of one Console code. `message` replaces the default why. */
 export function consoleDiagnosticBody(code: ConsoleDiagnosticCode, message?: string): ConsoleDiagnosticBody {
   const diagnostic = consoleDiagnostic(code, message)
-  // Every catalog code has a fix and a docs link.
   return { code, docs: diagnostic.docs, fix: diagnostic.fix, message: diagnostic.message }
 }
 

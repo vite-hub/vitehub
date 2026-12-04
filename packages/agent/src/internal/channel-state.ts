@@ -134,7 +134,6 @@ export async function admitAgentChannelStateCommit<Options>(
   try {
     if (!commit || commit.closed || (!commit.locks.length && !commit.mutations.length)) return await webhookQueue.admit(registration, delivery)
     if (commit.state !== registration.state) {
-      // Two States cannot share a transaction. Queue first: a lost write repeats the decision, it does not lose the delivery.
       const queued = await webhookQueue.admit(registration, delivery)
       await settleAgentChannelStateCommit(commit)
       return queued

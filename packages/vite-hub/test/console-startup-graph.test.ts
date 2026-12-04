@@ -12,17 +12,12 @@ const packageRoot = resolve(import.meta.dirname, "..")
 const internalSource = resolve(packageRoot, "../internal/src")
 const agentSource = resolve(packageRoot, "../agent/src")
 const packageExports: Record<string, { import?: string }> = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")).exports
-// A static `import` or `export ... from` that is not type-only. Dynamic `import()` calls do not match.
 const staticImport = /^(?:import|export)\s+(?!type\s)(?:[^;"']*?\sfrom\s+)?["']([^"']+)["']/gm
 
 function staticSpecifiers(code: string): string[] {
   return [...code.matchAll(staticImport)].map(match => match[1]!)
 }
 
-/**
- * The source file of a `vite-hub/*` or `@vite-hub/internal/*` specifier, or of a module that generated code imports by
- * path. ViteHub bundles `@vite-hub/internal`.
- */
 function sourceFile(specifier: string, importer?: string): string | undefined {
   if (specifier.startsWith(".") && importer) return resolve(dirname(importer), specifier)
   if (specifier.startsWith(join(packageRoot, "dist/"))) return join(packageRoot, "src", relative(join(packageRoot, "dist"), specifier).replace(/\.js$/, ".ts"))
@@ -33,7 +28,6 @@ function sourceFile(specifier: string, importer?: string): string | undefined {
   return target ? join(packageRoot, target.replace(/^\.\/dist\//, "src/").replace(/\.js$/, ".ts")) : undefined
 }
 
-/** Every source file that the generated code loads with static imports, and the packages that those files import. */
 function startupGraph(code: string): { files: Set<string>, packages: Set<string> } {
   const files = new Set<string>()
   const packages = new Set<string>()
@@ -76,8 +70,6 @@ describe("Console server startup graph", () => {
       expect(files).not.toContain(join(agentSource, "invocations/default-core.ts"))
       const loaded = [...files].map(file => relative(packageRoot, file))
       expect(loaded).toContain("src/console/runtime/server/access-policy.ts")
-      // Agent Definitions and the Console's Agent install load with the Console runtime. `vite-hub/agent` resolves the
-      // app-wide journal of an Agent that runs before the first Console request.
       expect(files).not.toContain(join(agentSource, "invocations/default.ts"))
       expect(files).not.toContain(join(agentSource, "internal/default-invocations.ts"))
       for (const lazy of ["agents.ts", "invocations.ts", "operation-contributions.ts", "operations.ts", "invocations.usage.ts", "invocations-database.ts", "mcp.ts", "rpc.ts"]) {

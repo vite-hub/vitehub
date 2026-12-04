@@ -1,7 +1,6 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { getViteHubErrorShape } from "@vite-hub/runtime"
-
-import { isRuntimeRecord } from "./runtime-type.ts"
 
 /** One Server Env value that a built-in Channel or gateway reads when its options omit the value. */
 export interface BuiltInEnvField {
@@ -26,10 +25,6 @@ export interface BuiltInEnvContext {
 
 const serverEnvModuleId = "#vitehub/env/server"
 
-function isRecord(value: unknown): value is Record<PropertyKey, unknown> {
-  return isRuntimeRecord(value) && !Array.isArray(value)
-}
-
 interface ServerEnvModule {
   loadServerEnv?: (event?: undefined, options?: { signal?: AbortSignal }) => Promise<unknown>
   useServerEnv?: (event?: unknown) => unknown
@@ -44,8 +39,6 @@ export function installAgentServerEnv(module: ServerEnvModule | undefined): void
   loadedServerEnv = new WeakMap()
 }
 
-// Without hubEnv() the generated module does not resolve. Other import failures, such as a
-// provider module that throws while it loads, are configuration errors and stay visible.
 function isMissingModule(error: unknown): boolean {
   const code = isRecord(error) ? error.code : undefined
   const message = error instanceof Error ? error.message : ""
@@ -55,12 +48,10 @@ function isMissingModule(error: unknown): boolean {
 }
 
 function importServerEnvModule(): Promise<ServerEnvModule | undefined> {
-  // hubEnv() rewrites the tagged import so Vite can resolve its generated module.
   // SAFETY: The generated server env module exposes the optional useServerEnv and loadServerEnv entrypoints.
   serverEnvModule ??= (import(/* @vite-ignore */ /* @vitehub-env */ serverEnvModuleId) as Promise<ServerEnvModule>)
     .catch((error: unknown) => {
       if (isMissingModule(error)) return undefined
-      // Other failures stay visible, and the next read tries the import again.
       serverEnvModule = undefined
       throw error
     })
@@ -76,10 +67,6 @@ function envNameParts(segment: string): string[] {
     .map(part => part.toUpperCase())
 }
 
-/**
- * The canonical variable name of `env.server.<group>.<field>`, with the same rule as Server Env:
- * `VITEHUB_` and the path in upper snake case. `cloudflareAccess.clientId` becomes `VITEHUB_CLOUDFLARE_ACCESS_CLIENT_ID`.
- */
 function canonicalBuiltInEnvName(group: string, field: string): string {
   return ["VITEHUB", ...envNameParts(group), ...envNameParts(field)].join("_")
 }
@@ -101,11 +88,9 @@ export async function readBuiltInEnv(
   context: BuiltInEnvContext,
 ): Promise<Partial<Record<string, unknown>>> {
   const cloudflareEnv = context.cloudflare?.env
-  // Server Env reads the active Cloudflare bindings when it gets no request event.
   const withBindings = <T>(read: () => T): T => cloudflareEnv ? runWithActiveCloudflareEnv(cloudflareEnv, read) : read()
   const module = await importServerEnvModule()
   const useServerEnv = module?.useServerEnv
-  // Resolution errors, such as a missing required value, are configuration errors and stay visible.
   const declared = useServerEnv ? envGroup(withBindings(() => useServerEnv()), group) : undefined
   let loaded: Promise<Record<PropertyKey, unknown> | undefined> | undefined
   const values: Partial<Record<string, unknown>> = {}
@@ -115,7 +100,6 @@ export async function readBuiltInEnv(
         values[field] = declared[field]
       }
       catch (error) {
-        // Provider-backed values need the asynchronous snapshot.
         if (getViteHubErrorShape(error)?.code !== "ENV_ASYNC_REQUIRED" || !module?.loadServerEnv) throw error
         const loadServerEnv = module.loadServerEnv
         loaded ??= loadedServerEnv.get(context)?.then(env => envGroup(env, group))
@@ -128,7 +112,6 @@ export async function readBuiltInEnv(
       }
       continue
     }
-    // The canonical name comes first. An empty host variable counts as unset, so the next name can supply the value.
     const names = specs[field] ? [...new Set([canonicalBuiltInEnvName(group, field), ...specs[field].names])] : []
     values[field] = readHostEnv(names, context)
   }

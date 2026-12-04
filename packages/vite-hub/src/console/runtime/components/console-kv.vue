@@ -36,7 +36,6 @@ interface KVListResponse {
 interface KVValueResponse {
   editable?: boolean;
   found: boolean;
-  /** `unknown`: the key may expire, and the store cannot say when. */
   expiry?: "unknown";
   format?: "json" | "text";
   key: string;
@@ -68,11 +67,9 @@ const listError = ref<unknown>();
 const valueError = ref<unknown>();
 const loadedStore = ref<string>();
 const toast = useConsoleToast();
-/** The access may only read KV (`"kv:read"`), so the page offers no edit or delete. */
 const readOnly = ref(false);
 const editing = ref(false);
 const editText = ref("");
-/** Seconds until the edited key expires. Empty: no expiry. */
 const editTtl = ref("");
 const editError = ref<string>();
 const saving = ref(false);
@@ -83,20 +80,16 @@ let valueRequest: AbortController | undefined;
 let applyingRouteSelection = false;
 
 const storeItems = computed(() => stores.value.map((store) => ({ label: store, value: store })));
-/** The KV route truncates large values at this size. */
 const valueLimit = 256 * 1024;
-// The filter lives in the URL with the store and key, so a reload or a shared link opens the same view.
 const { q: keyFilter } = useConsoleQuery({ q: queryText() });
 function clearKeyFilter(): void {
   keyFilter.value = "";
 }
-// The filter narrows the loaded keys. Load more to search further in a large store.
 const visibleKeys = computed(() => {
   const filter = keyFilter.value.trim().toLowerCase();
   return filter ? keys.value.filter(key => key.toLowerCase().includes(filter)) : keys.value;
 });
 const keyCount = computed(() => `${keys.value.length}${nextCursor.value ? "+" : ""} ${keys.value.length === 1 && !nextCursor.value ? "key" : "keys"}`);
-// The namespace before the last `:`, such as `cache:nitro:`, shows dimmed so the last segment reads first.
 function keyPrefix(key: string): string {
   const index = key.lastIndexOf(":");
   return index > 0 && index < key.length - 1 ? key.slice(0, index + 1) : "";
@@ -147,10 +140,8 @@ function parseValue(value: unknown): KVValueResponse {
   return parsed;
 }
 
-/** ViteHub keeps its own state under `vitehub:`. The keys can be read here, not changed. */
 const reserved = computed(() => (selectedValue.value?.key ?? "").replaceAll(/[/\\]/g, ":").replace(/^:+/, "").toLowerCase().startsWith("vitehub:"));
 
-/** Only complete previews that round-trip through text/JSON can be edited. */
 const editable = computed(() => {
   const value = selectedValue.value;
   return Boolean(value?.found && value.editable) && !value?.truncated && !reserved.value && !readOnly.value;
@@ -163,7 +154,6 @@ function startEdit(): void {
   editing.value = true;
 }
 
-/** A string stays text. Any other type is written as the JSON that the editor shows. */
 function editedValue(): unknown {
   if (selectedValue.value?.type === "string") return editText.value;
   try {

@@ -35,7 +35,6 @@ describe("Comments storage in Nitro's Vite configuration lifecycle", () => {
       const hook = plugin.config as { handler: (config: UserConfig, env: ConfigEnv) => Promise<void> }
       await hook.handler(config, { command, mode: development ? "development" : "production", ...environment })
       expect(config.define?.__VITEHUB_APP_BASE_URL__).toBe(JSON.stringify("/portal/"))
-      // Hosts such as Nuxt forward config.nitro without loading Vite's plugin.nitro convention.
       instance = await createNitro({ ...config.nitro, rootDir: root, dev: development })
       const file = join(root, ".vitehub/nitro/comments/plugin.mjs")
       expect(instance.options.plugins).toContain(file)
@@ -73,7 +72,6 @@ describe("Comments storage in Nitro's Vite configuration lifecycle", () => {
     let instance: Nitro | undefined
     try {
       await writeFile(join(root, "package.json"), "{}")
-      // Exercise Vite and Nitro's real config hooks, stopping before either runner starts.
       await expect(resolveConfig({
         configFile: false,
         logLevel: "silent",

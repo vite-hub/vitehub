@@ -10,6 +10,9 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { forwardProjectRequest } from "../../console/src/forward.ts"
 import { consoleCallerOf, consoleCallerUser } from "../../console/src/caller.ts"
+import { connectionsOperations } from "../../connections/src/operations.ts"
+import { setConnectionsRuntime } from "../../connections/src/runtime/state.ts"
+import { createStore, mailConnection } from "../../connections/test/helpers.ts"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
 import { installConsoleAccess } from "../src/console/runtime/server/access.ts"
 import { installConsoleOperations } from "../src/console/runtime/server/operation-contributions.ts"
@@ -27,7 +30,6 @@ const ci = await consoleTestKey("CI")
 const link = await consoleTestKey("CONSOLE_3F9A12BC")
 const person: ConsoleCaller = { team: { id: "team-1", role: "owner" }, user: { email: "ada@example.com", id: "user-1", name: "Ada" }, via: "console" }
 
-// An operation that tells who called it, as an app's own operation reads `context.user`.
 const whoami = defineOperation<Record<string, never>, { surface: OperationContext["surface"], user: OperationContext["user"] }>({
   description: "Who calls.",
   input: v.object({}),
@@ -37,7 +39,6 @@ const whoami = defineOperation<Record<string, never>, { surface: OperationContex
   section: false,
 })
 
-// The operations of the MCP tests: one that MCP clients may not call, one that deletes, and one with a large input.
 const hidden = defineOperation<Record<string, never>, string>({
   description: "Only for the Console page.",
   input: v.object({}),
@@ -85,7 +86,6 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.useRealTimers()
   installConsoleOperations([])
-  // The other Console tests run as the local development server.
   installConsoleAccess({ mode: "open" })
 })
 
@@ -129,14 +129,12 @@ describe("signed Console requests", () => {
         expect(response.status, await response.clone().text()).toBe(publicUrl ? 401 : 500)
         await expect(response.json()).resolves.toMatchObject({ code: "CONSOLE_SIGNATURE_ORIGIN" })
       }
-      // A 500 is a setup error of the app, so the host log names it. A 401 is an error of the caller.
       expect(logged.mock.calls.map(([line]) => String(line))).toEqual(publicUrl ? [] : [expect.stringContaining("vitehub({ publicUrl })"), expect.stringContaining("vitehub({ publicUrl })")])
       logged.mockRestore()
       if (publicUrl) {
         const response = await sendToNode(await signedRpcRequest({ key: ci.key, url: `${publicUrl}/_vitehub/rpc` }), "production.example.com")
         expect(response.status, await response.clone().text()).toBe(200)
 
-        // A Console linking itself signs for its public URL, while Node runs behind a proxy.
         stubKeys(link.env)
         const page = new Request(`${publicUrl}/p/self/_vitehub/rpc`, { body: operationRpcBody("test.whoami", {}), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
         const selfLink = await forwardProjectRequest(page, { caller: person, key: link.key, url: publicUrl }, "/_vitehub/rpc", (url, init) => sendToNode(new Request(url, init), "127.0.0.1"))
@@ -204,8 +202,6 @@ describe("signed Console requests", () => {
     const response = await send(await request())
     expect(response.status).toBe(401)
     await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code, docs: expect.stringContaining("/docs/console/signed-requests"), fix: expect.any(String), ok: false, status: 401 })
-    // The body check runs in the RPC route, after `authorize`, on the bytes that it reads. Every other refusal comes
-    // from the access check, before `authorize`, with the signature challenge.
     if (code === "CONSOLE_SIGNATURE_BODY") return
     expect(response.headers.get("www-authenticate")).toBe("VitehubSignature realm=\"vitehub-console\"")
     expect(authorize).not.toHaveBeenCalled()
@@ -225,7 +221,6 @@ describe("signed Console requests", () => {
     const response = await send(await signedRpcRequest({ key: ci.key }))
     expect(response.status).toBe(500)
     await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code, fix: expect.stringContaining("vitehub secret console-key"), message: expect.stringContaining(message) })
-    // The operator reads the host log, not the response that the Console got.
     expect(logged).toHaveBeenCalledTimes(1)
     expect(String(logged.mock.calls[0]?.[0])).toContain(code)
     expect(String(logged.mock.calls[0]?.[0])).toContain(message)
@@ -236,7 +231,6 @@ describe("signed Console requests", () => {
     const seen: ConsoleAuthorizeContext[] = []
     install((context) => {
       seen.push(context)
-      // The union narrows: a Console caller always has a user.
       if (context.via === "console") return context.user.id === "user-1"
       return false
     })
@@ -261,7 +255,6 @@ describe("signed Console requests", () => {
   })
 
   it("never gives an Agent's operation calls a signed context", async () => {
-    // A policy that trusts `via: "console"` or `via: "cli"` must not reach Agents: they send no signature.
     const authorize = vi.fn((context: ConsoleAuthorizeContext) => context.via === "console" || context.via === "cli" ? { sections: ["kv"] } : false)
     install(authorize)
     await expect(installedOperationSectionResolver()?.({ user: null })).resolves.toEqual([])
@@ -354,7 +347,6 @@ describe("signed callers", () => {
 describe("calls of the ViteHub MCP in the Console", () => {
   const mcpCaller = (confirmed = false): ConsoleCaller => ({ ...person, surface: "mcp", ...(confirmed ? { confirmed: true } : {}) })
 
-  /** One operation call as the Console MCP sends it: birpc framing, then the Console forwarder signs it. */
   async function callAsMcp(name: string, input: unknown, caller: ConsoleCaller = mcpCaller()) {
     return callOperationRpc(name, input, async (body) => {
       const call = new Request("https://console.invalid/", { body, headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
@@ -362,6 +354,27 @@ describe("calls of the ViteHub MCP in the Console", () => {
       return { body: await response.json().catch(() => undefined), response }
     })
   }
+
+  it("recovers only the signed actor's pending Connection link without write confirmation", async () => {
+    stubKeys(link.env)
+    install()
+    installConsoleOperations([{ operations: connectionsOperations, plugin: "connections" }])
+    const store = createStore()
+    setConnectionsRuntime({ definitions: { mail: mailConnection() }, store })
+    const input = { name: "mail" }
+    const reader: ConsoleCaller = { ...person, readOnly: true, surface: "mcp" }
+    try {
+      await expect(callAsMcp("connections.pending-sign-in", input, reader)).resolves.toMatchObject({ ok: true, value: null })
+      await expect(callAsMcp("connections.connect", input)).resolves.toMatchObject({ error: { status: 409 }, ok: false })
+      const started = await callAsMcp("connections.connect", input, mcpCaller(true))
+      expect(started).toMatchObject({ ok: true, value: { expiresAt: expect.any(String), url: expect.any(String) } })
+      await expect(callAsMcp("connections.pending-sign-in", input, reader)).resolves.toMatchObject({ ok: true, value: started.ok && started.value })
+      await expect(callAsMcp("connections.pending-sign-in", input, { ...reader, user: { id: "user-2" } })).resolves.toMatchObject({ ok: true, value: null })
+    }
+    finally {
+      setConnectionsRuntime(undefined)
+    }
+  })
 
   it("runs operations with the mcp surface and tells authorize", async () => {
     stubKeys(link.env)
@@ -385,12 +398,10 @@ describe("calls of the ViteHub MCP in the Console", () => {
     const reference = project.ok ? Reflect.get(Object(project.value), "reference") : undefined
     expect(reference).toEqual(expect.arrayContaining([{ description: "Delete one key.", input: { properties: { dryRun: { type: "boolean" }, key: { type: "string" } }, required: ["key"], type: "object" }, kind: "destructive", name: "test.drop" }]))
     expect(reference).not.toContainEqual(expect.objectContaining({ name: "test.hidden" }))
-    // The sections of the Console page are for the page, not for MCP clients.
     expect(project.ok && Object.hasOwn(Object(project.value), "navigation")).toBe(false)
     const page = await callAsMcp("project.get", {}, person)
     expect(page.ok && Object.hasOwn(Object(page.value), "navigation")).toBe(true)
     expect(page.ok && Object.hasOwn(Object(page.value), "reference")).toBe(false)
-    // The Console page still runs it.
     await expect(callAsMcp("test.hidden", {}, person)).resolves.toMatchObject({ ok: true, value: "ran" })
   })
 

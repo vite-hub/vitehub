@@ -53,13 +53,10 @@ export function serializeGeneratedRegistry(value: unknown): string {
 const legacyConfigFilePattern = /^config\.(?:c|m)?[jt]s$/i
 const viteDatabaseSuffixPattern = /\.database\.(?:c|m)?[jt]s$/i
 
-/** The options object of `defineDatabase({ ... })`. With `exact`, the object cannot have a type assertion. */
 function readDefinitionObjectBody(file: string, exact = false): ObjectExpression | undefined {
   const module = scanModule(readFileSync(file, "utf8"), file)
   const exported = defaultExportExpression(module)
   const callsByIdentifier = new Map<string, Expression>()
-  // Only module-level bindings can satisfy `export default <identifier>`.
-  // Nested declarations may reuse the same name and must not overwrite it.
   for (const statement of module.program.body) {
     if (statement.type !== "VariableDeclaration") continue
     for (const declaration of statement.declarations) {
@@ -96,11 +93,8 @@ function readDefinitionObjectBody(file: string, exact = false): ObjectExpression
 }
 
 interface ObjectEntry {
-  /** Undefined for a spread, a method, an accessor, or a computed key that is not a string literal. */
   key: string | undefined
-  /** The value as written, with its assertions. */
   raw: Expression | undefined
-  /** The value without assertions. */
   value: Expression | undefined
 }
 
@@ -167,7 +161,6 @@ function readConfigExpression(expression: Expression | undefined): DatabaseConfi
   if (typeof staticFallback !== "undefined") return createRuntimeEnvConfigValue(names, staticFallback)
 }
 
-/** The names in `process.env.A || process.env.B || ...`, in order. */
 function readProcessEnvChain(expression: Expression): string[] | undefined {
   const name = readProcessEnvName(expression)
   if (name) return [name]
@@ -177,7 +170,6 @@ function readProcessEnvChain(expression: Expression): string[] | undefined {
   return left && right ? [...left, right] : undefined
 }
 
-/** Reads `env({ source: env.source("NAME" | ["NAME", ...]), default: "value" })`. */
 function readRuntimeEnvDeclaration(expression: Expression): DatabaseConfigValue | undefined {
   if (expression.type !== "CallExpression" || expression.callee.type !== "Identifier" || expression.callee.name !== "env") return
   const body = objectLiteral(argumentExpression(expression.arguments[0]))
@@ -198,12 +190,10 @@ function readRuntimeEnvDeclaration(expression: Expression): DatabaseConfigValue 
   return createRuntimeEnvConfigValue(names.filter((name): name is string => name !== undefined), defaultValue && readStaticStringLiteral(defaultValue))
 }
 
-/** A quoted string literal. Template literals do not count. */
 function readStaticStringLiteral(expression: Expression): string | undefined {
   return expression.type === "Literal" ? staticString(expression) : undefined
 }
 
-/** The name in `process.env.NAME` or `process.env["NAME"]`. */
 function readProcessEnvName(expression: Expression): string | undefined {
   if (expression.type !== "MemberExpression" || expression.optional) return
   const env = expression.object
@@ -286,10 +276,6 @@ function readDefinitionCloudflareResource(expression: Expression | undefined): D
   return resource
 }
 
-/**
- * The initializer of the first module-level `const`, `let`, or `var` declaration of `name`, without assertions.
- * Declarations without an initializer, such as `declare const name: T`, stay unresolved.
- */
 function readModuleDeclaration(module: ScannedModule, name: string): Expression | undefined {
   for (const statement of module.program.body) {
     const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
@@ -300,7 +286,6 @@ function readModuleDeclaration(module: ScannedModule, name: string): Expression 
   }
 }
 
-/** The static key of a computed property, following module-level constants such as `const key = 1`. */
 function readComputedPropertyKey(module: ScannedModule, expression: Expression, seen = new Set<string>()): string | undefined {
   const value = unwrapExpression(expression)
   if (value.type === "Identifier" && value.name !== "undefined") {
@@ -312,7 +297,6 @@ function readComputedPropertyKey(module: ScannedModule, expression: Expression, 
   return typeof key === "string" || typeof key === "number" || typeof key === "bigint" ? String(key) : undefined
 }
 
-/** The static key of an object member. Undefined for a spread or a key that the source cannot show. */
 function readMemberKey(module: ScannedModule, property: StaticProperty): string | undefined {
   if (property.node.type === "SpreadElement") return
   if (property.key !== undefined) return property.key
@@ -323,7 +307,6 @@ function isStaticUndefined(expression: Expression | undefined): boolean {
   return expression !== undefined && isUndefinedIdentifier(unwrapExpression(expression))
 }
 
-/** The object literal of an opaque value, following module-level identifiers. */
 function resolveOpaqueObject(module: ScannedModule, expression: Expression | undefined, seen: Set<string>): ObjectExpression | undefined {
   const value = expression && unwrapExpression(expression)
   if (value?.type === "ObjectExpression") return value
@@ -332,10 +315,6 @@ function resolveOpaqueObject(module: ScannedModule, expression: Expression | und
   return resolveOpaqueObject(module, readModuleDeclaration(module, value.name), seen)
 }
 
-/**
- * Whether an opaque object has `key` after its spreads. Undefined when a spread or computed key cannot be read, so
- * the absence of the key cannot be proven.
- */
 function opaqueObjectContainsKey(module: ScannedModule, expression: Expression | undefined, key: string, seen = new Set<string>()): boolean | undefined {
   const body = resolveOpaqueObject(module, expression, seen)
   if (!body) return
@@ -355,10 +334,6 @@ function opaqueObjectContainsKey(module: ScannedModule, expression: Expression |
   return unresolved ? undefined : found
 }
 
-/**
- * The effective value of `key` in an opaque object, or undefined when the key is absent or a later spread may
- * replace it with a value that the source cannot show. A shorthand property gives its identifier.
- */
 function readOpaquePropertyExpression(module: ScannedModule, expression: Expression | undefined, key: string, seen = new Set<string>()): Expression | undefined {
   const body = resolveOpaqueObject(module, expression, seen)
   if (!body) return
@@ -370,8 +345,6 @@ function readOpaquePropertyExpression(module: ScannedModule, expression: Express
       const spread = property.node.argument
       const hasKey = opaqueObjectContainsKey(module, spread, key, new Set(seen))
       if (hasKey === undefined) {
-        // A later explicit property overrides an uncertain spread. An uncertain spread after the last known property
-        // makes the effective value unknown.
         unresolvedOverride = true
         continue
       }
@@ -395,7 +368,6 @@ function readOpaquePropertyExpression(module: ScannedModule, expression: Express
   return found && !unresolvedOverride ? value : undefined
 }
 
-/** Follows module-level identifiers to the value they hold. `null` stands for a static `undefined`. */
 function resolveOpaqueValue(module: ScannedModule, expression: Expression | undefined, seen = new Set<string>()): Expression | null | undefined {
   if (expression === undefined) return
   if (isStaticUndefined(expression)) return null
@@ -405,10 +377,6 @@ function resolveOpaqueValue(module: ScannedModule, expression: Expression | unde
   return resolveOpaqueValue(module, readModuleDeclaration(module, value.name), new Set([...seen, value.name]))
 }
 
-/**
- * Whether an opaque Cloudflare value sets its own D1 resource (`databaseId` or `databaseName`). Undefined when the
- * source cannot prove it either way.
- */
 function readOpaqueResourceOwnership(module: ScannedModule, expression: Expression | undefined, seen = new Set<string>()): boolean | undefined {
   const value = expression && unwrapExpression(expression)
   if (value?.type === "Identifier") {
@@ -419,8 +387,6 @@ function readOpaqueResourceOwnership(module: ScannedModule, expression: Expressi
   if (value?.type !== "ObjectExpression") return
   const hasId = opaqueObjectContainsKey(module, value, "databaseId")
   const hasName = opaqueObjectContainsKey(module, value, "databaseName")
-  // An unresolved spread may provide either resource key at runtime. Keep ownership unknown until every spread path
-  // is proven key-free.
   if (hasId === undefined || hasName === undefined) return
   if (!hasId && !hasName) return false
   const id = resolveOpaqueValue(module, readOpaquePropertyExpression(module, value, "databaseId", new Set(seen)))
@@ -429,7 +395,6 @@ function readOpaqueResourceOwnership(module: ScannedModule, expression: Expressi
   return Boolean(id) || Boolean(name)
 }
 
-/** Whether an opaque Cloudflare value selects D1 HTTP. Undefined when the source cannot prove it either way. */
 function readOpaqueHttpOnly(module: ScannedModule, expression: Expression | undefined, seen = new Set<string>()): boolean | undefined {
   const value = expression && unwrapExpression(expression)
   if (value?.type === "Identifier") {
@@ -442,8 +407,6 @@ function readOpaqueHttpOnly(module: ScannedModule, expression: Expression | unde
   for (const property of objectProperties(value)) {
     if (property.node.type === "SpreadElement") {
       const spread = property.node.argument
-      // Each sibling spread is an independent traversal. Sharing the visited set would turn a proven HTTP-only value
-      // into an unresolved one when two spreads reference the same object.
       const spreadHttpOnly = readOpaqueHttpOnly(module, spread, new Set(seen))
       const hasHttp = opaqueObjectContainsKey(module, spread, "http")
       if (hasHttp === undefined) httpOnly = undefined
@@ -460,7 +423,6 @@ function readOpaqueHttpOnly(module: ScannedModule, expression: Expression | unde
   return httpOnly
 }
 
-/** A string literal, or a module-level identifier that holds one. */
 function readStaticStringReference(module: ScannedModule, expression: Expression | undefined): string | undefined {
   const value = resolveOpaqueValue(module, expression)
   return value ? staticString(value) : undefined
@@ -469,13 +431,9 @@ function readStaticStringReference(module: ScannedModule, expression: Expression
 interface DefinitionCloudflareConfig {
   resource: DefinitionCloudflareResource
   readReplication?: "opaque"
-  /** The Definition sets `cloudflare` to something other than `undefined`. */
   configured: boolean
-  /** For an opaque value: whether it sets its own D1 resource. Undefined when the source cannot tell. */
   ownsOpaqueResource?: boolean
-  /** For an opaque value: whether it selects D1 HTTP. Undefined when the source cannot tell. */
   opaqueHttpOnly?: boolean
-  /** For an opaque value: the binding that the source shows. */
   opaqueBinding?: string
   opaqueHttp?: boolean
   value?: CloudflareD1BindingConfig
@@ -494,8 +452,6 @@ function readDefinitionCloudflareConfig(file: string): DefinitionCloudflareConfi
   const definitionEntries = readObjectEntries(definitionBody)
   const cloudflareIndex = definitionEntries.findLastIndex(entry => entry.key === "cloudflare")
   const cloudflareEntries = definitionEntries.filter(entry => entry.key === "cloudflare")
-  // A later Definition-level spread can replace the whole Cloudflare value. Keep the effective value unresolved
-  // rather than read the earlier property and report a binding that the runtime may not emit.
   const trailingDefinitionSpread = cloudflareIndex !== -1 && definitionProperties.slice(cloudflareIndex + 1).some(property =>
     property.node.type === "SpreadElement" && opaqueObjectContainsKey(module, property.node.argument, "cloudflare") !== false)
   const expression = cloudflareIndex !== -1 && !trailingDefinitionSpread ? definitionEntries[cloudflareIndex]!.value : undefined
@@ -525,7 +481,6 @@ function readDefinitionCloudflareConfig(file: string): DefinitionCloudflareConfi
       : { ...opaque, configured: false }
   }
   if (body === undefined) return { resource, configured, ownsOpaqueResource: false }
-  // Follow a property that names a module-level constant, such as `binding: BINDING`.
   const property = (key: string) => {
     const value = readObjectPropertyValue(body, key)
     return value?.type === "Identifier" && value.name !== "undefined" ? readModuleDeclaration(module, value.name) ?? value : value
@@ -567,7 +522,6 @@ function readDefinitionCloudflareConfig(file: string): DefinitionCloudflareConfi
   }
 }
 
-// Partial scanner results cannot prove HTTP stays enabled after runtime spreads.
 export function isStaticD1HttpDefinition(file: string) {
   if (!existsSync(file)) return false
   const definitionBody = readDefinitionObjectBody(file, true)
@@ -720,10 +674,8 @@ function discoverViteDatabases(rootDir: string) {
   return [...defaultDefinitions, ...suffixDefinitions]
 }
 
-// Relations merge across layers like the schema, so they are not database options.
 const schemaOnlyDefinitionKeys = new Set(["name", "relations", "schema"])
 
-/** Lists the database options that a Definition sets, or returns `undefined` when ViteHub cannot read them. */
 function readDefinitionOptionKeys(file: string): Set<string> | undefined {
   const body = readDefinitionObjectBody(file)
   if (body === undefined) return
@@ -735,7 +687,6 @@ function readDefinitionOptionKeys(file: string): Set<string> | undefined {
   return keys
 }
 
-/** Reports whether a Definition can set database options. Opaque Definitions count because ViteHub cannot read them. */
 function configuresDatabase(file: string) {
   const keys = readDefinitionOptionKeys(file)
   return keys === undefined || keys.size > 0
@@ -745,11 +696,6 @@ function definitionFiles(definitions: Array<{ handler: string }>) {
   return definitions.map(definition => definition.handler)
 }
 
-/**
- * Merges the Definitions of one database. Layer 0 is the application. Higher layers are Nuxt layers in priority order.
- * Options come from the application when it sets them, and otherwise from the one layer that sets them.
- * An application table replaces a layer table with the same key. Two layers cannot declare the same table.
- */
 function mergeLayerDefinitions(name: string, entries: Array<{ definition: FoundDatabaseDefinition, layer: number }>): DiscoveredDatabaseDefinition {
   const ordered = [...entries].sort((left, right) => left.layer - right.layer)
   const sameLayer = ordered.find((entry, index) => index > 0 && entry.layer === ordered[index - 1]!.layer)
@@ -762,7 +708,6 @@ function mergeLayerDefinitions(name: string, entries: Array<{ definition: FoundD
   const appConfigures = app !== undefined && configuresDatabase(app.handler)
   const layers = ordered.filter(entry => entry.layer > 0).map(entry => entry.definition)
   const configuringLayers = layers.filter(definition => configuresDatabase(definition.handler))
-  // The application Definition supplies every option when it sets one, so a layer option that it does not repeat would be lost.
   if (app && appConfigures) {
     const appOptions = readDefinitionOptionKeys(app.handler)
     for (const layer of configuringLayers) {
@@ -793,7 +738,6 @@ function mergeLayerDefinitions(name: string, entries: Array<{ definition: FoundD
   }
 
   const owner = (appConfigures ? app : configuringLayers[0]) ?? app ?? layers[0]!
-  // Later sources take precedence, so the application comes last.
   const schemaSources = [...ordered].reverse().map(({ definition }) => ({ handler: definition.handler, tableNames: (definition.tableNames ?? []) }))
   return {
     ...owner,
@@ -804,11 +748,6 @@ function mergeLayerDefinitions(name: string, entries: Array<{ definition: FoundD
 
 const implicitDefaultSource = "implicit-default"
 
-/**
- * The empty default Database of an app that enables `database` without a Database Definition, for example for the
- * tables of Comments or the data of Connections. It is `defineDatabase({ schema: {} })` from a module that this
- * package ships, with the dialect that the contributions for it need.
- */
 function implicitDefaultDatabase(dialect: DatabaseDialect): DiscoveredDatabaseDefinition {
   const handler = resolveRuntimeModule(computePackageDir(import.meta.url), dialect === "postgresql" ? "runtime/default-database-postgresql" : "runtime/default-database")
   return { handler, mode: "default", name: "default", schemaSources: [{ handler, tableNames: [] }], source: implicitDefaultSource, tableNames: [] }
@@ -850,7 +789,6 @@ function createContributedDatabaseDefinition(
   }
   const mode = contribution.name === "default" ? "default" : "named"
   const definition = createDatabaseDefinition(contributedDatabaseSource, contribution.definition, contribution.name, mode)
-  // Migrations go where an app Definition with this name would keep them, so adding one later keeps the history.
   definition.migrationsDir = resolve(serverDirs?.[0] ?? resolve(rootDir, "server"), "databases", contribution.name, "migrations")
   definition.contributor = contribution.plugin
   if (contribution.reason) definition.reason = contribution.reason
@@ -860,7 +798,6 @@ function createContributedDatabaseDefinition(
 export function discoverDatabaseDefinitions(rootDir: string, options: DatabaseDiscoveryOptions = {}): DiscoveredDatabaseDefinition[] {
   const definitions = discoverAppDatabaseDefinitions(rootDir, options)
   if (definitions.length) return definitions
-  // The Database primitive adds the default Database once, for every contribution that needs it.
   const implicit = options.implicitDefault || implicitDefaultDatabaseContributions(options.contributions).length > 0
   return implicit ? [implicitDefaultDatabase(resolveImplicitDefaultDialect(options.contributions))] : []
 }
@@ -875,7 +812,6 @@ function discoverAppDatabaseDefinitions(rootDir: string, options: DatabaseDiscov
     const existing = found.find(entry => entry.definition.name === contribution.name)?.definition
     found.push({ definition: createContributedDatabaseDefinition(contribution, rootDir, serverDirs, existing), layer: 0 })
   }
-  // `src/database.ts` keeps its migrations beside it, where Vite suffix Definitions can keep theirs, so it stays alone.
   const viteDefaults = found.filter(entry => entry.definition.source === "vite-database-default")
   const named = found.filter(entry => entry.definition.name !== "default")
   if (viteDefaults.length && named.length) {
@@ -992,7 +928,6 @@ export function resolveDBViteConfig(
     serverDirs: context.serverDirs,
   })
   if (!definitions.length) {
-    // Contributed tables and uses need a Database, so this fails when a plugin contributes one.
     resolveDatabaseContributionTargets([], [...context.contributions?.tables ?? [], ...context.contributions?.uses ?? []])
     return
   }
@@ -1008,7 +943,6 @@ export function resolveDBViteConfig(
     const generatedSchemaFile = createGeneratedSchemaFile(rootDir, definition.name)
     generatedDrizzleConfigFilesByDatabase[definition.name] = createGeneratedDrizzleConfigFile(rootDir, definition.name)
     generatedSchemaFilesByDatabase[definition.name] = generatedSchemaFile
-    // Postgres Definitions own their connection. SQLite, libSQL, and D1 integration defaults do not apply.
     if (readDatabaseDefinitionDialect(definition.handler) === "postgresql") {
       const url = readDefinitionConnectionConfig(definition.handler)?.url
       const driver = readDatabaseDefinitionDriver(definition.handler)
@@ -1065,9 +999,6 @@ export function resolveDBViteConfig(
         cloudflare.binding = resolveCloudflareD1BindingName(definition.name, undefined)
       }
       if (!projection.externalBinding) projection.provisionedId = provisionState.cloudflare?.d1?.[definition.name]
-      // HTTP-backed D1 Definitions are served through the HTTP runtime and do
-      // not emit native Wrangler `d1_databases` entries. Keep them out of the
-      // native projection so their binding names may be reused safely.
       if (definitionCloudflare.resource !== "opaque" && !cloudflare.http && !projection.externalBinding) {
         cloudflare.databaseId = withConfigValueFallback(cloudflare.databaseId, projection.provisionedId)
         const native = resolveCloudflareD1Binding({ ...cloudflare, connectionUrl: connection?.url, database: definition.name }, { provisionState })
@@ -1088,7 +1019,6 @@ export function resolveDBViteConfig(
 
   const dialects = Object.fromEntries(definitions.map(definition => [definition.name, databases[definition.name]!.dialect]))
   const tableContributionsByDatabase = resolveDatabaseContributionTargets(definitions.map(definition => definition.name), context.contributions?.tables ?? [], dialects)
-  // Uses add no tables, but their target must exist and have their dialect, as for tables.
   const usesByDatabase = resolveDatabaseContributionTargets(definitions.map(definition => definition.name), context.contributions?.uses ?? [], dialects)
   const migrationContributionsByDatabase = selectMigrationContributions(tableContributionsByDatabase, usesByDatabase)
   const definitionDefaults: ResolvedDBViteConfig["definitionDefaults"] = { cloudflareProjections }
@@ -1096,10 +1026,8 @@ export function resolveDBViteConfig(
   if (options && options.connection) definitionDefaults.connection = options.connection
   const bindingOwners = new Map<string, string>()
   for (const definition of definitions) {
-    // PostgreSQL Definitions never emit native D1 bindings: their `cloudflare` holds Hyperdrive settings.
     const definitionCloudflare = definitionCloudflareByName.get(definition.name)
     if (!definitionCloudflare) continue
-    // Opaque Definitions that prove they own their D1 resource, or use D1 HTTP, emit no native D1 binding.
     if (definitionCloudflare.resource === "opaque" && (definitionCloudflare.ownsOpaqueResource === true || definitionCloudflare.opaqueHttpOnly === true)) continue
     const effectiveCloudflare = databases[definition.name]?.cloudflare
     if (effectiveCloudflare?.http) continue

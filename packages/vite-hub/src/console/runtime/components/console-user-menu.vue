@@ -8,12 +8,6 @@ import Icon from "./console-icon.vue";
 import ConsoleMenu from "./console-menu.vue";
 import type { ConsoleMenuItem } from "./console-overlay";
 
-/**
- * The last row of the sidebar of a Console without accounts, such as the Console of a development server. It has no
- * person to show, so it holds the theme and the docs.
- */
-
-// The standalone Console provides its appearance. A Nuxt host owns color mode, so the menu leaves it out there.
 const appearance = inject(consoleAppearanceKey, undefined);
 const items = computed<ConsoleMenuItem[][]>(() => [
   appearance

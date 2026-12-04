@@ -22,7 +22,6 @@ it("resets the original peek key while displaying its redacted response", async 
   app.provide(ssrContextKey, {})
   try {
     const instance = app.mount({})
-    // SAFETY: These are the component's setup bindings, exposed by Vue's test renderer.
     const state = (instance.$ as unknown as { setupState: {
       key: string
       peeked: { key: string }
@@ -57,7 +56,6 @@ it.each([
   app.provide(ssrContextKey, {})
   try {
     const instance = app.mount({})
-    // SAFETY: These are the component's setup bindings, exposed by Vue's test renderer.
     const state = (instance.$ as unknown as { setupState: { canReset: boolean, key: string, peek: () => Promise<void> } }).setupState
     state.key = "203.0.113.7"
     await state.peek()
@@ -77,7 +75,6 @@ it("hides Reset when the post-reset peek returns the missing memory counter shap
   app.provide(ssrContextKey, {})
   try {
     const instance = app.mount({})
-    // SAFETY: These are the component's setup bindings, exposed by Vue's test renderer.
     const state = (instance.$ as unknown as { setupState: {
       canReset: boolean
       key: string

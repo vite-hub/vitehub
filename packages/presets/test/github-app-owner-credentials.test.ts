@@ -41,7 +41,6 @@ it("isolates concurrent installation lookups from another caller's cancellation"
   const secondObserved = second.then(value => value, error => error);
   controller.abort(new DOMException("Status publication cancelled", "AbortError"));
   await vi.waitFor(() => expect(requests.length).toBeGreaterThanOrEqual(1));
-  // Allow an independent lookup to reach the fake server before releasing it.
   await new Promise(resolve => setTimeout(resolve, 20));
   for (const request of requests) request.resolve(Response.json({ id: 303 }));
   expect(await firstObserved).toBeInstanceOf(Error);

@@ -71,7 +71,6 @@ describe("llms files", { timeout: 30_000 }, () => {
       "Every page below is available as raw markdown.",
       "- [Empezar](https://example.com/es/guides/start.md)\n- [Start](https://example.com/guides/start.md)",
     ].join("\n\n"))
-    // Drafts, noindex pages, pages canonical to another URL, data files, and collections without a URL stay out.
     const text = await content.llms()
     for (const left of ["Draft only", "Hidden", "Copy", "Settings", "Private"]) expect(text).not.toContain(left)
   })
@@ -92,7 +91,6 @@ describe("llms files", { timeout: 30_000 }, () => {
       "# Example\n\n> Notes about examples.",
       "URL: https://example.com/es/guides/start\n\n# Empezar\n\nCuerpo.",
     ].join("\n\n---\n\n")}\n`)
-    // A locale without translations gets the file of the source locale.
     expect(await content.llms({ file: "llms-full.txt", locale: "fr" })).toBe(full)
   })
 
@@ -205,7 +203,6 @@ describe("llms files", { timeout: 30_000 }, () => {
     const sitemap = await app.request("https://shop.test/sitemap.md")
     expect(sitemap.headers.get("content-type")).toBe("text/markdown; charset=utf-8")
     expect(await sitemap.text()).toMatch(/^# shop\.test Sitemap\n/)
-    // `llms` turns on the `.md` copies that its links point at.
     expect(content.seo?.markdown).toBe(true)
     expect(await content.markdown("/blog/hello.md")).toBe("# Hello\n\n> The first post.\n\nHello body.\n")
   })
@@ -238,7 +235,6 @@ describe("llms files", { timeout: 30_000 }, () => {
 })
 
 describe("Markdown copies of collections", { timeout: 30_000 }, () => {
-  /** A guide whose `::phrases` block reads from the app, and whose live `::booking` widget means nothing to an agent. */
   async function guideSite() {
     const phrases = [["Hello", "สวัสดี"], ["Thank you", "ขอบคุณ"]]
     const content = defineContent({
@@ -277,7 +273,6 @@ describe("Markdown copies of collections", { timeout: 30_000 }, () => {
     expect(await content.markdown("/raw/es/thai.md")).toBe("# Hablar tailandés\n\nSource: https://example.com/es/thai (es, thai)\n\nLee [el viaje](https://example.com/es/trip).\n\nIndex: /llms.txt\n")
     const response = await new H3().use(defineContentMarkdownHandler(content)).all("/**", () => "page").request("https://example.com/thai", { headers: { accept: "text/markdown" } })
     expect(await response.text()).toBe(copy)
-    // A page that the option returns null for has no copy.
     expect(await content.markdown("/raw/later.md")).toBeNull()
     expect(await content.page("/later")).toBeNull()
   })
@@ -316,7 +311,6 @@ describe("Markdown copies of collections", { timeout: 30_000 }, () => {
 })
 
 describe("llms files of Sources", { timeout: 30_000 }, () => {
-  /** A docs Source with its own frontmatter for "not indexed" and its own Markdown copy with a footer. */
   function docsSite() {
     const pages: Record<string, string> = {
       "index.md": "---\ntitle: Home\n---\nWelcome.\n",
@@ -369,7 +363,6 @@ describe("llms files of Sources", { timeout: 30_000 }, () => {
     const copy = "# Copy of /guide\n\nRead [this](/guide).\n\nAll pages: https://example.com/llms.txt\n"
     expect(await content.markdown("/guide.md")).toBe(copy)
     expect(await content.markdown("/raw/guide.md")).toBe(copy)
-    // A page that indexes leave out keeps its copy.
     expect(await content.markdown("/raw/errors/e1.md")).toContain("An error.")
     expect(await content.markdown("/raw/missing.md")).toBeNull()
     const full = await content.llms({ file: "llms-full.txt" })
@@ -630,7 +623,6 @@ describe("Markdown negotiation", { timeout: 30_000 }, () => {
     const browser = await app(content).request("https://example.com/blog/hello", { headers: { accept: "text/html,application/xhtml+xml,*/*;q=0.8" } })
     expect(await browser.text()).toBe("page")
     expect(browser.headers.get("vary")).toBe("User-Agent, Accept")
-    // A draft has no copy: the request goes on to the app.
     expect(await (await app(content).request("https://example.com/blog/draft", { headers: { accept: "text/markdown" } })).text()).toBe("page")
     expect(await (await app(content).request("https://example.com/logo.png", { headers: { accept: "text/markdown" } })).text()).toBe("page")
   })
@@ -658,7 +650,6 @@ describe("Markdown negotiation", { timeout: 30_000 }, () => {
     expect(negotiated.status).toBe(404)
     expect(negotiated.headers.get("vary")).toBe("User-Agent, Accept")
     expect(await negotiated.text()).toContain("The page `/blog/draft` does not exist on https://example.com.")
-    // A 404 Response and an unmatched route count the same. A browser keeps the app's own 404 page.
     expect((await app(content, () => new Response("gone", { status: 404 })).request("https://example.com/x.md")).headers.get("content-type")).toBe("text/markdown; charset=utf-8")
     expect((await new H3().use(defineContentMarkdownHandler(content)).request("https://example.com/x.md")).headers.get("content-type")).toBe("text/markdown; charset=utf-8")
     const browser = await missing.request("https://example.com/blog/nope", { headers: { accept: "text/html" } })
@@ -668,7 +659,6 @@ describe("Markdown negotiation", { timeout: 30_000 }, () => {
 
   it("answers a .md URL with the Markdown 404 when only an HTML fallback page matches it", async () => {
     const content = await site({ site: "https://example.com", markdown: true })
-    // A single-page app answers every path with its HTML shell.
     const shells = [
       () => new Response("<!doctype html><div id=__nuxt></div>", { headers: { "content-type": "text/html;charset=utf-8" } }),
       (event: { res: { headers: Headers } }) => {
@@ -682,10 +672,8 @@ describe("Markdown negotiation", { timeout: 30_000 }, () => {
       expect(copy.status).toBe(404)
       expect(copy.headers.get("content-type")).toBe("text/markdown; charset=utf-8")
       expect(await copy.text()).toContain("The page `/docs/nope.md` does not exist on https://example.com.")
-      // The page URL keeps the shell, also for an agent: Accept states a preference.
       expect((await server.request("https://example.com/docs/nope", { headers: { accept: "text/markdown" } })).status).toBe(200)
     }
-    // A route of the app that serves the .md URL as text keeps its answer.
     const text = await app(content, () => new Response("# Notes", { headers: { "content-type": "text/markdown" } })).request("https://example.com/notes.md")
     expect(await text.text()).toBe("# Notes")
   })
@@ -702,7 +690,6 @@ describe("Markdown negotiation", { timeout: 30_000 }, () => {
     expect(loads).toBe(2)
     expect(await (await lazy.request("https://example.com/blog/hello.md")).text()).toMatch(/^# Hello\n/)
     expect(loads).toBe(3)
-    // An HTML page also loads Content to find its copy.
     expect((await app(() => {
       loads++
       return content
@@ -717,14 +704,12 @@ describe("Markdown negotiation", { timeout: 30_000 }, () => {
     expect(page.headers.get("link")).toBe("</blog/hello.md>; rel=\"alternate\"; type=\"text/markdown\"")
     expect(page.headers.get("vary")).toBe("User-Agent, Accept")
     expect((await app(content, html()).request("https://example.com/", { method: "HEAD" })).headers.get("link")).toBe("</index.md>; rel=\"alternate\"; type=\"text/markdown\"")
-    // A page without a copy does not change with Accept. A page 404 does: a Markdown request gets the Markdown 404.
     const plain = await app(content, html()).request("https://example.com/blog/draft")
     expect(plain.headers.get("link")).toBeNull()
     expect(plain.headers.get("vary")).toBeNull()
     const missing = await app(content, html("<p>gone</p>", 404)).request("https://example.com/blog/nope")
     expect(missing.headers.get("link")).toBeNull()
     expect(missing.headers.get("vary")).toBe("User-Agent, Accept")
-    // An existing Link header keeps its values.
     const linked = await app(content, () => new Response("<p>page</p>", { headers: { "content-type": "text/html", link: "</style.css>; rel=preload; as=style" } }))
       .request("https://example.com/blog/hello")
     expect(linked.headers.get("link")).toBe("</style.css>; rel=preload; as=style, </blog/hello.md>; rel=\"alternate\"; type=\"text/markdown\"")
@@ -811,7 +796,6 @@ describe("Markdown negotiation", { timeout: 30_000 }, () => {
       expect(twin.headers.get("content-location")).toBe("/about-app.md")
       expect(twin.headers.get("link")).toBe("<https://example.com/about-app>; rel=\"canonical\"")
       expect(twin.headers.get("vary")).toBe("Cookie")
-      // The page set a cookie, so no shared cache keeps the copy.
       expect(twin.headers.get("cache-control")).toBe("private, no-store")
       expect(twin.headers.getSetCookie()).toEqual(["seen=1; Path=/"])
       expect(twin.headers.get("etag")).toMatch(/^"\w+"$/)
@@ -820,24 +804,19 @@ describe("Markdown negotiation", { timeout: 30_000 }, () => {
       expect(await negotiated.text()).toBe(expected)
       expect(negotiated.headers.get("vary")).toBe("Cookie, User-Agent, Accept")
       expect(negotiated.headers.get("content-location")).toBe("/about-app.md")
-      // The page renders for the same reader, with the reader's cookies.
       const signedIn = await app.request("https://example.com/about-app.md", { headers: { cookie: "session=abc" } })
       expect(await signedIn.text()).toContain("Cookie: session=abc")
       expect(signedIn.headers.get("cache-control")).toBe("private, no-store")
-      // A Link that an earlier handler prepared, such as from route rules, stays next to the canonical link.
       const linked = new H3().use((event) => { event.res.headers.set("link", "</llms.txt>; rel=\"describedby\"") }).use(app)
       expect((await linked.request("https://example.com/about-app", { headers: { accept: "text/markdown" } })).headers.get("link"))
         .toBe("</llms.txt>; rel=\"describedby\", <https://example.com/about-app>; rel=\"canonical\"")
-      // A route of the app that ends in .md keeps its answer, and renders no page.
       renders = 0
       expect(await (await app.request("https://example.com/sitemap.md")).text()).toBe("# Real route\n")
       expect(renders).toBe(0)
-      // A page without a heading gets its title. Exact copies of Content documents win.
       expect(await (await app.request("https://example.com/untitled.md")).text()).toBe("# Untitled page & more\n\nNo heading here.\n")
       const exact = await app.request("https://example.com/blog/hello.md")
       expect(await exact.text()).toBe("# Hello\n\n> The first post.\n\nHello body.\n")
       expect(exact.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate")
-      // The HTML page links its copy.
       const page = await app.request("https://example.com/about-app", { headers: { accept: "text/html" } })
       expect(page.headers.get("link")).toBe("</about-app.md>; rel=\"alternate\"; type=\"text/markdown\"")
       expect(page.headers.get("vary")).toBe("Cookie, Accept, User-Agent")
@@ -898,7 +877,6 @@ describe("Markdown negotiation", { timeout: 30_000 }, () => {
       const content = await site({ site: "https://example.com", markdown: { prefix: "/raw", pages: true } })
       const app = pages(content)
       expect(await (await app.request("https://example.com/raw/about-app.md")).text()).toMatch(/^# About the app\n/)
-      // A robots meta tag reads only from the HTML, so the copy exists and keeps the rule.
       const meta = await app.request("https://example.com/meta-secret.md")
       expect(meta.headers.get("x-robots-tag")).toBe("noindex, nofollow")
       expect(await meta.text()).toBe("# Meta\n")
@@ -907,7 +885,6 @@ describe("Markdown negotiation", { timeout: 30_000 }, () => {
         expect(twin.status).toBe(404)
         expect(await twin.text()).toContain("# 404 Page Not Found")
       }
-      // The page URL keeps its own answer for an agent.
       const secret = await app.request("https://example.com/secret", { headers: { accept: "text/markdown" } })
       expect(secret.headers.get("content-type")).toContain("text/html")
       expect(secret.headers.get("x-robots-tag")).toBe("noindex")
@@ -930,14 +907,12 @@ describe("Markdown negotiation", { timeout: 30_000 }, () => {
       expect((await app.request("https://example.com/about-app.md")).status).toBe(404)
       expect(await (await app.request("https://example.com/about-app", { headers: { accept: "text/markdown" } })).text()).toContain("<h1>About the app</h1>")
       expect((await app.request("https://example.com/about-app")).headers.get("link")).toBeNull()
-      // The only render asks the app for a route at /about-app.md.
       expect(renders).toBe(1)
       expect(() => defineContent({ seo: { markdown: { pages: "yes" as unknown as boolean } }, logger: false })).toThrow(/pages must be true or false/)
     })
   })
 
   describe("app routes that serve their own copy", () => {
-    // A shared doc that the browser draws: its HTML has no text, so a route at its URL plus .md serves the copy.
     const shell = () => new Response("<!doctype html><html><head><title>Launch plan</title></head><body><main><div id=\"viewer\"></div></main></body></html>", { headers: { "content-type": "text/html; charset=utf-8" } })
     let renders = 0
     function docs(content: Parameters<typeof defineContentMarkdownHandler>[0]) {
@@ -977,7 +952,6 @@ describe("Markdown negotiation", { timeout: 30_000 }, () => {
         expect(response.headers.get("x-robots-tag")).toBe("index, follow, noindex, nofollow")
         expect(response.headers.getSetCookie()).toEqual(["seen=1; Path=/"])
         expect(response.headers.get("link")).toBe("<https://example.com/d/launch-plan>; rel=\"canonical\"")
-        // The route wins over a converted copy: one render asks the route, and the page does not render.
         expect(renders).toBe(1)
         const etag = response.headers.get("etag")!
         const fresh = await app.request("https://example.com/d/launch-plan", { headers: { accept: "text/markdown", cookie: "session=abc", "if-none-match": etag } })
@@ -1010,7 +984,6 @@ describe("Markdown negotiation", { timeout: 30_000 }, () => {
       const fetched = await app.request("https://example.com/d/launch-plan", { headers: { accept: "text/html, */*", "user-agent": claude } })
       expect(await fetched.text()).toMatch(/^# Launch plan/)
       expect(fetched.headers.get("vary")).toBe("Cookie, User-Agent, Accept")
-      // Content documents and the Markdown 404 answer the same way.
       expect(await (await app.request("https://example.com/blog/hello", { headers: { "user-agent": "GPTBot/1.2" } })).text()).toBe("# Hello\n\n> The first post.\n\nHello body.\n")
       const missing = await app.request("https://example.com/d/nope", { headers: { "user-agent": "PerplexityBot/1.0" } })
       expect(missing.status).toBe(404)
@@ -1059,7 +1032,6 @@ describe("Markdown negotiation", { timeout: 30_000 }, () => {
     expect(acceptsMarkdown("text/html, text/markdown")).toBe(false)
     expect(acceptsMarkdown("text/html;q=0.8, text/markdown;q=0.8")).toBe(false)
     expect(acceptsMarkdown("text/markdown;q=0.8, text/html;q=0.8")).toBe(true)
-    // A type named on its own beats a wildcard of the same quality, wherever it stands.
     expect(acceptsMarkdown("text/*, text/markdown")).toBe(true)
     expect(acceptsMarkdown("text/html, text/*, text/markdown")).toBe(false)
     expect(acceptsMarkdown("text/html;q=0, text/markdown;q=0, text/*")).toBe(false)
@@ -1067,11 +1039,9 @@ describe("Markdown negotiation", { timeout: 30_000 }, () => {
 
   it("skips a range whose parameters the UTF-8 page and copy do not have", async () => {
     expect(acceptsMarkdown("text/html; charset=iso-8859-1, text/markdown")).toBe(true)
-    // The more specific HTML range refuses UTF-8 HTML, so the plain `text/html` does not decide.
     expect(acceptsMarkdown("text/html; charset=utf-8;q=0, text/html, text/markdown")).toBe(true)
     expect(acceptsMarkdown("text/html; charset=UTF-8, text/markdown")).toBe(false)
     expect(acceptsMarkdown("text/markdown; charset=iso-8859-1, text/html")).toBe(false)
-    // A type with a matching parameter is no more specific in the tie than the same type without one.
     expect(acceptsMarkdown("text/markdown, text/html; charset=utf-8")).toBe(true)
     const content = await site({ site: "https://example.com", markdown: true })
     for (const [accept, markdown] of [["text/html; charset=iso-8859-1, text/markdown", true], ["text/html; charset=utf-8;q=0, text/html, text/markdown", true], ["text/html, text/markdown", false]] as const) {
@@ -1081,8 +1051,6 @@ describe("Markdown negotiation", { timeout: 30_000 }, () => {
   })
 })
 
-// The expected text below is what `@vite-hub/docs` served on vitehub.dev on 2026-11-11, through nuxt-llms and
-// nuxt-agent-discovery. The Content renderers produce the same bytes from the same input, so docs can switch to them.
 describe("parity with @vite-hub/docs", () => {
   it("renders the Markdown 404 body byte for byte", async () => {
     const links = [

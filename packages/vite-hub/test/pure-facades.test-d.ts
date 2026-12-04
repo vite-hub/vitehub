@@ -14,7 +14,6 @@ const facadeSchema = {
   facadeNotes: sqliteTable("facade_notes", { id: text("id").primaryKey() }),
 }
 
-// An app augments the vite-hub path. The owner package must see the same registry.
 declare module "vite-hub/database" {
   interface DatabaseRegistry {
     facadeRegistry: { schema: typeof facadeSchema }

@@ -83,7 +83,6 @@ export async function runCodemod(name: string, options: RunCodemodOptions = {}):
   const upgraded = nitro3 ? await withNitro3(cwd, planned, nitro3) : planned
   const nodeNote = nodeVersionNote()
   const result = nodeNote ? { ...upgraded, notes: [...upgraded.notes, nodeNote] } : upgraded
-  // Check on a dry run too, so it fails where the real run would.
   for (const edit of result.edits) await checkEditPath(cwd, edit.path)
   if (!dryRun) {
     for (const edit of result.edits) await applyEdit(cwd, edit)

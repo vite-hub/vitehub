@@ -258,7 +258,6 @@ function readSelection(answers: AskAnswers<AskQuestions>, groups: readonly Loade
       const ranked = [...byLabel].map(([label, value]) => ({ probability: probability(Reflect.get(answer.probabilities, label)), value })).sort((a, b) => b.probability - a.probability)
       const chosen = answer.choice === noneLabel ? undefined : byLabel.get(answer.choice)
       const chance = probability(Reflect.get(answer.probabilities, answer.choice))
-      // Not `answer.confidence`: Jev gives a margin over the other labels, and it can be the margin of "(none)".
       selection[group.key] = chosen !== undefined && chance >= threshold ? { confidence: chance, ranked, value: chosen } : { confidence: 0, ranked, value: null }
       continue
     }

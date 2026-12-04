@@ -8,6 +8,7 @@ import * as v from "valibot"
 import { importOptionalOwner } from "../internal/optional-owners.ts"
 import { configObject } from "./config-object.ts"
 import type { ProjectInfo, ProjectInventoryContributor, RuleContext } from "vite-doctor/extension"
+import { isRecord } from "@vite-hub/internal/object"
 
 /** Name of the ViteHub Project Inventory contribution, read by rules through `viteHubInventory()`. */
 export const inventoryName = "vite-hub"
@@ -25,13 +26,9 @@ const definitionSchema = v.object({
 const serverImportOriginsSchema = v.record(v.string(), v.object({ name: v.string(), source: v.string() }))
 const defaultServerImportOrigins = Object.fromEntries(Array.from(viteHubServerImportSources, ([name, source]) => [name, { name, source }]))
 const inventorySchema = v.object({
-  /** Definitions that each owner package discovers. A kind is missing when its discovery failed. */
   definitions: v.record(v.string(), v.array(definitionSchema)),
-  /** Server Env facts from the generated `.vitehub/env/description.mjs`. Missing before the first dev or build run. */
   env: v.optional(v.object({ secret: v.array(v.string()), provider: v.array(v.string()) })),
-  /** Server directories of the app and its Nuxt layers, relative to the project root. */
   serverDirs: v.optional(v.array(v.string())),
-  /** Direct dependencies whose installed `package.json` needs `@nuxthub/core`. */
   nuxtHubDependents: v.optional(v.array(v.object({ name: v.string(), field: v.picklist(["peerDependencies", "dependencies"]) }))),
   nuxtServerAutoImports: v.optional(serverImportOriginsSchema),
 })
@@ -74,8 +71,6 @@ export function discoveredDefinition(ctx: RuleContext): { kind: DefinitionKind, 
 type Discovered = { name: string, handler: string, steps?: readonly string[], manual?: boolean }
 type Discover = (root: string, serverDirs: string[]) => Promise<readonly Discovered[]>
 
-// Each owner package owns its discovery rules. Calling them keeps Doctor in step with the build. An optional owner
-// package that the app did not install discovers nothing.
 const discoverers: Record<DefinitionKind, Discover> = {
   agent: async (root, serverDirs) => (await importOptionalOwner("@vite-hub/agent", () => import("@vite-hub/agent/vite")))?.listAgentDefinitionFiles(root, serverDirs) ?? [],
   browser: async (root, serverDirs) => (await importOptionalOwner("@vite-hub/browser", () => import("@vite-hub/browser/vite")))?.discoverBrowserDefinitions({ rootDir: root, serverDirs }) ?? [],
@@ -93,23 +88,14 @@ function isDirectory(path: string): boolean {
   return existsSync(path) && statSync(path).isDirectory()
 }
 
-/**
- * The server directory of the app and of each Nuxt layer. Doctor resolves Nuxt layers, including `serverDir` and
- * `extends`. Without them, it uses `server/` and the `server/` directory of each layer under `layers/`.
- */
 function serverDirsOf(project: ProjectInfo): string[] {
   const root = project.root
-  // Without the manifest of `nuxt prepare`, Doctor does not know `serverDir`, so read a literal one from the config.
   const appServerDir = configuredServerDir(root)
-  // The same resolution as Doctor's own Nuxt runtime graph. The app comes first, then layers in Nuxt priority order,
-  // as `resolveNuxtServerDirs()` passes them to discovery during the build.
   const isApp = (layer: { root: string }) => resolve(layer.root) === resolve(root)
   const layers = [...project.nuxt?.layers ?? []].sort((a, b) => Number(isApp(b)) - Number(isApp(a)))
   const resolved = layers.map(layer => resolve(root, layer.serverDir ?? (isApp(layer) ? appServerDir : undefined) ?? resolve(layer.root, "server")))
-  // Like `resolveNuxtServerDirs()`, add the app server directory when the layer list does not include the app.
   if (resolved.length && !layers.some(isApp)) resolved.unshift(resolve(root, appServerDir ?? "server"))
   if (resolved.length) return [...new Set(resolved)]
-  // Only Nuxt registers the directories under `layers/` as layers.
   if (project.framework !== "nuxt") return [resolve(root, appServerDir ?? "server")]
   const layerRoot = resolve(root, "layers")
   const layerDirs = isDirectory(layerRoot)
@@ -289,7 +275,6 @@ const describeSchema = v.object({
   entries: v.array(v.object({ path: v.optional(v.string()), source: v.string(), secret: v.boolean() })),
 })
 
-/** Reads Server Env paths from the generated description module, as paths below `env.server`. */
 function readEnvFacts(root: string): ViteHubInventory["env"] {
   const file = resolve(root, ".vitehub/env/description.mjs")
   if (!existsSync(file)) return
@@ -305,17 +290,11 @@ function readEnvFacts(root: string): ViteHubInventory["env"] {
 
 const importSpecifier = /(?:\bfrom|\bimport)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g
 
-/** A Definition file can re-export a module from elsewhere, which then becomes the Definition. */
 function relativeImports(root: string, file: string): { imports?: string[] } {
-  // A folder Workflow without `index.ts` has its directory as the handler.
   if (!existsSync(file) || !statSync(file).isFile()) return {}
   const imports = [...readFileSync(file, "utf8").matchAll(importSpecifier)]
     .map(match => relative(root, resolve(dirname(file), match[1] ?? "")).replaceAll("\\", "/").replace(/\.(?:c|m)?[jt]sx?$/, ""))
   return imports.length ? { imports } : {}
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function readJson(file: string): Record<string, unknown> | undefined {
@@ -328,7 +307,6 @@ function readJson(file: string): Record<string, unknown> | undefined {
   }
 }
 
-/** The installed `package.json` of `name`, from the nearest `node_modules` at or above `root`. */
 function installedManifest(root: string, name: string): Record<string, unknown> | undefined {
   for (let dir = resolve(root); ; dir = dirname(dir)) {
     const file = resolve(dir, "node_modules", name, "package.json")
@@ -337,7 +315,6 @@ function installedManifest(root: string, name: string): Record<string, unknown> 
   }
 }
 
-/** Direct dependencies of the app that need `@nuxthub/core`. pnpm installs it for them, and their module starts it. */
 function readNuxtHubDependents(root: string): NuxtHubDependent[] {
   const manifest = readJson(resolve(root, "package.json"))
   if (!manifest) return []

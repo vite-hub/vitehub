@@ -1,6 +1,5 @@
 export type CodeToken = { text: string; kind: "plain" | "string" | "keyword" | "call" };
 
-// Landing snippets use double-quoted strings, so the pattern needs no other quote forms.
 const tokenPattern = /("[^"]*")|\b(import|from|export|default|await|const|return)\b|([A-Za-z]+)(?=\()/g;
 
 export function tokenize(line: string) {

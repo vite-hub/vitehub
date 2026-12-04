@@ -16,9 +16,7 @@ import type { Server } from "node:http"
 import type { OperationContext } from "@vite-hub/internal/operations"
 
 const secret = "whsec_member_console"
-// The token stands for the T3 relay token in the URL. No operation result may hold it.
 const token = "relay-token-9a4f"
-// A public address in TEST-NET-3. The stubbed fetch sends its requests to the local receiver.
 const publicHost = "203.0.113.10"
 
 let server: Server
@@ -31,20 +29,14 @@ const verifiedUsers = new Map<string, string>()
 const registry = createOperationRegistry([{ operations: webhooksOperations }])
 const access = { mode: "token", sections: ["webhooks"] }
 
-/** An admin of the hosted ViteHub Console: a Console account, not an app user. */
 const admin: OperationContext = { access: { ...access, via: "console" }, surface: "console", user: { id: "console_admin", name: "Admin", email: "admin@example.com" } }
-/** Ana in the hosted Console, with the email of her app account. */
 const anaInConsole: OperationContext = { access: { ...access, via: "console" }, surface: "console", request: new Request("https://app.example.com/_vitehub/rpc"), user: { id: "console_ana", name: "Ana", email: "Ana@Example.com", emailVerified: true } }
-/** A Console account whose id equals Ana's app user id. Console ids are not app ids, so it is not Ana. */
 const consoleNamedLikeAna: OperationContext = { access: { ...access, via: "console" }, surface: "console", user: { id: "user_ana", email: "mallory@example.com" } }
-/** Tom as an app user, such as through the app's own MCP. */
 const tomInApp: OperationContext = { access, surface: "mcp", user: { id: "user_tom", name: "Tom Becker" } }
-/** `vitehub webhooks` with a key: no person. */
 const cli: OperationContext = { access: { ...access, via: "cli" }, surface: "cli", user: null }
 
 async function call<T = unknown>(context: OperationContext, name: string, input: unknown = {}) {
   const result = await runOperation(registry, name, input, context)
-  // SAFETY: each test reads the output of the operation that it named.
   return result as { ok: true, value: T } | { ok: false, code: string, status: number }
 }
 
@@ -54,7 +46,6 @@ async function value<T>(context: OperationContext, name: string, input: unknown 
   return result.value
 }
 
-/** Every operation output, as text, must not hold the URL path, the query, the secret, or an owner's email. */
 const outputs: unknown[] = []
 function leakFree<T>(output: T): T {
   outputs.push(output)
@@ -117,7 +108,6 @@ beforeEach(async () => {
     return url.hostname === publicHost ? realFetch(`${receiverOrigin}${url.pathname}${url.search}`, init) : realFetch(input, init)
   })
   const db = drizzle({ client })
-  // No Queue: member endpoints post in the request.
   installWebhooks({ webhooks: {}, store: createDrizzleWebhookStore(db), endpoints: createDrizzleWebhookEndpointStore(db), resolveVerifiedOwner: async email => verifiedUsers.get(email) })
 })
 
@@ -214,7 +204,6 @@ describe("member endpoints in the Console operations", () => {
     const tomMine = leakFree(await value<Array<{ owner: string, mine: boolean }>>(tomInApp, "webhooks.endpoints"))
     expect(tomMine.map(row => [row.owner, row.mine])).toEqual([["user_ana", false], ["user_tom", true]])
 
-    // The log filters by owner: the deliveries of that member's endpoint.
     const anaLog = leakFree(await value<Array<{ webhook: string }>>(admin, "webhooks.deliveries", { owner: "user_ana" }))
     expect(anaLog.map(entry => entry.webhook)).toEqual([`@${ana.id}`])
     expect(leakFree(await value(admin, "webhooks.deliveries", { owner: "user_nobody" }))).toEqual([])
@@ -234,7 +223,6 @@ describe("member endpoints in the Console operations", () => {
     }
     expect(received).toHaveLength(2)
 
-    // Tom's own app account, and Ana's Console account with her verified app email.
     const again = leakFree(await value<{ id: string, status: string }>(tomInApp, "webhooks.redeliver", { id: tomSend.id }))
     expect(again).toEqual({ id: expect.stringMatching(/^whd_/), status: "sent" })
     expect(leakFree(await value(anaInConsole, "webhooks.redeliver", { id: anaSend.id }))).toMatchObject({ status: "sent" })

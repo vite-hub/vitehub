@@ -209,6 +209,6 @@ export default defineConfig({
 :::
 ::
 
-The guard call does not change. The manifest reports `provider: 'kv'` for these Rate Limits, and they support `peekRateLimit()`, `resetRateLimit()`, and `refundRateLimit()`. The deployment name separates counters even when deployments use the same KV store. Without such a KV store, the build fails with `RATE_LIMIT_R0016`. Read [KV limits](/docs/rate-limit/limits-and-errors#kv-limits) for how the `kv` driver counts.
+The guard call does not change. The manifest reports `provider: 'kv'` for these Rate Limits, and they support `peekRateLimit()`, `resetRateLimit()`, and `decision.refund()`. The deployment name separates counters even when deployments use the same KV store. Without such a KV store, the build fails with `RATE_LIMIT_R0016`. Read [KV limits](/docs/rate-limit/limits-and-errors#kv-limits) for how the `kv` driver counts.
 
 Inspect the generated `wrangler.json` entries and test the deployed Worker. A Node script cannot check a request-scoped Cloudflare binding.

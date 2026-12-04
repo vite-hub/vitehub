@@ -45,7 +45,6 @@ export async function acquireGitHubPublishReservation(repository: GitHubReposito
     })
   }
 
-  // updateRefs.beforeOid is GitHub's atomic compare-and-swap, including deletion with a zero afterOid.
   async function replace(expected: string, next: string): Promise<boolean> {
     const repo = await githubRequest(repository, async (_provider, repo) => repo)
     const { repository: { id } } = v.parse(v.object({ repository: v.object({ id: v.string() }) }), await graphql(
@@ -83,13 +82,10 @@ export async function acquireGitHubPublishReservation(repository: GitHubReposito
       opening = lease.opening
     }
     catch {
-      // Older releases pointed the reservation directly at the publish commit, without an owner or deadline.
       expiry = Date.parse(commit.committer?.date ?? "") + githubPublishReservationMs
     }
     if (!Number.isFinite(expiry) || expiry > Date.now()) throw busy()
     if (opening) {
-      // A timeout, lost response, or crashed client does not cancel GitHub's mutation. Only an observed PR
-      // (including a closed/retargeted one) proves that attempt completed, allowing the normal open-PR recheck.
       const completed = await githubRequest(repository, async (provider, repo) => {
         const query = new URLSearchParams({ state: "all", head: `${repo.owner}:${opening}`, per_page: "1" })
         const requests = v.parse(v.array(v.object({ head: v.object({ ref: v.string() }) })),

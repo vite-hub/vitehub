@@ -6,19 +6,16 @@ import { defineShortcuts } from "#imports"
 import { useDocsAssistant } from "../composables/useDocsAssistant"
 
 const { agent, open, toggle } = useDocsAssistant()
-// Mount the panel on first open and keep it, so closing it keeps the conversation.
 const mounted = ref(open.value)
 watch(open, (value) => {
   if (value) mounted.value = true
 })
 
-// `defineShortcuts` reads `meta` as Command on macOS and as Ctrl elsewhere. The attribute names the same key.
 const shortcut = ref("Control+I")
 onMounted(() => {
   if (/Macintosh;/.test(navigator.userAgent)) shortcut.value = "Meta+I"
 })
 
-// The shortcut also works in the composer, so it closes the panel that it opened.
 defineShortcuts({ meta_i: { usingInput: true, handler: () => agent.value && toggle() } })
 </script>
 

@@ -29,12 +29,10 @@ async function setup(debounce: unknown) {
         triggers: {
           webhook: {
             invoke: (_context, input) => {
-              // SAFETY: The GitHub Channel supplies the delivery header as github.deliveryId.
               const deliveryId = (input as { github: { deliveryId: string } }).github.deliveryId
               return {
                 input: { prompt: "check" },
                 run: { runId: deliveryId },
-                // SAFETY: Invalid debounce values are part of this test.
                 webhook: { concurrencyLimit: 1, debounce: debounce as never, deliveryId },
               }
             },
@@ -45,7 +43,6 @@ async function setup(debounce: unknown) {
     },
     driver: { run },
   })
-  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
   const handler = createChannelWebhookRouteHandler(agent as never)
   const stop = handler.resume({ agentName: "review", webhookState: state })
   cleanups.push(async () => {
@@ -82,7 +79,6 @@ describe("webhook debounce", () => {
     await send("delivery-1")
     await vi.advanceTimersByTimeAsync(3_000)
     await send("delivery-2")
-    // Since #2659 the admission of delivery-2 finalizes the queued delivery-1 in the same write.
     const scope = (await state.webhookDeliveryScopes())[0] ?? ""
     expect((await state.webhookDeliveries(scope)).map(delivery => delivery.deliveryId)).toEqual(["delivery-2"])
     await vi.advanceTimersByTimeAsync(3_000)

@@ -71,7 +71,6 @@ describe("retryLater() and rejected()", () => {
       driver: { run },
     })
     await state.connect()
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const options = { agentName: "support", webhookState: state }
     const request = () => new Request("https://example.com/api/tickets/webhook", {
@@ -122,7 +121,6 @@ describe("retryLater() and rejected()", () => {
       driver: { run },
     })
     await state.connect()
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const options = { agentName: "review", webhookState: state }
     const stop = handler.resume(options)
@@ -133,7 +131,6 @@ describe("retryLater() and rejected()", () => {
     })
     try {
       expect((await handler(request(), "github", options)).status).toBe(200)
-      // Three attempts with the queue backoff take about 5 seconds.
       await vi.waitFor(() => expect(complete).toHaveBeenCalledOnce(), { timeout: 10_000 })
       await Promise.all(complete.mock.results.map(result => result.value))
       expect(run).not.toHaveBeenCalled()

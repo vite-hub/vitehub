@@ -20,7 +20,6 @@ const resources: Record<string, unknown> = {
   [`/repos/acme/web/commits/${head}/statuses?per_page=100&page=1`]: [{ id: 40, context: "ci", state: "success" }],
 }
 
-/** GitHub REST for one pull request. A matching `If-None-Match` gets a 304, which GitHub does not charge. */
 function fakeGitHub() {
   const calls: { path: string, token: string | null, status: number }[] = []
   let minted = 0
@@ -49,7 +48,6 @@ describe("GitHub host conditional requests", () => {
     vi.stubGlobal("fetch", github.fetch)
     const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ format: "pem", type: "pkcs8" }).toString()
     const host = createGitHubHost({ credentials: () => ({ appId: 7, installationId: 42, owner: "acme", privateKey }) })
-    // The same paging as the Babysitter's readRest(): one provider per read, pages by `page=`.
     const read = async (path: string, projection = ".[]") => {
       const response = await (await host.forge({ repository: "acme/web" })).request<unknown>("GET", `/${path}`)
       if (projection === ".") return [response.data]
@@ -60,14 +58,12 @@ describe("GitHub host conditional requests", () => {
     const first = await readSnapshot(read, "acme/web", 1)
     expect(github.charged()).toBe(6)
 
-    // An hour later the installation token has rotated.
     const now = Date.now()
     vi.spyOn(Date, "now").mockReturnValue(now + 3_600_000)
     const second = await readSnapshot(read, "acme/web", 1)
 
     expect(second).toEqual(first)
     expect(new Set(github.calls.map(call => call.token))).toEqual(new Set(["Bearer installation-token-1", "Bearer installation-token-2"]))
-    // Without conditional requests the replay is charged again: 12 requests. With them: 6, and 6 free 304s.
     expect(github.calls).toHaveLength(12)
     expect(github.charged()).toBe(6)
     expect(host.rateLimit()).toMatchObject({ remaining: 4000 })

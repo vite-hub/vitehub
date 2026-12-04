@@ -45,7 +45,6 @@ async function configureNitroVercelBuild(root: string, workflow: WorkflowOptions
   plugin.nitro?.setup({ options: nitroOptions })
   const resolvedConfig = { ...config, plugins: [plugin, nitroPlugin], resolve: { alias: [] } }
   await (plugin.configResolved as (config: unknown) => Promise<void>)(resolvedConfig)
-  // SAFETY: The config hook adds its startup plugin to the Nitro config above.
   const [startupPlugin] = (config.nitro as { plugins: string[] }).plugins
   return { nitroOptions, plugin, startupPlugin: startupPlugin! }
 }

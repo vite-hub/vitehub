@@ -20,7 +20,6 @@ describe("reading tutorial snapshots", () => {
     await writeFile(resolve(dir, "snapshots.json"), JSON.stringify({ inputs: "current", tutorials }))
     await writeFile(resolve(dir, "first-agent-starter.zip"), "starter")
 
-    // Dev without an explicit opt-out can still reuse the last build.
     expect(await readTutorialSnapshots(dir, { inputs: "current" })).toEqual(tutorials)
     expect(await readTutorialSnapshots(dir, { inputs: "current", disabled: true })).toBeUndefined()
     expect(await readdir(dir)).toEqual(["first-agent-starter.zip"])
@@ -31,7 +30,6 @@ describe("reading tutorial snapshots", () => {
   it("ignores snapshots that were built from other dependencies, so the workspace installs instead", async () => {
     await writeFile(resolve(dir, "snapshots.json"), JSON.stringify({ inputs: "before", tutorials }))
     expect(await readTutorialSnapshots(dir, { inputs: "after" })).toBeUndefined()
-    // The format before input hashes was a plain map of parts.
     await writeFile(resolve(dir, "snapshots.json"), JSON.stringify({ "first-agent": ["/_tutorials/snapshots/old.0.bin"] }))
     expect(await readTutorialSnapshots(dir, { inputs: "after" })).toBeUndefined()
   })
@@ -108,7 +106,6 @@ describe("fixture manifests", () => {
   })
 
   it("finds a dev server that only devDependencies install", () => {
-    // The snapshot installs `dependencies`, so the dev server must be one of them.
     expect(devServerInDevDependencies(readManifest(JSON.stringify({ scripts: { dev: "vite --host" }, devDependencies: { vite: "^8.0.0" } })))).toBe("vite")
     expect(devServerInDevDependencies(readManifest(JSON.stringify({ scripts: { dev: "vite" }, dependencies: { vite: "^8.0.0" } })))).toBeUndefined()
     expect(devServerInDevDependencies(readManifest(JSON.stringify({ dependencies: { vite: "^8.0.0" } })))).toBeUndefined()

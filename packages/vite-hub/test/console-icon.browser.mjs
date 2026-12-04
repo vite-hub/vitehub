@@ -1,13 +1,9 @@
-// Run against the Console playground: CONSOLE_TEST_URL=http://127.0.0.1:3087 node --test test/console-icon.browser.mjs
-// The playground page `icons.html` draws every icon name of the Console sources with Nuxt UI's `UIcon` and with the
-// Console `Icon`, in running text and in flex rows. Both must give the same SVG and the same box.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium } from "playwright-core";
 
 const origin = process.env.CONSOLE_TEST_URL ?? "http://127.0.0.1:3087";
 
-/** Each row of the page: its icon name, its context, and the SVG markup and box (relative to the row) of each side. */
 function readRows() {
   return [...document.querySelectorAll("[data-name]")].map((row) => {
     const rowBox = row.getBoundingClientRect();
@@ -35,7 +31,6 @@ test("the Console Icon draws the same SVG as UIcon for every Console icon name",
     await page.locator("main[data-names]").waitFor();
     const count = Number(await page.locator("main").getAttribute("data-names"));
     assert.ok(count > 100, `the page found only ${count} icon names`);
-    // Lucide icons outside the client bundle load after the first render. Wait until every SVG has its shapes.
     await page.waitForFunction(() => [...document.querySelectorAll("[data-side] svg")].every(svg => svg.childElementCount > 0) && document.querySelectorAll("[data-side] svg").length === document.querySelectorAll("[data-side]").length, undefined, { timeout: 30_000 });
     const rows = await page.evaluate(readRows);
     assert.equal(new Set(rows.map(row => row.name)).size, count);

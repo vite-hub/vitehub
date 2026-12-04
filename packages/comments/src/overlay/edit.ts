@@ -93,7 +93,6 @@ export function createInlineEdit(options: InlineEditOptions) {
   return {
     start,
     finish,
-    /** The element whose text is being edited. */
     get element() {
       return editing?.element
     },

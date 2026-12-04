@@ -9,11 +9,9 @@ import type { Plugin } from "vite"
 
 import { vitehub } from "../src/index.ts"
 
-/** The management handler that the Connections plugin writes for one `vitehub()` config in `vite dev`. */
 async function developmentHandler(options: Parameters<typeof vitehub>[0]): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "vitehub-connections-api-"))
   try {
-    // SAFETY: vitehub() returns a flat list of concrete plugins in these integration tests.
     const plugins = vitehub(options) as Plugin[]
     const connections = plugins.find(plugin => plugin.name === "@vite-hub/connections/vite")
     const hook = connections?.config

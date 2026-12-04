@@ -3,7 +3,6 @@ import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
 import { presetsErrorDiagnostics } from "../error-diagnostics.ts";
 import { sharedBabysitterRead } from "./shared-read.ts";
 
-/** How long the installation repository list stays fresh without an installation webhook. */
 const installationRepositoriesTtlMs = 10 * 60_000;
 
 const repositoryName = /^[\w.-]+\/[\w.-]+$/;
@@ -48,7 +47,6 @@ export function babysitterRepositories(
   const accepted = (repository: string) => repositoryName.test(repository) && !deny.has(repository);
   let repositories: string[] = [];
   let loadedAt: number | undefined;
-  // Installation deliveries during a read make its result stale.
   let installationEvents = 0;
   const set = (next: Iterable<string>) => {
     const sorted = [...new Set(next)].sort();
@@ -76,7 +74,6 @@ export function babysitterRepositories(
     observe(event, payload) {
       if (!isRuntimeRecord(payload)) return false;
       if (event === "installation" || event === "installation_repositories") {
-        // The next read lists the installations again; the delivery's own lists apply at once.
         loadedAt = undefined;
         installationEvents++;
         const names = (value: unknown) => Array.isArray(value) ? lowercaseNames(value.map(item => isRuntimeRecord(item) ? item.full_name : undefined)) : [];

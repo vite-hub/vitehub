@@ -1,7 +1,5 @@
 import { defineDatabase } from "vite-hub/database"
 
-// Content: the CMS history and editor sessions (`database: "content"` in server/content.ts) and the Comments tables
-// (`database: "content"` in server/comments.ts).
 export default defineDatabase({
   name: "content",
   cloudflare: {

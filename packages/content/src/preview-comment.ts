@@ -1,19 +1,18 @@
+import { forgeErrorStatus, forgeProvider, repoRef } from "@vite-hub/forge"
+
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
+
+import type { Comment, ThreadRef } from "@vite-hub/forge"
 
 import type { ContentDevPreviewsResult } from "./results.ts"
 
 /** The HTML comment that marks the preview comment of a pull request, so a new run updates it instead of adding one. */
 export const contentPreviewCommentMarker = "<!-- vitehub-content-previews -->"
 
-/** GitHub lists at most this many pages of 100 comments here. A pull request with more gets a new comment. */
-const commentPages = 30
-
-/** A Markdown link text that shows the path as it is. */
 function linkText(path: string): string {
   return path.replace(/[\\[\]`]/g, character => `\\${character}`)
 }
 
-/** What a reader of the pull request needs to know to open the links. Empty for public links. */
 function accessNote(result: ContentDevPreviewsResult, command: string): string {
   switch (result.access) {
     case "token":
@@ -59,48 +58,37 @@ export interface ContentPreviewCommentPosted {
   url: string
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-}
-
-function postedComment(data: unknown, repo: string, pull: number, action: "created" | "updated"): ContentPreviewCommentPosted {
-  if (!isRecord(data) || typeof data.id !== "number" || typeof data.html_url !== "string") {
+function postedComment(comment: Comment, repo: string, pull: number, action: "created" | "updated"): ContentPreviewCommentPosted {
+  const id = Number(comment.ref.id)
+  if (!Number.isSafeInteger(id) || !comment.url) {
     throw contentErrorDiagnostics.CONTENT_R0078({ repo, pull, status: 200, action: action === "created" ? "create" : "update" })
   }
-  return { action, id: data.id, url: data.html_url }
+  return { action, id, url: comment.url }
 }
 
 /**
  * Create the preview comment of a pull request, or update the one that has `contentPreviewCommentMarker`, through the
- * GitHub REST API. The token needs to write issues and pull requests. Throws `CONTENT_R0078` when GitHub refuses.
+ * GitHub API. The token needs to write issues and pull requests. Throws `CONTENT_R0078` when GitHub refuses.
  */
 export async function postContentPreviewComment(body: string, target: ContentPreviewCommentTarget): Promise<ContentPreviewCommentPosted> {
   const { repo, pull, token } = target
-  const request = target.fetch ?? globalThis.fetch
-  const api = `https://api.github.com/repos/${repo.split("/").map(encodeURIComponent).join("/")}`
-  const headers = {
-    "accept": "application/vnd.github+json",
-    "authorization": `Bearer ${token}`,
-    "content-type": "application/json",
-    "user-agent": "vitehub-content",
-    "x-github-api-version": "2022-11-28",
+  const github = await forgeProvider({ forge: "github", token, userAgent: "vitehub-content", ...(target.fetch ? { fetch: target.fetch } : {}) })
+  const thread: ThreadRef = { forge: github.forge, instance: github.instance, repo: repoRef(github, repo), kind: "pull_request", number: String(pull) }
+  let action = "list"
+  try {
+    let existing: Comment | undefined
+    for await (const comment of github.threads.comments(thread)) {
+      if (comment.body.startsWith(contentPreviewCommentMarker)) {
+        existing = comment
+        break
+      }
+    }
+    action = existing ? "update" : "create"
+    const written = existing ? await github.threads.updateComment(existing.ref, body) : await github.threads.createComment(thread, body)
+    return postedComment(written, repo, pull, existing ? "updated" : "created")
   }
-  const send = async (action: string, url: string, init: RequestInit = {}): Promise<unknown> => {
-    const response = await request(url, { ...init, headers })
-    if (!response.ok) throw contentErrorDiagnostics.CONTENT_R0078({ repo, pull, status: response.status, action })
-    return await response.json()
+  catch (error) {
+    const status = forgeErrorStatus(error)
+    throw status === undefined ? error : contentErrorDiagnostics.CONTENT_R0078({ repo, pull, status, action })
   }
-  let existing: number | undefined
-  for (let page = 1; page <= commentPages && existing === undefined; page++) {
-    const comments = await send("list", `${api}/issues/${pull}/comments?per_page=100&page=${page}`)
-    if (!Array.isArray(comments)) throw contentErrorDiagnostics.CONTENT_R0078({ repo, pull, status: 200, action: "list" })
-    const found = comments.find(comment => isRecord(comment) && typeof comment.body === "string" && comment.body.startsWith(contentPreviewCommentMarker))
-    if (isRecord(found) && typeof found.id === "number") existing = found.id
-    if (comments.length < 100) break
-  }
-  const payload = JSON.stringify({ body })
-  if (existing !== undefined) {
-    return postedComment(await send("update", `${api}/issues/comments/${existing}`, { method: "PATCH", body: payload }), repo, pull, "updated")
-  }
-  return postedComment(await send("create", `${api}/issues/${pull}/comments`, { method: "POST", body: payload }), repo, pull, "created")
 }

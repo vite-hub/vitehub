@@ -31,7 +31,6 @@ import type { Lock, StateAdapter } from "chat"
 import type { GmailClient } from "../src/internal/gmail-channel.ts"
 import type { AgentRuntimeContext } from "../src/types.ts"
 
-// Server Env here returns the active Cloudflare bindings, so a test can supply Gmail settings through them.
 vi.mock("#vitehub/env/server", async () => {
   const { getActiveCloudflareEnv } = await import("@vite-hub/internal/runtime/cloudflare-env")
   return { useServerEnv: () => getActiveCloudflareEnv() ?? {} }
@@ -87,7 +86,6 @@ function apiMessage(id: string, subject: string, options: { html?: boolean, inli
   }
 }
 
-/** Google OAuth, certificates, and Gmail REST in one injected `fetch`. */
 async function createGoogle(options: { emailAddress?: string, inlineAttachment?: boolean, refreshToken?: string } = {}) {
   const keyPair = await crypto.subtle.generateKey(
     { hash: "SHA-256", modulusLength: 2048, name: "RSASSA-PKCS1-v1_5", publicExponent: new Uint8Array([1, 0, 1]) },
@@ -152,7 +150,6 @@ async function createGoogle(options: { emailAddress?: string, inlineAttachment?:
     const body = init?.body ? JSON.parse(String(init.body)) : undefined
     calls.push({ body, method, path, query: url.searchParams })
     if (method === "GET" && path === "labels") {
-      // Gmail's list projection omits color; only labels.get returns it.
       return Response.json({ labels: labels.map(({ id, labelListVisibility, messageListVisibility, name, type }) => ({ id, labelListVisibility, messageListVisibility, name, type })) })
     }
     if (method === "GET" && path.startsWith("labels/")) {
@@ -197,7 +194,6 @@ async function createGoogle(options: { emailAddress?: string, inlineAttachment?:
   })
 
   const writes = () => calls.filter(call => call.method !== "GET").map(call => `${call.method} ${call.path}`)
-  // SAFETY: The fake implements the fetch calls that the Gmail Channel makes.
   return { calls, fetch: fetch as typeof globalThis.fetch, history, expiredHistory, labels, otherKey: otherKeyPair.privateKey, token, watchExpiration, writes }
 }
 
@@ -212,7 +208,6 @@ function stubGmailEnv() {
 }
 
 function runtimeContext(): AgentRuntimeContext {
-  // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
   return { memo: vi.fn(), runtime: "unknown" as const, traceLog: createTraceEventLog(), waitUntil: vi.fn() } as AgentRuntimeContext
 }
 
@@ -227,7 +222,6 @@ function stream() {
   }
 }
 
-/** Cloudflare Agent State that counts its Durable Object requests: one per stub call. */
 function countingCloudflareState() {
   const namespace = createFakeCloudflareStateNamespace()
   const calls: string[] = []
@@ -239,7 +233,6 @@ function countingCloudflareState() {
     },
   })
   const state = createCloudflareAgentState({ namespace: { get: () => counted, idFromName: name => namespace.idFromName(name) } })
-  /** Runs `task` and returns the Durable Object requests that it sent. */
   const requests = async (task: () => Promise<unknown>): Promise<string[]> => {
     calls.length = 0
     await task()
@@ -248,12 +241,10 @@ function countingCloudflareState() {
   return { requests, state }
 }
 
-/** The history cursor that a Gmail sync stored. */
 async function storedCursor(state: Pick<StateAdapter, "get">, keyPrefix = "mail:") {
   return (await state.get<{ historyId?: string }>(`${keyPrefix}mailbox`))?.historyId ?? null
 }
 
-/** The checkpoint of an unfinished Gmail sync. */
 async function storedProgress(state: Pick<StateAdapter, "get">, keyPrefix = "mail:") {
   return (await state.get<{ progress?: Record<string, unknown> }>(`${keyPrefix}mailbox`))?.progress ?? null
 }
@@ -394,7 +385,6 @@ describe("gmail() Channel", () => {
       google.history.set("100", { historyId: "105", ids: [] })
       if (phase !== "initialize") await first.set("mail:mailbox", { historyId: "100" })
       let successor: Lock | null = null
-      // A busy lock makes the sync mark a pending notification, which it clears first when it gets the lock.
       let busy = phase === "pending"
       const state = new Proxy(first, {
         get(target, property) {
@@ -436,7 +426,6 @@ describe("gmail() Channel", () => {
   it("rejects custom State without atomic mutations before changing mailbox state", async () => {
     const acquireLock = vi.fn()
     const set = vi.fn()
-    // SAFETY: This deliberately incomplete adapter verifies the required atomic contract.
     const state = { acquireLock, set } as unknown as StateAdapter
     await expect(syncGmailMailbox({ bodyLimit: 1000, client: gmailClientFromSettings({ clientId: "client", clientSecret: "secret", refreshToken: "refresh-token" }), dispatch: vi.fn(), notificationHistoryId: "105", state: { keyPrefix: "mail:", state } })).rejects.toThrow("atomic lease-fenced")
     expect(acquireLock).not.toHaveBeenCalled()
@@ -491,7 +480,6 @@ describe("gmail() Channel", () => {
       releaseLock: async (held: Lock) => { if (lock?.token === held.token) lock = undefined },
       set: async (key: string, value: unknown) => { values.set(key, value) },
     }
-    // SAFETY: This fixture implements the State methods used by mailbox synchronization, including lease ownership and expiry.
     const state = adapter as StateAdapter
     let release!: () => void
     let started!: () => void
@@ -510,7 +498,6 @@ describe("gmail() Channel", () => {
       expect(dispatch).toHaveBeenCalledOnce()
       lost = loseOwnership
       await vi.advanceTimersByTimeAsync(4.5 * 60_000)
-      // The 1 minute lease renews every 20 seconds until the 4 minute deadline, then runs out within a minute.
       if (loseOwnership) expect(extendLock).toHaveBeenCalledOnce()
       else expect(extendLock.mock.calls.length).toBeGreaterThan(10)
       if (loseOwnership) {
@@ -520,12 +507,10 @@ describe("gmail() Channel", () => {
       release()
       if (loseOwnership) await expect(sync).rejects.toThrow("Lost ownership")
       else await expect(sync).resolves.toEqual({ finished: false })
-      // After the deadline, the sync saves m2 for the next sync instead of reading it.
       await expect(storedCursor({ get: async <T>(key: string) => values.get(key) as T })).resolves.toBe(loseOwnership ? "200" : "100")
       expect(dispatch).toHaveBeenCalledOnce()
       if (!loseOwnership) {
         expect(values.get("mail:mailbox")).toMatchObject({ progress: { pendingIds: ["m2"] } })
-        // The stopped sync released the mailbox, and the next sync continues with m2.
         const next = vi.fn(async () => ({ failed: 0, items: [], nextCursor: null, processed: 1, skipped: 0 }))
         await syncGmailMailbox({ ...options, dispatch: next, notificationHistoryId: "106" })
         expect(next).toHaveBeenCalledOnce()
@@ -548,7 +533,6 @@ describe("gmail() Channel", () => {
       await state.set("mail:mailbox", { historyId: "100" })
       const binding = { keyPrefix: "mail:", state }
       const options = { bodyLimit: 1000, client: gmailClientFromSettings({ clientId: "client", clientSecret: "secret", refreshToken: "refresh-token" }, google.fetch), state: binding }
-      // A dispatch that never settles, like a request without a timeout.
       const stuck = vi.fn(() => new Promise<never>(() => {}))
       void syncGmailMailbox({ ...options, dispatch: stuck, notificationHistoryId: "105" })
       await vi.waitFor(() => expect(stuck).toHaveBeenCalledOnce())
@@ -558,7 +542,6 @@ describe("gmail() Channel", () => {
       await expect(readGmailChannelStatus(binding)).resolves.toMatchObject({
         error: `A sync started at ${startedAt} and did not finish.`, failingSince: startedAt, status: "failing",
       })
-      // The lease that the stuck sync renewed last runs out within one TTL (1 minute) after the deadline.
       await vi.advanceTimersByTimeAsync(10 * 60_000)
       const dispatch = vi.fn(async (messages: readonly { id: string }[]) => ({ failed: 0, items: [], nextCursor: null, processed: messages.length, skipped: 0 }))
       await syncGmailMailbox({ ...options, dispatch, notificationHistoryId: "106", throwOnDispatchFailure: true })
@@ -635,7 +618,6 @@ describe("gmail() Channel", () => {
       await syncGmailMailbox({ bodyLimit: 1000, client, dispatch: vi.fn(), notificationHistoryId: "200", state: { keyPrefix: "mail:", state } })
       expect(client.mock.calls.map(([request]) => `${request.path} ${request.query?.startHistoryId}`)).toEqual(["history 100"])
       expect(await storedCursor(state)).toBe("200")
-      // An app that pins an earlier version again continues from here.
       expect(await state.get("mail:history-id")).toBe("200")
     } finally { await state.disconnect() }
   })
@@ -648,8 +630,6 @@ describe("gmail() Channel", () => {
       google.history.set("105", { historyId: "110", ids: ["m1"] })
       await state.set("mail:mailbox", { historyId: "100" })
       let busy = true
-      // Push B (105) finds the lock busy. Before its retry, the holder advances the cursor to 105, push C (110, new mail)
-      // marks a pending sync and gets 204, and the holder releases the lock.
       const contended = new Proxy(state, {
         get(target, property) {
           if (property === "acquireLock" && busy) return async () => {
@@ -686,9 +666,7 @@ describe("gmail() Channel", () => {
         bodyLimit: 1000, client: gmailClientFromSettings({ clientId: "client", clientSecret: "secret", refreshToken: "refresh-token" }, google.fetch),
         cursors, dispatch, state: { keyPrefix: "mail:", state },
       }
-      // The old mailbox's cursor is in State and in process memory.
       await syncGmailMailbox({ ...options, mailbox: "max@example.com", notificationHistoryId: "400" })
-      // The other mailbox has smaller history IDs. Its first push starts its own cursor.
       await syncGmailMailbox({ ...options, mailbox: "other@example.com", notificationHistoryId: "100" })
       await expect(state.get("mail:mailbox")).resolves.toMatchObject({ historyId: "100", mailbox: "other@example.com" })
       await syncGmailMailbox({ ...options, mailbox: "other@example.com", notificationHistoryId: "105" })
@@ -720,7 +698,6 @@ describe("gmail() Channel", () => {
       await syncGmailMailbox(sync)
       expect(dispatch).toHaveBeenCalledTimes(1)
       expect(await storedCursor(state)).toBe("200")
-      // The resumed sync reached the notification's history ID, so it does not read history again.
       expect(client.mock.calls.filter(([request]) => request.path === "history").map(([request]) => request.query?.startHistoryId)).toEqual(["100"])
       expect(client.mock.calls.filter(([request]) => request.path === "history").map(([request]) => request.query?.historyTypes)).toEqual([["messageAdded"]])
     } finally { await state.disconnect() }
@@ -753,7 +730,6 @@ describe("gmail() Channel", () => {
           failures: attempts,
           retrying: [{ attempts, error: "Gmail GET messages/broken failed with HTTP 500: Backend Error.", id: "broken" }],
           skipped: [],
-          // Health reports failing after two failed syncs in a row.
           status: attempts === 2 ? "failing" : "ok",
         })
       }
@@ -801,7 +777,6 @@ describe("gmail() Channel", () => {
       const sync = { bodyLimit: 1000, client, dispatch, maxAttempts: 2, notificationHistoryId: "200", state: binding }
       await expect(syncGmailMailbox(sync)).rejects.toThrow("HTTP 429")
       await expect(readGmailChannelStatus(binding)).resolves.toMatchObject({ failures: 1, retrying: [] })
-      // A failed dispatch keeps the cursor without throwing.
       await syncGmailMailbox(sync)
       expect(await storedCursor(state)).toBe("100")
       const retrying = await readGmailChannelStatus(binding)
@@ -940,7 +915,6 @@ describe("gmail() Channel", () => {
       const options = { bodyLimit: 1000, notificationHistoryId: "200", state: binding, dispatch: vi.fn() }
       earlier = expect(syncGmailMailbox({ ...options, client: async () => { throw new Error("Earlier failure") } })).rejects.toThrow("Earlier failure")
       await blocked
-      // Simulate expiry while the first owner is about to write its health.
       await state.forceReleaseLock("mail:sync")
       await expect(syncGmailMailbox({ ...options, client: async () => { throw new Error("Newer failure") } })).rejects.toThrow("Newer failure")
       resume()
@@ -1159,7 +1133,6 @@ describe("gmail() Channel", () => {
       }
       let failed = true
       const dispatch = vi.fn(async () => {
-        // The old cursor key stays for apps that pin an earlier version again.
         expect(await state.get("mail:history-id")).toBe("100")
         expect(await state.get("mail:sync-progress")).toBeNull()
         expect(await storedProgress(state)).toMatchObject({ retryIds: ["m1"], attempts: progress.attempts })
@@ -1355,7 +1328,6 @@ describe("gmail() Channel", () => {
       releaseLock: async (held: Lock) => { if (lock?.token === held.token) lock = undefined },
       set: async (key: string, value: unknown, ttl?: number) => { values.set(key, { value, ...(ttl === undefined ? {} : { expires: Date.now() + ttl }) }) },
     }
-    // SAFETY: The fixture implements synchronization State methods and expiry.
     const state = adapter as StateAdapter
     let release!: () => void
     let started!: () => void
@@ -1371,7 +1343,6 @@ describe("gmail() Channel", () => {
       await vi.advanceTimersByTimeAsync(4.5 * 60_000)
       release()
       await expect(sync).resolves.toEqual({ finished: false })
-      // The sync used its time budget, so the pending notification waits for the next sync.
       expect(dispatch).toHaveBeenCalledOnce()
       expect(values.get("mail:mailbox")?.value).toMatchObject({ historyId: "105" })
       expect(values.has("mail:sync-pending")).toBe(true)
@@ -1415,7 +1386,6 @@ describe("gmail() Channel", () => {
       expect(vi.mocked(client).mock.calls.map(([request]) => request.path)).toEqual(result === "matches" ? ["profile", "watch"] : ["profile"])
       if (result === "failure") expect(errors).toHaveBeenCalledWith(expect.stringContaining('"event":"sync.failed"'))
       if (result !== "matches") {
-        // Pub/Sub sends a failed notification again. A rejected or failed one did not initialize a cursor.
         profileFailed = false
         expect((await push("max@example.com", 100)).status).toBe(204)
         expect(vi.mocked(client).mock.calls.map(([request]) => request.path)).toEqual(["profile", "profile", "watch"])
@@ -1458,7 +1428,6 @@ describe("gmail() Channel", () => {
       expect(await push(105)).toBe(503)
       expect(errors).toHaveBeenCalledWith(expect.stringContaining('"event":"sync.failed"'))
       expect(driver).not.toHaveBeenCalled()
-      // Pub/Sub sends the failed notification again. A push during that sync marks it pending and gets 503.
       historyFails = false
       holdHistory = true
       const retry = push(105)
@@ -1468,7 +1437,6 @@ describe("gmail() Channel", () => {
       expect(await retry).toBe(204)
       expect(driver).toHaveBeenCalledOnce()
       expect(google.calls.filter(call => call.path === "history").map(call => call.query.get("startHistoryId"))).toEqual(["100", "105"])
-      // The running sync read once more for it, so its next delivery is covered.
       expect(await push(106)).toBe(204)
     } finally { release(); errors.mockRestore() }
   })
@@ -1493,10 +1461,8 @@ describe("gmail() Channel", () => {
     google.history.set("100", { historyId: "105", ids: [] })
     expect(await push(105)).toBe(204)
     gmailRequests.length = 0
-    // Pub/Sub sends the notification again: the custom client could change mailboxes, but a covered push does no work.
     expect(await requests(async () => expect(await push(105)).toBe(204))).toEqual([])
     expect(gmailRequests).toEqual([])
-    // A newer notification still checks the mailbox before it syncs.
     expect(await push(106)).toBe(204)
     expect(gmailRequests).toEqual(["profile", "history"])
   })
@@ -1506,7 +1472,6 @@ describe("gmail() Channel", () => {
     vi.useFakeTimers({ toFake: ["Date"] })
     try {
       const google = await createGoogle()
-      // Each Invocation takes 3 seconds of the 5 second push budget.
       const driver = vi.fn(({ input }: { input: { prompt?: unknown } }) => {
         vi.setSystemTime(Date.now() + 3_000)
         return String(input.prompt)
@@ -1521,7 +1486,6 @@ describe("gmail() Channel", () => {
       google.history.set("100", { historyId: "105", ids: ["m1", "m2", "m3"] })
       expect(await push(105)).toBe(503)
       expect(driver.mock.calls.map(([{ input }]) => input.prompt)).toEqual(["m1", "m2"])
-      // Pub/Sub sends the same notification again, and the push continues from the checkpoint.
       expect(await push(105)).toBe(204)
       expect(driver.mock.calls.map(([{ input }]) => input.prompt)).toEqual(["m1", "m2", "m3"])
     }
@@ -1611,10 +1575,8 @@ describe("gmail() Channel", () => {
       expect(second.calls.filter(call => call.path === "profile")).toHaveLength(1)
       if (notification === "stale") {
         expect(second.calls.map(call => call.path)).toEqual(["profile"])
-        // The stale notification did not start a cursor for the current mailbox.
         expect((await push("other@example.com", 110)).status).toBe(204)
       }
-      // The other mailbox starts its own cursor, because history IDs of two mailboxes cannot be compared.
       expect(second.calls.filter(call => call.path === "history")).toEqual([])
       expect(driver).not.toHaveBeenCalled()
       expect((await push("other@example.com", 115)).status).toBe(204)
@@ -1679,14 +1641,12 @@ describe("gmail() Channel", () => {
       return response
     }
 
-    // Unauthenticated and foreign pushes change nothing.
     expect((await push("100", { authorization: "Bearer forged" })).status).toBe(401)
     expect((await push("100", { subscription: "projects/example/subscriptions/other" })).status).toBe(400)
 
     expect((await push("999", { emailAddress: "other@example.com" })).status).toBe(400)
     expect(google.calls.filter(call => call.path === "history")).toHaveLength(0)
 
-    // The first notification starts the cursor. Earlier mail belongs to replay.
     expect((await push("100")).status).toBe(204)
     expect(prompts).toEqual([])
     expect((await push("999", { emailAddress: "other@example.com" })).status).toBe(400)
@@ -1700,19 +1660,15 @@ describe("gmail() Channel", () => {
     await expect(invocations.getByRunId(channelMessageRunId("gmail", "m1"), "labeller")).resolves.toMatchObject({ status: "completed" })
     await expect(invocations.getByRunId(channelMessageRunId("gmail", "m2"), "labeller")).resolves.toMatchObject({ status: "completed" })
 
-    // Pub/Sub redelivers the same notification: the cursor moved, so nothing runs again.
     expect((await push("105")).status).toBe(204)
     expect(prompts).toHaveLength(2)
 
-    // Gmail reports m2 again after a new message: the existing Invocation is skipped.
     google.history.set("105", { historyId: "110", ids: ["m2", "m3"] })
     expect((await push("110")).status).toBe(204)
     expect(prompts).toHaveLength(3)
     expect(prompts[2]).toContain("Subject: Offer")
 
-    // The first sync with a topic starts the watch; later syncs keep it until it is due.
     expect(google.writes().filter(write => write === "POST watch")).toHaveLength(1)
-    // A redelivered notification reads no history.
     expect(google.calls.filter(call => call.path === "history").map(call => call.query.get("labelId"))).toEqual([null, null])
   })
 
@@ -1745,10 +1701,8 @@ describe("gmail() Channel", () => {
       return response
     }
 
-    // Without Pub/Sub settings, the push route still rejects requests.
     expect((await push("300")).status).toBe(503)
 
-    // The first poll stores the current history ID as the cursor, like the first push.
     await pollGmailChannel(inbox)
     expect(prompts).toEqual([])
     expect(google.calls.filter(call => call.path === "history")).toHaveLength(0)
@@ -1761,7 +1715,6 @@ describe("gmail() Channel", () => {
     expect(prompts).toHaveLength(2)
     expect(google.calls.filter(call => call.path === "history").map(call => call.query.get("startHistoryId"))).toEqual(["300", "305"])
 
-    // Push continues from the cursor of the poll and skips messages that the poll handled.
     stubGmailEnv()
     google.history.set("305", { historyId: "310", ids: ["m2", "m3"] })
     expect((await push("310")).status).toBe(204)
@@ -1798,15 +1751,12 @@ describe("gmail() Channel", () => {
     })
 
     await push(100)
-    // Pub/Sub sends the notification again, or Gmail notifies about a change that the last sync already read.
     const notNewer = await push(100)
     google.history.set("100", { historyId: "105", ids: [] })
-    // The labeller's own label changes notify, but add no message.
     const nothingNew = await push(105)
     const pollNothingNew = await requests(() => pollGmailChannel(inbox))
     google.history.set("105", { historyId: "110", ids: ["m1"] })
     const oneNewMessage = await push(110)
-    // A new Worker isolate does not remember the cursor, so it reads it once.
     const notNewerInNewProcess = await push(110, labeller().handler)
     expect(run).toHaveBeenCalledOnce()
     const calls = { notNewer, notNewerInNewProcess, nothingNew, pollNothingNew, oneNewMessage }
@@ -2009,7 +1959,6 @@ describe("gmail() Channel", () => {
     finally {
       releaseNextPage()
     }
-    // The interrupted sync answers 503, so Pub/Sub sends the notification again.
     expect(await interruptedPush).toBe(503)
     expect(await push("107")).toBe(204)
     expect(prompts).toEqual(["m1", "m2"])
@@ -2077,13 +2026,11 @@ describe("gmail() Channel", () => {
     })
     broken = false
     const cleanup = vi.spyOn(state, "mutateWithLock").mockRejectedValueOnce(new Error("Temporary State write failure"))
-    // Replay reads the listed IDs, one page per limit.
     const replayed = await replayChannel(agent, "gmail", { limit: 1, query: { ids: ["m1", "m3"] } })
     cleanup.mockRestore()
     expect(replayed).toMatchObject({ items: [{ key: "m1", status: "completed" }], nextCursor: "1" })
     expect(prompts).toEqual(["m2", "m1"])
     await expect(status()).resolves.toMatchObject({ skipped: [{ id: "m1" }] })
-    // A deduplicated completed Invocation retries cleanup without running the Driver again.
     await expect(replayChannel(agent, "gmail", { query: { ids: ["m1"] } })).resolves.toMatchObject({
       items: [{ invocationStatus: "completed", key: "m1", reason: "existing", status: "skipped" }], processed: 0,
     })
@@ -2138,7 +2085,6 @@ describe("gmail() Channel", () => {
     expect(driver).toHaveBeenCalledTimes(1)
     await expect(readGmailChannelStatus(binding)).resolves.toMatchObject({ retrying: [], skipped: [{ attempts: 3, error: "The Invocation failed.", id: "m1" }], status: "ok" })
     expect(await storedCursor(state, binding.keyPrefix)).toBe("105")
-    // Existing failed Invocations still deduplicate ordinary replay, and only a successful forced replay clears the entry.
     await expect(replayChannel(agent, "gmail", { query: { ids: ["m1"] } })).resolves.toMatchObject({ processed: 0, skipped: 1 })
     expect((await readGmailChannelStatus(binding)).skipped).toHaveLength(1)
     fail = false
@@ -2181,7 +2127,6 @@ describe("gmail() Channel", () => {
     fail = false
     await push("105")
     expect(prompts).toEqual(expired ? ["m1", "m3", "m2"] : ["m1", "m2"])
-    // The retry finished at or past the notification's history ID, so it reads no newer history.
     expect(google.calls.filter(call => call.path === "history").map(call => call.query.get("startHistoryId"))).toEqual(["100"])
     expect(google.calls.filter(call => call.path === "messages/m1" && call.query.get("format") === "full")).toHaveLength(1)
     expect(google.calls.filter(call => call.path === "messages/m2" && call.query.get("format") === "full")).toHaveLength(2)
@@ -2334,7 +2279,6 @@ describe("gmail() Channel", () => {
       { addLabelIds: ["STARRED"], removeLabelIds: [] },
       { addLabelIds: [], removeLabelIds: ["INBOX"] },
     ])
-    // The declared label did not exist, so the first use created it with its color.
     expect(google.labels.at(-1)).toMatchObject({ color: { backgroundColor: "#16a766", textColor: "#ffffff" }, id: "Label_5", name: "Receipts" })
     expect(google.writes()).toContain("POST messages/m1/trash")
   })
@@ -2419,7 +2363,6 @@ describe("gmail() Channel", () => {
     await expect(collection.parseQuery({ query: ["a", "b"] })).rejects.toThrow()
 
     const firstPage = await collection.page({ limit: 2, query: await collection.parseQuery({}) })
-    // The Channel type keeps history items opaque; they have the trigger input shape.
     const first = { ...firstPage, items: firstPage.items.map(item => v.parse(gmailMessageSchema, item)) }
     expect(first.items.map(item => item.id)).toEqual(["m1", "m2"])
     expect(first.nextCursor).toBe("page-2")
@@ -2456,7 +2399,6 @@ describe("gmail() Channel", () => {
       channel: `gmail-${index}`,
       mode: "account" as const,
       provider: "gmail",
-      // SAFETY: Gmail synchronization resolves only the configured client and Server Env.
       sync: (await getAgentChannelSyncDefinition(channel)!.resolve({} as never, channel))!,
     })))
     const stdout = stream()
@@ -2488,7 +2430,6 @@ describe("gmail() Channel", () => {
         Work: { color: { backgroundColor: "#fad165", textColor: "#000000" }, description: "Work email" },
       },
     })
-    // SAFETY: Gmail synchronization reads only Server Env and process environment from the callback context.
     const sync = await getAgentChannelSyncDefinition(channel)!.resolve({} as never, channel)
     const target = { agent: "labeller", channel: "gmail", mode: "account" as const, provider: "gmail", sync: sync! }
     const run = async (args: string[]) => {
@@ -2559,7 +2500,6 @@ describe("gmail() Channel", () => {
 
     const channel = gmail({ fetch: google.fetch, hideUnmanagedLabels: true, labels })
     const plan = await syncGmailChannel(channel)
-    // Hidden labels and the parent of a declared nested label stay as they are.
     expect(plan.changes).toEqual([
       "Create label \"GitHub/Bots\"",
       "Update label \"Work\"",
@@ -2582,7 +2522,6 @@ describe("gmail() Channel", () => {
     expect(google.calls.find(call => call.method === "PATCH" && call.path === "labels/Label_6")?.body).toEqual({ labelListVisibility: "labelHide" })
     expect(google.labels.find(label => label.name === "GitHub")).toMatchObject({ labelListVisibility: "labelShow" })
 
-    // Gmail reports lowercase colors, so uppercase declarations do not cause repeated updates.
     expect((await syncGmailChannel(channel)).changes).toEqual([`Start or renew the Gmail watch on ${topic}`])
   })
 
@@ -2626,7 +2565,6 @@ describe("gmail() Channel", () => {
     expect(google.labels.find(label => label.name === "__proto__")).toMatchObject({ labelListVisibility: "labelShow" })
     await expect(syncGmailChannel(channel, { apply: true })).resolves.toMatchObject({ result: { labels: { created: [], hidden: [], updated: [] } } })
 
-    // SAFETY: Gmail synchronization reads only Server Env and process environment from the callback context.
     const sync = await getAgentChannelSyncDefinition(channel)!.resolve({} as never, channel)
     const plan = await sync!.plan({ fetch: google.fetch, force: false })
     expect(plan.desired.labels).toHaveProperty("__proto__", { description: "Prototype mail" })
@@ -2640,11 +2578,8 @@ describe("gmail() Channel", () => {
       .toThrow(/gmail\(\) label "Work" color backgroundColor "#4a86e9" is not in Gmail's label palette/)
     expect(() => gmail({ labels: { Work: { color: { backgroundColor: "#4a86e8", textColor: "white" } } } }))
       .toThrow(/label "Work" color textColor "white" is not in Gmail's label palette/)
-    // SAFETY: The cast models an untyped configuration value.
     expect(() => gmail({ labels: { Work: { labelListVisibility: "hidden" as never } } })).toThrow(/labelListVisibility must be/)
-    // SAFETY: The cast models an untyped configuration value.
     expect(() => gmail({ labels: { Work: { messageListVisibility: "labelHide" as never } } })).toThrow(/messageListVisibility must be/)
-    // SAFETY: The cast models an untyped configuration value.
     expect(() => gmail({ hideUnmanagedLabels: "yes" as never })).toThrow(/hideUnmanagedLabels must be a boolean/)
   })
 
@@ -2829,9 +2764,7 @@ async function createGmailConnection(gmailFetch: typeof globalThis.fetch, access
     if (url === "https://oauth2.googleapis.com/revoke") return new Response(null, { status: 200 })
     return await gmailFetch(url, init)
   }
-  // SAFETY: Each test passes access rules in the shape that defineConnection() validates.
   const definition = defineConnection({ access: access as never, provider: googleProvider({ clientId: "connection-client", clientSecret: "connection-secret" }), scopes: [scope] })
-  // SAFETY: The test registers one Definition under the name that the Channel uses.
   const runtime = createConnectionsRuntime({ definitions: { google: definition } as never, fetch, store })
   async function connect() {
     const { state } = await runtime.authorize({ actor: "user:owner", name: "google", redirectUri: "http://localhost/callback" })

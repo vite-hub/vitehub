@@ -14,11 +14,6 @@ import type { ConsoleMediaItem, ConsoleMediaRequest } from "../client/media";
 import type { ConsoleMediaAccess, ConsoleMediaClient, ConsoleMediaFile } from "../client/media-library";
 import ConsoleDialog from "./console-dialog.vue";
 
-/**
- * The media picker of a document editor section. **Image…** in the body and Blob reference fields open the library in a
- * dialog to browse, upload, and pick. Files pasted or dropped into the body upload at once to the folder last opened in
- * the library, without a dialog. Picked files keep their Blob pathname, so documents stay portable across hosts.
- */
 const props = defineProps<{
   client: ConsoleMediaClient;
   section: string;
@@ -40,7 +35,6 @@ const single = computed(() => !request.value?.multiple);
 const accept = computed(() => request.value?.accept ?? (request.value?.kind === "image" ? ["image/*"] : undefined));
 const title = computed(() => (request.value?.kind === "file" ? "Choose a file" : single.value ? "Choose an image" : "Insert images"));
 const picked = computed<ConsoleMediaFile[]>(() => selected.value.flatMap(pathname => browser.value?.file(pathname) ?? []));
-/** The alt input changed since the selection, so Choose saves it to the file. */
 const altEdited = ref(false);
 const one = computed(() => (picked.value.length === 1 ? picked.value[0] : undefined));
 
@@ -61,7 +55,6 @@ async function insert(): Promise<void> {
   if (!files.length) return;
   const file = one.value;
   const text = alt.value.trim();
-  // Alt text typed here belongs to the file, so every document that uses it gets it.
   if (file && altEdited.value && text !== (file.alt ?? "") && access.value.write) {
     inserting.value = true;
     try {
@@ -77,7 +70,6 @@ async function insert(): Promise<void> {
   finish(files.map(entry => item(entry, entry === file && altEdited.value ? text || undefined : entry.alt)));
 }
 
-// Pasted and dropped files upload without a dialog.
 const uploads = useConsoleMediaUploads(() => props.client);
 
 async function uploadNow(next: ConsoleMediaRequest): Promise<ConsoleMediaItem[]> {
@@ -96,10 +88,6 @@ async function uploadNow(next: ConsoleMediaRequest): Promise<ConsoleMediaItem[]>
 }
 
 let storeLookup: Promise<string | undefined> | undefined;
-/**
- * The store that the library serves. Asks the client before the dialog first opens, so a store-bound field works on its
- * first click. Overlapping picks share one lookup.
- */
 function servedStore(): Promise<string | undefined> {
   if (store.value) return Promise.resolve(store.value);
   storeLookup ??= props.client.info()
@@ -116,14 +104,10 @@ function servedStore(): Promise<string | undefined> {
 }
 
 let latestPick = 0;
-/** Asks for media. Resolves to an empty list when the person cancels. */
 async function pick(next: ConsoleMediaRequest): Promise<ConsoleMediaItem[]> {
   const call = ++latestPick;
-  // A store-bound field picks and uploads only in the served store. When the library cannot say which store it serves,
-  // the field fails closed, so it can never keep a pathname from the wrong store.
   if (next.store) {
     const served = await servedStore();
-    // A newer pick started while this one waited for the store. The newest pick wins, as it does without a store.
     if (call !== latestPick) return [];
     if (!served) return [];
     if (next.store !== served) {

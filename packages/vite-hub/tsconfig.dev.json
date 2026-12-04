@@ -97,6 +97,7 @@
     // Runs the IndexedDB device of `@vite-hub/device`, also checked by tsconfig.console.json.
     "test/console-stored-boot.test.ts",
     // The page pill script, also checked by tsconfig.console.json.
-    "src/page"
+    "src/page",
+    "test/console-page-tool.test.ts"
   ]
 }

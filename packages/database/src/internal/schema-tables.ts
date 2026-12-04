@@ -47,9 +47,6 @@ export function assertDistinctLoadedSchemas(database: string, parts: readonly { 
       if (existing) throw databaseErrorDiagnostics.DATABASE_DUPLICATE_TABLE({ database, first: existing, kind: "schema key", name: key, second: part.owner })
       keys.set(key, part.owner)
     }
-    // A schema may export one table under multiple keys. Those aliases are
-    // a single source and must not conflict with themselves; only compare
-    // names across distinct schema parts.
     for (const sqlName of new Set(part.schema.sqlNames.values())) {
       const existing = sqlNames.get(sqlName)
       if (existing) throw databaseErrorDiagnostics.DATABASE_DUPLICATE_TABLE({ database, first: existing, kind: "table", name: sqlName, second: part.owner })
@@ -62,7 +59,6 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
 
-// Importing the Vite plugin must stay cheap, so Drizzle and jiti load only when a schema is evaluated.
 type DrizzleSchemaTools = Awaited<ReturnType<typeof importDrizzleSchemaTools>>
 
 async function importDrizzleSchemaTools() {
@@ -80,7 +76,6 @@ async function importDrizzleSchemaTools() {
 
 let drizzleSchemaTools: Promise<DrizzleSchemaTools> | undefined
 
-// A failed load lets the next schema try again.
 function loadDrizzleSchemaTools() {
   drizzleSchemaTools ??= importDrizzleSchemaTools().catch((error: unknown) => {
     drizzleSchemaTools = undefined
@@ -102,7 +97,6 @@ async function describeSchema(schema: Record<string, unknown>): Promise<LoadedDa
 
 async function createLoader(parent: string, alias: Record<string, string> | undefined) {
   const { createJiti } = await import("jiti")
-  // Read only the requested export. Awaiting a Definition itself would probe `then` and connect its database.
   return createJiti(parent, { alias, fsCache: false, interopDefault: false, moduleCache: false })
 }
 
@@ -218,7 +212,6 @@ export async function loadContributedDatabaseSchema(
   parent: string,
   options: DatabaseTableNameOptions = {},
 ): Promise<LoadedDatabaseSchema> {
-  // A contribution that lists its tables is described without loading its module or drizzle-orm.
   if (contribution.tables) {
     const keys = Object.keys(contribution.tables)
     return { keys, loaded: true, sqlNames: new Map(Object.entries(contribution.tables)), tableNames: keys }

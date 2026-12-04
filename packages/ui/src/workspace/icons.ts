@@ -1,4 +1,3 @@
-// Generated from @iconify-json/lucide (ISC) and @iconify-json/simple-icons (CC0-1.0). Inline SVG keeps the workspace entries free of an icon runtime.
 import { h, type VNode } from "vue";
 
 const icons = {

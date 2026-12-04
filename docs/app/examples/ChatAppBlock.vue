@@ -4,7 +4,6 @@ import type { PromptInputSubmitEvent, ViteHubUISession } from "@vite-hub/ui";
 import type { ChatStatus, FileUIPart, UIMessage } from "ai";
 import { computed, onBeforeUnmount, ref } from "vue";
 
-// Synthetic sessions. In an application, load them from your own persistence layer.
 const sessions = ref<ViteHubUISession[]>([
   {
     id: "deploy",
@@ -75,7 +74,6 @@ function selectSession(id: string) {
   files.value = [];
 }
 
-// Replace this function with `sendMessage({ text, files })` from `useChat()`.
 function submit({ text, files: attached }: PromptInputSubmitEvent) {
   const sessionId = selectedId.value;
   if (status.value !== "ready") return;

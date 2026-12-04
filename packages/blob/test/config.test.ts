@@ -389,7 +389,6 @@ describe("blob config", () => {
     expect(normalizeBlobOptions(store, { env: { AWS_SECRET_ACCESS_KEY: "secret" } })?.store).toEqual(store)
   })
 
-  // Test values only. Each test checks that a credential value does not go into the resolved config.
   it.each([
     ["an Azure endpoint with a query", { accountName: "acct", container: "assets", driver: "azure", endpoint: "https://acct.blob.example.test/?sig=test-signature" }, "endpoint"],
     ["an S3 endpoint with a user and password", { bucket: "assets", driver: "s3", endpoint: "https://test-user:test-password@s3.example.test" }, "endpoint"],
@@ -591,7 +590,6 @@ describe("blob config", () => {
       default: { base: ".vitehub/data/blob", driver: "fs" },
       exports: { base: ".vitehub/data/blob-exports", driver: "fs" },
     })
-    // BLOB_FS_BASE moves every store, and named stores still get their own folder next to it.
     expect(normalizeBlobOptions({ stores }, { env: { BLOB_FS_BASE: "/var/lib/app/blob" } })?.stores).toEqual({
       avatars: { base: "/var/lib/app/blob-avatars", driver: "fs" },
       default: { base: "/var/lib/app/blob", driver: "fs" },
@@ -923,7 +921,6 @@ describe("blob config in vite dev", () => {
   })
 
   it("keeps an explicit cloudflare store on the dev runner's binding or the local fs store", () => {
-    // The Node dev runner of `vite dev` and `nuxt dev` has no R2 binding, so the store must not need one.
     expect(normalizeBlobOptions({ binding: "TASK_ASSETS", bucketName: "task-assets", driver: "cloudflare" }, { dev: true, env: {}, hosting: "cloudflare" })?.store).toEqual({
       binding: "TASK_ASSETS",
       bucketName: "task-assets",
@@ -937,7 +934,6 @@ describe("blob config in vite dev", () => {
       },
     }, { dev: true, env: {} })
     expect(config?.stores?.default).toMatchObject({ localFallback: { base: ".vitehub/data/blob", driver: "fs" } })
-    // Each named store gets its own folder, so two buckets do not share files.
     expect(config?.stores?.media).toMatchObject({ localFallback: { base: ".vitehub/data/blob-media", driver: "fs" } })
     expect(normalizeBlobOptions({ binding: "BLOB", driver: "cloudflare", remote: true }, { dev: true, env: {} })?.store).toEqual({ binding: "BLOB", driver: "cloudflare", remote: true })
     expect(normalizeBlobOptions({ binding: "BLOB", driver: "cloudflare" }, { env: {} })?.store).toEqual({ binding: "BLOB", driver: "cloudflare" })
@@ -1039,14 +1035,11 @@ describe("renamed Blob drivers", () => {
       fix: expect.stringContaining(`blob: { driver: "${renamed}" }`),
       why: expect.stringContaining(`renamed this driver to "${renamed}"`),
     })
-    // SAFETY: An app config without types passes the former driver name.
     expect(() => normalizeBlobOptions({ driver } as never, { env: {} })).toThrow(expected)
-    // SAFETY: An app config without types passes the former driver name.
     expect(() => normalizeBlobOptions({ stores: { default: { driver } } } as never, { env: {} })).toThrow(expected)
   })
 
   it("keeps the driver list for a name that was never a driver", () => {
-    // SAFETY: An app config without types passes an unknown driver name.
     expect(() => normalizeBlobOptions({ driver: "toString" } as never, { env: {} })).toThrow(expect.objectContaining({
       code: "BLOB_C0001",
       fix: expect.stringContaining("Check the spelling"),

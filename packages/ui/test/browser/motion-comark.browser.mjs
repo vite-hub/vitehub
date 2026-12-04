@@ -1,7 +1,3 @@
-// What Comark UI needs from the motion layer, in Chromium: two copies of the layer on one page, as an app and a document
-// that Comark UI renders load them, the `travel` helper, and a divider whose line is a child beside its grip. The copies are the source of `@vite-hub/ui/motion` copied to two folders, so each has
-// its own registry, listeners, and springs, as two bundles do.
-// Run: pnpm --filter @vite-hub/ui test:motion
 import assert from "node:assert/strict"
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -17,7 +13,6 @@ for (const copy of ["a", "b"]) {
   cpSync(join(source, "motion"), join(root, copy, "motion"), { recursive: true })
   cpSync(join(source, "motion.ts"), join(root, copy, "motion.ts"))
   cpSync(join(source, "motion-core.ts"), join(root, copy, "motion-core.ts"))
-  // The hold to delete helper speaks its Undo through the announcer of the package.
   cpSync(join(source, "internal", "announce.ts"), join(root, copy, "internal", "announce.ts"))
 }
 writeFileSync(join(root, "index.html"), `<!doctype html>
@@ -78,7 +73,6 @@ describe("copies of the motion layer", () => {
     const { context, errors, page } = await open()
     const result = await page.evaluate(async () => {
       const { a, b } = window.copies
-      // Each effect of copy b counts its own calls, so a select that both copies ran would count twice.
       let calls = 0
       let pendingCalls = 0
       const removePending = b.defineMotionEffect({ name: "pending-select", selector: "[role=tab]", state: () => { pendingCalls++ } })
@@ -176,7 +170,6 @@ describe("copies of the motion layer", () => {
     await page.waitForTimeout(400)
     const scale = await page.evaluate(() => getComputedStyle(document.querySelector("#press")).scale)
     await page.mouse.up()
-    // A 40px button squashes by 3%: once is 0.97, twice from two copies would write over each other or go further.
     const value = Number(scale.split(" ")[0])
     assert.ok(value < 0.995 && value > 0.965, `one squash of 3%: ${scale}`)
     await context.close()
@@ -197,7 +190,6 @@ describe("divider", () => {
     await page.evaluate(() => new Promise(requestAnimationFrame))
     assert.equal(await page.locator("#line").evaluate(line => line.style.opacity), "0.5")
     await page.mouse.down()
-    // The divider sits at its limit, the left edge of the pair, so a pull to the left bends its line.
     await page.mouse.move(grip.x - 60, grip.y + grip.height / 2, { steps: 8 })
     await page.waitForTimeout(100)
     const pulled = await page.evaluate(() => ({
@@ -239,7 +231,6 @@ describe("travel", () => {
     assert.deepEqual(frames[0], { left: 10, width: 120, inline: frames[0].inline }, "it starts on the box it came from")
     assert.ok(frames.some(frame => frame.width > 150 && frame.width < 550), "it grows through the sizes between")
     const last = frames.at(-1)
-    // The frame is 400px wide, scaled 1.5 around its center: 600px from 300px.
     assert.deepEqual(last, { left: 300, width: 600, inline: "", done: true }, "it lands at its place and clears the styles")
     assert.deepEqual(errors, [])
     await context.close()

@@ -47,9 +47,6 @@ function isMultipartAction(value: string | undefined): value is MultipartAction 
   return value !== undefined && Object.hasOwn(multipartMethods, value)
 }
 
-// Browsers send the bare file name; drop any directory part so the client cannot pick a folder.
-// Rename unsupported `%XX` names with a UUID to avoid overwriting their replacement name.
-// put() decodes pathnames once, so encode the name.
 function uploadedFileName(fileName: string): string {
   const name = fileName.split(/[\\/]/).pop() || "file"
   const safeName = name.replace(/%(?=[\da-f]{2})/gi, "_")
@@ -67,7 +64,6 @@ function payloadTooLarge(bytes: number, limit: number): Error {
   })
 }
 
-// Room for the boundaries and part headers of a one-file `multipart/form-data` body.
 const formFramingBytes = 64 * 1024
 
 function declaredLength(request: Request): number | undefined {
@@ -76,7 +72,6 @@ function declaredLength(request: Request): number | undefined {
   return Number(value)
 }
 
-/** Rejects a request whose declared body is above `limit`, before anything reads it. */
 function rejectDeclaredLength(request: Request, limit: number | undefined): void {
   const declared = declaredLength(request)
   if (limit === undefined || declared === undefined || declared <= limit) return
@@ -86,7 +81,6 @@ function rejectDeclaredLength(request: Request, limit: number | undefined): void
   })
 }
 
-/** Reads the request body, and rejects it as Vercel does when it is above the request body limit of the dev server. */
 async function readBody(request: Request): Promise<Request> {
   const limit = getBlobRequestBodyLimit()
   if (limit === undefined) return request
@@ -100,7 +94,6 @@ async function readBody(request: Request): Promise<Request> {
 const maxPartHeaderBytes = 16 * 1024
 const multipartBoundary = /;\s*boundary=(?:"([^"]+)"|([^\s;]+))/i
 
-/** True when a part header block is a file of form field `formKey`, as `FormData` reads it. `formKey` is in Latin-1, like `headers`. */
 function isFilePart(headers: string, formKey: string): boolean {
   const disposition = /^content-disposition:(.*)$/im.exec(headers)?.[1]
   if (!disposition) return false
@@ -108,12 +101,6 @@ function isFilePart(headers: string, formKey: string): boolean {
   return name === formKey && /;\s*filename\*?=/i.test(disposition)
 }
 
-/**
- * Reads a `multipart/form-data` body and counts the file parts of `formKey` as their headers arrive. It stops and throws
- * an H3 400 error at the first file over `maxFiles`, so the extra files are never read. It releases the body instead of
- * canceling it: canceling the body of a `Request` built from `FormData` in the same process crashes Node.js 24 with an
- * unhandled ERR_INVALID_STATE in undici.
- */
 async function readFilesUpTo(request: Request, formKey: string, maxFiles: number): Promise<Request> {
   const match = multipartBoundary.exec(request.headers.get("content-type") ?? "")
   if (!match || !request.body) return request
@@ -121,16 +108,13 @@ async function readFilesUpTo(request: Request, formKey: string, maxFiles: number
   const declared = declaredLength(request)
   if (limit !== undefined && declared !== undefined && declared > limit) throw payloadTooLarge(declared, limit)
   const delimiter = `\r\n--${match[1] ?? match[2]}`
-  // Browsers send the field name in UTF-8, and the headers are read as Latin-1.
   const fieldName = String.fromCharCode(...new TextEncoder().encode(formKey))
-  // Latin-1 keeps one character per byte, so the delimiter search works on binary file content.
   const decoder = new TextDecoder("latin1")
   const reader = request.body.getReader()
   const chunks: Uint8Array[] = []
   let size = 0
   let files = 0
   let state: "body" | "done" | "headers" = "body"
-  // The first delimiter has no line break before it.
   let pending = "\r\n"
   for (;;) {
     const { done, value } = await reader.read()
@@ -160,7 +144,6 @@ async function readFilesUpTo(request: Request, formKey: string, maxFiles: number
       }
       const end = pending.indexOf("\r\n\r\n")
       if (end === -1) {
-        // Part headers are short. Without this limit, a body with no header end costs a search per chunk.
         if (pending.length > maxPartHeaderBytes) {
           reader.releaseLock()
           throw badRequest("Expected a multipart/form-data request body.")
@@ -246,8 +229,6 @@ function requireQuery(url: URL, name: string): string {
   return value
 }
 
-// A signed PUT must start within this time. Large files on slow links take longer to send, so the ticket for
-// `complete` lives longer.
 const directSignExpiresIn = 10 * 60
 const directTicketExpiresIn = 24 * 60 * 60
 
@@ -280,7 +261,6 @@ export async function handleBlobUpload(
   const formKey = options.formKey ?? "files"
   const maxFiles = options.multiple === false ? 1 : options.maxFiles
   if (maxFiles !== undefined && (!Number.isInteger(maxFiles) || maxFiles < 1)) throw blobErrorDiagnostics.BLOB_UPLOAD_MAX_FILES_INVALID({ maxFiles })
-  // With a file count, the body is at most that many files plus their framing. Without one, the total has no bound.
   if (options.ensure && maxFiles !== undefined) {
     const maxBytes = ensureMaxBytes(options.ensure)
     rejectDeclaredLength(request, maxBytes === undefined ? undefined : maxFiles * (maxBytes + formFramingBytes))
@@ -292,7 +272,6 @@ export async function handleBlobUpload(
   if (options.ensure) {
     for (const file of files) ensureBlob(file, options.ensure)
   }
-  // Run every hook before the first put(), so a rejected file stores nothing.
   const pathnames: string[] = []
   for (const file of files) {
     const name = uploadedFileName(file.name)
@@ -373,15 +352,10 @@ async function signDirectUpload(
   return [undefined, { action: "sign", pathname, request: signedRequest, ticket }]
 }
 
-// `BLOB_R0025`: the driver cannot sign this request.
 function cannotSign(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === "BLOB_R0025"
 }
 
-/**
- * Signs the PUT of a direct upload. Binds `maxSize` when the driver can, and signs without it when the driver cannot:
- * `complete` checks the size anyway. Returns `undefined` when the store cannot sign an upload, such as Netlify Blobs.
- */
 async function signDirectPut(
   storage: UploadStorage,
   pathname: string,
@@ -400,7 +374,6 @@ async function signDirectPut(
     return result[0] && cannotSign(result[0].cause) ? undefined : result
   }
   catch (error) {
-    // The driver has no `sign()` at all.
     if (cannotSign(error)) return undefined
     throw error
   }
@@ -423,7 +396,6 @@ async function completeDirectUpload(
   if (!object) {
     throw badRequest(`The file "${ticket.pathname}" is not in the store. Send the signed PUT request before the \`complete\` step.`)
   }
-  // The client sent the bytes straight to storage, so check what the store holds, not what the client declared.
   if (options.ensure) {
     try {
       ensureBlobType(object.contentType ?? "", options.ensure)
@@ -465,7 +437,6 @@ export async function handleBlobMultipartUpload(
     const contentType = options.create?.contentType ?? (typeof body.contentType === "string" ? body.contentType : undefined)
     if (ensure) {
       ensureBlobType(contentType ?? "", ensure)
-      // The client declares the size so a large file fails before its parts are sent. upload and complete enforce it.
       if (typeof body.size === "number") ensureBlobSize(body.size, ensure)
     }
     const [error, upload] = await storage.createMultipartUpload(pathname, { ...options.create, contentType })
@@ -475,8 +446,6 @@ export async function handleBlobMultipartUpload(
 
   const url = new URL(request.url)
   const uploadId = requireQuery(url, "uploadId")
-  // Read the part into memory before the upload resumes: R2 rejects streams without a known length, and Vercel
-  // rejects a large part before the Function runs.
   if (action === "upload") rejectDeclaredLength(request, maxBytes)
   const partBody = action === "upload" ? await (await readBody(request)).arrayBuffer() : new ArrayBuffer(0)
   if (ensure) ensureBlobSize(partBody.byteLength, ensure)
@@ -498,7 +467,6 @@ export async function handleBlobMultipartUpload(
   if (action === "complete") {
     const [error, object] = await upload.complete(completionParts ?? readParts(completionBody?.parts))
     if (error) return [error, undefined]
-    // Validate provider metadata: serialized upload state can be edited by the client.
     if (ensure) {
       let stored = object
       if ((maxBytes !== undefined && stored.size === undefined) || (ensure.types?.length && !stored.contentType)) {

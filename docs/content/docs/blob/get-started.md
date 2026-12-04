@@ -74,7 +74,7 @@ export default defineConfig({
 Create `server/api/files.post.ts`. This route handles `POST /api/files` and saves the text of the request as `hello.txt`:
 
 ```ts [server/api/files.post.ts]
-import { defineEventHandler, HTTPError, readRawBody } from 'h3'
+import { defineEventHandler, HTTPError, readRawBody } from 'nitro/h3'
 import { blob } from 'vite-hub/blob'
 
 export default defineEventHandler(async (event) => {
@@ -107,7 +107,7 @@ export default defineEventHandler(async (event) => {
 Create `server/api/files.get.ts` to read `hello.txt` and return its text:
 
 ```ts [server/api/files.get.ts]
-import { defineEventHandler, HTTPError, setResponseHeader } from 'h3'
+import { defineEventHandler, HTTPError, setResponseHeader } from 'nitro/h3'
 import { blob } from 'vite-hub/blob'
 
 export default defineEventHandler(async (event) => {

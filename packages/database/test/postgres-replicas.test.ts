@@ -1,6 +1,3 @@
-// Runs only with a Postgres server, for example:
-// docker run -d --rm -e POSTGRES_PASSWORD=test -p 54329:5432 postgres:17-alpine
-// VITEHUB_TEST_POSTGRES_URL=postgres://postgres:test@127.0.0.1:54329/postgres vitest run test/postgres-replicas.test.ts
 import { randomUUID } from "node:crypto"
 
 import { integer, pgTable, text } from "drizzle-orm/pg-core"
@@ -19,7 +16,6 @@ afterEach(async () => {
 
 const notes = pgTable("notes", { id: integer("id").primaryKey(), source: text("source").notNull() })
 
-/** Creates a database with one row that names it, and returns its URL. */
 async function createDatabase(source: string) {
   const admin = postgres(adminUrl!, { max: 1, onnotice: () => {} })
   const name = `vitehub_replica_${randomUUID().replaceAll("-", "").slice(0, 12)}`
@@ -37,7 +33,6 @@ async function createDatabase(source: string) {
 }
 
 describe.skipIf(!adminUrl)("Postgres read replicas", () => {
-  // Two databases on one server stand in for a primary and its replica, so each read shows where it went.
   it("sends `db.$replica` reads to the replica, and other queries and writes to the primary", { timeout: 30_000 }, async () => {
     const primaryUrl = await createDatabase("primary")
     const replicaUrl = await createDatabase("replica")

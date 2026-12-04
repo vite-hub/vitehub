@@ -5,28 +5,18 @@ import { consoleSidebarOpen } from "../client/sidebar";
 import Icon from "./console-icon.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
-/**
- * One row of the Console sidebar: an icon and a label, and a count such as open comments. It renders a link when it has
- * `href`, else a button. On the collapsed rail the label is clipped, not removed, so the icon keeps its place and a
- * tooltip names the row.
- */
 const props = defineProps<{
   label: string;
-  /** Iconify name. The `icon` slot replaces it, such as with a primitive icon. */
   icon?: string;
   current?: boolean;
   href?: string;
-  /** A count after the label. */
   badge?: number | string;
-  /** What the count means, for screen readers, such as `open`. */
   badgeLabel?: string;
   shortcut?: readonly string[];
 }>();
 
 defineEmits<{ click: [event: MouseEvent] }>();
 
-// A long list can hide the current row below the fold. The list scrolls the least amount that shows it, after a direct
-// visit and after each change. Only the list scrolls, never the page.
 const row = useTemplateRef<HTMLElement>("row");
 function reveal(): void {
   const element = row.value;

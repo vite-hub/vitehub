@@ -31,7 +31,6 @@ const factories = {
         list_complete: true,
       }),
     }
-    // SAFETY: The Cloudflare storage factory supplies the RuntimeStorage read, write, and list methods.
     return createCloudflareKVStorage({ binding }) as RuntimeStorage
   },
 }

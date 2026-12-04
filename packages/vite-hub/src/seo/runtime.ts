@@ -85,7 +85,6 @@ function sitemapPageFilter(site: string, { exclude, trailingSlash }: SitemapRout
   })
 }
 
-/** Whether a request without a user may read the published Content, as `authorize` decides. */
 async function contentIsPublic(content: SeoContent): Promise<boolean> {
   if (content.access === "public" || content.hasPolicy !== true) return true
   return await content.can?.({ user: null, action: "read" }) === true
@@ -119,7 +118,6 @@ export function defineSitemapRoute(options: SitemapRouteOptions): Fetchable {
       )
       if (urls.length > sitemapUrlLimit) throw viteHubErrorDiagnostics.SEO_SITEMAP_TOO_LARGE({ count: urls.length, limit: sitemapUrlLimit })
       return new Response(renderSitemap(urls), {
-        // An answer that left date work for after the response has the dates of the previous Content head.
         headers: { "content-type": "application/xml; charset=utf-8", "cache-control": deferred ? "no-store" : "public, max-age=0, must-revalidate" },
       })
     },

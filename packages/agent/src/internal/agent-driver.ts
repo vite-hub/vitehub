@@ -98,7 +98,6 @@ export type NormalizedAgentDriver<
   }
 )
 
-/** A `driver.ask` gateway must answer Jev questions: `typesafe()`, `vercel()`, or `cloudflare()`. */
 function askGateway(value: unknown): AiGateway<{ ask: true }> {
   if (!isPlainRecord(value) || Reflect.get(value, aiGatewayAsks) !== true) {
     const name = isPlainRecord(value) && typeof value.name === "string" ? ` "${value.name}"` : ""
@@ -188,10 +187,6 @@ const providerDriverKeys = new Set(["agentId", "capacity", "credentialProfile", 
 const runDriverKeys = new Set(["capacity", "output", "run"])
 const askDriverKeys = new Set(["ask", "capacity", "gateway"])
 
-/**
- * A model-backed Driver takes the ChatGPT plan gateway, with a model ID. Another gateway gives the model itself:
- * `model: languageModel(gateway, id)`, so an app bundles only the AI SDK provider that it uses.
- */
 function modelDriverGateway(value: unknown, model: unknown): ChatGPTGateway {
   if (!isChatGPTGateway(value)) {
     throw agentDiagnostics.AGENT_R0976({ message: "[vitehub] defineAgent({ driver: { model, gateway } }) accepts only chatgpt() as gateway. For another gateway, set model: languageModel(gateway, id) from vite-hub/gateways/ai-sdk." })
@@ -332,8 +327,6 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
     throw agentDiagnostics.AGENT_R0976({ message: `[vitehub] ${profile.driverFactory}({ gateway }) needs driver.model, a model that the gateway serves, because ${profile.displayName} selects the model in the gateway configuration.` })
   }
   if (isChatGPTGateway(gateway) && (value.launch !== undefined || ["launchArgs", "binaryPath", "homePath", "shadowHomePath"].some(key => settings?.[key] !== undefined))) throw agentDiagnostics.AGENT_R1015()
-  // A gateway replaces Codex sign-in. Layers cannot unset inherited credentials, so the gateway wins
-  // and credential-only rules no longer apply.
   const credentials = gateway ? undefined : value.credentials
   const credentialProfile = gateway ? undefined : value.credentialProfile
   if (credentials !== undefined
@@ -488,7 +481,6 @@ function normalizeExplicitAgentDriver(driver: unknown): NormalizedAgentDriver {
       capacity,
       kind: "ask",
       run: async (context) => {
-        // The Driver runs inside its own Invocation scope, so each question is recorded in that Invocation.
         const scope = activeAgentInvocationScope()
         return await runWithActiveCloudflareEnv(context.cloudflare?.env ?? getActiveCloudflareEnv(), async () => await askJev(
           {
@@ -496,7 +488,6 @@ function normalizeExplicitAgentDriver(driver: unknown): NormalizedAgentDriver {
             ...(context.cloudflare ? { cloudflare: context.cloudflare } : {}),
             ...(gateway ? { gateway } : {}),
             ...(scope ? { observe: event => scope.trace(event) } : {}),
-            // Each Jev request is one call of the Invocation usage record, so the usage and cost index counts ask runs.
             recordUsage: usage => recordDriverUsage(context.context, usage),
           },
           askState(context.input, context.prompt, context.messages),

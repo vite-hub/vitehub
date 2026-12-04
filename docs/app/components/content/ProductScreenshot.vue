@@ -1,13 +1,8 @@
 <script setup lang="ts">
-// `::product-screenshot` shows the Console view of a primitive in a product hero, for primitives that a
-// screenshot explains better than code. Give the light and the dark capture at the same size, so the
-// page does not move when the color mode changes.
 defineProps<{
   src: string;
-  /** The capture in dark mode. The light capture shows when it is not set. */
   dark?: string;
   alt: string;
-  /** Pixel size of the capture, so the page saves its space before the image loads. */
   width: number | string;
   height: number | string;
 }>();

@@ -81,7 +81,6 @@ export async function readConsoleProject(context: OperationContext & { access: C
   const registry = consoleOperationRegistry()
   const callable = registry.list()
     .filter(operation => consoleOperationGranted(access, operation))
-    // The ViteHub MCP of the Console sees only the operations that MCP clients may call.
     .filter(operation => access.surface !== "mcp" || operation.mcp !== false)
   const operations = callable.map(operation => operation.name)
   const reference = access.surface === "mcp" ? callable.map(operationReference) : undefined

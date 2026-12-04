@@ -44,7 +44,6 @@ afterEach(() => {
   mocks.request.mockReset()
 })
 
-/** Runs the setup of a page under a router at `path`, without rendering, and spies on its navigations. */
 async function mountPage<State>(component: Component, props: Record<string, unknown>, path: string, routes: RouteRecordRaw[]) {
   const router = createRouter({ history: createMemoryHistory(), routes })
   await router.push(path)
@@ -56,7 +55,6 @@ async function mountPage<State>(component: Component, props: Record<string, unkn
   const instance = app.mount({})
   unmounts.push(() => app.unmount())
   await nextTick()
-  // SAFETY: tests read and write the setup state of the page they mount.
   return { push, replace, router, state: (instance.$ as unknown as { setupState: State }).setupState }
 }
 

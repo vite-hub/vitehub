@@ -45,7 +45,6 @@ describe("Console usage projection", () => {
       ...record.observations,
     ] };
     expect(invocationUsage(priced)?.cost).toEqual({ display: "~$0.75", estimated: true, source: "models.dev", usd: "0.75" });
-    // One usage observation without a cost leaves the cost unknown, not partial.
     const partial = { ...priced, observations: [usageObservation({ "usage.hasCost": false }), ...priced.observations] };
     expect(invocationUsage(partial)?.cost).toBeUndefined();
   });
@@ -99,7 +98,7 @@ describe("Console usage projection", () => {
       list: vi.fn(async () => ({ invocations: [summary] })),
     };
 
-    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- SAFETY: This fixture supplies the three read methods used by the usage summary.
+    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
     await expect(
       createUsageSummary(invocations as unknown as Parameters<typeof createUsageSummary>[0], {
         now: "2026-08-27T12:00:00.000Z",
@@ -190,7 +189,7 @@ describe("Console usage projection", () => {
       calls: [{ model: "known-model", totalTokens: 10 }, {}],
       totalTokens: 15,
     });
-    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- SAFETY: This fixture supplies the three read methods used by the usage summary.
+    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
     await expect(
       createUsageSummary(invocations as unknown as Parameters<typeof createUsageSummary>[0], {
         now: "2026-08-27T12:00:00.000Z",
@@ -223,7 +222,7 @@ describe("Console usage projection", () => {
       list,
     };
 
-    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- SAFETY: This fixture supplies the three read methods used by the usage summary.
+    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
     await expect(
       createUsageSummary(invocations as unknown as Parameters<typeof createUsageSummary>[0], {
         now: "2026-08-27T12:00:00.000Z",
@@ -261,7 +260,7 @@ describe("Console usage projection", () => {
       list,
     };
 
-    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- SAFETY: This fixture supplies the three read methods used by the usage summary.
+    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
     await expect(
       createUsageSummary(invocations as unknown as Parameters<typeof createUsageSummary>[0], {
         now: "2026-08-27T12:00:00.000Z",
@@ -301,7 +300,7 @@ describe("Console usage projection", () => {
       })),
     };
 
-    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- SAFETY: This fixture supplies the three read methods used by the usage summary.
+    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
     await expect(
       createUsageSummary(invocations as unknown as Parameters<typeof createUsageSummary>[0], {
         now: "2026-08-27T12:00:00.000Z",
@@ -323,7 +322,7 @@ describe("Console usage projection", () => {
       list: vi.fn(async () => ({ invocations: [summary] })),
     };
 
-    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- SAFETY: This fixture supplies the three read methods used by the usage summary.
+    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
     await expect(
       createUsageSummary(invocations as unknown as Parameters<typeof createUsageSummary>[0], {
         now: "2026-08-27T12:00:00.000Z",

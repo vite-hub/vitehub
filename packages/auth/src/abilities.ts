@@ -57,7 +57,6 @@ export function deny<const Code extends string, const Details = undefined>(
   code: Code,
   options: { status?: AbilityStatus, details?: Details } = {},
 ): AbilityDenial<Code, Details> {
-  // A registered symbol, so the server bundle and the browser bundle recognize the same refusal.
   const denial = { [Symbol.for("vitehub.auth.denial")]: true, code, details: options.details, status: options.status ?? 403 }
   // SAFETY: the registered symbol marks the object at runtime. The declared brand only exists in the types.
   return Object.freeze(denial) as unknown as AbilityDenial<Code, Details>

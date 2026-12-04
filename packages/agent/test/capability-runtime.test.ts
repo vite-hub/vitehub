@@ -101,6 +101,45 @@ function schema<T>(validate: (value: unknown) => T) {
 }
 
 describe("agent capability runtime", () => {
+  it("mounts a pull request for .agents beside the built-in conflict-resolution Skill", async () => {
+    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
+    const { github } = await import("../src/channels.ts")
+    const channel = github({
+      app: {
+        token: "test-token",
+        fetch: async request => Response.json(String(request).endsWith("/pulls/42") ? { head: { ref: "feature", sha: "a".repeat(40) } } : []),
+      },
+      pullRequest: { reply: false },
+    })
+    const trigger = channel.triggers?.webhook
+    if (!trigger) throw new Error("Missing GitHub webhook trigger.")
+    const delivery = await trigger.invoke({
+      capabilities: [],
+      channel,
+      trigger: { channelId: "github", id: "github.webhook", name: "webhook", source: "channel" },
+    } as never, { payload: {
+      action: "created",
+      comment: { body: "/review", id: 99, user: { login: "mona" } },
+      issue: { number: 42, pull_request: { url: "https://api.github.test/repos/acme/.agents/pulls/42" } },
+      repository: { full_name: "acme/.agents" },
+    } })
+    if (delivery instanceof Response) throw new Error("Expected GitHub webhook invocation.")
+
+    const name = `pr-skill-mount-${crypto.randomUUID()}`
+    const definition = defineWorkspace({ store: { driver: "memory" } })
+    registerWorkspace(name, definition)
+    const workspace = useWorkspace(name, { mode: "write" })
+    const result = await resolveAgentCapabilities({ capabilities: [...channel.capabilities] }, runtime(), delivery.input, workspace as never, "write", {
+      driverKind: "provider", invocationKind: "run", workspaceDefinition: { ...definition, name },
+    })
+    try {
+      expect(delivery.input.context?.pullRequest).toMatchObject({ pullRequest: { source: { mount: ".agents-checkout" } } })
+      expect(delivery.input.prompt).toContain("mounted at `.agents-checkout/`")
+      expect(result.workspaceDefinition?.sources?.vitehubGitHubPullRequest).toMatchObject({ mount: { path: ".agents-checkout" } })
+      await expect(result.workspace!.fs.readFile(".agents/skills/vitehub-resolving-merge-conflicts/SKILL.md")).resolves.toContain("resolve an in-progress git merge/rebase conflict")
+    } finally { await result.close() }
+  })
+
   it("accepts workspace source names that shadow object prototype keys", async () => {
     const { capabilityWorkspaceSources } = await import("../src/capability-runtime.ts")
     const workspaceSources = {
@@ -172,7 +211,6 @@ describe("agent capability runtime", () => {
       prepare: undefined,
       subset: () => files(ref, content, [".agents/skills/deploy/SKILL.md"]),
     })
-    // A Source with `materialize: "none"` gets Skill Sources mounted inside it, such as `portal/.agents/skills`.
     const sources = withSourceSkills({ portal: source("main", "support", "none") })
     expect(Object.keys(sources).filter(key => key !== "portal").length).toBeGreaterThan(0)
     const definition = defineWorkspace({ store: { driver: "memory" }, sources })
@@ -191,13 +229,13 @@ describe("agent capability runtime", () => {
     } finally { await result.close() }
   })
 
-  it("does not overlay a GitHub source with a narrower declared scope", async () => {
+  async function scopedPortalCheckout(options: { root?: string, include?: string[], ignore?: string[] }) {
     const { resolveAgentCapabilities, trustGitHubPullRequestWorkspaceCapability } = await import("../src/capability-runtime.ts")
     const { github } = await import("@vite-hub/workspace")
     const name = `pr-scoped-source-${crypto.randomUUID()}`
-    const source = (ref: string, content: string, options: { root?: string, include?: string[], ignore?: string[] } = {}) => ({
-      ...github({ repo: "example/portal", ref, materialize: "lazy", ...options }),
-      fingerprint: { inferredSource: "github", options: { repo: "example/portal", ref, ...options } },
+    const source = (ref: string, content: string, scope: typeof options = {}) => ({
+      ...github({ repo: "example/portal", ref, materialize: "lazy", ...scope }),
+      fingerprint: { inferredSource: "github", options: { repo: "example/portal", ref, ...scope } },
       prepare: undefined,
       resolveRevision: async () => ({ id: ref, immutable: true }),
       getKeys: async () => ["version.txt"],
@@ -205,20 +243,28 @@ describe("agent capability runtime", () => {
       getItems: async () => [{ key: "version.txt", content }],
       getMeta: async () => ({}),
     })
-    const definition = defineWorkspace({
-      store: { driver: "memory" },
-      sources: { portal: source("main", "support", { root: "packages/portal", include: ["src/**"], ignore: ["**/*.secret"] }) },
-    })
+    const definition = defineWorkspace({ store: { driver: "memory" }, sources: { portal: source("main", "support", options) } })
     registerWorkspace(name, definition)
     const workspace = useWorkspace(name, { mode: "write" })
     const capability = trustGitHubPullRequestWorkspaceCapability({
       id: "github-pull-request-workspace",
       workspace: { sources: { vitehubGitHubPullRequest: { ...source("pr-head", "pull request"), mount: { path: "portal" } } } },
     })
-
-    await expect(resolveAgentCapabilities({ capabilities: [capability] }, runtime(), {}, workspace as never, "write", {
+    return resolveAgentCapabilities({ capabilities: [capability] }, runtime(), {}, workspace as never, "write", {
       driverKind: "provider", invocationKind: "run", workspaceDefinition: { ...definition, name },
-    })).rejects.toThrow('The GitHub pull request checkout of example/portal at "portal" conflicts with Workspace Source "portal", which has a different repository or scope.')
+    })
+  }
+
+  it("does not overlay a GitHub source with a different root", async () => {
+    await expect(scopedPortalCheckout({ root: "packages/portal" })).rejects.toThrow('The GitHub pull request checkout of example/portal at "portal" conflicts with Workspace Source "portal", which has a different repository or root.')
+  })
+
+  it("overlays a GitHub source that only narrows its files with include or ignore", async () => {
+    const result = await scopedPortalCheckout({ include: ["src/**", "version.txt"], ignore: ["public/**"] })
+    try {
+      expect(result.workspaceDefinition?.sources?.portal).toBeUndefined()
+      await expect(result.workspace!.fs.readFile("portal/version.txt")).resolves.toBe("pull request")
+    } finally { await result.close() }
   })
 
   it("overlays a resolved GitHub source fingerprint when its scope matches", async () => {
@@ -1024,7 +1070,6 @@ describe("agent capability runtime", () => {
       expect(write).not.toHaveBeenCalled()
       await expect(workspace.fs.exists(".agents/skills/agent-browser/SKILL.md")).resolves.toBe(false)
       const driver = { kind: "provider", provider: "codex", launch }
-      // Agent Invocations pass the Driver wrapped with its runtime metadata.
       for (const agentDriver of [driver, { driver }]) {
         for (const capability of [browser(), browser({ runtime: "external" })]) {
           const external = await resolveAgentCapabilities({ capabilities: [capability] }, runtime(), {}, workspace as never, "write", {
@@ -2739,7 +2784,6 @@ describe("agent capability runtime", () => {
   it("runs model-backed capability lifecycle once per agent run", async () => {
     vi.doMock("ai", () => ({
       jsonSchema: vi.fn(schema => schema),
-      // This SDK double executes fixture responses without invoking a language model.
       wrapLanguageModel: ({ model }: { model: unknown }) => model,
       ToolLoopAgent: class {
         async generate() {
@@ -2773,7 +2817,6 @@ describe("agent capability runtime", () => {
   it("does not close model-backed capability contexts twice when cleanup fails", async () => {
     vi.doMock("ai", () => ({
       jsonSchema: vi.fn(schema => schema),
-      // This SDK double executes fixture responses without invoking a language model.
       wrapLanguageModel: ({ model }: { model: unknown }) => model,
       ToolLoopAgent: class {
         async generate() {
@@ -2808,7 +2851,6 @@ describe("agent capability runtime", () => {
   it("does not run invocation-scoped capability phases during agent resolution", async () => {
     vi.doMock("ai", () => ({
       jsonSchema: vi.fn(schema => schema),
-      // This SDK double executes fixture responses without invoking a language model.
       wrapLanguageModel: ({ model }: { model: unknown }) => model,
       ToolLoopAgent: class {
         async generate() {

@@ -8,9 +8,6 @@ const policyKey = Symbol.for("vitehub.console.access")
 
 afterEach(() => Reflect.deleteProperty(globalThis, policyKey))
 
-// `console.authorize` may return a Response of this runtime. Any other value that is not
-// true, false, or { sections } is an invalid result. It never grants access: the route does
-// not run and the Console returns the 500 diagnostic that names the valid results.
 async function expectInvalidResult(result: unknown): Promise<void> {
   const handler = vi.fn(() => "unreachable")
   installConsoleAccess({ mode: "open", authorize: (() => result) as unknown as ConsoleAuthorize })
@@ -34,7 +31,6 @@ describe("cross-realm console access probe", () => {
     const authorize = vi.fn((() => response) as unknown as ConsoleAuthorize)
     const handler = vi.fn(() => "unreachable")
     installConsoleAccess({ mode: "open", authorize })
-    // Happy DOM's AbortSignal type has its own private fields. Exercise the foreign runtime boundary directly.
     const result = await Reflect.apply(withConsoleAccess(handler, { anySection: true }), undefined, [requestEvent(request as unknown as Request)])
     expect(authorize).toHaveBeenCalledWith({ request })
     expect(handler).not.toHaveBeenCalled()
@@ -76,7 +72,6 @@ describe("cross-realm console access probe", () => {
       json() { return Promise.resolve(null) },
       text() { return Promise.resolve("") },
     }
-    // The constructor is named Response, like the global one.
     const FakeResponse = function Response() {}
     Object.assign(FakeResponse, {
       json() { return Object.create(prototype) },

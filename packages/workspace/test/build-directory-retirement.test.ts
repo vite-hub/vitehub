@@ -74,7 +74,6 @@ it.each([false, true])("retires orphaned shared claims after reopening, shared=%
     }
     await expect(syncWorkspaceDefinition({ name: "first", sources: {} }, store)).rejects.toThrow("metadata unavailable")
     const reopened = createLocalWorkspaceStore(root)
-    // The final owner can clean up even if the retired Workspace never retries.
     await syncWorkspaceDefinition({ name: shared ? "second" : "first", sources: {} }, reopened)
     await expect(reopened.getMeta!("workspace:build-directory-users")).resolves.toEqual({})
     if (shared) await expect(reopened.stat("docs")).resolves.toBeUndefined()

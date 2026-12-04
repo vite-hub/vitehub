@@ -102,7 +102,7 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SANDBOX_TASK_C0014: {
       ...dynamicError,
-      fix: "Rename `run` to `handler`: `defineSandboxTask({ handler })`. Run `npx @vite-hub/codemods define-forms` to rename it in every Sandbox Task.",
+      fix: "Rename `run` to `handler`: `defineSandboxTask({ handler })`.",
     },
     SANDBOX_TASK_R0052: { ...dynamicError, fix: "Pass the Sandbox Task name to `resolveSandboxTaskRunner()`, for example `resolveSandboxTaskRunner(\"release-notes\")`." },
     SANDBOX_TASK_R0053: { ...dynamicError, fix: "Use the name of a Definition in `server/sandbox-tasks/` or of a `*.sandbox-task.ts` file. If the message says that Sandbox Tasks are not enabled, set `sandboxTask: true` in the ViteHub config." },
@@ -178,7 +178,7 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SANDBOX_TASK_RENAMED_PROVIDER_KEY: {
       why: ({ value }: { value: string }) => `\`sandboxTask.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so the Sandbox Task would not use the driver you chose.`,
-      fix: ({ value }: { value: string }) => `Set \`sandboxTask: { driver: ${value} }\`, or run \`npx @vite-hub/codemods driver-key\` to rename it in every config file.`,
+      fix: ({ value }: { value: string }) => `Set \`sandboxTask: { driver: ${value} }\`.`,
     },
     SANDBOX_TASK_SIZE_INVALID: {
       why: ({ key, value }: { key: string, value: string }) => `[vitehub] Sandbox Task option ${key} must be a positive number${key === 'maxInstances' ? ' and a whole number' : ''}. Received ${value}.`,

@@ -11,7 +11,6 @@ import { frameworks } from "../app/utils/framework";
 
 const docsRoot = resolve(import.meta.dirname, "../content/docs");
 
-/** The landings whose hero opts in to the host picker, with the code blocks of their files panel. */
 const landings = readdirSync(docsRoot, { withFileTypes: true })
   .filter((entry) => entry.isDirectory() && existsSync(resolve(docsRoot, entry.name, "index.md")))
   .flatMap((entry) => {
@@ -59,9 +58,7 @@ describe("host configs of the primitive heroes", () => {
         return;
       }
       expect(code).toContain(`host: '${host}'`);
-      // A config that declares Env values imports `env`.
       expect(code!.includes("env(")).toBe(/^import \{ env \} from /m.test(code!));
-      // The hero panel is narrow. A rewrite is never wider than the files of its hero.
       const width = (text: string) => Math.max(...text.split("\n").map((line) => line.length));
       expect(width(code!)).toBeLessThanOrEqual(Math.max(...blocks.map((block) => width(block.code))));
       if (support.level === "explicit") {

@@ -42,7 +42,6 @@ export interface D1AgentInvocationStoreOptions extends AgentRetentionPolicy {
   tablePrefix?: string
 }
 
-// D1 limits an entire row to 2 MB. Reserve room for duplicated metadata and search text.
 const maximumObservationBytes = 1_000_000
 const maximumRowBytes = 1_900_000
 const encoder = new TextEncoder()
@@ -122,7 +121,6 @@ function fitRecord(input: AgentInvocationStoreCreateInput, append = false) {
     ...(retained.truncated ? { observationsTruncated: true } : {}),
   }
   let values = columns(stored)
-  // Include all repeated SQL text columns and leave the remaining provider budget for claims and row encoding.
   const rowBytes = () => [stored.id, ...values].reduce((bytes, value) => bytes + encoder.encode(value).byteLength, 0)
   if (rowBytes() > maximumRowBytes) {
     if (append) throw agentDiagnostics.AGENT_R0913({ message: "[vitehub] D1 Agent Invocation row byte capacity reached; evidence was not appended." })
@@ -140,7 +138,6 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
   const table = tableName(options.tablePrefix)
   const schema = d1AgentInvocationSchema(options)
   const { maxAgeMs, maxRecords } = d1AgentInvocationRetention(options)
-  // Workers cannot share pending I/O between requests, so keep only completed bindings.
   const migrated = new WeakSet<AgentInvocationD1Database>()
   const database = async () => {
     const db = typeof options.database === "function" ? await options.database() : options.database
@@ -150,9 +147,7 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
     }
     return db
   }
-  // Each selection uses one index. An OR across updated_at and sequence makes SQLite read every terminal row.
   const ageSelection = (updatedBefore: string) => ({ values: [updatedBefore], where: `status IN (${terminal}) AND updated_at < ?` })
-  // Merge the three ordered status-index scans, stopping at maxRecords without reading active rows.
   const countSelection = (limit: number) => ({
     values: [limit - 1],
     where: `status IN (${terminal}) AND sequence < (SELECT sequence FROM ${table} WHERE status = 'completed'
@@ -160,7 +155,6 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
       UNION ALL SELECT sequence FROM ${table} WHERE status = 'cancelled'
       ORDER BY sequence DESC LIMIT 1 OFFSET ?)`,
   })
-  // The count limit runs first, so both limits select from the same terminal records.
   const pruneSelections = (count: boolean, updatedBefore?: string) => {
     if (updatedBefore !== undefined) return [ageSelection(updatedBefore)]
     return [
@@ -175,7 +169,6 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
       const { stored, values } = fitRecord(input)
       const db = await database()
       const count = countRetentionDue(maxRecords)
-      // Retention before the insert lets a retried ID replace its expired record.
       const before = prune(db, count)
       const results = await db.batch<RecordRow>([
         ...before,
@@ -249,7 +242,6 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
       const identity = claimId === undefined ? [id] : [id, claimId]
       let sequence: number | undefined
       const count = countRetentionDue(maxRecords)
-      // D1 has no interactive transactions. Retry the full update when another writer changes the revision.
       for (let attempt = 0; attempt < 32; attempt++) {
         const selected = await db.prepare(`SELECT sequence, record, revision FROM ${table} WHERE id = ?${claimFilter}`).bind(...identity).all<RecordRow>()
         const row = selected.results[0]

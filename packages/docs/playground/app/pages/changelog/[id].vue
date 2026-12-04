@@ -1,5 +1,4 @@
 <script setup lang="ts">
-// One release. The list of every release has it too; this page is its URL in the Console preview, the feed, and links.
 const route = useRoute()
 const id = String(route.params.id)
 const { data: releases } = await useFetch("/api/changelog", { key: "changelog" })

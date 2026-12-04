@@ -42,7 +42,7 @@ export default defineSchedule({
 The route uses Valibot to validate the request body (`pnpm add valibot`):
 
 ```ts [server/api/reminders.post.ts]
-import { defineEventHandler, readValidatedBody } from 'h3'
+import { defineEventHandler, readValidatedBody } from 'nitro/h3'
 import { object, parse, string } from 'valibot'
 import { startSchedule } from 'vite-hub/schedule'
 
@@ -107,12 +107,16 @@ The server has no store for started Schedules. The generated Nitro plugin instal
 
 KV failed. `error.cause` has the KV error.
 
+#### `SCHEDULE_RUNTIME_INSTALL_FAILED`
+
+`startSchedule()` waits for the first Process Runtime install on hosts that use it. If the install fails, `startSchedule()` returns this error without storing the Schedule. Read `error.cause` or the server startup log for the install error.
+
 ## Run a Definition now
 
 `runSchedule(name)` runs one Static Schedule Definition immediately. It reads the Static Schedule Definitions that ViteHub discovered. A Definition with `manual: false` cannot run this way. Each call creates a new Schedule Run with a `srun_manual_` id, so a manual run never collides with a cron occurrence.
 
 ```ts [server/api/reports/run.post.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { runSchedule } from 'vite-hub/schedule'
 
 export default defineEventHandler(async () => {
@@ -131,7 +135,7 @@ Pass `scheduledAt` to run the Definition as if its cron fired at that time: `run
 - `SCHEDULE_INVALID_SCHEDULED_AT` when `scheduledAt` is not a valid date-time.
 - `SCHEDULE_RUN_STORE_FAILED` when the store of Schedule Runs fails. `error.cause` has the store error. Before retrying, confirm that the handler did not already run or that it is safe to repeat.
 
-A setup error throws: `SCHEDULE_DEFINITION_NOT_FOUND` for an unknown name, and `SCHEDULE_MANUAL_RUN_DISABLED` when the Definition sets `manual: false`.
+A setup error throws: `SCHEDULE_DEFINITION_NOT_FOUND` for an unknown name, and `SCHEDULE_MANUAL_RUN_DISABLED` when the Definition sets `manual: false`. On hosts that use the Process Runtime, `runSchedule()` waits for the first install and throws its error if the install fails.
 
 ## Run Static Schedules in a custom Node process
 

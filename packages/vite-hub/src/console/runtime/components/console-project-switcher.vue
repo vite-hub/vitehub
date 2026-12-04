@@ -15,16 +15,9 @@ import ConsoleAppLogo from "./console-app-logo.vue";
 import Icon from "./console-icon.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
-// Only an `account` Console shows them, so they load with the Better Auth client.
 const ConsoleAccountLink = defineAsyncComponent(() => import("./console-account-link.vue"));
 const ConsoleTeamCreate = defineAsyncComponent(() => import("./console-team-create.vue"));
 
-/**
- * The tile at the top of the sidebar: where the person is. In an `account` Console it names the open app and its team,
- * or the team on the pages of the team, and opens the switcher: a dialog with the teams and the pages of the team on
- * the left, and the apps of the team on the right, the starred ones first. An embedded Console has one app, so the
- * tile only names it.
- */
 const props = defineProps<{ app?: ConsoleAppIdentity }>();
 
 interface SwitcherApp { project: ConsoleLinkedProject, identity: ConsoleAppIdentity, favorite: boolean, current: boolean, attention?: { text: string, tone: "error" | "warning" } }
@@ -166,7 +159,6 @@ function pageHref(page: ConsoleAccountPage): string {
   return `${projects.home.replace(/\/+$/, "")}/${page}`;
 }
 
-/** Members and Team settings are pages of the team. A plain click opens them in place; a modified one, a new tab. */
 function openPage(event: MouseEvent, page: ConsoleAccountPage, action?: "invite"): void {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
   event.preventDefault();

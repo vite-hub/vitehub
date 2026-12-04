@@ -70,7 +70,7 @@ const readNumber = (value: object, key: string): number | undefined => {
   const found = read(value, key)
   return typeof found === "number" ? found : undefined
 }
-const readString = (value: object, key: string): string | undefined => {
+const readNonEmptyString = (value: object, key: string): string | undefined => {
   const found = read(value, key)
   return typeof found === "string" && found ? found : undefined
 }
@@ -105,7 +105,7 @@ function jsonField(property: object, base: FieldBase): FormField | undefined {
   const type = read(property, "type")
   if (options) return { ...base, type: choiceType(options), options }
   if (type === "string") {
-    const format = readString(property, "format")
+    const format = readNonEmptyString(property, "format")
     return { ...base, type, ...optional({ format: format && formats.has(format) ? format as FormField["format"] : undefined, minLength: readNumber(property, "minLength"), maxLength: readNumber(property, "maxLength") }) }
   }
   if (type === "number" || type === "integer") return { ...base, type, ...optional({ minimum: readNumber(property, "minimum"), maximum: readNumber(property, "maximum") }) }
@@ -133,7 +133,7 @@ function fromJsonSchema(schema: unknown, recovered = false): CollectedFields {
       collected.problems.push({ field: name, found: "a field with no JSON Schema" })
       continue
     }
-    const base = { name, label: readString(property, "title") ?? humanize(name), required: names.includes(name), ...optional({ description: readString(property, "description") }) }
+    const base = { name, label: readNonEmptyString(property, "title") ?? humanize(name), required: names.includes(name), ...optional({ description: readNonEmptyString(property, "description") }) }
     const field = jsonField(property, base)
     if (field) {
       collected.fields.push(field)

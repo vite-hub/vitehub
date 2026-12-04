@@ -12,12 +12,12 @@ Server auto-imports are off by default, as they are for the Nitro and H3
 helpers. On Nuxt 4.7, they are on by default. See
 [Turn server auto-imports on](#turn-server-auto-imports-on).
 
-Before copying this route, run `pnpm add h3@^2.0.8` if your app does not already declare H3 2. This replaces any direct H3 1 dependency. H3 1's `readBody` cannot read Nitro 3 events.
+This route imports H3 helpers from Nitro 3. Nuxt 5 includes Nitro 3. On Nuxt 4.7, install `nitro` as shown in [Installation](/docs/getting-started/installation).
 
 ```ts [server/api/welcome.post.ts] fragment
 import { kv } from 'vite-hub/kv'
 import { sendQueue } from 'vite-hub/queue'
-import { createError, defineEventHandler, readBody } from 'h3'
+import { createError, defineEventHandler, readBody } from 'nitro/h3'
 
 export default defineEventHandler(async (event) => {
   const body = await readBody<{ email?: unknown }>(event)
@@ -48,8 +48,8 @@ npx @vite-hub/codemods nuxt-server-imports [dir] [--dry-run]
 
 It adds the import of each helper that a server file uses without one. It
 leaves names that your app gives itself, such as `db` from
-`server/utils/db.ts`. `vitehub migrate` runs it too. See
-[Upgrade ViteHub](/docs/codemods/upgrade-vitehub#nuxt-server-imports).
+`server/utils/db.ts`. See
+[Nuxt server imports](/docs/codemods/nuxt-modules#nuxt-server-imports).
 
 ## Turn server auto-imports on
 
@@ -110,7 +110,7 @@ auto-imports apply only when Nuxt server auto-imports are on.
 | I18n | `i18n` | None. Messages are collected from source files; translations live in `locales/` or the configured Workspace. | `getRequestI18n`, `useTranslations` |
 | KV | `kv` | None | `kv` |
 | Queue | `queue` | `server/queues/` | `defineQueue`, `deferQueue`, `useQueue`, `sendQueue` |
-| Rate Limit | `rateLimit` | None. The build reads the `requireRateLimit()`, `checkRateLimit()`, and `refundRateLimit()` calls in server files. | `checkRateLimit`, `peekRateLimit`, `refundRateLimit`, `requireRateLimit`, `resetRateLimit` |
+| Rate Limit | `rateLimit` | None. The build reads the `requireRateLimit()` and `checkRateLimit()` calls in server files. | `checkRateLimit`, `peekRateLimit`, `requireRateLimit`, `resetRateLimit` |
 | Realtime | `realtime` | `server/realtime/` | `defineRealtime`, `isRealtimeAvailable`, `refreshRealtimeDocument` |
 | Sandbox Task | `sandboxTask` | `server/sandbox-tasks/` | `runSandboxTask` |
 | Schedule | `schedule` | `server/schedules/` | `cancelSchedule`, `getSchedule`, `listSchedules`, `startSchedule` |

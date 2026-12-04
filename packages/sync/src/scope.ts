@@ -85,7 +85,6 @@ export function rowInScope(row: Record<string, unknown>, values: SyncValues): bo
   return Object.entries(values).every(([name, value]) => allows(value, row[name] ?? null))
 }
 
-/** A value as the column stores it, for `json_each()`. */
 function driverValue(table: SyncTable, name: string, value: unknown): string | number {
   const target = column(table, name)
   const stored: unknown = target.mapToDriverValue(decode(table, name, value))
@@ -95,10 +94,6 @@ function driverValue(table: SyncTable, name: string, value: unknown): string | n
   throw syncErrors.SYNC_INVALID_DEFINITION({ message: `[vitehub] \`where\` returned a list for \`${name}\` of the table "${table.name}". Lists work on text, number, and boolean columns only.` })
 }
 
-/**
- * A list as one SQL parameter: `column IN (SELECT value FROM json_each(?))`. D1 allows at most 100 parameters in a
- * statement, and a user can be in more teams than that.
- */
 function listSql(table: SyncTable, name: string, list: readonly unknown[]): SQL {
   if (!list.length) return sql`1 = 0`
   const target = column(table, name)

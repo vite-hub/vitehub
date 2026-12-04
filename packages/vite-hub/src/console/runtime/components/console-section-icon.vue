@@ -4,7 +4,6 @@ import { computed } from "vue";
 import Icon from "./console-icon.vue";
 
 const props = defineProps<{
-  /** Iconify name from the section details, such as `i-vitehub-kv`. */
   icon: string;
 }>();
 

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import { createMessage } from "@vite-hub/agent"
 import { ViteHubError } from "@vite-hub/runtime"
 import { createRateLimiter } from "@vite-hub/rate-limit"
+import type { RateLimitRefundResult } from "@vite-hub/rate-limit"
 import { memoryRateLimitDriver } from "@vite-hub/rate-limit/drivers/memory"
 import {
   rateLimit,
@@ -31,6 +32,8 @@ function limiter(limit = 1, window: "1s" | "1m" = "1m") {
     window,
   })
 }
+
+const unsupportedRefund = async (): Promise<RateLimitRefundResult> => ({ reason: "This provider cannot give back a request.", status: "unsupported" })
 
 describe("rateLimit capability", () => {
   it("preserves peek and reset on callback limiters", async () => {
@@ -291,7 +294,7 @@ describe("rateLimit capability", () => {
         window: "1m" as const,
         windowMs: 60_000,
       },
-      consume: vi.fn(async () => ({ allowed: false, limit: 1, reason: "limited", windowMs: 60_000 } as const)),
+      consume: vi.fn(async () => ({ allowed: false, limit: 1, reason: "limited", refund: unsupportedRefund, windowMs: 60_000 } as const)),
     }
     const agent = defineAgent({
       capabilities: [rateLimit({ limiter: providerLimiter })],
@@ -321,7 +324,7 @@ describe("rateLimit capability", () => {
         window: "1m" as const,
         windowMs: 60_000,
       },
-      consume: vi.fn(async () => ({ allowed: false, cause, limit: 1, reason: "unavailable", windowMs: 60_000 } as const)),
+      consume: vi.fn(async () => ({ allowed: false, cause, limit: 1, reason: "unavailable", refund: unsupportedRefund, windowMs: 60_000 } as const)),
     }
     const agent = defineAgent({
       capabilities: [rateLimit({ limiter: providerLimiter })],

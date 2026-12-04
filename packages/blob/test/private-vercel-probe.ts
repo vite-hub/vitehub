@@ -21,7 +21,6 @@ async function close(server: Server) {
   )
 }
 
-/** Lists private Vercel Blob objects through the bundled Nitro Blob runtime against a local Blob API. */
 export async function probePrivateVercelBlobRuntime(appDir: string) {
   const blobApi = createServer((_request, response) => {
     response.setHeader("content-type", "application/json")

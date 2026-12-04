@@ -7,26 +7,16 @@ import type { ComputedRef } from "vue";
 import type { ConsoleLivePerson } from "../client/live";
 import Icon from "./console-icon.vue";
 
-/**
- * One property row of a document, as in Notion: a compact label column with an icon, then the value. On a phone the
- * label sits above the value, so neither is cut to a few letters. Values are ghost
- * controls that show a border on hover and focus. A required property without a value gets a dot after its label; an
- * invalid one gets its message under the value.
- */
 const props = defineProps<{
   description?: string;
   error?: string;
-  /** Id of the control the label names. */
   control?: string;
-  /** Nesting level inside object fields and list items. The label column narrows by one indent per level, so every value starts at the same place. */
   depth?: number;
   icon: string;
   label: string;
-  /** Required and still empty. */
   missing?: boolean;
 }>();
 
-// In a live session, the document editor provides who else focuses each field, keyed by the id of its control.
 const fieldPeople = inject<ComputedRef<Record<string, ConsoleLivePerson[]>> | undefined>("vitehubFieldPeople", undefined);
 const people = computed(() => (props.control ? fieldPeople?.value[props.control] ?? [] : []));
 </script>

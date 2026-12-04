@@ -44,8 +44,6 @@ export interface AuthenticationRefusal {
   status: number
 }
 
-// Better Auth keeps the cookies that an endpoint set before it threw an `APIError`, such as the deletion of an ended
-// session, on the error under this key of better-call.
 const apiErrorHeaders = Symbol.for("better-call:api-error-headers")
 
 export async function getAuthenticationSession(
@@ -66,12 +64,10 @@ export async function getAuthenticationSession(
       return await Reflect.apply(getSession, api, [{ ...input, returnHeaders: true }])
     }
     catch (cause) {
-      // Better Auth answers 401 when a refresh ends the session, for example from `session.onRefresh`.
       if (isUnauthorizedApiError(cause)) {
         const headers: unknown = Reflect.get(cause, apiErrorHeaders)
         return { headers: headers instanceof Headers ? headers : undefined, response: null }
       }
-      // A plugin refuses the credentials of the request, such as an invalid key of the API Key plugin. Keep its status.
       const client = readClientApiError(cause)
       if (!client) throw cause
       refusal = client.refusal
@@ -113,7 +109,6 @@ function readRecordProperty(value: unknown, property: string): Record<string, un
   return isRecord(nested) ? nested : undefined
 }
 
-/** Reads the `{ headers, response }` result of `getSession({ returnHeaders: true })`. */
 function resolveAuthenticationSessionRead(value: unknown): AuthenticationSessionRead | undefined {
   if (!isRecord(value) || !("response" in value)) return
   const { headers, response } = value
@@ -151,10 +146,6 @@ function isUnauthorizedApiError(error: unknown): error is object {
   }
 }
 
-/**
- * The refusal of a Better Auth `APIError` with a 4xx status, and all its headers. A `before` hook can pass headers to
- * the error, and better-call keeps the headers that the endpoint set before under its own key. Both reach the client.
- */
 function readClientApiError(error: unknown): { headers: Headers, refusal: AuthenticationRefusal } | undefined {
   if (typeof error !== "object" || error === null) return
   try {

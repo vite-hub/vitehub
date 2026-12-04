@@ -1,8 +1,3 @@
-/**
- * Brand colors of the frameworks and hosts whose logos the site shows. Logos are the only place where the docs use a
- * color outside the theme tokens, so every brand color lives here. A brand whose mark is black or white, such as
- * Vercel or Deno, has no entry and takes the text color.
- */
 export const brandColors = {
   cloudflare: "#f48120",
   docker: "#2496ed",

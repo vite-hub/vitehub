@@ -5,6 +5,7 @@ import { Check, Copy, LoaderCircle } from "@lucide/vue";
 import { Button } from "@ui-sdk/vue/button";
 import { computed, onMounted, ref, useSlots, useTemplateRef, watch } from "vue";
 import { announce, prepareAnnouncer } from "../core/announce.ts";
+import { MorphText, SwapIcon } from "../motion/index.ts";
 import type { CopyButtonEmits, CopyButtonProps, CopyButtonSlots } from "./types.ts";
 import { type CopyValue, useCopy } from "./use-copy.ts";
 
@@ -63,6 +64,7 @@ async function onClick() {
 }
 
 const name = computed(() => (label || slots.default ? undefined : copyLabel));
+const icon = computed(() => (loading.value ? "loading" : copied.value ? "copied" : "copy"));
 
 function callValue(read: () => string | Promise<string>): string | Promise<string> {
   try {
@@ -92,11 +94,15 @@ function callValue(read: () => string | Promise<string>): string | Promise<strin
     <template #render="{ props: part, children }">
       <button v-bind="part" data-slot="copy-button"><component :is="children" /></button>
     </template>
-    <LoaderCircle v-if="loading" data-slot="copy-button-icon" aria-hidden="true" />
-    <slot v-else-if="copied" name="copied-icon"><Check data-slot="copy-button-icon" aria-hidden="true" /></slot>
-    <slot v-else name="icon"><Copy data-slot="copy-button-icon" aria-hidden="true" /></slot>
+    <SwapIcon :name="icon" :enter="icon === 'copy' ? 'blur' : 'draw'">
+      <template #default="{ name: shown }">
+        <LoaderCircle v-if="shown === 'loading'" data-slot="copy-button-icon" data-copy-button-loader aria-hidden="true" />
+        <slot v-else-if="shown === 'copied'" name="copied-icon"><Check data-slot="copy-button-icon" aria-hidden="true" /></slot>
+        <slot v-else name="icon"><Copy data-slot="copy-button-icon" aria-hidden="true" /></slot>
+      </template>
+    </SwapIcon>
     <span v-if="label || slots.default" data-slot="copy-button-label">
-      <slot>{{ copied && label ? copiedLabel : label }}</slot>
+      <slot><MorphText :text="copied ? copiedLabel : label ?? ''" /></slot>
     </span>
   </Button>
 </template>

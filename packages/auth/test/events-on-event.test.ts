@@ -56,7 +56,6 @@ it("gives onEvent each stored event for sign-up, sign-in, sign-out, and a role c
   expect(ofMember[2]).toMatchObject({ actor: `user:${member.id}`, metadata: { method: "email-password", device: "desktop", sessionId: expect.any(String) } })
   expect(ofMember[3]).toMatchObject({ actor: `user:${owner.id}`, metadata: { role: "admin" } })
   expect(ofMember[4]).toMatchObject({ actor: `user:${member.id}`, metadata: { sessionId: ofMember[2]!.metadata.sessionId } })
-  // The callback gets the same events that the log keeps.
   const stored = (await app.store.list({ limit: 200 })).events
   expect([...seen].sort((a, b) => a.id.localeCompare(b.id))).toEqual([...stored].sort((a, b) => a.id.localeCompare(b.id)))
 })

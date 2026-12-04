@@ -14,7 +14,6 @@ import type { AgentRunContext } from "../src/types.ts"
 
 const runtime = (runId: string, waitUntil: (promise: Promise<unknown>) => void = () => {}) => ({ memo: vi.fn(), run: { runId }, runtime: "unknown" as const, waitUntil })
 
-/** Fails the first `running` write. A `timeout` write lands after the one-second store bound, as a slow remote database does. */
 function failingRunningStore(failure: "missing" | "rejected" | "timeout") {
   const backing = createMemoryAgentInvocationStore()
   let failed = false
@@ -43,7 +42,6 @@ afterEach(() => {
 
 describe("Agent Invocation enforcement", () => {
   it("rejects an unknown enforcement value", () => {
-    // SAFETY: The test passes an invalid runtime value through the typed option.
     expect(() => defineAgentInvocations({ enforcement: "loose" as never, store: createMemoryAgentInvocationStore() }))
       .toThrow(expect.objectContaining({ code: "AGENT_R0624" }))
   })
@@ -158,10 +156,6 @@ describe("Agent Invocation enforcement", () => {
     const store: AgentInvocationStore = {
       ...backing,
       async claim(...args) {
-        // The revalidation before dispatch must succeed; lose the claim only
-        // on the later renewal while the Driver is active.
-        // Initial claim, running-state renewal, and pre-dispatch revalidation
-        // must all succeed so the loss is observed only after dispatch.
         if (dispatched) return false
         return await backing.claim(...args)
       },
@@ -207,7 +201,6 @@ describe("Agent Invocation enforcement", () => {
 
     const result = await replayChannel(agent, "mailbox", { runtime: { memo: vi.fn(), runtime: "unknown", waitUntil: () => {} } })
     expect(result).toMatchObject({ failed: 1, processed: 0 })
-    // A custom `run` Driver fails at its strict cancellation-warning check before the running-state check.
     expect(result.items[0]).toMatchObject({ error: expect.stringMatching(/could not be persisted|Could not persist/), status: "failed" })
     expect(run).not.toHaveBeenCalled()
   })
@@ -220,7 +213,6 @@ describe("Agent Invocation enforcement", () => {
     const agent = defineAgent({ driver: { run }, invocations, name: "workflow-worker", runtime: false })
     const context = { id: "workflow-worker-run", name: "workflow-worker", payload: { input: { prompt: "hello" } }, provider: "openworkflow" as const }
 
-    // A Workflow retry reads a `pending` record as "the Driver never started", so the Driver needs the running state.
     await expect(runAgentWorkflowDefinition(agent, context, runAgentInline)).rejects.toThrow(/Could not persist/)
     expect(run).not.toHaveBeenCalled()
     await expect(invocations.getByRunId("workflow-worker-run", "workflow-worker")).resolves.toMatchObject({ status: "pending" })
@@ -242,7 +234,6 @@ describe("Agent Invocation enforcement", () => {
 
   it("does not start the Driver again when a Workflow retry finds the claim of an interrupted attempt", async () => {
     const backing = createMemoryAgentInvocationStore()
-    // After the first attempt stops, its store calls get no answer, as when its process exits.
     const firstAttempt = new AsyncLocalStorage<true>()
     let stopped = false
     const never = new Promise<never>(() => {})
@@ -268,7 +259,6 @@ describe("Agent Invocation enforcement", () => {
     await firstDriver
     stopped = true
 
-    // The retry waits for the 30 second claim lease of the stopped attempt.
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       const retry = runAgentWorkflowDefinition(agent, attempt, runAgentInline)

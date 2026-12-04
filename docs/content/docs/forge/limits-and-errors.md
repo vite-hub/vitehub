@@ -9,6 +9,7 @@ icon: i-lucide-circle-alert
 ## Limits
 
 - A GitHub App installation token expires after one hour. `useForge()` caches it until one minute before that. Pass `refresh: true` to mint a new one.
+- A GitHub App user token expires after 8 hours, and its refresh token after 6 months, when the App has user token expiry on. `forge.user.refresh()` trades the refresh token for new ones.
 - `VITEHUB_GITHUB_TOKEN`, GitLab, Forgejo, and Gitea tokens have no expiry that `useForge()` knows, so `expiresAt` is `undefined`.
 
 ## Errors
@@ -79,4 +80,4 @@ A GitHub-only helper got a provider for another Forge.
 
 A GitHub-only helper got a reference that is not a numbered pull request, or an empty input.
 
-See the dedicated pages for [`FORGE_ARCHIVE_LIMIT_INVALID`](/docs/forge/diagnostics/forge_archive_limit_invalid), [`FORGE_ARCHIVE_TOO_LARGE`](/docs/forge/diagnostics/forge_archive_too_large), [`FORGE_RESPONSE_INVALID`](/docs/forge/diagnostics/forge_response_invalid) and [`FORGE_UNSUPPORTED`](/docs/forge/diagnostics/forge_unsupported).
+See the dedicated pages for [`FORGE_ARCHIVE_LIMIT_INVALID`](/docs/forge/diagnostics/forge_archive_limit_invalid), [`FORGE_ARCHIVE_TOO_LARGE`](/docs/forge/diagnostics/forge_archive_too_large), [`FORGE_RESPONSE_INVALID`](/docs/forge/diagnostics/forge_response_invalid), [`FORGE_UNSUPPORTED`](/docs/forge/diagnostics/forge_unsupported), and [`FORGE_USER_AUTH_FAILED`](/docs/forge/diagnostics/forge_user_auth_failed).

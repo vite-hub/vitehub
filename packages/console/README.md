@@ -4,6 +4,8 @@ The ViteHub Console as its own app. You deploy it once, people sign in, and each
 
 This package is private and in progress. `vitehub console deploy` comes next.
 
+To run the Console from the published Docker image, follow [Self-host the Console](https://vitehub.dev/docs/console/self-host).
+
 ## How it works
 
 1. A person signs in with GitHub or a passkey. A new account gets a personal team. People can make more teams and invite others.
@@ -127,13 +129,13 @@ The Console refuses private MCP addresses, such as `localhost` and `10.0.0.8`, a
 
 ## Page tools for apps
 
-The Console serves the Console segment of the page tools pill (`page-tool.js`) and the account item (`account.js`). `/page/<version>/<file>` moves with `307` to `/page/<version>/<hash>/<file>`, which never changes and has `cache-control: public, max-age=31536000, immutable`. The move keeps the query. The files are public, with `access-control-allow-origin: *`, so a page loads them as cross-origin modules without cookies.
+The Console serves the Console tool of the page tools pill (`page-tool.js`) and the menu of the pill (`account.js`). `/page/<version>/<file>` moves with `307` to `/page/<version>/<hash>/<file>`, which never changes and has `cache-control: public, max-age=31536000, immutable`. The move keeps the query. The files are public, with `access-control-allow-origin: *`, so a page loads them as cross-origin modules without cookies.
 
 The contract with an app's page tools loader:
 
 - The app decides who sees the pill. Its session route `<base>/_vitehub/page/tools` reads the app's Site access cookie and gives the Console tool only to a token with the `console` role. Apps on the same origin use separate cookies for each base path. The Console never reads a cookie for these files: browsers block third-party cookies.
-- The `script` of the Console tool is `<console origin>/page/<vite-hub version>/page-tool.js?base=<app base>`. The segment reads the app base from `base` and opens the Console that served it.
-- The account item is `<console origin>/page/<vite-hub version>/account.js`. Its default export is `mountViteHubPageAccount` from `@vite-hub/internal/runtime/page-account`.
+- The `script` of the Console tool is `<console origin>/page/<vite-hub version>/page-tool.js?base=<app base>`. The tool reads the app base from `base` and opens the Console that served it. It adds the item **Open in the Console** to the menu of the pill and draws no button in the bar. In an app whose loader is older and has no such menu, it draws its button in the bar.
+- The menu of the pill, with the person who is signed in, is `<console origin>/page/<vite-hub version>/account.js`. Its default export is `mountViteHubPageAccount` from `@vite-hub/internal/runtime/page-account`.
 - An app with a Content Security Policy adds the Console origin to `script-src`, for example `script-src 'self' https://console.vitehub.dev`. A policy with `'strict-dynamic'` ignores origins, so the app must then serve the same files itself.
 
 ## Configure
@@ -220,6 +222,8 @@ Other paths answer with the Console page, built by `pnpm --filter vite-hub build
 | VPS (Node, with or without Docker) | SQLite in `/data` with Docker, or under `VITEHUB_DATA_DIR` with plain Node. The server runs migrations at start. | You run TLS, such as Caddy. It can link apps on a private network with `VITEHUB_CONSOLE_ALLOW_PRIVATE=true`. |
 | Cloudflare Workers | D1 | Cannot reach private addresses. The build sets `global_fetch_strictly_public`, without which a Worker that fetches another Worker on the same zone gets error 1042. |
 | Vercel | Hosted libSQL, such as Turso from the Vercel Marketplace | Request bodies stop at 4.5 MB, so Blob and Media uploads above that fail through the Console. Cannot reach private addresses. |
+
+Pages with Hosted Comments show a change to a thread at once, through Realtime. Before each notice the Console checks the session of each page again. A page whose session expired or lost access gets no more notices, and it closes its socket. On Node the rooms are in the server process. On Cloudflare the build adds a Durable Object to `wrangler.json`, with the migration tag `vitehub-realtime-v1`. Vercel has no Realtime, so these pages load their threads again on tab focus and every 30 seconds while visible.
 
 ### VPS with Docker
 

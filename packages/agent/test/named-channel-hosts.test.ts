@@ -86,7 +86,6 @@ it.each(["deno", "netlify"] as const)("serves listed Channel registration paths 
       "import { defineAgent } from '@vite-hub/agent'",
       "export default defineAgent({ name: 'support', channels: ['hooks', 'custom', 'chat', 'tasks'], runtime: false, driver: { run: () => 'ok' } })",
     ].join("\n"))
-    // A second Agent proves that aliases select the owner without an Agent route parameter.
     await writeFile(join(root, "server/agents/other.ts"), [
       "import { defineAgent } from '@vite-hub/agent'",
       "export default defineAgent({ description: 'Other Agent', runtime: false, driver: { run: () => 'other' } })",

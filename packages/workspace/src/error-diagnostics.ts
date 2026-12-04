@@ -4,11 +4,8 @@ const dynamicError = {
   why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
 }
 
-/** A code whose call site passes the message as `why`, with the fix that the reader applies. */
 const withFix = (fix: string) => ({ ...dynamicError, fix })
 
-// Each code identifies one ViteHub failure site. Keep published codes stable.
-// Retired codes. Do not reuse them: WORKSPACE_R0010, WORKSPACE_R0011, WORKSPACE_R0030 to WORKSPACE_R0032, WORKSPACE_R0062, and WORKSPACE_R0068.
 export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/workspace/diagnostics",
   codes: {
@@ -126,18 +123,18 @@ export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     // Config errors. The Vite plugin and the runtime throw them because the `store` option must change.
     WORKSPACE_RENAMED_STORE_PROVIDER_KEY: {
       why: ({ provider }: { driver: string, provider: string }) => `The Workspace \`store\` sets \`provider: ${provider}\`. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so the Store would not be the one you chose.`,
-      fix: ({ driver }: { driver: string, provider: string }) => `Set \`store: { driver: ${driver} }\`, or run \`npx @vite-hub/codemods driver-key\` to rename it in every config file.`,
+      fix: ({ driver }: { driver: string, provider: string }) => `Set \`store: { driver: ${driver} }\`.`,
     },
     WORKSPACE_RENAMED_STORE_REPOSITORY_KEY: {
       why: () => "The GitHub Workspace `store` sets `repository`. ViteHub renamed this key to `repo`, and it does not read `repository`, so the Store would use `VITEHUB_WORKSPACE_GITHUB_REPOSITORY` or no repository.",
-      fix: () => "Rename `repository` to `repo` in `store: { driver: \"github\" }`, or run `vitehub migrate` to rename it in every file.",
+      fix: () => "Rename `repository` to `repo` in `store: { driver: \"github\" }`.",
     },
     WORKSPACE_UNKNOWN_STORE_DRIVER: {
       why: ({ driver, renamed }: { driver: string, renamed?: string }) => renamed
         ? `The Workspace \`store.driver\` is ${driver}. ViteHub renamed this driver to "${renamed}", and it does not read ${driver}.`
         : `The Workspace \`store.driver\` ${driver} is not a Workspace Store driver.`,
       fix: ({ renamed }: { driver: string, renamed?: string }) => renamed
-        ? `Set \`store: { driver: "${renamed}" }\`, or run \`npx @vite-hub/codemods driver-key\` to rename it in every config file.`
+        ? `Set \`store: { driver: "${renamed}" }\`.`
         : "Set `store.driver` to \"local\", \"memory\", \"github\", \"cloudflare\", or \"vercel\", or pass a Store object.",
     },
     // History errors.

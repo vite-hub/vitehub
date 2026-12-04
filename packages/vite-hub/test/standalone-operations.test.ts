@@ -34,7 +34,6 @@ describe("standalone primitive operation transport", () => {
         forms: hubForms(),
       }
       const enabled = (name: string) => selection === "all" || selection === "mounted" || selection === name
-      // SAFETY: The workspace resolves two Vite peer type instances; these are real Vite plugins exercised below.
       const selected = [nitro({ baseURL }), ...Object.entries(plugins).filter(([name]) => enabled(name)).map(([, plugin]) => plugin)] as unknown as PluginOption[]
       server = await createServer({
         configFile: false, root,
@@ -45,9 +44,7 @@ describe("standalone primitive operation transport", () => {
       const environment = findViteHubNitroDevEnvironment(server)
       expect(environment).toBeDefined()
       const url = `${new URL(server.resolvedUrls!.local[0]!).origin}${baseURL}`
-      // Forms alone also proves that the plugin publishes the server for CLI discovery.
       const env = selection === "forms" ? {} : { VITEHUB_DEV_SERVER_URL: url }
-      // HTTP must pass through the front dev handler so it can sign the real loopback socket.
       const call = (operation: string, input: unknown) => callOperationFromCli({
         rootDir: root, env,
       }, operation, input)

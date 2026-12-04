@@ -247,7 +247,11 @@ export interface QueueJob<TPayload = unknown> {
   /** Delivery metadata of the provider, when it gives some. */
   metadata?: unknown
   payload: TPayload
-  /** Aborts when ViteHub enforces the attempt's `timeout`. A host can stop the attempt first. Pass it to `fetch()` and other calls. */
+  /**
+   * Aborts when ViteHub enforces the attempt's `timeout` (`QUEUE_JOB_TIMEOUT`), or when the postgres provider finds that
+   * another worker took the job's claim (`QUEUE_CLAIM_LOST`). A host can stop the attempt first. Pass it to `fetch()`
+   * and other calls.
+   */
   signal: AbortSignal
 }
 
@@ -486,8 +490,8 @@ export interface LocalQueueDeliveryRules {
 export interface LocalQueueStatus {
   /** Absolute directory of the local provider, or the Postgres table and database, without the password. */
   base: string
-  /** Dead jobs kept per Queue Definition. Older dead jobs are deleted. */
-  deadLimit: number
+  /** The local provider only: dead jobs kept per Queue Definition. Older dead jobs are deleted. The postgres provider keeps them all. */
+  deadLimit?: number
   /**
    * `single-host`: the jobs survive a restart of this host. Another host or a new container does not see them.
    * `shared`: the postgres provider keeps the jobs in Postgres, and every instance of the app takes jobs from it.

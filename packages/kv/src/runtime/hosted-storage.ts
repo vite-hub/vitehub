@@ -48,7 +48,7 @@ function serializeValue(value: unknown, operation: "deleteIfEquals" | "setIfAbse
   if (value && typeof value === "object") {
     const prototype: unknown = Object.getPrototypeOf(value)
     if (prototype === null || prototype === Object.prototype) return serializeJSONValue(value, operation)
-    const toJSON: unknown = Reflect.get(value, "toJSON")
+    const toJSON: unknown = "toJSON" in value ? value.toJSON : undefined
     if (typeof toJSON === "function") return serializeValue(toJSON.call(value), operation)
   }
   throw kvErrorDiagnostics.KV_INVALID_VALUE({ operation, problem: "unserializable" })
@@ -89,23 +89,21 @@ export function createHostedKVStorage(config: false | ResolvedKVModuleOptions | 
   const notice = kvRemoteNotice(name, store)
   if (notice) console.warn(notice)
   const driver = createLazyKVRuntimeDriver({ store, stores: { default: store, [name]: store } }, loadDatabases)
-  // SAFETY: createKVStorage supplies the base methods, and this boundary installs the required listKeys method before returning.
-  const storage = createKVStorage(driver) as unknown as RuntimeStorage
-  storage.listKeys = options => driver.listKeys({ ...options, prefix: normalizeKVListPrefix(options.prefix) })
-  const getAndDeleteItem = driver.getAndDeleteItem
-  const incrementItem = driver.incrementItem
-  if (getAndDeleteItem) {
+  const base = createKVStorage(driver)
+  const { getAndDeleteItem, incrementItem, setIfAbsentItem, deleteIfEqualsItem } = driver
+  return {
+    ...base,
+    // SAFETY: The KV runtime decodes each stored value into the caller's type, as it does for getItem().
+    getMany: base.getMany as RuntimeStorage["getMany"],
+    listKeys: options => driver.listKeys({ ...options, prefix: normalizeKVListPrefix(options.prefix) }),
     // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- This implements RuntimeStorage's caller-typed atomic read contract.
-    storage.getAndDeleteItem = async <T = unknown>(key: string, options?: { type?: "text" }): Promise<T | null> => {
+    getAndDeleteItem: getAndDeleteItem && (async <T = unknown>(key: string, options?: { type?: "text" }): Promise<T | null> => {
       const value = await getAndDeleteItem(normalizeKey(key))
       // SAFETY: kv.getAndDelete() types a `type: "text"` read as string; otherwise destr mirrors the caller-typed storage.getItem read.
       return (options?.type === "text" ? value : deserializeValue(value)) as T | null
-    }
+    }),
+    incrementItem: incrementItem && ((key, ttl) => incrementItem(normalizeKey(key), ttl)),
+    setIfAbsentItem: setIfAbsentItem && (async (key, value, ttl) => setIfAbsentItem(normalizeKey(key), serializeValue(value), ttl)),
+    deleteIfEqualsItem: deleteIfEqualsItem && (async (key, expected) => deleteIfEqualsItem(normalizeKey(key), serializeValue(expected, "deleteIfEquals"))),
   }
-  if (incrementItem) storage.incrementItem = (key, ttl) => incrementItem(normalizeKey(key), ttl)
-  const setIfAbsentItem = driver.setIfAbsentItem
-  if (setIfAbsentItem) storage.setIfAbsentItem = async (key, value, ttl) => setIfAbsentItem(normalizeKey(key), serializeValue(value), ttl)
-  const deleteIfEqualsItem = driver.deleteIfEqualsItem
-  if (deleteIfEqualsItem) storage.deleteIfEqualsItem = async (key, expected) => deleteIfEqualsItem(normalizeKey(key), serializeValue(expected, "deleteIfEquals"))
-  return storage
 }

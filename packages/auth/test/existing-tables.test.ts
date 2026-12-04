@@ -20,9 +20,6 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
-// Better Auth tables that an app wrote by hand before `authDatabase()`, as ViteHub Finance did: column defaults that
-// Better Auth does not declare, unique indexes from Drizzle Kit 0.x where Auth declares UNIQUE, and no foreign keys on
-// the OAuth tables. `budget` is a table of the app that references `user` and `organization`.
 const handSchema = `
 import { sql } from "drizzle-orm"
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
@@ -114,7 +111,6 @@ export const budget = sqliteTable("budget", {
 
 const options: AuthSchemaOptions = { plugins: ["admin"], additionalFields: { user: { language: { type: "string" } } } }
 
-/** The schema of the app after the move: the Auth tables and the same `budget` table, with foreign keys to Auth's tables. */
 function authSchema(existing: unknown) {
   return `
 import { sqliteTable, text } from "drizzle-orm/sqlite-core"
@@ -130,8 +126,6 @@ export const budget = sqliteTable("budget", {
 `
 }
 
-// Drizzle Kit names a migration folder `<timestamp>_<name>`, and it and readAuthExistingTables() take the last folder by
-// name as the newest. Two migrations in the same second sort by name, so each name starts with its order.
 async function generate(root: string, schema: string, name: string): Promise<string> {
   await writeFile(join(root, "schema.ts"), schema)
   await execFileAsync(process.execPath, [drizzleKit, "generate", "--config", "drizzle.config.ts", "--name", name], { cwd: root })
@@ -150,8 +144,6 @@ async function handProject() {
 const tableNames = Object.keys(resolveAuthTableSpecs(options)).map(authSqlName)
 
 describe("authDatabase() on a Database with Better Auth tables", () => {
-  // Every SQLite table rebuild drops the old table. D1 runs ON DELETE CASCADE when it drops `organization`, which
-  // deleted the `member` and `budget` rows of ViteHub Finance.
   it("rebuilds the hand-written tables without the existing tables", async () => {
     const root = await handProject()
     const sql = await generate(root, authSchema(undefined), "2_auth")
@@ -172,7 +164,6 @@ describe("authDatabase() on a Database with Better Auth tables", () => {
     expect(sql).toContain("ALTER TABLE `user` ADD `language` text;")
     expect(sql).toContain("CREATE TABLE `rate_limit`")
 
-    // The next migration has nothing to do: the tables keep what the new snapshot has.
     const next = readAuthExistingTables(join(root, "migrations"), tableNames)
     expect(await generate(root, authSchema(next), "3_again")).toBe("")
   }, 120_000)

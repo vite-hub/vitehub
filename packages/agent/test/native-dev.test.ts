@@ -23,7 +23,6 @@ type ConfigEnvironmentHook = (name: string, config: { consumer: string }, env: {
 
 describe("Agent package in vite dev", () => {
   it("lets Node load the package in the Nitro environment of vite dev", () => {
-    // SAFETY: The hook reads only the environment name, consumer, and command, which these fixtures supply.
     const configEnvironment = hubAgent().configEnvironment as ConfigEnvironmentHook
     expect(configEnvironment("nitro", { consumer: "server" }, { command: "serve" }).resolve).toBeUndefined()
     expect(configEnvironment("nitro", { consumer: "server" }, { command: "build" }).resolve?.noExternal).toEqual(["@vite-hub/agent", "@t3tools/provider-runtime"])
@@ -31,7 +30,6 @@ describe("Agent package in vite dev", () => {
   })
 
   it("reads the registry that the vite dev Nitro plugin installs when Node loads the package", async () => {
-    // The package import `#vitehub/agent/registry` and the `server/registry` export must be one module in Node.
     const { stdout } = await execFileAsync(process.execPath, ["--input-type=module", "--eval", `
       import { loadAgent } from "@vite-hub/agent"
       import { installAgentRegistry } from ${JSON.stringify(registryModuleUrl)}
@@ -66,7 +64,6 @@ describe("Agent package in vite dev", () => {
       const plugin = hubAgent()
       const nitro: { plugins?: string[] } = {}
       const userConfig = { root, nitro, [VITEHUB_NITRO_CONFIG_CONTEXT]: true }
-      // The hook replaces `config.nitro` in place.
       await (plugin.config as (config: typeof userConfig, env: { command: string, mode: string }) => Promise<unknown>)(userConfig, { command, mode: "development" })
       const resolvedConfig = { root, command, plugins: [], build: { outDir: "dist" }, resolve: { alias: [] }, server: {}, createResolver: () => async () => undefined }
       await (plugin.configResolved as (config: unknown) => Promise<void>)(resolvedConfig)
@@ -133,7 +130,6 @@ describe("Agent package in vite dev", () => {
     let source = (await readFile(installer, "utf8")).replaceAll(JSON.stringify(registryModule), JSON.stringify(registryModuleUrl))
     if (transform === "vite") source = (await transformWithOxc(source, installer, { define: result.define })).code
     else {
-      // Nitro also replaces define names inside strings, so the global's name must be constructed at runtime.
       const nitro = config.nitro as { replace: Record<string, string> }
       source = source.replaceAll(/\b__VITEHUB_AGENT_APP_ROOT__\b/g, nitro.replace.__VITEHUB_AGENT_APP_ROOT__!)
     }
@@ -157,7 +153,6 @@ describe("Agent package in vite dev", () => {
   it("installs the KV package that Vite resolves when the host configures KV", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-agent-native-dev-kv-"))
     roots.push(root)
-    // SAFETY: `kvImport` is the internal option that `vitehub()` passes.
     const plugin = hubAgent({ kvImport: "vite-hub/kv" } as never)
     const resolvedConfig = { root, command: "serve", plugins: [{ name: "@vite-hub/kv/vite" }], build: { outDir: "dist" }, resolve: { alias: [] }, server: {}, createResolver: () => async () => undefined }
     await (plugin.configResolved as (config: unknown) => Promise<void>)(resolvedConfig)
@@ -166,7 +161,6 @@ describe("Agent package in vite dev", () => {
       'import * as viteHubModule1 from "vite-hub/kv"',
     ].join("\n"))
 
-    // SAFETY: Chat connectors read only `kv` from the installed module.
     const module = { kv: { get: async () => "installed" } } as never
     installAgentKV(module)
     expect(await importOptionalKV()).toBe(module)

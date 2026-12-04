@@ -17,7 +17,6 @@ function isZodSchema(props: CatalogPropsSchema): props is CatalogPropsSchema & z
   return props["~standard"].vendor === "zod" && props instanceof z.ZodType
 }
 
-/** json-render reads Zod schemas. A props schema of another library goes through its JSON Schema. */
 function zodProps(entry: CatalogEntry): z.ZodType {
   return isZodSchema(entry.props) ? entry.props : z.fromJSONSchema(propsJsonSchema(entry).schema)
 }

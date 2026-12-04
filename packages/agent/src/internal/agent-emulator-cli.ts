@@ -25,7 +25,6 @@ interface ParsedEmulatorArgs {
   url?: string
 }
 
-/** One rule of upstream `GET /_ai/rules`. `remaining` is `null` for a rule without `times`. */
 interface EmulatorRule {
   id: string
   remaining?: number | null
@@ -35,7 +34,6 @@ interface EmulatorRule {
   error?: unknown
 }
 
-/** One call of upstream `GET /_ai/calls`. `matched` is a rule, a default, or `null` when no rule or default answered. */
 interface EmulatorCall {
   seq?: number
   time?: string
@@ -45,7 +43,6 @@ interface EmulatorCall {
   matched?: { id?: string, default?: string } | null
 }
 
-/** How many of the most recent calls the table shows. `--json` prints all of them. */
 const recentCalls = 10
 
 function writeUsage(context: AgentEmulatorCliContext): void {
@@ -87,7 +84,6 @@ function parseArgs(args: string[]): ParsedEmulatorArgs {
   return parsed
 }
 
-/** The emulator URL that the dev server at `app` reports in its Agent Dev Loop discovery, or undefined. */
 async function devServerEmulatorUrl(app: string, fetchImpl: typeof fetch, signal: AbortSignal): Promise<string | undefined> {
   const endpoint = new URL(agentInvocationStreamRoute, app.endsWith("/") ? app : `${app}/`)
   const response = await fetchImpl(endpoint.href, {
@@ -104,7 +100,6 @@ async function devServerEmulatorUrl(app: string, fetchImpl: typeof fetch, signal
   return typeof discovery.emulator.url === "string" && discovery.emulator.url ? discovery.emulator.url : undefined
 }
 
-/** Finds the emulator: `--url` asks that dev server, else `VITEHUB_EMULATE_URL`, else the dev server of this project. */
 async function findEmulatorUrl(parsed: ParsedEmulatorArgs, context: AgentEmulatorCliContext, fetchImpl: typeof fetch, signal: AbortSignal): Promise<string> {
   const fromEnv = context.env[emulatorUrlEnv]
   if (!parsed.url && fromEnv) return fromEnv
@@ -118,7 +113,6 @@ async function findEmulatorUrl(parsed: ParsedEmulatorArgs, context: AgentEmulato
   return url
 }
 
-/** The body of upstream `GET /_ai/rules`: `{ rules, strict, ... }`. */
 interface EmulatorRules {
   rules: EmulatorRule[]
   strict: boolean
@@ -138,7 +132,6 @@ async function readControl(url: string, path: "/_ai/calls" | "/_ai/rules", fetch
   return body
 }
 
-/** The upstream rules response, or a coded failure when the server at `url` answers with another shape. */
 function rulesOf(url: string, value: unknown): EmulatorRules {
   if (!isRuntimeRecord(value) || !Array.isArray(value.rules) || typeof value.strict !== "boolean" || !value.rules.every(rule => isRuntimeRecord(rule) && typeof rule.id === "string")) {
     throw agentDiagnostics.AGENT_EMULATOR_NOT_RUNNING({ where: `at ${url} (GET /_ai/rules did not return the rules of an AI emulator)` })
@@ -147,7 +140,6 @@ function rulesOf(url: string, value: unknown): EmulatorRules {
   return { rules: value.rules as unknown as EmulatorRule[], strict: value.strict }
 }
 
-/** The upstream call record, or a coded failure when the server at `url` answers with another shape. */
 function callsOf(url: string, value: unknown): EmulatorCall[] {
   if (!Array.isArray(value) || !value.every(isRuntimeRecord)) {
     throw agentDiagnostics.AGENT_EMULATOR_NOT_RUNNING({ where: `at ${url} (GET /_ai/calls did not return the call record of an AI emulator)` })
@@ -172,10 +164,6 @@ function ruleBudget(rule: EmulatorRule): string {
   return typeof rule.times === "number" ? `${rule.remaining} of ${rule.times}` : String(rule.remaining)
 }
 
-/**
- * The rule that answered a call. A call record does not say why no rule answered: `matched` is `null` for a strict-mode
- * rejection and also for a request that failed before rule matching, such as a malformed body. So it shows `none`.
- */
 function callRule(call: EmulatorCall): string {
   if (call.matched === null) return "none"
   if (call.matched?.id) return call.matched.id
@@ -228,7 +216,6 @@ export async function runAgentEmulatorCli(args: string[], context: AgentEmulator
       readControl(url, "/_ai/rules", fetchImpl, signal),
       readControl(url, "/_ai/calls", fetchImpl, signal),
     ])
-    // Both output modes check the upstream shapes, so another server that answers JSON never passes as the emulator.
     const rules = rulesOf(url, rulesBody)
     const calls = callsOf(url, callsBody)
     if (parsed.json) context.stdout.write(`${JSON.stringify({ url, rules: rulesBody, calls: callsBody }, null, 2)}\n`)

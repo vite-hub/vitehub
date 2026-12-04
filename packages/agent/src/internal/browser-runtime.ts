@@ -55,9 +55,6 @@ function run(command: string, args: readonly string[], options: { cwd?: string, 
       if (forced || terminating || settled) return
       terminating = true
       child.kill("SIGTERM")
-      // Linux smoke checks launch Chromium in a detached process group. Kill
-      // that group during escalation so the browser cannot outlive the
-      // wrapper and keep its profile locked while cleanup is skipped.
       if (process.platform !== "win32" && child.pid) {
         try { process.kill(-child.pid, "SIGTERM") } catch { /* already gone */ }
       }
@@ -158,8 +155,6 @@ async function smokeChrome(executablePath: string, env: NodeJS.ProcessEnv, prefe
 async function provision(root: string, npmCommand = "npm", platform: NodeJS.Platform = process.platform, signal?: AbortSignal): Promise<PreparedBrowserRuntime> {
   await mkdir(dirname(root), { recursive: true, mode: 0o700 })
   root = join(await realpath(dirname(root)), basename(root))
-  // Reserve the root before locking, but only traverse mutable contents while
-  // holding the lock so another process can finish publishing its repair.
   await assertTrustedBrowserCache(root, { contents: false })
   let lockError: Error | undefined
   const assertLock = () => {
@@ -180,7 +175,6 @@ async function provision(root: string, npmCommand = "npm", platform: NodeJS.Plat
       catch (error) {
         signal?.throwIfAborted()
         if (!(error instanceof Error) || !("code" in error) || error.code !== "ELOCKED") throw error
-        // Own the retry delay so the final consumer can cancel the wait.
         await delay(1_000, undefined, { signal })
       }
     }
@@ -196,8 +190,6 @@ async function provision(root: string, npmCommand = "npm", platform: NodeJS.Plat
     release = await (abortPromise ? Promise.race([lockPromise, abortPromise]) : lockPromise)
   }
   catch (error) {
-    // The lock acquisition may still complete after cancellation; release it
-    // then so abandoned waiters cannot retain the cache lock.
     void lockPromise.then(unlock => unlock()).catch(() => undefined)
     throw error
   }
@@ -235,9 +227,6 @@ async function provisionLocked(root: string, npmCommand: string, platform: NodeJ
   const binRoot = join(packageRoot, "node_modules", ".bin")
   const command = join(binRoot, process.platform === "win32" ? "agent-browser.cmd" : "agent-browser")
   const browserVersion = platform === "linux" ? chromiumBundleVersion : chromeForTestingVersion
-  // Resolve and validate the parent before allocation. A canonicalization
-  // failure then has no socket directory to reclaim, and cleanup never uses
-  // a lexical path through a mutable symlinked ancestor.
   const socketParent = await realpath(tmpdir())
   let ancestor = socketParent
   while (true) {
@@ -293,7 +282,6 @@ async function provisionLocked(root: string, npmCommand: string, platform: NodeJ
     }
     catch {
       signal?.throwIfAborted()
-      // Reinstall incomplete or invalid cache contents under the owned root.
     }
 
     const staging = `${root}.install-${process.pid}-${crypto.randomUUID()}`
@@ -306,9 +294,6 @@ async function provisionLocked(root: string, npmCommand: string, platform: NodeJ
     const installEnv = {
       ...installerEnvironment(),
       AGENT_BROWSER_SOCKET_DIR: socketRoot,
-      // npm derives directory modes from its configured/system umask. Keep
-      // every staged cache entry private even when the host uses a permissive
-      // umask such as 0002.
       npm_config_umask: "077",
     }
     try {
@@ -338,8 +323,6 @@ async function provisionLocked(root: string, npmCommand: string, platform: NodeJ
       await writeFile(join(staging, "ready.json"), JSON.stringify({ chrome, linuxBundle, noSandbox: Boolean(noSandbox), version: agentBrowserVersion, browserVersion }), { mode: 0o600 })
       await mkdir(dirname(root), { recursive: true, mode: 0o700 })
       assertLock()
-      // Keep the owned root in place: removing it would let another user claim
-      // its name under a sticky shared parent before the next executable use.
       for (const entry of await readdir(root)) {
         assertLock()
         await rm(join(root, entry), { force: true, recursive: true })
@@ -414,9 +397,6 @@ export function prepareBrowserRuntime(options: BrowserRuntimePreparationOptions 
         const remaining = (socketDirectoryReferences.get(socketDirectory) ?? 1) - 1
         if (remaining > 0) socketDirectoryReferences.set(socketDirectory, remaining)
         else {
-          // Let all promise fulfillment handlers register their ownership
-          // before attempting cleanup. Keep the zero reference marker until
-          // the handoff window closes so a queued consumer can claim it.
           setTimeout(() => {
             if ((socketDirectoryReferences.get(socketDirectory) ?? 0) > 0) return
             socketDirectoryReferences.delete(socketDirectory)

@@ -8,7 +8,6 @@ import { provideRelativeNow } from "../src/headless/relative-time.ts";
 import { describeTime } from "../src/internal/describe-time.ts";
 import { startRelativeClock } from "../src/internal/relative-now.ts";
 
-// 4 November 2026, noon UTC: the clock of comark-time's tests, so the cases below are theirs.
 const now = Date.parse("2026-11-04T12:00:00Z");
 const day = 86_400_000;
 const timeZone = process.env.TZ;
@@ -59,8 +58,6 @@ describe("describeTime, as comark-time has it", () => {
   );
 });
 
-// Renders on a server and hydrates the HTML in the browser, both with the clock at `server`, then moves the browser to
-// `zone`. Returns the `<time>` and Vue's hydration warnings.
 const markup = (html: string) => html.replaceAll(/<!--.*?-->/g, "");
 
 async function hydrate(at: number | string, options: { zone?: string, clock?: boolean, props?: Record<string, unknown> } = {}) {
@@ -147,7 +144,6 @@ describe("RelativeTime", () => {
   });
 
   it("takes a static format from a template", async () => {
-    // The template compiler turns a static `style` into the native attribute, so the prop must have another name.
     const app = createSSRApp({ components: { RelativeTime }, render: compile('<RelativeTime at="2026-10-24" format="short" />') });
     provideRelativeNow(ref(now), app);
     expect(markup(await renderToString(app))).toContain(">last wk.</time>");
@@ -160,7 +156,6 @@ describe("RelativeTime", () => {
   });
 
   it("hydrates a date in UTC, then shows it in the reader's zone", async () => {
-    // 23:30 UTC on 13 October is 14 October in Tokyo.
     const { html, mismatches, time } = await hydrate("2026-10-13T23:30:00Z", { zone: "Asia/Tokyo" });
     expect(html).toContain(">Oct 13</time>");
     expect(mismatches()).toEqual([]);

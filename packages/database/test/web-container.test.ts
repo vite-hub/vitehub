@@ -44,7 +44,6 @@ it("opens a local file with SQLite WASM in a WebContainer and logs it once", asy
   expect(warn).toHaveBeenCalledOnce()
   expect(String(warn.mock.calls[0]![0])).toContain("SQLite WASM")
 
-  // The file on disk is a SQLite database that native libSQL reads.
   const native = createClient({ url: `file:${path}` })
   expect((await native.execute("SELECT title FROM notes ORDER BY id")).rows.map(row => row.title)).toEqual(["renamed", "second"])
   native.close()

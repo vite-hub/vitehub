@@ -44,7 +44,6 @@ it("reads a registry that the startup plugin set through the light registry modu
     light.setWorkspaceRuntimeRegistry({ startup: async () => ({ default: { rootDir: "/application/startup" } }) })
     expect((await resolveRegisteredWorkspaceDefinition("startup")).rootDir).toBe("/application/startup")
 
-    // A new registry drops what the core loaded from the old one.
     light.setWorkspaceRuntimeRegistry({ startup: async () => ({ default: { rootDir: "/application/replaced" } }) })
     expect((await resolveRegisteredWorkspaceDefinition("startup")).rootDir).toBe("/application/replaced")
   }

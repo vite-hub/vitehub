@@ -61,7 +61,6 @@ async function resolveCliContributor(plugin: ReturnType<typeof hubDatabase>) {
 }
 
 function resolveConfigResolved(plugin: ReturnType<typeof hubDatabase>): (config: unknown) => Promise<void> {
-  // SAFETY: hubDatabase returns a Vite plugin whose configResolved property is the hook handler used by these tests.
   return plugin.configResolved as (config: unknown) => Promise<void>
 }
 
@@ -327,7 +326,6 @@ describe("hubDatabase", () => {
         "npx wrangler deploy --config ./server/wrangler.json",
       ].join(" && ")
       expect(build()).toBe(command)
-      // A second build of the same Nitro instance keeps one migrate step per binding.
       expect(build()).toBe(command)
     })
 
@@ -398,14 +396,12 @@ describe("hubDatabase", () => {
 
   async function buildStartForCloudflare(plugin: ReturnType<typeof hubDatabase>, rootDir: string, plugins: unknown[] = [], command = "build") {
     await resolveConfigResolved(plugin)({ build: { outDir: "dist" }, command, nitro: { preset: "cloudflare-module" }, plugins: [{ name: "nitro:main" }, ...plugins], root: rootDir })
-    // SAFETY: hubDatabase exposes buildStart as a callable Vite hook.
     return () => Reflect.apply(plugin.buildStart as () => void, { environment: {} }, [])
   }
 
   it.each(["default", "orders"])("rejects D1 Definition %s without cloudflare options when Vite builds for Cloudflare", async (name) => {
     const rootDir = await createTempProject()
     await writeDefinition(rootDir, name === "default" ? "server/databases/default.ts" : `server/databases/${name}/index.ts`)
-    // `vitehub({ host: "cloudflare", database: true })` passes this to the Database plugin.
     const buildStart = await buildStartForCloudflare(hubDatabase({ driver: "cloudflare" }), rootDir)
 
     expect(buildStart).toThrow(expect.objectContaining({
@@ -584,7 +580,6 @@ describe("hubDatabase", () => {
     expect(await buildStartForCloudflare(hubDatabase({ driver: "cloudflare" }), rootDir, [], "serve")).not.toThrow()
     const plugin = hubDatabase()
     await resolveConfigResolved(plugin)({ build: { outDir: "dist" }, command: "build", nitro: { preset: "node-server" }, plugins: [{ name: "nitro:main" }], root: rootDir })
-    // SAFETY: hubDatabase exposes buildStart as a callable Vite hook.
     expect(() => Reflect.apply(plugin.buildStart as () => void, { environment: {} }, [])).not.toThrow()
   })
 
@@ -607,7 +602,6 @@ describe("hubDatabase", () => {
     await writeDefinition(rootDir, "server/databases/default.ts", "notes", { cloudflare: "binding: 'DB', databaseName: 'app', databaseId: 'database-id'," })
     await writeFile(join(rootDir, "wrangler.json"), JSON.stringify({ d1_databases: [{ binding: "DB", database_id: "database-id", preview_database_id: "preview-id" }] }))
     const plugin = hubDatabase()
-    // Nitro 3's Cloudflare preset writes wrangler.json, merging the project file with defu, before module hooks run.
     const { createNitro } = await import("nitro/builder")
     const nitro = await createNitro({
       cloudflare: { deployConfig: true },
@@ -711,7 +705,6 @@ describe("hubDatabase", () => {
     expect(options.cloudflare?.wrangler?.d1_databases).toBeUndefined()
     const handler = join(rootDir, ".vitehub/nitro/database/request-scope.mjs")
     const statsHandler = join(rootDir, ".vitehub/nitro/database/request-stats.mjs")
-    // The stats middleware comes first, so it also counts the calls of later middleware.
     expect(options.handlers).toEqual([{ handler: normalizePath(statsHandler), middleware: true, route: "/**" }, { handler: normalizePath(handler), middleware: true, route: "/**" }])
     const middleware = (await import(pathToFileURL(handler).href)).default as (event: unknown, next: () => unknown) => unknown
     const { getActiveCloudflareRequestScope } = await import("@vite-hub/internal/runtime/cloudflare-env")
@@ -795,7 +788,6 @@ describe("hubDatabase", () => {
     await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(rootDir, "node_modules"), "dir")
     let proxyRequest: { authorization?: string, body?: unknown, method?: string, path?: string } = {}
     const proxy = createHttpServer(async (request, response) => {
-      // Other local tools can probe a new port with `GET /`. D1 HTTP calls always send a token.
       if (!request.headers.authorization) return response.end()
       let body = ""
       for await (const chunk of request) body += chunk
@@ -842,7 +834,6 @@ describe("hubDatabase", () => {
 
     try {
       await server.listen()
-      // SAFETY: This fixture writes the queried module immediately before Vite loads it.
       const module = await server.ssrLoadModule(join(rootDir, "server", "query.ts")) as {
         query: () => Promise<Array<{ title: string }>>
       }
@@ -900,7 +891,6 @@ describe("hubDatabase", () => {
     }
     const server = await createViteServer({ configFile: false, logLevel: "silent", plugins: [hubDatabase()], root: rootDir, server: { middlewareMode: true, watch: null } })
     try {
-      // SAFETY: This fixture writes the module before Vite evaluates its public Database imports.
       const module = await server.ssrLoadModule(queryFile) as {
         query: (binding: typeof localBinding) => Promise<{ registry: Array<{ title: string }> }>
       }
@@ -955,7 +945,6 @@ describe("hubDatabase", () => {
     await writeDefinition(rootDir, "server/databases/default.ts", "notes", { cloudflare: "databaseId: 'real-database-id'," })
     const definition = join(rootDir, "server/databases/default.ts")
     await writeFile(definition, (await readFile(definition, "utf8")).replace("  schema:", "  remote: true,\n  schema:"))
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const load = (plugin: ReturnType<typeof hubDatabase>) => (plugin.load as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
     const render = async (command: "build" | "serve") => {
       const plugin = hubDatabase()
@@ -979,7 +968,6 @@ describe("hubDatabase", () => {
     await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(rootDir, "node_modules"), "dir")
     const requests: string[] = []
     const proxy = createHttpServer((request, response) => {
-      // Other local tools can probe a new port with `GET /`. D1 HTTP calls always send a token.
       if (!request.headers.authorization) return response.end()
       requests.push(`${request.method} ${request.url}`)
       response.setHeader("Content-Type", "application/json")
@@ -1009,7 +997,6 @@ describe("hubDatabase", () => {
     try {
       await server.listen()
       async function query() {
-        // SAFETY: This fixture writes the module before Vite evaluates its public Database imports.
         const module = await server.ssrLoadModule(queryFile) as {
           query: (nativeBinding: typeof binding) => Promise<{ registry: Array<{ title: string }> }>
         }
@@ -1029,7 +1016,6 @@ describe("hubDatabase", () => {
       ].join("\n"))
       const changedModule = server.moduleGraph.getModuleById(definition)
       if (!changedModule) throw new Error("Expected Vite to track the Database Definition.")
-      // Vite invalidates the edited file before it invokes the plugin's hot-update hook.
       server.moduleGraph.invalidateModule(changedModule)
       await resolveHotUpdate(plugin)({ file: definition, server })
 
@@ -1060,7 +1046,6 @@ describe("hubDatabase", () => {
       "export default defineDatabase({ schema: { ...tables } })",
       "",
     ].join("\n"))
-    // The generated schema exports one binding per table for drizzle-kit. Only a refresh adds a new table there.
     const queryFile = join(rootDir, "server/query.ts")
     await writeFile(queryFile, [
       `import * as generated from ${JSON.stringify(DB_VIRTUAL_SCHEMA_ID)}`,
@@ -1112,9 +1097,7 @@ describe("hubDatabase", () => {
     const configResolved = resolveConfigResolved(plugin)
     await configResolved({ [VITEHUB_FEATURES]: { database: undefined }, root: await createTempProject() })
 
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const resolveId = (plugin.resolveId as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const load = (plugin.load as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
     const id = await resolveId("#vitehub/database/definition-defaults")
 
@@ -1173,9 +1156,7 @@ describe("hubDatabase", () => {
     const plugin = hubDatabase(undefined)
     await resolveConfigResolved(plugin)({ root: rootDir })
 
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const resolveId = (plugin.resolveId as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const load = (plugin.load as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
     const code = await load((await resolveId(DB_VIRTUAL_DATABASES_ID))!)
     const evaluable = code!.replace(/^import .+$/gm, "").replace("export const databases", "const databases").replace("export default databases", "return databases")
@@ -1196,7 +1177,6 @@ describe("hubDatabase", () => {
       : kind === "drive-rooted" ? `\\${relative(driveRoot, projectRoot)}`
       : "packages/db"
     const plugin = hubDatabase({ projectRoot: projectOption })
-    // SAFETY: The test invokes Vite's config hook with its documented arguments.
     const { handler: configure } = plugin.config as { handler: (config: unknown, env: unknown) => void }
     configure({ [VITEHUB_SERVER_DIRS]: [join(rootDir, "server")] }, { command: "serve", mode: "test" })
     const configResolved = resolveConfigResolved(plugin)
@@ -1300,7 +1280,6 @@ describe("hubDatabase", () => {
       { names: ["TURSO_AUTH_TOKEN"], required: true, secret: true, hasDefault: false, owners: ["database"] },
     ]
     expect(libsql.api.deploymentEnv({ host: "vercel" })).toEqual(turso)
-    // On Node, the local file default keeps working, and a local sqld or file needs no token.
     expect(libsql.api.deploymentEnv({ host: "node" })).toEqual([{ ...turso[0], required: false, hasDefault: true }, { ...turso[1], required: false }])
 
     const d1Root = await createTempProject()
@@ -1417,7 +1396,6 @@ describe("hubDatabase", () => {
     await mkdir(join(import.meta.dirname, "../../../.vitest-tmp"), { recursive: true })
     const rootDir = await mkdtemp(join(import.meta.dirname, "../../../.vitest-tmp/drizzle-several-databases-"))
     tempDirs.push(rootDir)
-    // Both Databases use snake_case tables, so only the per-Database credentials and migrations tell them apart.
     for (const name of ["accounts", "billing"] as const) {
       await mkdir(join(rootDir, "server/databases", name), { recursive: true })
       await writeFile(join(rootDir, "server/databases", name, "index.ts"), [
@@ -1515,9 +1493,7 @@ describe("hubDatabase", () => {
     const configResolved = resolveConfigResolved(plugin)
     await configResolved({ root: rootDir })
 
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const resolveId = (plugin.resolveId as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const load = (plugin.load as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
 
     const resolvedSchemaId = await resolveId(DB_VIRTUAL_SCHEMA_ID)
@@ -1560,7 +1536,6 @@ describe("hubDatabase", () => {
       cloudflare: { binding: "HOST_DB", databaseId: "application-id", databaseName: "application" },
     }
     const loadRuntime = async () => {
-      // SAFETY: This source module exports the direct Definition runtime config resolver.
       return await server.ssrLoadModule(runtimeFile) as typeof import("../src/runtime/definition-config.ts")
     }
 

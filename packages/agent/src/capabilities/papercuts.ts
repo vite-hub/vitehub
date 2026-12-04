@@ -172,9 +172,6 @@ async function submitPapercut<
     }
     throw failure
   }
-  // Backends are best effort: exhaust retries, then keep the invocation successful.
-  // Awaiting the attempt makes delivery deterministic for local runtimes; hosts may
-  // still attach their own durable waitUntil implementation around the capability.
   const delivered = await deliver().then(() => true, () => false)
   if (!delivered) await index?.forget(papercut.id)
   return { papercut }

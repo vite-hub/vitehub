@@ -14,12 +14,12 @@ import { getRuntimeRateLimiter, isRateLimitPrerender, resolveRateLimitDriver } f
 import type { Result, ResultError, ViteHubContext } from "@vite-hub/runtime"
 import type { Diagnostic } from "nostics"
 import type { CloudflareRateLimitBinding } from "./drivers/cloudflare.ts"
-import type { CheckRateLimitErrorCode, CheckRateLimitOptions, RateLimitDecision, RateLimiter, RateLimitPolicy, RateLimitRefundResult, RateLimitRequest, RateLimitRequestEvent, RateLimitRuntimeConfig, RefundRateLimitErrorCode, RequireRateLimitOptions } from "./types.ts"
+import type { CheckRateLimitErrorCode, CheckRateLimitOptions, RateLimitDecision, RateLimiter, RateLimitPolicy, RateLimitRequest, RateLimitRequestEvent, RateLimitRuntimeConfig, RequireRateLimitOptions } from "./types.ts"
 import { rateLimitErrorDiagnostics } from "./error-diagnostics.ts"
+import { isObject } from "@vite-hub/internal/object"
 
 const guardOptionKeys = {
   checkRateLimit: new Set([...rateLimitPolicyKeys, "key"]),
-  refundRateLimit: new Set([...rateLimitPolicyKeys, "key"]),
   requireRateLimit: new Set([...rateLimitPolicyKeys, "code", "key", "message"]),
 }
 
@@ -31,10 +31,6 @@ interface RateLimitRequestScope {
   clientAddress?: string
   cloudflareEnv?: Record<string, unknown>
   headers: RateLimitRequest["headers"]
-}
-
-function isObject(value: unknown): value is object {
-  return value !== null && typeof value === "object"
 }
 
 function isWebRequest(value: unknown): value is Request {
@@ -151,7 +147,7 @@ async function consumeRateLimit(
   const validated = validateRateLimitCall(name, options, guard)
   if (isRateLimitPrerender()) {
     const { limit, windowMs } = validated.policy
-    return [undefined, { allowed: true, limit, remaining: limit, windowMs }]
+    return [undefined, { allowed: true, limit, refund: async () => ({ reason: "Prerendering does not consume Rate Limit quota.", status: "unsupported" }), remaining: limit, windowMs }]
   }
   const [callError, call] = await resolveRateLimitCall(event, validated, options, guard)
   if (callError) return [callError, undefined]
@@ -186,23 +182,6 @@ export async function checkRateLimit(event: RateLimitRequestEvent, name: string,
   return await consumeRateLimit(event, name, options, "checkRateLimit")
 }
 
-/**
- * Gives back one request of a managed Rate Limit in the current window, for example when the work that the request
- * paid for failed. Pass the same ID, policy, and `key` as the `requireRateLimit()` or `checkRateLimit()` call. Refund
- * only a request that was allowed. The result is `refunded`, `unsupported` for the Cloudflare Rate Limiting binding,
- * or `unavailable` when the driver failed. `error` is `RATE_LIMIT_R0013` for a request without a key.
- */
-export async function refundRateLimit(event: RateLimitRequestEvent, name: string, options: CheckRateLimitOptions): Promise<Result<RateLimitRefundResult, RefundRateLimitErrorCode>> {
-  const validated = validateRateLimitCall(name, options, "refundRateLimit")
-  if (isRateLimitPrerender()) return [undefined, { status: "unsupported", reason: "Prerendering does not consume Rate Limit quota." }]
-  const [error, call] = await resolveRateLimitCall(event, validated, options, "refundRateLimit")
-  if (error) return [error, undefined]
-  if (call.counter === "cloudflare") {
-    return [undefined, { reason: "The Cloudflare Rate Limiting binding exposes only limit(), which consumes a token. It cannot give back a request.", status: "unsupported" }]
-  }
-  return [undefined, await getRuntimeRateLimiter(call.counter, call.id, call.policy).refund({ key: call.key })]
-}
-
 function refusalText(options: RequireRateLimitOptions, option: "code" | "message"): string | undefined {
   const value: unknown = options?.[option]
   if (value === undefined) return
@@ -213,17 +192,17 @@ function refusalText(options: RequireRateLimitOptions, option: "code" | "message
 }
 
 /**
- * Consumes one request from a managed Rate Limit inside a handler. Returns when the request is allowed. Otherwise
- * it throws an HTTP error: `429` with `Retry-After` when the limit is reached, `503` when the limiter is unavailable.
+ * Consumes one request from a managed Rate Limit inside a handler. Returns the decision when the request is allowed, so
+ * `decision.refund()` can give the request back when its work fails. Otherwise it throws an HTTP error: `429` with `Retry-After` when the limit is reached, `503` when the limiter is unavailable.
  * `message` and `code` set the message and `data.code` of the `429` error. It also throws the errors that
  * `checkRateLimit()` returns.
  */
-export async function requireRateLimit(event: RateLimitRequestEvent, name: string, options: RequireRateLimitOptions): Promise<void> {
+export async function requireRateLimit(event: RateLimitRequestEvent, name: string, options: RequireRateLimitOptions): Promise<RateLimitDecision> {
   const message = refusalText(options, "message")
   const code = refusalText(options, "code")
   const [error, decision] = await consumeRateLimit(event, name, options, "requireRateLimit")
   if (error) throw error
-  if (decision.allowed) return
+  if (decision.allowed) return decision
 
   if (decision.reason === "unavailable") {
     throw createError({

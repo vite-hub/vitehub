@@ -15,7 +15,6 @@ afterAll(async () => {
 })
 
 it("keeps the AI emulator out of a build with agent.models.emulate", async () => {
-  // Inside the package, so the generated runtime capability imports resolve as they do in an application.
   const cache = resolve(import.meta.dirname, "../node_modules/.cache")
   await mkdir(cache, { recursive: true })
   const root = await mkdtemp(join(cache, "model-emulation-build-"))
@@ -38,14 +37,12 @@ it("keeps the AI emulator out of a build with agent.models.emulate", async () =>
       minify: false,
       outDir,
       ssr: entry,
-      // Every bare package stays external, so an import of the emulator packages shows as an import statement.
       rolldownOptions: { external: id => !id.startsWith(".") && !isAbsolute(id) && !id.startsWith("file:") && !id.startsWith("\0") },
     },
   })
   const files = await readdir(outDir, { recursive: true })
   const output = (await Promise.all(files.filter(file => /\.m?js$/.test(file)).map(file => readFile(join(outDir, file), "utf8")))).join("\n")
   expect(output).toContain("defineAgent")
-  // The runtime names the `emulate` gateway and the packages in its diagnostics, so match only module specifiers.
   expect(output).not.toMatch(/(?:from|import)\s*\(?\s*["'](?:emulate|@emulators\/[^"']+)["']/)
   expect(output).not.toContain("model-emulation-dev")
   expect(process.env.VITEHUB_MODELS).toBeUndefined()

@@ -88,7 +88,6 @@ interface StaleChunkReloadNuxt {
  */
 export async function installStaleChunkReloadNuxt(nuxt: StaleChunkReloadNuxt, projectRoot: string): Promise<void> {
   if (nuxt.options.experimental?.emitRouteChunkError !== "automatic") return
-  // Nuxt clears its build directory after modules run, so the plugin goes to `.vitehub/`.
   const plugin = join(projectRoot, ".vitehub/stale-chunk-reload/nuxt-plugin.client.mjs")
   await writeFileIfChanged(plugin, staleChunkReloadNuxtPluginSource())
   const plugins = (nuxt.options.plugins ??= [])

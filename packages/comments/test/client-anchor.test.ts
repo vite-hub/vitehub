@@ -5,7 +5,6 @@ import { createAnchor, resolveAnchor, type ResolvedAnchor } from "../src/client.
 
 interface Box { left: number, top: number, width: number, height: number }
 
-// happy-dom has no layout, so each test says where an element is.
 const boxes = new WeakMap<Element, Box>()
 function place(element: Element, box: Box): void {
   boxes.set(element, box)
@@ -227,7 +226,6 @@ describe("text anchors", () => {
     const anchor = createAnchor(select(text, 33, 40), { context: 8 })
     expect(anchor).toEqual({ kind: "text", selector: "#copy", exact: "Ship it", prefix: "morrow. ", suffix: " never." })
 
-    // Without a measured range, the pin sits in the gutter right of the element's box, in the middle of it.
     const position = resolved(resolveAnchor(anchor))
     expect(position).toMatchObject({ kind: "text", element: copy, x: 318, y: 40 })
   })
@@ -245,7 +243,6 @@ describe("text anchors", () => {
 
     const anchor = createAnchor(select(copy.firstChild!, 10, 13), { context: 6 })
     expect(anchor).toMatchObject({ exact: "Go.", prefix: "Stop. ", suffix: " Stop." })
-    // The pin sits in the gutter right of the quote: the matching range starts at 100 and is 20 wide.
     expect(resolved(resolveAnchor(anchor))).toMatchObject({ x: 128, y: 10 })
   })
 
@@ -317,7 +314,6 @@ describe("ambiguous and clipped anchors", () => {
     const anchor = createAnchor(row)
     expect(resolved(resolveAnchor(anchor)).clipped).toBe(false)
 
-    // The list scrolled, so the row is above its top edge.
     place(row, { left: 0, top: -300, width: 200, height: 40 })
     expect(resolved(resolveAnchor(anchor)).clipped).toBe(true)
   })
@@ -329,7 +325,6 @@ describe("ambiguous and clipped anchors", () => {
     const anchor = { kind: "text" as const, selector: "#line", exact: "answer", prefix: "const ", suffix: " = 42" }
     expect(resolved(resolveAnchor(anchor)).clipped).toBe(false)
 
-    // The block scrolled, so the quote is above its top edge.
     place(document.getElementById("line")!, { left: 0, top: -300, width: 200, height: 20 })
     expect(resolved(resolveAnchor(anchor)).clipped).toBe(true)
   })
@@ -354,7 +349,6 @@ describe("quote matching", () => {
   })
 
   it("detaches a short word that now occurs only elsewhere and more than once", () => {
-    // The comment was on "it" in "Ship it today". That sentence is gone, and "it" is inside other words.
     const position = quote("Admit it. Permit it. Submit it.", { exact: "it", prefix: "Ship ", suffix: " today" })
     expect(position).toEqual({ detached: true })
   })

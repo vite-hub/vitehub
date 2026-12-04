@@ -6,15 +6,8 @@ export interface WebhookRedeliverySource {
   redeliver(id: string, signal?: AbortSignal): Promise<void>;
 }
 
-/**
- * Progress events that a later event of the same run replaces. A lost `check_run.created` or
- * `workflow_run.in_progress` changes nothing once its `completed` event arrives, and change detection
- * reads running checks anyway. They are most of the failed deliveries, and sending them first delays
- * the `completed` events that let a green PR merge.
- */
 const superseded = new Set(["check_run.created", "check_run.rerequested", "check_suite.requested", "check_suite.rerequested", "workflow_run.requested", "workflow_run.in_progress", "workflow_job.queued", "workflow_job.in_progress", "workflow_job.waiting"]);
 
-/** Lower sends first: results and PR state before comments and the rest. */
 function priority(name: string): number {
   if (name.endsWith(".completed") || name === "status") return 0;
   if (name.startsWith("pull_request.") || name.startsWith("pull_request_review") || name === "push") return 1;
@@ -52,12 +45,9 @@ export function createWebhookRedelivery(options: WebhookRedeliveryOptions) {
   const limit = options.limit ?? 200;
   const pauseMs = options.pauseMs ?? 250;
   const sent = new Map<string, number>();
-  // The oldest delivery time the next sweep must still read. It moves forward only after a sweep
-  // handled every failed delivery it listed, so a limit or a failed request never drops a delivery.
   let watermark: number | undefined;
   let running = false;
   return {
-    /** Redelivers the failed deliveries since the last sweep. Returns how many it sent. */
     async sweep(signal?: AbortSignal): Promise<number> {
       if (running) return 0;
       running = true;
@@ -87,7 +77,6 @@ export function createWebhookRedelivery(options: WebhookRedeliveryOptions) {
           }
           if (pauseMs > 0) await new Promise(resolve => setTimeout(resolve, pauseMs));
         }
-        // Forget old guids; they are outside every later window.
         if (sent.size > 20_000) for (const guid of [...sent.keys()].slice(0, sent.size - 10_000)) sent.delete(guid);
         const remaining = failed.length - redelivered - abandoned - skipped;
         watermark = remaining > 0 ? since : start - overlapMs;

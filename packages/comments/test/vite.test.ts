@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
+import { ownModule } from "@vite-hub/internal/build/paths"
 import { VITEHUB_PROJECT_ROOT } from "@vite-hub/internal/build/vite"
 import { createNitro } from "nitro/builder"
 import { H3, H3Event } from "h3"
@@ -10,8 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { resolveConfig } from "vite"
 
 import { commentRoom, commentsApiRoute } from "../src/page.ts"
-import { commentSendsTableNames } from "../src/table-names.ts"
-import { comments, componentNames, githubRepository, hubComments, readCommentsBuild, readCommentsComponents, readCommentsDatabase, readCommentsSend } from "../src/vite.ts"
+import { comments, componentNames, githubRepository, hubComments, readCommentsBuild, readCommentsComponents, readCommentsDatabase } from "../src/vite.ts"
 
 import type { ConfigEnv, Plugin, UserConfig } from "vite"
 import type { NitroConfig } from "nitro/types"
@@ -106,7 +106,7 @@ describe("hubComments", () => {
       { route: "/_vitehub/comments/**", handler: join(root, ".vitehub/nitro/comments/handler.mjs"), lazy: true, meta: { vitehubOwnAccess: true } },
       { route: "/_vitehub/page/tools", handler: join(root, ".vitehub/nitro/comments/page-tools-route.mjs"), meta: { vitehubOwnAccess: true } },
     ])
-    expect(nitro?.plugins).toEqual([join(root, ".vitehub/nitro/comments/plugin.mjs")])
+    expect(nitro?.plugins).toEqual([ownModule(import.meta.url, "runtime/client-request-plugin"), join(root, ".vitehub/nitro/comments/plugin.mjs")])
     expect(nitro?.publicAssets).toEqual([
       expect.objectContaining({ baseURL: "/_vitehub/page/assets", dir: expect.stringMatching(/dist[/\\]page$/) }),
       expect.objectContaining({ baseURL: "/_vitehub/comments/assets" }),
@@ -153,7 +153,7 @@ describe("hubComments", () => {
     const plugin = hubComments()
     await configure(plugin, await project({ "server/comments.ts": "export const comments = defineComments()" }), "build", { base: "/portal/" })
     const page = transform(plugin, html)
-    expect(page).toContain("import(\"/portal/_vitehub/page/assets/loader.js?v=25\")")
+    expect(page).toContain("import(\"/portal/_vitehub/page/assets/loader.js?v=28\")")
     expect(transform(plugin, page!)).toBeUndefined()
   })
 
@@ -293,7 +293,6 @@ export async function commentsAuthSession() { calls.push(true); throw new Error(
     expect(await response.json()).toMatchObject({ data: { user: { id: "custom", name: "Custom" }, can: { read: true } } })
 
     const { default: room } = await import(pathToFileURL(join(directory, "comments.mjs")).href) as { default: ReturnType<typeof commentsRealtime> }
-    // SAFETY: the room only keys access by this event; the Auth reader must never run.
     const event = new H3Event(new Request("http://site.test/"))
     const context = { event, definition: "comments", request: new Request("http://site.test?page=%2F") }
     const user = await room.identify!(context)
@@ -332,7 +331,7 @@ export async function commentsAuthSession() { calls.push(true); throw new Error(
     const transform = typeof hook === "function" ? hook : hook?.handler
     if (!transform) throw new Error("Expected a Comments HTML transform")
     const tags: unknown = await Reflect.apply(transform, undefined, ["", { path: "/", filename: join(root, "index.html") }])
-    expect(tags).toContain('import("/portal/_vitehub/page/assets/loader.js?v=25")')
+    expect(tags).toContain('import("/portal/_vitehub/page/assets/loader.js?v=28")')
   })
 
   it.each([
@@ -372,28 +371,14 @@ export async function commentsAuthSession() { calls.push(true); throw new Error(
     await expect(configure(hubComments(), root)).rejects.toMatchObject({ code: "COMMENTS_B0004" })
   })
 
-  it.each([
-    ["export const comments = defineComments({ send: true })", true],
-    ["export const comments = defineComments({ send: { grant: false } })", true],
-    ["export const comments = defineComments({ send: process.env.SEND === \"1\" })", true],
-    ["export const comments = defineComments({ send: false })", false],
-    ["export const comments = defineComments({ send: undefined })", false],
-    ["const options = { send: true }; export const comments = defineComments(options)", true],
-    ["const options = { send: true }; export const comments = defineComments({ ...options })", true],
-    ["export default defineComments({ send: false }); export const comments = defineComments({ send: true })", true],
-    ["const other = defineComments({ send: true }); export default other; export const comments = defineComments()", false],
-    ["const helper = { send: true }; export const comments = defineComments()", false],
-  ])("turns Send on from `send` of the exported definition: %s", async (source, send) => {
-    const root = await project({ "server/comments.ts": source })
-    expect(await readCommentsSend(join(root, "server/comments.ts"))).toBe(send)
-    const plugin = hubComments({ imports: { webhooks: "vite-hub/webhooks" } })
+  it("adds only the comment tables and no Webhooks, also when a definition still sets `send`", async () => {
+    const root = await project({ "server/comments.ts": "export const comments = defineComments({ send: true })" })
+    const plugin = hubComments()
     await configure(plugin, root)
     const contributions = await plugin.vitehub.databases({ root, rootDir: root, projectRoot: root })
-    expect(contributions.map(contribution => contribution.name)).toEqual(send ? ["comments", "comment-sends"] : ["comments"])
-    if (send) expect(contributions[1]).toMatchObject({ definition: { export: "commentSendsSchema", module: "@vite-hub/comments/database" }, dialect: "sqlite", tables: commentSendsTableNames })
-    expect(await plugin.vitehub.webhooks({ root, projectRoot: root })).toEqual(send ? { memberEndpoints: true, reason: expect.stringContaining("agent") } : undefined)
-    const generated = await readFile(join(root, ".vitehub/nitro/comments/plugin.mjs"), "utf8")
-    expect(generated.includes("webhooks: () => import(\"vite-hub/webhooks\")")).toBe(send)
+    expect(contributions.map(contribution => contribution.name)).toEqual(["comments"])
+    expect(plugin.vitehub).not.toHaveProperty("webhooks")
+    expect(await readFile(join(root, ".vitehub/nitro/comments/plugin.mjs"), "utf8")).not.toContain("webhooks")
   })
 
   it("reads `database: undefined` as the default Database", async () => {
@@ -481,7 +466,7 @@ describe("comments() without vite-hub", () => {
     const transform = plugin.transformIndexHtml
     if (!transform) throw new Error("Expected a standalone Comments HTML transform")
     const page: unknown = await Reflect.apply(typeof transform === "function" ? transform : transform.handler, {}, ["<body>Guide</body>"])
-    expect(page).toContain('import("/portal/_vitehub/page/assets/loader.js?v=25")')
+    expect(page).toContain('import("/portal/_vitehub/page/assets/loader.js?v=28")')
   }, 30_000)
 
   it("turns on without server/comments.ts, with a SQLite file in development that Git ignores", async () => {
@@ -500,18 +485,23 @@ describe("comments() without vite-hub", () => {
     expect(await readFile(join(root, ".vitehub/nitro/comments/handler.mjs"), "utf8")).toContain("githubLogin: createCommentsGitHubLogin(")
   })
 
-  it("connects a production build to the database it finds at runtime, or to the location it gets", async () => {
+  it.each([
+    { database: undefined, connector: "connectDatabase(undefined, { name: \"comments\" })" },
+    { database: "file:./data/comments.sqlite", connector: "connectDatabase(\"file:./data/comments.sqlite\"" },
+  ])("generates a Node database connector for production with database $database", async ({ database, connector }) => {
     const root = await project({ "package.json": "{}" })
-    const plugin = () => readFile(join(root, ".vitehub/nitro/comments/plugin.mjs"), "utf8")
-    await configure(standalone(), root)
-    expect(await plugin()).toContain("connectDatabase(undefined, { name: \"comments\" })")
-    expect(await plugin()).toContain("from \"@vite-hub/comments/runtime/connect/node\"")
-    await configure(comments({ database: "file:./data/comments.sqlite" })[0] as Plugin, root)
-    expect(await plugin()).toContain("connectDatabase(\"file:./data/comments.sqlite\"")
-    expect(await plugin()).toContain("from \"@vite-hub/comments/runtime/connect/node\"")
+    await configure(database === undefined ? standalone() : comments({ database })[0] as Plugin, root)
+    const source = await readFile(join(root, ".vitehub/nitro/comments/plugin.mjs"), "utf8")
+    expect(source).toContain(connector)
+    expect(source).toContain("from \"@vite-hub/comments/runtime/connect/node\"")
+  }, 30_000)
+
+  it("generates a local SQLite fallback for a database environment variable in development", async () => {
+    const root = await project({ "package.json": "{}" })
     await configure(comments({ database: "env:COMMENTS_DATABASE_URL" })[0] as Plugin, root, "serve")
-    expect(await plugin()).toContain(`connectDatabase("env:COMMENTS_DATABASE_URL", { name: "comments", fallback: ${JSON.stringify(`file:${join(root, ".vitehub/data/comments.sqlite")}`)} })`)
-  })
+    const source = await readFile(join(root, ".vitehub/nitro/comments/plugin.mjs"), "utf8")
+    expect(source).toContain(`connectDatabase("env:COMMENTS_DATABASE_URL", { name: "comments", fallback: ${JSON.stringify(`file:${join(root, ".vitehub/data/comments.sqlite")}`)} })`)
+  }, 30_000)
 
   it("reports a hint when the database URL holds a token", async () => {
     const root = await project({ "package.json": "{\"type\":\"module\"}" })

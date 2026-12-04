@@ -2,7 +2,6 @@ import { z } from "zod"
 
 import { type Catalog, type CatalogEntry, type CatalogSurface, defineCatalog, defineCatalogEntry } from "./define.ts"
 
-/** Props hold the values that the spec's expressions resolve to, such as `{ "$state": "/total" }` or `{ "$item": "name" }`. */
 const shown = z.union([z.string(), z.number()])
 
 const all: CatalogSurface[] = ["web", "mcp", "chatCard", "chatModal"]

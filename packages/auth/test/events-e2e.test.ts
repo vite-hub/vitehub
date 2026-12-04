@@ -53,7 +53,6 @@ describe("auth events with real Better Auth and Node SQLite", () => {
     const app = await setup({ events: { store: createDatabaseAuthEventStore({ db: database.db }), authorize: ({ event }) => seen.push(event) > 0 } })
     const user = await app.signUp("reader")
     const request = new Request(`${origin}/api/auth/vitehub/events`, { headers: { cookie: user.cookie, origin } })
-    // The client address that the host reports makes handleAuthRequest() give Better Auth another Request.
     Object.defineProperty(request, "ip", { value: "192.0.2.7" })
     const event = requestEvent(request)
     expect((await handleAuthRequest(app.definition, event)).status).toBe(200)

@@ -4,28 +4,16 @@ import { writeMotionStyle } from "../registry.ts";
 import { createSpring } from "../spring.ts";
 import type { Spring } from "../spring.ts";
 
-/*
- * A panel opens beside the page (docs/design/motion.md): a sidebar that a person opens to show its labels gets wider, and
- * the page next to it makes room. Its width follows a spring (420, 30), the one of the prototype's panels, from the old
- * width to the new one.
- *
- * The panel sets `data-motion-panel`, and its stylesheet gives it a width for each value of one of its state attributes,
- * such as `[data-open]`. The effect writes `width` inline only while the spring moves.
- */
-
 interface Resize {
   spring: Spring;
-  /** The padding and the border that `width` does not count, for a `content-box` panel. */
   frame: number;
 }
 
-// The prototype's panels spring to their new width with these numbers.
 const resizeSpring = { stiffness: 420, damping: 30 };
 const panelSelector = "[data-motion-panel]";
 const resizes = new WeakMap<HTMLElement, Resize>();
 const widths = new WeakMap<HTMLElement, number>();
 const tracking = new WeakMap<HTMLElement, number>();
-// The spring counts in hundreds of pixels, so it settles when the width is still to the eye, as a spring from 0 to 1 does.
 const unit = 100;
 
 function stopResize(element: HTMLElement): void {
@@ -123,10 +111,8 @@ export const panel: MotionEffect = {
       resizes.set(element, resize);
     }
     resize.frame = frameOf(element);
-    // A spring that still moves keeps its speed toward the new width, so a fast second toggle never jumps.
     if (!resize.spring.active) resize.spring.set(from / unit);
     resize.spring.to(to / unit);
-    // The first frame of the spring comes with the next paint. Until then the panel keeps its old width.
     if (resize.spring.active) write(element, resize);
   },
 };

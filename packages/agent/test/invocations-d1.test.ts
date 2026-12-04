@@ -30,7 +30,6 @@ describe("D1 Agent Invocation store", () => {
   let database: AgentInvocationD1Database
   let tablePrefix: string
   let sequence = 0
-  // beforeEach applies the schema, so most tests count only the store's own batches.
   const store = (options: Partial<D1AgentInvocationStoreOptions> = {}) => createD1AgentInvocationStore({ database, migrate: false, tablePrefix, ...options })
 
   beforeAll(async () => {
@@ -67,7 +66,6 @@ describe("D1 Agent Invocation store", () => {
     await expect(journal.list({ limit: 0 })).rejects.toMatchObject({ code: "AGENT_R0919" })
     await expect(journal.list({ cursor: "01" })).rejects.toMatchObject({ code: "AGENT_R0920" })
     await expect(journal.list({ search: "x".repeat(257) })).rejects.toMatchObject({ code: "AGENT_R0921" })
-    // SAFETY: D1 previously had no diagnostic for a non-string search; use the shared code.
     await expect(journal.list({ search: 1 } as unknown as AgentInvocationListOptions)).rejects.toMatchObject({ code: "AGENT_R0619" })
   })
 
@@ -383,7 +381,6 @@ describe("D1 Agent Invocation store", () => {
       await journal.context.traceLog!.append({ name: "agent.invocation.finish", type: "run" })
     }
     finally { await journal.finish("completed") }
-    // Large local D1 round trips can use the journal's bounded background terminal recovery.
     await vi.waitFor(async () => {
       expect((await invocations.getByRunId("large-content"))?.status).toBe("completed")
     }, { timeout: 15_000 })
@@ -418,9 +415,6 @@ describe("D1 Agent Invocation store", () => {
     await journal.create(invocation("appends"))
     await journal.claim("appends", "live-owner", 30_000)
     const claim = await journal.getClaimToken("appends")
-    // Concurrent D1 writes retry revision conflicts through Miniflare RPC. Allow
-    // those round trips on busy CI workers; this test checks evidence and claims,
-    // rather than the default store operation deadline.
     const access = () => defineAgentInvocations({ store: store(), storeTimeoutMs: 10_000 })
     await Promise.all(Array.from({ length: 4 }, (_, index) => access().appendObservation(
       "appends", { name: "report.delivered", type: "run", timestamp }, { id: `report:${index}` },
@@ -503,12 +497,10 @@ describe("D1 Agent Invocation store", () => {
     const table = `${tablePrefix}invocations`
     const day = 24 * 60 * 60 * 1000
     const terminalCount = async () => (await d1.prepare(`SELECT count(*) AS count FROM ${table} WHERE status IN ('completed', 'failed', 'cancelled')`).first<{ count: number }>())?.count
-    // 20 expired terminal records, 50 running records, and 10,050 recent terminal records.
     await d1.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10120)
       INSERT INTO ${table} (id, status, agent_name, search, summary, updated_at, record)
       SELECT 'seed-' || i, CASE WHEN i % 200 = 0 THEN 'running' WHEN i % 3 = 0 THEN 'failed' ELSE 'completed' END, 'seed', '', '{}',
         CASE WHEN i <= 20 THEN ? ELSE ? END, '{}' FROM n`).bind(new Date(Date.now() - 40 * day).toISOString(), timestamp).run()
-    // Newer active records must not add reads to the terminal cutoff scan.
     await d1.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000)
       INSERT INTO ${table} (id, status, agent_name, search, summary, updated_at, record)
       SELECT 'active-' || i, CASE WHEN i % 2 = 0 THEN 'running' ELSE 'pending' END, 'seed', '', '{}', ?, '{}' FROM n`).bind(timestamp).run()
@@ -516,14 +508,12 @@ describe("D1 Agent Invocation store", () => {
     const invocations = defineAgentInvocations({ store: journal })
     const random = vi.spyOn(Math, "random")
     try {
-      // Most writes run only the age limit, which reads the expired rows it deletes.
       random.mockReturnValue(0.99)
       expect(await readsOf(() => journal.create(invocation("run")))).toBeLessThan(200)
       expect(await terminalCount()).toBe(10_050)
       expect(await readsOf(() => journal.update("run", { status: "completed", timestamp }))).toBeLessThan(100)
       expect(await terminalCount()).toBe(10_051)
 
-      // The sampled count limit reads about maxRecords rows and keeps the newest 10,000 terminal records.
       random.mockReturnValue(0)
       expect(await readsOf(() => journal.create(invocation("sampled")))).toBeLessThan(10_500)
       expect(await terminalCount()).toBe(10_000)
@@ -536,7 +526,6 @@ describe("D1 Agent Invocation store", () => {
       expect(await readsOf(() => invocations.prune())).toBeLessThan(10_500)
       expect(await readsOf(() => invocations.prune({ olderThanMs: 30 * day }))).toBeLessThan(100)
 
-      // A missing cutoff must stop at the last terminal row, even in an active-heavy journal.
       await d1.prepare(`DELETE FROM ${table} WHERE status IN ('completed', 'failed', 'cancelled') AND id != 'run'`).run()
       expect(await terminalCount()).toBe(1)
       expect(await readsOf(() => journal.create(invocation("below-limit")))).toBeLessThan(100)

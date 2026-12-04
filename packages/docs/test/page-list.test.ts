@@ -81,7 +81,6 @@ describe("PageList", () => {
     expect(html).not.toContain("kv_b0001")
     expect(html).not.toContain("/docs/kv/api")
     expect(html).not.toContain("data-icon")
-    // The group heading is already the page's own heading.
     expect(html).not.toContain("Runtime errors")
   })
   it("lists a panel's Overview but not the pages inside the panel", async () => {

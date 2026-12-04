@@ -11,8 +11,6 @@ const packedManifestSchema = object({
   peerDependenciesMeta: optional(record(string(), object({ optional: optional(boolean()) }))),
 })
 
-// Follow installed dependencies so an unpublished version never falls back to npm.
-// Optional peers stay absent unless the consumer explicitly selects them.
 export async function packedWorkspacePackages(workspaceRoot: string, names: readonly string[]): Promise<string[]> {
   const packages = new Set(names)
   for (const name of packages) {
@@ -39,7 +37,6 @@ export async function syncPackedWorkspaceDependencies(
 ): Promise<void> {
   const consumerManifestPath = join(consumerRoot, "package.json")
   const consumerManifest = JSON.parse(await readFile(consumerManifestPath, "utf8"))
-  // Temporary consumers must not inherit the machine's default package manager.
   consumerManifest.packageManager ??= JSON.parse(await readFile(join(workspaceRoot, "package.json"), "utf8")).packageManager
   const overrides: string[] = []
 

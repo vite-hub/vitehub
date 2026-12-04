@@ -1,5 +1,3 @@
-// Average color of an image: a transformer scales it to a 1×1 PNG, and this module reads that pixel.
-// Inflating with DecompressionStream keeps it portable across Node, Workers, and browsers.
 import type { BlobImageTransformer } from "./types.ts"
 
 function u32(bytes: Uint8Array, offset: number): number {
@@ -43,7 +41,6 @@ export async function readFirstPngPixel(bytes: Uint8Array): Promise<string | und
     joined.set(chunk, position)
     position += chunk.length
   }
-  // Byte 0 is the scanline filter. Every filter leaves the first pixel of the first row unchanged.
   const pixel = (await inflate(joined)).subarray(1)
   switch (colorType) {
     case 0:

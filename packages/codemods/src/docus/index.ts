@@ -22,7 +22,6 @@ import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from 
 
 const layerName = "docus"
 const docsModule = "@vite-hub/docs/nuxt"
-/** `@vite-hub/docs` peers, at the ranges it supports. `nuxt` and `vue` stay as the app has them. */
 const docsPeers: Record<string, string> = {
   "@comark/html": "^0.9.0",
   "@comark/vue": "^0.9.0",
@@ -33,7 +32,6 @@ const docsPeers: Record<string, string> = {
 }
 const guide = "https://vitehub.dev/docs/docs-site"
 
-/** Docus app config keys and what happens to them. `seo`, `socials`, and `github` move. */
 const appConfigFollowUps: Record<string, string> = {
   header: "Set the site name and logo with docs.site.name and docs.site.logo.",
   toc: "The outline has a fixed title. Hide it on one page with toc: false in the frontmatter.",
@@ -41,7 +39,6 @@ const appConfigFollowUps: Record<string, string> = {
   assistant: "Turn the docs assistant on with docs.assistant.",
 }
 
-/** The `extends` entry of the Docus layer. */
 function docusEntry(config: NuxtConfigFile): { property: Node, element?: Node, only: boolean } | undefined {
   const property = findProperty(config.root, "extends")
   if (!property) return undefined
@@ -84,7 +81,6 @@ function renderOptions(options: DocsOptions, style: CodeStyle, indent: string): 
   return `docs: {\n${lines.map(text => `${inner}${text}`).join("\n")}\n${indent}}`
 }
 
-/** Reads the Docus keys of app.config and plans their removal. */
 async function readAppConfig(cwd: string, options: DocsOptions, followUps: FollowUp[]): Promise<FileEdit | undefined> {
   const [file] = await glob(["app/app.config.{ts,mts,js,mjs}", "app.config.{ts,mts,js,mjs}"], { cwd })
   if (!file) return undefined
@@ -154,7 +150,6 @@ async function readAppConfig(cwd: string, options: DocsOptions, followUps: Follo
       for (const child of object.properties) {
         const name = child.type === "ObjectProperty" ? keyName(child.key, child.computed) : undefined
         const to = child.type === "ObjectProperty" ? literalValue(child.value) : undefined
-        // The GitHub link comes from docs.github.
         if (name === "github" && githubRepo && (to === githubRepo || to === `https://github.com/${githubRepo}`)) continue
         const url = name === "github" && typeof to === "string" && /^[\w.-]+\/[\w.-]+$/.test(to) ? `https://github.com/${to}` : to
         if (!name || typeof url !== "string" || !/^https?:\/\//.test(url)) {
@@ -215,7 +210,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
   }
   else editor.removeItem(entry.element!)
 
-  // Site options.
   const options: DocsOptions = { site: {}, socials: [] }
   const site = findProperty(config.root, "site")
   const siteObject = site && staticOptionsObject(site.value)
@@ -260,7 +254,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
   }
   if (findProperty(config.root, "docs")) throw codemodError(`${config.fileName} already sets docs. Merge the @vite-hub/docs options by hand.`)
 
-  // Module and options.
   const rootEntries: string[] = []
   const modules = objectPropertyArray(config.root, "modules")
   const moduleText = quoteString(docsModule, style)
@@ -285,7 +278,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
   assertModuleRemoved(config.fileName, configAfter, layerName, "@nuxt/content")
   edits.unshift({ path: config.fileName, before: config.code, after: configAfter })
 
-  // Content.
   const contentDir = "content"
   if (!existsSync(join(cwd, contentDir))) throw codemodError(`${contentDir}/ does not exist. Docus reads its pages from content/.`)
   const [customConfig] = await glob(["content.config.*", "app/content.config.*"], { cwd })
@@ -322,7 +314,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
       routes.add(route)
     }
   }
-  // Each numbered folder gets its order in `.navigation.yml`.
   const folders = new Map<string, number>()
   for (const file of files) {
     const segments = file.split("/").slice(0, -1)
@@ -385,7 +376,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
   }
 }
 
-/** Detects `extends: ['docus']` in nuxt.config, or a `docus` dependency. */
 async function detect({ cwd }: CodemodContext) {
   try {
     const config = await readNuxtConfig(cwd)

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest"
 
 import { toRawMarkdown, type RawMarkdownOptions } from "../src/raw.ts"
 
-// The site serves raw pages from one origin, so most cases check absolute links against it.
 function convert(source: string, options: RawMarkdownOptions = {}): string {
   return toRawMarkdown(source, { siteUrl: "https://vitehub.dev", ...options })
 }

@@ -84,7 +84,6 @@ describe("routeRuleRedirects", () => {
     }, "/")
     expect(lines).toEqual(["/kept /still-here 301", "/kept/ /still-here 301"])
     expect(skipped.map(({ route }) => route).sort()).toEqual(["/**", "/docs/**", "/files/*.pdf", "/legacy", "/promo", "/shop", "/team/**", "/team/jobs", "GET /login"])
-    // Nitro adds the query of the request to the target's query. Cloudflare would drop it.
     expect(skipped.find(({ route }) => route === "/promo")?.reason).toContain("query")
     expect(skipped.find(({ route }) => route === "/team/**")?.reason).toContain("`/team/jobs`")
   })

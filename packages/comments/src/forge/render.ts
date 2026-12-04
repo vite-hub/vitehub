@@ -19,7 +19,6 @@ export function unlinked(text: string): string {
   return text.replace(/@(?=[\w-])/g, "@\u2060").replace(/#(?=\d)/g, "#\u2060")
 }
 
-/** A thread number as people say it, "#3", that GitHub does not link to issue 3. */
 function number(thread: CommentThread): string {
   return `#\u2060${thread.n}`
 }
@@ -28,27 +27,21 @@ function quote(text: string): string {
   return text.split("\n").map(line => `> ${line}`).join("\n")
 }
 
-/** Comment text is plain text in the preview; keep it literal in GitHub Markdown too. */
 function plainText(text: string): string {
-  // Escaping colons and www dots also disables GFM's bare URL links. An entity at the start of an indented
-  // line keeps its whitespace as text instead of opening a code block, including inside an app quote.
   return unlinked(text).replace(/&/g, "&amp;").replace(/[\\`*_{}[\]<>#+=!:|~-]/g, "\\$&")
     .replace(/\b(www)\./gi, "$1\\.")
     .replace(/^(\s*\d+)([.)])(?=\s)/gm, "$1\\$2")
     .replace(/^[ \t]/gm, char => char === "\t" ? "&#9;" : "&#32;")
 }
 
-/** One line for a Markdown table cell. */
 function cell(text: string): string {
   return plainText(text).replace(/\s+/g, " ").trim()
 }
 
-/** A code span for a Markdown table cell. GitHub shows `&lt;` in a code span as typed, so only pipes are escaped. */
 function code(text: string): string {
   return `\`${text.replace(/\s+/g, " ").replace(/\|/g, "\\|").replace(/`/g, "'").trim()}\``
 }
 
-/** The first sentence of a comment, at most 100 characters. */
 function headline(body: string): string {
   const first = body.trim().split(/(?<=[.!?])\s/, 1)[0] ?? ""
   return first.length > 100 ? `${first.slice(0, 99).trimEnd()}…` : first
@@ -58,7 +51,6 @@ function authorName(comment: CommentMessage): string {
   return unlinked(`${comment.author.name ?? comment.author.id}${comment.author.guest ? " (guest)" : ""}`)
 }
 
-/** The page of a thread: the subject of a page thread. */
 function pageOf(thread: CommentThread): string {
   return thread.subject.id
 }

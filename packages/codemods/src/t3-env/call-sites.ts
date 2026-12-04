@@ -25,7 +25,6 @@ const outsideFolders = new Set(["scripts", "script", "test", "tests", "e2e", "bi
 
 export function classify(file: string): FileContext {
   const segments = file.split("/")
-  // Local modules belong to the app or layer root. Runtime folders may also be named `modules`.
   let root = 0
   while (segments[root] === "layers" && segments[root + 1] && segments[root + 2]) root += 2
   if (outsideFolders.has(segments[root] ?? "") || segments[root] === "modules" || /^nuxt\.config\.[cm]?[jt]s$/.test(segments.at(-1) ?? "")) return "outside"
@@ -35,7 +34,6 @@ export function classify(file: string): FileContext {
   return "shared"
 }
 
-/** Strips the extension and a trailing `/index` so that import specifiers and files compare. */
 function normalize(path: string): string {
   return path.replace(/\.(?:[cm]?[jt]sx?)$/, "").replace(/\/index$/, "")
 }

@@ -65,7 +65,6 @@ export function hasAgentTraceLog(context: { runtime: ResolvedAgentRuntimeContext
   return Boolean(context.runtime.traceLog)
 }
 
-/** Attachment callbacks and bytes belong to transport/storage, not trace snapshots. */
 function traceMessages(messages: Message[]): Message[] {
   return messages.map(message => ({
     ...message,
@@ -84,7 +83,6 @@ function traceMessages(messages: Message[]): Message[] {
   }))
 }
 
-/** The message that started the run: the one with the run's message ID, else the last user message. */
 function triggerMessage(context: AgentTraceContext): Message | undefined {
   const messages = context.input.messages
   if (!messages?.length) return
@@ -110,7 +108,6 @@ function invocationAttributes(
     "channel.delivery.source.id": context.runtime.channelDelivery?.sourceId,
     "input.replay.version": 5,
     "input.hasInvoker": replayProvenance.hasInvoker,
-    // A resolver-derived invoker without a selected profile cannot be reconstructed by a rerun.
     "input.hasResolvedInvoker": (hasResolvedAgentInvokerInput(context.input) || hasResolverDerivedAgentInvoker(context.context))
       && !hasReplayableAgentInvokerProfile(context.context),
     "input.hasContext": replayProvenance.hasContext,
@@ -269,7 +266,6 @@ function streamTitle(event: StreamEvent): string | undefined {
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
-  // SAFETY: Trace normalization establishes the asserted telemetry event contract.
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
@@ -583,9 +579,7 @@ export async function traceAgentStreamEvent<TRuntimeConfig extends AgentRuntimeC
   context: AgentTraceContext<TRuntimeConfig>,
   event: unknown,
 ): Promise<void> {
-  // SAFETY: Trace normalization establishes the asserted telemetry event contract.
   if (!event || typeof event !== "object" || typeof (event as { type?: unknown }).type !== "string") return
-  // SAFETY: Trace normalization establishes the asserted telemetry event contract.
   const streamEvent = event as StreamEvent
   const title = streamTitle(streamEvent)
   if (title) {
@@ -601,7 +595,6 @@ export async function traceAgentStreamEvent<TRuntimeConfig extends AgentRuntimeC
     await traceAgentEvent(context, dataEvent)
     return
   }
-  // SAFETY: Trace normalization establishes the asserted telemetry event contract.
   const names = {
     "approval-decision": "agent.approval.decision",
     "approval-request": "agent.approval.request",
@@ -614,7 +607,6 @@ export async function traceAgentStreamEvent<TRuntimeConfig extends AgentRuntimeC
     "text-delta": "agent.message.delta",
     usage: "agent.usage.recorded",
   } as const
-  // SAFETY: Trace normalization establishes the asserted telemetry event contract.
   const name = Object.hasOwn(names, streamEvent.type) ? names[streamEvent.type as keyof typeof names] : undefined
   if (!name) return
 
@@ -641,7 +633,6 @@ function createStreamTraceTiming<TRuntimeConfig extends AgentRuntimeConfig>(cont
         await traceAgentStreamEvent(context, event)
       }
       finally {
-        // Callers await tracing before observing the next provider event.
         tracingMs += Math.max(0, Date.now() - startedAt)
       }
     },
@@ -732,7 +723,6 @@ export function traceAgentStreamEvents<TRuntimeConfig extends AgentRuntimeConfig
         // SAFETY: The runtime guard establishes the stream event shape used by tracing.
         await timing.trace(timing.track(event as StreamEvent))
       }
-      // SAFETY: Trace normalization establishes the asserted telemetry event contract.
       yield event as StreamEvent
     }
   })()
@@ -742,7 +732,6 @@ function valueFromPath(value: unknown, path: string[]): unknown {
   let current = value
   for (const key of path) {
     if (!current || typeof current !== "object") return undefined
-    // SAFETY: Trace normalization establishes the asserted telemetry event contract.
     current = (current as Record<string, unknown>)[key]
   }
   return current

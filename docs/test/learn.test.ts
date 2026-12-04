@@ -33,11 +33,9 @@ describe("Learn", () => {
       runnable: [{ path: "/learn/kv", lesson: "/docs/start/kv" }, { path: "/learn/agent", lesson: "/docs/start/agent" }],
       facts: { "/docs/start/kv": { steps: 3, minutes: 10 } },
     });
-    // Browser tutorials keep the order of the runnable list and open on Learn.
     expect(catalog.browser.map(entry => entry.to)).toEqual(["/learn/kv", "/learn/agent"]);
     expect(catalog.browser[0]).toMatchObject({ steps: 3, minutes: 10 });
     expect(catalog.projects.map(entry => entry.to)).toEqual(["/docs/agents/chat"]);
-    // A page without facts still shows a time, and hidden or non-tutorial pages stay out.
     expect(catalog.quickstarts).toEqual([
       { product: "Agents", icon: "i-Agents", entries: [expect.objectContaining({ to: "/docs/agents/sandbox", minutes: 5 })] },
       { product: "Queue", icon: "i-Queue", entries: [expect.objectContaining({ to: "/docs/queue/get-started" })] },
@@ -49,7 +47,6 @@ describe("Learn", () => {
   });
 
   it("reads facts for every runnable tutorial from the docs content", async () => {
-    // The docs module reads these facts from each `layout: tutorial` page of the manifest.
     const facts = async (page: string) => {
       const markdown = await readFile(resolve(docsRoot, `content${page}.md`), "utf8");
       expect(markdown, page).toMatch(/^layout:\s*tutorial\s*$/m);

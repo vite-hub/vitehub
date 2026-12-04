@@ -7,7 +7,6 @@ import { expect, it, vi } from "vitest"
 vi.mock("../src/console/runtime/client/request", () => ({ requestConsole: vi.fn(async () => { throw new Error("The Console handler threw an error.") }) }))
 vi.mock("../src/console/runtime/client/sections", () => ({ loadConsoleNavigation: vi.fn(async () => undefined) }))
 vi.mock("../src/console/runtime/client/read-only", () => ({ isConsoleSectionReadOnly: vi.fn(async () => false) }))
-// These components import Nuxt UI composables, which need a Nuxt or Vite app. The page's own template is under test.
 vi.mock("../src/console/runtime/components/console-frame.vue", () => ({ default: { template: "<div><slot /></div>" } }))
 vi.mock("../src/console/runtime/components/console-search.vue", () => ({ default: {} }))
 vi.mock("../src/console/runtime/components/console-state.vue", async () => {

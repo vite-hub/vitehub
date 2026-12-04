@@ -28,7 +28,6 @@ const legacyGuest = { id: ada.id, name: "Guest Ada", image: "/guest.png", guest:
 const migratedGuest = { ...legacyGuest, id: `guest:${legacyGuest.id}` }
 const context = { url: "https://example.com/pricing", components: [{ name: "PricingCard" }] }
 
-/** A Database with the tables of the live-site model and threads that it wrote. */
 async function liveDatabase() {
   const client = createClient({ url: ":memory:" })
   clients.push(client)
@@ -50,10 +49,8 @@ async function liveDatabase() {
   await comment("c4", "t3", "On the doc", ada)
   await thread("t4", "pages", 4, "/guest", anchor, { author: legacyGuest })
   await comment("c5", "t4", "A guest with a signed-in person's id", legacyGuest)
-  // The scope handed out number 5 before its thread went away.
   await client.execute("INSERT INTO vitehub_comment_scope_counters (scope, last_number) VALUES ('pages', 5), ('drop:42', 1)")
   await client.execute("INSERT INTO vitehub_comment_forge (id, thread_id, repository, pull_request, remote_id, updated_at) VALUES ('c1', 't1', 'acme/site', 7, '99', 100)")
-  // SAFETY: libSQL implements the batch contract of the Database runtime.
   return { client, db: drizzle({ client }) as unknown as CommentsDatabase }
 }
 
@@ -96,10 +93,8 @@ async function expectMigrated(db: CommentsDatabase) {
   }
   const [, drop] = await comments.get("t3")
   expect(drop).toMatchObject({ scope: "drop:42", n: 1, subject: { kind: "drop", id: "42" }, anchor: { kind: "page" }, metadata: { dropId: "42", version: 2, quote: null } })
-  // Numbers continue after the highest one that each scope handed out, also on the new kinds of subject.
   expect((await comments.create({ page: "/", anchor, body: "New", author: ada }))[1]?.n).toBe(6)
   expect((await comments.create({ subject: { kind: "drop", id: "42" }, body: "New", author: ada }))[1]?.n).toBe(2)
-  // A pull request link names a message, so it follows the message.
   expect((await comments.getByMessage("c1"))[1]?.id).toBe("t1")
   return comments
 }
@@ -112,14 +107,13 @@ describe("migrateComments", () => {
     if (migration === "runtime") await migrateComments(db)
     else {
       for (const folder of ["20261103111846_comments_one_model", "20261109045320_comments_request_id"]) {
-        await client.executeMultiple(readFileSync(new URL(`../../../playground/content/server/databases/content/migrations/${folder}/migration.sql`, import.meta.url), "utf8").replaceAll("--> statement-breakpoint", ""))
+        await client.executeMultiple(readFileSync(new URL(`./fixtures/live-site-migrations/${folder}/migration.sql`, import.meta.url), "utf8").replaceAll("--> statement-breakpoint", ""))
       }
     }
     const comments = defineComments({ subjects })
     installComments(comments, { database: db })
     expect((await comments.get("custom"))[1]).toMatchObject({ scope: "site", n: 1, subject: { kind: "site", id: "/custom" } })
     expect((await comments.get("t1"))[1]).toMatchObject({ scope: "site", n: 9, subject: { kind: "page", id: "/pricing" }, messages: [{ id: "c1" }, { id: "c2" }] })
-    // The deleted pages#5 still reserves its number after the offset of eight.
     expect((await comments.create({ page: "/", body: "Next", author: ada }))[1]?.n).toBe(14)
     expect((await client.execute("SELECT number FROM vitehub_comment_threads_live WHERE id = 't1'")).rows[0]?.number).toBe(1)
   })
@@ -171,7 +165,6 @@ describe("migrateComments", () => {
       "CREATE TABLE vitehub_comment_counters (scope text PRIMARY KEY NOT NULL, next integer NOT NULL);",
       "INSERT INTO vitehub_comment_threads VALUES ('t', 'site', 1, 'page', '/', '{\"kind\":\"page\"}', 'open', NULL, NULL, 'ada', 'Ada', NULL, NULL, 1, 1);",
     ].join("\n"))
-    // SAFETY: libSQL implements the batch contract of the Database runtime.
     const db = drizzle({ client }) as unknown as CommentsDatabase
     expect(await commentsSchemaState(db)).toEqual({ state: "outdated", missing: ["metadata", "context", "revision", "request_id"] })
     expect((await migrateComments(db)).from).toBe("outdated")
@@ -186,7 +179,6 @@ describe("migrateComments", () => {
   it("leaves an empty Database to the tables of the build", async () => {
     const client = createClient({ url: ":memory:" })
     clients.push(client)
-    // SAFETY: libSQL implements the batch contract of the Database runtime.
     const db = drizzle({ client }) as unknown as CommentsDatabase
     expect(await migrateComments(db)).toEqual({ from: "empty", statements: [] })
     expect((await client.execute("SELECT name FROM sqlite_master")).rows).toEqual([])
@@ -225,10 +217,10 @@ describe("migrateComments", () => {
 })
 
 describe("the custom migration of a ViteHub Database", () => {
-  const migrations = new URL("../../../playground/content/server/databases/content/migrations/", import.meta.url)
+  const migrations = new URL("./fixtures/live-site-migrations/", import.meta.url)
   const migration = (folder: string) => readFileSync(new URL(`${folder}/migration.sql`, migrations), "utf8")
 
-  it.each([ada, guest, legacyGuest])("moves authors %j from the playground's live-site migrations", async (author) => {
+  it.each([ada, guest, legacyGuest])("moves authors %j from the live-site migrations of an old Comments app", async (author) => {
     const client = createClient({ url: ":memory:" })
     clients.push(client)
     for (const name of ["20261023103000_comments", "20261026080000_comments_context", "20261027080000_comments_scope", "20261027200000_comments_scope_counters"]) {
@@ -239,7 +231,6 @@ describe("the custom migration of a ViteHub Database", () => {
     for (const folder of ["20261103111846_comments_one_model", "20261109045320_comments_request_id"]) {
       await client.executeMultiple(migration(folder).replaceAll("--> statement-breakpoint", ""))
     }
-    // SAFETY: libSQL implements the batch contract of the Database runtime.
     const db = drizzle({ client }) as unknown as CommentsDatabase
     expect((await commentsSchemaState(db)).state).toBe("current")
     const comments = defineComments()

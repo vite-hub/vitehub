@@ -3,7 +3,6 @@ import { useDocsConfig } from "./docs"
 
 import type { DocsAppPage, DocsSection } from "@vite-hub/docs"
 
-/** Icons of pages and sections in the rail, the sidebar, and the catalog, after the `icons` options apply. */
 export function useDocsIcons() {
   const { icons } = useDocsConfig()
   return {

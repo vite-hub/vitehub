@@ -15,11 +15,9 @@ describe("Blob access", () => {
     const base = await mkdtemp(join(tmpdir(), "vitehub-blob-access-"))
     try {
       setBlobRuntimeConfig({ serve: { access: "public", route: "/_vitehub/blob", store: "default" }, store: { base, driver: "fs" } })
-      // JavaScript callers can still pass the removed option.
       const options = { access: "private", contentType: "text/plain" } as BlobPutOptions
       await expect(blob.put("invoices/1.txt", "secret", options)).rejects.toMatchObject({ code: "BLOB_R0045" })
 
-      // Nothing was written, so the public route has nothing to send.
       const response = await blob.serve(new Request("http://localhost/_vitehub/blob/invoices/1.txt"), "invoices/1.txt")
       expect(response.status).toBe(404)
     }

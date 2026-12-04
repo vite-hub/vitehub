@@ -5,18 +5,9 @@ import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
 import ConsoleState from "./console-state.vue";
 
-/**
- * A list of records in a detail panel, such as the activity of a credential or the grants and approvals of a
- * Connection. It owns the frame that these lists share: a short description with a Refresh button, a compact error,
- * the empty state, a divided list with one `#item` slot per row, and a Load older button. The caller loads the items.
- * - `refresh` shows the Refresh button, and `more` with `hasMore` shows Load older.
- * - The `#notices` slot sits under the error, for a status line such as "Access saved.".
- * - The default slot comes after the list, for paging, a second list, or a form.
- */
 const props = withDefaults(
   defineProps<{
     description: string;
-    /** Shown when the list has no items, nothing loads, and no error shows. */
     emptyTitle: string;
     emptyDescription?: string;
     emptyIcon?: string;
@@ -25,7 +16,6 @@ const props = withDefaults(
     hasMore?: boolean;
     items: readonly T[];
     itemKey: (item: T) => string;
-    /** The accessible name of the list, when the panel has more than one. */
     label?: string;
     loading?: boolean;
     more?: () => unknown;

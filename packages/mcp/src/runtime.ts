@@ -8,6 +8,7 @@ import { mcpErrorDiagnostics } from "./error-diagnostics.ts"
 import type { McpContentBlock, McpPrompt, McpPromptArgument, McpPromptResult, McpResource, McpResourceContents, McpSecurityScheme, McpServerInfo, McpTool, McpToolCallContext, McpToolResult } from "@vite-hub/internal/runtime/mcp-server"
 import type { H3Event } from "h3"
 import type { McpHooks, McpPromptDefinition, McpResourceDefinition, McpResourceValue, McpServerInfoOptions, McpToolCaller, McpToolContext, McpToolDefinition, McpToolHandlerContext } from "./index.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 /** What `verifyMcpRequest()` of `vite-hub/auth/mcp` returns. */
 export type McpVerifyResult = readonly [{ code: string, message: string }, undefined] | readonly [undefined, McpToolCaller]
@@ -47,10 +48,6 @@ export interface McpHandlerOptions {
 }
 
 const defaultInstructions = "This is the MCP server of the app. Each tool says what it does. A failed call says what went wrong."
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-}
 
 function isContentBlock(value: unknown): value is McpContentBlock {
   return isRecord(value) && typeof value.type === "string"

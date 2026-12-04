@@ -1,7 +1,6 @@
 import type { AccessAuthorizationContext, ViteHubContext } from "@vite-hub/runtime"
 import type { AuthDefinition, AuthRequestInput, ViteHubAuth } from "./types.ts"
 
-// The Vite plugin resets this state without loading Better Auth. Keep this module free of provider imports.
 const authRuntimeStateKey = Symbol.for("vitehub.auth.runtime")
 
 export type AuthRuntimeEnvResolver = (event?: ViteHubContext) => Record<string, unknown>

@@ -1,12 +1,10 @@
 import { createAuthClient as createBetterAuthClient } from "better-auth/vue"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-// Better Auth's real Vue client. Only the network and the browser are stand-ins.
 const { createAuthClient, loadAuthClient, setSessionSeedResolver, useUserSession } = await import("../src/vue.ts")
 
 const ada = { session: { id: "s", userId: "u", expiresAt: "2999-01-01T00:00:00.000Z" }, user: { id: "u", name: "Ada" } }
 
-/** A server whose answers the test releases. It records the path of every request. */
 function createServer() {
   const requests: string[] = []
   const sessionAnswers: Array<(body: unknown) => void> = []
@@ -23,7 +21,6 @@ function createServer() {
       session = ada
       return answer({ redirect: false, token: "t", user: ada.user })
     }
-    // A session read waits until the test releases it, unless the test lets the server answer at once.
     if (!server.holdReads) return answer(session)
     return new Promise<Response>((resolve, reject) => {
       init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
@@ -35,7 +32,6 @@ function createServer() {
     requests,
     holdReads: false,
     signIn: () => { session = ada },
-    /** Answers the oldest read in flight with `body`. */
     answerRead: (body: unknown) => sessionAnswers.shift()?.(body),
     sessionReads: () => requests.filter(path => path === "/get-session").length,
   }
@@ -44,7 +40,6 @@ function createServer() {
 
 const options = (server: ReturnType<typeof createServer>) => ({ baseURL: "http://localhost:3000", fetchOptions: { customFetchImpl: server.fetch as typeof fetch } })
 
-/** Lets Better Auth's timers, such as its 10 ms session signal, and its reads run. */
 async function settle(): Promise<void> {
   for (let tick = 0; tick < 5; tick++) await new Promise(resolve => setTimeout(resolve, 15))
 }
@@ -75,7 +70,6 @@ describe("a session read that started before signOut()", () => {
 
     await session.signOut(undefined, fetchOptions)
     expect(session.user.value).toBeNull()
-    // The server answers the old read after the sign-out, with the session from before it.
     server.answerRead(ada)
 
     await expect(before).resolves.toBeNull()
@@ -115,7 +109,6 @@ describe("a Better Auth client that has loaded already", () => {
     const client = await create(server)
     const session = useUserSession(client)
     await settle()
-    // Hydration with the server's session reads nothing.
     expect(server.sessionReads()).toBe(0)
 
     await session.signIn.email({ email: "ada@example.com", password: "password" })

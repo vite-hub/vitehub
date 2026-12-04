@@ -8,6 +8,7 @@ import { parseContentRef } from "./source-refs.ts"
 import type { ContentHandlerOptions } from "./read-gate.ts"
 import type { ContentSourceAllowReason } from "./source-access.ts"
 import type { ContentSourcePull, ContentSourceRefKind } from "./source-refs.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 /** The URL shape of a preview route: `/tree/<branch>/-/<path>`, `/blob/<sha>/<path>`, or `/pr/<number>/<path>`. */
 export type ContentPreviewRouteKind = "tree" | "blob" | "pr"
@@ -112,7 +113,6 @@ function isRouteKind(value: string): value is ContentPreviewRouteKind {
 const fullSha = /^[0-9a-f]{40}$/i
 const pullNumber = /^[1-9]\d{0,8}$/
 
-/** Decode one part of a URL path. Null when it does not decode, or when it holds a `/`, a `\`, or a dot part. */
 function decodePart(part: string): string | null {
   let decoded: string
   try {
@@ -147,7 +147,6 @@ export function parseContentPreviewPath(pathname: string): ContentPreviewPath | 
   if (route === "tree") {
     const separator = decoded.indexOf("-")
     if (separator < 0) {
-      // `/tree/feat/x/` is the root page of `feat/x`.
       refParts = decoded.at(-1) === "" ? decoded.slice(0, -1) : decoded
       rest = []
     }
@@ -173,7 +172,6 @@ export function parseContentPreviewPath(pathname: string): ContentPreviewPath | 
   else {
     try {
       const parsed = parseContentRef(raw)
-      // A SHA has its `/blob` URL and a pull request its `/pr` URL, so each commit view has one URL shape.
       if (parsed.kind !== "branch") return null
       ref = parsed.ref
     }
@@ -190,13 +188,11 @@ export function mayBeContentPreviewPath(pathname: string): boolean {
   return pathname.startsWith("/tree/") || pathname.startsWith("/blob/") || pathname.startsWith("/pr/")
 }
 
-/** Whether a link is a path on the same site, such as `/docs/kv` or `/docs/kv#install`, and not `//host` or a preview URL. */
 function isInternalLink(href: string, prefix: string): boolean {
   if (!href.startsWith("/") || href.startsWith("//") || href.startsWith("/\\")) return false
   return href !== prefix && !href.startsWith(`${prefix}/`) && !href.startsWith(`${prefix}?`) && !href.startsWith(`${prefix}#`)
 }
 
-/** `href` with `query`, such as a signed-link token, added before its fragment. */
 function withQuery(href: string, query: string | undefined): string {
   if (!query) return href
   const hash = href.indexOf("#")
@@ -212,10 +208,6 @@ export function previewLink(href: string, prefix: string, query?: string): strin
   return isInternalLink(href, prefix) ? withQuery(`${prefix}${href}`, query) : href
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-}
-
 /**
  * A copy of a value with the internal `href` of each Comark element under the preview prefix. A Comark element is
  * `[tag, attributes, ...children]`. The walk goes through objects and arrays, so it works on a document, a list of
@@ -228,7 +220,6 @@ export function rewriteContentLinks<T>(value: T, prefix: string, query?: string)
 }
 
 function rewrite(value: unknown, prefix: string, query: string | undefined, depth: number): unknown {
-  // Comark trees are deep, but not this deep. A cycle or a hostile value stops here.
   if (depth > 512) return value
   if (Array.isArray(value)) {
     let changed = false
@@ -236,8 +227,6 @@ function rewrite(value: unknown, prefix: string, query: string | undefined, dept
       let result = rewrite(item, prefix, query, depth + 1)
       if (index === 1 && typeof value[0] === "string" && isRecord(item) && typeof item.href === "string") {
         const href = previewLink(item.href, prefix, query)
-        // These are browser URLs, already including the preview prefix. NuxtLink must
-        // follow them directly instead of adding its preview router base again.
         const external = value[0] === "a" && (href === prefix || href.startsWith(`${prefix}/`) || href.startsWith(`${prefix}?`) || href.startsWith(`${prefix}#`))
         if (href !== item.href || (external && item.external !== true)) result = { ...(isRecord(result) ? result : item), href, ...external ? { external: true } : {} }
       }
@@ -247,7 +236,6 @@ function rewrite(value: unknown, prefix: string, query: string | undefined, dept
     return changed ? next : value
   }
   if (!isRecord(value)) return value
-  // Dates, Maps, and class instances keep their identity.
   const proto: unknown = Object.getPrototypeOf(value)
   if (proto !== Object.prototype && proto !== null) return value
   let copy: Record<string, unknown> | undefined
@@ -280,8 +268,6 @@ export function requestWithUrl(request: Request, url: string): Request {
     get(target, property) {
       if (Object.hasOwn(shadow, property)) return shadow[property]
       const value: unknown = Reflect.get(target, property, target)
-      // Methods of Request such as `json()` and `clone()` need the real Request as `this`. A host field such as
-      // `waitUntil` is an own property, which a Proxy must return as it is.
       return typeof value === "function" && property !== "constructor" && !Object.hasOwn(target, property) ? value.bind(target) : value
     },
     set(target, property, value) {
@@ -297,16 +283,12 @@ export function requestWithUrl(request: Request, url: string): Request {
   })
 }
 
-/** An application `Cache-Control` that keeps a response out of shared caches. Preview rules never loosen it. */
 const privateCache = /(?:^|[\s,])(?:private|no-store|no-cache)(?:$|[\s,=])/i
 
 /** The `Cache-Control` of a preview response. */
 export function previewCacheControl(route: ContentPreviewRouteKind, reason: ContentSourceAllowReason): string {
-  // A cookie or a signed link opened a ref that may be private. No shared cache keeps it.
   if (reason === "console" || reason === "token") return "private, no-store"
-  // A commit in the published history stays public, and its content never changes.
   if (route === "blob" && reason === "published") return "public, max-age=31536000, immutable"
-  // A branch or pull request moves, and a label or pull request state can change. `allow()` holds decisions as long.
   return "public, max-age=60"
 }
 
@@ -315,12 +297,10 @@ function responseCacheControl(own: string | null, policy: string): string {
   const original = privateCache.test(own) && !/\b(?:private|no-store)\b/i.test(own) ? `private, ${own}` : own
   const limit = Number(/max-age=(\d+)/.exec(policy)![1])
   let maxAge = false
-  // Keep application revalidation and extension directives, and cap both browser and shared-cache lifetimes.
   const bounded = original.replace(/(^|,)(\s*)(max-age|s-maxage)\s*=\s*"?(\d+)"?(?=\s*(?:,|$))/gi, (_match, separator: string, space: string, name: string, age: string) => {
     if (name.toLowerCase() === "max-age") maxAge = true
     return `${separator}${space}${name}=${Math.min(Number(age), limit)}`
   })
-  // A published Source commit does not make an arbitrary application response immutable.
   return maxAge || /\b(?:no-store|no-cache)\b/i.test(bounded) ? bounded : `${bounded ? `${bounded}, ` : ""}max-age=${limit}`
 }
 
@@ -334,20 +314,16 @@ export function previewResponse(response: Response, preview: ContentSourcePrevie
     result.headers.set("x-robots-tag", "noindex")
   }
   catch {
-    // A response from `fetch()` has immutable headers.
     result = new Response(response.body, response)
     result.headers.set("x-robots-tag", "noindex")
   }
   result.headers.append("link", `<${preview.url}>; rel="canonical"`)
   if (reason === "token") {
-    // The page's own requests, such as Nuxt data requests and links under the prefix, carry no query. The cookie keeps
-    // the link working for them, below the prefix only.
     const url = new URL(requestUrl)
     const token = url.searchParams.get(contentRefTokenParameter)
     const cookie = token ? contentRefTokenCookie(token, preview.prefix, url.protocol === "https:") : undefined
     if (cookie) result.headers.append("set-cookie", cookie)
   }
-  // An answer that `authorize` allowed depends on the user, like a cookie answer.
   const policy = gated || result.headers.has("set-cookie") ? "private, no-store" : previewCacheControl(preview.route, reason)
   result.headers.set("cache-control", responseCacheControl(result.headers.get("cache-control"), policy))
   const location = result.headers.get("location")
@@ -386,10 +362,8 @@ export interface ContentPreviewRoutesPluginOptions extends ContentHandlerOptions
   app?: ContentPreviewAppConfig
 }
 
-/** Make `app.baseURL` and `app.cdnURL` follow the preview of the current request. */
 function scopeAppBase(app: ContentPreviewAppConfig, current: () => ContentSourcePreview | null): void {
   let { baseURL, cdnURL } = app
-  // A relative base, such as `./`, resolves in the browser against the preview URL already.
   const preview = () => baseURL?.startsWith("/") ? current() : null
   Object.defineProperties(app, {
     baseURL: {
@@ -442,8 +416,6 @@ export function defineContentPreviewRoutesPlugin(content: ContentPreviewRoutesHo
     if (isRecord(hooks) && hooks.hook instanceof Function) {
       for (const name of ["close", "shutdown", "dispose"]) Reflect.apply(hooks.hook, hooks, [name, removeCacheBypass])
     }
-    // Nitro's fetch entry calls `nitroApp.h3.fetch()` on each request. Wrapping that method, not `nitroApp.fetch`, also
-    // reaches a server entry that took `nitroApp.fetch` before this plugin ran, as after an earlier async plugin.
     const h3 = nitroApp.h3
     const owner: Record<string, unknown> = isRecord(h3) && h3.fetch instanceof Function ? h3 : nitroApp
     const fetch = owner.fetch
@@ -451,7 +423,6 @@ export function defineContentPreviewRoutesPlugin(content: ContentPreviewRoutesHo
     owner.fetch = (request: unknown, ...rest: unknown[]) => {
       const call = (next: unknown) => Reflect.apply(fetch, owner, [next, ...rest])
       if (!(request instanceof Request)) return call(request)
-      // Most requests are not preview URLs, so they skip parsing.
       const start = request.url.indexOf("/", request.url.indexOf("//") + 2)
       if (start < 0 || !mayBeContentPreviewPath(request.url.slice(start))) return call(request)
       return (async () => {

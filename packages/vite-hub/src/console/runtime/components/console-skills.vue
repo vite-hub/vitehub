@@ -28,7 +28,6 @@ const props = defineProps<{
 const route = useRoute();
 const router = useRouter();
 const catalog = shallowRef<ConsoleSkills>();
-/** The Agents of the last catalog, so the selector stays while another Agent loads. */
 const agents = shallowRef<string[]>([]);
 const file = shallowRef<ConsoleSkillFile>();
 const loading = ref(true);
@@ -42,13 +41,11 @@ const path = computed(() => v.is(v.string(), route.query.path) ? route.query.pat
 const paths = computed(() => catalog.value?.files.map(file => file.path) ?? []);
 const skillCount = computed(() => paths.value.filter(path => skillFile.test(path)).length);
 const selectedAgent = computed(() => agent.value ?? catalog.value?.agent);
-/** A binary or oversized file has no text preview, and a retry cannot change that. */
 const noPreview = computed(() =>
   fileFailed.value instanceof ConsoleRequestError && (fileFailed.value.status === 413 || fileFailed.value.status === 415)
     ? fileFailed.value.message
     : undefined,
 );
-/** An Agent from an old link can be gone. Without its catalog there is no selector, so offer the default Agent. */
 const failedActions = computed(() =>
   agent.value && failed.value instanceof ConsoleRequestError && failed.value.status === 404
     ? [{ label: "Open the default Agent", onClick: () => void router.replace({ query: {} }) }]
@@ -68,7 +65,6 @@ async function loadFile() {
   fileRequest?.abort();
   fileFailed.value = undefined;
   fileLoading.value = false;
-  // A refresh keeps the open file until the new content arrives.
   if (file.value?.path !== path.value) file.value = undefined;
   if (!path.value || !selectedAgent.value) return;
   const controller = new AbortController();
@@ -94,7 +90,6 @@ async function loadCatalog() {
   catalogRequest = controller;
   loading.value = true;
   failed.value = undefined;
-  // Another Agent has other files. A refresh of the same Agent keeps its tree until the new catalog arrives.
   if (agent.value !== catalog.value?.agent) {
     catalog.value = undefined;
     file.value = undefined;
@@ -106,10 +101,8 @@ async function loadCatalog() {
     if (controller.signal.aborted) return;
     catalog.value = result;
     agents.value = result.agents;
-    // The URL names the Agent and the file, so links, Back, and Refresh keep this catalog.
     const selected = path.value ?? (result.files.find(file => skillFile.test(file.path)) ?? result.files[0])?.path;
     if (agent.value !== result.agent || path.value !== selected) {
-      // The watcher opens the file. The URL then names the Agent of this catalog, so the catalog does not load again.
       await router.replace({ query: { ...route.query, agent: result.agent, path: selected } });
       return;
     }

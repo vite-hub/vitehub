@@ -7,7 +7,6 @@ import { createRouter, createWebHistory, RouterView } from "vue-router"
 
 import { AutoForm } from "@vite-hub/forms/vue"
 
-// SAFETY: This test runs in happy-dom, whose window is the global scope.
 const { document, history, location } = globalThis as unknown as Pick<Window, "document" | "history" | "location">
 
 describe("AutoForm result cleanup with Vue Router", () => {

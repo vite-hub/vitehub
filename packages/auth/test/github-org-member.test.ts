@@ -4,7 +4,6 @@ import { checkGitHubOrgMember } from "../src/index.ts"
 
 import type { GitHubOrgMemberOptions } from "../src/index.ts"
 
-/** `true` when `checkGitHubOrgMember()` confirms the membership. */
 const isGitHubOrgMember = async (token: string | undefined, org: string, options?: GitHubOrgMemberOptions) => !(await checkGitHubOrgMember(token, org, options))[0]
 
 function stubMembership(respond: () => Response | Promise<Response>) {

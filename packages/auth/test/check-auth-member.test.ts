@@ -4,7 +4,6 @@ import { checkAuthMember, resetAuth } from "../src/internal/server.ts"
 
 const db = vi.hoisted(() => ({ account: [] as Array<Record<string, unknown>>, session: [] as Array<Record<string, unknown>>, user: [] as Array<Record<string, unknown>>, verification: [] as Array<Record<string, unknown>> }))
 
-// The app's discovered Definition, which `checkAuthMember()` reads.
 vi.mock("#vitehub/auth/definition", async () => {
   const { memoryAdapter } = await import("better-auth/adapters/memory")
   const { admin } = await import("better-auth/plugins")
@@ -19,7 +18,6 @@ function addUser(id: string, email: string, options: { emailVerified?: boolean, 
   if (options.github) db.account.push({ id: `account-${id}`, userId: id, providerId: "github", accountId: options.github.id, accessToken: options.github.token, createdAt: now, updatedAt: now })
 }
 
-/** GitHub's membership endpoint: the token `gho_<org>` belongs to an active member of `<org>`. */
 function stubGitHubMemberships(status?: number) {
   const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input)

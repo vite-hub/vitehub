@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest"
 
 import { createVercelHostedServer } from "../src/runtime/vercel-hosted.ts"
 
-// The Node adapter of H3 fails to load once, as an import can fail when a dependency is reinstalled.
 const h3Node = vi.hoisted(() => ({ failures: 0 }))
 
 vi.mock("h3/node", async (importOriginal) => {

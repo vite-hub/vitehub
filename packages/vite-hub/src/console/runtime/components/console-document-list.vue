@@ -47,7 +47,6 @@ const props = defineProps<{
   changes: number;
   client: ConsoleDocumentsClient;
   collection: ConsoleDocumentCollection;
-  /** What the project lacks, such as a runner for scheduled publishes. */
   setup?: ConsoleDocumentSetup;
 }>();
 
@@ -56,11 +55,9 @@ const emit = defineEmits<{ changed: [] }>();
 const route = useRoute();
 const router = useRouter();
 const toast = useConsoleToast();
-// Who has each document open, polled like the editor reports: 15 seconds while visible, 60 while hidden.
 const { of: sessionsOf, user: sessionUser } = useConsoleDocumentSessions({ client: props.client, collection: props.collection.name });
 
 const fields = computed(() => describeConsoleSchemaFields(props.collection.schema));
-// Fields with a small set of values become filters.
 const facetFields = computed(() => fields.value.filter(field => field.kind === "enum" || field.kind === "boolean" || field.kind === "string-list").slice(0, 3));
 const dateField = computed(() => fields.value.find(field => field.kind === "date" || field.kind === "date-time"));
 const tagField = computed(() => fields.value.find(field => field.kind === "string-list" || field.kind === "enum"));
@@ -71,7 +68,6 @@ const sortOptions = computed(() => [
 ]);
 const defaultSort = computed(() => sortOptions.value[0]!.value);
 
-// The tab, search, sort, and filters live in the URL, so a reload or a shared link opens the same view.
 function readView() {
   return parseConsoleListQuery(route.query, { facets: facetFields.value.map(field => field.name), sorts: sortOptions.value.map(option => option.value) });
 }
@@ -89,14 +85,12 @@ const error = ref<unknown>();
 const selected = ref<Set<string>>(new Set());
 const publishing = ref(false);
 const publishOpen = ref(false);
-/** Why the last publish published nothing: drafts that moved after the list loaded, or a draft that no longer validates. */
 const publishProblem = ref<{ actions: Array<{ label: string, color: "neutral", variant: "outline", onClick: () => void }>, color: "error" | "warning", description: string, title: string }>();
 let request = 0;
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
 const states = computed(() => page.value?.states ?? { changed: 0, deleted: 0, draft: 0, published: 0 });
 const total = computed(() => states.value.draft + states.value.changed + states.value.published);
-// Drafts with field issues stay out of Publish all: they would make the whole publish fail.
 const publishableChanges = computed(() => page.value?.changes.filter(change => !change.issues) ?? []);
 const blockedChanges = computed(() => (page.value?.changes.length ?? 0) - publishableChanges.value.length);
 const pendingChanges = computed(() => publishableChanges.value.length);
@@ -114,7 +108,6 @@ const selectedPublishable = computed<ConsoleDocumentPublishExpectation[]>(() => 
 const activeFilters = computed(() => Object.entries(filters.value)
   .filter(([, value]) => value && value !== anyValue)
   .map(([name, value]) => ({ label: facetFields.value.find(field => field.name === name)?.label ?? name, name, value })));
-// An empty state tab explains the state instead of blaming the filters.
 const emptyState = computed(() => {
   const plural = props.collection.label.toLowerCase();
   if (search.value.trim()) return { action: true, description: `Nothing matches “${search.value.trim()}”${activeFilters.value.length || state.value !== "all" ? " with these filters" : ""}.`, title: "No matching documents" };
@@ -127,7 +120,6 @@ const emptyState = computed(() => {
   return undefined;
 });
 
-// Facet values come from the last load without field filters, so choosing one value keeps the others available.
 const facetOptions = ref<NonNullable<ConsoleDocumentPage["facets"]>>({});
 const anyValue = "*";
 
@@ -229,10 +221,6 @@ function refreshAfterPublishProblem(): void {
   void load();
 }
 
-/**
- * Publishes exactly the drafts this list showed: every change, or the selected documents. Rows show Published at once
- * (deleted rows leave) and roll back if the request fails.
- */
 async function publish(expect: readonly ConsoleDocumentPublishExpectation[] = publishableChanges.value): Promise<void> {
   if (publishing.value || loading.value || !expect.length) return;
   const before = { items: items.value, page: page.value, selected: selected.value };
@@ -245,7 +233,6 @@ async function publish(expect: readonly ConsoleDocumentPublishExpectation[] = pu
     counts.published++;
     return [{ ...item, state: "published" as const }];
   });
-  // Changes on other pages are not in `items`; their counts move too.
   for (const change of page.value?.changes ?? []) {
     if (!targets.has(change.id) || items.value.some(item => item.id === change.id) || before.items.some(item => item.id === change.id)) continue;
     counts[change.state]--;
@@ -269,7 +256,6 @@ async function publish(expect: readonly ConsoleDocumentPublishExpectation[] = pu
     const moved = consolePublishMismatches(publishError);
     const site = consolePublishedConflicts(publishError);
     const invalid = consoleInvalidDocument(publishError);
-    // A publish that stopped for a reason the reader must act on stays as a note above the list.
     if (site?.length) {
       const first = site[0]!;
       publishProblem.value = {
@@ -325,7 +311,6 @@ watch([state, sort, filters], () => {
   writeQuery();
   void load();
 }, { deep: true });
-// Back and Forward change the query without this component; read the view from it again.
 watch(() => route.query, () => {
   const view = readView();
   if (view.search !== search.value) search.value = view.search;

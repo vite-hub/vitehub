@@ -115,7 +115,6 @@ export async function forgePullRequestMetadata(
     limits.authenticated === false ? [] : forgeChannelRead(provider, "AGENT_R0352", async () => await limitedPages(
       async cursor => await provider.threads.comments(ref, { perPage: 100, cursor }).page(), limits.maxComments + 1)),
     limits.authenticated === false ? [] : forgeChannelRead(provider, "AGENT_R0352", async () => provider.forge === "github"
-      // Changed files have no raw field in the pinned client. Keep native GitHub fields.
       ? await githubFilePages(provider, target, limits.maxFiles + 1)
       : await limitedPages(async cursor => await provider.threads.files(ref, { perPage: 100, cursor }).page(), limits.maxFiles + 1)),
   ])
@@ -136,7 +135,6 @@ export function forgeActivityComments(provider: ForgeProvider, target: ForgeTarg
   const ref = forgeThreadRef(provider, target)
   const path = `/repos/${target.repository}/issues/${target.number}/comments`
   return {
-    /** Newest comments first, so a restart finds the managed activity comment on long threads. */
     async list(): Promise<Comment[]> {
       if (provider.forge === "gitlab") {
         const notesPath = `/projects/${encodeURIComponent(target.repository)}/merge_requests/${target.number}/notes`
@@ -151,7 +149,6 @@ export function forgeActivityComments(provider: ForgeProvider, target: ForgeTarg
         }
         return items.slice(0, limit).map(raw => rawComment(provider, target, raw))
       }
-      // GitHub and Forgejo have no reverse comments order. Read the pages from the last page.
       const sizeParameter = provider.forge === "github" ? "per_page" : "limit"
       const first = await forgeChannelRead(provider, "AGENT_R0353", async () => await provider.request<unknown[]>("GET", path, { query: { [sizeParameter]: 100 } }))
       if (!Array.isArray(first.data) || !first.data.length) return []
@@ -162,7 +159,6 @@ export function forgeActivityComments(provider: ForgeProvider, target: ForgeTarg
         : total && Number.isSafeInteger(total) ? Math.ceil(total / first.data.length) : undefined
       if (!lastPage || !Number.isSafeInteger(lastPage) || lastPage <= 1) return first.data.slice(-limit).reverse().map(raw => rawComment(provider, target, raw))
       const items: unknown[] = []
-      // A Forge can cap the page size below 100. Count pages with the size it returned.
       const pageLimit = Math.ceil(limit / first.data.length) + 1
       for (let page = lastPage; page > Math.max(1, lastPage - pageLimit) && items.length < limit; page--) {
         const response = await forgeChannelRead(provider, "AGENT_R0354", async () => await provider.request<unknown[]>("GET", path, { query: { [sizeParameter]: 100, page } }))
@@ -333,7 +329,6 @@ export function forgeDeliveryEffects<TRuntimeConfig extends AgentRuntimeConfig>(
       const review = event === "APPROVE" || event === "approve" ? "approve" : event === "REQUEST_CHANGES" || event === "request_changes" ? "request_changes" : "comment"
       const ref = forgeThreadRef(provider, target)
       if (provider.forge === "gitlab") {
-        // GitLab has approvals, not reviews. An approval has no body, so the review text is a note.
         if (review === "request_changes") throw agentDiagnostics.AGENT_FORGE_REVIEW_UNSUPPORTED()
         if (review === "approve") await forgeChannelWrite(provider, async () => await provider.threads.createReview(ref, { event: "approve" }))
         if (body) await forgeChannelWrite(provider, async () => await provider.threads.createComment(ref, body))
@@ -350,7 +345,6 @@ export function forgeDeliveryEffects<TRuntimeConfig extends AgentRuntimeConfig>(
       const payload = statusPayload(context, options.statusContext)
       const sha = maybeString(payload.sha) || (await forgeChannelWrite(provider, async () => await forgePullRequest(provider, target))).headSha
       if (!sha) return
-      // The shared check model has no GitHub error state. Keep that native status.
       if (provider.forge === "github" && payload.state === "error") {
         await forgeChannelRequest(provider, "POST", `/repos/${target.repository}/statuses/${sha}`, { ...payload, sha: undefined })
         return

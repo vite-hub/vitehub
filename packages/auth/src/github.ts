@@ -17,7 +17,6 @@ export type GitHubOrgMemberErrorCode =
   | "AUTH_GITHUB_TOKEN_INVALID"
   | "AUTH_GITHUB_UNAVAILABLE"
 
-// Keep published codes stable. The docs build writes a page for each code.
 const githubErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/auth/diagnostics",
   codes: {
@@ -51,7 +50,6 @@ const githubErrors = /*#__PURE__*/ defineErrors({
   },
 })
 
-// Keys are SHA-256 digests, so the cache never holds a token.
 const activeMemberships = new Map<string, { checkedAt: number, expiresAt: number }>()
 
 async function cacheKey(accessToken: string, org: string): Promise<string> {
@@ -79,18 +77,15 @@ async function fetchActiveMembership(accessToken: string, org: string, timeoutMs
   }
   const { headers, status } = response
   if (status === 401) return [githubErrors.AUTH_GITHUB_TOKEN_INVALID(), undefined]
-  // GitHub answers a rate-limited request with 403 or 429.
   if (status === 429 || status >= 500 || (!response.ok && (headers.get("x-ratelimit-remaining") === "0" || headers.has("retry-after")))) {
     return [githubErrors.AUTH_GITHUB_UNAVAILABLE({ status }), undefined]
   }
   if (status === 403) {
-    // A secondary rate limit can answer 403 without rate-limit headers. Only its body says so.
     const body: unknown = await response.json().catch(() => undefined)
     if (isRecord(body) && /rate.limit/i.test(`${body.message} ${body.documentation_url}`)) return [githubErrors.AUTH_GITHUB_UNAVAILABLE({ status }), undefined]
     return [githubErrors.AUTH_GITHUB_ORG_ACCESS_DENIED({ org, sso: headers.has("x-github-sso") }), undefined]
   }
   if (status === 404) {
-    // Without an org scope, GitHub answers 404 as for a non-member. Only classic OAuth tokens list their scopes.
     const scopes = headers.get("x-oauth-scopes")?.split(/[\s,]+/)
     return scopes && !scopes.some(scope => orgScopes.has(scope))
       ? [githubErrors.AUTH_GITHUB_ORG_ACCESS_DENIED({ org, sso: false }), undefined]
@@ -124,7 +119,6 @@ export async function checkGitHubOrgMember(accessToken: string | null | undefine
   if (cached && cached.checkedAt + cacheMs > Date.now()) return [undefined, undefined]
   const result = await fetchActiveMembership(accessToken, org, options.timeoutMs ?? 5000)
   if (!result[0]) {
-    // A long-lived server would otherwise keep a key for every token it checked.
     const now = Date.now()
     for (const [entry, membership] of activeMemberships) if (membership.expiresAt <= now) activeMemberships.delete(entry)
     activeMemberships.set(key, { checkedAt: now, expiresAt: now + cacheMs })

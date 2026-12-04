@@ -37,7 +37,6 @@ export function renderRequestPolicyNitroPlugin(options: RequestPolicyOptions, se
 }
 
 function renderInstallSecurity({ headers, devHeaders, maxBodySize }: ResolvedSecurity): string {
-  // With only the default headers, `vite dev` installs nothing.
   if (devHeaders.length === 0 && maxBodySize === undefined) return `  if (!import.meta.dev) installSecurity(nitroApp, { headers: ${JSON.stringify(headers)} })`
   return `  installSecurity(nitroApp, { headers: import.meta.dev ? ${JSON.stringify(devHeaders)} : ${JSON.stringify(headers)}${maxBodySize === undefined ? "" : `, maxBodySize: ${maxBodySize}`} })`
 }
@@ -56,7 +55,6 @@ export function requestPolicyVitePlugin(host: ViteHubHost, options: { trustProxy
   const headers = security?.headers ?? []
   return generatedNitroPlugin("vite-hub/request-policy", "request-policy.mjs", () => renderRequestPolicyNitroPlugin(policy, security), {
     position: "start",
-    // The module writes host header files, which only a build has.
     configure: (nitro, { command }) => {
       if (command === "build" && headers.length > 0) nitro.modules = [...Array.isArray(nitro.modules) ? nitro.modules : [], securityHeadersNitroModule(headers)]
     },

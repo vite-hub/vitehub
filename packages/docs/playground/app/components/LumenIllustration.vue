@@ -1,11 +1,9 @@
 <script setup lang="ts">
-// One illustration in a light and a dark file. The page shows the file of the color mode; both carry the same alt text.
 const props = defineProps<{
   name?: string
   light?: string
   dark?: string
   alt: string
-  /** Above the fold: load at once, with high priority. */
   eager?: boolean
 }>()
 

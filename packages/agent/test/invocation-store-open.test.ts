@@ -15,7 +15,6 @@ function deferred<T>() {
   return { promise, reject, resolve }
 }
 
-/** A store that loads its client on first use, as the Console journal loads libSQL. Every operation waits for that load. */
 function lazyStore(open: () => Promise<void>) {
   const backing = createMemoryAgentInvocationStore()
   let opening: Promise<void> | undefined
@@ -237,7 +236,6 @@ describe("Agent Invocation store open", () => {
     await first
 
     const next = invocations.list()
-    // A later caller gets a new wait bound, but must share the unfinished open.
     await vi.advanceTimersByTimeAsync(1)
     expect(open).toHaveBeenCalledOnce()
     expect(list).not.toHaveBeenCalled()

@@ -10,12 +10,9 @@ const slide = { stiffness: 480, damping: 36 };
 const rise = { stiffness: 380, damping: 26 };
 const widen = { stiffness: 440, damping: 32 };
 const narrow = 30;
-const widenAfter = 120;
-const labelAfterRise = 70;
 const labelAfterSlide = 40;
-const sinkAfter = 90;
-const goneAfter = 520;
-const labelIn = 0.24;
+const tipPace = { widenAfter: 120, labelAfterRise: 70, labelIn: 0.24, sinkAfter: 90, goneAfter: 520 };
+const appearPace = { widenAfter: 60, labelAfterRise: 40, labelIn: 0.18, sinkAfter: 50, goneAfter: 320 };
 const labelOutOnSlide = 0.15;
 const labelOutOnLeave = 0.14;
 const crossfade = 0.15;
@@ -69,7 +66,6 @@ function roleElement(box: HTMLElement): HTMLElement | null {
   return box.matches("[role=tooltip]") ? box : box.querySelector<HTMLElement>(":scope > [role=tooltip]");
 }
 
-/** An element that is not a tooltip but appears next to its trigger in the same way, such as a comment's draft bubble. */
 const appearSelector = "[data-motion-appear]";
 
 function visualBox(element: HTMLElement): HTMLElement | null {
@@ -85,11 +81,6 @@ function isOpen(box: HTMLElement): boolean {
   return !box.hidden && !box.hasAttribute("data-closed");
 }
 
-/**
- * The trigger of a tooltip: the element that `aria-describedby` points at it. The trigger of a `data-motion-appear`
- * element is the nearest element around it that its value selects, else a sibling that it selects, or none for an
- * empty value.
- */
 function findTrigger(box: HTMLElement): Element | null {
   const anchor = box.getAttribute("data-motion-appear");
   if (anchor !== null) {
@@ -223,7 +214,6 @@ function createBox(element: HTMLElement, rest: DOMRect, trigger: DOMRect | undef
     side,
     edge: edgeOf(side, rest, trigger),
     trigger,
-    // A box of parts that are not a label, such as a bubble with a field, is revealed. Scaling would squeeze its parts.
     mode: hasTextOfItsOwn(element) || element.matches(appearSelector) ? "clip" : "scale",
     handoff: !element.matches(appearSelector),
     radius: style.borderRadius || "0px",
@@ -240,6 +230,10 @@ function createBox(element: HTMLElement, rest: DOMRect, trigger: DOMRect | undef
   box.label = createSpring(1, frame);
   box.fade = createSpring(1, frame);
   return box;
+}
+
+function paceOf(box: Box): typeof tipPace {
+  return box.handoff ? tipPace : appearPace;
 }
 
 function later(box: Box, ms: number, step: () => void): void {
@@ -349,7 +343,7 @@ function start(element: HTMLElement, tip: Tip): void {
     box.x.to(rest.left + rest.width / 2, { preset: slide, velocity: values.x[1] });
     box.y.to(rest.top + rest.height / 2, { preset: slide, velocity: values.y[1] });
     box.width.to(rest.width, { preset: widen, velocity: values.width[1] });
-    later(box, labelAfterSlide, () => box.label.to(1, { tween: labelIn }));
+    later(box, labelAfterSlide, () => box.label.to(1, { tween: tipPace.labelIn }));
     box.holding = false;
     draw(box);
     return;
@@ -359,9 +353,10 @@ function start(element: HTMLElement, tip: Tip): void {
   box.label.set(0);
   draw(box);
   along(box).to(vertical(box.side) ? rest.top + rest.height / 2 : rest.left + rest.width / 2, { preset: rise });
-  later(box, widenAfter, () => {
+  const pace = paceOf(box);
+  later(box, pace.widenAfter, () => {
     box.width.to(rest.width, { preset: widen });
-    later(box, labelAfterRise, () => box.label.to(1, { tween: labelIn }));
+    later(box, pace.labelAfterRise, () => box.label.to(1, { tween: pace.labelIn }));
   });
   box.holding = false;
 }
@@ -378,11 +373,12 @@ function leaveGhost(box: Box, reduced: boolean): void {
   if (box.old) box.old.spring.to(0, { tween: labelOutOnLeave });
   box.label.to(0, { tween: labelOutOnLeave });
   box.width.to(Math.min(narrow, box.rest.width), { preset: widen });
-  later(box, sinkAfter, () => {
+  const pace = paceOf(box);
+  later(box, pace.sinkAfter, () => {
     if (handoff === box) handoff = undefined;
     along(box).to(hiddenCenter(box), { preset: rise });
   });
-  later(box, goneAfter, () => removeGhost(box));
+  later(box, pace.goneAfter, () => removeGhost(box));
 }
 
 function leave(element: HTMLElement, tip: Tip): void {
@@ -518,7 +514,7 @@ function checkMoves(): void {
       box.old?.element.remove();
       blurOutOld(box, old, box.label.value);
       box.label.set(0);
-      later(box, labelAfterSlide, () => box.label.to(1, { tween: labelIn }));
+      later(box, labelAfterSlide, () => box.label.to(1, { tween: paceOf(box).labelIn }));
     }
   }
 }
@@ -542,7 +538,6 @@ function stopWatchingMoves(): void {
   document.removeEventListener("focusin", onMove, { capture: true });
 }
 
-/** The hooks of a tooltip and of an element with `data-motion-appear`: both appear the same way. */
 const appearHooks: Pick<MotionEffect, "enter" | "state"> = {
   enter(element) {
     if (visualBox(element) !== element || !isOpen(element)) return;

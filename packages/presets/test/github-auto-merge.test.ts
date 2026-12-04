@@ -24,9 +24,7 @@ async function fixture(options: Partial<GitHubPullRequestOperationsOptions> = {}
   const state = {
     rules: [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "test" }] } }] as unknown[],
     additionalRulePages: [] as unknown[][],
-    /** Classic required status checks, or null when the branch has none. */
     protection: null as { contexts: string[] } | null,
-    /** Whether the credential can read classic protection, which needs admin access. */
     protectionReadable: true,
     children: 0,
     thread: { id: "THREAD_1", isResolved: false },
@@ -575,10 +573,8 @@ describe("host-owned repair operations", () => {
     expect(await f.operations.resolveThread("THREAD_1", { outcome: "declined", reason: "P2: bootstrap only." })).toEqual({ held: true })
     expect(f.calls.filter(call => call.path.endsWith("/501/replies"))).toHaveLength(1)
     expect(f.mutations()).toHaveLength(0)
-    // A retry posts nothing new and keeps holding.
     expect(await f.operations.resolveThread("THREAD_1", { outcome: "declined", reason: "P2: bootstrap only." })).toEqual({ held: true })
     expect(f.calls.filter(call => call.path.endsWith("/501/replies"))).toHaveLength(1)
-    // Any other outcome resolves it.
     expect(await f.operations.resolveThread("THREAD_1", { outcome: "fixed" })).toEqual({ held: false })
     expect(f.mutations()).toHaveLength(1)
   })
@@ -743,7 +739,6 @@ describe("base CI evidence on a moving base", () => {
   })
 
   it("reads the assigned base when the PR's recorded base is older than it", async () => {
-    // A conflicted PR keeps an old baseRefOid, while a conflict repair is assigned the live branch tip.
     const f = await fixture({ expectedBaseOid: moved })
     Object.assign(f.pullRequest, { baseRefOid: assigned })
     f.state.compare = { status: "identical", behind_by: 0 }

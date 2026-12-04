@@ -303,7 +303,6 @@ describe("vite-hub public types", () => {
     })
     expectTypeOf<CollectionQuery<typeof fixedTupleFilteredMeals>>().toEqualTypeOf<never>()
 
-    // Generated Collection routes pass Auth's guard. The page handler runs only inside it.
     expectTypeOf(withAuthorization).toMatchTypeOf<CollectionAuthorizationGuard>()
     defineCollectionHandler(privateMeals, { withAuthorization })
     // @ts-expect-error The old option returned `Response | undefined` and let the page load after a missed check.

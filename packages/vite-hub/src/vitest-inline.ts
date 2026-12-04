@@ -20,7 +20,6 @@ export function vitestInlinePlugin(): Plugin {
   return {
     name: "vite-hub/vitest-inline",
     config(config: VitestConfig) {
-      // `inline: true` already transforms every package.
       if (!process.env.VITEST || config.test?.server?.deps?.inline === true) return
       const testConfig: VitestConfig = { test: { server: { deps: { inline: [viteHubPackagePath] } } } }
       return testConfig

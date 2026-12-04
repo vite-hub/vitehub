@@ -101,7 +101,6 @@ describe("contributed migrations", () => {
 
     const plan = planContributedMigrations(migrationsDir, [contribution], "sqlite")
     expect(plan.pending.map(migration => migration.key)).toEqual(["feedback_0001_feedback", "feedback_0002_votes"])
-    // The newest folder is in the future, so the new folders follow it and keep the file order.
     expect(writeContributedMigrations(migrationsDir, plan.pending, Date.UTC(2026, 10, 13))).toEqual([
       "20990101000001_feedback_0001_feedback",
       "20990101000002_feedback_0002_votes",

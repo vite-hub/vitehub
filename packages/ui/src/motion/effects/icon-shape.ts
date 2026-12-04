@@ -38,7 +38,6 @@ export function findIcons(element: Element): Array<HTMLElement | SVGSVGElement> 
   return icons;
 }
 
-// The SVG markup of an Iconify CSS icon, from `--svg: url("data:image/svg+xml,...")`.
 function cssIconSource(element: Element): string | undefined {
   const value = getComputedStyle(element).getPropertyValue("--svg").trim();
   const url = /^url\(\s*(["']?)(.*)\1\s*\)$/s.exec(value)?.[2];

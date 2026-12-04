@@ -11,14 +11,12 @@ function readPath(value: unknown, ...path: string[]): unknown {
   return value
 }
 
-/** The Cloudflare bindings of a Request: from the Standard Context that Nitro sets, else where srvx puts them. */
 function requestEnv(request: Request): Record<string, unknown> | undefined {
   const env = readPath(request, "~standard", "runtime", "cloudflare", "env") ?? readPath(request, "runtime", "cloudflare", "env")
   // SAFETY: Nitro and srvx store the Worker bindings as an object under `runtime.cloudflare.env`.
   return env !== null && typeof env === "object" ? env as Record<string, unknown> : undefined
 }
 
-/** The `waitUntil` of a Request: from its Standard Context, else from the Request or its Worker ExecutionContext. */
 function requestWaitUntil(request: Request): ((task: Promise<unknown>) => void) | undefined {
   for (const owner of [readPath(request, "~standard"), request, readPath(request, "runtime", "cloudflare", "context")]) {
     const waitUntil = readPath(owner, "waitUntil")

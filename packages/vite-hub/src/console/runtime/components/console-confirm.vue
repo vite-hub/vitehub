@@ -14,7 +14,6 @@ withDefaults(
     confirmLabel: string;
     description?: string;
     destructive?: boolean;
-    /** Disables the action, for example while the dialog still checks what the action affects. */
     disabled?: boolean;
     loading?: boolean;
     title: string;
