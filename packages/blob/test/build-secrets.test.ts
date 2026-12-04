@@ -17,7 +17,6 @@ const execFileAsync = promisify(execFile)
 const workspaceRoot = resolve(import.meta.dirname, "../../..")
 
 async function buildNitroApp(root: string, blob: BlobOptions) {
-  // SAFETY: Nitro publishes this Vite plugin at the runtime-resolved `nitro/vite` entry.
   const { nitro }: { nitro: () => unknown } = await import("nitro/vite" as string)
   await mkdir(join(root, "server/routes"), { recursive: true })
   await symlink(join(workspaceRoot, "node_modules"), join(root, "node_modules"), "dir")
@@ -33,9 +32,7 @@ async function buildNitroApp(root: string, blob: BlobOptions) {
   ].join("\n"))
   const builder = await createBuilder({
     logLevel: "silent",
-    // SAFETY: Vite accepts the Nitro-owned `nitro` field that the Nitro plugin reads.
     nitro: { preset: "node-middleware", serverDir: "server" },
-    // SAFETY: Nitro's runtime-loaded plugin conforms to Vite's plugin contract.
     plugins: [hubBlob(blob), nitro() as never],
     root,
   } as Parameters<typeof createBuilder>[0])

@@ -174,7 +174,6 @@ it.each(["parent", "open"])("rejects generated command %s replacement before cop
   };
   const mkdirSpy = vi.spyOn(filesystem, "mkdir").mockImplementation(async (path, options) => {
     if (race === "parent" && String(path) === join(inputs, "packages/local/dist")) await replace();
-    // SAFETY: The intercepted call uses the recursive mkdir overload.
     return await actual.mkdir(path, options as { recursive: true });
   });
   const openSpy = vi.spyOn(filesystem, "open").mockImplementation(async (path, flags, mode) => {

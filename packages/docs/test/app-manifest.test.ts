@@ -21,7 +21,6 @@ async function appManifest(files: Record<string, string>, panels = false): Promi
     const split = docsAppManifest(full, { panels })
     writeFileSync(join(dir, "app-manifest.mjs"), docsAppManifestSource(split.manifest))
     split.panels.forEach((panel, index) => writeFileSync(join(dir, `panel-${index}.mjs`), docsAppPanelSource(panel)))
-    // SAFETY: the module default-exports the app manifest that docsAppManifestSource() writes.
     const app = (await import(join(dir, "app-manifest.mjs")) as { default: DocsManifest<DocsAppPage> }).default
     const pages = await Promise.all(split.panels.map(async (_, index) => await import(join(dir, `panel-${index}.mjs`)) as { default: DocsAppPage[] }))
     const loaders: DocsPanelLoaders = Object.fromEntries(split.panels.map((panel, index) => [panel.path, async () => pages[index]!]))

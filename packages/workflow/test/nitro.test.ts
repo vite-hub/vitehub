@@ -109,16 +109,13 @@ it("installs discovered Agent workflows into a Cloudflare Nitro entry", async ()
       rootDir,
       workflow: {},
     })
-    // SAFETY: Cloudflare configuration creation above installs the Wrangler workflows array.
     expect((nitro.cloudflare as { wrangler: { workflows: unknown[] } }).wrangler.workflows).toEqual([
       expect.objectContaining({ class_name: expect.stringContaining("Calories"), name: expect.stringContaining("63616c6f72696573") }),
       expect.objectContaining({ class_name: expect.stringContaining("InvocationRecoveryCalories") }),
     ])
-    // SAFETY: Cloudflare configuration creation above installs the Rollup plugins array.
     expect((nitro.rollupConfig as { plugins: Array<{ name: string }> }).plugins).toContainEqual(
       expect.objectContaining({ name: "vitehub-workflow-cloudflare-exports" }),
     )
-    // SAFETY: Cloudflare configuration creation above installs the Rollup plugins array.
     const plugin = (nitro.rollupConfig as { plugins: Array<Record<string, any>> }).plugins
       .find(candidate => candidate.name === "vitehub-workflow-cloudflare-exports")!
     const moduleId = plugin.resolveId.handler("virtual:vitehub-workflow-cloudflare-exports")
@@ -146,7 +143,6 @@ it.each([false, true])("preserves Nitro's Wrangler config while cleaning standal
     await mkdir(workflowDir, { recursive: true })
     await writeFile(join(workflowDir, "welcome.ts"), "export default defineWorkflow(async () => 'ok')\n")
     const nitro = await createCloudflareWorkflowNitroConfig({ nitro: { preset: "cloudflare-module" }, rootDir, workflow: {} })
-    // SAFETY: Cloudflare configuration creation above installs the Wrangler workflows array.
     const workflows = (nitro.cloudflare as { wrangler: { workflows: unknown[] } }).wrangler.workflows
     const outputRoot = createDefaultCloudflareOutputRoot(rootDir)
     const worker = standaloneWrapper
@@ -180,12 +176,10 @@ it("exports and binds the concurrency Durable Object from a Cloudflare Nitro ent
     await writeFile(join(workflowsDir, "review.ts"), "export default defineWorkflow({ concurrency: 3, handler: async () => 'reviewed' })\n")
 
     const nitro = await createCloudflareWorkflowNitroConfig({ nitro: { preset: "cloudflare-module" }, rootDir, workflow: {} })
-    // SAFETY: Cloudflare configuration creation above installs the Wrangler configuration.
     expect((nitro.cloudflare as { wrangler: Record<string, unknown> }).wrangler).toMatchObject({
       durable_objects: { bindings: [{ class_name: "ViteHubWorkflowConcurrency", name: "VITEHUB_WORKFLOW_CONCURRENCY" }] },
       migrations: [{ new_sqlite_classes: ["ViteHubWorkflowConcurrency"], tag: "vitehub-workflow-concurrency-v1" }],
     })
-    // SAFETY: Cloudflare configuration creation above installs the Rollup plugins array.
     const plugin = (nitro.rollupConfig as { plugins: Array<Record<string, any>> }).plugins
       .find(candidate => candidate.name === "vitehub-workflow-cloudflare-exports")!
     const moduleId = plugin.resolveId.handler("virtual:vitehub-workflow-cloudflare-exports")
@@ -224,7 +218,6 @@ async function runConfigHook(config: UserConfig & { nitro?: Record<string, unkno
     plugins: [hubWorkflow(workflow, { hosting }), ...plugins, {
       name: "nitro:init",
       config(config) {
-        // SAFETY: The Workflow hook supplies Nitro's configuration before this hook runs.
         nitro = Reflect.get(config, "nitro") as Record<string, unknown>
       },
     }, nitroOrderPlugins()],
@@ -251,7 +244,6 @@ it("adds Cloudflare Workflows to the Nitro Worker of a Vite build", async () => 
     await writeFile(join(rootDir, "server", "workflows", "onboard-user.ts"), "import { defineWorkflow } from '@vite-hub/workflow'\n\nexport default defineWorkflow(async () => ({ ok: true }))\n")
 
     const nitro = await runConfigHook({ nitro: {}, root: rootDir }, "cloudflare-module")
-    // SAFETY: The Cloudflare Nitro config above installs the Wrangler workflows array.
     expect((nitro.cloudflare as { wrangler: { workflows: unknown[] } }).wrangler.workflows).toEqual([
       expect.objectContaining({ class_name: expect.stringContaining("OnboardUser"), name: expect.stringContaining("6f6e626f6172642d75736572") }),
     ])

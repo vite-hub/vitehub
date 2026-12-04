@@ -36,7 +36,6 @@ describe("inputCommands({ debug })", () => {
     })
     expect(inputCommands({ commands: { docs: {} }, debug: false }).metadata).toEqual({ commands: { docs: {} }, trigger: "/" })
     expect(() => inputCommands({ debug: false })).toThrow("inputCommands({ commands }) requires a command map")
-    // SAFETY: The test sends an invalid value through the public runtime boundary.
     expect(() => inputCommands({ debug: "yes" as never })).toThrow("inputCommands({ debug }) must be true or false")
   })
 

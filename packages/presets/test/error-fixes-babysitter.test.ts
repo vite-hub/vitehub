@@ -28,7 +28,6 @@ const codes = [
 
 it("gives each Babysitter code a fix and its own docs page", () => {
   for (const code of codes) {
-    // SAFETY: Each code reads only the params that its `why` names; the loop checks the static fields.
     const error = (presetsErrorDiagnostics[code] as (params: { message: string }) => Error & { fix?: string, docs?: string })({ message: "m" })
     expect(error.fix, code).toMatch(/\S/)
     expect(error.docs, code).toBe(`https://vitehub.dev/docs/presets/diagnostics/${code.toLowerCase()}`)
@@ -53,7 +52,6 @@ it("reports both lifecycle labels and filter labels with a code and a fix", () =
 it("reports a runtime for an Agent that does not extend babysitter with a code and a fix", () => {
   const agent = defineAgent({ driver: { run: () => "ok" } })
   const github = createGitHubHost({ credentials: () => ({ token: "token" }) })
-  // SAFETY: createBabysitterRuntime() checks at runtime that the Agent extends babysitter.
   expect(() => createBabysitterRuntime({ agent: agent as never, github, concurrency: 1, inboxPath: ":memory:", repositories: ["acme/app"], activityAuthors: [] })).toThrow(expect.objectContaining({
     code: "PRESETS_BABYSITTER_AGENT_INVALID",
     fix: expect.stringContaining("extends: babysitter"),

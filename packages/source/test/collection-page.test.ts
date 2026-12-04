@@ -150,7 +150,6 @@ describe("Collections", () => {
   })
 
   it("accepts plain cursor objects from another realm", async () => {
-    // SAFETY: Node's VM evaluates the exact plain cursor object literal owned by this fixture.
     const cursor = runInNewContext("({ id: 'one' })") as { id: string }
     const collection = defineCollection(async () => [cursor, { id: "two" }], {
       route: false,
@@ -207,7 +206,6 @@ describe("Collections", () => {
     expect(defineCollection(async () => [{ id: 1 }], { ...options, authorize: true }).authorize).toBe(true)
     expect(defineCollection(async () => [{ id: 1 }], { ...options, access: "public" })).not.toHaveProperty("authorize")
     expect(defineCollection(async () => [{ id: 1 }], { ...options, route: false })).not.toHaveProperty("authorize")
-    // SAFETY: The test deliberately violates the input contract to prove the runtime guard.
     expect(() => defineCollection(async () => [{ id: 1 }], { ...options, authorize: "yes" as never }))
       .toThrow("Collection authorize must be true or a function.")
   })
@@ -263,7 +261,6 @@ describe("Collections", () => {
     )
 
     expect(() =>
-      // SAFETY: This empty fixture preserves the row contract needed to test invalid limits.
       defineCollection(async () => [] as Array<{ id: string }>, {
         route: false,
         cursor: (row: { id: string }) => row.id,
@@ -291,7 +288,6 @@ describe("Collections", () => {
 
     const prototypeCollection = defineCollection(async () => [new URL("https://vitehub.dev"), new URL("https://vitehub.dev/next")], {
       route: false,
-      // SAFETY: This fixture deliberately violates the cursor type contract to verify runtime rejection.
       cursor: row => row as never,
       cursorSchema: v.any(),
       defaultLimit: 1,

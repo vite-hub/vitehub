@@ -13,7 +13,6 @@ function standard(body: ReadableStream<Uint8Array>): ConsoleRequestEvent {
 
 /** An event whose request body is exactly `body`, so a test can check the stream that the reader used. */
 function streamEvent(body: ReadableStream<Uint8Array>): ConsoleRequestEvent {
-  // SAFETY: consoleRequestJSON() reads only `body` of the request.
   return { "~standard": { vendor: "test", req: { body } as unknown as Request, res: {} } }
 }
 

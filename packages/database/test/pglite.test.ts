@@ -88,7 +88,6 @@ function spawn(command: string, args: string[], options: { cwd?: string, env?: N
 type Hook<T> = { handler: (...args: never[]) => T } | ((...args: never[]) => T)
 
 function callHook<T>(hook: unknown, ...args: unknown[]): T {
-  // SAFETY: The tests call Vite hooks that hubDatabase() returns, with the arguments Vite passes.
   const value = hook as Hook<T>
   return (typeof value === "function" ? value : value.handler)(...(args as never[]))
 }

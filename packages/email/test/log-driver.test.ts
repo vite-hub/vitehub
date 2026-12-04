@@ -36,7 +36,6 @@ async function generatedDefinition(options: Parameters<typeof hubEmail>[0], comm
   tempDirs.push(root)
   await writeFile(join(root, "package.json"), JSON.stringify({ private: true }))
   const plugin = hubEmail({ ...options, hosting } as Parameters<typeof hubEmail>[0])
-  // SAFETY: the hooks are functions in hubEmail. The test calls them the way Vite does.
   await (plugin.config as ConfigHook)({ root }, { command, mode: command === "serve" ? "development" : "production" })
   await (plugin.configResolved as ConfigResolvedHook)({ root })
   const handler = plugin.api.getDefinition()!.handler

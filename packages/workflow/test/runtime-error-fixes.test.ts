@@ -22,7 +22,6 @@ describe("Workflow runtime error fixes", () => {
   })
 
   it("shows how to call createWorkflow() without a name", () => {
-    // SAFETY: The test sends the options that the public type rejects.
     expect(() => createWorkflow({ handler: async () => {} } as never)).toThrow(expect.objectContaining({
       code: "WORKFLOW_R0009",
       fix: expect.stringContaining("createWorkflow({ name, handler })"),
