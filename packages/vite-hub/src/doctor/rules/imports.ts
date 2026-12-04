@@ -118,7 +118,7 @@ export const preferViteHubImports: DoctorRule = createRule({
     return moduleSourceVisitors((node, { specifier }) => {
       if (h3Imports.has(specifier)) {
         ctx.report(diagnostics.VHUB0036({
-          why: `This app uses \`vite-hub\`, but imports the H3 server API from \`${specifier}\`. \`vite-hub/server\` re-exports the H3 API of Nitro 3, so the app does not install \`h3\` and keeps its imports when Nitro changes. In Nuxt 5, a bare \`h3\` import also loads the Nitro 2 compatibility layer.`,
+          why: `This app uses \`vite-hub\`, but imports the H3 server API from \`${specifier}\`. \`vite-hub/server\` re-exports the H3 API of Nitro 3, so the app does not install \`h3\` and keeps its imports when Nitro changes.`,
           fix: `Import \`vite-hub/server\` instead of \`${specifier}\`.`,
         }), { range: ctx.range(node) })
         return

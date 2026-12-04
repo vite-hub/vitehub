@@ -11,7 +11,9 @@ const app = manifest({ dependencies: { "vite": "^8.0.0", "vite-hub": "*", "@vite
 
 async function report(files: Record<string, string>) {
   const result = await runRuleFixture({ rule: preferViteHubImports, framework: "vite", files })
-  return result.diagnostics.map(diagnostic => diagnostic.suggestion)
+  return result.diagnostics
+    .filter(diagnostic => diagnostic.ruleId === preferViteHubImports.meta.id)
+    .map(diagnostic => diagnostic.suggestion)
 }
 
 describe("vitehub/prefer-vite-hub-imports", () => {
