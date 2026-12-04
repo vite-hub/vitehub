@@ -125,7 +125,6 @@ type AgentCapabilityDefinitionInput<
   Name extends WorkspaceName = WorkspaceName,
   TTypeContract extends AgentCapabilityTypeContract = AgentCapabilityTypeContract,
 > = AgentCapabilityDefinition<TRuntimeConfig, Name, TTypeContract>
-// Only portable validators own a handler input type. Raw JSON Schema needs an explicit handler type.
 type ToolSchemaOutput<TSchema> = TSchema extends StandardSchemaV1<unknown, infer TOutput> ? TOutput : never
 type SchemaOwnedTools<TSchemas extends Record<string, unknown>> = {
   [Key in keyof TSchemas]: unknown extends TSchemas[Key] ? unknown : {
@@ -244,7 +243,6 @@ function assertTriggerName(name: unknown, capabilityId: string): asserts name is
   }
 }
 
-// Fix runtime config first, then infer the complete Capability and each tool schema.
 interface CapabilityDefiner<
   TRuntimeConfig extends AgentRuntimeConfig,
   Name extends WorkspaceName,
@@ -316,7 +314,6 @@ export function normalizeCapabilities(
   if (!Array.isArray(capabilities)) {
     throw agentDiagnostics.AGENT_C0008()
   }
-  // Remove host-injected copies retained by definitions from an earlier host.
   const observability = hostObservability()?.capability
   const explicit = capabilities.filter(capability => !isHostObservabilityCapability(capability as AgentCapabilityDefinition)).map(capability => defineCapability(capability as AgentCapabilityDefinition))
   const explicitById = new Map<string, AgentCapabilityDefinition>()
@@ -910,7 +907,6 @@ async function applyCapabilityWorkspaceContributions<
         const existingFingerprint = existing.source?.fingerprint
         const prOptions = isRuntimeRecord(prFingerprint) ? githubSourceFingerprintOptions(prFingerprint) : undefined
         const existingOptions = isRuntimeRecord(existingFingerprint) ? githubSourceFingerprintOptions(existingFingerprint) : undefined
-        // Replace only a declared checkout of the same repository at the same mount.
         if (pr.mountPath && !pr.requestOnly && !existing.requestOnly
           && pr.mountPath === existing.mountPath
           && pr.source?.name === "github" && existing.source?.name === "github"
@@ -920,14 +916,12 @@ async function applyCapabilityWorkspaceContributions<
           && sameGitHubSourceScope(prOptions, existingOptions)
           && !registries.some(entry => entry.sources.includes(key))) {
           delete remaining[key]
-          // The checkout holds the replaced Source's Skills itself, so the Skill Sources mounted inside it go too.
           for (const skillsKey of Object.keys(remaining)) {
             if (isSourceSkillsOf(skillsKey, key)) delete remaining[skillsKey]
           }
           replacedSources.add("vitehubGitHubPullRequest")
           continue
         }
-        // A different repository, root, include, or ignore at the checkout mount cannot be replaced safely.
         if (!existing.requestOnly && pr.mountPath === existing.mountPath) {
           throw agentDiagnostics.AGENT_R0327({ message: `[vitehub] The GitHub pull request checkout of ${String(prOptions?.repo)} at "${pr.mountPath || "."}" conflicts with Workspace Source "${key}", which has a different repository or scope. Declare the same repository without root, include, or ignore, set github({ pullRequest: { workspace: { mount } } }) to another path, or remove the Source.` })
         }
@@ -996,8 +990,6 @@ async function applyCapabilityWorkspaceContributions<
   const conditionalWorkspacePersistence = Boolean(context.persistWorkspaceContributions
     && (persistencePaths.length || retirementPaths.length)
     && await supportsSkillPersistence(retainedWorkspace))
-  // Retirement must use the same conditional-write capability as persistence.
-  // A read-then-unconditional-delete fallback can remove a concurrent replacement.
   const canRetireWorkspaceContributions = conditionalWorkspacePersistence
     && retirementPaths.length > 0
   if (conditionalWorkspacePersistence || canRetireWorkspaceContributions) {
@@ -1041,8 +1033,6 @@ async function applyCapabilityWorkspaceContributions<
           })
         }
         catch (error) {
-          // Concurrent invocations may win the same CAS write. Accept that
-          // race only when the resulting file is exactly our owned content.
           if (Reflect.get(Object(error), "code") !== "WORKSPACE_CONFLICT") throw error
           // SAFETY: path is a resolved capability contribution already accepted by this retained workspace write.
           const after = await retainedWorkspace.fs.stat(path as never)
@@ -1055,8 +1045,6 @@ async function applyCapabilityWorkspaceContributions<
         }
       }
     }
-    // Remove files owned by an older version of a capability. Ownership metadata
-    // and the recorded digest protect user-edited files from migration cleanup.
     for (const { capabilityId, path } of retirementPaths) {
       // SAFETY: Retirement paths are normalized workspace asset paths from capability resolution.
       if (!await retainedWorkspace.fs.exists(path as never)) continue
@@ -1071,7 +1059,6 @@ async function applyCapabilityWorkspaceContributions<
         await retainedWorkspace.fs.rm(path as never, removeOptions)
       }
       catch (error) {
-        // A concurrent edit or invocation won the conditional removal.
         if (Reflect.get(Object(error), "code") !== "WORKSPACE_CONFLICT") throw error
       }
     }
@@ -1189,7 +1176,6 @@ export async function resolveAgentCapabilities<
     ],
     finishExtensionProviders: [],
     finishDeliveryReminderProviders: capabilities.flatMap(capability => {
-      // Internal Capabilities can request bounded reminder turns before teardown.
       const reminder = (capability as InternalAgentCapabilityDefinition<TRuntimeConfig, Name>)[capabilityFinishDeliveryReminderSymbol]
       return reminder ? [reminder] : []
     }),
@@ -1288,8 +1274,6 @@ export async function resolveAgentCapabilities<
       workspaceMaterializationPaths,
       workspacePersistencePaths,
       workspaceRetirementPaths,
-      // Inspection needs retained ownership for conflict validation, but must
-      // never publish generated contributions to the underlying workspace.
       persistWorkspaceContributions: !inspection
         && (invocationOptions.invocationKind === "run" || invocationOptions.invocationKind === "stream"),
     }, workspaceMode, workspace || currentWorkspace, invocationOptions.workspaceDefinition)
@@ -1708,9 +1692,7 @@ export async function applyCapabilityToolTransforms(
   let current = tools
   let originalNames = new Map(Object.keys(tools ?? {}).map(name => [name, name]))
   for (const transform of transforms) {
-    // Each key needs its own identity, even when contributions share a definition.
     if (current) current = Object.fromEntries(Object.entries(current).map(([name, tool]) => [name, copyToolWithOverrides(tool, {})]))
-    // Copy provenance before a transform can mutate the original tool objects.
     const previous = new Map(Object.entries(current ?? {}).map(([name, tool]) => [name, inspectMcpToolProvenance(tool)]))
     const localTools = new Set(Object.entries(current ?? {}).filter(([name]) => !previous.get(name)).map(([, tool]) => tool))
     const objectNames = new Map(Object.entries(current ?? {}).map(([name, tool]) => [tool, originalNames.get(name) ?? name]))
@@ -1804,7 +1786,6 @@ function readAgentExtension(values: Map<string, unknown>, capabilityId: string, 
   return (value as Record<string, unknown>)[key]
 }
 
-/** Each finish extension provider stores only the value of its own Capability ID, so `get` returns the declared type of that ID. */
 function createAgentFinishExtensionReader(values: Map<string, unknown>): AgentFinishExtensions {
   function get<TKey extends keyof AgentFinishExtensionValues & string>(capabilityId: TKey): AgentFinishExtensionValues[TKey] | undefined
   function get<TKey extends keyof AgentFinishExtensionValues & string, TField extends keyof NonNullable<AgentFinishExtensionValues[TKey]> & string>(

@@ -4,8 +4,6 @@ import { collectOperationContributions, operationCliPath, operationsOf } from "@
 
 import type { CacheStorage } from "../src/cache/entries.ts"
 
-// Keys and entries as Nitro 3 writes them: the cache library prefixes `/cache` and the group `nitro/functions`, which
-// it escapes to `nitrofunctions.<hash>`, so the `cache` mount holds `<group>:<name>:<key>.json`.
 const now = Date.now()
 const entries = {
   "nitrofunctions.Cm3ZWo:getStars:a1.json": { expires: now + 60_000, integrity: "x", mtime: now, value: { stars: 42 } },
@@ -13,12 +11,10 @@ const entries = {
   "nitrohandlers.Rk2Tn0:posts:posts.S8IZ.json": { integrity: "y", mtime: now, value: { body: "[]", headers: {}, status: 200 } },
 }
 
-/** The `cache` mount as `useStorage("cache")` returns it: keys without the mount base, JSON values parsed. */
 function cacheMount(): CacheStorage {
   const items = new Map<string, unknown>(Object.entries(entries).map(([key, value]) => [key, JSON.parse(JSON.stringify(value))]))
   return {
     getItem: async key => items.get(key) ?? null,
-    // As unstorage does: a base matches whole key segments.
     getKeys: async (base = "") => [...items.keys()].filter(key => !base || key.startsWith(`${base.replace(/:$/, "")}:`)),
     hasItem: async key => items.has(key),
     removeItem: async (key) => { items.delete(key) },

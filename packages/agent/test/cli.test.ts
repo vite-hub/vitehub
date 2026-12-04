@@ -18,7 +18,6 @@ import { verifyAgentWebhookRequest } from "../src/trigger-runtime.ts"
 import { operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 import { telegram } from "../src/channels.ts"
 
-/** The dev server of the project. The CLI never guesses a port, so each test names it. */
 const devServerEnv: NodeJS.ProcessEnv = { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }
 
 function stream() {
@@ -1713,7 +1712,6 @@ describe("agent CLI", () => {
         { id: "invocation-1", outcome: "terminal", status: "completed" },
         { delivery: "journal", id: "invocation-1", outcome: "requested", status: "running" },
       ]
-      // This dev server has no Console, so cancel with `--url` asks its dev endpoint.
       const fetchCancel = vi.fn(async (url: string | URL | Request, init?: RequestInit) => String(url).endsWith("/_vitehub/rpc")
         ? new Response("Not found", { status: 404 })
         : init?.method === "POST"

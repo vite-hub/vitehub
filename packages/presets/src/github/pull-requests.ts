@@ -156,7 +156,6 @@ export function createGitHubPullRequests(
   }
 
   async function listPullRequests(repository: string) {
-    // Bulk first pages keep discovery cheap; large discussions fall back to pagination.
     const data = await graphql(repository, `query PullRequestList($owner:String!,$name:String!,$comments:String,$reviews:String,$threads:String){repository(owner:$owner,name:$name){pullRequests(first:100,states:OPEN){nodes{${pullRequestFields} ${feedbackFields}}}}}`, { ...repositoryParts(repository), comments: null, reviews: null, threads: null });
     const nodes = field(data, "repository", "pullRequests", "nodes");
     if (!Array.isArray(nodes)) throw presetsErrorDiagnostics.PRESETS_GITHUB_RESPONSE_INVALID({ part: "pull request list" });
@@ -305,7 +304,6 @@ export function pullRequestCheckState(
   return pending ? "pending" : "passed";
 }
 
-/** Derive stable PR thread identity, inspection annotations, and a session link. */
 /** The Agent run thread of a pull request. A Babysitter pass adds `:<session>` to it. */
 export function pullRequestThreadId(repository: string, number: number): string {
   return `github:${repository.toLowerCase()}:pull-request:${number}`

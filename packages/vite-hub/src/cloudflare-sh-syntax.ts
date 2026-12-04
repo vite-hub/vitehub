@@ -16,7 +16,6 @@ export function cloudflareShSyntaxPlugin(): Plugin {
     resolveId: {
       filter: { id: /^sh-syntax$/ },
       async handler(id, importer, options) {
-        // Development runs on Node, which reads main.wasm from disk.
         if (id !== "sh-syntax" || this.meta.watchMode) return
         const resolved = await this.resolve(id, importer, { ...options, skipSelf: true })
         if (!resolved) return

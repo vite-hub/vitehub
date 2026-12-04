@@ -4,7 +4,6 @@
  * This module holds keys only. It does not read or write a Definition.
  */
 export const syntheticWorkspaceRun: unique symbol = Symbol.for("vitehub.syntheticWorkspaceRun")
-// The Agent Dev Loop sets this on an Agent that runs one Capability CLI command directly.
 export const capabilityCliRunSurface: unique symbol = Symbol.for("vitehub.capabilityCliRunSurface")
 export const baseAgentResolve: unique symbol = Symbol.for("vitehub.baseAgentResolve")
 export const baseAgentModel: unique symbol = Symbol.for("vitehub.baseAgentModel")

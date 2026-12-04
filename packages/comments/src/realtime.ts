@@ -35,8 +35,6 @@ export function commentsRealtime(
       const identity = await resolveCommentsIdentity(comments, event, options)
       readers.set(event, identity)
       if (!identity.user) return null
-      // Browser WebSockets carry no guest headers. Keep guests' browser identities in awareness instead of
-      // binding them to the shared session fallback. Custom identify results, including guests, remain server-bound.
       return comments.options.identify || identity.user.guest !== true ? toRealtimeUser(identity.user) : null
     },
     async authorize({ event, mode, documentId, request }) {
@@ -44,8 +42,6 @@ export function commentsRealtime(
       if (mode !== "read" || identity === undefined) return false
       const page = new URL(request.url).searchParams.get("page")
       if (!page) return false
-      // Rooms stay one per page path. Comments hints travel in page awareness. The definition-wide events room exposes
-      // other pages' activity.
       if (purpose === "presence" && documentId !== commentRoom(normalizeCommentPage(page))) return false
       const { subject } = await resolveCommentsPage(comments, event, request, page)
       if (purpose === "notices" && documentId !== commentNoticeRoom(subject)) return false

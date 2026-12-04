@@ -33,7 +33,6 @@ describe("buildView", () => {
     ], context())
     expect([...view.rows.values()]).toEqual([
       { id: "a", ownerId: "ada", title: "Oat milk", done: true },
-      // The defaults, then the single scope values. The list of teams has no one value.
       { id: "c", ownerId: "ada", done: false, note: null, title: "Bread" },
     ])
     expect([...view.pending]).toEqual(["c", "a", "b", "gone"])
@@ -72,7 +71,6 @@ describe("buildView", () => {
       { id: "m1-1", ownerId: "ada", done: false, note: null, title: "Second" },
     ])
     expect([...first.pending]).toEqual(["a", "m1", "m1-1"])
-    // A replay gives the same keys.
     expect([...buildView(confirmed, writes, context({ actions })).rows.keys()]).toEqual(["a", "m1", "m1-1"])
   })
 

@@ -34,7 +34,6 @@ function plugins(root: string, options: Record<string, unknown> = {}): PluginOpt
   })
 }
 
-/** Lists the Cloudflare resources that `vitehub provision run --dry-run` plans, against an empty stubbed account. */
 async function plannedCloudflareResources(root: string, pluginOptions: PluginOption[]) {
   vi.stubGlobal("fetch", async (input: string | URL | Request) => {
     const url = String(input instanceof Request ? input.url : input)
@@ -58,7 +57,6 @@ describe("Content cms preset on libSQL", () => {
   it("generates the history tables, then saves, publishes, and reads in dev and in a build", async () => {
     const root = await project()
     const appPlugins = plugins(root)
-    // `vitehub database` runs drizzle-kit from the app's dependencies.
     process.env.PATH = `${join(import.meta.dirname, "../node_modules/.bin")}${delimiter}${path}`
 
     const generate = await runCli(root, appPlugins, ["database", "generate"])
@@ -95,13 +93,11 @@ describe("Content cms preset on libSQL", () => {
     }
 
     await build(serverBuild(root, plugins(root)))
-    // The build loaded the generated Workspace module to bundle its assets, without a Database runtime.
     expect(await readFile(join(root, ".vitehub/vite-runtime/workspace/assets/registry.mjs"), "utf8")).toContain("[\"content\"]: createWorkspaceAssets(")
     const output = (await readdir(join(root, "dist"))).find(file => /^server\.m?js$/.test(file))!
     const built = await import(pathToFileURL(join(root, "dist", output)).href) as { run: (id: string) => Promise<RunResult> }
     const result = await built.run("second")
     expect(result.after).toEqual({ body: "# second\n", data: { title: "Post second" } })
-    // The build reads what the dev server published from the same Database and Blob store.
     expect(result.ids).toEqual(["hello", "second"])
   }, 120_000)
 
@@ -125,8 +121,6 @@ describe("Content cms preset on libSQL", () => {
   }, 60_000)
 })
 
-// The dev server and build of the zero-config app run in content-cms-preset-zero-config.test.ts, in their own
-// process, because Workspace and Database runtime state is process-wide.
 describe("Content cms preset with only server/content.ts", () => {
   it("plans the same Cloudflare resources as the explicit setup", async () => {
     const zeroConfig = await createProject({

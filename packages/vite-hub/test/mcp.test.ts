@@ -19,7 +19,6 @@ function mcpPlugin(options: ViteHubOptions): Plugin | undefined {
   return (vitehub(options).flat() as Plugin[]).find(plugin => plugin.name === "@vite-hub/mcp/vite")
 }
 
-/** The server entry that the plugin generates for an app with one tool. */
 function generatedEntry(plugin: Plugin): string {
   const root = mkdtempSync(join(tmpdir(), "vitehub-mcp-app-"))
   roots.push(root)

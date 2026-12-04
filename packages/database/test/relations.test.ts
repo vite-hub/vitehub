@@ -62,7 +62,6 @@ describe("mergeDatabaseRelations", () => {
 
     expect(Object.keys(result).toSorted()).toEqual(["comments", "posts", "users"])
     expect(Object.keys(result.posts!.relations).toSorted()).toEqual(["author", "comments"])
-    // The application comes last, so its `posts.author` replaces the contributed one.
     expect(result.posts!.relations.author).toBe(app.posts.relations.author)
     expect(result.comments!.relations.post).toBe(contributed.comments.relations.post)
     expect(result.users!.table).toBe(users)
@@ -101,7 +100,6 @@ describe("mergeDatabaseRelations", () => {
     expect(merged.users!.relations.posts).toBe(app.relations.users.relations.posts)
     expect(merged.posts!.relations.author).toBe(app.relations.posts.relations.author)
 
-    // All surviving fields come from the app; retain its concrete graph type after the dynamic merge.
     const db = createDefinitionRuntime({ connection: { url: await tempDatabaseUrl() }, name: "default", relations: merged as typeof app.relations, schema: mergedSchema })
     await seed(db)
     await db.run(sql`ALTER TABLE users ADD COLUMN email TEXT`)
@@ -169,7 +167,6 @@ describe("mergeDatabaseRelations", () => {
     expect(Object.hasOwn(merged.posts!.relations, "__proto__")).toBe(true)
     expect(merged.posts!.relations["__proto__"]).toBe(part.posts.relations["__proto__"])
 
-    // The merged graph also includes the target table omitted by the partial graph.
     const db = createDefinitionRuntime({ connection: { url: await tempDatabaseUrl() }, name: "default", relations: merged as MergeDatabaseRelations<typeof schema, [typeof part]>, schema })
     await seed(db)
     await expect(db.query.posts!.findMany({ columns: { title: true }, orderBy: { id: "asc" }, where: { ["__proto__"]: { name: "Ada" } } })).resolves.toEqual([
@@ -231,7 +228,6 @@ async function writeProjectFile(rootDir: string, path: string, contents: string[
 
 describe("relations of contributed tables", () => {
   it("merges the relations of a contribution and of the app into the generated schema", async () => {
-    // Inside the package so the fixture resolves this package's drizzle-orm.
     const rootDir = await mkdtemp(join(import.meta.dirname, ".relations-"))
     tempDirs.push(rootDir)
     const tags = await writeProjectFile(rootDir, "vendor/tags.ts", [

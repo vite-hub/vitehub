@@ -4,13 +4,11 @@ import { defineDiagnostics } from "nostics"
 import type { BlobOperation } from "./types.ts"
 
 interface BlobErrorParams {
-  /** A more precise reason, such as the pathname that already exists. */
   detail?: string
   operation: BlobOperation
   store: string
 }
 
-// Runtime errors. Blob operations return them as `[error, undefined]`. Each code has a heading on the docs page.
 export const blobErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/blob/diagnostics",
   codes: {
@@ -42,10 +40,8 @@ const dynamicError = {
   why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
 }
 
-/** A code whose call site passes the message as `why`, with the fix that the reader applies. */
 const withFix = (fix: string) => ({ ...dynamicError, fix })
 
-// Thrown errors. Each code identifies one ViteHub failure site. Keep published codes stable.
 export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/blob/diagnostics",
   codes: {

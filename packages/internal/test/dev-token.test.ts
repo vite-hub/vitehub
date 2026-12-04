@@ -85,7 +85,6 @@ describe("private dev tokens", () => {
       createViteHubDevToken(root, scope.namespace, scope.serverId),
       createViteHubDevToken(root, scope.namespace, scope.serverId),
     ])
-    // Observe rejection immediately while keeping removal pending for replacement writes.
     const result = replacements.catch(error => error)
     try {
       await setTimeout(50)
@@ -121,7 +120,6 @@ describe("private dev tokens", () => {
       await writeFile(file, "planted\n")
       await expect(createViteHubDevToken(root, scope.namespace, scope.serverId)).rejects.toMatchObject({ code: "EEXIST" })
       expect(await readViteHubDevToken(root, scope)).toBe("planted")
-      // A failed creation leaves nothing behind for the next call to join.
       await expect(createViteHubDevToken(root, scope.namespace, scope.serverId)).rejects.toMatchObject({ code: "EEXIST" })
     }
     finally {

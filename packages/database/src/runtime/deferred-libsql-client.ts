@@ -10,13 +10,11 @@ export function deferLibsqlClient(protocol: string, open: () => Promise<Client>)
   let opened: Client | undefined
   let closed = false
 
-  // A client that loads after close() is closed too, so a call gets the error of a closed libSQL client.
   function closeIfClosed(value: Client) {
     if (closed && !value.closed) value.close()
     return value
   }
 
-  // A failed load lets the next call try again.
   async function client() {
     return closeIfClosed(await (opening ??= open().then(value => (opened = value)).catch((error: unknown) => {
       opening = undefined
@@ -42,7 +40,6 @@ export function deferLibsqlClient(protocol: string, open: () => Promise<Client>)
     get protocol() {
       return opened?.protocol ?? protocol
     },
-    // libSQL clients reconnect asynchronously, so this returns the loaded client's promise for a caller to await.
     reconnect() {
       closed = false
       return opened?.reconnect()

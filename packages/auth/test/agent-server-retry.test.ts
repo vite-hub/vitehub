@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest"
 
 import { agentAuth } from "../src/agent.ts"
 
-// The server module fails to load once, as an import can fail during a development rebuild.
 const server = vi.hoisted(() => ({ failures: 1 }))
 
 vi.mock("../src/internal/server.ts", () => {

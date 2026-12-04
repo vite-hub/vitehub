@@ -19,7 +19,6 @@ import type { AgentProviderCredentialContext } from "../types.ts"
 import { chatgptProviderError, resolveChatGPTCredential } from "./chatgpt-gateway.ts"
 import { isRecord } from "@vite-hub/internal/object"
 
-/** Request fields that ChatGPT plan usage rejects. History goes in `input`, so `previous_response_id` goes too. */
 const rejectedFields = [
   "background", "conversation", "max_output_tokens", "max_tool_calls", "metadata", "moderation", "multi_agent",
   "previous_response_id", "prompt", "prompt_cache_retention", "safety_identifier", "temperature", "top_logprobs",
@@ -33,8 +32,6 @@ export function chatgptPlanRequest(body: unknown): Record<string, unknown> {
   if (!isRecord(body)) throw agentDiagnostics.AGENT_R1021()
   const request: Record<string, unknown> = { ...body, store: false, stream: true }
   for (const field of rejectedFields) delete request[field]
-  // Only web search and namespaces of local function/custom tools are supported. The SDK cannot namespace its
-  // provider-defined custom tools, so reject those top-level tools rather than sending an unsupported request.
   if (Array.isArray(request.tools) && request.tools.some(tool => {
     if (!isRecord(tool)) return true
     if (tool.type === "web_search" || tool.type === "web_search_preview") return false
@@ -49,10 +46,6 @@ export function chatgptPlanRequest(body: unknown): Record<string, unknown> {
   return request
 }
 
-/**
- * A fetch that sends only `POST <api>/responses` and adds the grant there. The AI SDK never holds the token, and an
- * error body cannot echo it back.
- */
 function chatgptPlanFetch(credential: ChatGPTCredential): typeof fetch {
   const endpoint = `${credential.api.replace(/\/$/, "")}/responses`
   return async (input, init) => {
@@ -63,9 +56,7 @@ function chatgptPlanFetch(credential: ChatGPTCredential): typeof fetch {
     if (Date.now() >= credential.expiresAt) throw agentDiagnostics.AGENT_R1024()
     const headers = new Headers(init.headers)
     headers.set("authorization", `Bearer ${credential.accessToken}`)
-    // Codex sends the app name as `originator`. Plan usage attributes requests to the app with it.
     if (/^[\x20-\x7E]+$/.test(credential.clientInfo.name)) headers.set("originator", credential.clientInfo.name)
-    // Cloudflare Workers reject `redirect: "error"`, so refuse a redirect by its status.
     const response = await fetch(endpoint, { ...init, headers, body: JSON.stringify(chatgptPlanRequest(JSON.parse(init.body))), redirect: "manual" })
     if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) throw agentDiagnostics.AGENT_R1021()
     if (response.ok) return response
@@ -74,7 +65,6 @@ function chatgptPlanFetch(credential: ChatGPTCredential): typeof fetch {
   }
 }
 
-/** The text that names a provider error code, from an AI SDK error, a stream error part, or a response body. */
 function providerErrorText(error: unknown): string {
   if (typeof error === "string") return error
   if (!isRecord(error) && !(error instanceof Error)) return ""
@@ -177,7 +167,6 @@ export function chatgptLanguageModel(gateway: ChatGPTGateway, modelId: string, c
     const abortSignal = options.abortSignal ?? context.abortSignal
     const credential = await resolveChatGPTCredential(gateway, { ...context, abortSignal })
     const { createOpenAI } = await import("@ai-sdk/openai")
-    // The key is a placeholder: the fetch adds the grant to the one request that it allows.
     const model = createOpenAI({ name: "chatgpt", apiKey: "chatgpt-plan", baseURL: credential.api, fetch: chatgptPlanFetch(credential) }).responses(modelId)
     const openai = options.providerOptions?.openai ?? {}
     const include = Array.isArray(openai.include) ? openai.include.filter(value => typeof value === "string") : []
@@ -185,14 +174,12 @@ export function chatgptLanguageModel(gateway: ChatGPTGateway, modelId: string, c
       const result = await model.doStream({
         ...options,
         abortSignal,
-        // Plan usage takes function tools in a namespace, as Codex sends them.
         ...(options.tools ? { tools: options.tools.map(tool => tool.type === "function" ? { ...tool, providerOptions: { ...tool.providerOptions, openai: { ...tool.providerOptions?.openai, namespace: toolNamespace } } } : tool) } : {}),
         maxOutputTokens: undefined,
         temperature: undefined,
         topP: undefined,
         providerOptions: {
           ...options.providerOptions,
-          // `store: false` sends earlier reasoning back as encrypted content instead of stored item references.
           openai: { ...openai, store: false, systemMessageMode: "developer", include: [...new Set([...include, "reasoning.encrypted_content"])] },
         },
       })
@@ -218,7 +205,6 @@ export function chatgptLanguageModel(gateway: ChatGPTGateway, modelId: string, c
     doStream,
     doGenerate: async options => await collectStream(await doStream(options)),
   }
-  // With VITEHUB_MODELS=emulate, the Agent sends this model to the AI emulator as an OpenAI Responses model.
   const route: AiGatewayLanguageModelRoute = Object.freeze({ api: "responses", gateway: "chatgpt", modelId })
   return Object.defineProperty(model, aiGatewayLanguageModel, { value: route })
 }

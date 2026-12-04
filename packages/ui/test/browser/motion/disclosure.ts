@@ -1,7 +1,3 @@
-// The disclosure and panel page of the motion layer of `@vite-hub/ui/motion`: a `<details>` chevron, an `aria-expanded`
-// chevron, a panel that opens beside the page, as the Console has them, the Open and Resolved filters of CommentPanel,
-// and the disclosures of the docs site. `test/browser/motion-disclosure.browser.mjs` drives it. `?mode=today` turns the
-// layer off and gives the page the CSS transitions of the Console and the docs before the layer, to record both.
 import "@fontsource-variable/geist";
 
 import { forceReducedMotion, installMotion, setMotionSlowFactor } from "../../../src/motion.ts";

@@ -243,7 +243,6 @@ type ConfiguredPresetSelection<TDefinition, TParent> =
   | ({ extends: TParent | readonly [TParent, AgentPresetOptions<NoInfer<ConfiguredAgentOptions<TDefinition>>>], options?: never } & AgentPresetConfig<NoInfer<TDefinition>>)
   | ({ extends: TParent, options?: AgentPresetOptions<NoInfer<ConfiguredAgentOptions<TDefinition>>> } & { [K in keyof AgentPresetConfig<NoInfer<TDefinition>>]?: never })
 
-// Infer Workspace values and all spread keys separately so union members cannot hide unsupported settings.
 type ConfiguredAgentWorkspaceOptions<TOptions, TDefinition, TKeys extends PropertyKey> = TOptions & Partial<Record<TKeys, unknown>> & Record<
   Exclude<TKeys, keyof ConfiguredAgentSettings<TDefinition> | (TDefinition extends { configKey: infer TKey extends string } ? TKey : never) | "extends" | "options">, never>
 
@@ -281,7 +280,6 @@ type LayerOutputFor<TDefinition, TIntercept, TDriver = never> = LayerOutput<TDef
 
 type LayerDefinition<TDefinition, TDataInput, TData, TIntercept, TReplace extends boolean, TDriver = never> = TDefinition extends AgentDefinition<infer TRuntimeConfig, infer TCallOptions, infer TInvoker, infer TContext, infer _TOutput, infer _TDataInput, infer _TDriverOutput, unknown, unknown>
   ? Omit<TDefinition, keyof AgentDefinition> & AgentDefinition<TRuntimeConfig, TCallOptions, TInvoker, TContext, LayerOutput<TDefinition, TIntercept, TReplace, TDriver>, TDataInput, [TDriver] extends [never] ? _TDriverOutput : LayerDriverOutput<TDefinition, TDriver>, TData, LayerInterceptOutput<TDefinition, TIntercept, TReplace>>
-    // The layer replaces `channels` with the generic type, so keep the parent's declared Channels in the state.
     & (TDefinition extends { [configuredAgentWorkspace]: unknown } ? {} : { [configuredAgentWorkspace]: ConfiguredWorkspaceState<TDefinition> })
   : never
 
@@ -305,17 +303,14 @@ type ConfiguredChannelsWorkspace<TChannels> = TChannels extends object
         : never }[keyof TChannels]
   : never
 
-// Track contribution identities so replacements can remove inferred Workspace access.
 declare const configuredAgentWorkspace: unique symbol
 
 type ConfiguredWorkspaceState<TDefinition> = TDefinition extends { [configuredAgentWorkspace]: infer TState }
   ? TState
   : { workspace: TDefinition extends { __vitehubWorkspaceAgent: true } ? true : false, capabilities: undefined, channels: TDefinition extends { readonly channels: infer TChannels } ? TChannels : undefined }
 
-// Drop the index signature of AgentChannels, so only Channels with a declared name remain.
 type DeclaredChannelInputs<TChannels> = { [K in keyof TChannels as K extends string ? string extends K ? never : K : never]: TChannels[K] }
 
-// defineAgent() calls Channel factories and normalizes `defineChannel()` values to Agent Channel definitions.
 type DeclaredAgentChannel<TInput> = [TInput] extends [never]
   ? AgentChannelDefinition
   : TInput extends (...args: never[]) => infer TChannel
@@ -364,7 +359,6 @@ type WithDeclaredAgentChannels<TDefinition, TChannels, TDeclared = DeclaredChann
 
 type ConfiguredCapabilityMembers<TCapabilities> = TCapabilities extends readonly (infer TCapability)[] ? TCapability : never
 
-// Brands are erased at runtime; enum members compare by their string values.
 type ConfiguredCapabilityString<TId> = TId extends string
   ? TId extends infer TValue & Pick<TId, Exclude<keyof TId, keyof string>>
     ? TValue extends string ? `${TValue}` : string
@@ -377,7 +371,6 @@ type RetainedConfiguredCapabilityMembers<TParent, TChildId> = TParent extends { 
     : never
   : TParent
 
-// Widened IDs can overlap literal replacements, so only retain provably distinct IDs.
 type MergeConfiguredCapabilityMembers<TParent, TChild> = RetainedConfiguredCapabilityMembers<TParent, TChild extends { id: infer TId } ? TId : never> | TChild
 
 type MergeConfiguredCapabilities<TParent, TChild> = TChild extends undefined

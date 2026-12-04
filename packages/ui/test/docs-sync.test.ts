@@ -11,7 +11,6 @@ import { WorkspaceSteps } from "../src/workspace/workspace-steps.ts";
 import { WorkspaceTask } from "../src/workspace/workspace-task.ts";
 import * as workspace from "../src/workspace.ts";
 
-// Each public component maps to the docs page that documents it. A new component needs a page here.
 const pages: Record<string, string> = {
   Chat: "chat",
   ChatMessage: "chat-message",
@@ -116,7 +115,6 @@ const pages: Record<string, string> = {
   TraceTitle: "trace",
 };
 
-// The documented parts of `vite-hub/ui/workspace`. A new documented part needs a page here.
 const workspacePages: Record<string, string> = {
   WorkspaceBar: "workspace-bar",
   WorkspaceEditor: "workspace-code",
@@ -173,7 +171,6 @@ describe("UI docs stay in sync with the public components", () => {
   });
 });
 
-// The learn parts of the workspace entry share one page.
 describe("UI docs stay in sync with the learn parts of the workspace", () => {
   const learnParts = { WorkspaceFileLink, WorkspaceGuide, WorkspaceIssues, WorkspaceSteps, WorkspaceTask };
 

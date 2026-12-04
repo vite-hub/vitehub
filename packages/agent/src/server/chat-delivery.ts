@@ -154,12 +154,9 @@ export function createManualDeliveryProgressUpdater(
 
   const textFromEvent = (event: unknown): string | undefined => {
     if (options?.updates === "commentary") {
-      // Codex sends most of its live progress as reasoning summaries, such as "**Inspecting the config**".
-      // Only a provider Driver emits `reasoning-delta`; reasoning text that a custom Driver marks with a phase stays hidden.
       const progress = isRuntimeRecord(event) && typeof event.text === "string"
         && ((event.type === "text-delta" && event.phase === "commentary") || event.type === "reasoning-delta")
       if (!progress) return
-      // Show the current step, not the whole run: a new commentary segment replaces the previous one.
       if (event.id !== undefined) {
         if (commentaryId !== undefined && event.id !== commentaryId) commentary = ""
         commentaryId = event.id
@@ -697,7 +694,6 @@ export async function postChatStream(
       getText: response.getText,
       async *[Symbol.asyncIterator]() {
         for await (const chunk of response) {
-          // Consuming a native stream chunk means the adapter has visible output to replace the fallback.
           if (!clearRequested) {
             clearRequested = true
             void clearPlaceholder()
@@ -713,7 +709,6 @@ export async function postChatStream(
     }
     const previousAdapter = chatThread._adapter
     const previousFallback = chatThread._fallbackStreamingPlaceholderText
-    // Chat SDK does not expose whether native streaming was accepted (https://github.com/vercel/chat/issues/1178).
     chatThread._adapter = new Proxy(adapter, {
       get(target, property) {
         if (property === "stream") {
@@ -755,8 +750,6 @@ export async function postChatStream(
     return
   }
 
-  // Chat SDK has no per-stream fallback option; replace this when it exposes one
-  // (https://github.com/vercel/chat/issues/1178).
   const adapter = thread.adapter
   const placeholder = fallback === null ? Promise.resolve(undefined) : adapter.postMessage(thread.id, fallback)
   const clearPlaceholder = () => {
@@ -861,7 +854,6 @@ function chatMessageDeliveryArtifacts(message: AgentChatMessage): readonly Publi
   // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
 }
 
-// Chat SDK keeps the triggering message only on the handler's ThreadImpl. Read it by shape, because an adapter can load another copy of `chat`.
 function chatReplyTargetId(thread: Thread): string | undefined {
   if (!thread.adapter.reply) return undefined
   const target: unknown = Reflect.get(thread, "_currentMessage")
@@ -1049,7 +1041,6 @@ export async function postChatErrorFallback(
     }
     if (await deliverToManualDeliveryPlaceholder(fallbackPlaceholder, fallback)) return true
     fallbackDeliveryAbort?.signal.throwIfAborted()
-    // Record only after accepting the provider delivery; a late post is deleted below.
     const sent = await (transcript?.thread ?? thread).post(fallback).catch(() => undefined)
     if (!sent) return false
     if (fallbackDeliveryAbort?.signal.aborted) {
@@ -1324,7 +1315,6 @@ export async function flushChatFinishExtensionMessages(
       capture.error = error instanceof Error ? error.message : String(error)
       queued.onError?.()
       await settleChatFinishDeliveryCallbacks(callbacks, capture)
-      // A failed automatic final reply must leave the queued finish-hook fallback deliverable.
       if (queued.continueOnError && index + 1 < messages.length && !abortSignal?.aborted) continue
       const skippedCapture: ChatFinishDeliveryCapture = {
         content: "",
@@ -1395,7 +1385,6 @@ export async function enforceChatInvocationTimeout<T>(task: Promise<T>, timeout:
           abortController?.abort(error)
           reject(error)
         }, timeout)
-        // A host restart interrupts the turn now, so the restart notice is posted before the process exits.
         if (isHostRestartedError(abortController?.signal.reason)) reject(abortController!.signal.reason)
         abortController?.signal.addEventListener("abort", onAbort = () => {
           if (isHostRestartedError(abortController.signal.reason)) reject(abortController.signal.reason)

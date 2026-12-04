@@ -195,7 +195,6 @@ export async function probeConsoleProject(
   }
   const { response } = outcome.answer
   if (outcome.ok) return parseProjectInfo(outcome.value)
-  // The signature check answers with the diagnostic body and no birpc reply.
   const { body } = outcome.answer
   return consoleProjectFailure(response.status, consoleErrorFields(outcome.error ?? body), !(body instanceof Object))
 }

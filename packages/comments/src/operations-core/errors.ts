@@ -2,7 +2,6 @@ import { defineDiagnostics } from "nostics"
 
 import { commentsClientCodes } from "../client-diagnostics.ts"
 
-// Each code identifies one failure site. Keep published codes stable.
 export const commentsErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/comments/diagnostics",
   codes: {

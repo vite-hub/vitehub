@@ -34,7 +34,6 @@ async function createProject(routes: string[], database: string | null = "'memor
 type RouteRules = Record<string, Record<string, unknown>>
 type NitroHook = (...args: unknown[]) => unknown
 
-/** A Nitro instance with the hooks, options, and logger that the Auth Nitro module reads. */
 function createNitro(routeRules: RouteRules, baseURL = "/", builder: string | false = "vite") {
   const hooks = new Map<string, NitroHook[]>()
   const warnings: unknown[] = []
@@ -51,13 +50,11 @@ function createNitro(routeRules: RouteRules, baseURL = "/", builder: string | fa
 
 type TestNitro = ReturnType<typeof createNitro>["nitro"]
 
-/** Installs the Nitro modules of the config as Nitro does. */
 async function installNitroModules(config: Record<string, unknown>, nitro: TestNitro): Promise<void> {
   const modules = Array.isArray(config.modules) ? config.modules : []
   for (const module of modules) await (module as { setup: (nitro: TestNitro) => unknown }).setup(nitro)
 }
 
-/** Runs the hooks that Nitro calls before a bundler builds: `build:before`, then `build:config`. */
 async function runBuildHooks(nitro: TestNitro): Promise<void> {
   await nitro.hooks.callHook("build:before", nitro)
   if (nitro.options.builder !== false) await nitro.hooks.callHook("build:config", nitro, {})
@@ -101,7 +98,6 @@ describe("Auth access routes with cache route rules", () => {
     await expect(buildViteApp(["'/dashboard/**'"], { "/dashboard/**": { swr: 60 } }, "/portal/")).rejects.toMatchObject({ code: "AUTH_B0002" })
     await expect(buildViteApp(["'/portal/admin/**'"], { "/admin/**": { swr: 60 } }, "/portal/")).rejects.toMatchObject({ code: "AUTH_B0002" })
     await expect(buildViteApp(["'/portal/admin/**'"], { "/blog/**": { swr: 60 } }, "/portal/")).resolves.toBeUndefined()
-    // Nitro mounts every rule key below the base URL, also a key that starts with it: this rule caches "/portal/portal/report".
     await expect(buildViteApp(["'/portal/**'"], { "/portal/report": { swr: 60 } }, "/portal/")).rejects.toMatchObject({ code: "AUTH_B0002" })
     await expect(buildViteApp(["'/portal/report'"], { "/report": { swr: 60 } }, "/portal/")).rejects.toMatchObject({ code: "AUTH_B0002" })
     await expect(buildViteApp(["'/portal/report'"], { "/portal/report": { swr: 60 } }, "/portal/")).resolves.toBeUndefined()
@@ -143,7 +139,6 @@ describe("Auth access routes with cache route rules", () => {
       code: "AUTH_B0002",
       message: expect.stringContaining("on HEAD requests"),
     })
-    // GET rules apply to HEAD requests too.
     await expect(buildViteApp(["{ route: '/admin/**', method: 'HEAD' }"], { "GET /admin/**": { swr: 60 } })).rejects.toMatchObject({ code: "AUTH_B0002" })
     await expect(buildViteApp(["{ route: '/admin/**', method: 'HEAD' }"], {
       "GET /admin/**": { swr: 60 },
@@ -157,7 +152,6 @@ describe("Auth access routes with cache route rules", () => {
       "/api/billing": { swr: 60 },
       "GET /api/billing": { cache: false },
     }
-    // H3 also applies the GET override to HEAD, unless HEAD explicitly re-enables caching.
     await expect(buildViteApp(["{ route: '/api/billing', method: 'GET' }"], rules)).resolves.toBeUndefined()
     await expect(buildViteApp(["{ route: '/api/billing', method: 'GET' }"], {
       ...rules,
@@ -169,7 +163,6 @@ describe("Auth access routes with cache route rules", () => {
     const root = await createProject(["'/dashboard/**'"])
     const { nitro } = createNitro({})
     await installNitroModules(createAuthNitroConfig(hubAuth(), { nitro: {}, projectRoot: root }), nitro)
-    // Nuxt runs `nitro:build:before` in a `build:before` hook that it adds after the Nitro modules.
     nitro.hooks.hook("build:before", () => { nitro.options.routeRules["/dashboard"] = { swr: 60 } })
     await expect(runBuildHooks(nitro)).rejects.toMatchObject({ code: "AUTH_B0002" })
   })
@@ -200,8 +193,6 @@ describe("Auth access routes with cache route rules", () => {
     await runBuildHooks(nitro)
     const served: RouteRules[] = []
     nitro.hooks.hook("build:reload", () => { served.push(nitro.options.routeRules) })
-    // `nitro.updateConfig({ routeRules })` replaces the route rules, then calls `build:reload` without waiting for it,
-    // so two updates can overlap.
     const routeRuleUpdates: RouteRules[] = [{ "/news": { swr: 60 } }, { "/dashboard": { swr: 60 } }]
     const updates = routeRuleUpdates.map((routeRules) => {
       nitro.options.routeRules = routeRules

@@ -75,14 +75,11 @@ function runtimeEnv<TRuntimeConfig extends AgentRuntimeConfig>(
 
 const serverEnvModuleId = "#vitehub/env/server"
 
-/** Reads one namespace of the application's Server Env. Returns an empty object without Server Env. */
 async function serverEnvNamespace(name: string, cloudflareEnv?: Record<string, unknown>): Promise<Record<string, unknown>> {
   try {
-    // hubEnv() rewrites the tagged import so Vite can resolve its generated module.
     // SAFETY: The generated server env module exposes the optional useServerEnv entrypoint.
     const module = await import(/* @vite-ignore */ /* @vitehub-env */ serverEnvModuleId) as { useServerEnv?: () => unknown }
     const useServerEnv = module.useServerEnv
-    // Server Env reads the active Cloudflare bindings when it gets no request event.
     const env = useServerEnv && (cloudflareEnv ? runWithActiveCloudflareEnv(cloudflareEnv, () => useServerEnv()) : useServerEnv())
     const namespace = isRuntimeRecord(env) ? env[name] : undefined
     return isRuntimeRecord(namespace)
@@ -171,7 +168,6 @@ async function gmailChannelSettings<TRuntimeConfig extends AgentRuntimeConfig>(c
   return gmailSettings(await serverEnvNamespace("gmail", context?.cloudflare?.env), name => context ? runtimeEnv(name, context) : globalThis.process?.env?.[name])
 }
 
-/** Validates the Channel options and returns the declared labels with lowercase colors. */
 function gmailOptionLabels<TRuntimeConfig extends AgentRuntimeConfig>(options: GmailChannelOptions<TRuntimeConfig>): Record<string, GmailLabelSettings> {
   const invalid = (detail: string) => agentDiagnostics.AGENT_GMAIL_OPTIONS_INVALID({ detail })
   if (options.bodyLimit !== undefined && (!Number.isSafeInteger(options.bodyLimit) || options.bodyLimit < 1)) {
@@ -200,13 +196,8 @@ function gmailOptionLabels<TRuntimeConfig extends AgentRuntimeConfig>(options: G
   return labels
 }
 
-/**
- * The time a push spends on its sync before it saves a checkpoint and answers 503, so Pub/Sub sends it again and the next
- * push continues. It stays well below Pub/Sub's default 10 second ack deadline, after which Pub/Sub disconnects.
- */
 const gmailPushSyncBudgetMs = 5_000
 
-// Enumerable, so copies of the Channel keep it.
 const gmailClientKey = Symbol("vitehub.gmail.client")
 
 /**
@@ -219,7 +210,6 @@ export function gmail<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
   const connection = options.connection?.trim()
   const bodyLimit = options.bodyLimit ?? gmailDefaultBodyLimit
   let verifiedMailbox: { address: string, key: string } | undefined
-  // The last cursor that a sync in this process saw, so a push that it already covers sends no State request.
   const cursors = new Map<string, string>()
   const mailboxKey = (settings: GmailSettings): string | undefined => {
     if (options.client || connection) return undefined
@@ -249,7 +239,6 @@ export function gmail<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
   }
   const modify = async (context: AgentCallbackContext<TRuntimeConfig>, id: string, input: GmailModifyInput) =>
     await modifyGmailMessage(await resolveClient(context), id, input, labels)
-  // Push and poll start Invocations through the same trigger, so a message has one Invocation ID however it arrives.
   const dispatchReceived = (context: Pick<AgentChannelTriggerContext<TRuntimeConfig>, "dispatch">) => async (messages: GmailMessage[]) =>
     await context.dispatch(
       messages.map(message => ({ input: message, key: message.id })),
@@ -269,22 +258,14 @@ export function gmail<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
     message: {
       data: gmailMessageSchema,
       methods: {
-        /** Removes the message from the Inbox. */
         archive: async context => await modify(context, context.message.id, { removeLabels: ["INBOX"] }),
-        /** Reads the current message from Gmail. Returns `undefined` when it was deleted. */
         get: { read: true, handler: async context => await getGmailMessage(await resolveClient(context), context.message.id, bodyLimit) },
-        /** Adds labels by name. */
         label: async (context, names: string | readonly string[]) =>
           await modify(context, context.message.id, { addLabels: typeof names === "string" ? [names] : names }),
-        /** Removes the `UNREAD` label. */
         markRead: async context => await modify(context, context.message.id, { removeLabels: ["UNREAD"] }),
-        /** Adds and removes labels by name. System labels such as `INBOX`, `UNREAD`, and `STARRED` use their IDs as names. */
         modify: async (context, input: GmailModifyInput) => await modify(context, context.message.id, input),
-        /** Adds the `STARRED` label. */
         star: async context => await modify(context, context.message.id, { addLabels: ["STARRED"] }),
-        /** Reads every message of the conversation. */
         thread: { read: true, handler: async context => await getGmailThread(await resolveClient(context), context.message.threadId, bodyLimit) },
-        /** Moves the message to Trash. Gmail deletes it after 30 days. */
         trash: async context => await trashGmailMessage(await resolveClient(context), context.message.id),
       },
     },
@@ -309,10 +290,7 @@ export function gmail<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
           if (verified && notifiedMailbox !== verified.trim().toLowerCase()) {
             return Response.json({ accepted: false, reason: "Gmail notification belongs to another mailbox." }, { status: 400 })
           }
-          // A notification that a sync of this mailbox already covered needs no work, so it skips the profile read.
           if (!connection && isGmailNotificationCovered(cursors, state, notifiedMailbox, push.historyId)) return new Response(null, { status: 204 })
-          // The sync runs before the answer. Pub/Sub sends a notification again, with backoff, until a sync covers it:
-          // after a failure, after the time budget, and while another sync holds the mailbox (it also reads once more).
           try {
             const mailbox = (verified ?? (await mailboxProfile(settings, client)).address).trim().toLowerCase()
             if (notifiedMailbox !== mailbox) {
@@ -341,13 +319,11 @@ export function gmail<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
               event: "sync.failed",
               scope: "vitehub.channel.gmail",
             }))
-            // `channels status` shows the error. The answer does not, because it can contain mailbox data.
             return Response.json({ accepted: false, reason: "The Gmail sync failed. Pub/Sub sends the notification again." }, { status: 503 })
           }
           return new Response(null, { status: 204 })
         },
       }),
-      // `pollGmailChannel()` runs it from a Schedule. It needs no Pub/Sub settings.
       poll: defineChannelTrigger<unknown, TRuntimeConfig>({
         durableState: true,
         async invoke(context) {
@@ -361,7 +337,6 @@ export function gmail<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
             dispatch: dispatchReceived(context),
             mailbox: profile.address.trim().toLowerCase(),
             ...(options.maxAttempts ? { maxAttempts: options.maxAttempts } : {}),
-            // The first poll starts the cursor at the current history ID, like the first push.
             notificationHistoryId: async () => profile.historyId ?? await gmailMailboxHistoryId(client),
             state: context.channelState,
             throwOnDispatchFailure: true,
@@ -383,12 +358,9 @@ export function gmail<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
             runId: channelMessageRunId(context.trigger.channelId, message.id),
           },
         }),
-        // Pushed and replayed messages reach this trigger through dispatch() and replayChannel(), not a webhook.
         webhooks: [],
       }),
     },
-    // Pub/Sub sends one push for each mailbox change, also for label changes. The cursor and the sync status record the
-    // work, so the route stores no copy of the request and no delivery record.
     webhooks: untrackedChannelWebhook<AgentChannelWebhookRegistrationDefinition<TRuntimeConfig>>({
       ackTimeoutMs: false,
       durableState: true,
@@ -495,8 +467,6 @@ export async function pollGmailChannel(channel: AgentChannelDefinition, options:
   if (channel.kind !== "gmail" || getAgentChannelSyncDefinition(channel)?.provider !== "gmail") {
     throw agentDiagnostics.AGENT_GMAIL_CHANNEL_EXPECTED({ method: "pollGmailChannel" })
   }
-  // Standalone Schedule functions do not load the webhook route or its startup plugin.
-  // The generated registry loads the same handlers and durable State configuration on demand.
   if (!channelsConsoleHost()) await (await import("#vitehub/agent/registry")).loadAgentHost()
   const host = channelsConsoleHost()
   if (!host) {
@@ -535,7 +505,6 @@ export async function gmailChannelStatus(channel: AgentChannelDefinition, option
   if (channel.kind !== "gmail" || getAgentChannelSyncDefinition(channel)?.provider !== "gmail") {
     throw agentDiagnostics.AGENT_GMAIL_CHANNEL_EXPECTED({ method: "gmailChannelStatus" })
   }
-  // Server routes outside the Agent webhook routes do not load the registry, so load it on demand, as pollGmailChannel() does.
   if (!channelsConsoleHost()) await (await import("#vitehub/agent/registry")).loadAgentHost()
   const host = channelsConsoleHost()
   if (!host) return undefined

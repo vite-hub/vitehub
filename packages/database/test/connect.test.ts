@@ -20,7 +20,6 @@ vi.mock("@libsql/client/http", () => ({ createClient: vi.fn() }))
 const notes = sqliteTable("notes", { id: integer("id").primaryKey(), body: text("body").notNull() })
 const setup = ["CREATE TABLE IF NOT EXISTS notes (id integer PRIMARY KEY, body text NOT NULL)"]
 
-/** A D1 binding on an in-memory SQLite database, with D1's result shapes: `raw()` arrays, `all()` and batch rows as objects. */
 function fakeD1() {
   const sqlite = new DatabaseSync(":memory:")
   const queries: string[] = []
@@ -105,7 +104,6 @@ describe("database locations", () => {
 describe("connectDatabase", () => {
   it.each(["D1", "libSQL", "Node"])("returns undefined for missing single rows on %s", async (driver) => {
     const d1 = fakeD1()
-    // Use libSQL's real result shapes without requiring a remote database.
     const client = createClient({ url: ":memory:" })
     vi.mocked(createHttpClient).mockReturnValue(client)
     const options = { setup, schema: { notes } }
@@ -122,7 +120,6 @@ describe("connectDatabase", () => {
           db.query.notes.findFirst({ where: { id: 2 } }),
           db.query.notes.findFirst({ where: { id: 1 } }),
         ])).toEqual([undefined, { id: 1, body: "one" }])
-        // Raw SQL reads rows as objects by column name.
         expect(await db.all(sql`select id, body from notes`)).toEqual([{ id: 1, body: "one" }])
         expect(await db.get(sql`select body from notes where id = ${1}`)).toEqual({ body: "one" })
         expect(await db.get(sql`select body from notes where id = ${2}`)).toBeUndefined()
@@ -194,7 +191,6 @@ describe("connectDatabase", () => {
   it("says what it looked for when it finds nothing, and uses the fallback when it has one", async () => {
     vi.stubEnv("DATABASE_URL", "")
     vi.stubEnv("TURSO_DATABASE_URL", "")
-    // Drizzle wraps what the connection throws, and keeps it as the cause.
     await expect(runWithActiveCloudflareEnv({}, async () => await connectWorker("d1:NOTES", { name: "comments" }).select().from(notes))).rejects.toMatchObject({ cause: {
       code: "DATABASE_NOT_CONNECTED",
       why: "The database \"comments\" found no connection. It looked for the Cloudflare D1 binding \"NOTES\".",

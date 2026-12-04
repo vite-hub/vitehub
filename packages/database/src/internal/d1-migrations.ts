@@ -58,7 +58,6 @@ export function readD1MigrationNames(migrationsDir: string): Record<string, stri
     value = JSON.parse(readFileSync(file, "utf8"))
   }
   catch {
-    // For example the markers of a merge conflict.
     throw databaseErrorDiagnostics.DATABASE_D1_MIGRATION_INVALID({ problem: `${file} is not valid JSON. Fix the JSON. ${shape}` })
   }
   const valid = hasObjectTag(value) && !Array.isArray(value) && Object.values(value).every(name => typeof name === "string" && name.endsWith(".sql"))
@@ -88,7 +87,6 @@ export function listD1Migrations(migrationsDir: string): D1MigrationFile[] {
     .filter(entry => entry.isDirectory() && existsSync(join(migrationsDir, entry.name, "migration.sql")))
     .map(entry => entry.name)
     .sort((a, b) => a.localeCompare(b))
-  // Without the file, number every folder in order from 0000, as Drizzle Kit 0.x did, flat files aside.
   const files: D1MigrationFile[] = numberMigrationFolders(folders, recorded, flat).map(file => ({ ...file, source: join(migrationsDir, file.tag, "migration.sql") }))
   for (const name of flat) {
     const folder = files.find(file => file.name === name)
@@ -160,7 +158,6 @@ export function planFlatMigrationFolders(migrationsDir: string, now = Date.now()
   }
   const listed = files.map(file => anchors.get(file))
   const first = listed.findIndex(second => second !== undefined)
-  // Files before the first listed one count back from it. Without a listed file, the last one takes the second of `now`.
   const start = first < 0 ? Math.floor(now / 1000) * 1000 - (files.length - 1) * 1000 : listed[first]! - first * 1000
   const seconds: number[] = []
   for (const [index, second] of listed.entries()) {

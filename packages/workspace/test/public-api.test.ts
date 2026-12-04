@@ -398,9 +398,7 @@ describe("workspace public API", () => {
     expect(file.headers.get("content-type")).toBe("application/json")
     await expect(file.text()).resolves.toBe("{\"a\":1}")
     await expect((await get("/api/data/nested/b.md")).text()).resolves.toBe("# B")
-    // A Nitro baseURL stays in the request URL.
     await expect((await get("/app/api/data/nested/b.md")).text()).resolves.toBe("# B")
-    // The file path is percent-decoded, so a file name with a space is reachable.
     await expect((await get("/api/data/my%20file.json")).text()).resolves.toBe("{\"encoded\":true}")
     await expect((await get("/api/data/nested%2Fc%20d.md")).text()).resolves.toBe("# C D")
     const malformed = await get("/api/data/%E0%A4%A.json")
@@ -430,7 +428,6 @@ describe("workspace public API", () => {
     const handler = defineWorkspaceFileHandler(options)
     const get = (path: string) => handler.fetch(new Request(`https://example.test${path}`))
     await expect((await get(`${pathname}a.json`)).text()).resolves.toBe("{\"a\":1}")
-    // A repeated route base in the file path must remain part of the file name.
     await expect((await get(`${pathname}api/data/my%20file.json`)).text()).resolves.toBe("{\"nested\":true}")
     expect((await get(`/wrong${pathname}a.json`)).status).toBe(404)
     if (pathname !== "/") {

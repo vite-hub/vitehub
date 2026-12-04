@@ -141,7 +141,6 @@ describe("gateway Server Env", () => {
     vi.stubEnv("VITEHUB_CLOUDFLARE_ACCESS_CLIENT_ID", "canonical-id")
     vi.stubEnv("CF_ACCESS_CLIENT_SECRET", "secret")
     const resolved = await resolveAgentDriverGateway(cliproxy({ headers: cloudflareAccess() }), "claude-code", context)
-    // An empty canonical value counts as unset, so the vendor key supplies it.
     expect(resolved.environment).toMatchObject({
       ANTHROPIC_AUTH_TOKEN: "vendor-key",
       ANTHROPIC_BASE_URL: "https://canonical.example",

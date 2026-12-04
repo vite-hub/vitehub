@@ -9,10 +9,6 @@ import type { ConsoleUser } from "../../auth-types.ts"
 import type { ConsoleSectionId } from "../sections.ts"
 import type { ConsoleAccessMode, ConsoleAccessPolicy } from "./access.ts"
 
-/**
- * The Console access policy store. Generated output installs the policy when the server starts, so this module holds
- * only the policy and its checks. The request checks in `access.ts` load with the first Console route.
- */
 const policyKey: unique symbol = Symbol.for("vitehub.console.access")
 const openWarningKey: unique symbol = Symbol.for("vitehub.console.access.open-warning")
 // SAFETY: This module owns the process slot shared by separately bundled generated plugins and Console routes.
@@ -37,8 +33,6 @@ export function installConsoleAccess(policy: ConsoleAccessPolicy): void {
   scope[policyKey] = Object.freeze({ ...policy })
   installOperationSectionResolver(async ({ user }) => {
     if (policy.mode === "local" || !policy.authorize) return "all"
-    // Agents have no browser request and no token, so `authorize` gets a request without headers, `via: "agent"`, and
-    // the user that the Actor stands for. It never sees `via: "console"` or `via: "cli"` here: those mean a verified signature.
     const request = new Request("http://vitehub.local/_vitehub/rpc", { method: "POST" })
     const result: unknown = await policy.authorize(user ? { request, user: user as ConsoleUser, via: "agent" } : { request, via: "agent" })
     if (result === true) return "all"
@@ -56,7 +50,6 @@ function isSectionId(value: unknown): value is ConsoleSectionId {
 
 /** The `sections` of a `console.authorize` result, or `undefined` when the result names no valid list. */
 export function consoleAuthorizedSections(result: unknown): readonly ConsoleSectionId[] | undefined {
-  // A section result from another JavaScript realm fails `instanceof Object`.
   if (result === null || typeof result !== "object") return
   const sectionsValue = Reflect.get(result, "sections")
   if (!Array.isArray(sectionsValue)) return

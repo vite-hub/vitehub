@@ -310,7 +310,6 @@ describe("guarded dev endpoint", () => {
     expect(validateViteHubDevRequest(server, req as unknown as IncomingMessage, { ...endpoint, label: "Test Dev" }).grant?.label).toBe("Test Dev")
   })
 
-  // Node fetch does not send a custom Host header, so these requests use node:http.
   function requestWithHost(url: string, host: string): Promise<[number | undefined, string]> {
     return new Promise((resolve, reject) => {
       const req = request(`${url}${endpoint.route}`, {

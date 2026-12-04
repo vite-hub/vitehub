@@ -5,7 +5,6 @@ import { drizzle } from "drizzle-orm/libsql"
 import { H3Event } from "h3"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-// Exercise the built Node transport without pulling its Vite helpers into Comments' DOM typecheck.
 import { createStandaloneOperationHandler } from "../../internal/dist/operations-dev.js"
 import { defaultPolicy, defineCommentSubject, defineComments } from "../src/index.ts"
 import { installComments } from "../src/install.ts"
@@ -219,7 +218,6 @@ it("filters comments.threads and comments.list by a full URL of the page, and re
 
 it("says how many threads authorize hid, and never answers \"No open threads.\" then", async () => {
   setup(defineComments({ authorize: ({ action, thread }) => action !== "read" || !thread || thread.messages[0]?.body === "visible" }))
-  // Threads list newest first, then by random id. Give each thread its own `updatedAt`, so the order is fixed.
   vi.useFakeTimers({ toFake: ["Date"] })
   let now = Date.UTC(2026, 0, 1)
   const createLater = (...args: Parameters<typeof create>) => {
@@ -231,7 +229,6 @@ it("says how many threads authorize hid, and never answers \"No open threads.\" 
   expect(listed).toEqual({ ok: true, value: { status: "open", threads: [], hidden: 3, note: "`authorize` hid 3 threads from this caller." } })
   expect(threadsText(listed)).toBe("No open threads that this caller may read. `authorize` hid 3 threads from this caller.")
 
-  // Paging on from the last readable thread counts each hidden thread once.
   const visible = await createLater(member, { ...input, body: "visible" })
   for (let index = 0; index < 2; index++) await createLater()
   expect(await call("comments.threads", { limit: 1 })).toMatchObject({ ok: true, value: { threads: [{ id: visible.id }], hidden: 2 } })
@@ -323,7 +320,6 @@ it("returns the first message when a reply retries with the same requestId, and 
   await Promise.all(pending)
   expect(onMention).toHaveBeenCalledOnce()
 
-  // Two sends of one reply at once, such as two tabs: the primary key keeps one, and the other gets it back.
   const [a, b] = await Promise.all([call("comments.reply", { ...reply, requestId: "reply-2" }), call("comments.reply", { ...reply, requestId: "reply-2" })])
   expect(a).toEqual(b)
   expect((await store.getById(thread.id))?.messages).toHaveLength(3)
@@ -434,7 +430,6 @@ it("returns only the public session identity", async () => {
 })
 
 describe("guest rate limit", () => {
-  /** A guest's call from one address, as the Comments API or the operations RPC passes it. */
   function asGuest(name: string, value: unknown, address = "203.0.113.9") {
     const request = Object.assign(new Request("https://example.com/", { headers: { "x-vitehub-comments-guest-id": "visitor", "x-vitehub-comments-guest-name": "Visitor" } }), { ip: address })
     return runOperation(registry, name, value, { access: { mode: "auth", sections: "all" }, surface: "console", user: null, request })
@@ -447,7 +442,6 @@ describe("guest rate limit", () => {
     if (!first.ok) throw new Error(first.message)
     expect(await asGuest("comments.reply", { threadId: (first.value as CommentThread).id, body: "Again." })).toMatchObject({ ok: true })
     expect(await asGuest("comments.create", input)).toMatchObject({ ok: false, status: 429, code: "COMMENTS_GUEST_RATE_LIMITED" })
-    // Another address has its own budget, and signed-in people are not limited.
     expect(await asGuest("comments.create", input, "198.51.100.7")).toMatchObject({ ok: true })
     for (let i = 0; i < 3; i++) await create()
   })
@@ -575,13 +569,11 @@ it("uses Auth user fields to authorize mentions and keeps suggestions public", a
   const onMention = vi.fn()
   const users = createAuthUsers(() => ({ $context: Promise.resolve({ internalAdapter: { listUsers: async () => [ben, guest] } }) }))
   setup(defineComments({ authorize: ({ action, user }) => action !== "read" || user?.role === "member", onMention }), users)
-  // People that may not read the thread may not be mentioned in it.
   expect(await call("comments.create", { ...input, body: "Hello @Ben and @Guest.", mentions: [ben.id, guest.id] })).toMatchObject({ ok: false, code: "COMMENTS_R0007", message: expect.stringContaining("Guest may not be mentioned here.") })
   const thread = await create(member, { ...input, body: "Hello @Ben.", mentions: [ben.id] })
   await Promise.all(pending)
   expect(onMention).toHaveBeenCalledOnce()
   expect(onMention.mock.calls[0]?.[0]).toEqual({ users: [{ id: ben.id, name: ben.name }], message: thread.messages[0], thread, link: `/pricing?comment=${thread.n}` })
-  // Suggestions leave out the people that may not be mentioned, and keep only public fields.
   expect(await call("comments.users", { query: "e" })).toEqual({ ok: true, value: [] })
   expect(await call("comments.users", { query: "be" })).toEqual({ ok: true, value: [{ id: ben.id, name: ben.name }] })
 })
@@ -638,7 +630,6 @@ it.each(["admin", "stranger"])("identifies %s through the standalone CLI operati
   const comments = defineComments({ identify, authorize })
   installComments(comments, { database: drizzle({ client }) as unknown as CommentsDatabase })
   const handler = createStandaloneOperationHandler([{ operations: commentsOperations, plugin: "comments" }], "/project")
-  // `ip` is the loopback peer address that srvx reports for `vite dev`.
   const request = Object.assign(new Request("http://localhost/_vitehub/rpc", {
     method: "POST",
     headers: { "content-type": "application/json", "x-vitehub-console": "1", "x-person": person },
@@ -649,7 +640,6 @@ it.each(["admin", "stranger"])("identifies %s through the standalone CLI operati
   expect(operationRpcResult(await response.json())).toMatchObject(person === "admin"
     ? { ok: true, value: { author: { id: "admin", name: "Admin" } } }
     : { ok: false, status: 403 })
-  // The RPC passes the Request as the event of the call, and `identify` reads its Standard Context.
   expect(identify).toHaveBeenCalledWith({ event: request })
   expect(authorize).toHaveBeenCalledWith(expect.objectContaining({ user: person === "admin" ? identified : null }))
 })
@@ -658,7 +648,6 @@ it("gives authorize the user that identify builds for the request, not the Conso
   type DropUser = CommentsUser & { identity?: { role: string } }
   const seen: Array<DropUser | null> = []
   const comments = defineComments({
-    // The app's own session: the Console user carries no `identity`.
     identify: ({ event }) => event["~standard"].req.headers.get("x-person") === "admin" ? { id: "admin", name: "Admin", identity: { role: "admin" } } : null,
     authorize: ({ user }) => {
       seen.push(user as DropUser | null)
@@ -674,7 +663,6 @@ it("gives authorize the user that identify builds for the request, not the Conso
   expect(seen.length).toBeGreaterThan(0)
   expect(seen.every(user => user?.identity?.role === "admin")).toBe(true)
 
-  // A call without a request, such as an agent's, has no user for identify to build, so it reads nothing.
   const { event: _event, request: _request, ...agent } = context
   expect(await runOperation(registry, "comments.list", {}, { ...agent, surface: "agent" })).toEqual({ ok: true, value: [] })
   expect(seen.at(-1)).toBeNull()

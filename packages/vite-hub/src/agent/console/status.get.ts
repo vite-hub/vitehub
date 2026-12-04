@@ -12,7 +12,6 @@ import type { ConsoleRequestEvent, ConsoleRoute } from "../../console/runtime/se
 
 const readStatus = createAgentStatusReader()
 
-/** `observability` is `null` when `vitehub({ observability })` is not set. */
 async function statusHandler(event: ConsoleRequestEvent): Promise<{ agents: AgentProviderStatus[], observability: ObservabilityStatus | null }> {
   assertConsoleRequest(event)
   const name = consoleRequestURL(event).searchParams.get("agent")?.trim()

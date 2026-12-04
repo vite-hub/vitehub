@@ -11,7 +11,6 @@ import { readBuiltWorkspaceImports } from "../../internal/test-utils/built-works
 
 const dist = new URL("../dist/", import.meta.url)
 
-/** The built files and bare specifiers that a built entry loads at startup, following its own static imports. */
 async function startupGraph(entry: string): Promise<{ bare: Set<string>, files: Map<string, string> }> {
   const bare = new Set<string>()
   const files = new Map<string, string>()
@@ -61,7 +60,6 @@ describe("@vite-hub/content package contract", () => {
 
   it.each(["collections.js", "realtime.js"])("keeps built %s off the Workspace Agent tool graph", async entry => {
     const graph = await readBuiltWorkspaceImports(new URL(entry, dist))
-    // Collections read `derivedFrom` of translations. `@vite-hub/workspace/lineage` only hashes and parses bytes.
     expect([...graph.imports].sort()).toEqual(entry === "collections.js" ? ["@vite-hub/workspace/files", "@vite-hub/workspace/lineage"] : ["@vite-hub/workspace/files"])
     expect(graph.code).not.toContain("maxShellCalls")
     expect(graph.code).not.toContain("@vite-hub/shell/workspace")
@@ -84,14 +82,12 @@ describe("@vite-hub/content package contract", () => {
     ["editor", `await import("@vite-hub/content/editor")`],
     ["realtime", `const { contentRealtime } = await import("@vite-hub/content/realtime"); await contentRealtime({ collection: () => ({ name: "posts", format: "markdown", kind: "documents" }) }).editor({ documentId: "posts/intro" })`],
   ])("names the missing Tiptap packages when ./%s needs the editor without them", async (_entry, load) => {
-    // A Node app that has Content and Comark UI, but no Tiptap packages.
     const app = await mkdtemp(join(tmpdir(), "content-editor-peers-"))
     try {
       const content = join(app, "node_modules/@vite-hub/content")
       await mkdir(content, { recursive: true })
       await cp(new URL("../package.json", import.meta.url), join(content, "package.json"))
       await cp(new URL("../dist/", import.meta.url), join(content, "dist"), { recursive: true })
-      // Content's own dependencies, without Comark UI and the editor packages.
       const installed = fileURLToPath(new URL("../node_modules/", import.meta.url))
       const link = async (name: string) => symlink(await realpath(join(installed, name)), join(app, "node_modules", name))
       for (const entry of await readdir(installed)) {

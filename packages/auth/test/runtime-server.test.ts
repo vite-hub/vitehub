@@ -60,7 +60,6 @@ describe("Auth startup runtime", () => {
   it("leaves a request to the handler that Nitro routed it to only when that handler checks its own access", async () => {
     const check = vi.fn(async () => new Response(null, { status: 401 }))
     const handler = createLazyAuthAccessHandler([{ route: "/**" }], async () => ({ createAuthAccessHandler: () => check }))
-    // A request event as Nitro passes it to middleware: the route that it matched is on its context.
     const event = (matchedRoute?: { route: string, method?: string, meta?: Record<string, unknown> }) => ({
       "~standard": { vendor: "test", req: new Request("https://app.example/_vitehub/rpc", { method: "POST" }), res: { headers: new Headers() } },
       context: { matchedRoute },
@@ -68,7 +67,6 @@ describe("Auth startup runtime", () => {
 
     await expect(handler(event({ route: "/_vitehub/rpc", meta: { ...authAccessHandlerMeta } }))).resolves.toBeUndefined()
     expect(check).not.toHaveBeenCalled()
-    // An app route file on the same path, a route without the meta, and a plain Request keep the access routes.
     await expect(handler(event({ route: "/_vitehub/rpc", method: "post" }))).resolves.toMatchObject({ status: 401 })
     await expect(handler(event({ route: "/_vitehub/rpc", meta: { vitehubAuthAccess: "app" } }))).resolves.toMatchObject({ status: 401 })
     await expect(handler(event())).resolves.toMatchObject({ status: 401 })
@@ -97,7 +95,6 @@ describe("Auth startup runtime", () => {
     const { checksOwnAccess } = await import("../src/index.ts")
     const { ownAccessRouteMeta } = await import("@vite-hub/internal/nitro-kit")
     const check = vi.fn(async () => new Response(null, { status: 403 }))
-    // An app that lets only admins use Realtime.
     const handler = createLazyAuthAccessHandler([{ route: "/_vitehub/realtime/**", authorize: true }], async () => ({ createAuthAccessHandler: () => check }))
     const app = new H3()
       .use(event => checksOwnAccess(event) ? handler(event) : new Response(null, { status: 401 }))

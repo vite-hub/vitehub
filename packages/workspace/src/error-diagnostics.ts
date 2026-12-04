@@ -4,11 +4,8 @@ const dynamicError = {
   why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
 }
 
-/** A code whose call site passes the message as `why`, with the fix that the reader applies. */
 const withFix = (fix: string) => ({ ...dynamicError, fix })
 
-// Each code identifies one ViteHub failure site. Keep published codes stable.
-// Retired codes. Do not reuse them: WORKSPACE_R0010, WORKSPACE_R0011, WORKSPACE_R0030 to WORKSPACE_R0032, WORKSPACE_R0062, and WORKSPACE_R0068.
 export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/workspace/diagnostics",
   codes: {

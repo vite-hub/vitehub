@@ -84,13 +84,11 @@ function changeAnswers(change: AmbiguousChange, { command, hints, hintsFile }: A
 interface LayerOptionsProblem {
   database: string
   files: readonly string[]
-  /** Options that a layer sets and the application definition does not. Only for `reason: "missing"`. */
   options?: string
   reason: "layers" | "missing" | "unreadable"
 }
 
 interface ContributionTargetProblem {
-  /** Names of the Database Definitions. */
   choices?: readonly string[]
   database?: string
   dialect?: string
@@ -122,7 +120,6 @@ function describeContributionTarget({ choices = [], database, dialect, reason, s
   }
 }
 
-// Keep published codes stable. Each code has a heading on the docs page.
 export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/database/diagnostics",
   codes: {

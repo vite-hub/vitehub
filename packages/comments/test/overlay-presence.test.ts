@@ -5,7 +5,6 @@ import { commentsButton, pageTools, serveComments, startOverlay } from "./overla
 
 import type { CommentsHandlerOptions } from "../src/runtime/handler.ts"
 
-/** The people in the page's presence room, one entry per tab, as `room.people()` lists them. */
 const room = vi.hoisted(() => ({ people: [] as { id: string, name: string, color: string, clientId: number }[], update: undefined as (() => void) | undefined, notice: undefined as ((body: unknown) => void) | undefined }))
 
 vi.mock("@vite-hub/realtime/client", () => ({
@@ -14,7 +13,6 @@ vi.mock("@vite-hub/realtime/client", () => ({
     people: () => room.people,
     onUpdate: (listener: () => void) => {
       room.update = listener
-      // The room says who is there once it connects.
       queueMicrotask(listener)
     },
     onChange: vi.fn(),
@@ -35,7 +33,6 @@ beforeEach(() => {
   localStorage.clear()
   history.replaceState(null, "", "/pricing")
   document.body.innerHTML = "<main><h1>Pricing</h1></main>"
-  // Ada in two tabs, and Grace in two tabs.
   room.people = [
     { id: "ada", name: "Ada Lovelace", color: "#2563eb", clientId: 1 },
     { id: "ada", name: "Ada Lovelace", color: "#2563eb", clientId: 2 },

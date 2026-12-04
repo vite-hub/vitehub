@@ -187,7 +187,6 @@ describe("vitehub sandbox", () => {
     });
     const { port } = JSON.parse(serve.stdout()) as { port: number };
 
-    // `cat` keeps the SSH connection open until its input ends.
     const session = spawn(
       "ssh",
       ["-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "-i", identity, "-p", String(port), "agent@127.0.0.1", "cat"],
@@ -248,7 +247,6 @@ describe("vitehub sandbox", () => {
 
     agentStatus.status = { ...agentStatus.status, authenticated: undefined };
     expect(await feature("check").run([], context(env).context)).toBe(1);
-    // A gateway has no provider account, so a finished probe passes with unknown authentication.
     const gatewayEnv = { ...env, CLIPROXY_URL: "https://proxy.example", CLIPROXY_API_KEY: "key" };
     expect(await feature("check").run([], context(gatewayEnv).context)).toBe(1);
     agentStatus.status = { ...agentStatus.status, readiness: "unknown" };

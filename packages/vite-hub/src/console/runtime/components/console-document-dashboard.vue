@@ -35,10 +35,6 @@ import ConsoleSection from "./console-section.vue";
 import ConsoleStatGrid from "./console-stat-grid.vue";
 import ConsoleState from "./console-state.vue";
 
-/**
- * The dashboard of a document editor section: counts by state, the changes that wait for a publish, the scheduled
- * publishes, recent activity, and a New button per collection. The section shell loads the overview once and shares it with the sidebar counts.
- */
 const props = defineProps<{
   client: ConsoleDocumentsClient;
   collections: readonly ConsoleDocumentCollection[];
@@ -47,7 +43,6 @@ const props = defineProps<{
   loading: boolean;
   overview?: ConsoleDocumentOverview;
   section: string;
-  /** What the project lacks, such as an access policy. */
   setup?: ConsoleDocumentSetup;
 }>();
 
@@ -58,14 +53,12 @@ const router = useRouter();
 const toast = useConsoleToast();
 const publishing = ref(false);
 const publishOpen = ref(false);
-// Changes published in this view leave the list at once; the next overview confirms it.
 const published = ref(new Set<string>());
 watch(() => props.overview, () => {
   published.value = new Set();
 });
 
 const byName = computed(() => new Map(props.collections.map(collection => [collection.name, collection])));
-// Who has which document open, for the avatars on each row and the Open now list.
 const { sessions: openSessions, of: sessionsOf, user: sessionUser } = useConsoleDocumentSessions({ client: props.client });
 const openNow = computed(() => {
   const titles = new Map<string, string>();
@@ -98,7 +91,6 @@ const pending = computed(() => (props.overview?.collections ?? [])
   .flatMap(entry => entry.changes.map(change => ({ change, collection: byName.value.get(entry.name) })))
   .filter((entry): entry is { change: ConsoleDocumentPendingChange, collection: ConsoleDocumentCollection } => Boolean(entry.collection) && !published.value.has(key(entry.collection!.name, entry.change.id)))
   .sort((left, right) => (right.change.updatedAt ?? "").localeCompare(left.change.updatedAt ?? "")));
-// Every scheduled publish across the collections, soonest first.
 const scheduled = computed(() => (props.overview?.collections ?? [])
   .flatMap(entry => (entry.scheduled ?? []).map(item => ({ item, collection: byName.value.get(entry.name) })))
   .filter((entry): entry is { item: ConsoleDocumentScheduledChange, collection: ConsoleDocumentCollection } => Boolean(entry.collection))
@@ -106,12 +98,9 @@ const scheduled = computed(() => (props.overview?.collections ?? [])
 const scheduleStatus = { failed: "Failed", overdue: "Overdue", pending: "Scheduled" } as const;
 
 
-// Writers see the changes, but only collections they may publish count toward the Publish button.
-// Drafts with field issues stay out of Publish: they would make the whole publish fail.
 const publishable = computed(() => pending.value.filter(entry => entry.collection.access.publish && !entry.change.issues));
 const blocked = computed(() => pending.value.filter(entry => entry.collection.access.publish && entry.change.issues).length);
 const canPublishAny = computed(() => props.collections.some(collection => collection.access.publish));
-// Singletons, such as site settings, have their own page and no New button.
 const listed = computed(() => props.collections.filter(collection => collection.kind !== "singleton"));
 const singletons = computed(() => props.collections.filter(collection => collection.kind === "singleton"));
 const settingsRoute = computed(() => {
@@ -128,7 +117,6 @@ function statesOf(names: readonly string[]): Record<ConsoleDocumentState, number
   return states;
 }
 
-/** `5 published`, then the drafts and changes that wait for a publish, such as `2 drafts`. */
 function collectionCounts(names: readonly string[]): Array<{ label: string, state: ConsoleDocumentState }> {
   const states = statesOf(names);
   return [
@@ -137,7 +125,6 @@ function collectionCounts(names: readonly string[]): Array<{ label: string, stat
   ];
 }
 
-// Recent activity shows the latest entries first and the rest on request.
 const activityLimit = 8;
 const showAllActivity = ref(false);
 const activity = computed(() => {
@@ -146,9 +133,7 @@ const activity = computed(() => {
 });
 const writable = computed(() => listed.value.filter(collection => collection.access.write));
 const firstLoad = computed(() => props.loading && !props.overview);
-// Without an overview the counts, the changes, and the activity are unknown, so the page shows the failure instead of zeros.
 const failed = computed(() => Boolean(props.error) && !props.loading && !props.overview);
-// Without an access policy no one reads anything, so "Everything is published" would not be true.
 const noAccess = computed(() => !props.collections.length ? props.setup?.access : undefined);
 
 function key(collection: string, id: string): string {

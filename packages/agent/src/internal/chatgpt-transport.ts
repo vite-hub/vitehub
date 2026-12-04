@@ -18,7 +18,6 @@ function upstreamHeaders(headers: IncomingHttpHeaders, token: string): IncomingH
   return {
     ...Object.fromEntries(Object.entries(headers).filter(([key]) => requestHeaders.has(key) || key.startsWith("x-codex-"))),
     authorization: `Bearer ${token}`,
-    // The response is streamed as text and redacted before reaching Codex.
     "accept-encoding": "identity",
   }
 }
@@ -35,7 +34,6 @@ function redactToken(token: string): Transform {
         this.push("[REDACTED]")
         pending = pending.subarray(match + secret.length)
       }
-      // Hold only an actual token prefix, so short SSE events can flow immediately.
       let safe = Math.max(0, pending.length - secret.length + 1)
       while (safe < pending.length && !pending.subarray(safe).equals(secret.subarray(0, pending.length - safe))) safe++
       this.push(pending.subarray(0, safe))
@@ -61,7 +59,6 @@ export async function startChatGPTTransport(credential: ChatGPTCredential, signa
       response.writeHead(401).end()
       return
     }
-    // Never accept a caller-selected upstream, redirects, or additional API routes.
     if (!((request.method === "POST" && path === "/responses") || (request.method === "GET" && path === "/models"))) {
       response.writeHead(404).end()
       return
@@ -76,7 +73,6 @@ export async function startChatGPTTransport(credential: ChatGPTCredential, signa
       ).map(([name, value]) => [name, Array.isArray(value)
         ? value.map(item => item.replaceAll(credential.accessToken, "[REDACTED]"))
         : value?.replaceAll(credential.accessToken, "[REDACTED]")]))
-      // Node's HTTP client does not follow redirects; suppress Location and cookies too.
       response.writeHead(incoming.statusCode ?? 502, headers)
       void pipeline(incoming, redactToken(credential.accessToken), response).catch(() => response.destroy())
     })

@@ -6,7 +6,6 @@ const started = ref(false);
 const running = ref(false);
 const text = ref("");
 const reply = ref("");
-// `undefined` until the reader toggles the line, so the line follows `running` until then.
 const open = ref<boolean>();
 let timer: ReturnType<typeof setInterval> | undefined;
 

@@ -11,7 +11,6 @@ import { handleAuthRequest, resetAuth } from "../src/internal/server.ts"
 
 const stored = vi.hoisted(() => ({ db: {} as Record<string, Record<string, unknown>[]> }))
 
-// `authenticated()` reads the session through the discovered Auth Definition.
 vi.mock("#vitehub/auth/definition", async () => {
   const { memoryAdapter } = await import("better-auth/adapters/memory")
   const { defineFixedAuth } = await import("./fixed-auth.ts")
@@ -68,7 +67,6 @@ describe("session cookies of the Agent chat route", () => {
   it("deletes the cookies of an ended session with the 401 of an H3 chat request", async () => {
     const cookie = await signUpAndEndSession()
     const route = chatRoute()
-    // Like the generated Nitro route: the Fetchable copies the Request of the event before the chat handler reads it.
     const app = defineHandler((event) => {
       installStandardContext(event)
       const { headers, method, signal, url } = event.req
@@ -90,7 +88,6 @@ describe("session cookies of the Agent chat route", () => {
 
     expect(response.status).toBe(401)
     expect(deletions(response.headers)).toHaveLength(1)
-    // The headers moved, so a host that also copies `res.headers` does not send them twice.
     expect(getStandardContext(request).res.headers?.getSetCookie()).toEqual([])
   })
 })

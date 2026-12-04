@@ -147,7 +147,6 @@ export interface TitleOptions<TRuntimeConfig extends AgentRuntimeConfig = AgentR
   when?: (input: TitleTemplateInput) => MaybePromise<boolean>
 }
 
-// Editorial prompt shared with T3 Code; generation remains isolated from the main answer.
 const defaultTitleTemplate = `Generate a title that will help the user recognize this conversation weeks later.
 Return JSON with exactly one key: title.
 
@@ -503,10 +502,6 @@ async function generateTitle(context: AgentCapabilityRuntimeContext, options: Ti
     }
   }
 
-  // Provider drivers (Codex/Claude) are not AI SDK language models. Reuse the
-  // enclosing provider driver so title generation keeps its credentials,
-  // environment, launch path, and permissions. A string model override only
-  // changes the model name on that inherited driver.
   // SAFETY: The invocation runtime supplies the normalized enclosing driver.
   const inheritedDriver = (context.definitionDriver ?? context.agentDriver) as NormalizedAgentDriver | undefined
   if (inheritedDriver?.kind === "provider" && (options.model === undefined || typeof options.model === "string")) {
@@ -520,8 +515,6 @@ async function generateTitle(context: AgentCapabilityRuntimeContext, options: Ti
         ...(options.reasoningEffort !== undefined ? { reasoningEffort: options.reasoningEffort } : {}),
       }
       if (inheritedDriver.provider === "codex" && options.reasoningEffort !== undefined && inheritedDriver.env !== undefined) {
-        // Codex applies later config arguments last. Keep inherited launch flags,
-        // but put the title settings in the same channel to avoid the conflict guard.
         const launchArgs = codexLaunchArgs(providerDriver)
         providerDriver.reasoningEffort = undefined
         providerDriver.reasoningSummary = undefined
@@ -1038,7 +1031,6 @@ export function title<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
     let writes = inspectionWrites.get(context.context)
     if (!writes) inspectionWrites.set(context.context, writes = [])
     writes.push(write)
-    // Capture must not delay title generation or delivery. Cleanup joins these writes.
     void write.catch(() => {})
   }
   return Object.assign(defineCapability({
@@ -1210,7 +1202,6 @@ export function title<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
         if (supportsTitleDelivery(context)) return startTitle()
         pendingTitleStart = startTitle()
         pendingTitles.set(context.context, pendingTitleStart)
-        // Invocation cleanup owns this work; observe rejection while the main answer runs.
         pendingTitleStart.catch(() => undefined)
       })
       context.finish.provide(async (finish: AgentFinishEvent) => {
@@ -1271,7 +1262,6 @@ export function title<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
           : getTitle
         const preparedInput = preparedTitleInput()
         const establishedTitle = createAgentChatData(messages.flatMap(message => message.parts)).get("title")
-        // State may be remote; omit provisional output rather than waiting on or bypassing its claim.
         const requiresDeliveryClaim = options.channelDelivery !== "always"
           && supportsTitleDelivery(context)
           && context.context.get(messageChannelStateContextKey)

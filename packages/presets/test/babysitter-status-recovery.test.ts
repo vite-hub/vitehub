@@ -253,7 +253,6 @@ test('recovery backfills a legacy blocker completed after its first scan', async
   await recovery.recover()
   const result = { text: 'Waiting for maintainer credentials.', wait: { kind: 'external' as const, headSha: head, reason: 'Authorize external credentials.', evidenceKey: 'credentials' } }
   await inbox.finish(claim, result)
-  // A pre-outbox host can finish its claim without saving a delivery.
   await inbox.deleteMeta('status-outbox:v1:acme/app#239')
   await recovery.recover()
   await recovery.flush()
@@ -638,8 +637,6 @@ test('lease replacement corrects a late GitHub write through the real activity c
   const began = new Promise<void>(resolve => { started = resolve })
   let delayOldWrite = true
   const publisher = async (token: string) => {
-    // Each process host has its own in-memory publication queue. Isolate the
-    // channel modules so this test can still overlap writes across hosts.
     vi.resetModules()
     const { github: processGitHub } = await import("@vite-hub/agent/channels")
     const channel = processGitHub({ activity: true, app: { token, identity: { login: 'expiry-worker[bot]' }, fetch: async (_input, init) => {
@@ -705,7 +702,6 @@ test('a stalled writer renews the lease inherited by a newer saved result', asyn
     setClock(before.leaseUntil - 1)
     await inbox.wake((await inbox.get(repository, 239))!, 'new-feedback')
     await inbox.finish((await inbox.claim(1))[0]!, blocked('New result'))
-    // Wait for the publisher heartbeat to renew the coalesced entry.
     let renewed = false
     for (let index = 0; index < 20; index++) {
       await new Promise(resolve => setTimeout(resolve, 10))
@@ -750,7 +746,6 @@ test('an older release acknowledgement cannot suppress recovery of a silently dr
   await inbox.finish(claim, result)
   const [pending] = await inbox.claimStatusDeliveries()
   await inbox.finishStatusDelivery(pending!, 'delivered')
-  // Older releases acknowledged the invocation run's rejected waiting update.
   await inbox.setMeta('status-sent:v1:acme/app#239', { contentKey: pending!.contentKey, head, deliveredAt: Date.now() })
   const published: string[] = []
   const recovery = createBabysitterStatusRecovery({ inbox, revision: 'release-1', publish: async delivery => { published.push(delivery.text) } })
@@ -1017,8 +1012,6 @@ test('keeps a durable correction after acknowledgement while a replaced writer c
   await recovery.flush()
   assert.equal(projection, 'Pull request closed.')
   assert.equal((await restored.metaEntries('status-outbox:v1:')).length, 1, 'a correction cannot be forgotten while the old HTTP write can still land')
-  // The replaced write reaches GitHub after the correction, but its response
-  // never reaches the host. Recovery must not depend on that response.
   projection = old.text
   setClock(old.leaseUntil + 60_002)
   await recovery.flush()
@@ -1048,7 +1041,6 @@ for (const legacy of [false, true]) test(`retired writer settlement corrects a l
   await recovery.flush()
   assert.deepEqual(await restored.metaEntries('status-outbox:v1:'), [])
   assert.deepEqual(await restored.metaEntries('status-writers:v1:'), [])
-  // An observed late settlement still corrects the current status after retirement.
   projection = orphan.text
   setClock(orphan.leaseUntil + 2 * 60 * 60_000)
   await restored.reconcileSettledStatusWriter(orphan)

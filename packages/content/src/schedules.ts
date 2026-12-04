@@ -120,11 +120,8 @@ export interface ContentDocumentSchedule {
   failure?: ContentScheduleFailure
 }
 
-/** What the stored schedule file holds. `status` is computed when read. */
 type StoredSchedule = Omit<ContentSchedule, "status"> & {
-  /** Internal compare-and-swap claim while publishing. */
   running?: string
-  /** Left by `unschedule()` of earlier Content versions for an expired claim. `publishDue()` deletes these files. */
   cancelled?: string
 }
 
@@ -160,7 +157,6 @@ function invalid(message: string): Error {
   return contentErrorDiagnostics.CONTENT_R0011({ message: `[vitehub] ${message}` })
 }
 
-/** Like isRecord(), without narrowing typed options. */
 function isOptionsObject(value: unknown): boolean {
   return isRecord(value)
 }
@@ -175,7 +171,6 @@ function statusOf(stored: StoredSchedule, now: number): ContentScheduleStatus {
   return Date.parse(stored.at) + contentScheduleOverdueMs < now ? "overdue" : "pending"
 }
 
-/** Claim tokens start with their creation time. Unknown tokens stay active for safety. */
 function claimIsActive(stored: StoredSchedule, now: number): boolean {
   if (!stored.running) return false
   const started = Number(stored.running.slice(0, stored.running.indexOf(":")))
@@ -187,7 +182,6 @@ function withStatus(stored: StoredSchedule, now: number): ContentSchedule {
   return { ...publicSchedule, status: statusOf(stored, now) }
 }
 
-/** Read a stored schedule file, or undefined when another writer stored something else at the path. */
 function parseStored(text: string): StoredSchedule | undefined {
   let value: unknown
   try {
@@ -246,9 +240,6 @@ function failureOf(error: unknown, at: string): ContentScheduleFailure | undefin
  * `publishDue()` runs due schedules; a Schedule Definition calls it on every host.
  */
 export function createContentSchedules(host: ContentSchedulesHost): ContentSchedulesRuntime {
-  // Claims currently being published by this runtime cannot be abandoned merely
-  // because their durable lease elapsed. A crashed runtime has no entry here,
-  // so its expired claim remains cancellable through the tombstone path.
   const activeClaims = new Set<string>()
 
   async function read(): Promise<{ head: WorkspaceRevision | null, entries: Map<string, { path: string, digest: string, stored: StoredSchedule }> }> {
@@ -287,7 +278,6 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
         return true
       }
       catch (error) {
-        // Another schedule change moved the head. The callback checks its own file again.
         if (isWorkspaceConflict(error) && attempt < maxCommitAttempts) continue
         throw error
       }
@@ -302,14 +292,12 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
     if (options.message !== undefined && String(options.message) !== options.message) throw invalid("schedule({ message }) must be a string.")
     const metadata = options.metadata === undefined ? undefined : host.metadata(options.metadata, {})
     if (metadata) delete metadata.content
-    // Schedule only what was reviewed: a draft that already moved would fail at its time.
     const digests = await host.digests(expect)
     const mismatches = expect.flatMap((entry, index) => {
       const actual = digests[index]!.draft
       return actual === entry.digest ? [] : [{ collection: entry.collection, id: entry.id, expected: entry.digest, actual }]
     })
     if (mismatches.length) throw host.mismatch("schedule", mismatches)
-    // A draft in progress cannot be scheduled: its run would publish nothing.
     await host.validate(expect)
     if (digests.every(digest => digest.draft === digest.published)) {
       throw invalid(`schedule() has nothing to publish: ${expect.map(entry => contentScheduleKey(entry.collection, entry.id)).join(", ")} ${expect.length === 1 ? "is" : "are"} already published as reviewed.`)
@@ -318,7 +306,6 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
     if (options.message !== undefined) stored.message = options.message
     if (metadata && Object.keys(metadata).length) stored.metadata = metadata
     await commit(({ entries }) => {
-      // One pending schedule per document, so `status()` and the Console show one time.
       for (const { stored: other } of entries.values()) {
         if (other.cancelled) continue
         const taken = other.expect.find(entry => expect.some(candidate => candidate.collection === entry.collection && candidate.id === entry.id))
@@ -409,9 +396,6 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
       })
       if (!claimed) continue
       activeClaims.add(claim)
-      // Keep a durable claim alive while publication is in flight. This lets
-      // another runtime distinguish a live publisher from an abandoned claim
-      // when the initial lease elapses.
       let publishing = true
       const heartbeat = setInterval(() => {
         if (!publishing) return
@@ -441,7 +425,6 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
         catch (error) {
           if (isContentScheduleCancelled(error)) continue
           failure = failureOf(error, new Date().toISOString())
-          // Anything else, such as an unavailable store, leaves the schedule pending for the next run.
           if (!failure) {
             errors.push(error)
             await commit(({ entries }) => {
@@ -454,8 +437,6 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
           }
         }
         const failed: StoredSchedule | undefined = failure ? (({ running: _running, ...publicSchedule }) => ({ ...publicSchedule, failure }))(stored) : undefined
-        // Finish only the schedule this run claimed. The claim changed the file digest, so the claim token identifies it:
-        // a concurrent run or an unschedule() already settled any other version.
         const settled = await commit(({ entries }) => {
           const current = entries.get(stored.id)
           if (!current || current.stored.running !== claim) return
@@ -483,7 +464,6 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
     const now = Date.now()
     const result = new Map<string, ContentDocumentSchedule>()
     const ordered = [...(await read()).entries.values()].filter(({ stored }) => !stored.cancelled).map(({ stored }) => withStatus(stored, now))
-      // Pending and overdue schedules win over failed ones, then the earliest time.
       .sort((left, right) => Number(left.status === "failed") - Number(right.status === "failed") || left.at.localeCompare(right.at))
     for (const entry of ordered) {
       for (const document of entry.expect) {

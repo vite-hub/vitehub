@@ -8,8 +8,6 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, sharedRuntimeKey)
 })
 
-// In `vite dev`, Vite loads the registry with the app's Databases, and Node loads a second copy for Agent, which has the
-// package's empty fallback registry.
 async function loadCopy(databases: () => Promise<unknown>) {
   vi.resetModules()
   vi.doMock("#vitehub/database/databases", databases)

@@ -10,7 +10,6 @@ import { renderStandardContextNitroPlugin, renderStandardContextTypes } from "..
 
 type RequestHook = (event: H3Event) => void
 
-/** Evaluate the generated plugin with an installer and return the plugin. */
 function generatedPlugin(installer: (event: H3Event) => void = installStandardContext): (app: unknown) => void {
   const source = renderStandardContextNitroPlugin()
     .replace(/^import \{ installStandardContext \} from .*$/m, "")
@@ -19,7 +18,6 @@ function generatedPlugin(installer: (event: H3Event) => void = installStandardCo
   return new Function("installStandardContext", source)(installer) as (app: unknown) => void
 }
 
-/** Run the generated plugin on Nitro 3's hook shape and return its `request` hook. */
 function requestHook(): RequestHook {
   const requestHooks: RequestHook[] = []
   generatedPlugin()({ hooks: {

@@ -109,7 +109,6 @@ describe("Database error types", () => {
   })
 
   it("keeps the raw SQL handle of the Agent capability as a plain promise", () => {
-    // The Agent capability owns the handle contract: `query()` and `exec()` resolve with rows and throw on failure.
     const agentDb = createAgentDatabase({})
     expectTypeOf(agentDb.query).returns.toEqualTypeOf<Promise<unknown>>()
     expectTypeOf(agentDb.database).returns.toEqualTypeOf<AgentDatabaseHandle>()

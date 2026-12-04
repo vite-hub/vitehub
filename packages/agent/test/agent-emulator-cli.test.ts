@@ -111,14 +111,12 @@ describe("vitehub agent emulator", () => {
     expect(await runAgentEmulatorCli(["--url", "http://127.0.0.1:4799"], { env: {}, rootDir, stderr: devServerWithout, stdout: stream() }, { fetch: fetchImpl })).toBe(1)
     expect(devServerWithout.output).toContain("the dev server at http://127.0.0.1:4799 does not run one")
 
-    // Port 9 (discard) has no listener on a dev machine, so the request fails to connect.
     const closed = stream()
     expect(await runAgentEmulatorCli([], { env: { VITEHUB_EMULATE_URL: "http://127.0.0.1:9" }, rootDir, stderr: closed, stdout: stream() })).toBe(1)
     expect(closed.output).toContain("AGENT_EMULATOR_NOT_RUNNING")
   })
 
   it("fails with a coded diagnostic when the server is not an AI emulator", async () => {
-    // An ordinary app answers every path with 200 JSON. Neither output mode may print that as emulator data.
     const fetchImpl = vi.fn<typeof fetch>(async () => Response.json({ service: "ordinary app" }))
     for (const args of [[], ["--json"]]) {
       const stdout = stream()
@@ -154,7 +152,6 @@ describe("vitehub agent emulator", () => {
 })
 
 describe("inspection under VITEHUB_MODELS=emulate", () => {
-  // A credential read fails the test: inspection of an emulated Agent must not read a key or a provider account.
   const secretNames = /(?:API_KEY|ACCESS_TOKEN|AUTH_TOKEN)$/
   const credentialRead = (what: string) => new Error(`Inspection read the credential ${what}.`)
   const originalEnv = process.env
@@ -192,7 +189,6 @@ describe("inspection under VITEHUB_MODELS=emulate", () => {
     expect(health.diagnostics).toContainEqual({ label: "Provider", status: "ok", value: "Emulated", detail: `AI emulator at ${url}` })
   })
 
-  // A raw AI SDK model calls its own provider, so a run rejects it. It has the model fields that the AI SDK checks.
   const rawModel = { doGenerate: async () => { throw new Error("called the provider") }, doStream: async () => { throw new Error("called the provider") }, modelId: "gpt-5.1", provider: "openai.responses", specificationVersion: "v3", supportedUrls: {} }
   const releaseTool = defineCapability({ id: "release", tools: { "release:check": { description: "Check the release.", execute: async () => "ok", inputSchema: { type: "object" } } } })
 

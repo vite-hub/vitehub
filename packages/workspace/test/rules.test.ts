@@ -155,7 +155,6 @@ describe("workspace rules", () => {
       expect(() => registerWorkspacePlugin("late-plugin", { id: "guard", rules })).toThrow(expect.objectContaining({ code: "WORKSPACE_R0075" }))
       expect(() => registerWorkspacePlugin("late-plugin", { id: "guard", rules: { "secrets/**": { hidden: true } as never } }))
         .toThrow(expect.objectContaining({ code: "WORKSPACE_R0076" }))
-      // The rejected plugin is not registered, so writes keep working.
       await expect(workspace.writeFile("notes.md", "x")).resolves.toBe("notes.md")
     })
 

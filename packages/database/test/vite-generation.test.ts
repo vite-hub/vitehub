@@ -66,7 +66,6 @@ it("serializes startup and hot-update writes and waits for the latest artifacts 
 
   const ids = [DB_VIRTUAL_SCHEMA_ID, DB_VIRTUAL_DATABASES_ID].map(id => `\0${id}`)
   let loaded = false
-  // These loads start before the newer generation is queued.
   const modules = Promise.all(ids.map(load)).then(result => { loaded = true; return result })
   await writeFile(definition, "export default { schema: { tasks: {} } }\n")
   const invalidateModule = vi.fn()

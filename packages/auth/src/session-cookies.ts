@@ -6,14 +6,11 @@ import { readSetCookies } from "./set-cookie.ts"
 import type { ViteHubStandardProps } from "@vite-hub/runtime/internal/h3"
 import type { AuthRequestInput } from "./types.ts"
 
-/** The session cookies of one request that are in its prepared response, and the Cache-Control that they need. */
 interface PreparedSessionCookies {
   cookies: string[]
-  /** The Cache-Control that the guards wrote in the prepared response, and the value that it replaced. */
   cacheControl?: { replaced: string | null, written: string }
 }
 
-// The key is the Standard Context, which the request event, its Request, and the copies of the Request share.
 const preparedSessionCookies = new WeakMap<ViteHubStandardProps, PreparedSessionCookies>()
 
 /**
@@ -34,7 +31,6 @@ export function prepareSessionCookies(input: AuthRequestInput, setCookies: reado
   const standard = getStandardContext(authRequestEvent(input))
   let prepared = preparedSessionCookies.get(standard)
   if (!prepared) preparedSessionCookies.set(standard, prepared = { cookies: [] })
-  // A later read of the same request replaces a cookie of the same name.
   const names = new Set(setCookies.map(cookieName))
   const replaced = prepared.cookies.filter(cookie => names.has(cookieName(cookie)))
   prepared.cookies = [...prepared.cookies.filter(cookie => !names.has(cookieName(cookie))), ...setCookies]
@@ -78,7 +74,6 @@ export function sendSessionCookies<T>(input: AuthRequestInput, outcome: T): T | 
     removeSetCookies(headers, prepared.cookies.filter(cookie => own.has(cookieName(cookie))))
     prepared.cookies = prepared.cookies.filter(cookie => !own.has(cookieName(cookie)))
   }
-  // H3 sends a value that is not a Response without a Cache-Control of its own.
   writeCacheControl(headers, prepared, response?.headers.get("cache-control") ?? null)
   return outcome
 }
@@ -94,12 +89,6 @@ function withSessionCookies(response: Response, cookies: readonly string[]): Res
   return sent
 }
 
-/**
- * Writes the Cache-Control of a response with session cookies in the prepared response. H3 sends the prepared value
- * over the one of the route, so the policy starts from the value that the response would have without the guards:
- * a prepared value that someone else wrote, else the value of the route. `route` is `undefined` when no guard has
- * seen the response yet.
- */
 function writeCacheControl(headers: Headers, prepared: PreparedSessionCookies, route?: string | null): void {
   const current = headers.get("cache-control")
   const base = prepared.cacheControl && current === prepared.cacheControl.written ? prepared.cacheControl.replaced : current
@@ -109,10 +98,6 @@ function writeCacheControl(headers: Headers, prepared: PreparedSessionCookies, r
   prepared.cacheControl = { replaced: base, written }
 }
 
-/**
- * Adds `private` to Cache-Control unless it already has `private` or `no-store`. The directives for the browser cache
- * stay, and `public` and `s-maxage`, which let a shared cache store the response, go.
- */
 function privateCacheControl(value: string | null): string {
   const directives = (value ?? "").split(",").map(directive => directive.trim()).filter(Boolean)
   if (directives.some(directive => /^(?:private|no-store)\b/i.test(directive))) return value ?? ""
@@ -124,7 +109,6 @@ function cookieName(setCookie: string): string {
   return (end < 0 ? setCookie : setCookie.slice(0, end)).trim()
 }
 
-/** Removes these exact `Set-Cookie` values, once each, and keeps the others in their order. */
 function removeSetCookies(headers: Headers, values: readonly string[]): void {
   if (values.length === 0) return
   const remove = [...values]

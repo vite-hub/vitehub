@@ -11,7 +11,6 @@ function flattenPlugins(option: PluginOption): Plugin[] {
   return option && typeof option === "object" && "name" in option ? [option] : []
 }
 
-/** Whether the app added `nitro()` itself. Nitro plugins that a ViteHub package included do not count. */
 function findAppNitro(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(findAppNitro)
   return value !== null && typeof value === "object" && !isIncludedNitroPlugin(value) && Reflect.get(value, "name") === "nitro:main"

@@ -20,7 +20,6 @@ describe("Response detection", () => {
         return this.#init?.status ?? 200
       }
 
-      // srvx inherits the body fields from the native Response prototype.
       get bodyUsed() {
         return false
       }
@@ -64,7 +63,6 @@ describe("Response detection", () => {
 describe("hostReadableStream()", () => {
   it("releases the reader of a foreign body when the host stream is cancelled", async () => {
     const cancelled: unknown[] = []
-    // A stream from another implementation: `reader.cancel()` keeps the lock until `releaseLock()`, as in the Streams Standard.
     const foreign = {
       locked: false,
       getReader() {

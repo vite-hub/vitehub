@@ -84,7 +84,6 @@ export interface ConsoleOptions {
   url?: string
 }
 
-/** Direct plugin use without Console options in development installs the development-only `local` policy. */
 interface LocalConsoleOptions extends ConsoleOptions {
   local: true
 }
@@ -93,7 +92,6 @@ const localDevelopmentConsole: Readonly<LocalConsoleOptions> = Object.freeze({ a
 
 const consoleGuide = "https://vitehub.dev/docs/console/migrate"
 
-/** Options that the Console had before it moved out of apps, with the change that replaces each one. */
 const removedConsoleOptions: Record<string, string> = {
   databaseUrl: "The Agent Invocation journal does not depend on the Console. Set agent: { invocations: { databaseUrl } } in vitehub() instead.",
   observations: "The Agent Invocation journal does not depend on the Console. Set agent: { invocations: { observations } } in vitehub() instead.",
@@ -111,7 +109,6 @@ export function resolveConsoleUrl(configured: ConsoleOptions | undefined): strin
   return configured?.url === undefined ? undefined : parseConsoleOrigin(configured.url)
 }
 
-/** The fix of a removed `console.auth` value. */
 function removedConsoleAuth(auth: unknown): string | undefined {
   if (auth === "token") return 'console.auth: "token" was removed. Signed calls are the default now. Remove console.auth, or set console: true.'
   if (auth === "app") return `console.auth: "app" was removed. Apps do not sign people in to the Console. Set console: true, link the app in the ViteHub Console at https://console.vitehub.dev, and set the VITEHUB_CONSOLE_KEY_<NAME> line that it shows. Move a check of the person to console.authorize, which gets the signed Console user. See ${consoleGuide}`
@@ -199,8 +196,6 @@ function configureConsoleNitroRoutes(
   pill: { siteAccess: boolean, hostedComments: boolean },
   app: string | undefined,
 ): ReturnType<typeof createNitroServerKit> {
-  // Nitro serves its routes below its own `baseURL`, so the routes get only the part of the Vite base that Nitro does not
-  // add. Without a Nitro `baseURL`, this is the whole Vite base.
   const mount = viteHubPageToolsBase({ base: baseURL, nitro }).mount
   const kit = createNitroServerKit({ ...nitro, handlers: Array.isArray(nitro.handlers) ? [...nitro.handlers] : [] })
   addConsoleRpcHandler(kit.config, consoleRuntimeRoot, mount, pill)
@@ -336,7 +331,6 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
 
   const plugin: Plugin & { vitehub: NonNullable<ViteHubCliContributingPlugin["vitehub"]> & NonNullable<OperationContributingPlugin["vitehub"]> } = {
     name: "vite-hub/console",
-    // Nitro 3 runs the app in a worker that never sees the client's address. Its front process signs loopback requests.
     nitro: {
       setup(nitro) {
         if (nitro.options.dev) addViteHubDevPeerDevHandler(nitro.options.devHandlers)
@@ -363,13 +357,10 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
     async config(config, environment) {
       development = environment.command === "serve"
       nitroVersion = undefined
-      // The Setup section writes the project, so only a development server has it.
       if (development) sections = insertConsoleSection(sections, "setup")
       root = resolve(config.root || process.cwd())
       const configured: ConsoleOptions | undefined = resolveConsoleOptions(options.console) ?? (environment.command === "serve" ? localDevelopmentConsole : undefined)
-      // Without Console options the RPC is development-only, and the plugin applies only to `serve`.
       if (!configured && options.rpcOnly) return
-      // The root integration does not add this plugin without Console options, so this only guards direct use.
       if (!configured) throw viteHubErrorDiagnostics.VITE_HUB_B0004({ message: "[vitehub] The Console plugin needs Console options. Set console: true in vitehub()." })
       resolvedConsoleConfiguration = configured
       // SAFETY: Server discovery and the CLI extend Vite's user config with these private keys.
@@ -433,7 +424,6 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       consoleConfig.nitro = nitroConfig
       const consoleUrl = resolveConsoleUrl(configured)
       const define = { __VITEHUB_APP_BASE_URL__: JSON.stringify(applicationBase), ...consoleUrl ? { __VITEHUB_CONSOLE_URL__: JSON.stringify(consoleUrl) } : {} }
-      // Nuxt can build Nitro outside Vite. That build reads Nitro `replace`, not Vite `define`.
       if (viteConfig[VITEHUB_NITRO_CONFIG_CONTEXT] === true) {
         const replace = nitroConfig.replace instanceof Object ? nitroConfig.replace : {}
         nitroConfig.replace = { ...replace, ...define }
@@ -483,7 +473,6 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
     },
     configureServer(server) {
       publishViteHubDevServer(server)
-      // Nitro's WebSocket upgrades skip its dev handlers. The listener signs only after the Nitro module made a key.
       if (server.httpServer) addViteHubDevPeerUpgradeSigner(server.httpServer)
       if (resolvedConsoleConfiguration && server.httpServer) {
         const http = server.httpServer

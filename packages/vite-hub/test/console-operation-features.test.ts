@@ -119,7 +119,6 @@ it.each([
       }],
     })
     const inputs = Object.keys(result.metafile.inputs)
-    // The dist build names shared chunks after one of their modules, such as `media-<hash>.js`.
     for (const module of entry.includes("blob") ? ["media", "documents"] : ["documents"]) {
       const bundled = inputs.some(input => new RegExp(`/(?:runtime/server/|blob/console/)?${module}(?:-[\\w-]+)?\\.[jt]s$`).test(input))
       expect(bundled, `${entry}: ${module} (documents: ${documents})`).toBe(documents)

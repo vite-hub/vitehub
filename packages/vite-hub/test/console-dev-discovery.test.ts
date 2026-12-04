@@ -13,7 +13,6 @@ describe("Console dev-server discovery", () => {
     const configure = typeof hook === "function" ? hook : hook?.handler
     if (!configure) throw new Error("Missing configureServer hook")
     try {
-      // The hook only registers listeners and reads the listening socket and resolved config.
       await configure.call({} as never, { httpServer: http, resolvedUrls: null, config: { root, base: "/app/", server: {} }, watcher: new EventEmitter() } as never)
       http.emit("listening")
       expect(JSON.parse(await readFile(join(root, ".vitehub/dev-server.json"), "utf8"))).toMatchObject({ root, url: "http://127.0.0.1:5179/app/" })
@@ -33,7 +32,6 @@ describe("Console dev-server discovery", () => {
     const configure = typeof hook === "function" ? hook : hook?.handler
     if (!configure) throw new Error("Missing configureServer hook")
     try {
-      // The hook only registers listeners and reads the listening socket and resolved config.
       await configure.call({} as never, { httpServer: http, resolvedUrls: null, config: { root, base: "/_nuxt/", server: { middlewareMode: true } }, watcher: new EventEmitter() } as never)
       await expect(readFile(join(root, ".vitehub/dev-server.json"))).rejects.toMatchObject({ code: "ENOENT" })
     }

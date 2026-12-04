@@ -51,7 +51,6 @@ describe("Nuxt remote Database development", () => {
       const entry = join(root, "query.mjs")
       await writeFile(entry, [
         'import definition from "./server/databases/default.ts"',
-        // The Definition holds options only. Query it with the runtime that the generated registry uses.
         'import { createDefinitionRuntime } from "#vitehub/database/definition-runtime"',
         ...customRegistry ? [] : ['import { useDatabase } from "@vite-hub/database"'],
         'process.env.CLOUDFLARE_ACCOUNT_ID = "account-id"',
@@ -64,7 +63,6 @@ describe("Nuxt remote Database development", () => {
         customRegistry ? 'const registry = undefined' : 'const registry = await db.select().from(schema.notes)',
         'console.log(JSON.stringify({ direct, registry, requests }))',
       ].join("\n"))
-      // The app's own registry, which the Database root re-exports.
       const customRegistryFile = join(root, "custom-database.mjs")
       if (customRegistry) await writeFile(customRegistryFile, "export const db = {}\nexport const schema = {}\nexport function useDatabase() {}\n")
       const output = join(root, "query.output.mjs")

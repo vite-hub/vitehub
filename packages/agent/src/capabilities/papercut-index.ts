@@ -44,9 +44,6 @@ export interface PapercutIndexOptions {
   now?: () => number
 }
 
-// Agents describe the same failure in different words, so exact text rarely repeats.
-// Terms drop volatile tokens (URLs, UUIDs, hashes, numbers, directory prefixes) and
-// common or narration words. Similarity then compares the remaining term sets.
 const stopWords = new Set(`
 a about after again all also already an and any are as at available be because been before being both but by
 can cannot could did do does doing during each either else for from had has have having here how i if in instead

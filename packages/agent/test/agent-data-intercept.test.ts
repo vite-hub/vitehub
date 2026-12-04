@@ -22,7 +22,6 @@ function runtime(content: "content" | "metadata" = "content") {
   }
 }
 
-// Custom-run Drivers receive the parsed data as `unknown`.
 function labeller(run = vi.fn((_context: { input: { data?: unknown } }) => ({ label: "jev" })), finish = vi.fn()) {
   return defineAgent({
     data: emailSchema,

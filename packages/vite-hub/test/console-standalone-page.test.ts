@@ -5,8 +5,6 @@ import { describe, expect, it } from "vitest"
 
 import { consolePageToolColors, consoleStandaloneStyles, consoleThemeColors } from "../src/console/standalone-page.ts"
 
-// The server pages cannot read @vite-hub/ui/theme.css, so standalone-page.ts keeps a copy of its tokens. These checks
-// fail when the copy drifts from the theme or from the Tailwind shades that the theme takes its status colors from.
 const themeCss = readFileSync(resolve(import.meta.dirname, "../../ui/theme.css"), "utf8")
 const tailwindCss = readFileSync(createRequire(import.meta.url).resolve("tailwindcss/theme.css"), "utf8")
 
@@ -14,7 +12,6 @@ function declarations(css: string): Map<string, string> {
   return new Map(Array.from(css.matchAll(/(--[\w-]+):\s*([^;]+);/g), ([, name, value]) => [name!, value!.trim()]))
 }
 
-// A token that reads a shadcn/ui name, such as `--ui-bg: var(--background)`, takes its value from the same block.
 function block(selector: string): Map<string, string> {
   const start = themeCss.indexOf(`${selector} {`)
   const tokens = declarations(themeCss.slice(start, themeCss.indexOf("}", start)))
@@ -25,7 +22,6 @@ function block(selector: string): Map<string, string> {
   return new Map(Array.from(tokens, ([name, value]) => [name, resolve(value)]))
 }
 
-// Tailwind writes `oklch(50.5% 0.213 27.518)`; the copy writes `oklch(0.505 0.213 27.518)`.
 function tailwind(name: string): string {
   const value = declarations(tailwindCss).get(`--color-${name}`)!
   return value.replace(/oklch\(([\d.]+)%/, (_, lightness: string) => `oklch(${Number((Number(lightness) / 100).toFixed(5))}`)
@@ -57,7 +53,6 @@ describe("standalone page tokens", () => {
   })
 
   it("give the browser chrome the page color of the theme", () => {
-    // `--ui-bg` is gray, so only its lightness counts: oklch L cubed is linear sRGB, then the sRGB transfer function.
     const hex = (value: string) => {
       const lightness = Number(/^oklch\(([\d.]+) 0 0\)$/.exec(value)![1])
       const linear = lightness ** 3

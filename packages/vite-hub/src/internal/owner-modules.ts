@@ -10,10 +10,6 @@ import { assertFeaturePackages, importOptionalOwner, type OptionalFeature } from
 
 import type { Plugin } from "vite"
 
-/**
- * The build-time modules of the optional owner packages. A module is `undefined` when the app did not install its
- * package, so an app without features loads none of them. They load in parallel.
- */
 const [
   agentVite,
   authConsole,
@@ -132,7 +128,6 @@ export function hasWebhooksDirectory(projectRoot: string, serverDirs: readonly s
   return (serverDirs ?? ["server"]).some(directory => existsSync(resolve(projectRoot, directory, "webhooks")))
 }
 
-/** Follow the relative Content re-exports accepted by CMS discovery, without loading an optional owner. */
 function importsCmsPreset(file: string, seen = new Set<string>()): boolean {
   if (seen.has(file)) return false
   seen.add(file)
@@ -174,7 +169,6 @@ export function optionalOwnerEntriesPlugin(options: { database?: boolean } = {})
         features.push("forms")
         if (options.database !== false) features.push("database")
       }
-      // Sync keeps its change log in the Database, so it needs the Database package even with `database: false`.
       if (hasSyncDirectory(projectRoot, serverDirs)) features.push("sync", "database")
       if (hasWebhooksDirectory(projectRoot, serverDirs)) features.push("webhooks")
       if (content) features.push("content")
@@ -198,7 +192,6 @@ export function commentsOffPlugin(): Plugin {
   }
 }
 
-/** The `vite-hub` subpaths that re-export an optional owner package, by subpath root. */
 const ownerFacadeFeatures = new Map<string, OptionalFeature>(Object.entries({
   "blob": "blob",
   "browser": "browser",

@@ -118,7 +118,6 @@ describe("Channels page", () => {
     const channels = [
       { agent: "support", channel: "slack", conversations: true, provider: "slack", retention, simulated: true, simulator: route },
       { agent: "support", channel: "telegram", conversations: true, provider: "telegram", retention, simulated: false },
-      // A path to another origin is not a chat page of this app.
       { agent: "support", channel: "discord", conversations: true, provider: "discord", retention, simulated: true, simulator: "//evil.example/chat" },
     ]
     mocks.request.mockImplementation(async (path: string) => path === "/api/c/channels" ? { channels } : { threads: [] })
@@ -177,13 +176,10 @@ describe("Channels page", () => {
     const { host, router } = await mountPage({ agent: "support", channel: "slack" }, "iframe")
     const row = host.querySelector("nav[aria-label='Channels and threads'] > div > button")
     expect(row?.textContent).toContain("slack · simulated")
-    // The retention warning is about a transcript. Nothing is between the header and the chat page.
     const pane = host.querySelector("section[aria-label='Conversation']")!
     expect(pane.firstElementChild?.tagName).toBe("IFRAME")
 
-    // The chat page posts a message at the end of each reply. Only a message from its own frame reloads the threads.
     const frame = host.querySelector("iframe")!
-    // happy-dom does not load iframe pages, so the frame gets a stand-in window.
     const chat = {} as unknown as Window
     Object.defineProperty(frame, "contentWindow", { value: chat })
     const window = page() as unknown as Window
@@ -195,12 +191,10 @@ describe("Channels page", () => {
     window.dispatchEvent(new window.MessageEvent("message", { data: { type: "vitehub:channel-reply" }, origin: window.location.origin, source: chat }))
     await vi.waitFor(() => expect(threads.mock.calls.length).toBe(calls + 1))
 
-    // A thread hides the chat page but keeps it, so the chat is still there after the thread closes.
     await router.push({ path: "/channels", query: { agent: "support", channel: "slack", thread: "slack:learner:1" } })
     await vi.waitFor(() => expect(host.querySelector("[data-slot=message]")).not.toBeNull())
     expect(host.querySelector("iframe")).toBe(frame)
     expect(frame.style.display).toBe("none")
-    // With a transcript open, the retention warning comes first.
     expect(pane.firstElementChild).not.toBe(frame)
     await router.push({ path: "/channels", query: { agent: "support", channel: "slack" } })
     await vi.waitFor(() => expect(frame.style.display).toBe(""))
@@ -226,7 +220,6 @@ describe("Channels page", () => {
     expect(rows.map(row => row.querySelector("[data-status]")?.getAttribute("data-status"))).toEqual(["success", "neutral", "error"])
     expect(rows[0]?.querySelector("a")?.getAttribute("href")).toBe(router.resolve({ name: "vitehub-console-invocation", params: { agent: "support", invocation: "sha256_run" } }).href)
     expect(rows[1]?.querySelector("a")).toBeNull()
-    // A thread shows its conversation in place of the list.
     await router.push({ path: "/channels", query: { agent: "support", channel: "telegram", thread: "telegram:1" } })
     await vi.waitFor(() => expect(host.querySelector("[data-slot=message]")).not.toBeNull())
     expect(host.querySelector("[aria-label='Received messages']")).toBeNull()

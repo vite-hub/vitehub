@@ -1,10 +1,3 @@
-// The disclosure and panel effects of the motion layer in Chromium: a chevron that turns when its `<details>` or its
-// `aria-expanded` control opens, as the Console and the docs site have them, and a panel whose width follows a spring
-// when it opens beside the page. It also checks
-// the copy of the select effect on the Open and Resolved filters of CommentPanel. It runs the page
-// `motion/disclosure.html` and reads each frame of the effect.
-//
-// Run: node --test test/browser/motion-disclosure.browser.mjs
 import assert from "node:assert/strict"
 import { after, describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -32,7 +25,6 @@ async function open(options = {}) {
   return { context, errors, page }
 }
 
-/** Calls `read(element)` on every frame until `stop()`, and returns what it gave. */
 async function sample(page, selector, read) {
   await page.locator(selector).first().evaluate((element, source) => {
     const fn = new Function(`return (${source})`)()
@@ -51,7 +43,6 @@ async function sample(page, selector, read) {
   return { stop: () => page.evaluate(() => window.stopSample()) }
 }
 
-/** The angle that a person sees: the `rotate` property and the angle of `transform`, and what the layer wrote. */
 const angle = (element) => {
   const style = getComputedStyle(element)
   const matrix = /^matrix\(([^)]+)\)$/.exec(style.transform)?.[1]?.split(",").map(Number)
@@ -93,10 +84,8 @@ describe("disclosure", () => {
       const last = frames.at(-1)
       assert.equal(last.written, "")
       assert.ok(Math.abs(last.visual - end) < 0.01, `the chevron rests at ${end}°, not ${last.visual}°`)
-      // Each frame is close to the one before: the chevron never jumps.
       for (let index = 1; index < frames.length; index++) assert.ok(Math.abs(frames[index].visual - frames[index - 1].visual) < end / 3)
 
-      // It closes the same way, back to 0.
       const back = await sample(page, chevron, angle)
       await page.click(trigger)
       await page.waitForTimeout(3000)
@@ -164,10 +153,6 @@ describe("disclosure", () => {
   })
 })
 
-/**
- * Records the chevron of `selector` on every frame until `stop()`: the angle that the page draws it at (its `transform`
- * and its `rotate` together), what the layer wrote, and the CSS transition of the chevron.
- */
 async function sampleChevron(page, selector) {
   await page.evaluate((selector) => {
     const chevron = document.querySelector(`${selector} .chev`)
@@ -183,7 +168,6 @@ async function sampleChevron(page, selector) {
     const tick = () => {
       const style = getComputedStyle(chevron)
       const durations = style.transitionDuration.split(",")
-      // A CSS transition that turns the chevron: on `transform`, `rotate`, or `all`, with a duration.
       const transition = style.transitionProperty.split(",").some((property, index) => /^\s*(?:transform|rotate|all)\s*$/.test(property) && Number.parseFloat(durations[index % durations.length]) > 0)
       frames.push({ angle: angle(), written: chevron.style.rotate, transition })
       if (running) requestAnimationFrame(tick)
@@ -197,7 +181,6 @@ async function sampleChevron(page, selector) {
   return { stop: () => page.evaluate(() => window.stopSample()) }
 }
 
-/** Clicks the summary or the button of a disclosure and returns its frames until the spring has settled. */
 async function toggle(page, selector, trigger = `${selector} > summary`) {
   const trace = await sampleChevron(page, selector)
   await page.locator(trigger).click()
@@ -205,7 +188,6 @@ async function toggle(page, selector, trigger = `${selector} > summary`) {
   return trace.stop()
 }
 
-/** Waits at least 700ms, then until the layer has cleared what it wrote on the chevron of `selector`. */
 async function settle(page, selector) {
   await page.waitForTimeout(700)
   await page.waitForFunction(selector => !document.querySelector(`${selector} .chev`).style.rotate, selector, { timeout: 15_000 })
@@ -304,7 +286,6 @@ describe("disclosure on the docs site", () => {
 
   test("under reduced motion the chevron is at its new angle at once", async () => {
     const { context, page } = await open()
-    // Earlier presses must not animate a new change under reduced motion.
     await toggle(page, "#native")
     await toggle(page, "#native")
     await page.evaluate(() => window.forceReducedMotion(true))
@@ -377,7 +358,6 @@ describe("panel", () => {
     assert.ok(moving.length > 10)
     assert.ok(moving.some(frame => frame.width > 70 && frame.width < 210), "the width passed values between 52px and 232px")
     assert.ok(Math.max(...moving.map(frame => frame.width)) > 232.5, "the spring passed the open width once")
-    // The page is the rest of the shell, frame by frame.
     for (const frame of moving) assert.ok(Math.abs(frame.width + frame.page - 518) < 1.5, `${frame.width} + ${frame.page}`)
     assert.equal(frames.at(-1).written, "")
     assert.equal(frames.at(-1).width, 232)
@@ -420,7 +400,6 @@ describe("select with a copy of the look", () => {
     const { context, errors, page } = await open()
     await page.evaluate(() => window.setSlow(4))
     await page.click("[data-test=resolved]")
-    // The effect pairs the old and the new radio on the next frame.
     await page.waitForSelector("[data-motion-copy]", { state: "attached" })
     const item = await page.locator("[data-test=resolved]").boundingBox()
     const frames = []
@@ -436,7 +415,6 @@ describe("select with a copy of the look", () => {
       await page.waitForTimeout(100)
     }
     assert.ok(frames.length > 3, "a copy of the background travelled")
-    // The copy moves along the row only, and it starts at the old radio.
     for (const frame of frames) assert.ok(Math.abs(frame.y + frame.height / 2 - (item.y + item.height / 2)) < 1, `the copy is at y ${frame.y}, the radio at ${item.y}`)
     assert.ok(frames[0].x < item.x - 40)
     await page.waitForFunction(() => !document.querySelector("[data-motion-copy]"), undefined, { timeout: 10_000 })

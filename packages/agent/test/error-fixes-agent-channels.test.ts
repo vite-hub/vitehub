@@ -30,7 +30,6 @@ it("reports channelDelivery({ maxCalls: 0 }) with a code and a fix", () => {
     message: "[vitehub] channelDelivery({ maxCalls }) must be a positive integer.",
     fix: expect.stringContaining("channelDelivery({ maxCalls })"),
   })
-  // An option error keeps the input-error status that the TypeError had.
   expect(isAgentTypeDiagnostic(error)).toBe(true)
 })
 

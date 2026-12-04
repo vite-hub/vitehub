@@ -19,18 +19,10 @@ const pending = new Set(["queued", "in_progress", "pending", "waiting", "request
 const failed = new Set(["failure", "error", "timed_out", "action_required", "startup_failure"]);
 /** Check conclusions that need repair. */
 export const failedConclusions: ReadonlySet<string> = failed;
-/** A pending commit status this old is treated as stuck. */
 const stuckCheckMs = 30 * 60_000;
-/**
- * GitHub Actions keeps a job queued for up to 24 hours and runs it for up to 6, so only its check runs
- * past those limits are stuck. GitHub sets a queued run's `started_at` when it creates the run. A job
- * can wait hours for a runner, and a shorter limit lets passes push over CI runs that are only queued.
- */
 const stuckQueuedCheckMs = 24 * 60 * 60_000;
 const stuckRunningCheckMs = 8 * 60 * 60_000;
-/** Check run statuses that have not reached a runner yet. */
 const notStarted = new Set(["queued", "waiting", "pending", "requested"]);
-/** GitHub Actions' app id on github.com. */
 const actionsAppId = 15368;
 const isActionsCheck = (signal: GitHubEvidence) => signal.app?.slug === "github-actions" || signal.app?.id === actionsAppId;
 
@@ -81,7 +73,6 @@ function commentIds(value: GitHubEvidence): string[] {
   return [value.id, value.node_id, value.databaseId].filter(id => id !== undefined && id !== null).map(String);
 }
 
-/** Webhook replays carry fresh transport metadata. Ignore it, so unchanged feedback keeps a wait. */
 function stableFeedback(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stableFeedback);
   if (!isRuntimeRecord(value)) return value;
@@ -93,21 +84,14 @@ function stableFeedback(value: unknown): unknown {
 
 type ContextPolicy = Pick<BabysitterWaitPolicy, "workerAuthors" | "ignoreFeedbackAuthors" | "noFindingsReviews" | "reviewPushBudget">;
 
-/**
- * A comment-only review that asks for nothing. An empty body only groups inline comments, which the
- * context keeps. A review bot can submit that empty review first and edit it to a no-findings verdict.
- */
 function withoutFindings(review: GitHubEvidence, policy: ContextPolicy): boolean {
   if (String(review.state ?? "").toLowerCase() !== "commented") return false;
   const body = hasRuntimeType(review.body, "string") ? review.body.trimStart() : "";
   return !body || policy.noFindingsReviews.some(prefix => body.startsWith(prefix));
 }
 
-/** Feedback, intent, and base that need a model pass when they change. CI results are excluded. */
 function repairContextKey(s: Snapshot, policy: ContextPolicy): string {
   const pr = s.pr;
-  // After the review push budget is spent, bot feedback is not repair work, even a request for changes,
-  // unless its reviewer labeled it P0 or P1 and the PR has not spent the budget twice.
   const settled = reviewPushBudgetSpent(s, policy);
   const severeSettled = severeReviewSettled(s, policy);
   const fromWorker = (value: GitHubEvidence) => settled && isAutomatedFeedback(value) && (severeSettled || !reviewerLabeledSevere(value.body))
@@ -118,7 +102,6 @@ function repairContextKey(s: Snapshot, policy: ContextPolicy): string {
   const threads = s.threads.map((thread) => {
     const { isResolved: _resolved, node_id, comments, ...metadata } = thread;
     const items: GitHubEvidence[] = Array.isArray(comments) ? comments : comments?.nodes ?? [];
-    // Hydration supplies GraphQL comment IDs and a resolution webhook supplies REST IDs. Both identify the same comment.
     const identities = items.filter(value => !fromWorker(value) && !commentIds(value).some(id => ownCommentIds.has(id))).map(commentIds).sort();
     return { ...metadata, id: node_id ?? thread.id, comments: identities };
   }).filter(thread => !settled || thread.comments.length);
@@ -127,12 +110,10 @@ function repairContextKey(s: Snapshot, policy: ContextPolicy): string {
     reviewComments: stableFeedback(external(s.reviewComments)), threads: stableFeedback(threads) });
 }
 
-/** Current-head check runs, without workflow aggregates, and commit statuses. */
 function currentCheckSignals(s: Snapshot): GitHubEvidence[] {
   const head = s.pr?.head?.sha;
   const signals = new Map<string, GitHubEvidence>();
   for (const check of Object.values(s.checks)) {
-    // Suites and workflow runs have no producing app; check runs do.
     if (!head || check.head_sha !== head || check.deleted || !check.name || !check.app || isBabysitterCheckRun(check)) continue;
     signals.set(`check:${String(check.id)}`, check);
   }
@@ -174,13 +155,7 @@ export function checksStillRunning(s: Snapshot, now = Date.now(), policy?: Pick<
   return latestCheckSignals(s).some(signal => {
     if (!pending.has(String(signal.status ?? signal.state)) || settledReviews?.has(String(signal.name).toLowerCase())) return false;
     const timestamp = Date.parse(String(signal.started_at ?? signal.created_at ?? ""));
-    // External commit statuses often have no timestamp. They cannot prove a
-    // currently running check, so they must not defer a pass forever.
-    // Check runs are different: a queued run without timestamps is still an
-    // active gate, while timestamp-less commit statuses are only snapshots.
     if (!Number.isFinite(timestamp)) return signal.app !== undefined;
-    // Other apps and commit statuses keep the half-hour limit: nothing on GitHub's side ends them,
-    // and a Workers Builds check run can stay in progress for good.
     const limit = !isActionsCheck(signal) ? stuckCheckMs : notStarted.has(String(signal.status)) ? stuckQueuedCheckMs : stuckRunningCheckMs;
     return timestamp >= now - limit;
   });
@@ -205,14 +180,12 @@ export function failureKeys(s: Snapshot): string[] {
     .map(signal => `${String(signal.id ?? signal.context)}:${String(signal.conclusion ?? signal.state)}`).sort();
 }
 
-/** Failed current-head checks outside the configured review checks. */
 function repairFailureKeys(s: Snapshot, policy: Pick<BabysitterWaitPolicy, "pendingReviewChecks">): string[] {
   return latestCheckSignals(s).filter(signal => failed.has(String(signal.conclusion ?? signal.state))
     && !policy.pendingReviewChecks.has(String(signal.name).toLowerCase()))
     .map(signal => `${String(signal.id ?? signal.context)}:${String(signal.conclusion ?? signal.state)}`).sort();
 }
 
-/** Failures that need repair. A spent review push budget leaves out the review checks. */
 function actionableFailureKeys(s: Snapshot, policy: Pick<BabysitterWaitPolicy, "pendingReviewChecks" | "reviewPushBudget">): string[] {
   return reviewPushBudgetSpent(s, policy) ? repairFailureKeys(s, policy) : failureKeys(s);
 }
@@ -244,10 +217,6 @@ export function reviewPushBudgetWork(s: Snapshot, policy: BabysitterWaitPolicy, 
   return work;
 }
 
-/**
- * An unresolved review thread that needs a pass. Held threads wait for a person, and once bot threads
- * are settled only a person's comment counts.
- */
 function hasActionableThread(s: Snapshot, policy: Pick<BabysitterWaitPolicy, "workerAuthors" | "reviewPushBudget" | "ignoreAssessedBotThreads" | "heldThreads">): boolean {
   const botThreadsSettled = policy.ignoreAssessedBotThreads === true || reviewPushBudgetSpent(s, policy);
   return s.threads.some(thread => thread.isResolved !== true && !policy.heldThreads?.has(String(thread.node_id ?? thread.id))
@@ -262,8 +231,6 @@ function hasActionableThread(s: Snapshot, policy: Pick<BabysitterWaitPolicy, "wo
  */
 export function conflictOnlyBlockers(s: Snapshot, checks: { state: GitHubRequiredCheckState; inheritedCheckIds: readonly number[] }, policy: BabysitterWaitPolicy, assessedFeedback: ReadonlySet<string>): string[] {
   const work: string[] = [];
-  // pull_request CI does not run while a PR conflicts, so these are the checks of its last clean merge.
-  // Any failure there that the base does not share is model work, required or not.
   const inherited = new Set(checks.inheritedCheckIds);
   const settledReviews = reviewPushBudgetSpent(s, policy) ? policy.pendingReviewChecks : undefined;
   if (checks.state === "failed" || latestCheckSignals(s).some(signal => failed.has(String(signal.conclusion ?? signal.state))
@@ -273,7 +240,6 @@ export function conflictOnlyBlockers(s: Snapshot, checks: { state: GitHubRequire
   const legacy = feedbackFingerprints(s, feedbackPolicy, true);
   if (feedbackFingerprints(s, feedbackPolicy).some((id, index) => !assessedFeedback.has(id) && !assessedFeedback.has(legacy[index] ?? ""))) work.push("feedback");
   if (hasActionableThread(s, policy)) work.push("unresolved-thread");
-  // The last pass failed, was interrupted or parked without a gate, and nothing changed since: it left work.
   if (s.attempts > 0) work.push("unfinished-pass");
   return work;
 }
@@ -296,14 +262,12 @@ export function dailyPassExemption(s: Snapshot, requiredChecks: GitHubRequiredCh
   const used = new Set(budget?.exemptions ?? []);
   const conflict = `conflict:${head}:${s.pr?.base?.sha ?? ""}`;
   if (conflicted(s) && requiredChecks !== "failed" && !failureKeys(s).length && s.threads.every(thread => thread.isResolved === true) && !used.has(conflict)) return conflict;
-  // A conflict cannot clear without a pass, whatever else fails.
   const anyConflict = `conflict:${head}`;
   if (conflicted(s) && !used.has(anyConflict) && !used.has(conflict)) return anyConflict;
   const failure = `required-failure:${head}`;
   if (requiredChecks === "failed" && !used.has(failure)) return failure;
   const ciRepair = `ci-repair:${head}:${openPushWindow}`;
   if (requiredChecks === "failed" && openPushWindow !== undefined && !used.has(ciRepair)) return ciRepair;
-  // A green head needs one assessment pass to merge past a failing optional check.
   const assessment = `assessment:${head}`;
   return requiredChecks === "passed" && !conflicted(s) && !used.has(assessment) ? assessment : undefined;
 }
@@ -326,15 +290,10 @@ export function wakeReasons(s: Snapshot, requiredChecks: GitHubRequiredCheckStat
   const wait = s.wait;
   if (!wait) return ["no-wait"];
   if (s.pr?.state !== "open") return ["not-open"];
-  // The synchronize event for a pushed head has not arrived yet.
   if (wait.headSha !== s.pr.head?.sha) return [];
   const known = new Set(wait.knownFailures ?? []);
   if (wait.defer === "checks") {
     if (repairOwnPush) return ["new-failure"];
-    // A deferred pass waits for running checks, so one pass handles CI and review results together.
-    // A conflict needs repair now. A fast failure waits for the checks that still run: a pass that
-    // started on it missed their findings and needed another pass. The deferral recorded no
-    // assessment, so the PR wakes when its checks stop running.
     const conflict = s.pr.mergeable === false || s.pr.mergeable_state === "dirty";
     if (!conflict && checksStillRunning(s, Date.now(), policy)) return [];
     const failure = actionableFailureKeys(s, policy).some(key => !known.has(key));
@@ -342,18 +301,14 @@ export function wakeReasons(s: Snapshot, requiredChecks: GitHubRequiredCheckStat
   }
   const reasons: string[] = [];
   if (wait.evidenceKey !== repairContextKey(s, policy)) reasons.push("feedback-changed");
-  // A reproduced external blocker keeps existing conflicts, threads and unrelated CI parked.
-  // Maintainer feedback or PR intent/base changes still resume the work.
   if (wait.kind === "external" || wait.wake) return reasons;
   if (s.pr.mergeable === false || s.pr.mergeable_state === "dirty") reasons.push("merge-conflict");
   if (hasActionableThread(s, policy)) reasons.push("unresolved-thread");
   if (actionableFailureKeys(s, policy).some(key => !known.has(key))) reasons.push("new-failure");
   if (reasons.length) return reasons;
-  // The same failures are not new repair work. A later green result wakes below.
   if (requiredChecks === "failed") return [];
   if (reviewCheckRunning(s, policy) || requiredChecks === "pending") return [];
   if (requiredChecks === "passed") return policy.wakeWhenReady ? ["ready-to-merge"] : [];
-  // Unknown policy cannot prove readiness. Feedback and new failures still wake the PR.
   return [];
 }
 

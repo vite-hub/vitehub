@@ -31,7 +31,6 @@ function existingDefinitions(candidates: DiscoveredAuthDefinition[]): Discovered
  * An application Definition replaces layer Definitions. Two Definitions at the same level fail discovery.
  */
 export function discoverAuthDefinitions(rootDir: string, options: { serverDirs?: string[] } = {}): DiscoveredAuthDefinition[] {
-  // An explicitly empty list disables server directory discovery. Only an omitted list uses `<rootDir>/server`.
   const [appServerDir, ...layerServerDirs] = options.serverDirs ?? [resolve(rootDir, "server")]
   const appDefinitions = existingDefinitions([...appServerDir ? serverAuthCandidates(appServerDir) : [], ...rootAuthCandidates(rootDir)])
   if (appDefinitions.length > 1) {

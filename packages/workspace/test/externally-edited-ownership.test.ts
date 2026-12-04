@@ -37,7 +37,6 @@ it.each(cases)("retires edited $materialize ownership at '$mount', volatile=$vol
   await sync(empty, store)
   await expect(store.readFile(path)).resolves.toMatchObject({ content: "external edit" })
   await expect(readWorkspaceFileOwner(store, path)).resolves.toBeUndefined()
-  // Restoring the old bytes cannot restore cleanup authority.
   await store.writeFile(path, { path, content: "original" })
   await sync({ name: definition.name, sources: {
     source: custom({ materialize, mount, files: [] }),

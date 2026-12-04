@@ -104,7 +104,6 @@ describe("Auth below an application base path", () => {
     const definition = defineFixedAuth({ access: { routes: ["/"] }, appName: "ViteHub", secret })
     const access = createAuthAccessHandler([{ route: "/" }], definition)
 
-    // rou3 ignores one trailing slash, so Nitro sends both paths to the root handler.
     expect((await access(new Request("https://example.com/app/")))?.status).toBe(401)
     expect((await access(new Request("https://example.com/app")))?.status).toBe(401)
     expect(await access(new Request("https://example.com/app/page"))).toBeUndefined()
@@ -112,7 +111,6 @@ describe("Auth below an application base path", () => {
 
   it("keeps a base path that already includes the application base path", () => {
     vi.stubGlobal("__VITEHUB_AUTH_APP_BASE_URL__", "/app/")
-    // Console Auth mounts its Definition below the app base path itself.
     const definition = defineAuth({ appName: "Console", basePath: "/app/_vitehub/api/auth" })
 
     expect(resolveAuthOptions(definition).providerOptions.basePath).toBe("/app/_vitehub/api/auth")

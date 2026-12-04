@@ -35,7 +35,6 @@ function materializeMessage(message: Record<string, unknown>, media: ChannelArch
         return { ...rest, file: path }
       })
     : undefined
-  // A quoted message carries attachments of its own.
   const replyTo = isRecord(message.replyTo) ? materializeMessage(message.replyTo, media) : undefined
   return { ...message, ...(attachments ? { attachments } : {}), ...(replyTo ? { replyTo } : {}) }
 }

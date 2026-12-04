@@ -48,12 +48,7 @@ export interface LibsqlAgentInvocationStoreOptions extends AgentRetentionPolicy 
 
 const defaultMaxAgeMs = 30 * 24 * 60 * 60 * 1000
 const defaultMaxRecords = 10_000
-/** Pages that one incremental vacuum returns to the file system. */
 const incrementalVacuumPages = 1000
-/**
- * Bytes a WAL file keeps after a checkpoint resets it. SQLite reuses the WAL file without shrinking it, so one long
- * reader during a write burst would otherwise leave a WAL as large as that burst on disk for the life of the database.
- */
 const walSizeLimitBytes = 64 * 1024 * 1024
 const backfillPageSize = 100
 const observationInsertChunkSize = 200
@@ -73,7 +68,6 @@ function numberValue(value: unknown): number {
 }
 
 function stringify(value: unknown): string {
-  // A replacer runs for every value. Use it only when a BigInt makes plain serialization fail.
   try {
     return JSON.stringify(value)
   }
@@ -156,7 +150,6 @@ function capabilityIdsProjection(table: string) {
   ))`
 }
 
-// The index on this expression must use the same SQL text as the queries that read it.
 function triggeredByProjection() {
   const source = "CASE WHEN json_valid(summary) THEN summary ELSE record END"
   return `CASE WHEN json_type(${source}, '$.annotations.triggeredBy') = 'text'
@@ -188,9 +181,6 @@ function journalSchema(table: string) {
         claim_token TEXT NOT NULL DEFAULT '',
         expires_at INTEGER NOT NULL
       )`,
-      // Observations appended to a running Invocation. They follow the observations in its record column
-      // in position order. The terminal update moves them back into the record column.
-      // AUTOINCREMENT keeps positions unique over time, so a position identifies one row version.
       `CREATE TABLE IF NOT EXISTS ${observationTable} (
         position INTEGER PRIMARY KEY AUTOINCREMENT,
         invocation_sequence INTEGER NOT NULL,
@@ -213,8 +203,6 @@ function journalSchema(table: string) {
       column("claim_token", `${claimsTable} ADD COLUMN claim_token TEXT NOT NULL DEFAULT ''`),
     ],
     beforeBackfill: [
-      // Updates clear capability_ids in the same statement. The trigger clears it only for
-      // writers that change record alone, so it does not rewrite the row a second time.
       `CREATE TRIGGER IF NOT EXISTS ${table}_capability_ids_update_v2
         AFTER UPDATE OF record ON ${table}
         WHEN NEW.capability_ids IS NOT NULL
@@ -238,7 +226,6 @@ function journalSchema(table: string) {
           WHERE sequence = NEW.sequence;
         END`,
       `DROP TRIGGER IF EXISTS ${table}_legacy_updated_at_update`,
-      // Version 0 is already stale, so marking it stale again would only rewrite the row.
       `CREATE TRIGGER IF NOT EXISTS ${table}_stale_legacy_search_update_v2
         AFTER UPDATE OF search, record ON ${table}
         WHEN NEW.search_version = OLD.search_version AND NEW.search_version <> 0
@@ -278,8 +265,6 @@ function journalSchema(table: string) {
       `CREATE INDEX IF NOT EXISTS ${table}_legacy_agent_name_sequence
         ON ${table} (json_extract(record, '$.agentName'), sequence DESC)
         WHERE agent_name IS NULL OR agent_name = ''`,
-      // Tables from older versions store summary and capability_ids after the large record column.
-      // Reading those values from the row walks every overflow page of record, so filter lists read them from these indexes.
       `CREATE INDEX IF NOT EXISTS ${table}_agent_name_capability_ids
         ON ${table} (agent_name, capability_ids) WHERE capability_ids IS NOT NULL`,
       `CREATE INDEX IF NOT EXISTS ${table}_sequence_capability_ids
@@ -290,10 +275,8 @@ function journalSchema(table: string) {
         ON ${observationTable} (invocation_sequence, position)`,
       `CREATE INDEX IF NOT EXISTS ${observationTable}_invocation_name
         ON ${observationTable} (invocation_sequence, json_extract(observation, '$.name'), position)`,
-      // A reader that follows a running Invocation reads only the rows after its last sequence.
       `CREATE INDEX IF NOT EXISTS ${observationTable}_invocation_sequence
         ON ${observationTable} (invocation_sequence, json_extract(observation, '$.sequence'))`,
-      // Deletes from any writer, including retention and older versions, remove the rows of the deleted Invocation.
       `CREATE TRIGGER IF NOT EXISTS ${observationTable}_delete
         AFTER DELETE ON ${table}
         BEGIN
@@ -340,7 +323,6 @@ function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, match => `\\${match}`)
 }
 
-/** Text length of the arguments of a statement. Size retention uses it to estimate the bytes that a write added. */
 function statementTextLength(statement: InStatement): number {
   if (typeof statement === "string" || !Array.isArray(statement.args)) return 0
   return statement.args.reduce<number>((length, value) => length + (typeof value === "string" ? value.length : 0), 0)
@@ -383,8 +365,6 @@ interface PendingUpdate {
   resolve: (record: AgentInvocationRecord | undefined) => void
 }
 
-// Clients created by this package's @libsql/client. A checkpoint worker loads that same native addon;
-// another copy of SQLite in the process would drop this client's file locks when it closes.
 const ownedClients = new WeakSet<Client>()
 
 /** Creates a libSQL client whose WAL file the store may checkpoint on a worker thread. */
@@ -416,7 +396,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     ...(options.authToken ? { authToken: options.authToken } : {}),
     url: options.url!,
   })
-  // libSQL reports "file" for local and in-memory databases. A remote database does not report the size of its file.
   if (maxSize !== false && client.protocol !== "file") {
     if (!options.client) client.close()
     throw retentionError("SQLite Agent Invocation maxSize needs a local SQLite file. Remote libSQL databases do not support it.")
@@ -434,7 +413,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     }
     return statements
   }
-  // A filter uses the name or sequence index. Unary + then sorts the selected rows instead of scanning payloads through the position index.
   const observationRowsStatement = (id: string, options: AgentInvocationGetOptions = {}): InStatement => {
     const conditions: string[] = []
     const args: (number | string)[] = [id]
@@ -453,7 +431,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     }
   }
   let initialized: Promise<void> | undefined
-  /** The database file. Set by initialize() when maxSize is set. */
   let storePath: string | undefined
   let synchronousNormal = false
   const walSizeLimit = `PRAGMA journal_size_limit = ${walSizeLimitBytes}`
@@ -478,11 +455,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     writes = result.then(() => undefined, () => undefined)
     return result
   }
-  // Keep invocation and claim identifiers separate. Concatenating them with a
-  // delimiter allows distinct pairs to collide when either identifier contains
-  // that delimiter.
   const pendingUpdates = new Map<string, Map<string | undefined, PendingUpdate[]>>()
-  /** Applies queued updates to one record in one transaction. A failed update does not stop later ones. */
   const applyUpdateBatch = async (id: string, claimId: string | undefined, inputs: AgentInvocationStoreUpdateInput[]): Promise<Array<AgentInvocationRecord | Error | undefined>> => {
     await initialize()
     return await retrySqliteBusy(async () => {
@@ -524,15 +497,8 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
         }
         const next = storedRecord(updated)
         const terminal = updated.status === "completed" || updated.status === "failed" || updated.status === "cancelled"
-        // SQLite rewrites the whole row for every UPDATE. A running record keeps appended observations
-        // in their own rows, so an append writes one small row and a record row that does not grow.
-        // A terminal record holds every observation in its record column, as readers of that column expect.
-        // Changes other than appends and evictions of appended rows move every observation to rows once.
         const changes = terminal ? undefined : observationRowChanges(stored.observations, rows, updated.observations)
         const recordRow = { ...next, observations: terminal ? next.observations : changes ? stored.observations : [] }
-        // Search text reads every observation. Running updates mark it stale; the next search
-        // list and the terminal update rebuild it. Writing the current version again would fire the
-        // stale-search trigger, so a terminal record that already has it is also marked stale.
         const freshSearch = terminal && numberValue(row.search_version) !== searchVersion
         const serializedRow = serialize(recordRow)
         await transaction.execute(freshSearch
@@ -603,8 +569,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
           const rows = appendedRows.get(numberValue(row.sequence)) ?? []
           const stored = deserialize(row.record, row.sequence)
           const record = stored && withObservationRows(stored, rows)
-          // An append can keep the record column unchanged, so the guard also compares the observation rows.
-          // Positions are never reused, so the count and the last position identify the rows that were read.
           return record
             ? [{
                 args: [
@@ -627,9 +591,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
           projected = true
         }
       }
-      // Revisit earlier rows, including guarded updates that lost a race and rows
-      // invalidated by another writer after their page completed. Invalid records
-      // are skipped without keeping the backfill alive.
       if (!projected) break
     }
   }
@@ -669,19 +630,13 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
   }
   const initialize = async () => {
     if (!initialized) initialized = (async () => {
-      // libSQL reports "file" for local and in-memory databases. Remote libSQL and D1 manage their own journal.
       if (client.protocol === "file") {
-        // auto_vacuum can change only before the first table exists. INCREMENTAL lets size retention return
-        // freed pages to the file system. Existing files keep their mode until a VACUUM rebuilds them.
         const pages = await client.execute("PRAGMA page_count")
         if (numberValue(pages.rows[0]?.page_count) === 0) {
           await client.execute("PRAGMA auto_vacuum = INCREMENTAL").catch((error: unknown) => {
             if (!hasSqliteCode(error, "SQLITE_READONLY")) throw error
           })
         }
-        // WAL appends each commit instead of copying pages to a rollback journal, and readers do not block the writer.
-        // NORMAL then syncs at checkpoints instead of at every commit: a power loss can drop the latest commits,
-        // but the database stays consistent. A read-only file keeps its mode, so read-only inspection still works.
         const mode = await retrySqliteBusy(async () => await client.execute("PRAGMA journal_mode = WAL")).catch((error: unknown) => {
           if (hasSqliteCode(error, "SQLITE_READONLY")) return undefined
           throw error
@@ -692,7 +647,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       const file = checkpoints || (maxSize !== false && !backingFile)
         ? (await client.execute("PRAGMA database_list")).rows.find(row => row.name === "main")?.file
         : undefined
-      // The store has no close, so the worker runs for the life of the process.
       if (checkpoints && typeof file === "string" && file) startWalCheckpointer(file)
       if (maxSize !== false) {
         storePath = backingFile ?? (typeof file === "string" ? file : undefined)
@@ -708,7 +662,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       if (storedFingerprint === fingerprint) return
       const runSchema = async (statements: string[], reads: InStatement[]): Promise<ResultSet[]> => await retrySqliteBusy(async () => {
         if (!synchronousNormal) return (await client.batch([...statements, ...reads], "write")).slice(statements.length)
-        // executeMultiple keeps the connection-local pragma and the transaction on one borrowed connection.
         await client.executeMultiple(`PRAGMA synchronous = NORMAL;\n${walSizeLimit};\nBEGIN IMMEDIATE;\n${statements.map(sql => `${sql};\n`).join("")}COMMIT;`)
         return reads.length ? await client.batch(reads, "read") : []
       })
@@ -775,7 +728,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
   const read: AgentInvocationStore["get"] = async (id, options) => {
     await initialize()
     const projection = observationRecordProjection(options)
-    // One read transaction keeps the record and its observation rows consistent with a concurrent terminal update.
     const [result, rows] = await client.batch([
       { args: [...projection.args, id], sql: `SELECT sequence, ${projection.sql} AS record FROM ${table} WHERE id = ? LIMIT 1` },
       observationRowsStatement(id, options),
@@ -796,12 +748,10 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     return row ? deserializeSummary(row.summary, row.sequence) : undefined
   }
   const terminalPlaceholders = terminalStatuses.map(() => "?").join(", ")
-  // Each selection uses one index. An OR across updated_at and sequence makes SQLite read every terminal row.
   const ageSelection = (updatedBefore: string) => ({
     args: [...terminalStatuses, updatedBefore],
     where: `status IN (${terminalPlaceholders}) AND updated_at < ?`,
   })
-  // Merge the three ordered status-index scans, stopping at maxRecords without reading active rows.
   const countSelection = (limit: number) => ({
     args: [...terminalStatuses, ...terminalStatuses, limit - 1],
     where: `status IN (${terminalPlaceholders}) AND sequence < (
@@ -809,8 +759,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       ORDER BY sequence DESC LIMIT 1 OFFSET ?
     )`,
   })
-  // Selects terminal records by an explicit cutoff, or by configured retention when no cutoff is given.
-  // The count limit runs first, so both limits select from the same terminal records.
   const pruneSelections = (count: boolean, updatedBefore?: string, now = Date.now()) => {
     if (updatedBefore !== undefined) return [ageSelection(updatedBefore)]
     return [
@@ -829,7 +777,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     for (const statement of pruneStatements(countRetentionDue(maxRecords))) await executor.execute(statement)
   }
   let liveBytesStatement: "pragma-functions" | "pragmas" = "pragma-functions"
-  /** Bytes of the pages that hold data. Free pages do not count, so deletes lower it before the file shrinks. */
   const liveBytes = async (executor: Pick<Client, "execute">): Promise<number> => {
     if (liveBytesStatement === "pragma-functions") {
       try {
@@ -849,11 +796,9 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
   }
   const budgetBytes = async (limit: RetentionSizeLimit): Promise<number> => {
     if ("bytes" in limit) return limit.bytes
-    // Workers can load this module, so the volume reader loads only for a percent budget.
     const { retentionBudgetBytes } = await import("../internal/retention-volume.ts")
     return await retentionBudgetBytes(limit, storePath!)
   }
-  /** Deletes the oldest terminal records in batches until the live bytes fit the budget. Pending and running records stay. */
   const pruneSize = async (executor: Pick<Client, "execute">, budget: number) => {
     let bytes = await liveBytes(executor)
     const ids: string[] = []
@@ -877,10 +822,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     }
     return { afterBytes: bytes, ids }
   }
-  /**
-   * Returns free pages to the file system. A failure only delays it, so it does not fail the prune.
-   * `execute()` runs this PRAGMA for one step, frees one page, and keeps the write lock. `executeMultiple()` runs it to the end.
-   */
   const vacuumFreePages = async () => {
     try {
       const vacuum = `PRAGMA incremental_vacuum(${incrementalVacuumPages})`
@@ -897,7 +838,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
   const applySizeRetention = async (limit: RetentionSizeLimit) => {
     const budget = await budgetBytes(limit)
     knownBudgetBytes = budget
-    // Most checks find the store within budget, so measure before taking the write lock.
     if (await liveBytes(client) <= budget) {
       overBudget = false
       return
@@ -923,7 +863,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     }
     overBudget = result.afterBytes > budget
   }
-  /** Counts the bytes of a committed write, and queues a size check after create and terminal commits when it is due. */
   const recordWrite = (bytes: number, check: boolean) => {
     if (maxSize === false) return
     sizeCadence.record(bytes)
@@ -942,10 +881,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       }
     })
   }
-  /**
-   * Applies age, count, and size retention in one write transaction. A dry run makes the same deletes and rolls them back,
-   * so it reports exactly what a prune would delete.
-   */
   const pruneWithSize = async (limit: RetentionSizeLimit, dryRun: boolean, updatedBefore?: string): Promise<AgentInvocationPruneResult> => {
     const budget = await budgetBytes(limit)
     knownBudgetBytes = budget
@@ -1077,7 +1012,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
         filters.push(`status IN (${statuses.map(() => "?").join(", ")})`)
         args.push(...statuses)
       }
-      // With a status list, this range uses the (status, updated_at) index.
       const updatedSince = typeof listOptions.updatedSince === "string" ? listOptions.updatedSince : undefined
       if (updatedSince !== undefined) {
         filters.push("updated_at >= ?")
@@ -1090,8 +1024,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       }
       const capabilityId = listOptions.capabilityId?.trim()
       if (capabilityId) {
-        // The sequence index skips payloads from records that cannot match, in page order.
-        // The full predicate still checks original values, since cached IDs are trimmed.
         filters.push(`(capability_ids IS NULL OR EXISTS (
           SELECT 1 FROM json_each(capability_ids) AS capability WHERE capability.value = ?
         ))`)
@@ -1122,8 +1054,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       const selectedTable = capabilityId && updatedSince === undefined ? `${table} INDEXED BY ${table}_sequence_capability_ids` : table
       const result = await client.execute({
         args,
-        // An updated_at range is sorted by sequence after the index search. Sorting only sequences keeps
-        // that sort from reading the summary of every match, which sits behind the large search column.
         sql: `SELECT sequence, COALESCE(summary, CASE WHEN json_valid(record)
           THEN json_remove(record, '$.observations') END) AS summary
           FROM ${selectedTable}${updatedSince === undefined
@@ -1161,16 +1091,11 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       const filter = selectedAgent
         ? "(agent_name = ? OR ((agent_name IS NULL OR agent_name = '') AND json_extract(record, '$.agentName') = ?))"
         : "1 = 1"
-      // Cache complete IDs only when requested. Record writes invalidate the projection,
-      // including writes from older clients that do not know about this column.
       await write(async () => await retrySqliteBusy(async () => await executeWrite({
         args,
         sql: `UPDATE ${table} SET capability_ids = ${capabilityIdsProjection(table)}
           WHERE capability_ids IS NULL AND ${filter}`,
       })))
-      // A writer can invalidate the cache between these statements. Resolve those rows
-      // from their current record so an active Invocation never returns stale IDs.
-      // Cached IDs come from the covering index. Only legacy rows without agent_name read the row.
       const rows = selectedAgent
         ? `SELECT capability_ids AS ids FROM ${table} WHERE agent_name = ? AND capability_ids IS NOT NULL
           UNION ALL SELECT ${capabilityIdsProjection(table)} FROM ${table} WHERE agent_name = ? AND capability_ids IS NULL
@@ -1191,8 +1116,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       await initialize()
       const selectedAgent = agentName?.trim()
       const triggeredBy = triggeredByProjection()
-      // The planner prefers agent_name_sequence for the Agent filter, which evaluates the label from every row.
-      // INDEXED BY reads the label from the expression index instead. Only legacy rows without agent_name read the row.
       const labels = `SELECT ${triggeredBy} AS triggered_by FROM ${table} INDEXED BY ${table}_triggered_by_agent_name
         WHERE ${triggeredBy} IS NOT NULL`
       const rows = selectedAgent
@@ -1255,8 +1178,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       })
     },
     async update(id, input, claimId) {
-      // Updates for one invocation that wait behind another write share one
-      // read, serialization, and commit. Each update still applies in order.
       let updatesByClaim = pendingUpdates.get(id)
       if (!updatesByClaim) {
         updatesByClaim = new Map()

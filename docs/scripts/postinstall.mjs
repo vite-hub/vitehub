@@ -1,8 +1,3 @@
-// Builds the workspace packages the docs import and generates the .nuxt types.
-// CI jobs that never touch the docs set VITEHUB_SKIP_DOCS_PREPARE=1: in those
-// jobs this hook took about 47 of the 90 seconds of dependency setup.
-// Only the automatic local install hook is best-effort. Explicit retries and
-// CI still report failures through their exit status.
 import { spawnSync } from "node:child_process"
 
 const bestEffort = !process.env.CI && process.env.npm_command === "install"
@@ -22,7 +17,6 @@ else {
       if (result.error) throw result.error
       process.exit(result.status ?? 1)
     }
-    // The later steps need the earlier ones, so stop at the first failure.
     const reason = result.error ? result.error.message : `exit code ${result.status ?? result.signal}`
     console.warn([
       "",

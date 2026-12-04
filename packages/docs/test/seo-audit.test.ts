@@ -38,7 +38,6 @@ describe("readDocsSeoPage", () => {
       redirect: false,
       links: ["/docs", "/docs/blob", "/about"],
     })
-    // Inline tags join their text, as in a browser: "BlobAboutOutMail" is one word.
     expect(read.words).toBe(6)
   })
 
@@ -133,7 +132,6 @@ describe("docsSeoProblems", () => {
     const links = page("/docs/links", { body: `<h1>Links</h1><p>${words(200)}</p><a href="/guides">Guides</a><a href="/mcp">MCP</a><a href="/">Home</a>` })
     const bare = page("/docs/bare", { og: false })
     expect(bare.openGraphMissing).toEqual(["og:title", "og:type", "og:image", "og:url"])
-    // Attribute order and empty values: `content` first counts, an empty `content` does not.
     const reordered = readDocsSeoPage("/docs/reordered", html({ og: false }).replace("</head>", '<meta content="KV" property="og:title"><meta content="article" property="og:type"><meta content="https://acme.dev/og.png" property="og:image"><meta property="og:url" content=""></head>'), origin)
     expect(reordered.openGraphMissing).toEqual(["og:url"])
     const problems = messages([home, big, guides, links, bare], [], { endpoints: ["/mcp"] })

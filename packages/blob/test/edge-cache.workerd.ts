@@ -31,7 +31,6 @@ function memoryStore() {
   return { reads, storage: createBlobStorage(driver) }
 }
 
-/** A Request with the `waitUntil` that srvx sets on Cloudflare, and a way to wait for what it was given. */
 function request(path: string, init?: RequestInit) {
   const pending: Promise<unknown>[] = []
   const req = Object.assign(new Request(`https://app.example${path}`, init), { waitUntil: (promise: Promise<unknown>) => void pending.push(promise) })

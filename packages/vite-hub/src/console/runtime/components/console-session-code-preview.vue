@@ -38,7 +38,6 @@ watch(
     try {
       const languageName = language.value;
       const loadLanguage = consoleHighlightLanguages[languageName];
-      // Plain text and languages without a highlighter show the plain lines.
       if (!loadLanguage) {
         if (id === renderId) highlightingFailed.value = true;
         return;

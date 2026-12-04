@@ -35,7 +35,6 @@ async function exists(path: string): Promise<boolean> {
   return await stat(path).then(() => true, () => false)
 }
 
-/** The hook manager that owns the hooks of the repository, such as Husky, or undefined when Git runs `.git/hooks`. */
 async function hookManager(top: string, rootDir: string): Promise<string | undefined> {
   const hooksPath = await git(top, "config", "--get", "core.hooksPath")
   if (hooksPath && [".husky", ".husky/_"].some(path => resolve(top, hooksPath) === resolve(top, path))) return "Husky"
@@ -48,7 +47,6 @@ async function hookManager(top: string, rootDir: string): Promise<string | undef
   return hooksPath ? `core.hooksPath (${hooksPath})` : undefined
 }
 
-/** Only a missing hook is safe to create. Other read errors must stop install and uninstall. */
 async function readHook(path: string): Promise<string | undefined> {
   try {
     return await readFile(path, "utf8")
@@ -59,12 +57,10 @@ async function readHook(path: string): Promise<string | undefined> {
   }
 }
 
-/** A shell word for a value, such as a project path with spaces or quotes. */
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`
 }
 
-/** The hook file that `install` writes. A hook with any other content is not ViteHub's. */
 function script(hook: HookName, project: string): string {
   const cd = project ? `"$(git rev-parse --show-toplevel)"/${shellQuote(project)}` : `"$(git rev-parse --show-toplevel)"`
   return [
@@ -82,7 +78,6 @@ function manualLines(project: string): string {
   return `  pre-commit: ${prefix}vitehub hooks pre-commit\n  pre-push:   ${prefix}vitehub hooks pre-push\n`
 }
 
-/** The top folder of the Git repository and the project folder inside it. */
 async function repository(rootDir: string): Promise<{ project: string, top: string } | undefined> {
   const top = await git(rootDir, "rev-parse", "--show-toplevel")
   return top ? { project: relative(top, rootDir).split(sep).join("/"), top } : undefined
@@ -137,7 +132,6 @@ async function uninstall(context: WorkspaceCheckoutCliContext): Promise<number> 
   return 0
 }
 
-/** True when the project has a lock file with at least one checked-out Workspace. Fails when the lock cannot be read. */
 async function hasCheckouts(rootDir: string): Promise<boolean> {
   let source: string
   try {
@@ -152,15 +146,10 @@ async function hasCheckouts(rootDir: string): Promise<boolean> {
     return Object(workspaces) === workspaces && Object.keys(Object(workspaces)).length > 0
   }
   catch {
-    // A lock file with a Git conflict is not JSON. The status command reports it.
     return true
   }
 }
 
-/**
- * A digest of `vitehub.lock` and of every file in its checkout folders, by path from the project folder. The pre-push
- * hook compares two of them to find what `vitehub push` changed.
- */
 async function checkoutFiles(rootDir: string): Promise<Map<string, string>> {
   const files = new Map<string, string>()
   const digest = async (path: string) => {
@@ -176,8 +165,6 @@ async function checkoutFiles(rootDir: string): Promise<Map<string, string>> {
   catch {
     // `vitehub push` reports a lock file that is not JSON.
   }
-  // Skip the folders that `vitehub push` skips without reading them, such as a large `node_modules`. `readdir` entries
-  // do not follow links, and a link fails the hook as it fails `vitehub push`.
   const walk = async (folder: string): Promise<void> => {
     for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
       if (ignoredName(entry.name)) continue
@@ -193,10 +180,8 @@ async function checkoutFiles(rootDir: string): Promise<Map<string, string>> {
       folder = folderOf(rootDir, dir)
     }
     catch {
-      // A committed lock can name a folder outside the project. Read nothing there: `vitehub push` rejects the lock.
       continue
     }
-    // A checkout folder, or a folder above it, can be a link to a folder outside the project.
     await assertNoSymlinks(rootDir, folder)
     await walk(folder)
   }
@@ -240,7 +225,6 @@ export interface WorkspaceHooksOptions {
   readInput?: () => Promise<string>
 }
 
-/** Writes an error of a hook as the checkout commands write it, and fails the hook. */
 function fail(context: WorkspaceCheckoutCliContext, error: unknown): number {
   const failure = checkoutFailure(error)
   context.stderr.write(`${failure.code}: ${failure.message}\n${failure.fix ? `${failure.fix}\n` : ""}`)
@@ -272,12 +256,10 @@ async function prePushChecked(context: WorkspaceCheckoutCliContext, options: Wor
   }
   const changed = changedFiles(before, await checkoutFiles(context.rootDir))
   if (!changed.length) return 0
-  // Git made this push from commits that already exist, so it cannot carry the new lock file or the pulled files.
   context.stderr.write(`vitehub: the Workspace push went through and changed these files:\n${changed.map(path => `  ${path}\n`).join("")}Git stops this push because it does not contain them. Commit them, then run git push again.\n`)
   return 1
 }
 
-/** Text conflicts in the index, including files resolved only in the working tree. Paths are relative to the checkout. */
 async function stagedCheckoutConflicts(top: string, folder: string): Promise<string[]> {
   const dir = relative(top, folder).split(sep).join("/")
   try {
@@ -289,7 +271,6 @@ async function stagedCheckoutConflicts(top: string, folder: string): Promise<str
     return stdout.split("\0").filter(Boolean).map(path => path.slice(dir.length + 1)).filter(path => !path.split("/").some(ignoredName))
   }
   catch (error) {
-    // Git grep exits with 1 when no file matches. Other failures must stop the commit.
     if ((error as { code?: number }).code === 1) return []
     throw error
   }

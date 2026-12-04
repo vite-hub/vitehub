@@ -126,7 +126,6 @@ async function githubActivityIdentity<TRuntimeConfig extends AgentRuntimeConfig>
   }
   const processEnv = globalThis.process?.env
   if (
-    // The Actions token, passed as VITEHUB_GITHUB_TOKEN, acts as github-actions[bot].
     processEnv?.GITHUB_ACTIONS === "true"
     && processEnv.GITHUB_TOKEN === access.token
   ) {
@@ -205,16 +204,12 @@ function latestGithubActivityState(comments: readonly unknown[]): GitHubActivity
     state: decodeGithubActivityState(isRuntimeRecord(comment) ? comment.body : undefined),
     updatedAt: githubActivityDate(isRuntimeRecord(comment) ? comment.updated_at : undefined) ?? "",
   }))
-  // Run history establishes causality even when an expired writer settles late
-  // or GitHub gives two writes the same timestamp.
   const superseded = new Set(states.flatMap(({ state }) => state.previousRunIds))
   let latest: typeof states[number] | undefined
   for (const candidate of states) {
     const current = candidate.state.current
     if (!current || superseded.has(current.runId)) continue
     const previous = latest?.state.current
-    // Independent processes may have no shared history. Use their saved activity
-    // times before transport write times; a late write does not start a new run.
     const sameRun = previous?.runId === current.runId
     const time = (sameRun ? current.updatedAt : current.startedAt ?? current.updatedAt) ?? candidate.updatedAt
     const previousTime = (sameRun ? previous?.updatedAt : previous?.startedAt ?? previous?.updatedAt) ?? latest?.updatedAt ?? ""
@@ -294,7 +289,6 @@ function githubActivityAnswer(entry: GitHubActivityHistoryEntry): string | undef
   return githubActivityText(entry.summary, 2_000)
 }
 
-/** The live state of the current run, so an older run's answer is never read as current. */
 function githubActivityStatus(activity: AgentActivityUpdate): string | undefined {
   const summary = activity.summary?.trim()
   const detail = summary ? githubActivityText(summary, 2_000) : undefined
@@ -304,7 +298,6 @@ function githubActivityStatus(activity: AgentActivityUpdate): string | undefined
   return undefined
 }
 
-/** Saved PR projections and invocation events can describe the same linked session. */
 function githubActivitySessions(state: GitHubActivityCommentState): GitHubActivityCommentState {
   const sessions: GitHubActivityHistoryEntry[] = []
   for (const entry of [state.current, ...state.history]) {
@@ -314,7 +307,6 @@ function githubActivitySessions(state: GitHubActivityCommentState): GitHubActivi
       && entry.agentName !== undefined && previous.agentName === entry.agentName)) continue
     sessions.push(entry)
   }
-  // Preserve superseded run IDs so late lifecycle updates cannot revive old rows.
   return { ...state, current: sessions[0], history: sessions.slice(1) }
 }
 
@@ -325,7 +317,6 @@ function renderGithubActivity(
   state = githubActivitySessions(state)
   const sections = [encodeGithubActivityState(state)]
   const current = state.current
-  // Earlier runs without a session link have nothing to open; only the current run may show unlinked.
   const sessions = [current, ...state.history].filter((entry, index): entry is GitHubActivityHistoryEntry =>
     !!entry && (entry.links.length > 0 || (index === 0 && entry.status !== "queued")))
   const labels: Record<AgentActivityStatus, string> = {
@@ -348,7 +339,6 @@ function renderGithubActivity(
     }),
   ].join("\n"))
   if (status) sections.push(status)
-  // Earlier answers stay in "Final answers"; only a finished current run has a latest result.
   const latestAnswer = current && ["completed", "failed", "cancelled"].includes(current.status ?? "") ? githubActivityAnswer(current) : undefined
   if (latestAnswer) sections.push(`Latest result\n\n${latestAnswer}`)
   if (activity.tasks.length) sections.push(activity.tasks.slice(0, githubActivityTaskLimit).map(githubActivityTask).join("\n"))
@@ -364,7 +354,6 @@ function renderGithubActivity(
   }
   const body = sections.join("\n\n")
   if (Buffer.byteLength(body) <= githubActivityBodyLimit) return body
-  // Drop the oldest run before truncating current tasks, results, or errors.
   if (state.history.length) return renderGithubActivity(activity, { ...state, history: state.history.slice(0, -1) })
   const stateMarker = sections[0]!
   let bounded = stateMarker
@@ -406,17 +395,9 @@ export function githubAgentActivity<TRuntimeConfig extends AgentRuntimeConfig>(
         return githubActivityAwait(pending, signal)
       }
       const githubApiBaseUrl = options.apiBaseUrl || "https://api.github.com"
-      // Token rotation must not let writes to the same comment run concurrently.
-      // Reserve the target before authentication to preserve lifecycle ordering.
-      // Different channel instances and credential callbacks can authenticate
-      // as the same bot. Serialize the PR target before authentication; owned
-      // comment lookup and run tracking still use the authenticated identity.
-      // Forge base URLs can be callbacks too. Reserve before resolving them;
-      // matching targets on distinct instances conservatively share this queue.
       const updateKey = `${services?.kind || "github"}\0${services ? "" : githubApiBaseUrl}\0${target.repository.toLowerCase()}\0${target.issue}`
       const previousUpdate = githubActivityUpdates.get(updateKey) || Promise.resolve()
       const update = previousUpdate.catch(() => {}).then(async () => {
-        // Authentication and the serialized publication each get a request budget.
         deadline = githubActivityDeadline(context.abortSignal)
         deadline.throwIfAborted()
         const hostProvider = services ? await githubActivityAwait(services.provider(context, fetcher), deadline) : undefined
@@ -505,9 +486,6 @@ export function githubAgentActivity<TRuntimeConfig extends AgentRuntimeConfig>(
         }
         try { await githubActivityAwait(publication(), deadline) }
         finally {
-          // A deadline stops reads and requests cancellation, but cannot revoke
-          // an accepted write. Keep target ordering and durable delivery custody
-          // until a transport that ignores cancellation actually settles.
           await Promise.allSettled([...pendingWrites])
         }
       })
@@ -534,7 +512,6 @@ export async function githubActivitySessionLink<TRuntimeConfig extends AgentRunt
   if (!agentName) throw agentDiagnostics.AGENT_GITHUB_ACTIVITY_AGENT_MISSING()
   const { agentInvocationId } = await import("../invocations.ts")
   const id = await agentInvocationId(runId, agentName)
-  // The public URL callback uses the discovered name, while an explicit name identifies the invocation.
   const publicUrl = options.publicUrl ? await resolveRuntimeValue(options.publicUrl, context) : resolvePublicUrl({ agentName: context.agentIdentity?.name || agentName })
   if (!publicUrl) return
   return { label: "Current session", url: consoleInvocationUrl(publicUrl, agentName, id) }

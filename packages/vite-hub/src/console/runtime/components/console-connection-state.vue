@@ -3,10 +3,6 @@ import { Button } from "@ui-sdk/vue/button"
 
 import Icon from "./console-icon.vue"
 
-/**
- * The Agent server stopped answering. `compact` is an alert above the last loaded session; without it, the state
- * replaces the empty session view.
- */
 defineProps<{ compact?: boolean; retrying?: boolean }>();
 defineEmits<{ retry: []; openSessions: [] }>();
 </script>

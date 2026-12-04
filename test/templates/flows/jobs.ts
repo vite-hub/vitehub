@@ -161,7 +161,6 @@ async function listen(app: TemplateApp, room: string) {
   const cookie = await ownerCookie(app)
   const notices: Notice[] = []
   const url = `${app.origin.replace(/^http/, "ws")}/_vitehub/realtime/repositories/${encodeURIComponent(room)}?clientId=${Date.now() % 1_000_000}`
-  // SAFETY: Node's WebSocket accepts `headers`, which the DOM type does not declare.
   const socket = new WebSocket(url, { headers: { cookie, origin: app.origin } } as unknown as string[])
   socket.binaryType = "arraybuffer"
   socket.addEventListener("message", (event) => {

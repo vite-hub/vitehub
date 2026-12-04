@@ -5,8 +5,6 @@ import type { Spring } from "../spring.ts";
 import { findIcons, iconShape } from "./icon-shape.ts";
 import type { IconShape } from "./icon-shape.ts";
 
-// The jelly bookmark of the prototype: a bulge runs down the body of the icon. First the waist swells, then the tails
-// splay and lift, then a small rebound. The wave runs from 0 to 1.5 in 1.5 × 560ms.
 const waveEnd = 1.5;
 const waveSeconds = 0.56 * waveEnd;
 const points = 120;
@@ -14,7 +12,6 @@ const points = 120;
 interface Wave {
   shape: IconShape;
   path: SVGGeometryElement;
-  /** The points of the outline, sampled along the path. */
   outline: Array<[number, number]>;
   box: { top: number; height: number; center: number };
   clock: Spring;
@@ -22,11 +19,9 @@ interface Wave {
 
 const waves = new WeakMap<Element, Wave>();
 
-/** The outline of the path at `wave`, as a closed polyline. The formula is the prototype's, for any path size. */
 function deform({ outline, box }: Wave, wave: number): string {
   const amount = wave <= 1 ? 0.5 * Math.sin(Math.PI * wave) : -0.12 * Math.sin(Math.PI * (wave - 1) / 0.5);
   const crest = -0.15 + 1.35 * Math.min(1, Math.max(0, wave));
-  // The prototype's bookmark is 18 units high: its tails lift by up to 4 of them.
   const lift = 4 * box.height / 18;
   return `M${outline.map(([x, y]) => {
     const along = (y - box.top) / box.height;
@@ -38,7 +33,6 @@ function deform({ outline, box }: Wave, wave: number): string {
   }).join("L")}Z`;
 }
 
-// A path of one closed outline, such as a bookmark or a star. A path with a second `M` would join its parts.
 function singleOutline(shape: IconShape): SVGGeometryElement | undefined {
   const [path, ...rest] = shape.shapes;
   if (rest.length || !(path instanceof SVGPathElement)) return;
@@ -49,7 +43,6 @@ function singleOutline(shape: IconShape): SVGGeometryElement | undefined {
 function start(icon: HTMLElement | SVGSVGElement): void {
   const running = waves.get(icon);
   if (running) {
-    // A second toggle starts the wave again from the outline of the first.
     running.clock.set(0);
     running.clock.to(1, { tween: waveSeconds });
     return;
@@ -71,7 +64,6 @@ function start(icon: HTMLElement | SVGSVGElement): void {
     shape,
     path,
     ...sampled,
-    // The tween eases out with a cube. The wave runs at an even speed, so it reads the time back from the eased value.
     clock: createSpring(0, (eased) => {
       const time = 1 - Math.cbrt(1 - Math.min(1, eased));
       if (time >= 1 || !icon.isConnected) {
@@ -88,8 +80,6 @@ function start(icon: HTMLElement | SVGSVGElement): void {
   wave.clock.to(1, { tween: waveSeconds });
 }
 
-// The changes of one batch, by parent. A row where one button turns on while another turns off at the same time is a
-// choice of one of many, such as a segmented control, not a toggle, so it does not wobble.
 let batch: Map<Element | null, HTMLElement[]> | undefined;
 
 function flush(): void {
@@ -100,7 +90,6 @@ function flush(): void {
     if (states.size > 1) continue;
     for (const element of elements) {
       const icons = findIcons(element);
-      // Only a toggle with one icon, such as a bookmark, a star, or a pin. Icons that are not one outline only squash.
       if (icons.length === 1) start(icons[0]!);
     }
   }

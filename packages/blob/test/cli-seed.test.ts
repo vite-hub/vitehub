@@ -25,7 +25,6 @@ function stream() {
   return { output: () => value, write: (chunk: string | Uint8Array) => (value += String(chunk), true) }
 }
 
-/** A fake app that answers each `blob.put` call like the Blob operation. */
 function app() {
   return vi.fn(async (_url: string | URL | Request, request?: RequestInit) => {
     const { input } = operationRpcRequest(request?.body) as { input: { data: string, pathname: string } }
@@ -74,7 +73,6 @@ describe("Blob seed of vitehub seed", () => {
   })
 
   it("reads the folder in the project root that the plugin gives, not the Vite root", async () => {
-    // Nuxt runs Vite in `app/`, so the CLI context root is the source folder.
     await write("server/seed/blob/logo.svg", "<svg/>")
     const context = { cwd: rootDir, env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }, fetch: app(), rootDir: join(rootDir, "app"), stderr: stream(), stdout: stream() } as unknown as ViteHubCliContext
     await expect(createBlobCliSeeds({ projectRoot: () => rootDir })[0]!.run({ env: context.env, remote: false }, context)).resolves.toBe(0)

@@ -43,7 +43,6 @@ describe("Vue Auth client types", () => {
     type Session = Client["$Infer"]["Session"]
 
     expectTypeOf<Session["user"]["plan"]>().toEqualTypeOf<"free" | "pro">()
-    // `admin()` adds `role` to the user and `impersonatedBy` to the session.
     expectTypeOf<Session["user"]["role"]>().toEqualTypeOf<string | null | undefined>()
     expectTypeOf<Session["session"]["tenantId"]>().toEqualTypeOf<string>()
     expectTypeOf<Session["session"]["impersonatedBy"]>().toEqualTypeOf<string | null | undefined>()
@@ -54,7 +53,6 @@ describe("Vue Auth client types", () => {
   })
 
   it("keeps the fields when the registry also has abilities", () => {
-    // The generated `auth.d.ts` adds `abilities` next to `definition` when the app has `shared/abilities.ts`.
     const definition = defineAuth({ user: { additionalFields: { plan: { type: "string", required: true } } } })
     type User = RegisteredAuthClient<{ definition: typeof definition, abilities: { "posts.edit": () => boolean } }>["$Infer"]["Session"]["user"]
     expectTypeOf<User["plan"]>().toEqualTypeOf<string>()
@@ -72,7 +70,6 @@ describe("Vue Auth client types", () => {
   })
 
   it("keeps the fields when a server plugin has no schema", () => {
-    // `bearer()` has no `schema`. It must not turn `user` and `session` into `never`.
     const definition = defineAuth({
       plugins: [bearer(), organization()],
       user: { additionalFields: { plan: { type: "string", required: true } } },
@@ -94,7 +91,6 @@ describe("Vue Auth client types", () => {
     const { user, session } = useUserSession({} as Client)
     expectTypeOf(user.value!.accessLevel).toEqualTypeOf<"manager">()
     expectTypeOf(session.value!.tenantId).toEqualTypeOf<string>()
-    // The fields of the Definition and its other plugins stay.
     expectTypeOf(user.value!.plan).toEqualTypeOf<string>()
     expectTypeOf(user.value!.role).toEqualTypeOf<string | null | undefined>()
   })
@@ -106,7 +102,6 @@ describe("Vue Auth client types", () => {
   })
 
   it("keeps the plain Better Auth fields when the Definition type is any", () => {
-    // `.vitehub/types/auth.d.ts` gives `any` when the app's tsconfig cannot resolve `server/auth.ts`. `JSON.parse()` returns `any` too.
     type UnresolvedDefinition = ReturnType<typeof JSON.parse>
     expectTypeOf<RegisteredAuthClient<{ definition: UnresolvedDefinition }>>().toEqualTypeOf<RegisteredAuthClient<{}>>()
   })

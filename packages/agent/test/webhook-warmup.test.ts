@@ -150,7 +150,6 @@ async function nitroHandlers(options: Record<string, unknown>, handlers: unknown
   if (typeof plugin.config !== "function") throw new Error("Expected the Agent Vite config hook.")
   const config = { nitro: { handlers }, root: hostedAgentRoot }
   await plugin.config.call({} as never, config as UserConfig, { command: "build", mode: "production" })
-  // The hook replaces the Nitro config in place.
   return (config.nitro.handlers as Array<{ handler: string, route: string }>)
 }
 

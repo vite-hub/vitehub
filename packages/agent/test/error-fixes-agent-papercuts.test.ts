@@ -15,7 +15,6 @@ it("reports papercuts() without a backend with a code and a fix", () => {
     message: "[vitehub] papercuts() requires a report callback or backend.",
     fix: expect.stringContaining("posthogPapercuts({ apiKey })"),
   })
-  // An option error keeps the input-error status that the TypeError had.
   expect(isAgentTypeDiagnostic(error)).toBe(true)
 })
 

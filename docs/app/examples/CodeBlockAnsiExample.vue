@@ -10,7 +10,6 @@ const output = `$ pnpm test
 
 Tests  \x1b[31m1 failed\x1b[39m | \x1b[32m13 passed\x1b[39m (14)`;
 
-// Copy the text without the color escape codes.
 const plain = output.replace(/\x1b\[[\d;]*m/g, "");
 const lines = useHighlightedCode(output, "ansi");
 </script>

@@ -84,7 +84,6 @@ function keep<T extends VueWrapper>(wrapper: T): T {
   return wrapper;
 }
 
-// Puts a part inside a comments state, as CommentLayer does, without the layer.
 function withState(child: () => ReturnType<typeof h>, comments = client()) {
   return defineComponent({
     setup() {
@@ -283,7 +282,6 @@ describe("composer mentions", () => {
     expect(field.attributes("aria-activedescendant")).toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(failed ? 1 : 0);
 
-    // The arrows and Tab pick nothing, and Enter sends the text as it is.
     await field.trigger("keydown", { key: "ArrowDown" });
     await field.trigger("keydown", { key: "Tab" });
     await field.trigger("keydown", { key: "Enter" });
@@ -340,7 +338,6 @@ describe("composer attachments", () => {
     expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
     files.value.splice(0, 1);
     await flushPromises();
-    // The card of the removed picture still folds away with its preview.
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1000);
     expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
@@ -412,7 +409,6 @@ describe("composer attachments", () => {
     expect(stack.attributes("aria-label")).toBe("Attached 2 pictures");
     expect(stack.findAll("[data-slot=comment-image-stack-card] img").map((image) => image.attributes("alt"))).toEqual(["shot.png", "other.png"]);
     expect(stack.get("[data-slot=comment-image-stack-count]").text()).toBe("2");
-    // Folded, the cards are behind the toggle: it fans them out, and only then can they open or be removed.
     const toggle = stack.get("[data-slot=comment-image-stack-toggle]");
     expect(toggle.attributes()).toMatchObject({ "aria-expanded": "false", "aria-label": "Show 2 pictures" });
     expect(stack.get("[data-slot=comment-image-stack-card]").attributes("inert")).toBeDefined();
@@ -638,7 +634,6 @@ describe("thread slots", () => {
     expect(wrapper.get("[data-slot=comment-thread-after] .after").text()).toBe("4");
     expect(wrapper.get(".body").text()).toBe("Comment 4");
     expect(wrapper.find("[data-slot=comment-composer] .extra").exists()).toBe(true);
-    // The header order: the slot sits before Resolve.
     const header = wrapper.get("[data-slot=comment-thread-header]").element;
     const actions = header.querySelector("[data-slot=comment-thread-actions]")!;
     expect(actions.nextElementSibling?.getAttribute("aria-label")).toBe("Resolve");
@@ -832,7 +827,6 @@ describe("CommentPanel", () => {
     await vi.waitFor(() => expect(comments.status).toBe("ready"));
     await flushPromises();
     expect(wrapper.find("[data-slot=comment-panel-header] [data-slot=comment-panel-actions] .close-panel").exists()).toBe(true);
-    // The box shows no avatar: whoever writes is the reader.
     expect(wrapper.find("[data-slot=comment-panel-composer] [data-slot=avatar-stack]").exists()).toBe(false);
 
     await wrapper.get("[data-slot=comment-panel-item]").trigger("click");
@@ -1084,7 +1078,6 @@ describe("thread permissions", () => {
     const comments = createCommentsClient({ transport: createMemoryTransport({ threads: [own], user: ben, users: [ana, ben] }), user: ben });
     const wrapper = keep(mount(defineComponent({
       setup() {
-        // Only the author of a thread resolves it, and nobody deletes.
         const state = useComments({ can: (action, { thread: item }) => (action === "resolve" ? item.author.id === ben.id : action !== "delete"), client: comments, subject: pricing });
         return () => h(CommentPanel, { comments: state, thread: "thread-1" });
       },
@@ -1317,7 +1310,6 @@ describe("composer layout", () => {
   });
 
   async function draftLayer(width = 288) {
-    // happy-dom has no layout. Supply the measured width, independently of CSS and the root font size.
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
       return this.getAttribute("data-slot") === "comment-layer-popover" ? width : 0;
     });
@@ -1368,8 +1360,6 @@ describe("composer layout", () => {
   });
 
   it("moves attach and send under the text of a row box once it wraps, and back once it fits beside them", async () => {
-    // happy-dom has no layout. The field is 288px wide alone and 224px beside attach and send, a line is 21px, and a
-    // character is 10px wide.
     const composerOf = (element: Element) => element.closest("[data-slot=comment-composer]");
     const wide = (element: Element) => composerOf(element)?.getAttribute("data-multiline") === "true";
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
@@ -1393,11 +1383,9 @@ describe("composer layout", () => {
 
     expect(await multiline(20)).toBe(false);
     expect(await multiline(25)).toBe(true);
-    // 240px fits the full width, but not beside the buttons, so the box keeps the text on its own row.
     expect(await multiline(24)).toBe(true);
     expect(await multiline(22)).toBe(false);
     expect(await multiline(0)).toBe(false);
-    // A bordered box keeps its layout whatever the text.
     await wrapper.setProps({ layout: "box", modelValue: "a".repeat(80) });
     expect(wrapper.get("[data-slot=comment-composer]").attributes("data-multiline")).toBeUndefined();
   });

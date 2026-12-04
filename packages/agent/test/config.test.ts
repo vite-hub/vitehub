@@ -60,7 +60,6 @@ describe("agent config", () => {
     expect(normalizeAgentOptions({ providers: { state: { driver: "memory" } } })).toMatchObject({ providers: { state: { driver: "memory" } } })
     expect(agentStateAuthTokenEnvNames(env({ secret: true, source: env.source(["TURSO_AUTH_TOKEN", "LIBSQL_AUTH_TOKEN"]) }))).toEqual(["TURSO_AUTH_TOKEN", "LIBSQL_AUTH_TOKEN"])
 
-    // Untyped JS config can still pass these shapes. Each one used to select in-memory state or drop the token without a word.
     const untyped = (state: Record<string, unknown>) => () => normalizeAgentOptions({ providers: { state } } as never)
     expect(untyped({ driver: "postgres" })).toThrow(/AGENT_B0005|driver "postgres" is not a State driver/)
     expect(untyped({ driver: "cloudflare-agents" })).toThrow(/Use one of: auto, cloudflare, libsql, memory, sqlite/)
@@ -291,7 +290,6 @@ it("rejects readiness overlaps with static, parameterized, and catch-all handler
 
 it("treats catch-all handlers above a reserved namespace as fallbacks", () => {
   const route = "/_vitehub/agent/invocations/dev"
-  // The Console page and an application fallback match only after the static route.
   expect(validateAgentStaticRoute(route, [{ route: "/_vitehub/**" }, { route: "/**" }, { route: "/[...path]" }], "development invocation", "/_vitehub/agent")).toBe(route)
   for (const handler of ["/_vitehub/agent/**", "/_vitehub/agent/[...path]", "/_vitehub/agent/invocations/dev", "/_vitehub/agent/[a]/[b]"]) {
     expect(() => validateAgentStaticRoute(route, [{ route: handler }], "development invocation", "/_vitehub/agent")).toThrow("development invocation route conflicts")

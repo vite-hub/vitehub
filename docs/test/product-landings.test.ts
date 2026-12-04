@@ -9,7 +9,6 @@ const landings = readdirSync(docsRoot, { withFileTypes: true })
   .map((entry) => `${entry.name}/index.md`)
   .filter((path) => existsSync(resolve(docsRoot, path)) && readFileSync(resolve(docsRoot, path), "utf8").includes("\n::product-hero"));
 
-/** The lines of a top-level `::name` block, without its opening and closing lines. */
 function block(source: string, name: string): string[] {
   const start = source.indexOf(`\n::${name}`);
   if (start === -1) return [];
@@ -17,7 +16,6 @@ function block(source: string, name: string): string[] {
   return lines.slice(0, lines.indexOf("::"));
 }
 
-/** Titles of the feature items that open while another item is still open. */
 function nestedFeatureItems(source: string): string[] {
   const nested: string[] = [];
   let open = false;
@@ -37,7 +35,6 @@ describe("product landings", () => {
     expect(landings.length).toBeGreaterThan(10);
   });
 
-  // Merges have left a second hero and stray prose inside the first one. The page then renders an empty code panel.
   it.each(landings)("%s has one hero that holds only its code", (path) => {
     const source = readFileSync(resolve(docsRoot, path), "utf8");
     expect(source.match(/^::product-hero/gm)).toHaveLength(1);
@@ -45,7 +42,6 @@ describe("product landings", () => {
     expect(stray).toEqual([]);
   });
 
-  // An unclosed item swallows the items after it, so the list renders as one indented column.
   it.each(landings)("%s closes each feature item", (path) => {
     expect(nestedFeatureItems(readFileSync(resolve(docsRoot, path), "utf8"))).toEqual([]);
   });

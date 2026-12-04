@@ -124,7 +124,6 @@ async function setup(headMoves?: "notify" | "cancel", events: readonly string[] 
     headSha = sha
     return await pullRequestEvent(deliveryId, "synchronize", sender, sha)
   }
-  // The first comment runs and blocks; the second waits in the queue behind it.
   const runAndQueue = async () => {
     await expect(comment("comment-1", 1)).resolves.toMatchObject({ status: 200 })
     await vi.waitFor(() => expect(runs).toHaveLength(1), { timeout: 10_000 })
@@ -176,7 +175,6 @@ describe("GitHub reconcile runs when the pull request branch moves", () => {
   it("keeps every live handle when runs finish out of order", async () => {
     const { comment, completed, pullRequestEvent, runs } = await setup("cancel", [], { concurrencyLimit: 2 })
     await comment("a", 1)
-    // Delivery acceptance does not guarantee Driver start order with two queue slots.
     await vi.waitFor(() => expect(runs).toHaveLength(1))
     await comment("b", 2)
     await vi.waitFor(() => expect(runs).toHaveLength(2))
@@ -254,7 +252,6 @@ describe("GitHub reconcile runs when the pull request branch moves", () => {
     await expect(push("push-1", author, "pushed-sha")).resolves.toMatchObject({ status: 200 })
     await vi.waitFor(() => expect(runs[0]!.signal?.aborted).toBe(true), { timeout: 10_000 })
 
-    // A cancelled run is final: the queue settles it and does not run it again.
     await vi.waitFor(() => expect(completed("comment-1")).toBe(true), { timeout: 10_000 })
     expect(run).toHaveBeenCalledOnce()
   }, 30_000)

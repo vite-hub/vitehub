@@ -121,7 +121,6 @@ describe("gmail capability", () => {
     expect(Object.keys(draftTools).sort()).toEqual(["gmail_draft", "gmail_search"])
     expect(draftTools.gmail_draft?.metadata).toEqual({ connection: { name: "work-google", operation: "gmail.users.drafts.create" } })
 
-    // Model Drivers can use Gmail because the Connection runs on the server.
     expect(() => validateAgentCapabilityComposition([draft], { driverKind: "model", hasWorkspace: false })).not.toThrow()
     const inspected = createAgentInspectionMetadata(defineAgent({ capabilities: [draft], driver: codexDriver(), workspace: { mode: "write" } }))
     expect(inspected.tools).toContainEqual(expect.objectContaining({
@@ -213,7 +212,6 @@ describe("gmail capability", () => {
     })
     const readTools = await tools(gmail(), primitive)
     expect(await run(readTools.gmail_read, { id: "m1" })).toMatchObject({ text: "Grüße" })
-    // An unknown charset falls back to UTF-8 instead of failing.
     expect(await run(readTools.gmail_read, { id: "unknown" })).toMatchObject({ text: expect.any(String) })
   })
 

@@ -9,9 +9,6 @@ import { streamAgentInline } from "../src/internal/agent-run.ts"
 import { isUIMessageStreamResponse, normalizeUIMessageStreamResponse, uiMessageStreamFromResponse } from "../src/stream-output.ts"
 
 function foreignResponse(payload: string | ReadableStream<Uint8Array> = 'data: {"type":"text","text":"foreign"}\n\ndata: [DONE]\n\n'): Response {
-  // Node VM contexts do not install fetch globals. Evaluate Node's bundled
-  // fetch implementation there so its Response class and private slots belong
-  // to that realm; injecting the host Response constructor would not test this.
   const source = runInNewContext('process.binding("natives")["internal/deps/undici/undici"]', { process })
   const module = { exports: {} }
   const globals = Object.fromEntries([
@@ -22,7 +19,6 @@ function foreignResponse(payload: string | ReadableStream<Uint8Array> = 'data: {
     "queueMicrotask", "console", "Blob", "File", "DOMException",
     "Event", "EventTarget", "MessageEvent", "CustomEvent",
   ].map(name => [name, Reflect.get(globalThis, name)]))
-  // Node.js 22 bundles an undici that reads `global`.
   return runInNewContext(`var global = globalThis
     ${source}
     new module.exports.Response(payload, {
@@ -97,8 +93,6 @@ describe("Agent UI stream response boundaries", () => {
     expect(response).not.toBeInstanceOf(Response)
     expect(response.constructor).not.toBe(Response)
     expect(Object.prototype.toString.call(response)).toBe("[object Response]")
-    // A local native body accessor rejects the foreign stream; the predicate
-    // must select and apply the foreign stream and Headers accessors instead.
     const localBody = Object.getOwnPropertyDescriptor(Response.prototype, "body")!.get!
     expect(() => localBody.call(response)).toThrow()
     expect(isUIMessageStreamResponse(response)).toBe(true)

@@ -250,7 +250,6 @@ describe("Cloudflare provider output", () => {
 })
 
 describe("collapseWranglerConfig", () => {
-  // Nitro's Cloudflare preset writes the generated arrays first and the project's wrangler config after them.
   it("keeps one entry per binding, with the project's real ids over missing or all-zero ones", () => {
     expect(collapseWranglerConfig({
       compatibility_flags: ["nodejs_compat", "nodejs_als", "nodejs_compat"],

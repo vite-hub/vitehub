@@ -45,7 +45,6 @@ let root: string
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "vitehub-database-test-mode-"))
   const migrations = join(root, "server/databases/default/migrations")
-  // Drizzle Kit 1.0 writes one folder per migration.
   await mkdir(join(migrations, "20260901000000_notes"), { recursive: true })
   await writeFile(join(migrations, "20260901000000_notes/migration.sql"), "CREATE TABLE `notes` (\n\t`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,\n\t`title` text NOT NULL\n);\n")
 })

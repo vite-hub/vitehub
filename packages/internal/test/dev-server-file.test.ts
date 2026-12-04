@@ -33,7 +33,6 @@ describe("dev server file", () => {
     expect(findViteHubDevServerUrl([root], { VITEHUB_DEV_SERVER_URL: "http://localhost:4000" })).toBe("http://localhost:4000")
     writeViteHubDevServerFile(root, { root, url: "http://localhost:5199/" })
     expect(findViteHubDevServerUrl([root], { VITEHUB_DEV_SERVER_URL: "http://localhost:4000" })).toBe("http://localhost:5199/")
-    // A file that names another root belongs to another project.
     writeViteHubDevServerFile(root, { root: "/somewhere/else", url: "http://localhost:5199/" })
     expect(findViteHubDevServerUrl([root], {})).toBeUndefined()
   })

@@ -77,7 +77,6 @@ type AgentChatVersionBoundAdapterMethod =
   | "listThreads"
   | "parseMessage"
 
-// Chat SDK messages and instances carry private state, so keep version-bound values opaque at this boundary.
 export type AgentChatPlatformAdapter = Omit<Adapter, AgentChatVersionBoundAdapterMethod> & {
   fetchChannelMessages?: (...args: Parameters<NonNullable<Adapter["fetchChannelMessages"]>>) => Promise<unknown>
   fetchMessage?: (...args: Parameters<NonNullable<Adapter["fetchMessage"]>>) => Promise<unknown>
@@ -389,7 +388,6 @@ type AgentChannelMessageData<TInput> =
     ? NonNullable<TSchema> extends StandardSchemaV1<unknown, infer TData> ? TData : unknown
     : unknown
 
-/** Declared methods only. The index signature of the base Channel type declares none. */
 type AgentChannelDeclaredMethods<TInput> =
   AgentChannelMessageDefinitionOf<TInput> extends { methods?: infer TMethods }
     ? string extends keyof NonNullable<TMethods> ? Record<never, never> : NonNullable<TMethods>

@@ -31,14 +31,8 @@ interface PrototypeWalk {
 }
 
 const maxPrototypeChainLength = 100
-// Set while one usage record is built, so each object's prototype chain is read once.
 let activePrototypeWalks: WeakMap<object, PrototypeWalk> | undefined
 
-/**
- * Yields `value` and then its prototypes, at most 100 objects and without cycles.
- * While `usageRecordFromStreamChunk()` runs, every lookup on the same object shares one walk,
- * so a provider proxy that answers each prototype read with a fresh object stays bounded.
- */
 function* boundedPrototypeChain(value: object): Generator<object, void, undefined> {
   let walk = activePrototypeWalks?.get(value)
   if (!walk) {
@@ -53,7 +47,6 @@ function* boundedPrototypeChain(value: object): Generator<object, void, undefine
         next = Object.getPrototypeOf(walk.chain[index - 1]!)
       }
       catch {
-        // Provider result proxies may reject prototype inspection.
         walk.complete = true
         return
       }
@@ -249,8 +242,6 @@ function isUsageRecord(value: unknown): value is AgentUsageRecord {
         return false
       }
       if (descriptor) {
-        // Plain prototype data can be ambient or polluted. Preserve class-backed
-        // provider records, whose metadata is commonly exposed through getters.
         if (own || "get" in descriptor) return true
         break
       }
@@ -281,7 +272,6 @@ function firstStringField(record: Record<string, unknown> | undefined, ...keys: 
   }
 }
 
-/** Read own data and accessor properties while ignoring ambient prototype data. */
 function readableRecordValue<T extends object, K extends keyof T>(record: T, key: K): T[K] | undefined
 function readableRecordValue(record: unknown, key: string): unknown
 function readableRecordValue(record: unknown, key: string): unknown {
@@ -397,10 +387,7 @@ async function resolveUsageValue(value: unknown): Promise<unknown> {
 function usageMetadataValue(result: unknown, key: string): unknown {
   if (!isRuntimeRecord(result)) return
   if (!hasTraceableStreamResult(result)) return readableRecordValue(result, key)
-  // Stream result getters can create rejecting promise projections while the provider is still running.
   const descriptor = resultPropertyDescriptor(result, key)
-  // Inherited data properties are ambient prototype metadata, not provider output.
-  // Keep own data properties eligible while retaining the deferred-getter guard.
   if (descriptor && !(Object.prototype.hasOwnProperty.call(result, key) || "get" in descriptor)) return
   return descriptor && "value" in descriptor ? descriptor.value : undefined
 }
@@ -749,7 +736,6 @@ export function toAgentStreamEvent(
     return { id: textId, ...optionalMessageId(messageId), ...(textPhase ? { phase: textPhase } : {}), ...(typeof value.role === "string" ? { role: value.role as never } : {}), text: String(value.text || value.textDelta || value.delta || ""), type: "text-delta" }
   }
   if (type === "reasoning-delta" && typeof value.text === "string" && typeof value.id === "string" && /^reasoning(?:_summary)?_text:/.test(value.id)) {
-    // Only the provider Driver's reasoning event, by its `providerTextDeltaId` prefix. AI SDK reasoning chunks stay hidden.
     return { ...(typeof value.id === "string" ? { id: value.id } : {}), text: value.text, type: "reasoning-delta" }
   }
   if (type === "data" || type.startsWith("data-")) {
@@ -929,7 +915,6 @@ async function* streamChunksToEventsWithTextFallback(
         continue
       }
       if (event.type === "error" && !event.recoverable) {
-        // Fatal consumers stop pulling here, so flush retained accounting first.
         for (const terminal of terminalEvents.splice(0)) {
           if (terminal.type === "usage") yield terminal
         }
@@ -957,8 +942,6 @@ async function* streamChunksToEventsWithTextFallback(
     }
   }
   catch (error) {
-    // The source may fail after measuring usage or during fallback text.
-    // Preserve its counters without reporting a successful finish.
     for (const event of terminalEvents) {
       if (event.type === "usage") yield event
     }
@@ -1008,7 +991,6 @@ export async function* streamAgentOutputToEvents(value: unknown): AsyncIterable<
   }
   let textIterator: AsyncIterator<unknown> | undefined
   const getTextIterator = () => (textIterator ??= getTextStream()?.[Symbol.asyncIterator]())
-  // A Response takes precedence over incidental generic fields such as `textStream`.
   if (isResponse(value)) {
     if (value.body) {
       for await (const text of hostReadableStream(value.body).pipeThrough(new TextDecoderStream())) {
@@ -1046,7 +1028,6 @@ export async function* streamAgentOutputToEvents(value: unknown): AsyncIterable<
     yield* streamChunksToEvents(value as AsyncIterable<unknown>)
     return
   }
-  // Explicit Agent streams take precedence over response-shaped output fields.
   const text = typeof value === "object" && value !== null
     // SAFETY: Agent output normalization establishes the asserted stream result contract.
     ? textFromResult(value as Record<string, unknown>)

@@ -16,10 +16,6 @@ export function standaloneUI(): PluginOption[] {
   return [vue(), uiStandalone(), registrySourceStyles()]
 }
 
-/**
- * The overlay builds the comment parts from the `@vite-hub/ui` sources. `@vite-hub/ui` depends on this package, so this
- * package cannot depend on it. The parts read the client of this build, so threads and anchors are one module.
- */
 export const overlayAliases = [
   { find: /^@vite-hub\/ui\/styles\.css\?inline$/, replacement: `${resolve(ui, "styles.css")}?inline` },
   { find: /^@vite-hub\/ui\/comment-marks\.css\?inline$/, replacement: `${resolve(ui, "comment-marks.css")}?inline` },

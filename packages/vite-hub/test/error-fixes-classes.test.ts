@@ -8,7 +8,6 @@ import { createLogBuffer, logCursorExpiredError } from "../src/logs.ts"
 import { listTasks, runNamedTask } from "../src/task/runtime.ts"
 import { taskRegistryKey } from "../src/task/registry.ts"
 
-// The codes that replace the Logs and Task error classes.
 const codes = ["LOGS_CURSOR_EXPIRED", "TASK_FAILED", "TASK_NOT_FOUND", "TASK_NOT_IMPLEMENTED", "TASK_RUNTIME_UNAVAILABLE"] as const
 const scope = globalThis as Record<symbol, unknown>
 

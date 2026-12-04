@@ -23,17 +23,14 @@ const greet = defineOperation({
 
 const rpcPath = "/_vitehub/rpc"
 const remote = "192.168.0.38"
-// What a remote client sends to look local: the dev server's own Host, and the proxy headers of a local peer.
 const forgedLocal = { "host": "localhost:3000", "x-forwarded-for": "127.0.0.1", "x-forwarded-host": "localhost:3000", "x-real-ip": "127.0.0.1" }
 
-/** Run the front process's dev handler on a Node request, and return the headers that its proxy forwards. */
 async function throughFront(remoteAddress: string | undefined, headers: Record<string, string> = {}, path = rpcPath): Promise<Record<string, string>> {
   const req = { headers: { host: "localhost:3000", ...headers }, method: "POST", socket: { remoteAddress }, url: path }
   await viteHubDevPeerDevHandler({ runtime: { node: { req } } })
   return Object.fromEntries(Object.entries(req.headers).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
 }
 
-/** The Console RPC in the worker. Behind the front process's Unix-socket proxy, the worker sees no peer address. */
 function rpc(headers: Record<string, string>, remoteAddress?: string, path = rpcPath) {
   return handleConsoleRpcRequest(new Request(`http://localhost:3000${path}`, {
     body: operationRpcBody("fixture.greet", { name: "Ada" }),
@@ -46,7 +43,6 @@ beforeEach(() => {
   installConsoleOperations([{ operations: [greet], plugin: "fixture-plugin" }])
   installConsoleSections("/work/app", ["fixture"])
   installConsoleDevelopment("/work/app", true)
-  // The front process creates the key before its worker starts, and the worker inherits it.
   useViteHubDevPeerKey()
 })
 
@@ -71,12 +67,10 @@ describe.each(["local", "open"] as const)("the %s development Console behind a d
     const response = await rpc(await throughFront(remote, forgedLocal))
     expect(response.status).toBe(403)
     await expect(response.json()).resolves.toMatchObject({ code: "CONSOLE_LOOPBACK_ONLY", fix: expect.stringContaining("console.auth"), ok: false })
-    // A Unix socket or another proxy in front gives the front process no address either.
     expect((await rpc(await throughFront(undefined, forgedLocal))).status).toBe(403)
   })
 
   it("strips evidence that a client sends, even valid evidence", async () => {
-    // A client that somehow holds fresh evidence, for example from a log, still cannot pass it through.
     const stolen = await signViteHubDevPeer(useViteHubDevPeerKey(), { method: "POST", path: rpcPath })
     const forwarded = await throughFront(remote, { ...forgedLocal, [viteHubDevPeerHeader]: stolen })
     expect(forwarded).not.toHaveProperty(viteHubDevPeerHeader)
@@ -91,7 +85,6 @@ describe.each(["local", "open"] as const)("the %s development Console behind a d
     const evidence = fresh[viteHubDevPeerHeader] ?? ""
     const tampered = `${evidence.slice(0, -2)}${evidence.at(-2) === "A" ? "B" : "A"}${evidence.at(-1)}`
     expect((await rpc({ ...fresh, [viteHubDevPeerHeader]: tampered })).status).toBe(403)
-    // Evidence for another path, or signed with another key, is refused too.
     expect((await rpc(await throughFront("127.0.0.1", {}, "/_vitehub/mcp"))).status).toBe(403)
     const otherKey = await signViteHubDevPeer("x".repeat(43), { method: "POST", path: rpcPath })
     expect((await rpc({ [viteHubDevPeerHeader]: otherKey })).status).toBe(403)
@@ -103,7 +96,6 @@ describe.each(["local", "open"] as const)("the %s development Console behind a d
   })
 
   it("refuses a tunnel or a proxy on this machine, which connects from 127.0.0.1", async () => {
-    // A TCP forwarder that adds `x-forwarded-for` for the client it forwards, as the reviewer's probe did.
     const response = await rpc(await throughFront("127.0.0.1", { "x-forwarded-for": "203.0.113.9" }))
     expect(response.status).toBe(403)
     await expect(response.json()).resolves.toMatchObject({ code: "CONSOLE_LOOPBACK_ONLY" })
@@ -114,9 +106,7 @@ describe.each(["local", "open"] as const)("the %s development Console behind a d
   })
 
   it("trusts only the evidence when the worker has a key, not its own peer address", async () => {
-    // A worker that its front process reaches over TCP on 127.0.0.1 sees that address for every client.
     expect((await rpc(await throughFront(remote, forgedLocal), "127.0.0.1")).status).toBe(403)
-    // A known remote address wins over evidence.
     expect((await rpc(await throughFront("127.0.0.1"), "203.0.113.9")).status).toBe(403)
   })
 })

@@ -168,7 +168,6 @@ describe("createCommentsClient", () => {
   it("rejects an empty comment and an unknown thread with a coded error", async () => {
     const { client } = setup()
     await expect(client.create({ subject, anchor, body: "   " })).rejects.toMatchObject({ code: "COMMENTS_R0005" })
-    // A message of files alone has no text, as a pasted screenshot.
     const shot = await client.create({ subject, anchor, body: "", attachments: ["shots/a.png"] })
     expect(shot.messages[0]).toMatchObject({ attachments: ["shots/a.png"], body: "" })
     await expect(client.reply({ threadId: "nope", body: "Hi" })).rejects.toMatchObject({ code: "COMMENTS_R0002" })
@@ -250,7 +249,6 @@ describe("createCommentsClient", () => {
   })
 
   describe("races", () => {
-    // A transport whose list answers when the test says so, with what the server knew when it was asked.
     function slowList() {
       const store = createMemoryTransport({ user: ana })
       const pending: Array<{ answer: () => void }> = []
@@ -302,7 +300,6 @@ describe("createCommentsClient", () => {
       const loading = client.refresh()
       await vi.waitFor(() => expect(pending).toHaveLength(1))
 
-      // The list was cut before the reply, and the reply comes back after it.
       await new Promise(resolve => setTimeout(resolve, 5))
       await client.reply({ threadId: thread.id, body: "Second" })
       pending[0]!.answer()
@@ -325,7 +322,6 @@ describe("createCommentsClient", () => {
 
       const newer = await store.as(ben).reply({ threadId: theirs.id, body: "Newer" })
       expect(client.threads[0]!.messages).toHaveLength(2)
-      // A copy of the thread from before the reply came late. It must not undo the reply.
       const stale: CommentThread = { ...newer, messages: newer.messages.slice(0, 1), updatedAt: newer.updatedAt - 1000 }
       const listeners: Array<(event: { type: "thread", thread: CommentThread }) => void> = []
       const pushing = createCommentsClient({
@@ -589,7 +585,6 @@ it.each(["reply below", "reply above", "delete above", "resolve above"] as const
     }
     return store.list(query)
   })
-  // The RPC transport cannot push the intervening change into the cache.
   const { subscribe: _subscribe, ...pull } = store
   const client = createCommentsClient({ transport: { ...pull, list }, query: { page: subject.id, status: "open" } })
   await client.refresh()

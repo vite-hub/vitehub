@@ -3,9 +3,7 @@ import { agentDefinitionSourceSymbol } from "./agent-definition-source.ts"
 
 import type { AgentHostIdentity } from "../types.ts"
 
-// Discovery names an Agent Definition from its file when the definition has no explicit name.
 export const discoveredAgentName: unique symbol = Symbol.for("vitehub.discoveredAgentName")
-// The Workspace that the host gives a discovered Workspace Agent.
 export const discoveredAgentWorkspace: unique symbol = Symbol.for("vitehub.discoveredAgentWorkspace")
 
 type DiscoveredAgent = { [discoveredAgentName]?: unknown, [discoveredAgentWorkspace]?: unknown, name?: unknown }
@@ -27,7 +25,6 @@ function linkedDefinitions(agent: unknown): object[] {
 export function markDiscoveredAgentName(agent: unknown, name: string, workspace?: string): void {
   if (typeof agent !== "object" || agent === null) return
   const linked = linkedDefinitions(agent)
-  // A shared Definition cannot identify which discovered alias a direct caller imported.
   const ambiguous = linked.some((definition) => {
     // SAFETY: linkedDefinitions returns objects before reading this framework-owned key.
     const previous = (definition as DiscoveredAgent)[discoveredAgentName]

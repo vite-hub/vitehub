@@ -4,7 +4,6 @@ import ConsoleRail from "./console-rail.vue";
 import ConsoleToaster from "./console-toaster.vue";
 
 defineProps<{
-  /** Section that the current page shows. Leave it unset on the Overview. */
   active?: ConsoleSectionId;
   sectionsBase: string;
 }>();

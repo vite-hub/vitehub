@@ -14,13 +14,11 @@ import type { SyncDefinition, SyncUser } from "../src/types.ts"
 export const origin = "https://app.test"
 export const day = 86_400_000
 
-/** The teams of a test user, from the `x-teams` header. */
 export function teamsOf(user: SyncUser): string[] {
   const teams: unknown = user.teams
   return Array.isArray(teams) ? teams.filter((team): team is string => typeof team === "string") : []
 }
 
-/** What a client holds after a pull. */
 export interface Held {
   cursor?: number
   scope?: string
@@ -38,17 +36,11 @@ function callerHeaders(caller: Caller | string | null): Record<string, string> {
   return { ...(user ? { "x-user": user } : {}), ...(teams ? { "x-teams": teams.join(",") } : {}) }
 }
 
-/**
- * A Sync definition on a real libSQL Database in memory. `parameters` records the number of bound parameters of every
- * statement, so tests can check D1's limit of 100. `calls()` counts the calls to the Database, where a batch is one
- * call, so tests can check D1's limit of 50 calls in a Worker invocation on the Free plan. `client` is not counted.
- */
 export async function createHarness<TTable, TRow, TArgs, TInputs>(options: {
   name: string
   ddl: readonly string[]
   definition: SyncDefinition<TTable, TRow, TArgs, string, TInputs>
   live?: SyncServices["live"]
-  /** The other definitions of the app, by name, for `sync(name)` in actions and for the live stream. */
   definitions?: Record<string, Pick<SyncDefinition, "~sync">>
 }) {
   const client = createClient({ url: ":memory:" })
@@ -82,7 +74,6 @@ export async function createHarness<TTable, TRow, TArgs, TInputs>(options: {
     },
   })
   const db: SyncDatabase = drizzle({ client: counted })
-  // The real time: the triggers stamp the change log with the time of the Database, and compaction compares it.
   const clock = { now: Date.now() }
   const services: SyncLiveServices = {
     db,
@@ -93,7 +84,6 @@ export async function createHarness<TTable, TRow, TArgs, TInputs>(options: {
       return id ? { user: { id, ...(teams !== null ? { teams: teams ? teams.split(",") : [] } : {}) }, session: null } : null
     },
     ...(options.live ? { live: options.live } : {}),
-    // Every definition, for the live stream and for `sync(name)` in actions.
     definitions: { [options.name]: options.definition, ...options.definitions },
   }
   const route = `/_vitehub/sync/${options.name}`
@@ -115,7 +105,6 @@ export async function createHarness<TTable, TRow, TArgs, TInputs>(options: {
     return { status: response.status, headers: response.headers, body: await response.json() as SyncPullResponse & { code?: string, message?: string } }
   }
 
-  /** What a client holds after a fresh pull. */
   async function start(caller: Caller | string | null, where?: SyncValues, headers: Record<string, string> = {}) {
     const { body } = await pull(caller, where ? { where } : {}, headers)
     return { scope: body.scope.id, cursor: body.cursor, version: body.version, account: body.account }
@@ -132,7 +121,6 @@ export async function createHarness<TTable, TRow, TArgs, TInputs>(options: {
 
   const liveCall = (request: Request, using: SyncLiveServices = services) => handleSyncLiveRequest(request, using)
 
-  /** Opens a live stream for these stores. A store without `name` is a store of this definition. */
   async function live(caller: Caller | string | null, pulls: Partial<SyncLivePull>[] = [{}], using: SyncLiveServices = services) {
     const controller = new AbortController()
     const response = await liveCall(new Request(new URL(syncLiveRoute, origin), {
@@ -147,14 +135,12 @@ export async function createHarness<TTable, TRow, TArgs, TInputs>(options: {
   return { client, db, clock, services, parameters, sqls, calls: () => calls, call, pull, start, push, live, liveCall }
 }
 
-/** One event of a live stream, as the client parses it. */
 export interface ParsedEvent {
   event: string
   id?: string
   data: unknown
 }
 
-/** Reads Server-Sent Events from a response. `next()` waits at most `ms` and answers `"timeout"` or `"end"`. */
 export function readEvents(response: Response) {
   const reader = response.body!.getReader()
   const decoder = new TextDecoder()

@@ -50,7 +50,6 @@ function revisionDate(revision: WorkspaceRevision): string {
   return consoleDateTime(revision.createdAt);
 }
 
-// A select item cannot have an empty value, so the current files get their own key.
 const currentFiles = "current-files";
 const refItems = computed(() => props.refs.map(item => ({ label: item.name, value: item.name })));
 const revisionItems = computed(() => [

@@ -27,7 +27,6 @@ const defaultInstance: Record<ForgeKind, string> = {
   gitea: "https://gitea.com",
 }
 
-// Forgejo and Gitea read the token from the password and do not check the user name.
 const tokenUsername: Record<ForgeKind, string> = {
   github: "x-access-token",
   gitlab: "oauth2",

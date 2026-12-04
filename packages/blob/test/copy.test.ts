@@ -50,7 +50,6 @@ describe("blob.copy() on fs", () => {
     expect(put).not.toHaveBeenCalled()
     const [, body] = await storage.get("archive/a.txt")
     expect(await body!.text()).toBe("hello")
-    // The source stays.
     expect((await storage.head("docs/a.txt"))[1]).toMatchObject({ customMetadata: { owner: "ada" } })
   })
 
@@ -178,7 +177,6 @@ describe("blob.copy() on S3 through files-sdk", () => {
     const [missing] = await storage.copy("gone.txt", "c.txt")
     expect(missing?.code).toBe("BLOB_NOT_FOUND")
 
-    // Azure reports a missing source as a copy conflict, with the 404 nested inside.
     copy.mockRejectedValueOnce(Object.assign(new Error("CannotVerifyCopySource"), { code: "Conflict" }))
     const [wrapped] = await storage.copy("gone.txt", "c.txt")
     expect(wrapped?.code).toBe("BLOB_NOT_FOUND")

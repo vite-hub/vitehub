@@ -77,7 +77,6 @@ function channelHistoryAttachmentBytes(value: unknown): Uint8Array | undefined {
   let bytes: Uint8Array
   const prototype = Object.getPrototypeOf(Uint8Array.prototype)
   if (isUint8ArrayValue(value)) {
-    // Native accessors read the typed-array slots, ignoring shadowing own properties.
     bytes = new Uint8Array(
       Object.getOwnPropertyDescriptor(prototype, "buffer")!.get!.call(value),
       Object.getOwnPropertyDescriptor(prototype, "byteOffset")!.get!.call(value),
@@ -85,7 +84,6 @@ function channelHistoryAttachmentBytes(value: unknown): Uint8Array | undefined {
     )
   } else {
     try {
-      // The native getter checks the ArrayBuffer brand across JavaScript realms.
       Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!.call(value)
       // SAFETY: The native getter above accepts only genuine ArrayBuffer values.
       bytes = new Uint8Array(value as ArrayBuffer)
@@ -373,7 +371,6 @@ async function channelHistoryInvocations(
     for (const summary of page.invocations) {
       if (summary.channelId !== channel) continue
       const annotatedKey = summary.annotations?.["vitehub.channel.key"]
-      // A declared key remains authoritative. Only legacy records use the recovery hook.
       if (annotatedKey !== undefined ? typeof annotatedKey !== "string" || !keys.has(annotatedKey) : !history.invocationItem) continue
       const record = await agent.invocations.get(summary.id)
       if (!record) continue
@@ -550,7 +547,6 @@ export function channelRetention(chatOptions: AgentChatOptions | undefined, stat
 
 type JournalObservations = { observations: readonly { name: string, attributes?: Record<string, unknown> }[] }
 
-/** The text of the message that started an Invocation, without the header line that ViteHub adds for the model. */
 function channelInvocationPrompt(record: JournalObservations): string | undefined {
   const start = record.observations.find(observation => observation.name === "agent.invocation.start")
   const messages = start?.attributes?.["input.messages"]
@@ -586,15 +582,12 @@ export async function channelConversationInvocations(
   if (!agent.invocations) return { invocations, readable: true }
   try {
     for await (const summary of channelJournalSummaries(agent, context)) {
-      // A chat Invocation records the adapter name of its Channel as its origin.
       if (summary.origin !== origin || summary.threadId !== threadId) continue
       const record = await agent.invocations.get(summary.id)
       if (!record) continue
       const start = record.observations.find(observation => observation.name === "agent.invocation.start")
       const source = start?.attributes?.["channel.delivery.source.id"]
       const invoker = start?.attributes?.["agent.invoker.id"]
-      // Native effects (including Chat finish traces without a Channel name) target this Invocation's thread.
-      // Independently configured channelDelivery() destinations have no `supported` evidence, even with the same name.
       const delivered = record.observations.filter(observation => observation.name === "agent.channel.delivery.effect"
         && observation.attributes?.["channel.effect.kind"] === "reply"
         && (observation.attributes["channel.effect.channel"] === undefined || observation.attributes["channel.effect.channel"] === origin)
@@ -604,7 +597,6 @@ export async function channelConversationInvocations(
       const deliveries = channelHistoryInvocationDeliveries({ observations: delivered }).map(delivery => delivery.text)
       const finished = channelHistoryInvocationText(record)
       const prompt = channelInvocationPrompt(record)
-      // The result text is only a reply when the Invocation delivered one to the thread.
       const replies = deliveries.length ? deliveries : record.status === "completed" && finished && delivered.length > 0 ? [finished] : []
       invocations.push({
         createdAt: record.createdAt,

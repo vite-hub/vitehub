@@ -27,9 +27,7 @@ const userInput = ref(userId.value);
 const data = shallowRef<AuthConsoleActivity>();
 const error = shallowRef<unknown>();
 const loading = ref(false);
-// The page cursor lives in the URL, so a reload or a shared link opens the same page of events.
 const { cursor } = useConsoleQuery({ cursor: querySelection() });
-// Cursors of the pages up to the open one. A page opened from a link knows only its own cursor.
 const cursors = ref<Array<string | undefined>>([cursor.value]);
 const page = computed(() => Math.max(0, cursors.value.indexOf(cursor.value)));
 let controller: AbortController | undefined;
@@ -81,7 +79,6 @@ function next() {
 }
 function previous() {
   if (!cursor.value || loading.value) return;
-  // A page opened from a link goes back to the newest events.
   cursor.value = page.value ? cursors.value[page.value - 1] : undefined;
 }
 watch(

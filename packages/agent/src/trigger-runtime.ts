@@ -145,7 +145,6 @@ async function dispatchAgentChannelItems<TRuntimeConfig extends AgentRuntimeConf
   items: readonly AgentChannelDispatchItem[],
   options: AgentChannelDispatchOptions,
 ) {
-  // Loaded on use: Channel replay depends on the Agent runner, which depends on this module.
   const { dispatchChannelItems } = await import("./channel-replay.ts")
   return await dispatchChannelItems(agent, context, channelId, items, options)
 }
@@ -186,18 +185,13 @@ function capabilityWebhookTriggerForChannel<TRuntimeConfig extends AgentRuntimeC
 }
 
 interface AgentTriggerResolutionOptions {
-  /** Collects the `channelState.transaction()` writes of the invoked Channel trigger, for its caller to commit. */
   channelStateCommit?: AgentChannelStateCommit
   queuedInvocation?: AgentChannelTriggerContext["queuedInvocation"]
-  /** Raw body of the webhook request that runs the trigger. An unset `webhook.deliveryId` defaults to its SHA-256. */
   rawBody?: string | Uint8Array
-  /** Persisted queue delivery ID, used when replayed bytes were stored as text. */
   deliveryId?: string
-  /** When the webhook request first arrived, for timestamped signatures. See `AgentWebhookVerificationOptions.receivedAt`. */
   receivedAt?: number
 }
 
-/** Binds `prepare` and each task of a trigger to the context that its `invoke` receives. */
 async function bindAgentTriggerCallbacks<TContext>(
   id: string,
   trigger: Pick<AgentTriggerDefinition<AgentRuntimeConfig, WorkspaceName, unknown, unknown, never>, "prepare" | "tasks">,
@@ -305,7 +299,6 @@ export async function resolveAgentTriggers<
       const dispatch = (items: readonly AgentChannelDispatchItem[], options: AgentChannelDispatchOptions) => options?.queue
         ? queueAgentChannelItems(context, channelId, items, options)
         : dispatchAgentChannelItems(agent, context, channelId, items, options)
-      // Transactions stage into the caller's commit, which writes them with the queue admission of the result.
       const triggerState = channelState && createAgentChannelState(channelState, channelStateCommit)
       const triggerContext = {
         ...runtimeContext,
@@ -389,7 +382,6 @@ async function resolveWebhookSecret(
   context: AgentCallbackContext,
 ): Promise<unknown> {
   if (value === undefined) return undefined
-  // A string names the server variable that holds the secret, as in Webhooks.
   if (typeof value === "string") return serverVariable(value)
   if (typeof value === "function") {
     return unsealWebhookSecret(await value(context))
@@ -400,7 +392,6 @@ async function resolveWebhookSecret(
   return unsealWebhookSecret(value)
 }
 
-/** A sealed Server Env secret (`{ unseal() }`) resolves to its value. */
 function unsealWebhookSecret(value: unknown): unknown {
   return isRuntimeRecord(value) && typeof value.unseal === "function" ? value.unseal() : value
 }
@@ -410,10 +401,8 @@ export function webhookSecretHeader(registration: AgentWebhookRegistrationDefini
   return registration.secretHeader ?? (registration.signature === "bearer" ? "authorization" : undefined)
 }
 
-/** `Bearer <secret>`, with the scheme compared case-insensitively and the token in constant time. */
 async function verifyBearerSignature(secret: string, header: string): Promise<boolean> {
   const match = /^bearer[ \t]+(.+)$/i.exec(header.trim())
-  // Without the scheme, still run the comparison so a malformed header takes the same time.
   return await constantTimeEqual(secret, match?.[1] ?? `\0${header}`)
 }
 
@@ -500,7 +489,6 @@ async function verifyRequiredWebhookHeaders<TRuntimeConfig extends AgentRuntimeC
     }
     throw webhookVerificationError(`[vitehub] Webhook secret header "${secretHeader}" is required.`)
   }
-  // No registration verified the request. A required check never passes by default.
   if (unconfigured) {
     throw webhookVerificationError(`[vitehub] Webhook registration "${unconfigured.id || unconfigured.provider}" declares no verification. Set secret with secretHeader, signature: "bearer", or signature: { verify }; secret: false explicitly disables verification.`)
   }
@@ -537,9 +525,6 @@ export async function verifyAgentWebhookRequest<TRuntimeConfig extends AgentRunt
       : { verified: true }
   }
 
-  // A request body can be needed by several targeted signature verifiers. Read it
-  // once, then give each verifier its own copy so one verifier cannot affect the
-  // bytes seen by the next verifier.
   let requestBody: Promise<Uint8Array> | undefined
   const readRawBody = async (): Promise<Uint8Array<ArrayBuffer>> => {
     if (options.rawBody) return Uint8Array.from(options.rawBody)
@@ -556,7 +541,6 @@ export async function verifyAgentWebhookRequest<TRuntimeConfig extends AgentRunt
       return { registration, verified: true }
     }
     if (typeof registration.signature === "object" && registration.signature !== null && "verify" in registration.signature && typeof registration.signature.verify === "function") {
-      // A declared secret that resolves to nothing must not reach `verify` as an empty key.
       if (!resolvedSecret && registration.secret !== undefined) {
         throw unresolvedSecretError(registration)
       }
@@ -727,10 +711,6 @@ export async function resolveAgentTriggerInvocation<
   }, trigger), trigger)
 }
 
-/**
- * A webhook delivery without `deliveryId` is identified by the SHA-256 (hex) of its raw body, so an identical retried
- * body is the same delivery. The queue stores the body as text, so a replay hashes the same value.
- */
 async function withBodyDeliveryId<CALL_OPTIONS>(
   webhook: AgentWebhookInvocationOwnership<CALL_OPTIONS> | undefined,
   rawBody: string | Uint8Array | undefined,
@@ -756,10 +736,6 @@ function hexBytes(bytes: Uint8Array): string {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("")
 }
 
-/**
- * A Channel trigger result with `webhook.deliveryId` runs under that ID. Unset `run.runId` and
- * `run.channelId` default to the delivery ID and the Channel, so a retried delivery keeps one Invocation.
- */
 function withWebhookDeliveryRun<CALL_OPTIONS>(
   invoked: AgentTriggerRunInvokeResult<CALL_OPTIONS>,
   trigger: Pick<ResolvedAgentTriggerDefinition, "channelId">,
@@ -769,7 +745,6 @@ function withWebhookDeliveryRun<CALL_OPTIONS>(
   return { ...invoked, run: { channelId: trigger.channelId, ...invoked.run, runId: invoked.run?.runId || deliveryId } }
 }
 
-/** The Invocation of an Agent task defaults its unset `run.origin` to the task key, so the Console shows which task ran. */
 function withTaskOrigin<CALL_OPTIONS>(
   invoked: AgentTriggerRunInvokeResult<CALL_OPTIONS>,
   trigger: { id: string, tasks?: Record<string, ResolvedAgentTriggerTask<CALL_OPTIONS>> },
@@ -830,7 +805,6 @@ export async function prepareAgentTriggerInvocation<
 ): Promise<ResolvedAgentTriggerInvocationResult<TRuntimeConfig, CALL_OPTIONS>> {
   if (isResolvedAgentTriggerHandledInvocation(invocation)) return invocation
   const task = invocation.task === undefined ? undefined : agentTriggerTask(invocation.trigger, invocation.task)
-  // A task owns its preparation. Only an invocation without a task runs the trigger's `prepare`.
   const prepare = task ? task.prepare : invocation.trigger.prepare
   if (!prepare && !task?.run) return invocation
   const reference = await runInvocationReference(task?.agent ? taskAgentIdentity(task.agent).name : agentName, invocation.run)
@@ -860,7 +834,6 @@ function withTaskAgentIdentity<TContext extends object>(context: TContext, agent
   return agent ? { ...context, agentIdentity: taskAgentIdentity(agent) } : context
 }
 
-/** `webhook.serialize: key` is `{ concurrencyKey: key, concurrencyLimit: 1 }`. */
 function withSerializedWebhook<CALL_OPTIONS>(
   webhook: AgentWebhookInvocationOwnership<CALL_OPTIONS> | undefined,
   trigger: Pick<ResolvedAgentTriggerDefinition, "id">,

@@ -43,7 +43,6 @@ export interface CallMcpToolOptions {
 
 const invalidServerMessage = "[vitehub] callMcpTool() requires an MCP client, an MCP client config, or a function that returns one."
 
-// Errors that `callMcpTool()` returns as `[error, undefined]`. Each code has a heading on the docs page.
 const mcpToolErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/agents/diagnostics",
   codes: {
@@ -113,7 +112,6 @@ function toolResult(result: unknown): { isError: true, text: string | undefined 
   const text = toolResultText(result.content)
   if (result.isError === true) return { isError: true, text }
   if (result.structuredContent !== undefined) return { isError: false, value: result.structuredContent }
-  // Servers on the 2024-10-07 protocol return toolResult instead of content.
   if ("toolResult" in result) return { isError: false, value: result.toolResult }
   if (text !== undefined) return { isError: false, value: parseJsonText(text) }
   return { isError: false, value: result.content }
@@ -135,7 +133,6 @@ async function callResolvedMcpTool(client: McpClient, name: string, args: Record
     const execute = async () => {
       const requestOptions = { signal, timeout: options.timeout }
       if ("callTool" in client && typeof client.callTool === "function") {
-        // Discovery prepares the SDK's HTTP parameter-header bindings.
         let found = false
         if ("listTools" in client && typeof client.listTools === "function") {
           let cursor: string | undefined
@@ -177,7 +174,6 @@ function isMcpServerConfig(value: McpClient | McpClientConfig | McpConnectionSer
   return isRuntimeRecord(value) && !(typeof value.tools === "function" && typeof value.close === "function")
 }
 
-/** Resolve a server config that names a Connection as the `server` actor, like `mcp({ servers })` does for an Agent. */
 async function serverMcpConnection(config: McpConnectionServerConfig | (McpClientConfig & { connection: string })): Promise<McpClientConfig> {
   const { getConnectionsRuntime } = await import("@vite-hub/connections/server")
   const runtime = getConnectionsRuntime()
@@ -190,9 +186,7 @@ async function serverMcpConnection(config: McpConnectionServerConfig | (McpClien
   })
 }
 
-/** The MCP client or client config for a server entry, without the ViteHub server options. */
 async function callMcpToolServerConfig(connection: McpClient | McpClientConfig | McpConnectionServerConfig, name: string): Promise<McpClient | McpClientConfig> {
-  // An invalid entry goes on to resolveMcpToolServer(), which rejects it with the documented message.
   if (!isMcpServerConfig(connection)) return connection
   if (Array.isArray(connection.tools) && !connection.tools.includes(name)) {
     throw new ViteHubError("MCP_TOOL_NOT_FOUND", `[vitehub] MCP tool "${name}" is not in the server's tools.`, { details: { tool: name } })
@@ -271,7 +265,6 @@ async function callMcpToolOnce(
     return [callMcpToolError(error, name, options), undefined]
   }
   finally {
-    // A close failure must not replace the tool result or the original error.
     if (owned) await Promise.resolve().then(() => client?.close()).catch(() => {})
   }
 }

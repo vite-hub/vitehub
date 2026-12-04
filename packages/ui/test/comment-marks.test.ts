@@ -7,7 +7,6 @@ const stylesheet = await readFile(new URL("../styles.css", import.meta.url), "ut
 const overlay = await readFile(new URL("../../comments/src/overlay/styles.ts", import.meta.url), "utf8");
 const packageJson: { exports: Record<string, unknown>; sideEffects: string[] } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
 
-// Drop's page frame and the ViteHub pill load this file without Vue, so its data attributes and highlight names are a contract.
 describe("@vite-hub/ui/comment-marks.css", () => {
   it("is a package export that ships in dist", () => {
     expect(packageJson.exports["./comment-marks.css"]).toBe("./dist/comment-marks.css");
@@ -33,7 +32,6 @@ describe("@vite-hub/ui/comment-marks.css", () => {
     expect(marks).toContain(':not([data-motion-leave-managed])');
     expect(marks).toMatch(/@keyframes vh-comment-mark-fade \{\s*to \{ opacity: 0; \}/);
     expect(marks).toMatch(/\[data-leaving="true"\] > \* \{\s*pointer-events: none;/);
-    // The press of the motion layer writes `scale`, so the zoom and the larger active pin are a `transform`.
     expect(marks).toContain("transform: scale(var(--vh-comment-zoom, 1));");
     expect(marks).not.toMatch(/:hover[^{]*\{[^}]*scale/);
   });
@@ -60,7 +58,6 @@ describe("@vite-hub/ui/comment-marks.css", () => {
   });
 
   it("is the one source of the pin and area look", () => {
-    // styles.css takes the marks into its components layer, so a utility class on CommentPin still wins.
     expect(stylesheet).toContain('@import "./comment-marks.css" layer(components);');
     for (const source of [stylesheet, overlay]) {
       expect(source).not.toMatch(/\[data-slot="comment-pin"\]\[data-status="resolved"\]/);

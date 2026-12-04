@@ -35,7 +35,6 @@ export function blobError(
   options: { cause?: unknown, detail?: string } = {},
 ): ResultError<BlobErrorCode> {
   const error: ResultError<BlobErrorCode> = blobErrors[code]({ ...options, operation, store })
-  // A Result error keeps `name` equal to its code, so it cannot be an H3 `HTTPError`. A route maps the code to a status.
   return code === "BLOB_NOT_FOUND" ? Object.assign(error, { statusCode: 404 }) : error
 }
 

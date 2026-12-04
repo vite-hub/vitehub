@@ -49,7 +49,6 @@ export function withEagerStreamUsageExtensions<
   return (async function* () {
     let extensionsRun = false
     let sourceCompleted = false
-    // Finish extensions enrich the record they receive, so callers yield the returned record.
     const runExtensions = async (usageRecord: ReturnType<typeof usageRecordFromStreamChunk>) => {
       if (!usageRecord || extensionsRun) return usageRecord
       extensionsRun = true
@@ -114,7 +113,6 @@ export function withEagerStreamUsageExtensions<
     }
     catch (error) {
       if (!extensionsRun) {
-        // Preserve source errors without waiting for unrelated provider promises.
         try {
           const usageRecord = immediateAgentUsageRecord(result, context.run)
           if (usageRecord) await runExtensions(usageRecord)
@@ -133,9 +131,6 @@ export function withEagerStreamUsageExtensions<
         const usageRecord = immediateUsage ?? (sourceCompleted
           ? await resolveAgentUsageRecord(result, context.run)
           : undefined)
-        // Consumer cancellation can close the source before a usage record is
-        // available. Do not run finish extensions with undefined usage in that
-        // case: finish hooks may perform side effects or reject cancellation.
         if (usageRecord) {
           const enrichedUsage = await runExtensions(usageRecord)
           if (sourceCompleted && enrichedUsage) yield { type: "usage", usageRecord: enrichedUsage }

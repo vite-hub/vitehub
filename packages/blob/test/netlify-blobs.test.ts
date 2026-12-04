@@ -336,7 +336,6 @@ describe("Netlify Blobs driver", () => {
   })
 
   it("supports explicit credentials and retries without process", async () => {
-    // Let queued Vitest RPC callbacks finish before removing process.
     await new Promise<void>(resolve => process.nextTick(resolve))
     vi.useFakeTimers()
     vi.stubGlobal("process", undefined)
@@ -463,7 +462,6 @@ describe("Netlify Blobs driver", () => {
       size: 0,
       uploadedAt: new Date(0),
     })
-    // A listing reads no metadata: `head()` has it.
     expect(listed.blobs[0]).toMatchObject({
       customMetadata: {},
       httpMetadata: {},

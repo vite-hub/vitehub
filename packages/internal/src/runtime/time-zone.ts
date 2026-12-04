@@ -1,6 +1,3 @@
-// Intl accepts some non-IANA abbreviations (for example, "PST"), while
-// supportedValuesOf("timeZone") omits IANA links. Keep the slashless names
-// from tzdb explicit, then let Intl decide whether the runtime supports them.
 const slashlessIanaTimeZones = new Set([
   "CET",
   "CST6CDT",

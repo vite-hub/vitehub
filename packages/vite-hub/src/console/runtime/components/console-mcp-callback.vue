@@ -8,12 +8,6 @@ import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
 
-/**
- * Where an authorization server sends the browser after an MCP sign-in. The page hands the code to the server, which
- * exchanges it with the PKCE verifier that never left the server, then opens the new connection. The code leaves the
- * address bar as soon as the page has read it. An `account` Console finishes the sign-in before it opens a project, in
- * `finishConsoleMcpSignIn()`, so this page serves the Console of one app, such as the playground.
- */
 const props = defineProps<{
   agentsBase: string;
   definitionsBase: string;
@@ -41,7 +35,6 @@ onMounted(async () => {
     iss: query("iss"),
     state: query("state") ?? "",
   };
-  // Keep the code out of the history, whatever happens next.
   await router.replace({ name: "vitehub-console-mcp-client-callback" });
   try {
     const { connection } = await requestConsoleMcp("mcp-client.complete", Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)));

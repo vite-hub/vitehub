@@ -49,7 +49,6 @@ describe("provider inspection", () => {
     let server = await serveSsh({ ...serverOptions, port: 0 })
     const port = server.port
     await server.close()
-    // The pinned runtime gives both providers 20 seconds, still below the 30-second SSH budget.
     const restarting = new Promise<void>((resolve, reject) => setTimeout(() => {
       serveSsh({ ...serverOptions, port }).then(value => { server = value; resolve() }, reject)
     }, 22_000))
@@ -57,7 +56,6 @@ describe("provider inspection", () => {
     const probeStarts: number[] = []
     inspectProvider.mockImplementation(async options => {
       probeStarts.push(Date.now())
-      // Keep the provider's real timeout contract and exercise the materialized SSH launcher.
       try {
         const result = await promisify(childProcess.execFile)(options.settings.binaryPath, ["--version"], {
           env: options.environment, timeout: 20_000,
@@ -73,7 +71,6 @@ describe("provider inspection", () => {
     await writeFile(executable, '#!/bin/sh\necho ssh-provider-1\n', { mode: 0o700 })
     try {
       const launch = sshLaunch({ host: "127.0.0.1", port, user: "agent", identityFile, hostKeyFile: `${hostKeyFile}.pub` })
-      // A command-only launcher reproduces the old behavior against the same delayed listener.
       const withoutPreparation = inspectAgentProvider({
         provider, providerSettings: { binaryPath: executable },
         launch: context => { const command = launch(context); return { command: command.command, args: command.args } },
@@ -222,7 +219,6 @@ describe("provider inspection", () => {
       provider: "codex",
       env: { RUNNER_SECRET: secret },
       launch: { command: "sh", args: ["-c", 'echo "CODEX_HOME does not exist value=$RUNNER_SECRET" >&2; exit 1'] },
-      // The failed launch also prevents the requirement check. The launch failure is the more useful reason.
       requirements: ["sh"],
     }, context())
     expect(result).toMatchObject({
@@ -298,7 +294,6 @@ describe("provider inspection", () => {
       reason: "Driver commands are missing: vitehub-missing-command-a, vitehub-missing-command-b.",
     })
 
-    // The launcher receives the check command, as it would for an SSH runner.
     const launch = vi.fn(({ command }: { command: string }) => ({ command, args: [] }))
     inspectProvider.mockImplementation(async options => {
       execFileSync(options.settings.binaryPath, ["-e", ""], { stdio: "pipe" })

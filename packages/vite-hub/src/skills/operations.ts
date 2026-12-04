@@ -4,12 +4,9 @@ import * as v from "valibot"
 import type { AnyOperation, OperationDefinition } from "@vite-hub/internal/operations"
 import type { ServedSkillSummary } from "./runtime.ts"
 
-// The runtime module reaches `server/skills.ts` through the generated Nitro plugin. The operations load it when they
-// run, so the CLI and `vitehub inspect` can list them without it.
 const runtime = () => import("./runtime.ts")
 
 function defineServedSkillsOperation<Input, Output>(definition: Omit<OperationDefinition<Input, Output>, "section" | "user">): OperationDefinition<Input, Output> {
-  // Access to the Served skills section of the Console decides. The operations never read the signed-in user.
   return defineOperation({ ...definition, section: "served-skills", user: false })
 }
 

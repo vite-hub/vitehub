@@ -2,8 +2,6 @@
   "packages/runtime/src/core.ts": 5,
   "packages/runtime/src/diagnostics.ts": 1,
   "packages/runtime/src/internal/node.ts": 2,
-  "packages/runtime/src/internal/public-url.ts": 2,
-  "packages/runtime/src/internal/shutdown.ts": 3,
   "packages/runtime/src/request-context.ts": 1,
   "packages/runtime/src/response.ts": 1
 }

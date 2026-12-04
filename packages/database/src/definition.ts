@@ -34,7 +34,6 @@ export function defineDatabase<TSchema extends Record<string, unknown>, TRelatio
 ): DatabaseDefinition<TSchema, TRelations> | PostgresDatabaseDefinition<TSchema, TRelations> {
   assertPlainObject(options, "defineDatabase()")
 
-  // Drizzle 1.0 has no database-wide casing, so a `drizzle.casing` that ViteHub ignored would map columns wrongly.
   if ("drizzle" in options) {
     throw databaseErrorDiagnostics.DATABASE_DRIZZLE_OPTION_REMOVED()
   }
@@ -76,7 +75,6 @@ export function defineDatabase<TSchema extends Record<string, unknown>, TRelatio
   if (options.remote !== undefined && options.remote !== true && options.remote !== false) {
     throw databaseErrorDiagnostics.DATABASE_INVALID_REMOTE()
   }
-  // `cloudflare.http` already sends `vite dev` to the remote database, so `remote: false` cannot keep it local.
   if (options.remote === false && options.cloudflare && "http" in options.cloudflare && options.cloudflare.http) {
     throw databaseErrorDiagnostics.DATABASE_REMOTE_CONFLICT({ database: name })
   }

@@ -9,42 +9,30 @@ const { categories, groups, icons: iconOptions, railExclude, start } = useDocsCo
 const icons = useDocsIcons()
 const currentPath = computed(() => normalizeDocsPath(route.path))
 const section = useDocsSection()
-// The start section is the home of the docs, so it also lists the site pages that the header shows on the landing page.
 const startLinks = computed(() => section.value && section.value.id === start?.section ? start.links : [])
 const pageGroups = computed(() => section.value ? docsSidebarGroups(section.value) : [])
 const related = computed(() => section.value ? docsRelatedSections(manifest, section.value) : [])
-// Outside every section, for example on the catalog, the sidebar lists every section by category.
 const catalog = docsCatalog(manifest, categories)
-// A small site has no rail, so the sidebar lists every section with its pages on every page.
 const rail = docsHasRail(manifest, iconOptions, groups, { categories, railExclude })
-// Sidebar membership comes from every manifest section, including groups entirely excluded from the rail.
 const group = computed(() => section.value ? docsSidebarGroup(manifest, section.value, groups) : null)
 const sectionBlocks = computed(() => {
   const sections = rail ? group.value?.sections : manifest.sections
   return sections ? docsSidebarSections(sections) : null
 })
 const groupStartLinks = computed(() => start && group.value?.sections.some(candidate => candidate.id === start.section) ? start.links : [])
-// Nuxt serializes a `null` runtime config value as "", so `start` can be a string here.
 const siteLinks = computed(() => rail ? groupStartLinks.value : start?.links ?? [])
 
-// A folder with `navigation.panel: true` replaces the section sidebar while the reader is inside it. The section sidebar
-// links to each panel once.
 const panel = computed(() => {
   const page = section.value?.pages.find(candidate => candidate.path === currentPath.value)
   return section.value && page ? docsPanelOf(section.value, page) : null
 })
 const panels = computed(() => section.value ? docsSectionPanels(section.value) : [])
-// The site search finds a page of a long panel, so the panel has no filter of its own.
 const panelGroups = computed(() => panel.value && section.value ? docsPanelSidebarGroups(section.value, panel.value) : [])
 
 function isActive(path: string) {
   return currentPath.value === normalizeDocsPath(path)
 }
 
-// A folded group opens itself on its own pages, so the current page stays in view.
-// Key the active disclosure by its page so navigation also reopens a group the reader closed.
-// Panels often list codes such as `QUEUE_BINDING_NOT_FOUND`. A code reads as code on one line, and the tooltip holds a
-// code that the sidebar cuts.
 function isCode(title: string) {
   return /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(title)
 }
@@ -53,15 +41,10 @@ function holdsCurrent(pageGroup: DocsSidebarGroup<DocsAppPage>) {
   return pageGroup.pages.some(page => isActive(page.path))
 }
 
-// A panel group renders its links only when the reader opens it, and the group of the current page renders the pages
-// around it, so a page of a thousand-code panel does not carry every code. The panel Overview lists them all.
 const shownGroups = ref(new Set<string>())
-// Keyed by panel too, so a group the reader showed in one panel does not show the group of the same name in another.
 function groupKey(pageGroup: DocsSidebarGroup<DocsAppPage>) {
   return `${panel.value?.id}:${pageGroup.label || ""}`
 }
-// A folded group renders the window of the current page, or nothing while it is shut. A group that does not fold is
-// always open, so without the current page it renders its first pages.
 function panelLinks(pageGroup: DocsSidebarGroup<DocsAppPage>) {
   if (shownGroups.value.has(groupKey(pageGroup))) return pageGroup.pages
   if (pageGroup.fold || holdsCurrent(pageGroup)) return docsPanelGroupWindow(pageGroup.pages, currentPath.value)
@@ -70,7 +53,6 @@ function panelLinks(pageGroup: DocsSidebarGroup<DocsAppPage>) {
 function showGroup(pageGroup: DocsSidebarGroup<DocsAppPage>) {
   shownGroups.value = new Set([...shownGroups.value, groupKey(pageGroup)])
 }
-// The group of the current page opens with its window; only a group that the reader opens renders all its links.
 function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
   if (event.target instanceof HTMLDetailsElement && event.target.open && !holdsCurrent(pageGroup)) showGroup(pageGroup)
 }

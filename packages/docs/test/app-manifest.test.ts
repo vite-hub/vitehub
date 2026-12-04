@@ -81,7 +81,6 @@ describe("docsAppManifestSource", () => {
     }, true)
     const section = app.sections[0]!
     const fullSection = full.sections[0]!
-    // Every page loads the section's own pages and the panel's Overview, which knows how many pages it lists.
     expect(section.pages.map(page => page.id).sort()).toEqual(["diagnostics", "index", "usage"])
     expect(docsSectionPanels(section)).toEqual(docsSectionPanels(fullSection).map(entry => ({ ...entry, page: expect.objectContaining({ path: entry.page.path, panelSize: 2 }) })))
     expect(findDocsPage(app, "/docs/kv/diagnostics/kv_invalid_ttl")).toBeNull()

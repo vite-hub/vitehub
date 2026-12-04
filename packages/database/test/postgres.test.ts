@@ -20,7 +20,6 @@ const driver = vi.hoisted(() => ({
   clients: [] as Array<{ args: unknown[], end: ReturnType<typeof vi.fn>, options: Record<string, unknown>, url: string | undefined }>,
 }))
 
-// postgres.js accepts `postgres(url, options)` or `postgres(options)`.
 vi.mock("postgres", () => ({
   default: (...args: unknown[]) => {
     const url = typeof args[0] === "string" ? args[0] : undefined
@@ -53,7 +52,6 @@ async function createTempProject() {
   return rootDir
 }
 
-// Inside the repository, so a Definition can import `@vite-hub/database` and Drizzle when it loads.
 async function createLoadableProject() {
   await mkdir(join(import.meta.dirname, "../../../.vitest-tmp"), { recursive: true })
   const rootDir = await mkdtemp(join(import.meta.dirname, "../../../.vitest-tmp/postgres-"))
@@ -77,7 +75,6 @@ async function writePostgresDefinition(rootDir: string, path: string, lines: str
   return file
 }
 
-// The mocked Drizzle database exposes its mocked postgres.js client as `$client`.
 function clientOf(db: object) {
   return Reflect.get(db, "$client")
 }
@@ -344,7 +341,6 @@ describe("Postgres build configuration", () => {
 
     const code = await load((await resolveId("#vitehub/database/databases"))!)
     expect(code).toContain("runtime/postgres")
-    // Contributed tables live in the generated schema, so the client gets that schema, not the Definition's own.
     expect(code).toContain("db: createPostgresDatabase({ ...definition_0, relations: relations_0, schema: schema_0 },")
     expect(code).not.toContain("runtime/hosted")
   })
@@ -431,7 +427,6 @@ describe("Postgres build configuration", () => {
     await writePostgresDefinition(rootDir, "server/databases/default.ts", ["  dialect: 'postgresql',", ...lines])
     const config = resolveDBViteConfig(undefined, rootDir)!
 
-    // A Vercel Function reads the PG* variables. A Worker does not, so Cloudflare needs Hyperdrive or a URL.
     expect((["cloudflare", "vercel"] as const).filter(provider => supportsHostedDatabaseRuntime(provider, config, {}))).toEqual(providers)
   })
 
@@ -453,7 +448,6 @@ describe("Postgres build configuration", () => {
       expect(code).toContain("runtime/postgres")
       expect(code).toContain("db: createPostgresDatabase({ ...definition_0, relations: relations_0, schema: schema_0 }, {\"binding\":\"HYPERDRIVE\",\"url\":{\"kind\":\"env-variable\"")
       expect(code).not.toContain("createHostedDrizzleDb")
-      // The module stands in for `@vite-hub/database`, so it has the export that OpenWorkflow imports.
       expect(code).toContain("export function getPostgresConnectionUrl(name = \"default\") { return readPostgresConnectionUrl(databases, name) }")
       expect(code).toContain("runtime/postgres-connection")
     }
@@ -514,7 +508,6 @@ describe("Postgres runtime", () => {
     expect(first).not.toBe(second)
     expect(driver.clients).toHaveLength(2)
     expect(driver.clients[0]).toMatchObject({ options: { max: 5 }, url: "postgres://hyperdrive/app" })
-    // Array columns need the type metadata that postgres.js discovers.
     expect(driver.clients[0]!.options).not.toHaveProperty("fetch_types")
     expect(driver.clients[0]!.end).not.toHaveBeenCalled()
   })
@@ -530,7 +523,6 @@ describe("Postgres runtime", () => {
     try {
       for (const { options } of driver.clients) {
         const onnotice = options.onnotice as (notice: Record<string, string>) => void
-        // postgres.js parses each notice into these fields. `severity` is not translated.
         onnotice({ code: "42P07", message: "relation \"kv\" already exists, skipping", severity: "NOTICE", severity_local: "NOTICE" })
         onnotice({ code: "01000", message: "disk almost full", severity: "WARNING", severity_local: "WARNUNG" })
       }
@@ -609,7 +601,6 @@ describe("Postgres runtime", () => {
         const replicaUrls = new Set<unknown>()
         for (let read = 0; read < 50; read++) replicaUrls.add(Reflect.get(clientOf(db.$replica), "url"))
         expect(replicaUrls).toEqual(new Set(["postgres://replica-a/app", "postgres://replica-b/app"]))
-        // Writes and other queries stay on the primary.
         expect(Reflect.get(db.select() as object, "url")).toBe("postgres://primary/app")
         expect(driver.clients).toHaveLength(3)
       }
@@ -730,7 +721,6 @@ describe("Postgres runtime", () => {
       const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE" })
 
       expect(clientOf(db)).toBe(clientOf(db))
-      // Without a URL argument, postgres.js reads its own PG* environment fallback.
       expect(driver.clients.map(client => client.args)).toEqual([[{ onnotice: expect.any(Function) }]])
     })
 
@@ -777,7 +767,6 @@ describe("Postgres runtime", () => {
     })
 
     it("ignores PG* environment variables inside a Cloudflare request", async () => {
-      // The Workers build of postgres.js does not read process.env, so only Hyperdrive or a URL can connect.
       const { createPostgresDatabase } = await loadPostgresRuntime()
       vi.stubEnv("PGHOST", "db.internal")
       const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE" })

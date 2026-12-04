@@ -103,7 +103,6 @@ describe("mountViteHubPagePill", () => {
     expect(first.element.hasAttribute("collapsed")).toBe(true)
     expect(first.places.at(-1)).toMatchObject({ edge: "left", at: 0, collapsed: true })
     first.mark.click()
-    // Open differs from the initial state, so the browser keeps it, even when the initial state is collapsed.
     expect(localStorage.getItem(storage.collapsed)).toBe("0")
     first.controller.abort()
     expect(first.element.isConnected).toBe(false)

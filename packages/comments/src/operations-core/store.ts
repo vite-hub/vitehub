@@ -89,7 +89,6 @@ function groupMessages(byThread: Map<string, CommentMessage[]>, rows: MessageRow
   }
 }
 
-/** `resolved_by` keeps the person, with the agent that acted for them as `actor`. Rows from before it hold the person alone. */
 function resolver(json: string | null): Pick<CommentThread, "resolvedBy" | "resolvedActor"> {
   const found = parseJson<(CommentUser & { actor?: CommentActor }) | undefined>(json, undefined)
   if (!found) return {}
@@ -125,11 +124,6 @@ function threadOf(row: ThreadRow, messages: CommentMessage[]): CommentThread {
 const uniqueCodes = new Set(["23505", "SQLITE_CONSTRAINT_PRIMARYKEY", "SQLITE_CONSTRAINT_UNIQUE"])
 const uniqueMessage = /UNIQUE constraint failed|duplicate key value violates unique constraint/i
 
-/**
- * A unique index refused the insert. Drizzle wraps the driver error in one whose message carries the statement and its
- * parameters, which come from the user. So only codes decide, and a message counts only when it is the driver's own:
- * the error with no cause below it.
- */
 function isUniqueViolation(error: unknown): boolean {
   for (let current: unknown = error, depth = 0; current && depth < 5; depth++) {
     const code = Reflect.get(Object(current), "code")
@@ -215,8 +209,6 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
   const db = database
   const postgres = is(messages, PgTable)
 
-  // D1 rejects LIKE patterns over 50 bytes, so text search uses instr/strpos. Mentions need
-  // exact membership: a substring match on a quoted id also matches an id that holds `"` plus it.
   function contains(text: SQLWrapper, value: string) {
     return postgres ? sql`strpos(${text}, ${value}) > 0` : sql`instr(${text}, ${value}) > 0`
   }
@@ -297,12 +289,10 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
     return typeof driver.transaction === "function" ? driver.transaction(run) : run(db)
   }
 
-  // Each mutation needs a newer snapshot even when the clock has not advanced.
   const newer = (now: number) => sql`case when ${threads.updatedAt} >= ${now} then ${threads.updatedAt} + 1 else ${now} end`
 
   function touching(target: CommentsDatabase, id: string, now: number, values: Partial<typeof threads.$inferInsert> = {}, only?: SQL) {
     const updatedAt = newer(now)
-    // A resolution uses the same timestamp so it acknowledges every earlier reply.
     return target.update(threads).set({ ...values, updatedAt, ...(values.status === "resolved" ? { resolvedAt: updatedAt } : {}) }).where(and(eq(threads.id, id), only))
   }
 
@@ -326,11 +316,9 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
   async function claimNumber(scope: string): Promise<number> {
     const [existing] = await db.select({ next: counters.next }).from(counters).where(eq(counters.scope, scope)).limit(1)
     if (!existing) {
-      // Threads that exist from before the counter keep their numbers: start after the highest one.
       const [top] = await db.select({ highest: sql<number>`coalesce(max(${threads.n}), 0)` }).from(threads).where(eq(threads.scope, scope))
       await db.insert(counters).values({ next: Number(top?.highest ?? 0) + 1, scope }).onConflictDoNothing()
     }
-    // One statement reads and advances the counter, so two creators never get the same number.
     const [claimed] = await db.update(counters).set({ next: sql`${counters.next} + 1` }).where(eq(counters.scope, scope)).returning({ next: counters.next })
     if (!claimed) throw commentsErrorDiagnostics.COMMENTS_R0011()
     return Number(claimed.next) - 1
@@ -340,7 +328,6 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
     return db.select({ createdAt: messages.createdAt, messageId: messages.id, id: messages.authorId, image: messages.authorImage, name: messages.authorName, threadId: messages.threadId })
       .from(messages)
       .innerJoin(threads, eq(threads.id, messages.threadId))
-      // Guests name themselves, so nobody can mention them.
       .where(and(where, sql`${messages.authorId} not like ${`${guestIdPrefix}%`}`))
       .orderBy(desc(messages.createdAt), desc(messages.id))
   }
@@ -466,18 +453,13 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
           updatedAt: input.now,
         }
         try {
-          // The message goes first: without a batch or a transaction, a failure after it leaves a message that no thread
-          // lists, and one after the thread would leave an empty thread.
           await together(target => [target.insert(messages).values(messageRow(input.threadId, input)), target.insert(threads).values(thread)])
         }
         catch (error) {
-          // A driver without a batch or a transaction may have kept the message. A failed cleanup must not hide the original error.
           if (!groups()) await db.delete(messages).where(eq(messages.id, input.id)).catch(() => undefined)
           if (!isUniqueViolation(error)) throw error
-          // A retry with the same key won the race.
           const winner = await requested()
           if (winner) return winner
-          // The unique index is a backstop for a counter that lags the threads. Claim the next number.
           continue
         }
         return one(input.threadId)
@@ -489,9 +471,6 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       if (before.messages.some(message => message.id === input.id)) throw commentsErrorDiagnostics.COMMENTS_R0022()
       if (before.status === "resolved" && !allowResolved) throw commentsErrorDiagnostics.COMMENTS_R0016()
       const [, inserted] = await together(target => [
-        // Lock the thread before reading its messages. Deletion takes the same lock, and an insert after deletion
-        // selects no thread. This also serializes replies so their timestamps preserve insertion order. A resolved
-        // thread that takes no replies keeps its activity time.
         touching(target, threadId, input.now, {}, allowResolved ? undefined : eq(threads.status, "open")),
         target.insert(messages).select(sql`select
           ${input.id}, ${threadId}, ${input.body}, ${input.author.id}, ${input.author.name ?? null}, ${input.author.image ?? null},
@@ -499,7 +478,6 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
           ${threads.updatedAt}, null
           from ${threads} where ${threads.id} = ${threadId}${allowResolved ? sql`` : sql` and ${threads.status} = 'open'`}`).returning({ id: messages.id }),
       ]).catch((error: unknown) => {
-        // A retry of the same reply won the race: its id is the primary key.
         throw isUniqueViolation(error) ? commentsErrorDiagnostics.COMMENTS_R0022() : error
       }) as [unknown, Array<{ id: string }>]
       const after = await one(threadId)
@@ -511,7 +489,6 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       const found = await one(threadId)
       if (!found.messages.some(message => message.id === messageId)) throw commentsErrorDiagnostics.COMMENTS_R0003({ messageId })
       await together(target => [
-        // A message that someone deleted meanwhile leaves the activity time as it was.
         touching(target, threadId, input.now, {}, sql`exists (select 1 from ${messages} where ${messages.id} = ${messageId} and ${messages.threadId} = ${threadId})`),
         target.update(messages).set({ body: input.body, editedAt: input.now, mentions: JSON.stringify(input.mentions) }).where(and(eq(messages.id, messageId), eq(messages.threadId, threadId))),
       ])
@@ -525,8 +502,6 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
     },
     async deleteThread(threadId, ownerId) {
       await together(target => [
-        // Acquire the same thread lock as addMessage before checking ownership, including on Postgres where each
-        // statement sees a new snapshot after waiting for a concurrent reply's transaction to commit.
         target.update(threads).set({ id: threadId }).where(eq(threads.id, threadId)),
         target.delete(threads).where(and(eq(threads.id, threadId), ownerId === undefined ? undefined
           : sql`not exists (select 1 from ${messages} where ${messages.threadId} = ${threadId} and ${messages.authorId} <> ${ownerId})`)),
@@ -554,14 +529,11 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       }
       else if (typeof driver.transaction === "function") {
         await driver.transaction(async (target) => {
-          // Deleting locks the same rows as addMessage. A reply that already holds the lock finishes first;
-          // a later reply selects no thread. The next statement sees messages committed before deletion.
           removed = await target.delete(threads).where(eq(threads.scope, scope)).returning({ id: threads.id })
           for (const part of chunks(removed.map(row => row.id))) await target.delete(messages).where(inArray(messages.threadId, part))
         })
       }
       else {
-        // Without a unit of work, the threads go first, so no message of a listed thread is left behind.
         removed = await db.delete(threads).where(eq(threads.scope, scope)).returning({ id: threads.id })
         for (const part of chunks(removed.map(row => row.id))) await db.delete(messages).where(inArray(messages.threadId, part))
       }
@@ -569,7 +541,6 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
     },
     async deleteUser(userId) {
       const written = await db.selectDistinct({ id: messages.threadId }).from(messages).where(eq(messages.authorId, userId))
-      // A thread that keeps replies keeps the id of the person who started it, but not their name and image.
       const started = await db.select({ id: threads.id }).from(threads)
         .where(and(eq(threads.authorId, userId), or(isNotNull(threads.authorName), isNotNull(threads.authorImage))))
       const candidates = await db.select({ id: threads.id, resolvedBy: threads.resolvedBy }).from(threads)
@@ -584,7 +555,6 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       await together(target => [
         ...parts.map(part => target.update(threads).set({ id: sql`${threads.id}` }).where(inArray(threads.id, part))),
         ...parts.map(part => target.delete(messages).where(and(eq(messages.authorId, userId), inArray(messages.threadId, part)))),
-        // A thread goes when no message is left in it.
         ...parts.map(part => target.delete(threads).where(and(inArray(threads.id, part),
           sql`not exists (select 1 from ${messages} where ${messages.threadId} = ${threads.id})`))),
         ...parts.map(part => target.update(threads).set({ authorName: null, authorImage: null }).where(and(eq(threads.authorId, userId), inArray(threads.id, part)))),

@@ -1,12 +1,3 @@
-// Checks a card against the file contract before it goes anywhere near a page.
-//
-//   node lint.mjs card.svg --prefix rk-                 contract only
-//   node lint.mjs card.svg --prefix rk- --palette ../style.json
-//                                                       also lists colours that are not in the style's palette
-//
-// Fails (exit 1) on: wrong viewBox, <style>/class/<script>/<image>/external href, an id without the
-// prefix, or a url(#id) / href="#id" that points at nothing. Off-palette colours are a warning:
-// a deliberate tint is fine, an accidental #333 is not.
 import fs from 'node:fs';
 
 const args = process.argv.slice(2);

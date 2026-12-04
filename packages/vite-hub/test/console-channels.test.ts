@@ -15,7 +15,6 @@ const retention = { durable: false, maxMessages: 100, transcripts: false, ttlMs:
 const message = { attachments: [], author: { fullName: "Maxi", isMe: false, userId: "1" }, id: "1", metadata: { dateSent: "2026-06-10T12:00:00.000Z" }, role: "user", source: "provider", text: "hello", threadId: "telegram:1" }
 const thread = { invocationCount: 2, invokerIds: [], labels: ["Maxi"], lastActivity: "2026-06-10T12:00:00.000Z", thread: "telegram:1" }
 
-// A handler that answers like the webhook handler of one Agent with one Telegram Channel.
 const handler = {
   channelIds: async () => ["telegram"],
   channels: async () => [{ conversations: true, id: "telegram", origin: "telegram", provider: "telegram", retention }],

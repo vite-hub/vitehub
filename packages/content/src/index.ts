@@ -142,7 +142,6 @@ export type {
 } from "./sessions.ts"
 export { optional } from "./documents.ts"
 export { contentSeoLengths, seo } from "./seo.ts"
-// Blob owns the reference schemas. Content re-exports them so one import covers every field helper.
 export { file, image } from "@vite-hub/blob"
 export type { BlobReference, BlobReferenceOptions } from "@vite-hub/blob"
 export type { ContentSeo, ContentSeoField, ContentSeoHint, ContentSeoOptions } from "./seo.ts"
@@ -294,7 +293,6 @@ export type ContentAuthorize<TCollection extends string = string> =
 
 type ContentCollections = Record<string, ContentCollectionDefinition<any>>
 type CollectionName<TCollections> = Extract<keyof TCollections, string>
-/** The runtime of one `collections` entry: a collection for `documents()`, a singleton for `singleton()`. */
 type CollectionOf<TDefinition> =
   TDefinition extends SingletonDefinition<infer TFields> ? ContentSingleton<TFields>
     : TDefinition extends DocumentsDefinition<infer TFields> ? ContentCollection<TFields>
@@ -561,7 +559,6 @@ export function defineContent<
   if (authorize !== undefined && typeof authorize !== "function") {
     throw contentErrorDiagnostics.CONTENT_AUTHORIZE_INVALID()
   }
-  // The app's own policy wins over the preset's, such as the CMS roles of `cms`.
   const policy = authorize ?? presetDefaults.authorize
   for (const plugin of options.plugins ?? []) {
     if (isComarkParsePlugin(plugin)) {
@@ -587,7 +584,6 @@ export function defineContent<
     throw contentErrorDiagnostics.CONTENT_COLLECTIONS_WORKSPACE_MISSING()
   }
   const inputs: Record<string, ContentSourceInput | undefined> = sources ?? (source || !collectionEntries.length ? { default: source } : {})
-  // `route: "public"` was the old public spelling. Name the new one instead of a generic type error.
   if ((route as unknown) === "public") {
     throw contentErrorDiagnostics.CONTENT_ROUTE_INVALID({ route })
   }
@@ -597,7 +593,6 @@ export function defineContent<
   if (access !== undefined && access !== "public") {
     throw contentErrorDiagnostics.CONTENT_ACCESS_INVALID({ access })
   }
-  // GitHub and opaque Source inputs can read with a token; require a decision before exposing their files.
   const tokenSources = Object.entries(inputs).flatMap(([name, input]) => input !== undefined && contentSourceNeedsExposureChoice(input) ? [name] : [])
   if (access !== "public" && !policy && tokenSources.length) {
     const readers = [
@@ -613,12 +608,9 @@ export function defineContent<
       throw contentErrorDiagnostics.CONTENT_PUBLIC_SOURCE_UNDECIDED({ readers: readers.join(", "), names: tokenSources.map(name => JSON.stringify(name)).join(", "), route })
     }
   }
-  // A build ships the parsed `glob()` Sources as `files()` Sources with snapshots, and the branch commit of each `github()`
-  // Source for the commit cache. Collections stay editable, so they parse.
   const snapshots = takeContentSnapshots()
   const snapshotTargets: ContentSnapshotTarget[] = []
   const check: ContentCheckOptions = { ...checkOptions, ...(checkOptions.site ?? seo?.site ? { site: checkOptions.site ?? seo?.site } : {}) }
-  // Custom plugin factories can hide options and implementations in closures. Reuse their files, then parse locally.
   const reuseParsed = !customPlugins.some(Boolean) && !options.plugins?.some(Boolean)
   const sourceOptions = withSourcePathRules({ ...sharedOptions, basePath: "/api/content" })
   const heads = createContentSourceHeads(sourceOptions, {
@@ -630,8 +622,6 @@ export function defineContent<
   const sourceCommits = new Map<string, ContentSourceCommits>()
 
   async function loadCheckTargets(checked: readonly string[]): Promise<NonNullable<ContentCheckInput["targets"]>> {
-    // Other Sources add link targets, but their availability must not reject an unrelated commit.
-    // Retain failed Sources' URL scopes so links into them cannot silently become route warnings.
     const names = Object.keys(inputs).filter(name => !checked.includes(name))
     const loaded = await Promise.allSettled(names.map(async name => (await loadCheckInput(name, undefined, true)).input))
     return loaded.map((result, index) => {
@@ -674,7 +664,6 @@ export function defineContent<
     enabled: collectionEntries.length > 0,
     draftDigest: async (collection, id) => documentsRuntime ? await documentsRuntime.draftDigest(collection, id) : null,
   })
-  /** The preview of the current request: the ref of its URL, and the commit that `allow()` checked. */
   /**
    * The ref of a preview request, its commit view, held open for the whole request, and the query that internal links
    * keep, such as a signed-link token.
@@ -708,7 +697,6 @@ export function defineContent<
       throw contentErrorDiagnostics.CONTENT_COLLECTION_NAME_TAKEN({ name })
     }
     const historySource = documentsRuntime!.comarkSource(name)
-    // Comark parses Markdown by default. JSON and YAML collections get their parser first, so a configured plugin still wins.
     const format = definition.format === "json" ? json() : definition.format === "yaml" ? yaml() : undefined
     const configuredPlugins = sharedOptions.plugins ?? []
     const plugins = format && !configuredPlugins.some(plugin => plugin.name === format.name)
@@ -721,7 +709,6 @@ export function defineContent<
   const hub = contentHub(instances, { basePath: "/api/content", logger: sharedOptions.logger })
   const readScope = createContentReadScope(hub.names, hub.basePath)
 
-  // A preview request reads a second hub whose collection instances are pinned to `draft` with their own cache namespace.
   let draft: { hub: ContentHub<ComarkContent[]>, instances: Array<{ instance: ComarkContent, source: ContentHistorySource }> } | undefined
   function draftHub() {
     if (!draft) {
@@ -736,7 +723,6 @@ export function defineContent<
     return draft
   }
 
-  // Loaded collection instances are refreshed when another writer, process, or host moved the head of their ref.
   const syncing = new Map<ContentRef, Promise<void>>()
   async function sync(ref: ContentRef): Promise<void> {
     if (!documentsRuntime) return
@@ -784,7 +770,6 @@ export function defineContent<
    */
   function fresh<TArgs extends unknown[], TResult>(method: (target: ContentHub<ComarkContent[]>, ...args: TArgs) => Promise<TResult>, select: (...args: TArgs) => readonly string[] | undefined, rewrite?: (result: TResult, prefix: string, query: string | undefined) => TResult | Promise<TResult>): (...args: TArgs) => Promise<TResult> {
     return async (...args) => {
-      // Comark can serve cached artifacts and shared indexes without calling guarded instance methods.
       await heads.sync(select(...args))
       let base = hub
       if (documentsRuntime && preview.active()) {
@@ -983,11 +968,9 @@ export function defineContent<
     llms: async (llmsOptions: ContentLlmsOptions = {}) => {
       const llms = seo?.llms
       const site = siteFor(llmsOptions)
-      // One section per collection or Source, named by its label.
       const label = (page: ContentRoutedPage) => page.key === undefined && documentsRuntime
         ? documentsRuntime.collection(page.collection).label
         : routedSources.find(source => source.name === page.collection)?.label ?? contentLabel(page.collection)
-      // A page in another locale than the source locale of its collection goes to `/<locale>/llms-full.txt`.
       const translation = (page: ContentRoutedPage) => page.locale !== undefined && page.key === undefined && documentsRuntime && page.locale !== documentsRuntime.collection(page.collection).locales?.[0] ? page.locale : undefined
       const pages = (await markdownPages(site)).map((page) => {
         const locale = translation(page)
@@ -1022,7 +1005,6 @@ export function defineContent<
     publishDue: (dueOptions?: ContentPublishDueOptions) => requireDocuments().publishDue(dueOptions),
     revisions: (collectionOrOptions?: string | ContentRevisionsOptions, id?: string | ContentRevisionsOptions, revisionOptions?: ContentRevisionsOptions) => {
       if (typeof collectionOrOptions !== "string") return requireDocuments().history(collectionOrOptions)
-      // Without a string id, the second argument is the options of a singleton.
       return typeof id === "string" ? requireDocuments().revisions(collectionOrOptions, id, revisionOptions) : requireDocuments().revisions(collectionOrOptions, undefined, id)
     },
     async can(context: ContentCanContext<CollectionName<TCollections>>): Promise<boolean> {
@@ -1083,7 +1065,6 @@ export function defineContent<
       const target = pagePath(path)
       const found = (await runtime.list(sourceNames)).find(file => pagePath(file.path) === target)
       if (!found) return null
-      // Comark keys a file as `<source>/<Source key>`.
       const { source, key } = found.meta
       return { source, key: key.startsWith(`${source}/`) ? key.slice(source.length + 1) : key }
     },
@@ -1136,7 +1117,6 @@ export function defineContent<
     }
   }
   const reportedDenials = new Set<string>()
-  // Who reads published Content through preview URLs, as through `/api/content/**`.
   const readAccess: ContentReadAccess = { route, access, hasPolicy: policy !== undefined, can: async ({ user }) => policy !== undefined && await policy({ user, action: "read" }) === true }
   const previewRoutes: ContentSourcePreviewRoutes = {
     async previewLinks(pull, linkOptions = {}) {
@@ -1156,7 +1136,6 @@ export function defineContent<
         if (contentErrorDiagnostics.CONTENT_R0028.is(error)) throw missing("GitHub has no such pull request")
         throw error
       }
-      // An anonymous request: what a reader of the pull request gets without a cookie or a link token.
       const decision = await heads.api.allow(view, new Request("https://vitehub.invalid/"), name)
       let access: ContentPreviewLinkAccess
       let signed: { token: string, expiresAt: Date } | undefined
@@ -1174,7 +1153,6 @@ export function defineContent<
       const pages: ContentPreviewLink[] = []
       const url = contentSourceUrl(inputs[name])
       for (const file of await view.list([name])) {
-        // Comark keys a file as `<source>/<Source key>`.
         const key = file.meta.key.startsWith(`${name}/`) ? file.meta.key.slice(name.length + 1) : file.meta.key
         if (!keys.has(key)) continue
         const path = url === undefined ? file.path : contentDocumentUrl(url, { id: file.path.replace(/^\/+/, ""), data: file.data, key })
@@ -1193,7 +1171,6 @@ export function defineContent<
       const name = previewSource()
       const access = await heads.api.allow(parsed.ref, request, name)
       if (!access.allowed) {
-        // The response must not tell a private ref from a missing one, so the app answers as for any unknown path.
         const key = `${name}:${parsed.ref}`
         if (!reportedDenials.has(key) && reportedDenials.size < 100) {
           reportedDenials.add(key)
@@ -1201,7 +1178,6 @@ export function defineContent<
         }
         return await next(request)
       }
-      // A Console preview cookie or a signed token is a grant from the server. Every other ref is published Content.
       const gated = access.reason !== "console" && access.reason !== "token" && contentReadGated(readAccess)
       if (gated) {
         const denied = await contentReadDenied(readAccess, request, options)
@@ -1223,7 +1199,6 @@ export function defineContent<
       const page = new URL(url)
       page.pathname = parsed.path
       const query = previewLinkQuery(request.url, access.reason)
-      // The commit view stays open for the whole request, so synchronous reads such as `from()` and `query()` use it.
       const response = await heads.read(target, async view => await refScope.run({ target, preview: current, view, ...(query ? { query } : {}) }, async () => await next(requestWithUrl(request, page.href))))
       return previewResponse(response, current, access.reason, request.url, gated)
     },
@@ -1245,7 +1220,6 @@ export function defineContent<
       }
       const sources: ContentCheckResult["sources"] = []
       const findings: ContentCheckFinding[] = []
-      // Checked Sources use their candidate commits; the rest contribute their published link targets.
       const loaded = new Map(await Promise.all(names.map(async name => [name, await loadCheckInput(name, sha)] as const)))
       const targets = await loadCheckTargets(names)
       for (const name of names) {
@@ -1268,7 +1242,6 @@ export function defineContent<
     searchSections: fresh(async (target, names?: string | readonly string[], opts?: ContentSearchSectionsOptions) => {
       const sections: ContentSourceSearchSection[] = []
       const picked = names === undefined ? target.instances : [names].flat().map(name => target.from(name))
-      // One parse of the whole Source, as full-text search indexes it, instead of one read per document.
       for (const instance of picked) {
         for (const file of (await instance.snapshot()).items) {
           if (file.meta.kind !== "document" || !file.nodes) continue
@@ -1281,14 +1254,12 @@ export function defineContent<
     }, readScope.names),
     search: fresh((target, names: string[], query: string, opts?: Parameters<ContentHub["search"]>[1]) => target.search(query, { ...opts, instances: names }), names => readScope.names(names)),
     manifest: fresh(target => target.manifest(), () => undefined),
-    // The synchronous reads of a preview request use the commit view of its ref, as `get()` and `list()` do.
     stat: (key: string) => previewHub().stat(key),
     // SAFETY: Each wrapper forwards the name unchanged, so the generic builder and instance types of the hub hold.
     query: ((name: string) => previewHub().query(name)) as ContentRuntime["query"],
     from: ((name: string) => previewHub().from(name)) as ContentRuntime["from"],
     async dispose() {
       documentsRuntime?.dispose()
-      // The draft hub shares every non-collection instance with `hub`, so dispose only its pinned collections.
       await Promise.all([heads.dispose(), hub.dispose(), ...(draft?.instances ?? []).map(({ instance }) => instance.dispose())])
     },
     getSource: (name = "default") => {
@@ -1317,7 +1288,6 @@ export function defineContent<
   }
   if (hub.media) Object.defineProperty(runtime, "media", { enumerable: true, get: () => previewHub().media })
   setContentSnapshotTargets(runtime, snapshotTargets)
-  // Preserve custom plugin methods; Comark's hub owns cross-source search, query and media.
   for (const instance of instances) {
     for (const [key, value] of Object.entries(instance)) {
       if (!Object.hasOwn(runtime, key)) Object.defineProperty(runtime, key, {
@@ -1334,7 +1304,6 @@ export function defineContent<
   return runtime as ContentRuntime & Omit<ContentMethods<TPlugins>, "search"> & ContentDocumentsRuntime<TCollections>
 }
 
-/** An app path without its query, hash, and trailing slash, in lower case, as Comark Content stores page paths. */
 function pagePath(path: string): string {
   const bare = path.split(/[?#]/, 1)[0]!.replace(/\/+$/, "")
   return (bare.startsWith("/") ? bare : `/${bare}`).toLowerCase()
@@ -1365,10 +1334,6 @@ export function defineContentHandler(
 
 type SeoRuntime = Pick<ContentDocumentsRuntime, "llms" | "markdown" | "robots" | "rss" | "seo" | "sitemap"> & ContentReadAccess
 
-/**
- * The `waitUntil` of a request for `content.sitemap()` and `content.rss()`, and the `Cache-Control` of the answer. An
- * answer that left work for after the response has dates of the previous head, so no cache keeps it.
- */
 function deferredWork(request: Request): { options: { waitUntil?: (promise: Promise<unknown>) => void }, cacheControl(): string } {
   const waitUntil = getStandardContext(request).waitUntil
   let deferred = false
@@ -1464,13 +1429,11 @@ export function defineContentLlmsHandler(content: SeoRuntime, options: ContentHa
   }
 }
 
-// Every Comark Content plugin field is optional, so a parse plugin type-checks in `plugins`, but Content never runs it there.
 function isComarkParsePlugin(plugin: unknown): plugin is { name?: unknown } {
   if (typeof plugin !== "object" || plugin === null) return false
   return "pre" in plugin || "post" in plugin || "markdownItPlugins" in plugin
 }
 
-/** The JSON of `/api/content` with internal links under the preview prefix. Other responses stay as they are. */
 async function rewriteJsonLinks(response: Response, prefix: string, query: string | undefined): Promise<Response> {
   if (!response.headers.get("content-type")?.includes("json")) return response
   const headers = new Headers(response.headers)

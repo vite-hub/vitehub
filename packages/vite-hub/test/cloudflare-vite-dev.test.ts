@@ -27,7 +27,6 @@ it.each([
   const root = await mkdtemp(join(tmpdir(), "vitehub-cloudflare-vite-dev-"))
   const packages = fileURLToPath(new URL("../..", import.meta.url))
   let server: Awaited<ReturnType<typeof createServer>> | undefined
-  // Under Vitest, ViteHub stubs `cloudflare:workers` for every app. Run the dev server as `vite dev` runs it.
   vi.stubEnv("VITEST", undefined)
   try {
     await mkdir(join(root, "node_modules/@vite-hub"), { recursive: true })
@@ -81,7 +80,6 @@ it("uses the effective runner for both Cloudflare modules and only applies in de
   expect(plugin.resolveId("cloudflare:email")).toBe("\0vitehub-dev:cloudflare-email")
 })
 
-// workerd does not inherit the shell, so ViteHub passes its own variables, such as VITEHUB_AGENT_STATE_URL, as bindings.
 it.each(["default", "explicit", "shell"] as const)("passes VITEHUB_* shell variables to the miniflare dev runner (%s environment)", async (selection) => {
   const { nitro } = await import(createRequire(import.meta.url).resolve("nitro/vite")) as { nitro: (config?: NitroConfig) => PluginOption }
   const root = await mkdtemp(join(tmpdir(), "vitehub-miniflare-vite-dev-"))
@@ -119,7 +117,6 @@ it.each(["default", "explicit", "shell"] as const)("passes VITEHUB_* shell varia
     })
     await server.listen()
     const url = new URL("/env", server.resolvedUrls!.local[0]!)
-    // Miniflare starts after the dev server listens and answers 503 until then.
     let response = await fetch(url)
     for (const deadline = Date.now() + 60_000; response.status === 503 && Date.now() < deadline;) {
       await new Promise(resolve => setTimeout(resolve, 250))

@@ -63,7 +63,6 @@ describe("Auth table types", () => {
   })
 
   it("types the additional fields and plugin tables of the generated schema", async () => {
-    // `.vitehub/auth/schema.ts` passes the fields of `server/auth.ts` as a literal, as ViteHub Brief declares them.
     const schema = createAuthSqliteSchema({
       plugins: ["apiKey", "twoFactor"],
       additionalFields: {

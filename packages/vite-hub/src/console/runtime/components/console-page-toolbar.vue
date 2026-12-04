@@ -1,15 +1,4 @@
 <script setup lang="ts">
-/**
- * The row under a page header for search, filters, and view options: the same height, padding, and gap on every page
- * that lists things, such as a collection and Media. Put controls that belong at the end after an `ms-auto` wrapper.
- *
- * A `UTabs` strip goes in the `tabs` slot (or `tabs-end` for a view switch at the end), never in the default slot. The
- * slot rests the strip on the row's bottom border, so the tab line and the border are one line. On a phone the `tabs`
- * strip takes its own line under the controls, so it still rests on the border when the controls wrap.
- *
- * A page whose content uses the page width (`vitehub-console-page`) passes `width="page"`, so the controls start on the
- * content's edge. Without it, the row takes the full width, as full-width pages such as Database do.
- */
 const props = defineProps<{
   width?: "page";
 }>();

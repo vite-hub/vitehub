@@ -3,7 +3,6 @@ import { blobHttpError } from "../errors.ts"
 
 // eslint-disable-next-line no-control-regex -- the check must match control characters.
 const controlCharacters = /[\u0000-\u001F\u007F]/
-// Methods decode a pathname once. A decoded pathname with `%XX` would decode again when passed back, and target another object.
 const percentEncoded = /%[\da-f]{2}/i
 
 function hasUnpairedSurrogate(value: string): boolean {
@@ -39,7 +38,6 @@ export function pathnameIssue(pathname: string, { prefix = false } = {}): string
 export function assertValidPathname(pathname: string, { prefix = false } = {}): string {
   const issue = pathnameIssue(pathname, { prefix })
   if (issue) {
-    // An H3 `HTTPError`, so a route that lets this error through answers 400.
     throw blobHttpError(400, blobErrorDiagnostics.BLOB_R0034({ message: `Invalid blob ${prefix ? "prefix" : "pathname"} ${JSON.stringify(pathname)}: it ${issue}.` }))
   }
   return pathname
@@ -53,7 +51,6 @@ function joinPath(...parts: Array<string | undefined>): string {
     .replace(/^\/+/, "")
 }
 
-// Expects pathname already normalized via normalizePathname.
 function splitPath(pathname: string) {
   const segments = pathname.split("/").filter(Boolean)
   const filename = segments.pop() || ""
@@ -73,13 +70,11 @@ export function normalizeBlobPath(pathname: string, options: { addRandomSuffix?:
     ? `${name}-${globalThis.crypto.randomUUID().split("-")[0]}${ext}`
     : `${name}${ext}`
   const normalized = joinPath(dir, filename)
-  // The prefix and the suffix can change the pathname, so check the final value.
   return assertValidPathname(options.prefix
     ? joinPath(options.prefix, normalized)
     : normalized)
 }
 
-// Decode the pathname once. A pathname that is not valid percent-encoding stays as it is.
 export function decodePathname(pathname: string): string {
   let decoded: string
   try {

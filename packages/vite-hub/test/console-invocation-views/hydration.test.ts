@@ -14,7 +14,6 @@ async function serverRender(component: Component): Promise<HTMLElement> {
   return container;
 }
 
-/** Hydrates server HTML and returns the hydration warnings. */
 async function hydrate(container: HTMLElement, component: Component) {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const error = vi.spyOn(console, "error").mockImplementation(() => {});

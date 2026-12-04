@@ -44,10 +44,6 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-/**
- * A D1 binding on `node:sqlite`, with the methods that Drizzle's D1 driver calls. Like D1, it has no interactive
- * transaction, so the store must do each operation in one statement.
- */
 function createD1(): object {
   const sqlite = new DatabaseSync(":memory:")
   const statement = (query: string, params: unknown[] = []) => ({
@@ -68,7 +64,6 @@ afterAll(async () => {
   await pool?.end()
 })
 
-// Each case starts without the leases table. A Postgres database is shared, so the case drops the table first.
 const drivers: [string, () => Promise<IdempotencyDatabase>][] = [
   ["libSQL", async () => drizzleLibsql({ client: createClient({ url: ":memory:" }) })],
   ["D1", async () => drizzleD1(createD1() as never)],
@@ -109,7 +104,6 @@ describe.each(drivers)("createDatabaseLeaseStore() on %s", (_driver, fresh) => {
 
     const [, next] = await leases.acquire("sync:stripe-payouts", { ttl: 30 })
     expect(next).not.toBeNull()
-    // The old holder can no longer renew or release the key.
     expect(await lease!.renew()).toEqual([undefined, false])
     expect(await lease!.release()).toEqual([undefined, false])
   })
@@ -148,7 +142,6 @@ it("returns RUNTIME_LEASE_FAILED with the Database error as the cause", async ()
 it("returns RUNTIME_LEASE_FAILED when a D1 binding is not active, and reads the Database again on the next call", async () => {
   let binding: object | undefined
   const missing = new Error("Database \"default\" needs a D1 binding.")
-  // A stand-in for the D1 adapter of a Database: outside a request, any read throws DATABASE_MISSING_CONNECTION.
   const db = new Proxy({}, {
     get(_, property) {
       if (!binding) throw missing
@@ -169,7 +162,6 @@ it("warns that leases in a local libSQL file are for one process only", async ()
   const root = await mkdtemp(join(tmpdir(), "vitehub-leases-"))
   const client = createClient({ url: `file:${join(root, "app.sqlite")}` })
   try {
-    // A fresh module: the store warns once per process, and the `:memory:` clients above are files too.
     vi.resetModules()
     const { createDatabaseLeaseStore: fresh } = await import("../src/runtime/leases.ts")
     await fresh(drizzleLibsql({ client })).get("leader")
@@ -193,7 +185,6 @@ describe("useLeases()", () => {
       expect(lease).not.toBeNull()
       expect(await db.all(sql`SELECT "key", owner FROM vitehub_leases`)).toEqual([{ key: "sync:github-issues", owner: "web-1" }])
 
-      // A reset gives the same Database a new, empty backend, so the store creates the table again.
       await mode.reset()
       expect(await useLeases().get("sync:github-issues")).toEqual([undefined, null])
       expect((await useLeases().acquire("sync:github-issues", { ttl: 30 }))[1]).not.toBeNull()

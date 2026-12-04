@@ -31,10 +31,8 @@ describe("dayLabel and exactTimestamps", () => {
   it("names days relative to now in the given time zone", () => {
     expect(dayLabel("2026-10-06T00:30:00.000Z", now, "UTC")).toBe("Today")
     expect(dayLabel("2026-10-05T23:30:00.000Z", now, "UTC")).toBe("Yesterday")
-    // The previous local day can be 23 hours across the spring DST transition.
     const dstNow = Date.parse("2026-03-09T04:30:00.000Z")
     expect(dayLabel("2026-03-08T12:00:00.000Z", dstNow, "America/New_York")).toBe("Yesterday")
-    // The same instant is already today two hours east of UTC.
     expect(dayLabel("2026-10-05T23:30:00.000Z", now, "Europe/Madrid")).toBe("Today")
     expect(dayLabel("2026-09-28T10:00:00.000Z", now, "UTC")).toBe("Sep 28")
     expect(dayLabel("2025-09-28T10:00:00.000Z", now, "UTC")).toBe("Sep 28, 2025")
@@ -52,7 +50,6 @@ describe("dayLabel and exactTimestamps", () => {
 
 describe("consoleDateTime", () => {
   it("formats dates in English whatever the browser language", () => {
-    // The zone is the viewer's, so only the English shape is fixed.
     expect(consoleDateTime("2026-10-25T11:30:00.000Z")).toMatch(/^[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s[AP]M$/)
     expect(consoleDateTime(Date.parse("2026-10-25T11:30:00.000Z"))).toBe(consoleDateTime("2026-10-25T11:30:00.000Z"))
   })

@@ -1,7 +1,3 @@
-/** The environment variables that postgres.js reads when it gets no connection URL. */
-// Keep this list in sync with postgres.js' `parseOptions`: every PG* value it
-// reads must participate in the cache key so environment changes replace the
-// shared client instead of reusing options from the old environment.
 export const postgresEnvNames = [
   "PGHOST",
   "PGPORT",

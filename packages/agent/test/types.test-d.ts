@@ -616,7 +616,6 @@ describe("agent public types", () => {
     type TransformedFinishHook = NonNullable<typeof transformed.hooks>["agent:finish"]
     expectTypeOf<Parameters<NonNullable<TransformedInputHook>>[0]["input"]["data"]>().toEqualTypeOf<{ count: number } | undefined>()
     expectTypeOf<Parameters<NonNullable<TransformedFinishHook>>[0]["input"]["data"]>().toEqualTypeOf<{ count: number } | undefined>()
-    // Call sites pass the schema input type.
     void runAgent(transformed, { data: { count: "2" } })
     // @ts-expect-error Call sites do not pass the schema output type.
     void runAgent(transformed, { data: { count: 2 } })
@@ -1402,7 +1401,6 @@ describe("agent public types", () => {
             reply: reviewFinishEffect,
           },
         }),
-        // `webChat()` types the route body and auth. `channelAdapter("http")` keeps an old `http()` Channel, untyped.
         portal: webChat({
           adapter: () => ({}) as never,
           route: {

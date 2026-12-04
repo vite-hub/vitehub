@@ -12,7 +12,6 @@ import MarkdownEditor from "../src/console/runtime/components/console-markdown-e
 
 describe("Console Markdown loads", () => {
   it.each([false, true])("keeps a load out of undo history (Source reload: %s)", async (reload) => {
-    // The `.vue` module shim types every component without props, so name the props this test sets.
     type EditorComponent = DefineComponent<{ active?: boolean, collection: string, modelValue: string }>
     const headless = { ...MarkdownEditor, render: () => null }
     const wrapper = mount<typeof headless, EditorComponent>(headless, {

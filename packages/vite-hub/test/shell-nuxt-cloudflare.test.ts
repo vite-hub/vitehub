@@ -11,9 +11,7 @@ import { analyzeShellCommand } from "vite-hub/shell"
 export default defineEventHandler(async () => await analyzeShellCommand("cat README.md | rg x", { timeoutMs: 10_000 }))
 `
 
-// Nuxt runs its Nitro build separately from Vite, so the sh-syntax resolver must reach it through the replayed plugins.
 it("parses shell commands with sh-syntax in a Nuxt Cloudflare Worker", async () => {
-  // Inside the package, so Nuxt and Nitro resolve the workspace dependencies without a linked node_modules.
   const root = resolve(import.meta.dirname, "../.cache/shell-nuxt-cloudflare")
   await rm(root, { force: true, recursive: true })
   try {
@@ -37,10 +35,8 @@ it("parses shell commands with sh-syntax in a Nuxt Cloudflare Worker", async () 
     const files = await readdir(server, { recursive: true })
     const entry = wrangler.main ?? "index.mjs"
     const worker = new Miniflare({
-      // The build writes today's date. The pinned workerd binary can be older.
       compatibilityDate: "2026-04-20",
       compatibilityFlags: [...new Set([...wrangler.compatibility_flags ?? [], "nodejs_compat"])],
-      // Wrangler uploads the emitted WASM file as a compiled module, so the Worker imports it without compiling bytes.
       modules: [
         ...[entry, ...files.filter(file => file.endsWith(".mjs") && file !== entry)].map(file => ({ path: join(server, file), type: "ESModule" as const })),
         ...files.filter(file => file.endsWith(".wasm")).map(file => ({ path: join(server, file), type: "CompiledWasm" as const })),

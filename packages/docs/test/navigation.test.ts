@@ -99,7 +99,6 @@ describe("docs paths", () => {
   it("finds the section that owns a path", () => {
     expect(docsSectionForPath(manifest, "/docs/kv/configure/")?.id).toBe("kv")
     expect(docsSectionForPath(manifest, "/docs/kv")?.id).toBe("kv")
-    // A shared prefix is not a parent folder.
     expect(docsSectionForPath(manifest, "/docs/kvx")).toBeNull()
     expect(docsSectionForPath(manifest, "/docs")).toBeNull()
     expect(docsSectionForPath(manifest, "/about")).toBeNull()
@@ -125,13 +124,11 @@ describe("docs catalog and rail", () => {
   it("keeps excluded categories out of the rail and puts sections without a known category last", () => {
     const rail = docsRailGroups(manifest, categories, ["Reference"]).map(group => group.map(candidate => candidate.id))
     expect(rail).toEqual([["start"], ["kv", "blob"], ["misc"]])
-    // A category that the options do not list counts as unknown.
     expect(docsRailGroups(manifest, ["Start"], []).map(group => group.map(candidate => candidate.id))).toEqual([["start"], ["kv", "blob", "reference", "misc"]])
   })
 })
 
 describe("docs groups", () => {
-  // `blob` joins in its `.navigation.yml`, `kv` through the option.
   const grouped = { ...manifest, sections: manifest.sections.map(candidate => candidate.id === "blob" ? { ...candidate, group: "Storage" } : candidate) }
   const groups = [{ title: "Storage", icon: "i-lucide-hard-drive", sections: ["kv"] }]
   const options = { categories, railExclude: ["Reference"], groups }
@@ -141,7 +138,6 @@ describe("docs groups", () => {
     expect(docsSectionGroup(section("kv"), groups)).toBe("Storage")
     expect(docsSectionGroup(grouped.sections.find(candidate => candidate.id === "blob")!, [])).toBe("Storage")
     expect(docsSectionGroup(section("start"), groups)).toBeNull()
-    // The option wins over the file.
     expect(docsSectionGroup({ id: "blob", group: "Storage" }, [{ title: "Files", sections: ["blob"] }])).toBe("Files")
   })
 
@@ -151,19 +147,16 @@ describe("docs groups", () => {
       [["Storage", "i-lucide-hard-drive", ["kv", "blob"]]],
       [["Misc", null, ["misc"]]],
     ])
-    // A group that the option does not list keeps the icon of its first section.
     expect(rail(docsRailEntries(grouped, { ...options, groups: [] }))).toEqual([
       [["Start here", null, ["start"]]],
       [["KV", null, ["kv"]], ["Storage", null, ["blob"]]],
       [["Misc", null, ["misc"]]],
     ])
     expect(docsRailEntry(grouped, options, section("blob"))?.sections.map(candidate => candidate.id)).toEqual(["kv", "blob"])
-    // The rail leaves out excluded categories, so their sections have no rail item.
     expect(docsRailEntry(grouped, options, section("reference"))).toBeNull()
   })
 
   it("keeps a section of an excluded category in its group", () => {
-    // `reference` is in Reference, which the rail leaves out. The group still lists it, after the rail places the group.
     const withReference = [{ title: "Storage", icon: "i-lucide-hard-drive", sections: ["kv", "reference"] }]
     const entries = docsRailEntries(grouped, { ...options, groups: withReference })
     expect(rail(entries)).toEqual([
@@ -177,13 +170,10 @@ describe("docs groups", () => {
   it("counts the sections of a group as one rail item", () => {
     const icons = { rail: {}, sections: {} }
     expect(docsHasRail(manifest, icons)).toBe(true)
-    // start, Storage, and the rest: three items.
     expect(docsHasRail(manifest, icons, [{ title: "Storage", sections: ["kv", "blob"] }, { title: "More", sections: ["reference", "misc"] }])).toBe(false)
-    // A group icon is enough for a rail.
     const plain = { ...manifest, sections: manifest.sections.map(candidate => ({ ...candidate, icon: null })) }
     expect(docsHasRail(plain, icons)).toBe(false)
     expect(docsHasRail(plain, icons, [{ title: "Storage", icon: "i-lucide-hard-drive", sections: ["kv"] }])).toBe(true)
-    // The rail shows the icon of a group's first section, so a later member's icon does not count.
     const lastIcon = { ...plain, sections: plain.sections.map(candidate => candidate.id === "blob" ? { ...candidate, icon: "i-lucide-box" } : candidate) }
     expect(docsHasRail(lastIcon, icons)).toBe(true)
     expect(docsHasRail(lastIcon, icons, [{ title: "Storage", sections: ["kv", "blob"] }])).toBe(false)
@@ -191,15 +181,11 @@ describe("docs groups", () => {
 
   it("lists the category in the sidebar of a section with one page", () => {
     const ids = (found: ReturnType<typeof docsSidebarGroup>) => found && [found.title, found.sections.map(candidate => candidate.id)]
-    // `blob` has only its home page, so its sidebar lists Data, with `kv` and its pages.
     expect(ids(docsSidebarGroup(manifest, section("blob"), []))).toEqual(["Data", ["kv", "blob"]])
-    // `kv` and `start` have pages of their own to list.
     expect(docsSidebarGroup(manifest, section("kv"), [])).toBeNull()
     expect(docsSidebarGroup(manifest, section("start"), [])).toBeNull()
-    // A category of one section, or none, has nothing else to list.
     expect(docsSidebarGroup(manifest, section("reference"), [])).toBeNull()
     expect(docsSidebarGroup(manifest, section("misc"), [])).toBeNull()
-    // A group wins over the category.
     expect(ids(docsSidebarGroup(grouped, grouped.sections.find(candidate => candidate.id === "blob")!, groups))).toEqual(["Storage", ["kv", "blob"]])
   })
 
@@ -222,7 +208,6 @@ describe("docs groups", () => {
 
   it("lists each section of a group as its home page, then its other pages", () => {
     const blocks = docsSidebarSections([section("kv"), section("blob")])
-    // Both sections are in Data, so the list has no category heading.
     expect(blocks.map(block => [block.category, block.sections.map(entry => [entry.section.id, entry.home?.path, entry.groups.map(group => [group.label, group.pages.map(page => page.title)])])])).toEqual([
       [null, [
         ["kv", "/docs/kv", [[null, ["Get started"]], ["Guides", ["Configure KV", "Expire keys"]], [null, ["Server API"]]]],
@@ -241,7 +226,6 @@ describe("docs groups", () => {
   })
 })
 
-// The playground is a small site: no `content/docs/index.md`, two sections without icons, and `guides` has no Overview.
 const small = await createDocsManifest({ dir: resolve(import.meta.dirname, "../../../playground/docs/content"), base: "/docs" })
 const vitehub = await createDocsManifest({ dir: resolve(import.meta.dirname, "../../../docs/content"), base: "/docs" })
 
@@ -309,10 +293,8 @@ describe("docs rail", () => {
     expect(docsHasRail(plain, icons)).toBe(true)
     expect(docsRailEntries(plain, { ...options, groups: [] }).flat()).toHaveLength(4)
     expect(docsHasRail(plain, icons, [], options)).toBe(false)
-    // An excluded section still supplies the displayed icon when a visible member places its group.
     const first = { ...plain, sections: [plain.sections.find(candidate => candidate.id === "reference")!, ...plain.sections.filter(candidate => candidate.id !== "reference")] }
     expect(docsHasRail(first, icons, [{ title: "Storage", sections: ["reference", "kv"] }], options)).toBe(true)
-    // Unknown categories are rendered even when their name appears in railExclude.
     expect(docsHasRail(plain, icons, [], { categories: ["Start", "Data"], railExclude: ["Reference"] })).toBe(true)
   })
 
@@ -326,7 +308,6 @@ describe("docs sidebar", () => {
   it("folds the labeled groups of a section with `fold: true`", () => {
     const fold = (candidate: ReturnType<typeof section>) => docsSidebarGroups(candidate).map(group => [group.label, group.fold])
     expect(fold(section("kv"))).toEqual([[null, false], ["Guides", false], [null, false]])
-    // A group without a heading has nothing to fold.
     expect(fold({ ...section("kv"), fold: true })).toEqual([[null, false], ["Guides", true], [null, false]])
   })
 
@@ -355,7 +336,6 @@ Next: [Expire keys](${site}/raw/docs/kv/ttl.md)
 
 All pages: [llms.txt](${site}/llms.txt)
 `)
-    // Another group shows as one link to its first page.
     const api = docsRawSectionLinks(manifest, "/docs/kv/api", site)
     expect(api).toContain(`- [Guides](${site}/raw/docs/kv/configure.md)\n- [Server API](${site}/raw/docs/kv/api.md) (this page)`)
     expect(api).not.toContain("Expire keys")
@@ -364,7 +344,6 @@ All pages: [llms.txt](${site}/llms.txt)
 
   it("keeps only the index link for a page without other pages beside it", () => {
     const index = "\n<!-- vitehub-docs:section-links -->\nAll pages: [llms.txt](https://docs.example.com/llms.txt)\n"
-    // A section of one page, the docs root, a page outside the base, and an unlisted page.
     for (const path of ["/docs/blob", "/docs", "/about"]) expect(docsRawSectionLinks(manifest, path, "https://docs.example.com")).toBe(index)
     expect(docsRawSectionLinks(manifest, "/docs/kv/draft", "https://docs.example.com")).not.toContain("(this page)")
   })

@@ -10,12 +10,9 @@ import { describe, expect, it } from "vitest"
 const packageRoot = fileURLToPath(new URL("..", import.meta.url))
 const execFileAsync = promisify(execFile)
 
-// Importing vite-hub and constructing plugins must not load analysis or request-time dependencies.
 const deferredPackages = ["typescript", "better-auth", "drizzle-orm", "@libsql/client", "effect", "unimport"]
-// Sandbox initializes auto-import discovery during config resolution, even in an empty project.
 const requestTimePackages = deferredPackages.filter(name => name !== "unimport")
 
-// The probe records every module that Node loads while the config imports `vite-hub` and resolves its Vite plugins.
 const probe = `
 import { registerHooks } from "node:module"
 

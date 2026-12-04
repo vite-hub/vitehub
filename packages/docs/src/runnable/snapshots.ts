@@ -14,7 +14,6 @@ import { isRecord } from "@vite-hub/internal/object"
 
 const SNAPSHOT_CONCURRENCY = 3
 
-/** Runs `snapshot-worker.mjs` and returns its stdout. Its warnings, such as an updated lockfile, go to stderr. */
 function runSnapshotWorker(args: string[]): Promise<string> {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(process.execPath, [resolve(import.meta.dirname, "snapshot-worker.mjs"), ...args], { stdio: ["ignore", "pipe", "inherit"] })
@@ -36,7 +35,6 @@ export interface TutorialSnapshot {
 /** The snapshot of each tutorial, by slug. */
 export type TutorialSnapshots = Record<string, TutorialSnapshot>
 
-/** `snapshots.json`: the snapshots, and the hash of the inputs that they were built from. */
 interface SnapshotsFile {
   inputs: string
   tutorials: TutorialSnapshots
@@ -54,7 +52,6 @@ interface Manifest {
   dependencies: Record<string, string>
   devDependencies: Record<string, string>
   peerDependencies: Record<string, string>
-  /** The peers that `peerDependenciesMeta` marks optional. */
   optionalPeers: Set<string>
 }
 
@@ -92,7 +89,6 @@ export function devServerInDevDependencies(manifest: Manifest): string | undefin
   return command && command in manifest.devDependencies && !(command in manifest.dependencies) ? command : undefined
 }
 
-/** The output line of `snapshot-worker.mjs`. */
 function readWorkerResult(stdout: string): { files: string[], sha256: string, bytes: number, compressed: number } {
   const result: unknown = JSON.parse(stdout.trim().split("\n").at(-1) ?? "")
   if (
@@ -220,14 +216,11 @@ export async function buildTutorialSnapshots(input: {
     return { tutorial, source, local, packages: closure(local) }
   }))
   const plans = allPlans.filter(plan => Object.keys(plan.source.dependencies).length > 0)
-  // The tutorials share most of their workspace packages, so build and pack each package once for all of them.
   const packed = [...new Set(plans.flatMap(plan => plan.packages))]
   if (workspaceRoot && packed.length > 0) {
-    // Include build dependencies (such as the console's CMS), but pack only the runtime closure below.
     const filters = packed.flatMap(name => ["--filter", `${name}...`])
     const vp = resolve(workspaceRoot, "node_modules/.bin/vp")
     if (existsSync(vp)) run(vp, ["run", "--cache", ...filters, "build"], workspaceRoot)
-    // `--if-present` packs a package without a build script as it is.
     else run("pnpm", ["--recursive", ...filters, "run", "--if-present", "build"], workspaceRoot)
   }
   const tarballDir = resolve(workDir, "tarballs")
@@ -253,7 +246,6 @@ export async function buildTutorialSnapshots(input: {
       tarballs[name] = `file:./tarballs/${file}`
     }
 
-    // `legacy-peer-deps` installs no peers, so the required peers of the packed packages become dependencies.
     const peers: Record<string, string> = {}
     for (const name of packages) {
       const { peerDependencies, optionalPeers } = workspace.get(name)!.manifest
@@ -264,7 +256,6 @@ export async function buildTutorialSnapshots(input: {
     const dependencies = resolveDependencies({ ...peers, ...source.dependencies }, input.versions)
     for (const name of local) dependencies[name] = tarballs[name]!
     await writeFile(resolve(work, "package.json"), `${JSON.stringify({ name: source.name, private: true, dependencies, overrides: tarballs }, null, 2)}\n`)
-    // npm refuses `overrides` that touch the optional peers of vite-hub.
     await writeFile(resolve(work, ".npmrc"), "legacy-peer-deps=true\n")
 
     const lockfile = tutorialLockfile(input.fixturesDir, tutorial.fixture)
@@ -275,7 +266,6 @@ export async function buildTutorialSnapshots(input: {
     return { parts: written.files, sha256: written.sha256 }
   }
 
-  // Each snapshot waits on its npm install for most of its time, so a few run at once. Each worker holds its snapshot in memory.
   const results = new Map<string, TutorialSnapshot>()
   const queue = [...plans]
   await Promise.all(Array.from({ length: SNAPSHOT_CONCURRENCY }, async () => {
@@ -283,7 +273,6 @@ export async function buildTutorialSnapshots(input: {
   }))
   await rm(workDir, { recursive: true, force: true })
   const snapshots: TutorialSnapshots = Object.fromEntries(plans.map(plan => [plan.tutorial.slug, results.get(plan.tutorial.slug)!]))
-  // After the build, which can update the lockfiles.
   const file: SnapshotsFile = { inputs: await tutorialSnapshotInputs(input), tutorials: snapshots }
   await writeFile(resolve(outDir, "snapshots.json"), `${JSON.stringify(file, null, 2)}\n`)
   return snapshots

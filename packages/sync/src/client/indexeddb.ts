@@ -1,19 +1,13 @@
-// A small IndexedDB storage for Sync, with no dependency. One database holds every Sync store of the origin: `rows` by
-// [store, key], `meta` by store, `outbox` in insertion order, with the store in `store`, and `results` of actions by
-// mutation id. Each change is one transaction. A store is a route plus a subset, such as
-// `/_vitehub/sync/comments?{"issueId":"i1"}`.
 import { resultLifetime, storageLost } from "./storage.ts"
 
 import type { SyncKey, SyncRow } from "../protocol.ts"
 import type { SyncMeta, SyncQueuedWrite, SyncStorage, SyncStored, SyncWriteResult } from "./storage.ts"
 
 const databaseName = "vitehub-sync"
-// The version of the database format. No format before this one shipped, so a database of another version starts empty.
 const format = 5
 
 interface MetaRecord extends SyncMeta {
   name: string
-  /** The place of the next new row. */
   next: number
 }
 
@@ -29,12 +23,10 @@ type OutboxRecord = SyncQueuedWrite & { store: string }
 interface ResultRecord {
   id: string
   result: unknown
-  /** When the result was stored, in milliseconds since the epoch. */
   at: number
 }
 
 function rowsOf(name: string): IDBKeyRange {
-  // An array key sorts after every string, so this range holds every key of `name`.
   return IDBKeyRange.bound([name], [name, []])
 }
 
@@ -66,7 +58,6 @@ function openDatabase(onLost: () => void): Promise<IDBDatabase> {
         database.close()
         onLost()
       }
-      // A deletion or a newer format in another tab must not wait for this tab to close.
       database.onversionchange = lose
       database.onclose = lose
       resolve(database)
@@ -152,7 +143,6 @@ function createIndexedDBStorage(fallback: () => SyncStorage): SyncStorage {
         if (change.reset || !known) rows.delete(rowsOf(id))
         for (const key of change.delete ?? []) rows.delete([id, key])
         const puts = change.put ?? []
-        // Requests in one transaction run in order, so the last read finishes after every other read.
         const existing = puts.map(([key]) => rows.get([id, key]))
         const finish = () => {
           puts.forEach(([key, row], index) => {
@@ -243,7 +233,6 @@ function createIndexedDBStorage(fallback: () => SyncStorage): SyncStorage {
       const outbox = transaction.objectStore("outbox")
       if (!options?.keepWrites) outbox.clear()
       else {
-        // The writes of an account wait for it. A write made before the first pull has no account.
         const scan = outbox.openCursor()
         scan.onsuccess = () => {
           const cursor = scan.result

@@ -107,8 +107,6 @@ describe("steer concurrency with debounceMs", () => {
     ])
 
     expect(model.doGenerateCalls).toHaveLength(1)
-    // Since #2388 each chat message starts with a readable header that names its message ID.
-    // Two webhooks sent at once reach the burst queue in whichever order their admissions finish.
     const texts = promptUserTexts(model.doGenerateCalls[0]!.prompt)
     expect(texts).toHaveLength(2)
     expect(texts).toEqual(expect.arrayContaining([
@@ -203,7 +201,6 @@ describe("steer concurrency with debounceMs", () => {
     const firstHeld = deferred<void>()
     const writeHeld = deferred<void>()
     const releaseWrite = deferred<void>()
-    // Hold the delivery record of the second update, as a slow State does.
     const setIfNotExists = state.setIfNotExists.bind(state)
     vi.spyOn(state, "setIfNotExists").mockImplementation(async (key, ...rest) => {
       if (key.startsWith("deliveries:source:") && key.includes("8212")) {
@@ -242,7 +239,6 @@ describe("steer concurrency with debounceMs", () => {
       await firstHeld.promise
       const second = webhook(handler, 8_212, "Second")
       await writeHeld.promise
-      // The active run finishes and releases the thread lock while the second delivery record is still being written.
       releaseFirst.resolve()
       await first
       releaseWrite.resolve()

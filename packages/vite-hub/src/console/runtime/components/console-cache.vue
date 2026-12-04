@@ -44,8 +44,6 @@ const props = defineProps<{
 }>();
 
 const toast = useConsoleToast();
-// The prefix and the open key live in the URL, so a reload or a shared link opens the same view.
-// Back and Forward change the URL without the controls, so the entries load again.
 const { key: selectedKey, prefix } = useConsoleQuery({ key: queryText({ history: "replace" }), prefix: queryText({ history: "replace" }) }, {
   onRestore: () => {
     prefixDraft.value = prefix.value;
@@ -59,7 +57,6 @@ const listLoading = ref(true);
 const valueLoading = ref(false);
 const listError = ref<unknown>();
 const valueError = ref<unknown>();
-/** A `cache:read` grant reads the cache, so the page offers no invalidation. */
 const readOnly = ref(false);
 const removeTarget = ref<{ key: string } | { prefix: string }>();
 const removing = ref(false);
@@ -95,7 +92,6 @@ function invalid(what: string): ConsoleRequestError {
   return new ConsoleRequestError(502, `The Console returned an invalid cache ${what}.`);
 }
 
-/** A complete JSON value shows indented. A cut value stays as it came. */
 const readableValue = computed(() => {
   const value = selected.value?.value;
   if (value === undefined || selected.value?.truncated) return value;
@@ -106,7 +102,6 @@ const readableValue = computed(() => {
   }
 });
 
-/** `in 4m 10s` for a future expiry. An expired entry shows a status instead. */
 function expiresIn(iso: string): string | undefined {
   const left = consoleDuration(Date.parse(iso) - Date.now(), { wholeSeconds: true });
   return left ? `in ${left}` : undefined;

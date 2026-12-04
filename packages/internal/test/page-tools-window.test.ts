@@ -158,7 +158,6 @@ describe("page tool window", () => {
     const link = framed!.querySelector<HTMLAnchorElement>("header a")!
     expect([...framed!.querySelector("header")!.children].map(child => child.getAttribute("aria-label") ?? child.localName)).toEqual(["h2", "Open in new tab", "Expand window", "Minimize window"])
     expect([link.href, link.target, link.rel, link.title, link.hidden]).toEqual([href, "_blank", "noopener", "Open in new tab", false])
-    // The window reads the URL again before the link is used, so it follows navigation inside the window.
     href = "http://site.test/_vitehub/schedules?record=weekly"
     link.dispatchEvent(new PointerEvent("pointerdown", { button: 1 }))
     expect(link.href).toBe(href)
@@ -213,7 +212,6 @@ describe("page tool window", () => {
       grip.dispatchEvent(new PointerEvent("pointermove", { clientX: to[0], clientY: to[1], pointerId: 1 }))
       grip.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1 }))
     }
-    // Docked right, the left grip is the far one; at the top end, the bottom grip moves only the bottom side.
     drag("left", [500, 300], [450, 300])
     expect(panel.style.width).toBe("650px")
     drag("bottom", [500, 700], [500, 760])

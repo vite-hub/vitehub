@@ -84,15 +84,11 @@ export function withAgentIdentityOwner<TRuntimeConfig extends AgentRuntimeConfig
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
   context: IdentityRuntimeContext<TRuntimeConfig>,
 ): IdentityRuntimeContext<TRuntimeConfig> {
-  // Every Invocation of an Agent with a github() Channel App gets its forge access. A caller's forge access stays.
   context = withForgeAccess(agent.channels, context)
-  // Only reuse identity for the same Definition. An unnamed child cannot inherit its parent's grants.
   const owner = context[agentIdentityOwner]
   if (owner === agent) return context
-  // A caller outside the host routes, such as a developer route, runs a discovered Agent with its host identity.
   const hostIdentity = owner || context.agentIdentity ? undefined : readDiscoveredAgentIdentity(agent)
   if (hostIdentity) context = { ...context, agentIdentity: hostIdentity }
-  // Keep host discovery separate from the identity minted for Connection access.
   const discovered = hostDiscovered(context)
   context = { ...context, [agentWorkflowDiscovery]: discovered }
   const name = agent.name || readDiscoveredAgentName(agent)
@@ -101,7 +97,6 @@ export function withAgentIdentityOwner<TRuntimeConfig extends AgentRuntimeConfig
   const envIdentity = createAgentEnvIdentity({ ...(!owner ? context.agentIdentity : {}), name }, name, parents)
   return {
     ...context,
-    // Host identity controls routing and attribution; Env authority belongs to the Definition.
     agentIdentity: !owner && context.agentIdentity
       ? createAgentEnvIdentity(context.agentIdentity, name, parents)
       : agent.name ? envIdentity : undefined,
@@ -197,7 +192,6 @@ export async function portableAgentWorkflowInput<CALL_OPTIONS>(input: AgentRunIn
   if (Array.isArray(workflowInput.prompt)) workflowInput.prompt = await portableWorkflowMessages(workflowInput.prompt)
   if (isAgentChannelDeliveryWorkflowBinding(delivery) && isRuntimeObject(delivery.steer) && isRuntimeObject(delivery.steer.lock)) {
     const { lock } = delivery.steer
-    // State adapters may return RPC objects; only the lock fields cross runtimes.
     workflowInput.context = {
       ...workflowInput.context,
       [agentChannelDeliveryWorkflowContextKey]: {
@@ -209,14 +203,10 @@ export async function portableAgentWorkflowInput<CALL_OPTIONS>(input: AgentRunIn
       },
     }
   }
-  // Validate and detach the complete payload before it crosses a durable State
-  // or Workflow boundary. Materializing messages alone would still allow
-  // context and call options to be silently coerced by JSON persistence.
   // SAFETY: cloneWorkflowJsonValue preserves the normalized AgentRunInput shape while rejecting non-JSON values.
   return cloneWorkflowJsonValue(workflowInput) as AgentRunInput<CALL_OPTIONS>
 }
 
-/** The Agent Dev Loop marks the copy of an Agent whose `run` runs a Workspace command instead of the Driver. */
 const workspaceCommandRun = Symbol.for("vitehub.agentWorkspaceCommandRun")
 
 /**

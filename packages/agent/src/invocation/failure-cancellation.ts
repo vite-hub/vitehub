@@ -15,7 +15,6 @@ export function invocationFailureWasCancelled(error: unknown, signal: AbortSigna
     const classifications = invocationFailureCancellation.get(error) ?? new WeakMap<AbortSignal, boolean>()
     const classified = classifications.get(signal)
     if (classified !== undefined) return classified
-    // Journal cleanup may observe a remote request after this failure. Keep its original classification.
     const cancelled = classifyInvocationFailureCancellation(error, signal)
     classifications.set(signal, cancelled)
     invocationFailureCancellation.set(error, classifications)

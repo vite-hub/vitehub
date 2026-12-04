@@ -47,7 +47,6 @@ export interface CommentsAttachmentStore {
   get?: (pathname: string) => Promise<readonly [unknown, Blob | null | undefined]>
 }
 
-/** The media types that a browser may show inline. Every other file downloads. */
 const inlineTypes: readonly string[] = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"]
 
 /** A file to answer, with the headers that keep a browser from running it. */
@@ -157,7 +156,6 @@ export async function can(runtime: Pick<CommentsRuntime, "definition" | "develop
 
 let warned = false
 
-/** Says once per process, in the server log, that signed-in people wait for an `authorize` policy. */
 function warnMissingPolicy(): void {
   if (warned) return
   warned = true
@@ -172,14 +170,12 @@ export function deniedError(runtime: Pick<CommentsRuntime, "definition" | "devel
   return fail(commentsErrorDiagnostics.COMMENTS_R0009({ action }), 403)
 }
 
-/** Whether `user` may mention `person`: `canMention`, else whether `person` may read the thread. */
 async function mayMention(runtime: CommentsRuntime, user: CommentsUser | null, found: CommentUser, target: { thread?: CommentThread, subject?: CommentSubject, gate?: CommentsPolicyGate }): Promise<boolean> {
   const subject = target.subject ?? target.thread?.subject
   const person = { ...found }
   const context = { person, user, ...(target.thread ? { thread: target.thread } : {}), ...(subject ? { subject } : {}) }
   try {
     if (runtime.definition.canMention) return await runtime.definition.canMention(context) === true
-    // The person signed in the same way as the writer, so the writer's gate stands for them.
     return await can(runtime, { action: "read", user: { ...person }, ...(target.thread ? { thread: target.thread } : {}), ...(subject ? { subject } : {}) }, target.gate)
   }
   catch {
@@ -187,7 +183,6 @@ async function mayMention(runtime: CommentsRuntime, user: CommentsUser | null, f
   }
 }
 
-/** Where `@` finds people: `people`, else Auth, else the authors of threads that `reader` may read. */
 function peopleOf(runtime: CommentsRuntime, reader: CommentsUser | null, gate?: CommentsPolicyGate, console?: boolean): CommentsPeople {
   const explicit = runtime.definition.people ?? runtime.users
   if (explicit) return explicit
@@ -203,7 +198,6 @@ export async function suggest(runtime: CommentsRuntime, input: { query: string, 
   const subject = input.subject ?? input.thread?.subject
   const context = { user: input.user, ...(input.thread ? { thread: input.thread } : {}), ...(subject ? { subject } : {}) }
   const found = await peopleOf(runtime, input.user, input.gate, input.console).search(input.query, input.limit * 2, context)
-  // Accents and case do not count, as in the menu, so an app's `search` that finds "José" for "jose" keeps him.
   const needle = foldName(input.query.trim())
   const people: CommentUser[] = []
   for (const person of found) {
@@ -302,7 +296,6 @@ function check<T>(schema: v.GenericSchema<unknown, T>, value: unknown, field: st
   return parsed.output
 }
 
-/** The trimmed text. Empty only with attachments, or on a subject that allows it. */
 function cleanBody(runtime: CommentsRuntime, input: { body: string, attachments: readonly string[], subject: CommentSubject, metadata?: CommentMetadata }): string {
   if (input.body.length > maximumCommentBodyLength) throw fail(commentsErrorDiagnostics.COMMENTS_R0018({ message: `body: Keep a message under ${maximumCommentBodyLength.toLocaleString("en")} characters.` }), 400)
   const trimmed = input.body.trim()
@@ -321,10 +314,6 @@ function newId(prefix: string): string {
   return `${prefix}_${crypto.randomUUID()}`
 }
 
-/**
- * Runs `onComment` before the answer and `onMention` after it, for one saved message. Work that `onComment` gives to
- * `waitUntil` also runs after the answer. A failure is logged and never fails the comment.
- */
 async function announce(runtime: CommentsRuntime, thread: CommentThread, message: CommentMessage | undefined, mentions: CommentUser[], fresh: CommentUser[], options: { comment: boolean, request?: Request, waitUntil?: (task: Promise<unknown>) => void }): Promise<void> {
   if (!message) return
   const { onComment, onMention } = runtime.definition
@@ -422,7 +411,6 @@ export async function createThread(runtime: CommentsRuntime, input: CreateThread
     ...(revision === undefined ? {} : { revision }),
     ...(requestId === undefined ? {} : { requestId }),
   })
-  // A retry won the race: the first call stored the thread and sent its notifications.
   if (created.id !== threadId) return retried(created, input, options.canRead)
   await announce(runtime, created, created.messages[0], mentioned, mentioned, { comment: true, ...(options.request ? { request: options.request } : {}), ...(options.waitUntil ? { waitUntil: options.waitUntil } : {}) })
   await threadChanged(runtime, created)
@@ -476,7 +464,6 @@ export async function replyToThread(runtime: CommentsRuntime, thread: CommentThr
   }
   catch (error) {
     if (error instanceof Error && Reflect.get(error, "code") === "COMMENTS_R0022") {
-      // A retry with the same key won the race: the first call stored the message and sent its notifications.
       const stored = await runtime.store.getById(thread.id)
       const winner = stored?.messages.find(message => message.id === id)
       if (stored && winner) return retriedReply(stored, winner, input.author)
@@ -518,7 +505,6 @@ function decodeBase64(data: string): Uint8Array {
   return bytes
 }
 
-/** Binds an upload to its exact key and bytes, including after a process restart or an app Blob replacement. */
 async function attachmentRecord(key: string, data: Uint8Array): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(data)))
   const sha256 = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("")
@@ -529,7 +515,6 @@ async function attachmentRecord(key: string, data: Uint8Array): Promise<string> 
 export async function storeAttachment(runtime: CommentsRuntime, input: { name: string, type: string, data: Uint8Array | string, subject?: CommentSubject }, user: CommentsUser | null): Promise<CommentAttachment> {
   const type = input.type.toLowerCase().split(";", 1)[0]!.trim()
   if (!attachmentTypes.includes(type)) throw fail(commentsErrorDiagnostics.COMMENTS_R0017({ message: `Comments does not attach files of type ${JSON.stringify(input.type)}.` }), 415)
-  // Base64 takes 4 characters for 3 bytes, so a longer string cannot hold a file under the limit.
   if (typeof input.data === "string" && input.data.length > Math.ceil(maximumAttachmentBytes / 3) * 4) throw fail(commentsErrorDiagnostics.COMMENTS_R0017({ message: "The file is larger than 5 MB." }), 413)
   const data = typeof input.data === "string" ? decodeBase64(input.data) : input.data
   if (data.byteLength > maximumAttachmentBytes) throw fail(commentsErrorDiagnostics.COMMENTS_R0017({ message: "The file is larger than 5 MB." }), 413)
@@ -583,14 +568,12 @@ export async function readAttachment(runtime: CommentsRuntime, key: string, cont
   const { readAttachment: read, storeAttachment: store } = runtime.definition
   let data: Blob | null | undefined
   if (read) data = await read(key, { thread: context.thread, user: context.user ? { ...context.user } : null })
-  // Files that the app's own hook stored are not in the Blob store.
   else if (store) throw fail(commentsErrorDiagnostics.COMMENTS_R0021(), 501)
   else if (runtime.attachments?.get) {
     const match = /^comments\/([\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12})\/\w[\w.-]{0,99}$/.exec(key)
     if (!match) {
       throw fail(commentsErrorDiagnostics.COMMENTS_R0020({ key }), 404)
     }
-    // A pathname convention cannot prove ownership: an app can also put files under comments/.
     const [recordError, record] = await runtime.attachments.get(`comments/${match[1]}/.upload.json`)
     if (recordError) throw recordError
     if (!record || record.size > 1024) {

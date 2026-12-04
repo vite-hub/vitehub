@@ -6,18 +6,14 @@ import { blobDevMaximumListLimit, blobPutRequestBytes } from "./results.ts"
 import type { AnyOperation, OperationDefinition } from "@vite-hub/internal/operations"
 import type { BlobDevDeleteResult, BlobDevGetResult, BlobDevHeadResult, BlobDevListResult, BlobDevMediaResult, BlobDevPutResult, BlobDevVariantsResult } from "./runtime/operations.ts"
 
-// The runtime module imports the Blob storage of the app, which only exists in the Nitro runtime. The operations load
-// it when they run, so the CLI and `vitehub inspect` can list them without it.
 const runtime = () => import("./runtime/operations.ts")
 
 const store = v.optional(v.pipe(v.string(), v.check(name => name.trim() !== "", "Name a store.")))
 const pathname = v.pipe(v.string(), v.nonEmpty("Give the pathname of a blob."))
 
-// Each call is scoped to its store: `"blob"` grants every store, `"blob:media"` only the `media` store.
 const storeAccess = { scope: (input: { store?: string }) => input.store ?? "default", section: "blob" }
 
 function defineBlobOperation<Input extends { store?: string }, Output>(definition: Omit<OperationDefinition<Input, Output>, "scope" | "section" | "user">): OperationDefinition<Input, Output> {
-  // The operations never read the signed-in user.
   return defineOperation({ ...definition, ...storeAccess, user: false })
 }
 
@@ -35,7 +31,6 @@ const list = defineBlobOperation<{ cursor?: string, folded?: boolean, limit?: nu
   name: "blob.list",
   run: async (input, context) => {
     const result = await (await runtime()).runBlobOperation("list", input) as BlobDevListResult
-    // Name only the stores that this access may use.
     return { ...result, stores: result.stores.filter(name => operationAccessAllows(context.access, operationSection(storeAccess, { store: name }))) }
   },
 })

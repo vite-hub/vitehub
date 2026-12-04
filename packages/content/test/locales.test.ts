@@ -44,7 +44,6 @@ async function rejection(promise: Promise<unknown>): Promise<any> {
   throw new Error("Expected the promise to reject.")
 }
 
-/** The bytes of a draft file, as `workspace.stale` reads them. */
 async function draftBytes(workspace: string, path: string): Promise<Uint8Array> {
   const history = useWorkspace(workspace as never, { mode: "write" }).history
   const head = await history.head({ ref: "draft" })
@@ -123,7 +122,6 @@ describe("documents() with locales", () => {
     const source = { path: "docs/en/guide.md", digest: lineageDigest(await draftBytes(workspace, "docs/en/guide.md")) }
     expect(spanish.derivedFrom).toEqual(source)
     expect(await docs.raw("guide", { ref: "draft", locale: "es" })).toMatchObject({ text: expect.stringContaining(`derivedFrom:\n  path: docs/en/guide.md\n  digest: ${source.digest}\n`) })
-    // Workspace lineage reads the same record.
     expect(staleDerivedFiles(new Map([
       ["docs/en/guide.md", await draftBytes(workspace, "docs/en/guide.md")],
       ["docs/es/guide.md", await draftBytes(workspace, "docs/es/guide.md")],
@@ -139,11 +137,9 @@ describe("documents() with locales", () => {
     expect((await docs.status({ locale: "es" })).map(status => [status.id, status.locale, status.state])).toEqual([["guide", "es", "draft"]])
     expect(await docs.status({ locale: "es" })).not.toContainEqual(expect.objectContaining({ translations: expect.anything() }))
 
-    // A save without sourceDigest keeps the derivedFrom of the translation, so a fix does not mark it current.
     await docs.save("guide", { data: { title: "Guía" }, body: "¡Hola!\n" }, { locale: "es" })
     expect(await docs.get("guide", { ref: "draft", locale: "es" })).toMatchObject({ derivedFrom: source })
     expect(await docs.status("guide")).toMatchObject({ translations: { es: "stale" } })
-    // The source digest of the current read marks it current.
     const english = await docs.get("guide", { ref: "draft", locale: "es" })
     await docs.save("guide", { data: { title: "Guía" }, body: "Hola otra vez.\n" }, { locale: "es", sourceDigest: english!.source!.digest })
     expect(await docs.status("guide")).toMatchObject({ translations: { es: "current" } })
@@ -152,27 +148,21 @@ describe("documents() with locales", () => {
   it("records the source version a translation was made from, not the one at save time", async () => {
     const { docs, workspace } = await setup()
     await docs.save("guide", { data: { title: "Guide" }, body: "Version A.\n" })
-    // A translator reads source A from the fallback read.
     const read = await docs.get("guide", { ref: "draft", locale: "es" })
     const a = { path: "docs/en/guide.md", digest: lineageDigest(await draftBytes(workspace, "docs/en/guide.md")) }
     expect(read).toMatchObject({ locale: "en", fallback: true, source: a })
     expect(await docs.get("guide", { ref: "draft" })).toMatchObject({ source: a })
-    // Someone saves source B before the translation of A is saved.
     await docs.save("guide", { data: { title: "Guide" }, body: "Version B.\n" })
     const b = lineageDigest(await draftBytes(workspace, "docs/en/guide.md"))
     const spanish = await docs.save("guide", { data: { title: "Guía" }, body: "Versión A.\n" }, { locale: "es", sourceDigest: read!.source!.digest })
     expect(spanish.derivedFrom).toEqual(a)
     expect(await docs.status("guide")).toMatchObject({ translations: { es: "stale" } })
-    // A read of the translation names the current source, so the caller sees what changed.
     expect(await docs.get("guide", { ref: "draft", locale: "es" })).toMatchObject({ locale: "es", derivedFrom: a, source: { path: a.path, digest: b } })
-    // A typo fix keeps it stale.
     await docs.save("guide", { data: { title: "Guía" }, body: "Versión A, sin errata.\n" }, { locale: "es" })
     expect(await docs.status("guide")).toMatchObject({ translations: { es: "stale" } })
-    // A translation of B marks it current.
     await docs.save("guide", { data: { title: "Guía" }, body: "Versión B.\n" }, { locale: "es", sourceDigest: b })
     expect(await docs.status("guide")).toMatchObject({ translations: { es: "current" } })
 
-    // derivedFrom is Content's to write, and sourceDigest is only for a translation in the lineage form.
     await docs.save("guide", { data: Object.assign({ title: "Guía" }, { derivedFrom: a }), body: "Versión B.\n" }, { locale: "es" })
     expect(await docs.status("guide")).toMatchObject({ translations: { es: "current" } })
     expect(await rejection(docs.save("guide", { data: { title: "Guía" } }, { locale: "es", sourceDigest: read!.digest }))).toMatchObject({ code: "CONTENT_SOURCE_DIGEST_INVALID", message: expect.stringMatching(/source\.digest/) })
@@ -189,14 +179,12 @@ describe("documents() with locales", () => {
       const text = `---\ntitle: Guía\nderivedFrom:\n  path: ${derivedFrom.path}\n  digest: ${derivedFrom.digest}\n---\nHola.\n`
       await history.commit({ ref: "draft", ifHead: head!.id, changes: { put: { "docs/es/guide.md": { content: text } } } })
     }
-    // derivedFrom names another file whose digest matches, so it says nothing about docs/en/guide.md.
     const intro = { path: "docs/en/intro.md", digest: lineageDigest(await draftBytes(workspace, "docs/en/intro.md")) }
     await write(intro)
     expect(await docs.status("guide")).toMatchObject({ translations: { es: "stale" } })
     await docs.save("guide", { data: { title: "Guide" }, body: "Hello again.\n" })
     expect(await docs.status("guide")).toMatchObject({ translations: { es: "stale" } })
 
-    // The same write that names the source locale file of the id is current.
     await write({ path: "docs/en/guide.md", digest: lineageDigest(await draftBytes(workspace, "docs/en/guide.md")) })
     expect(await docs.status("guide")).toMatchObject({ translations: { es: "current" } })
   })
@@ -244,7 +232,6 @@ describe("documents() with locales", () => {
     await content.publish({ collection: "docs" })
     expect(await content.markdown("/docs/guide.md")).toBe("# Guide\n\nHello.\n")
     expect(await content.markdown("/es/docs/guide.md")).toBe("# Guía\n\nHola.\n")
-    // A page without a translation shows the source locale, and so does its copy.
     expect(await content.markdown("/es/docs/intro.md")).toBe("# Intro\n\nStart.\n")
   })
 
@@ -267,7 +254,6 @@ describe("documents() with locales", () => {
     await docs.save("intro", { data: { title: "Intro" } })
     await docs.save("guide", { data: { title: "Guía" } }, { locale: "es" })
     await content.publish({ collection: "docs" })
-    // What a catch-all page does: find the document of the path, read it in the locale of the path, and build the head.
     const page = async (path: string) => {
       const route = await content.resolve(path)
       const document = await docs.get(route!.id, { locale: route!.locale })
@@ -292,7 +278,6 @@ describe("documents() with locales", () => {
     expect(english.head.htmlAttrs).toEqual({ lang: "en" })
     expect(english.head.link).toEqual([{ rel: "canonical", href: "https://example.com/docs/guide" }, ...alternates])
 
-    // Without a translation, the Spanish page shows English, says so in lang, and is canonical to the English page.
     const fallback = await page("/es/docs/intro")
     expect(fallback.document).toMatchObject({ locale: "en", fallback: true, url: "/es/docs/intro", alternates: [{ locale: "en", url: "/docs/intro" }] })
     expect(fallback.head.htmlAttrs).toEqual({ lang: "en" })

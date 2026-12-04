@@ -218,21 +218,14 @@ const collectionDefinition: unique symbol = Symbol.for("vitehub.content.document
 
 interface CollectionDefinitionBase<TFields extends ContentFields> {
   readonly [collectionDefinition]: true
-  /** The collection glob, or the file path of a singleton. A collection with several globs lists them, separated by a comma. */
   readonly path: string
-  /** Every glob of the collection, in definition order, or the file path of a singleton. */
   readonly paths: readonly string[]
   readonly fields: TFields
   readonly format: ContentFormat
-  /** How each document maps to its public URL, when it has one. */
   readonly url?: ContentDocumentUrl<any>
-  /** The Markdown copy of each page for agents, from the `markdown` option. */
   readonly markdown?: (page: ContentDocumentMarkdownPage<any>) => ContentMarkdownCopy | null | Promise<ContentMarkdownCopy | null>
-  /** Whether one session at a time holds the edit lease of a document. */
   readonly editing: { readonly lease: boolean }
-  /** Display name from `label`, when the definition sets one. */
   readonly label?: string
-  /** `titleField` from the definition, when it sets one. */
   readonly titleField?: string
 }
 
@@ -257,7 +250,6 @@ export interface SingletonDefinition<TFields extends ContentFields = ContentFiel
 /** Any entry of `defineContent({ collections })`. */
 export type ContentCollectionDefinition<TFields extends ContentFields = ContentFields> = DocumentsDefinition<TFields> | SingletonDefinition<TFields>
 
-/** Check the fields and give plain Valibot schemas the JSON Schema they lack, so forms and tools see their shape. */
 function definitionFields<TFields extends ContentFields>(helper: string, path: string, fields: TFields): TFields {
   if (Object(fields) !== fields || Array.isArray(fields)) {
     throw contentErrorDiagnostics.CONTENT_DOCUMENTS_FIELDS_INVALID({ problem: `${helper}(${JSON.stringify(path)}) requires fields: a record of Standard Schema validators.` })
@@ -333,7 +325,6 @@ export function documents<const TFields extends ContentFields>(options: Document
 
 const localeTag = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/
 
-/** Check `locales` against the globs: a list of locale tags, and `{locale}` once in the folder part of every glob. */
 function localesOption(display: string, globs: readonly string[], value: unknown): readonly string[] | undefined {
   const where = `documents(${JSON.stringify(display)})`
   if (value === undefined) {
@@ -352,7 +343,6 @@ function localesOption(display: string, globs: readonly string[], value: unknown
       throw contentErrorDiagnostics.CONTENT_DOCUMENTS_LOCALES_INVALID({ problem: `${where} path ${JSON.stringify(glob)} must have {locale} once, as a whole folder before the first wildcard, such as 'docs/{locale}/**/*.md'.` })
     }
   }
-  // Ids are the path below the folder that the globs share, so that folder must include the locale folder.
   const folders = globs.map((glob) => {
     const segments = glob.replace(/^\.?\/+/, "").split("/")
     return segments.slice(0, segments.findIndex(segment => /[*?]/.test(segment))).join("/")
@@ -486,7 +476,6 @@ function editingOptions(helper: string, path: string, editing: unknown): { reado
   return Object.freeze({ lease: lease !== false })
 }
 
-/** Check the `markdown` option: a function, on a definition whose documents have pages. */
 function markdownOption<TOption>(helper: string, path: string, value: TOption | undefined, url: unknown): TOption | undefined {
   if (value === undefined) return
   if (!(value instanceof Function)) throw contentErrorDiagnostics.CONTENT_DOCUMENTS_URL_INVALID({ problem: `${helper}(${JSON.stringify(path)}) markdown must be a function that returns the Markdown copy of a page.` })
@@ -556,7 +545,6 @@ export function isContentCollectionDefinition(value: unknown): value is ContentC
   return value !== null && Object(value) === value && Reflect.get(Object(value), collectionDefinition) === true
 }
 
-// `@vite-hub/content/collections` attaches the Workspace-backed runtime, so the main entry never imports Workspace.
 type ContentCollectionsFactory = (...args: any[]) => any
 const documentsRuntimes = new WeakMap<ContentCollectionDefinition<any>, ContentCollectionsFactory>()
 
@@ -592,8 +580,6 @@ export function optional<TSchema extends StandardSchemaV1>(
   }
 }
 
-// Paths
-
 export interface CompiledDocumentsPath {
   /**
    * Folder before the first wildcard, or of the single file, with a trailing slash, or "" for the Workspace root. With
@@ -628,7 +614,6 @@ function normalizeDefinitionPath(helper: string, path: string, example: string):
   return normalized
 }
 
-/** The folder that every folder in `bases` is inside, with a trailing slash, or "". */
 function commonBase(bases: readonly string[]): string {
   const split = bases.map(base => base.split("/").filter(Boolean))
   const shared: string[] = []
@@ -697,7 +682,6 @@ export function compileSingletonPath(path: string): CompiledDocumentsPath & { pa
   }
 }
 
-/** Whether one glob segment, with `*` and `?`, and another can match the same file or directory name. */
 function segmentsOverlap(left: string, right: string): boolean {
   const queue: Array<[number, number]> = [[0, 0]]
   const seen = new Set<string>()
@@ -707,7 +691,6 @@ function segmentsOverlap(left: string, right: string): boolean {
     if (seen.has(key)) continue
     seen.add(key)
     if (i === left.length && j === right.length) return true
-    // A `*` matches nothing, or one more character of the other side.
     if (left[i] === "*") queue.push([i + 1, j])
     if (right[j] === "*") queue.push([i, j + 1])
     if (i === left.length || j === right.length) continue
@@ -742,8 +725,6 @@ function globsOverlap(left: string, right: string): boolean {
   }
   return walk(0, 0)
 }
-
-// Fields
 
 export type ContentFieldIssue = {
   /** Field name, or undefined for frontmatter that is not a YAML object. */
@@ -805,7 +786,6 @@ export function fieldsJsonSchema(fields: ContentFields): Record<string, unknown>
   const properties: Record<string, unknown> = {}
   const required: string[] = []
   for (const [name, field] of Object.entries(fields)) {
-    // Dates are stored as ISO strings, so a date field projects to a date-time string that forms can edit.
     const schema = standardJsonSchema(field, "input", "draft-2020-12", standardJsonSchemaDateOptions) ?? {}
     delete schema.$schema
     properties[name] = schema
@@ -842,7 +822,6 @@ export function warnUntypedFields(collection: string, schema: Record<string, unk
   }
 }
 
-// A field is optional when its validator accepts a missing value. Async validators count as required.
 function acceptsUndefined(field: ContentField): boolean {
   try {
     const result = field["~standard"].validate(undefined)
@@ -872,14 +851,11 @@ export function comarkJsonSchema(schema: unknown): JsonSchema {
   return result
 }
 
-// Files
-
 export interface ParsedDocumentFile {
   frontmatter: Record<string, unknown>
   body: string
 }
 
-/** YAML output that diffs line by line: block mappings and lists, and long strings kept on one line. */
 const yamlOptions = { lineWidth: 0 } as const
 
 function yamlIssue(cause: unknown, what: string): ContentFieldIssue {
@@ -941,7 +917,6 @@ export function renderDocumentFile(frontmatter: Record<string, unknown>, body: s
   if (format === "json") return `${JSON.stringify(frontmatter, null, 2)}\n`
   if (format === "yaml") return stringifyYaml(frontmatter, yamlOptions)
   const keys = Object.keys(frontmatter).length
-  // A body that starts with a delimiter needs an empty frontmatter block so it is not read back as frontmatter.
   if (!keys && !/^(?:\uFEFF)?---/.test(body)) return body
   return `---\n${keys ? stringifyYaml(frontmatter, yamlOptions) : ""}---\n${body ? `\n${body}` : ""}`
 }

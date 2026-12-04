@@ -8,7 +8,6 @@ export type StandardJsonSchemaDirection = "input" | "output"
 function readOwn(value: unknown, key: string): unknown {
   if (value === null || Object(value) !== value) return
   try {
-    // Zod 4 defines `~standard` lazily on the prototype, so read through the getter instead of own properties.
     return Reflect.get(Object(value), key)
   }
   catch {

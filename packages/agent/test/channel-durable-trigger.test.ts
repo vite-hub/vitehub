@@ -80,7 +80,6 @@ describe("defineChannelTrigger({ durableState: true })", () => {
     expect((await send()).status).toBe(200)
     await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
     expect(seen).toHaveBeenCalledTimes(2)
-    // Each trigger call gets its own transaction() closure (#2618) over the same State and key prefix.
     const [first, replayed] = [seen.mock.calls[0]![0]!, seen.mock.calls[1]![0]!]
     expect(replayed.state).toBe(first.state)
     expect(replayed.keyPrefix).toBe(first.keyPrefix)
@@ -117,7 +116,6 @@ describe("webhooks.stateScope", () => {
     expect((await send()).status).toBe(200)
     await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
     expect(enqueue.mock.calls[0]![0]).toMatchObject({ scope: "webhook:bot-dev:tickets:tickets:" })
-    // The route and the queue replay both bind the Channel State under the declared scope.
     expect(seen.mock.calls.map(([channelState]) => channelState?.keyPrefix)).toEqual([
       "webhook:bot-dev:tickets:tickets:channel-state:",
       "webhook:bot-dev:tickets:tickets:channel-state:",

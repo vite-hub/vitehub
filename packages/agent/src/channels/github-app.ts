@@ -65,7 +65,6 @@ function requiredString(value: unknown, name: string): string {
   return string
 }
 
-/** A Server Env value that can be a number, as text. */
 function envNumberText(value: unknown): string | undefined {
   const plain = unseal(value)
   return typeof plain === "number" ? String(plain) : cleanSecret(plain)
@@ -149,7 +148,6 @@ export async function githubAppInstallationAccess<TRuntimeConfig extends AgentRu
     ?? ("effect" in context ? githubCommandFromEffect(context as AgentChannelDeliveryEffectContext<TRuntimeConfig>)?.installationId : undefined)
     ?? await resolveGithubAppOption(options.installationId, context)
   const forge = await githubAppForge(options, context, configured === undefined || configured === "")
-  // Without an installation, useForge() routes the repository owner, or asks GitHub which installation reaches it.
   const [error, minted] = await forge.token({
     ...(repository ? { repository } : {}),
     ...(configured === undefined || configured === "" ? {} : { installation: requiredNumber(configured, "installationId") }),
@@ -215,7 +213,6 @@ function staticGithubAppWebhookSecret<TRuntimeConfig extends AgentRuntimeConfig>
   return cleanSecret(secret)
 }
 
-/** The registration `secret` of a GitHub App. A static secret is a value, so it goes in a function: a string names a variable. */
 function githubAppWebhookSecretResolver<TRuntimeConfig extends AgentRuntimeConfig>(
   app: true | GitHubAppOptions<TRuntimeConfig>,
 ): AgentWebhookSecret<TRuntimeConfig> {

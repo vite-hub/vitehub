@@ -13,7 +13,6 @@ export const forgeBlockedKey = "forge-quota-blocked-until";
 
 /** The longest provider or forge cooldown. */
 export const maxQuotaCooldownMs: number = 60 * 60_000;
-/** A success removes a strike only this long after the last cooldown ended. */
 const strikeRecoveryMs = 30 * 60_000;
 
 export interface ProviderQuota {
@@ -49,8 +48,6 @@ export function createProviderQuota(store: QuotaStore, cooldownMs: number, now: 
       await store.setMeta(providerBlockedKey, now() + Math.min(cooldownMs * 2 ** (next - 1), maxQuotaCooldownMs));
     },
     async succeeded() {
-      // A few passes still succeed between 429 bursts. Removing a strike for each of them kept
-      // the cooldown at its minimum, so only a success well after the last cooldown counts.
       const current = await strikes();
       if (current > 0 && now() - await blockedUntil() > strikeRecoveryMs) await store.setMeta(providerStrikesKey, current - 1);
     },
@@ -90,7 +87,6 @@ export interface ForgeQuota {
 const forgeStrikesKey = "forge-quota-strikes";
 const forgeLastBlockKey = "forge-quota-last-block";
 const firstForgeCooldownMs = 5 * 60_000;
-/** A block that starts this soon after the previous one counts as a repeat. */
 const forgeRepeatMs = 2 * 60 * 60_000;
 const maxForgeStrikes = Math.ceil(Math.log2(maxQuotaCooldownMs / firstForgeCooldownMs)) + 1;
 
@@ -110,7 +106,6 @@ export function createForgeQuota(store: QuotaStore, now: () => number = Date.now
       const repeated = at - (await store.metaNumber(forgeLastBlockKey) ?? 0) < forgeRepeatMs;
       const strikes = repeated ? Math.min((await store.metaNumber(forgeStrikesKey) ?? 0) + 1, maxForgeStrikes) : 1;
       const escalated = at + Math.min(firstForgeCooldownMs * 2 ** (strikes - 1), maxQuotaCooldownMs);
-      // GitHub's reset time wins when it names one within the longest block. Never shorten a longer block.
       const until = Math.max(current, resetAt !== undefined && resetAt > at && resetAt < at + maxQuotaCooldownMs ? resetAt : escalated);
       await store.setMeta(forgeStrikesKey, strikes);
       await store.setMeta(forgeLastBlockKey, at);

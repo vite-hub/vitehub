@@ -15,7 +15,6 @@ interface NitroAppLike {
   fetch?: unknown
 }
 
-// A small catalog of its own, so the server bundle does not take the whole `vite-hub` catalog for one code.
 const securityDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/development/diagnostics",
   codes: {
@@ -26,7 +25,6 @@ const securityDiagnostics = /*#__PURE__*/ defineDiagnostics({
   },
 })
 
-/** The error for a body over the limit. H3 answers it with 413 and `data.code`. */
 function bodyTooLargeError(limit: number): HTTPError {
   const { name: code, why, fix, docs } = securityDiagnostics.VITE_HUB_REQUEST_BODY_TOO_LARGE({ limit })
   return new HTTPError({ status: 413, statusText: "Content Too Large", message: why, data: { code, fix, docs } })
@@ -42,11 +40,6 @@ function declaredLength(request: Request): number {
   return value && /^\d+$/.test(value) ? Number(value) : 0
 }
 
-/**
- * srvx's `limitRequestBody()` reads `formData()` and `blob()` from a `Response` without the request headers, so a form
- * loses its `multipart/form-data` boundary and `formData()` throws. These two reads keep the headers. The other reads
- * and `body` go to srvx, which counts the bytes.
- */
 function limitBody(request: Request, limit: number): Request {
   const limited = limitRequestBody(request, limit, { createError: bodyTooLargeError })
   if (limited === request) return request
@@ -72,7 +65,6 @@ export function addSecurityHeaders(response: Response, headers: SecurityPolicy["
     return response
   }
   catch {
-    // The headers of a response from `fetch()` or `Response.redirect()` are immutable. Copy the response.
     const copy = new Response(response.body, response)
     for (const [name, value] of missing) copy.headers.set(name, value)
     return copy
@@ -95,7 +87,6 @@ function bufferedNodeRequest(source: NodeServerRequest, body: ArrayBuffer | null
     Object.defineProperties(request, {
       headersDistinct: { get: () => source.headersDistinct },
       trailersDistinct: { get: () => source.trailersDistinct },
-      // Node detaches the parsed request's signal from the keep-alive socket when the response finishes.
       signal: { get: () => source.signal },
     })
   }
@@ -122,7 +113,6 @@ export function installSecurity(nitroApp: NitroAppLike, policy: SecurityPolicy):
     const node = source.runtime?.node
     const live = node?.res
     if (live && headers.length > 0) {
-      // Add missing defaults when the headers are sent, also via `writeHeader()`, so a route can set or remove them first.
       const writeHead = live.writeHead
       live.writeHead = function (...args: unknown[]) {
         for (const [name, value] of headers) {
@@ -148,7 +138,6 @@ export function installSecurity(nitroApp: NitroAppLike, policy: SecurityPolicy):
         const req = bufferedNodeRequest(node.req, body)
         const res = node.res
         if (res) {
-          // Node checks on finish that `res.req` is the request its parser made, so give it back first.
           const parsed = res.req
           Object.defineProperty(res, "req", { value: req })
           res.prependOnceListener("finish", () => Object.defineProperty(res, "req", { value: parsed }))
@@ -165,7 +154,6 @@ export function installSecurity(nitroApp: NitroAppLike, policy: SecurityPolicy):
           ip: source.ip,
           waitUntil: source.waitUntil,
         })
-        // Keep the shared URL used by Nitro request hooks such as trustProxy.
         Object.defineProperty(input, "url", { get: () => source.url })
       }
     }

@@ -45,12 +45,6 @@ function standaloneChannelError(file: string, message: string): Error {
   return agentDiagnostics.AGENT_B0024({ message: `[vitehub] Channel ${file}: ${message}` })
 }
 
-/**
- * Reads the webhook routes of a Channel module without running it. A `defineChannel({ adapter })` from
- * `vite-hub/channels` gets `/_vitehub/channels/<name>`. With a `webhook()` or `stripe()` adapter it receives
- * webhooks without an Agent. Routes include the adapter's `path` and `aliases`, or its Agent `webhooks`
- * registrations, whether one object or an array. Returns undefined for other modules.
- */
 function readStandaloneChannelPaths(file: string, name: string): { inbound: boolean, paths: string[] } | undefined {
   const module = scanSourceFile(file)
   if (module.errors.length) throw standaloneChannelError(file, `cannot parse the module: ${module.errors[0]!.message}`)
@@ -93,7 +87,6 @@ function readStandaloneChannelPaths(file: string, name: string): { inbound: bool
     }
   }
 
-  // Follows local `const` bindings, so `const options = { ... }` reads like an inline object.
   function resolveValue(node: Expression | undefined): Expression | undefined {
     const seen = new Set<string>()
     while (node?.type === "Identifier" && bindings.has(node.name) && !seen.has(node.name)) {
@@ -103,7 +96,6 @@ function readStandaloneChannelPaths(file: string, name: string): { inbound: bool
     return node
   }
 
-  // The last member named `name`, also through spreads of local objects. Undefined when it cannot be read.
   function property(node: Expression | undefined, name: string): Expression | undefined {
     const object = resolveValue(node)
     if (object?.type !== "ObjectExpression") return
@@ -148,8 +140,6 @@ function readStandaloneChannelPaths(file: string, name: string): { inbound: bool
   if (isCall(callee, channelFactories, channelNamespaces, new Set(["defineChannel"]))) {
     const adapter = resolveValue(property(argumentExpression(definition.arguments[0]), "adapter"))
     const inbound = adapter?.type === "CallExpression" && isCall(unwrapExpression(adapter.callee), adapterFactories, channelNamespaces, webhookAdapterFactories)
-    // Hosting ownership and route extraction are separate: every adapter can declare registrations.
-    // All adapter factories take options last, including channelAdapter(kind, options).
     const options = adapter?.type === "CallExpression" ? argumentExpression(adapter.arguments.at(-1)) : adapter
     const webhooks = property(options, "webhooks")
     const registrations = inbound
@@ -192,8 +182,6 @@ export function standaloneChannelWebhookAliases(
   for (const channel of channels) {
     for (const path of channel.paths) {
       const existing = normalized.get(normalizeAliasPath(path))
-      // An explicitly configured alias selects its owner, even when a standalone
-      // Channel happens to declare the same path.
       if (existing) {
         if (aliases[existing.path]) continue
         if (existing.target?.agent === channel.agent && existing.target?.webhook === channel.name) continue

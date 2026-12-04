@@ -55,7 +55,6 @@ async function signUp(definition: AuthDefinition): Promise<string> {
   return response.headers.getSetCookie().map(cookie => cookie.split(";")[0]).filter(pair => !pair?.endsWith("=")).join("; ")
 }
 
-/** Makes the stored session two days old: past the default `updateAge` of one day, five days before it ends. */
 function ageSession(db: Record<string, MemoryRow[]>): Date {
   const expiresAt = new Date(Date.now() + 5 * day)
   db.session![0]!.expiresAt = expiresAt
@@ -70,7 +69,6 @@ function storedExpiry(db: Record<string, MemoryRow[]>): number {
   return new Date(db.session![0]!.expiresAt as Date).getTime()
 }
 
-/** The `Set-Cookie` values that renew the session token for the default `expiresIn` of seven days. */
 function renewals(headers: Headers): string[] {
   return headers.getSetCookie().filter(cookie => /^better-auth\.session_token=[^;]+;/.test(cookie) && /Max-Age=604800/i.test(cookie))
 }
@@ -85,7 +83,6 @@ function deletions(headers: Headers): string[] {
 
 type EventHandler = (event: H3Event & ViteHubContext) => unknown
 
-/** A real H3 2 handler with Standard Context, as the ViteHub Nitro plugin sets it. */
 function serve(handler: EventHandler) {
   const app = defineHandler(async (event) => {
     installStandardContext(event)
@@ -208,7 +205,6 @@ describe("session cookies of guarded requests", () => {
     const middleware = await serve(async event => await access(event) ?? { ok: true })(cookie)
     expect(middleware.status).toBe(200)
     expect(renewals(middleware.headers)).toHaveLength(1)
-    // Middleware cannot see the response of the route, so it asks for the strictest policy.
     expect(middleware.headers.get("cache-control")).toBe("no-store")
 
     ageSession(db)
@@ -225,7 +221,6 @@ describe("session cookies of guarded requests", () => {
     expect(renewals(both.headers)).toHaveLength(1)
 
     ageSession(db)
-    // Like a Blob serve route with `authorize`: it drops the Cache-Control that middleware set and returns its own.
     const blob = await serve(async event => await access(event) ?? withAuthorization(true, () => {
       getStandardContext(event).res.headers?.delete("cache-control")
       return new Response("file", { headers: { "cache-control": "public, max-age=300" } })
@@ -251,7 +246,6 @@ describe("session cookies of guarded requests", () => {
     expect(response.status).toBe(200)
     expect(renewals(response.headers)).toHaveLength(1)
     expect(response.headers.get("cache-control")).toBe("private")
-    // The cookies moved, so a host that also copies `res.headers` does not send them twice.
     expect(getStandardContext(request).res.headers?.getSetCookie()).toEqual([])
     expect(getStandardContext(request).res.headers?.has("cache-control")).toBe(false)
   })
@@ -297,7 +291,6 @@ describe("session cookies of guarded requests", () => {
     const deny = () => {
       throw new HTTPError({ status: 403, message: "Denied." })
     }
-    // Better Auth deletes an ended session from the database, so each request gets its own.
     async function signedIn() {
       const { db, definition } = createStoredAuth()
       return { cookie: await signUp(definition), db, definition }
@@ -315,7 +308,6 @@ describe("session cookies of guarded requests", () => {
     expect(authorized.status).toBe(403)
     expect(renewals(authorized.headers)).toHaveLength(1)
 
-    // A plain Fetch host gets the error, so the cookies stay in `res.headers` of the Standard Context.
     const fetched = await signedIn()
     endSession(fetched.db)
     const request = fetchRequest(fetched.cookie)
@@ -325,10 +317,8 @@ describe("session cookies of guarded requests", () => {
 
   it("sends each cookie once when the route sets it too", async () => {
     const { db, definition } = createStoredAuth({ cookieCache: { enabled: true, maxAge: 300 } })
-    // Without the cookie cache, each read of the session goes to the database and sets `session_data` again.
     const cookie = withoutCookie(await signUp(definition), "better-auth.session_data")
     const auth = getAuthForDefinition(definition)
-    // Like the Console account route: it reads the session itself and sends the cookies of its own read.
     const route = withAuthorization(true, async (input: Request | H3Event) => {
       const request = input instanceof Request ? input : input.req
       const { headers } = await auth.api.getSession({ headers: request.headers, returnHeaders: true })
@@ -352,7 +342,6 @@ describe("session cookies of guarded requests", () => {
     const { db, definition } = createStoredAuth()
     const cookie = await signUp(definition)
     const access = createAuthAccessHandler([{ route: "/private" }], definition)
-    // Like a Blob serve route: H3 drops the middleware headers of an error Response, so the route copies them.
     const notFound = withAuthorization(true, (event: H3Event) => new Response("Blob not found.", {
       headers: new Headers(getStandardContext(event).res.headers),
       status: 404,

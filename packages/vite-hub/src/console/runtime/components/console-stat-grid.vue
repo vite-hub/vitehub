@@ -2,21 +2,11 @@
 import { RollNumber } from "@vite-hub/ui";
 import type { ConsoleStat } from "./console-facts";
 
-/**
- * Numbers and short facts as a grid of label and value, such as the totals of Usage or the size and type of a file.
- * Values use `tabular-nums`, so numbers line up and do not move when they change.
- * - `size="lg"` is for the key numbers at the top of a page: the value is 24px.
- * - The default size is for facts in a detail panel: the value is 13px.
- * - `framed` draws each cell inside one bordered box, for totals that read as one block.
- * The `#label` and `#value` slots replace the text of one cell, for a status dot or a skeleton.
- */
 withDefaults(
   defineProps<{
-    /** Columns on a wide screen. A phone shows two. */
     columns?: 2 | 3 | 4 | 5;
     framed?: boolean;
     items: readonly T[];
-    /** The accessible name of the grid. */
     label?: string;
     size?: "md" | "lg";
   }>(),

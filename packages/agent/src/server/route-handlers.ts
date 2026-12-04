@@ -1,6 +1,3 @@
-// The Agent route handlers that generated host code creates when the server starts. The routes module and `chat` are
-// about 1 MB, so each handler imports them on its first call. The declared webhook paths resolve without them, because
-// the declared webhook middleware runs for every request.
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { setAgentChannelDeliveryWorkflowOwnershipResolver, setAgentChannelDeliveryWorkflowResolver } from "../internal/channel-delivery.ts"
@@ -22,7 +19,6 @@ const routesLoadListeners = new Set<() => void>()
 
 function loadAgentRoutes(): Promise<AgentRoutesModule> {
   if (!routes) {
-    // A failed import, such as during a development rebuild, lets the next request try again.
     routes = import("./routes.ts").catch((error: unknown) => {
       routes = undefined
       throw error
@@ -103,7 +99,6 @@ export function createChannelChatRouteHandler(
   agent: AgentInput<ViteAgentRouteRuntimeContext>,
   options?: AgentChannelChatRouteHandlerOptions,
 ): AgentChannelChatRouteHandler {
-  // Report a Channel route mistake when the host creates the handler, not on its first request.
   resolveAgentChannelChatRouteHandlerOptions(agent, options)
   const load = lazy(module => module.createChannelChatRouteHandler(agent, options))
   return Object.assign(

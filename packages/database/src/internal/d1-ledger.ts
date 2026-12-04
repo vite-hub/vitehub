@@ -3,16 +3,12 @@ import { findRenumbered, matchLedger, matchRecordedNames, nameLedgerTables, toLe
 
 import type { LedgerMigration, NamedMigration } from "./migration-ledger.ts"
 
-// Wrangler's ledger on D1, without the file system: `vitehub database migrate` reads the migrations folder, and a server
-// that migrates on start reads the migrations that its build shipped.
-
 /** Wrangler's default ledger. `wrangler d1 migrations apply` and `vitehub database migrate` share it. */
 export const defaultD1MigrationsTable = "d1_migrations"
 
 /** The file that keeps the Wrangler name of each migration folder. See `listD1Migrations()`. */
 export const d1MigrationNamesFile = "d1-migrations.json"
 
-// Drizzle Kit's ledger. ViteHub used it for D1 HTTP before it used Wrangler's ledger.
 const drizzleMigrationsTable = "__drizzle_migrations"
 
 export type D1Query = (sql: string, params?: unknown[], mode?: "write") => Promise<unknown[]>
@@ -70,7 +66,6 @@ export async function readD1LedgerOf(query: D1Query, migrationsTable: string, fi
     .map(row => readRowValue(row, "name", 0)))
   const applied = new Map<string, string>()
   let listed = new Set<string>()
-  // Ledger names that match no migration, and the table of each.
   const unmatched = new Map<string, string>()
   for (const table of nameTables) {
     if (!tables.has(table)) continue
@@ -81,7 +76,6 @@ export async function readD1LedgerOf(query: D1Query, migrationsTable: string, fi
     for (const name of match.unmatched) unmatched.set(name, table)
   }
   if (tables.has(drizzleMigrationsTable)) {
-    // ViteHub wrote this ledger as Drizzle Kit 0.x did, without `name`, so rows match by time and hash.
     const rows = await query(`SELECT id, hash, created_at FROM ${drizzleMigrationsTable}`)
     const match = matchLedger(rows.map(row => toLedgerRow({
       created_at: readRowValue(row, "created_at", 2),
@@ -120,7 +114,6 @@ export async function applyD1MigrationFiles(
   const insert = (name: string) => `INSERT INTO ${table} (name) VALUES ('${name.replaceAll("'", "''")}');`
   if (!ledger.exists || ledger.adopted.length) {
     await query([
-      // Wrangler creates the same table.
       ...ledger.exists ? [] : [`CREATE TABLE IF NOT EXISTS ${table} (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL);`],
       ...ledger.adopted.map(migration => `INSERT OR IGNORE INTO ${table} (name) VALUES ('${migration.name.replaceAll("'", "''")}');`),
     ].join("\n"), undefined, "write")
@@ -141,7 +134,6 @@ export async function applyD1MigrationFiles(
   }
 }
 
-/** D1's statement splitter needs LF in compound SQL; quoted values and identifiers must retain their bytes. */
 function normalizeSqlLineEndings(sql: string): string {
   let normalized = ""
   let quote: "'" | '"' | "`" | "]" | undefined

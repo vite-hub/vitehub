@@ -88,7 +88,6 @@ const strokeIcon = (path: string) => viteHubPageSvgIcon("0 0 24 24", path, { fil
 const morePath = "M5 12h.01M12 12h.01M19 12h.01"
 const checkPath = "M20 6 9 17l-5-5"
 const turnOffIcon = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49M14.084 14.158a3 3 0 0 1-4.242-4.242M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143M2 2l20 20"/></svg>`
-/** Lucide `log-out`. */
 const signOutIcon = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 17 5-5-5-5M21 12H9M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></svg>`
 
 /** The first letters of the first two words of a name, such as `AL` for `Ada Lovelace`. */
@@ -96,7 +95,6 @@ export function viteHubPageInitials(name: string): string {
   return name.trim().split(/\s+/).slice(0, 2).map(word => [...word][0] ?? "").join("").toLocaleUpperCase()
 }
 
-/** The picture of the person, or their initials when there is none or it does not load. */
 function avatar(account: ViteHubPageAccount): HTMLElement {
   const element = document.createElement("span")
   element.className = "avatar"
@@ -124,7 +122,6 @@ function menuItem(icon: string, text: string): { item: HTMLButtonElement, label:
   return { item, label }
 }
 
-/** The page without the page tools query and the link parameters of tools, so a reload does not load the pill again. */
 function pageWithoutTools(): URL {
   const url = new URL(location.href)
   for (const name of [viteHubPageToolsQuery, ...viteHubPageToolsLinkParams]) url.searchParams.delete(name)
@@ -138,7 +135,6 @@ function pageWithoutTools(): URL {
 export function mountViteHubPageAccount(options: ViteHubPageAccountOptions): ViteHubPageMenu {
   const { account, bar, pill = bar.parentElement, signal } = options
   const shadow = bar.attachShadow({ mode: "open" })
-  // The motion layer watches the states inside the segment, such as its menu button.
   signal.addEventListener("abort", installMotion(shadow, viteHubPillMotion), { once: true })
   const style = document.createElement("style")
   style.textContent = styles
@@ -276,7 +272,6 @@ function wireMenu(options: { menu: HTMLElement, button: HTMLButtonElement, pill:
     return root instanceof ShadowRoot || root instanceof Document ? root.activeElement : null
   }
   const items = () => [...menu.querySelectorAll<HTMLButtonElement>("[role^=menuitem]")].filter(item => !item.hidden)
-  // Place the menu next to the pill, toward the page, then clamp its measured width on horizontal docks once it shows.
   const dock = () => pill?.getAttribute("edge") ?? "bottom"
   const place = (edge: string) => {
     const width = document.documentElement.clientWidth
@@ -321,7 +316,6 @@ function wireMenu(options: { menu: HTMLElement, button: HTMLButtonElement, pill:
     options.beforeOpen?.()
     const edge = dock()
     place(edge)
-    // The menu shows right after this event, and before the next frame.
     requestAnimationFrame(() => clamp(edge))
   }, { signal })
   menu.addEventListener("toggle", (event) => {
@@ -346,14 +340,11 @@ function wireMenu(options: { menu: HTMLElement, button: HTMLButtonElement, pill:
       event.preventDefault()
       list[(next + list.length) % list.length]?.focus()
     }
-    // The browser closes the menu on Escape. The page's own Escape keys, such as the one that leaves comment mode, do
-    // not see it.
     else if (event.key === "Escape") event.stopPropagation()
     else if (event.key === "Tab") close()
   }, { signal })
 
   if (pill) {
-    // The pill sets `edge` again each time it measures itself, so only a new value counts.
     const watched = new MutationObserver((records) => {
       if (records.some(record => record.oldValue !== pill.getAttribute(record.attributeName ?? ""))) close()
     })

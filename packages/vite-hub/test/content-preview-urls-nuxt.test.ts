@@ -16,7 +16,6 @@ import type { AddressInfo } from "node:net"
 
 const page = (title: string) => `---\ntitle: ${title}\n---\n[Next](/next)\n`
 
-/** Sends the GitHub requests of the built server to the fake GitHub of the test, with the original URL in a header. */
 const githubFetch = `
 const target = process.env.FAKE_GITHUB_URL
 const fetch = globalThis.fetch
@@ -36,7 +35,6 @@ async function writeFiles(root: string, files: Array<[string, string]>): Promise
   }
 }
 
-/** The fields of a Nuxt page that tell where its links, data requests, and assets go. */
 function read(html: string) {
   return {
     title: /<h1>([^<]*)<\/h1>/.exec(html)?.[1],
@@ -55,7 +53,6 @@ describe("Content preview URLs in a built Nuxt app", () => {
     fake.branch("feat/open", "main")
     fake.commit("feat/open", { "guide.md": page("Guide on feat/open"), "next.md": page("Next on feat/open") })
     const pull = fake.openPull("feat/open", "main", "Same repository")
-    // A branch without a pull request is private: only a signed link opens it.
     fake.branch("feat/private", "main")
     fake.commit("feat/private", { "guide.md": page("Guide on feat/private"), "next.md": page("Next on feat/private") })
     const github = createServer(async (incoming, outgoing) => {
@@ -138,19 +135,14 @@ describe("Content preview URLs in a built Nuxt app", () => {
           expect(response.status, path).toBe(200)
           return read(await response.text())
         }
-        // The page renders at its production path. The Nuxt base is the preview prefix, so the client router reads the
-        // same path, the link to the next page stays in the preview, and `$fetch` sends data requests to the prefix.
-        // Build assets stay at the app root: they are the same files for every ref, and a host CDN serves them there.
         const preview = await get(`/pr/${pull}/guide`)
         expect(preview).toMatchObject({ title: "Guide on feat/open", route: "/guide", next: `/pr/${pull}/next`, baseURL: `/pr/${pull}/` })
         expect(preview.markdown).toBe(`/pr/${pull}/next`)
         expect(preview.assets.length).toBeGreaterThan(0)
         for (const asset of preview.assets) expect(asset).toMatch(/^\/_nuxt\//)
-        // A data request from the client, under the prefix, reads the ref.
         const data = await server.fetch(`/pr/${pull}/api/page?path=/next`)
         expect(await data.json()).toMatchObject({ title: "Next on feat/open" })
 
-        // Production pages keep the app base, also while preview requests run at the same time.
         const pages = await Promise.all(Array.from({ length: 12 }, async (_, index) => index % 2 ? { preview: true, page: await get(`/pr/${pull}/guide`) } : { preview: false, page: await get("/guide") }))
         for (const { preview, page } of pages) {
           expect(page).toMatchObject(preview
@@ -158,14 +150,12 @@ describe("Content preview URLs in a built Nuxt app", () => {
             : { title: "Guide", next: "/next", baseURL: "/" })
         }
 
-        // A signed link opens the private branch. Its token reaches the page's own requests as a cookie below the prefix.
         const prefix = "/tree/feat/private/-"
         const { token } = await (await server.fetch("/sign", { method: "POST" })).json() as { token: string }
         const signed = await server.fetch(`${prefix}/guide?vitehub-content-token=${token}`)
         expect(read(await signed.text())).toMatchObject({ title: "Guide on feat/private", next: `${prefix}/next`, baseURL: `${prefix}/` })
         const cookie = signed.headers.get("set-cookie")!.split(";", 1)[0]!
         expect(await (await server.fetch(`${prefix}/api/page?path=/next`, { headers: { cookie } })).json()).toMatchObject({ title: "Next on feat/private" })
-        // Without the cookie, the request reaches the app unchanged, as for any unknown path, and the branch stays private.
         expect(await (await server.fetch(`${prefix}/api/page?path=/next`)).text()).not.toContain("on feat/private")
 
         if (browserChecks) {
@@ -185,7 +175,6 @@ describe("Content preview URLs in a built Nuxt app", () => {
   }, 300_000)
 })
 
-/** Chromium opens a preview, hydrates, and follows router and Markdown links under the prefix. */
 async function expectBrowserStaysInPreview(server: { port: number }, prefix: string, query: string, branch: string): Promise<void> {
   const { chromium } = await import("playwright-core")
   const browser = await chromium.launch()

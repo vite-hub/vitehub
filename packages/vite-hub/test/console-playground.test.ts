@@ -6,7 +6,6 @@ import type { Plugin } from "vite"
 import { requestConsole } from "../src/console/runtime/client/request.ts"
 import { operationRpcBody, operationRpcFetch, operationRpcRequest, operationRpcResult } from "../../internal/test-utils/operation-rpc.ts"
 
-// The playground is outside this package's TypeScript project, so load its real module at test time.
 const { callConsoleFixture, consoleMockRPC } = await vi.importActual<{
   callConsoleFixture: (origin: string, payload: unknown, cookie?: string) => Promise<unknown>
   consoleMockRPC: () => Plugin
@@ -96,7 +95,6 @@ it("lists simulated and real Channels, and serves the chat page of a simulated o
     ["discord", true, "/_vitehub/agents/release-engineer/webhooks/discord"],
     ["telegram", false, undefined],
   ])
-  // A simulated Channel has no provider history, so it has no warning about the provider window.
   expect(listed.value.channels.map(entry => entry.retention.warning)).toEqual([undefined, undefined, undefined])
 
   const { channelSimulatorPages } = await vi.importActual<{ channelSimulatorPages: () => Plugin }>("../../../playground/console/channels-fixture.ts")
@@ -252,14 +250,12 @@ it("serves the MCP client from a stateful fixture, with sign-in and Run as", asy
     ["docs.example.com/mcp", "none", "connected"],
   ])
 
-  // Run as: the same call through two accounts sees different private accounts.
   const finances = async (id: string) => JSON.stringify((await call("mcp-client.call", { arguments: { scope: "household" }, id, tool: "get_finances" })).value.result)
   expect(await finances("mcp_maxi")).toContain("Maxi savings")
   expect(await finances("mcp_lucia")).toContain("Lucía card")
   expect(await finances("mcp_lucia")).not.toContain("Maxi savings")
   expect((await call("mcp-client.items", { id: "mcp_sam", kind: "tools" })).ok).toBe(false)
 
-  // Sign in as someone else: the fixture sends the browser to the callback page, which finishes the sign-in.
   const started = await call("mcp-client.connect", { prompt: "login", server: "/mcp" })
   const callback = new URL(String(started.value.authorizationUrl))
   expect(callback.pathname).toBe("/_vitehub/mcp-client/callback")
@@ -291,7 +287,6 @@ it.each([
   [{ host: "playground.trycloudflare.com", "x-forwarded-proto": "https" }, "https://playground.trycloudflare.com"],
   [{ host: "localhost:5173", "x-forwarded-host": "playground.trycloudflare.com, proxy.internal", "x-forwarded-proto": "https, http" }, "https://playground.trycloudflare.com"],
 ])("uses the browser-visible MCP origin for %j", async (headers, origin) => {
-  // A local visit before sharing the server must not leak local connection URLs into the public fixture.
   await callConsoleFixture("http://localhost:5173", { operation: "mcp-client.list" })
   const overview = await playgroundRpcRequest(headers, { operation: "mcp-client.list" })
   expect(overview).toMatchObject({ ok: true, value: { servers: [

@@ -318,8 +318,6 @@ it("shares one directory read registration across parallel reads", async () => {
   const files = await Promise.all(paths.map(path => store.readFile(path)))
 
   expect(files).toMatchObject(paths.map(path => ({ path, content: new TextEncoder().encode(path) })))
-  // Each unshared read registers and later unregisters through the gate, so
-  // one attempt per read or more means parallel reads still contend for it.
   expect(gateAttempts.get(gate("docs"))).toBeLessThan(paths.length)
   expect(gateAttempts.get(gate("docs/guide"))).toBeLessThan(paths.length)
   const locks = await readdir(join(root, ".vitehub/locks"))
@@ -338,8 +336,6 @@ it("lets a cross-process writer drain a shared lease before later reads", async 
   const first = store.readFile(paths[0]!)
   await reading
 
-  // An independent writer takes the filesystem gate without pendingWriters
-  // in this process, then waits for the existing reader marker to drain.
   const writerGate = gate("docs")
   await mkdir(writerGate)
   let completed = false
@@ -458,8 +454,6 @@ it("keeps the original read deadline when a writer races admission", async () =>
   const started = Date.now()
   const reading = store.readFile(paths[0]!).then(() => undefined, error => error as Error)
   await probe
-  // The reader has spent nearly its full budget before a second writer wins
-  // the gate between the absence probe and the serialized admission attempt.
   const now = vi.spyOn(Date, "now").mockImplementation(() => Date.prototype.getTime.call(new Date()) + 9_900)
   await mkdir(writerGate)
   let watchdog!: ReturnType<typeof setTimeout>

@@ -31,7 +31,6 @@ describe("sandbox check across separate application and runner environments", ()
     await Promise.all(
       [runnerHome, runnerTmp, runnerBin, applicationTmp].map((path) => mkdir(path)),
     );
-    // Login shells read this after the system profile, which may replace PATH.
     await writeFile(join(runnerHome, ".profile"), `export PATH='${runnerBin}':"$PATH"\n`);
     await writeFile(
       join(runnerBin, "codex"),
@@ -155,7 +154,6 @@ process.once("SIGTERM", async () => { await server.close(); process.exit(0) })
     expect(withCredentials).not.toHaveProperty("credentialEnvironment");
     for (const observation of [withoutCredentials, withCredentials]) {
       expect(observation.cwd.startsWith(`${runnerTmp}/vitehub-sandbox-check.`)).toBe(true);
-      // The check ends its SSH connection, then the runner removes the workspace. The CLI does not wait for the runner.
       await vi.waitFor(
         async () => {
           await expect(stat(observation.cwd)).rejects.toMatchObject({ code: "ENOENT" });

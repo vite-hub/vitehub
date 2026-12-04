@@ -6,7 +6,6 @@ type DatabaseHooks = NonNullable<BetterAuthOptions["databaseHooks"]>
 type UserCreateBefore = NonNullable<NonNullable<NonNullable<DatabaseHooks["user"]>["create"]>["before"]>
 type EndpointContext = Parameters<ValidateUserInfo>[1]
 
-// Better Auth checks a new OAuth user with `validateUserInfo` and then creates it, in the same endpoint context.
 const pendingUserIds = new WeakMap<object, string>()
 
 /** The user ID of one provider account: the first 32 hex digits of SHA-256 over the provider ID and the account ID. */
@@ -16,10 +15,8 @@ export async function statelessUserId(providerId: string, accountId: string): Pr
   return Array.from(digest.slice(0, 16), byte => byte.toString(16).padStart(2, "0")).join("")
 }
 
-/** The account ID that Better Auth stores for this provider profile, from the provider's own `accountSubject`. */
 async function accountSubject(context: EndpointContext, providerId: string, profile: Record<string, unknown>): Promise<string | undefined> {
   const provider = context.context.socialProviders.find(candidate => candidate.id === providerId)
-  // Every built-in provider reads the subject from the profile only. Better Auth does not pass the tokens here.
   const subject = await provider?.accountSubject({ profile, tokens: {} })
   return subject === undefined || subject === null || String(subject).trim() === "" ? undefined : String(subject)
 }

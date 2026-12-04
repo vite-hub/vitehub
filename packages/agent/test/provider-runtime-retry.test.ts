@@ -2,8 +2,6 @@ import { describe, expect, it, vi } from "vitest"
 
 import { codexDriver, defineAgent } from "../src/index.ts"
 
-// The provider runtime fails to load once, and then fails to create one adapter, as an import or a provider SDK can
-// fail once during a development rebuild.
 const provider = vi.hoisted(() => ({ adapterFailures: 0, importFailures: 1 }))
 
 vi.mock("#vitehub/agent/provider-agent", () => {

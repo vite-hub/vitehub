@@ -19,16 +19,13 @@ export function requirePrimitive(context: AgentCapabilityContext, name: string):
   return handle
 }
 
-// Checks the definition against its input and output types, then returns the erased type that tool sets store.
 export function defineInternalTool<TInput = unknown, TOutput = unknown>(
   tool: AgentToolDefinition<TInput, TOutput>,
 ): AgentToolDefinition {
   if (!tool || typeof tool !== "object") {
-    // Internal invariant: only ViteHub Capabilities call defineInternalTool(), always with a tool object.
     throw new TypeError("[vitehub] tool definitions must be objects.")
   }
   if (!tool.name || typeof tool.name !== "string") {
-    // Internal invariant: only ViteHub Capabilities call defineInternalTool(), always with a validated tool name.
     throw new TypeError("[vitehub] tool definitions require a tool name.")
   }
   // SAFETY: The runtime validation above ensures the erased definition has a valid tool shape.

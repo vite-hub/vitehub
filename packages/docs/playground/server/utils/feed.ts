@@ -9,7 +9,6 @@ export interface FeedItem {
 
 const escape = (value: string) => value.replace(/[&<>"']/g, character => `&#${character.charCodeAt(0)};`)
 
-/** An RSS 2.0 feed of published documents. */
 export function rss(feed: { title: string, path: string, description: string, items: FeedItem[] }): Response {
   const items = feed.items.map(item => [
     "<item>",

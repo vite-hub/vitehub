@@ -16,7 +16,6 @@ const packageRoot = fileURLToPath(new URL("..", import.meta.url))
 
 describe("Nuxt production Node Database runtime", () => {
   it("bundles request middleware without a direct Database dependency", async () => {
-    // Stay outside the checkout so the generated import cannot find workspace dependencies.
     const root = await mkdtemp(resolve(packageRoot, "../../../.vitest-nuxt-stats-"))
     const hooks: Array<(config: Record<string, unknown>) => Promise<void> | void> = []
     try {
@@ -77,7 +76,6 @@ describe("Nuxt production Node Database runtime", () => {
       for (const hook of hooks) await hook(config)
       expect(config.exportConditions).toEqual(["node"])
       const runtime = config.alias["@vite-hub/database/runtime/registry"]
-      // Nuxt CLI clears buildDir after ready() and nitro:config, before compiling.
       await rm(join(root, ".nuxt"), { recursive: true, force: true })
       await expect(readFile(runtime!, "utf8")).resolves.toContain("return createUseDatabase(databases, Object.keys(configured()))(name)")
 
@@ -103,7 +101,6 @@ describe("Nuxt production Node Database runtime", () => {
         plugins: [{
           name: "node-file-imports",
           setup(plugin) {
-            // Nitro accepts file URLs. Resolve source .js imports to .ts when testing the unpacked owner.
             plugin.onResolve({ filter: /^file:\/\// }, args => plugin.resolve(fileURLToPath(args.path), {
               kind: args.kind,
               resolveDir: args.resolveDir,

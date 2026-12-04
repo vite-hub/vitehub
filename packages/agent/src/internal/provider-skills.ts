@@ -100,7 +100,6 @@ export async function selectProviderSkills(input: {
     if (!name || name === ".." || rest.includes("..")) {
       throw invariantError("discovery and agentWithSkills() put every colocated Skill under .agents/skills/<name>")
     }
-    // Discovery includes root documentation, which does not belong to a Skill.
     if (!rest.length) continue
     const files = owned.get(name) ?? new Map<string, string | Uint8Array>()
     files.set(rest.join("/"), source.content)
@@ -147,7 +146,6 @@ export async function materializeProviderSkills(skills: Map<string, ProviderSkil
       await symlink(skill.directory, target, "dir")
     }
     catch (error) {
-      // Windows may deny directory symlinks without Developer Mode or elevation.
       if (!isRuntimeRecord(error) || (error.code !== "EPERM" && error.code !== "EACCES")) throw error
       await cp(skill.directory, target, { recursive: true })
     }

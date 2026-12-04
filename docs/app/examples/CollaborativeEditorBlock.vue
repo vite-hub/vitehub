@@ -2,8 +2,6 @@
 import type { ConnectionStatusValue, SyncStatusValue } from "@vite-hub/ui";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 
-// A synthetic room. In an application, `people`, `status`, `synced`, and `history` come from useRealtimeTiptap(), and
-// the carets come from RealtimeCaret in its extensions.
 const people = [
   { color: "#E11D48", id: "ana", name: "Ana Ruiz" },
   { color: "#2563EB", id: "ben", name: "Ben Ito" },
@@ -21,7 +19,6 @@ let typing: ReturnType<typeof setInterval> | undefined;
 let saved: ReturnType<typeof setTimeout> | undefined;
 let joined: ReturnType<typeof setTimeout> | undefined;
 
-// Ben types while the room is connected. His keystrokes reach the room; nothing reaches the Workspace until a save.
 function startTyping() {
   clearInterval(typing);
   typing = setInterval(() => {
@@ -31,7 +28,6 @@ function startTyping() {
   }, 90);
 }
 
-// In an application, `history.checkpoint()` saves; `history.pending` is true until it settles.
 function save() {
   saving.value = true;
   clearTimeout(saved);
