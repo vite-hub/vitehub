@@ -3,6 +3,15 @@ export function codexConfigArg(key: string, value: string): string {
   return `-c "${`${key}=${value}`.replace(/["\\$`]/g, "\\$&")}"`
 }
 
+/**
+ * The Codex options of `codexDriver({ isolated: true })`: the host features and the bundled Skills are off. A
+ * `features.<name>` override does not fail on a Codex version that does not know the feature, as `--disable` does.
+ */
+export const codexIsolatedLaunchArgs = [
+  ...["plugins", "remote_plugin", "apps", "browser_use", "computer_use", "image_generation"].map(feature => codexConfigArg(`features.${feature}`, "false")),
+  codexConfigArg("skills.bundled.enabled", "false"),
+].join(" ")
+
 export function codexLaunchArgs(options: { reasoningEffort?: string, reasoningSummary?: string }): string | undefined {
   const values = [
     options.reasoningEffort && ["model_reasoning_effort", options.reasoningEffort],
