@@ -222,10 +222,129 @@ Each result shows the variant name.
 To change Workspace context, custom `driver.run`, or host configuration, use a
 separate Agent Definition.
 
+## Evaluate a coding agent without an app
+
+You can evaluate a Codex Driver in a folder that has no app: no
+`vite.config.ts` and no `nuxt.config.ts`. This is like a script that runs
+`codex exec` in a temporary folder, but the Eval keeps the Driver, the
+Workspace, the Skills, and the MCP servers of a real Agent Definition.
+
+```txt
+codex-eval/
+  package.json
+  agent.ts
+  eval.ts
+  mcp-server.mjs
+  workspace/
+    notes.md
+    .agents/
+      skills/
+        codewords/
+          SKILL.md
+```
+
+Install ViteHub, the Eval runner, and the MCP client:
+
+```bash [Terminal]
+pnpm add -D vite-hub evalite vitest @ai-sdk/mcp
+```
+
+Define the Agent next to the Eval:
+
+```ts [agent.ts]
+import { fileURLToPath } from 'node:url'
+import { Experimental_StdioMCPTransport } from '@ai-sdk/mcp/mcp-stdio'
+import { codexDriver, defineAgent } from 'vite-hub/agent'
+import { mcp, skills } from 'vite-hub/agent/capabilities'
+import { cliproxy } from 'vite-hub/gateways'
+import { glob } from 'vite-hub/workspace'
+
+export default defineAgent({
+  driver: codexDriver({
+    gateway: cliproxy(),
+    isolated: true,
+    model: 'gpt-5.5',
+    permissions: 'allow-edits-unattended',
+  }),
+  workspace: {
+    sources: {
+      files: { mount: '', source: glob({ include: ['**/*', '.agents/**/*'] }) },
+    },
+  },
+  capabilities: [
+    skills({ path: '.agents/skills/codewords' }),
+    mcp({
+      servers: {
+        fixture: () => ({
+          transport: new Experimental_StdioMCPTransport({
+            command: process.execPath,
+            args: [fileURLToPath(new URL('./mcp-server.mjs', import.meta.url))],
+          }),
+        }),
+      },
+    }),
+  ],
+})
+```
+
+- `isolated: true` gives each run an empty Home. The host Codex config,
+  MCP servers, plugins, and Skills do not load. Read
+  [Run Codex in isolation for evals](/docs/agents/agent-drivers#run-codex-in-isolation-for-evals).
+- `permissions: 'allow-edits-unattended'` lets Codex edit files and call
+  tools without an approval prompt. With the default `'ask'`, the run waits
+  for an approval that no one gives.
+- The `glob()` Source copies the `workspace/` folder next to `agent.ts`
+  into the Workspace root. Codex starts in a copy of the Workspace. Without
+  an app, ViteHub does not add the `workspace/` files for you.
+- Codex finds the Skill in `.agents/skills/` of its working directory.
+  `skills()` checks that the Skill is there before the run starts.
+- `mcp()` starts the MCP server for each run and gives its tools to Codex.
+
+Compare the Agent with and without the MCP server:
+
+```ts [eval.ts]
+import { defineEval, textContains } from 'vite-hub/agent/eval'
+
+export default defineEval({
+  scenarios: [
+    {
+      name: 'reports the code words',
+      input: { prompt: 'What are the code words?', timeout: 300_000 },
+      scorers: [textContains('ORCHID-47'), textContains('TANGO-19')],
+    },
+  ],
+  variants: [
+    { name: 'baseline' },
+    {
+      name: 'no-mcp',
+      capabilities: base => base.filter(capability => capability.id !== 'mcp'),
+    },
+  ],
+})
+```
+
+Run it in the folder:
+
+```bash [Terminal]
+pnpm vitehub agent eval eval.ts --test-timeout 600000
+```
+
+- The scenario `timeout` stops a Codex run that does not end.
+- `--test-timeout` gives each Eval case the time to finish. The default is
+  30 seconds, which is too short for most coding tasks.
+- To score a variant by its name, write a custom scorer that reads
+  `observation.variant`, for example `callsTool('mcp_fixture_get_code_word')`
+  for `baseline` only.
+
+Without a Vite or Nuxt config, `vitehub agent eval` uses the default runner
+options and finds the Eval files in the current folder. To set other
+defaults, add a config as in [Configure the runner](#configure-the-runner).
+
 ## Configure the runner
 
 ViteHub finds `*.eval.ts`, `*.eval.mts`, `*.eval.tsx`, and folder `eval.*`
-files. `vitehub agent eval` exists only when there is at least one Eval file.
+files. In an app, `vitehub agent eval` exists only when there is at least one
+Eval file.
 Set defaults for every run in `vitehub({ agent: { eval } })`:
 
 ::tabs{sync="framework"}
@@ -294,8 +413,8 @@ export default defineConfig({
 :::
 ::
 
-For one run, use `--watch`, `--threshold <score>`, `--output <path>`,
-`--hide-table`, or `--no-cache`. A flag overrides the default.
+For one run, use `--watch`, `--threshold <score>`, `--test-timeout <ms>`,
+`--output <path>`, `--hide-table`, or `--no-cache`. A flag overrides the default.
 
 ## Score product behavior
 

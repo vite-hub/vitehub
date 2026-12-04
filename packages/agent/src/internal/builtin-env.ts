@@ -44,6 +44,7 @@ function isMissingModule(error: unknown): boolean {
   const message = error instanceof Error ? error.message : ""
   if (code === "ERR_MODULE_NOT_FOUND") return /^Cannot find (?:package|module) ['"]#vitehub\/env\/server['"]/.test(message)
   if (code === "ERR_PACKAGE_IMPORT_NOT_DEFINED") return /^Package import specifier ["']#vitehub\/env\/server["'] is not defined/.test(message)
+  if (/^Missing "#vitehub\/env\/server" specifier in /.test(message)) return true
   return /(?:cannot find (?:package|module)|failed to (?:resolve|load)(?: (?:module|url))?|no such module|missing (?:module|package))\s+(?:["']#vitehub\/env\/server["']|#vitehub\/env\/server(?=\s|\(|$))/i.test(message)
 }
 
