@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises"
 import { asSchema, type ToolSet } from "ai"
 
 import type { McpEvalCase, McpEvalCaseKind, McpEvalCaseStatus } from "./grade.ts"
+import type { McpEvalTokens } from "./mcp-ok.ts"
 import { isRecord } from "@vite-hub/internal/object"
 
 export interface McpEvalRunCase {
@@ -35,6 +36,8 @@ export interface McpEvalRun {
   cases: McpEvalRunCase[]
   usage: McpEvalRunUsage
   toolCalls: number
+  /** The SHA-256 of `results.jsonl`, to match samples to this run even if this file is renamed. */
+  resultsHash?: string
   /** The fewest input tokens of a first model step: the system prompt, the tool list, and the shortest case prompt. */
   fixedTokens?: number
   size?: McpEvalSize
@@ -51,6 +54,8 @@ export interface McpEvalSize {
   chars: number
   instructionsChars: number
   tools: Record<string, number>
+  /** Estimated Claude tokens for the raw `tools/list` and instructions, from is-mcp-ok. Older `size.json` files omit this. */
+  tokens?: McpEvalTokens
 }
 
 export async function measureSize(tools: ToolSet, instructions: string | undefined, surface: string): Promise<McpEvalSize> {

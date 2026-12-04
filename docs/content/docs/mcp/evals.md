@@ -94,7 +94,7 @@ The output folder has five files:
 
 - `results.jsonl`: one line for each sample, with each tool call, its arguments, the size of its result in characters, the checks, the final text, and the token usage with cache tokens. An executed call also has `ms`, the time the server took to answer, and `isError`. Each sample has `ms`, from the prompt to the final text, and `mcpMs`, the time in which at least one call waited for the server.
 - `tools.json`: the raw `tools/list` result.
-- `size.json`: the characters the model reads, in total and for each tool: the server instructions, and the name, description, and input schema of each tool. Output schemas and annotations do not count, because the model does not get them. The file holds no tool result.
+- `size.json`: the characters the model reads, in total and for each tool: the server instructions, and the name, description, and input schema of each tool. Output schemas and annotations do not count, because the model does not get them. `tokens` holds [is-mcp-ok](https://ismcpok.dev)'s Claude token estimates for the raw `tools/list` and instructions: `total`, `instructions`, and one estimate for each tool. These match `npx is-mcp-ok` on the same input; they are not measured model usage. A `size.json` from an older version has no `tokens`. The file holds no tool result.
 - `run.json`: the run in one small file, to commit as the baseline.
 - `summary.md`: the commit, the model, the tool count, the surface hash, the pass rate of each case, totals for each kind, the tokens, tool calls, and time, and the tool list size.
 
@@ -138,6 +138,50 @@ With a baseline, `summary.md` and the dry run show the change in characters of t
 
 In a dry run with a `run.json` baseline, the eval compares the live surface and the cases with the baseline, with no model call. It reports differences alongside case validation errors. It exits with code `1` when the surface is different, when a case was added, removed, or changed, or when validation fails. It exits with code `0` when both match and validation passes.
 
+### Score the efficiency
+
+A pass rate does not say how much a server costs. Give `runMcpEval` budgets, and `summary.md` adds a score from 0 to 100 for each case and for the run. Here the budgets are what a perfect server would cost:
+
+```ts [evals/mcp.ts] fragment
+await runMcpEval({
+  server: { url: 'https://docs.example.com/mcp' },
+  cases: new URL('./cases.ndjson', import.meta.url),
+  models: { sonnet: anthropic('claude-sonnet-4-6') },
+  budgets: {
+    toolListTokens: 4000,
+    resultTokens: 800,
+    answerTokens: 400,
+    mcpMsPerCall: 500,
+    idealCalls: { 'queue-retries': 1, 'plan-limits': 2 },
+  },
+})
+```
+
+| Budget | Meaning |
+| --- | --- |
+| `idealCalls` | The calls a perfect server would need for each case ID. Only these cases are scored. A control has no entry, so it has no score. |
+| `toolListTokens` | The tokens of the tool list, which every model step reads. |
+| `resultTokens` | The tokens of one tool result, which every later step reads again. |
+| `answerTokens` | The tokens of the final answer. |
+| `mcpMsPerCall` | The milliseconds of MCP time that one call may take. |
+
+A sample with an error, or that fails any check other than `maxCalls`, scores 0. A passing sample scores up to 40 points for calls, 40 for tokens, and 20 for MCP time. Each part is the share of its budget that the sample kept: `(ideal + 1) / (calls + 1)` for calls, the token budget `(ideal + 1) * toolListTokens + ideal * resultTokens + answerTokens` over the tokens used, and `mcpMsPerCall * (ideal + 1)` over `mcpMs + mcpMsPerCall`. A sample that beats a budget does not gain more than the maximum. `maxCalls` does not fail a scored sample, because the calls part already charges each call over the ideal. The score of a case is the mean of its samples, and the score of the run is the mean of the scored cases.
+
+`idealCalls` is in the budgets and not in the case, so a change to it does not change the case hash and does not make a baseline stale.
+
+The score is not saved in `run.json`. It is computed from the samples, so a changed budget rescores an old run. To score a saved run, read it and call `scoreMcpEvalRun`:
+
+```ts [evals/score.ts] fragment
+import { readMcpEvalRun, scoreMcpEvalRun } from 'vite-hub/mcp/eval'
+
+const { samples } = await readMcpEvalRun('.data/mcp-eval/latest')
+const { score, lost, cases } = scoreMcpEvalRun(samples, budgets)
+```
+
+`lost` holds the points lost to `answer`, `calls`, `tokens`, and `time`. `cases` and `samples` hold the same for each case and each sample. If no case was scored, `score` is `undefined` and the summary shows `n/a`. A passing, scored sample needs `mcpMs`, so `scoreMcpEvalRun` throws for a run saved before the runner timed samples.
+
+With `--baseline`, put the baseline's `results.jsonl` next to the selected baseline file to compare scores. For older runs without a results hash, keep the original `run.json` alongside the samples. If the samples are missing, do not match the baseline, or cannot be scored, the eval still runs without a baseline score. Each case delta requires a matching case ID and hash. The run delta also requires the same set of scored cases on both sides.
+
 ### Run it in CI
 
 A model run costs tokens, so run it on your machine and commit the result:
@@ -180,6 +224,8 @@ await runMcpEval({
 ```
 
 The summary and the dry run show the findings. Findings do not change the exit code.
+
+The eval also runs [is-mcp-ok](https://ismcpok.dev) on the raw `tools/list` and the server's initialization result. Its findings come after yours, worst first: each has a code such as `MCP0003`, a short message, a fix, and a tool name when applicable. They are in the dry run, in `summary.md`, and in `report.findings`, with `code`, `severity`, and `fix` set. Like your own findings, they do not change the exit code.
 
 A dry run fails with exit code `1` when a case names a tool that is not in the list, or an argument key that the tool's input schema rules out.
 

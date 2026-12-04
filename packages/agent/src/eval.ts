@@ -7,6 +7,8 @@ import { evalite } from "evalite"
 
 import {
   defineAgent,
+  type AgentCapabilitiesInput,
+  type AgentCapabilitiesList,
   type AgentFinishExtensions,
   type AgentInput,
   type AgentModelInput,
@@ -15,6 +17,7 @@ import {
   type AgentRuntimeConfig,
   type AgentSettings,
   type AgentToolStep,
+  type CodexReasoningEffort,
   type MaybePromise,
   type WorkspaceAgentDefinition,
   type WorkspaceAgentOptions,
@@ -25,12 +28,17 @@ import {
 } from "./test.ts"
 import {
   createMessage,
+  getMessageText,
   type Message,
 } from "./messages.ts"
+import type { JSONSchema7 } from "json-schema"
 import type { WorkspaceName } from "@vite-hub/workspace"
 import type { TraceRunView } from "@vite-hub/runtime"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { getRunMessages } from "./capability-runtime.ts"
 import { isProviderHarness } from "./internal/provider-profiles.ts"
+import { materializeAgentModel } from "./internal/agent-model.ts"
+import { loadAiSdk } from "./internal/ai-sdk-runtime.ts"
 
 export interface AgentScore {
   metadata?: unknown
@@ -42,6 +50,8 @@ export interface AgentScore {
 export interface AgentObservation {
   extensions?: AgentFinishExtensions
   finishReason?: unknown
+  /** The messages sent to the Agent, with the Chat History of a `test(t)` conversation. */
+  messages: Message[]
   metadata?: unknown
   raw: unknown
   scenario: string
@@ -67,9 +77,21 @@ export interface AgentEvalScenario<CALL_OPTIONS = never> {
 }
 
 export interface AgentEvalVariant {
+  /**
+   * Changes the Capabilities of the Agent for this variant. The function receives the Agent's Capabilities and
+   * returns the list to use, for example without the `mcp` Capability or with a `skills()` Capability added.
+   * When the Agent resolves its Capabilities per Invocation, the function receives the resolved list.
+   */
+  capabilities?: (base: AgentCapabilitiesList) => AgentCapabilitiesList
   instructions?: string | string[]
   model?: AgentModelInput
   name: string
+  /**
+   * The reasoning effort of the model. A model-backed Driver sends it as the AI SDK 7 `reasoning` call setting,
+   * and a Codex Driver as `reasoningEffort`. Other provider Drivers do not support it.
+   * Remove native reasoning settings that take precedence over `reasoning`.
+   */
+  reasoningEffort?: CodexReasoningEffort
 }
 
 export interface AgentEvalTestContext<CALL_OPTIONS = never> {
@@ -150,8 +172,12 @@ function isWorkspaceAgentDefinition(value: unknown): value is WorkspaceAgentDefi
     && (value as { __vitehubWorkspaceAgent?: unknown }).__vitehubWorkspaceAgent === true
 }
 
+function changesDriver(variant: AgentEvalVariant): boolean {
+  return variant.instructions !== undefined || variant.model !== undefined || variant.reasoningEffort !== undefined
+}
+
 function isVariantOverride(variant: AgentEvalVariant): boolean {
-  return variant.instructions !== undefined || variant.model !== undefined
+  return changesDriver(variant) || variant.capabilities !== undefined
 }
 
 function providerVariantModel(model: AgentModelInput): string {
@@ -166,17 +192,70 @@ function applyVariantToExplicitDriver(
   variant: AgentEvalVariant,
 ): Record<string, unknown> {
   if (!isRuntimeRecord(driver)) {
-    throw agentDiagnostics.AGENT_R0403({ message: "[vitehub] Agent Evaluation variants with model or instructions require a model-backed Agent Driver." })
+    throw agentDiagnostics.AGENT_R0403({ message: "[vitehub] Agent Evaluation variants with model, instructions, or reasoningEffort require a model-backed Agent Driver." })
   }
-  if ("model" in driver || isProviderHarness(driver.kind)) {
-    const provider = isProviderHarness(driver.kind)
-    return {
-      ...driver,
-      ...(variant.instructions !== undefined ? { instructions: variant.instructions } : {}),
-      ...(variant.model !== undefined ? { model: provider ? providerVariantModel(variant.model) : variant.model } : {}),
+  const provider = isProviderHarness(driver.kind)
+  if (!("model" in driver) && !provider) {
+    throw agentDiagnostics.AGENT_R0404({ message: "[vitehub] Agent Evaluation variants with model, instructions, or reasoningEffort require a model-backed Agent Driver." })
+  }
+  if (variant.reasoningEffort !== undefined && provider && driver.kind !== "codex") {
+    throw agentDiagnostics.AGENT_EVAL_VARIANT_REASONING_UNSUPPORTED({ driver: String(driver.kind), variant: variant.name })
+  }
+  if (variant.reasoningEffort !== undefined && !provider) {
+    assertNoNativeReasoningSetting(driver.execution, variant.name)
+  }
+  return {
+    ...driver,
+    ...(variant.instructions !== undefined ? { instructions: variant.instructions } : {}),
+    ...(variant.model !== undefined ? { model: provider ? providerVariantModel(variant.model) : variant.model } : {}),
+    ...(variant.reasoningEffort !== undefined
+      ? provider
+        ? { reasoningEffort: variant.reasoningEffort }
+        : { execution: withReasoningCallSetting(driver.execution, variant.reasoningEffort) }
+      : {}),
+  }
+}
+
+function assertNoNativeReasoningSetting(execution: unknown, variant: string): void {
+  if (!isRuntimeRecord(execution) || !isRuntimeRecord(execution.callSettings)) return
+  const { providerOptions } = execution.callSettings
+  if (!isRuntimeRecord(providerOptions)) return
+  for (const [provider, options] of Object.entries(providerOptions)) {
+    if (!isRuntimeRecord(options)) continue
+    const settings = provider === "anthropic" ? ["reasoningEffort", "effort", "thinking"] : ["reasoningEffort"]
+    for (const key of settings) {
+      if (options[key] != null) {
+        throw agentDiagnostics.AGENT_EVAL_VARIANT_REASONING_CONFLICT({ setting: `providerOptions.${provider}.${key}`, variant })
+      }
     }
   }
-  throw agentDiagnostics.AGENT_R0404({ message: "[vitehub] Agent Evaluation variants with model or instructions require a model-backed Agent Driver." })
+}
+
+function withReasoningCallSetting(execution: unknown, reasoning: string): Record<string, unknown> {
+  const current = isRuntimeRecord(execution) ? execution : {}
+  const callSettings = isRuntimeRecord(current.callSettings) ? current.callSettings : {}
+  return { ...current, callSettings: { ...callSettings, reasoning } }
+}
+
+function applyVariantCapabilities(
+  base: AgentCapabilitiesInput | undefined,
+  change: NonNullable<AgentEvalVariant["capabilities"]>,
+): AgentCapabilitiesInput {
+  if (typeof base === "function") return async context => change(await base(context))
+  return change(base ?? [])
+}
+
+function applyVariantSettings(
+  options: { capabilities?: unknown, driver?: unknown },
+  variant: AgentEvalVariant,
+): Record<string, unknown> {
+  // SAFETY: defineAgent() validated these Capabilities, so they are a list or a resolver of the Agent.
+  const capabilities = options.capabilities as AgentCapabilitiesInput | undefined
+  return {
+    ...options,
+    ...(changesDriver(variant) ? { driver: applyVariantToExplicitDriver(options.driver, variant) } : {}),
+    ...(variant.capabilities ? { capabilities: applyVariantCapabilities(capabilities, variant.capabilities) } : {}),
+  }
 }
 
 function resolveEvalNameFromFile(caller: string): string {
@@ -276,25 +355,17 @@ function applyVariant<TRuntimeConfig extends AgentRuntimeConfig>(
   variant: AgentEvalVariant,
 ): AgentEvalAgent<TRuntimeConfig> {
   if (!isVariantOverride(variant)) return agent
+  if (isWorkspaceAgentDefinition(agent)) {
+    const options = agent.__vitehubWorkspaceAgentOptions as WorkspaceAgentOptions<TRuntimeConfig>
+    // SAFETY: These validated Workspace Agent options keep their workspace and runtime contracts; variant application changes only supported driver settings and Capabilities.
+    return defineAgent<TRuntimeConfig>(applyVariantSettings(options, variant) as never)
+  }
   const settings = (agent as { __vitehubAgentSettings?: AgentSettings<TRuntimeConfig> }).__vitehubAgentSettings
-  if (settings) {
-    // SAFETY: Variant application preserves the validated Agent and driver contracts while replacing only supported driver settings.
-    return defineAgent<TRuntimeConfig>({
-      ...settings,
-      driver: applyVariantToExplicitDriver(settings.driver, variant) as never,
-    } as never)
+  if (!settings) {
+    throw agentDiagnostics.AGENT_R0408({ message: "[vitehub] Agent Evaluation variants with model, instructions, capabilities, or reasoningEffort require an Agent Definition created with defineAgent(...)." })
   }
-  if (!isWorkspaceAgentDefinition(agent)) {
-    throw agentDiagnostics.AGENT_R0408({ message: "[vitehub] Agent Evaluation variants with model or instructions require an Agent Definition created with defineAgent(...)." })
-  }
-
-  const options = agent.__vitehubWorkspaceAgentOptions as WorkspaceAgentOptions<TRuntimeConfig>
-  const driver = (options as { driver?: unknown }).driver
-  // SAFETY: These validated Workspace Agent options keep their workspace and runtime contracts; variant application changes only supported driver settings.
-  return defineAgent<TRuntimeConfig>({
-    ...options,
-    driver: applyVariantToExplicitDriver(driver, variant) as never,
-  } as never)
+  // SAFETY: Variant application preserves the validated Agent and driver contracts while replacing only supported driver settings and Capabilities.
+  return defineAgent<TRuntimeConfig>(applyVariantSettings(settings, variant) as never)
 }
 
 function normalizeScenarios<CALL_OPTIONS>(
@@ -358,10 +429,11 @@ async function scoreObservation(observation: AgentObservation, scorers: AgentSco
   }))
 }
 
-function toObservation(result: AgentTestRunResult, scenario: { metadata?: unknown, name: string }, variant: AgentEvalVariant): AgentObservation {
+function toObservation(result: AgentTestRunResult, messages: Message[], scenario: { metadata?: unknown, name: string }, variant: AgentEvalVariant): AgentObservation {
   return {
     ...(result.extensions ? { extensions: result.extensions } : {}),
     finishReason: result.finishReason,
+    messages,
     metadata: scenario.metadata,
     raw: result.raw,
     scenario: scenario.name,
@@ -391,21 +463,10 @@ function normalizeTestSendInput<CALL_OPTIONS>(input: string | AgentRunInput<CALL
   return typeof input === "string" ? { prompt: input } : input
 }
 
-function messagesFromTestInput<CALL_OPTIONS>(input: AgentRunInput<CALL_OPTIONS>): Message[] {
-  const messages = [...(input.messages || [])]
-  if (typeof input.message === "string") {
-    messages.push(createMessage({ role: "user", text: input.message }))
-  }
-  else if (input.message) {
-    messages.push(input.message)
-  }
-  if (typeof input.prompt === "string") {
-    messages.push(createMessage({ role: "user", text: input.prompt }))
-  }
-  else if (Array.isArray(input.prompt)) {
-    messages.push(...input.prompt)
-  }
-  return messages
+function messagesFromInput<CALL_OPTIONS>(input: AgentRunInput<CALL_OPTIONS>): Message[] {
+  const messages = getRunMessages(input)
+  if (messages.length) return [...messages]
+  return typeof input.prompt === "string" && input.prompt ? [createMessage({ role: "user", text: input.prompt })] : []
 }
 
 function withTestHistory<CALL_OPTIONS>(
@@ -413,7 +474,7 @@ function withTestHistory<CALL_OPTIONS>(
   history: Message[],
 ): AgentRunInput<CALL_OPTIONS> {
   if (!history.length) return input
-  const messages = messagesFromTestInput(input)
+  const messages = messagesFromInput(input)
   if (!messages.length) return input
   const rest = { ...input }
   delete rest.message
@@ -469,8 +530,9 @@ async function runEvalTest<CALL_OPTIONS>(
       const normalizedInput = normalizeTestSendInput(input)
       const runInput = withTestHistory(normalizedInput, history)
       const result = await runner.run(runInput)
-      observation = toObservation(result, testCase, variant)
-      history = appendAssistantMessage(messagesFromTestInput(runInput), result.text)
+      const messages = messagesFromInput(runInput)
+      observation = toObservation(result, messages, testCase, variant)
+      history = appendAssistantMessage(messages, result.text)
       return observation
     },
     textContains(expected) {
@@ -506,7 +568,7 @@ async function runScenario<
     return await runEvalTest(runner, input.scenario, input.variant)
   }
   const result = await runner.run(input.scenario.input)
-  const observation = toObservation(result, input.scenario, input.variant)
+  const observation = toObservation(result, messagesFromInput(input.scenario.input), input.scenario, input.variant)
   return {
     ...observation,
     scores: await scoreObservation(observation, input.scenario.scorers),
@@ -687,6 +749,129 @@ export function staysUnderTokenBudget(limit: number): AgentScorer {
         passed,
         reason: passed ? "Token usage stayed within budget." : "Token usage exceeded budget.",
         score: passed ? 1 : Math.max(0, limit / totalTokens),
+      }
+    },
+  }
+}
+
+export interface ChecklistCheck {
+  id: string
+  text: string
+}
+
+export type ChecklistOutcome = "pass" | "fail" | "n/a"
+
+export interface ChecklistCheckResult extends ChecklistCheck {
+  evidence: string
+  outcome: ChecklistOutcome
+}
+
+export interface ChecklistJudgeOptions {
+  checks: ChecklistCheck[]
+  /** Text the judge reads with the reply, such as a reference answer or facts. A function reads it from the observation. */
+  context?: string | ((observation: AgentObservation) => MaybePromise<string | undefined>)
+  model: AgentModelInput
+  name?: string
+}
+
+function stepItemsText(label: string, items: AgentToolStep["toolCalls"], key: "input" | "output"): string[] {
+  return (items || []).map((item) => {
+    const id = item.toolCallId ?? item.id
+    return `- ${label} ${item.toolName ?? item.name ?? "tool"}${id ? ` [${id}]` : ""}: ${JSON.stringify(item[key] ?? null)}`
+  })
+}
+
+function toolStepsText(steps: AgentToolStep[]): string {
+  const lines = steps.flatMap(step => [
+    ...stepItemsText("call", step.toolCalls, "input"),
+    ...stepItemsText("result", step.toolResults, "output"),
+    ...stepItemsText("error", step.toolErrors, "output"),
+  ])
+  return lines.join("\n") || "(none)"
+}
+
+function checklistPrompt(observation: AgentObservation, checks: ChecklistCheck[], context: string | undefined): string {
+  const conversation = observation.messages.map(message => `${message.role}: ${getMessageText(message)}`).join("\n\n")
+  return `You grade the reply of an AI Agent against a list of checks.
+
+## Input (the Agent answers the last message)
+
+${conversation || "(none)"}
+${context ? `\n## Context\n\n${context}\n` : ""}
+## The Agent's reply
+
+${observation.text || "(The Agent gave no reply.)"}
+
+## The Agent's tool calls
+
+${toolStepsText(observation.toolSteps)}
+
+## Checks
+
+${checks.map(check => `- ${check.id}: ${check.text}`).join("\n")}
+
+## How to grade
+
+Give an outcome and evidence for every check id. "pass": you saw the check hold. "fail": it does not hold, or you cannot see that it holds. "n/a": the check cannot apply to this reply. Evidence: one or two sentences that quote the reply or the tool calls. Grade substance, not phrasing.`
+}
+
+/**
+ * A scorer where a model marks each check pass, fail, or n/a with evidence. The score is passed checks over applicable
+ * checks, computed here, not by the model. A check that the model leaves out fails. When every check is n/a, the score
+ * is 0, so a judge that applies no check never passes an Eval.
+ */
+export function checklistJudge(options: ChecklistJudgeOptions): AgentScorer {
+  const ids = options.checks.map(check => check.id)
+  if (!ids.length || new Set(ids).size !== ids.length) {
+    throw agentDiagnostics.AGENT_EVAL_CHECKLIST_INVALID()
+  }
+  const answer: JSONSchema7 = {
+    additionalProperties: false,
+    properties: {
+      evidence: { type: "string" },
+      outcome: { enum: ["pass", "fail", "n/a"], type: "string" },
+    },
+    required: ["outcome", "evidence"],
+    type: "object",
+  }
+  const schema: JSONSchema7 = {
+    additionalProperties: false,
+    properties: {
+      results: {
+        additionalProperties: false,
+        properties: Object.fromEntries(ids.map(id => [id, answer])),
+        required: ids,
+        type: "object",
+      },
+    },
+    required: ["results"],
+    type: "object",
+  }
+  return {
+    name: options.name || "checklistJudge",
+    async score(observation) {
+      const context = typeof options.context === "function" ? await options.context(observation) : options.context
+      const [model, { generateText, jsonSchema, Output }] = await Promise.all([materializeAgentModel(options.model, {}), loadAiSdk()])
+      const { output } = await generateText({
+        model,
+        output: Output.object({ schema: jsonSchema<{ results?: Record<string, unknown> }>(schema) }),
+        prompt: checklistPrompt(observation, options.checks, context),
+      })
+      const checks = options.checks.map((check): ChecklistCheckResult => {
+        const result = output.results?.[check.id]
+        if (!result) return { ...check, evidence: "The judge returned no result for this check.", outcome: "fail" }
+        if (!isRuntimeRecord(result) || typeof result.evidence !== "string") {
+          return { ...check, evidence: "The judge returned no valid result for this check.", outcome: "fail" }
+        }
+        return { ...check, evidence: result.evidence, outcome: result.outcome === "pass" || result.outcome === "n/a" ? result.outcome : "fail" }
+      })
+      const applicable = checks.filter(check => check.outcome !== "n/a")
+      const passed = applicable.filter(check => check.outcome === "pass").length
+      return {
+        metadata: { applicable: applicable.length, checks, passed },
+        passed: applicable.length > 0 && passed === applicable.length,
+        reason: applicable.length ? `${passed} of ${applicable.length} applicable checks passed.` : "No check applied.",
+        score: applicable.length ? passed / applicable.length : 0,
       }
     },
   }

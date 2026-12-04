@@ -1,6 +1,8 @@
 import { defineOperation, table } from "@vite-hub/internal/operations"
 import * as v from "valibot"
 
+import { queueJobsMaxLimit } from "./internal/jobs-limit.ts"
+
 import type { AnyOperation, OperationDefinition } from "@vite-hub/internal/operations"
 import type { LocalQueueJob, LocalQueueJobDetail, QueueJobsClearInput, QueueJobsListInput, QueueJobsListResult, QueueJobsRetryInput, QueueListResult, QueueRetryDeadResult, QueueSendOperationInput, QueueSendOperationResult } from "./runtime/operations.ts"
 
@@ -48,7 +50,7 @@ function formatJobs(result: QueueJobsListResult): string {
   return `${header}${table([
     ["JOB", "QUEUE", "STATE", "ATTEMPTS", "NEXT OR FAILED AT", "ERROR"],
     ...result.jobs.map(job => [job.id, job.queue, job.state, String(job.attempts), nextTime(job), job.error?.message ?? "-"]),
-  ])}\n`
+  ])}\n${result.cursor ? `Keep any --queue and --state filters unchanged.\nNext page: --cursor ${result.cursor}\n` : ""}`
 }
 
 function formatJob({ job }: { job: LocalQueueJobDetail }): string {
@@ -72,8 +74,10 @@ function formatJob({ job }: { job: LocalQueueJobDetail }): string {
 
 const jobsList = defineQueueOperation<QueueJobsListInput, QueueJobsListResult>({
   cli: { command: "jobs list", format: formatJobs, namespace: "queue" },
-  description: "List the stored Queue jobs, newest first: pending, running, and dead jobs, from the local or postgres provider. In `vite dev` every job runs in the dev server, so this lists them for any provider.",
+  description: "List the stored Queue jobs, newest first: pending, running, and dead jobs, from the local or postgres provider. A page has at most 1,000 jobs. When more jobs exist, pass the result's `cursor` and keep any `queue` and `state` filters unchanged to read the next page. In `vite dev` every job runs in the dev server, so this lists them for any provider.",
   input: v.strictObject({
+    cursor: v.optional(v.pipe(v.string(), v.description("The `cursor` of the previous page."))),
+    limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(queueJobsMaxLimit), v.description("Page size, from 1 to 1000. Default: 1000."))),
     queue: v.optional(queueName),
     state: v.optional(v.picklist(["dead", "pending", "running"])),
   }),
