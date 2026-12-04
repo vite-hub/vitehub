@@ -2464,6 +2464,24 @@
           "required": false
         },
         {
+          "name": "defaultFiles",
+          "type": "File[] | undefined",
+          "required": false,
+          "default": "[]"
+        },
+        {
+          "name": "defaultMentions",
+          "type": "string[] | undefined",
+          "required": false,
+          "default": "[]"
+        },
+        {
+          "name": "defaultReply",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"\""
+        },
+        {
           "name": "detached",
           "type": "boolean | undefined",
           "required": false,
@@ -2478,6 +2496,16 @@
         {
           "name": "error",
           "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "files",
+          "type": "File[] | undefined",
+          "required": false
+        },
+        {
+          "name": "mentions",
+          "type": "string[] | undefined",
           "required": false
         },
         {
@@ -2534,6 +2562,11 @@
           "default": "false"
         },
         {
+          "name": "reply",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
           "name": "size",
           "type": "CommentComposerSize | undefined",
           "required": false,
@@ -2562,7 +2595,19 @@
       "events": [
         {
           "name": "close",
-          "type": "any[]"
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:files",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:mentions",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:reply",
+          "type": "unknown[]"
         }
       ],
       "slots": [
