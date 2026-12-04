@@ -677,7 +677,6 @@ describe("hubContent() and KV", () => {
     await mkdir(join(root, "server"))
     await writeFile(join(root, "server/content.ts"), "export default {}\n")
     const plugin = hubContent()
-    // SAFETY: The plugin reads only these fields of the resolved config and of the transform context.
     const configResolved = plugin.configResolved as (config: unknown) => void
     configResolved({ root, plugins: plugins.map(name => ({ name })), resolve: { alias: [] } })
     const { handler } = plugin.transform as { handler: (this: unknown, code: string, id: string) => Promise<{ code: string } | undefined> }

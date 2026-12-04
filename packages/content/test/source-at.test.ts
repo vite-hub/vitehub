@@ -161,7 +161,6 @@ describe("content.sources.at()", () => {
       42,
     ]
     for (const ref of invalid) {
-      // SAFETY: The test passes values that a JavaScript caller or a route parameter can pass.
       await expect(content.sources.at(ref as string, "docs")).rejects.toMatchObject({ code: "CONTENT_R0027" })
     }
     expect(fake.requests).toHaveLength(0)

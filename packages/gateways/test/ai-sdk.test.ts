@@ -312,7 +312,6 @@ describe("languageModel()", () => {
     await generateText({ model: languageModel(gateway, "openai/gpt-5", { fetch }), prompt: "Hello" })
     expect(sent(fetch).headers.has("authorization")).toBe(false)
     expect(sent(fetch).headers.get("cf-aig-authorization")).toBe("Bearer cf-token")
-    // SAFETY: The type rejects apiKey; this checks the runtime error for JavaScript callers.
     expect(() => cloudflare({ apiKey: "ts-key" } as never)).toThrow(expect.objectContaining({ code: "GATEWAYS_R0001", message: expect.stringContaining("typesafeApiKey") }))
   })
 

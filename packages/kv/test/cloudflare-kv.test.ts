@@ -21,7 +21,6 @@ function createNamespace() {
 describe("Cloudflare KV binding", () => {
   it("reads the binding from the request-scoped Cloudflare env without a global env", async () => {
     expect((globalThis as { __env__?: unknown }).__env__).toBeUndefined()
-    // SAFETY: The Cloudflare storage factory supplies the RuntimeStorage read, write, and list methods.
     const storage = createCloudflareKVStorage({ binding: "KV", driver: "cloudflare" }) as RuntimeStorage
     const first = createNamespace()
     const second = createNamespace()
@@ -73,7 +72,6 @@ describe("Cloudflare KV binding", () => {
   })
 
   it("reports a missing binding outside a Cloudflare request", async () => {
-    // SAFETY: The Cloudflare storage factory supplies the RuntimeStorage read, write, and list methods.
     const storage = createCloudflareKVStorage({ binding: "KV", driver: "cloudflare" }) as RuntimeStorage
 
     await expect(storage.getItem("smoke")).rejects.toThrow("Invalid binding `KV`")

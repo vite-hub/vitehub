@@ -72,7 +72,7 @@ function boundedJSONStringify(value: unknown): { editable: boolean; truncated: b
     }
     if (typeof input === "bigint") {
       editable = false
-      const toJSON: unknown = Reflect.get(Object(input), "toJSON")
+      const toJSON: unknown = Object(input).toJSON
       if (applyToJSON && typeof toJSON === "function") return serialize(toJSON.call(input, key), depth, arrayValue, key, false)
       unsupported = true
       return false
@@ -82,17 +82,17 @@ function boundedJSONStringify(value: unknown): { editable: boolean; truncated: b
     const object = Object(input)
     const prototype: unknown = Object.getPrototypeOf(object)
     if (Array.isArray(object) ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null) editable = false
-    const keys = Reflect.ownKeys(object).filter(key => !Array.isArray(object) || key !== "length")
-    if (keys.some(key => typeof key === "symbol" || !Object.getOwnPropertyDescriptor(object, key)?.enumerable)) editable = false
+    const keys = Object.keys(object)
+    if (Object.getOwnPropertySymbols(object).length || Object.getOwnPropertyNames(object).length !== keys.length + (Array.isArray(object) ? 1 : 0)) editable = false
     if (Array.isArray(object) && keys.length !== object.length) editable = false
-    const toJSON: unknown = Reflect.get(object, "toJSON")
+    const toJSON: unknown = object.toJSON
     if (applyToJSON && typeof toJSON === "function") {
       editable = false
       const replacement = toJSON.call(input, key)
       if (replacement !== input) return serialize(replacement, depth, arrayValue, key, false)
     }
     const boxed = input instanceof Number || input instanceof String || input instanceof Boolean || Object.prototype.toString.call(input) === "[object BigInt]"
-      ? Reflect.apply(object.valueOf, input, [])
+      ? object.valueOf()
       : input
     if (boxed !== input) {
       editable = false
@@ -121,9 +121,9 @@ function boundedJSONStringify(value: unknown): { editable: boolean; truncated: b
     let count = 0
     for (const key in object) {
       if (!Object.prototype.hasOwnProperty.call(object, key)) continue
-      let item: unknown = Reflect.get(object, key)
+      let item: unknown = object[key]
       if (item !== null && (typeof item === "object" || typeof item === "bigint")) {
-        const toJSON: unknown = Reflect.get(Object(item), "toJSON")
+        const toJSON: unknown = Object(item).toJSON
         if (typeof toJSON === "function") {
           editable = false
           item = toJSON.call(item, key)

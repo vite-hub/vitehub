@@ -46,7 +46,6 @@ describe("Rate Limit runtime error fixes", () => {
   it("tells a custom driver author what consume() must return", async () => {
     const driver: RateLimitDriver = {
       capabilities: { enforcement: "strict", rejectedAttempts: "not-counted", scope: "global" },
-      // SAFETY: The test sends the result shape that the contract rejects.
       consume: async () => ({ allowed: true }) as never,
       name: "custom",
     }

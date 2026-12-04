@@ -1,6 +1,0 @@
-{
-  "packages/queue/test/config.test.ts": 2,
-  "packages/queue/test/enqueue-contract.test.ts": 2,
-  "packages/queue/test/postgres.test.ts": 1,
-  "packages/queue/test/vite.test.ts": 1
-}

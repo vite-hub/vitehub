@@ -507,7 +507,6 @@ describe("@vite-hub/runtime", () => {
     })
 
     for (const details of [accessor, cyclic, { count: 1n }, { count: Number.POSITIVE_INFINITY }, hostile, new Date()]) {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       expect(() => new ViteHubError("PROVIDER_FAILED", "The provider request failed.", { details } as never))
         .toThrow("[vitehub] ViteHubError requires a valid public error contract.")
     }
@@ -520,7 +519,6 @@ describe("@vite-hub/runtime", () => {
       code: "STRUCTURAL_FAILURE",
       details: { provider: "fixture" },
       message: "The structural operation failed.",
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       name: "ViteHubError" as const,
       toJSON: ViteHubError.prototype.toJSON,
     }
@@ -539,7 +537,6 @@ describe("@vite-hub/runtime", () => {
   it("binds a subclass serializer without leaving it shadowable", () => {
     class SpecializedError extends ViteHubError<"SPECIALIZED_FAILURE"> {
       override toJSON() {
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
         return { ...super.toJSON(), specialized: true as const }
       }
     }
@@ -771,7 +768,6 @@ describe("@vite-hub/runtime", () => {
     await log.append({
       attributes: { "vitehub.payload.value": "must not leak" },
       name: "custom.event",
-      // SAFETY: The fixture proves runtime normalization for JavaScript and untyped producers.
       payload: { value: "must not leak", visibility: "unknown" } as never,
       type: "lifecycle",
     })
@@ -866,7 +862,6 @@ describe("@vite-hub/runtime", () => {
     expect(entry?.payload?.visibility).toBe("public")
     if (entry?.payload?.visibility !== "public") throw new Error("Expected a public Blob payload.")
     expect(entry.payload.value).toBeInstanceOf(Blob)
-    // SAFETY: The runtime constructor assertion above establishes the public Blob snapshot.
     const snapshot = entry.payload.value as Blob
     expect(snapshot).toMatchObject({ size: 12, type: "text/plain" })
     await expect(snapshot.text()).resolves.toBe("public bytes")
@@ -887,7 +882,6 @@ describe("@vite-hub/runtime", () => {
     expect(entry?.payload?.visibility).toBe("public")
     if (entry?.payload?.visibility !== "public") throw new Error("Expected a public File payload.")
     expect(entry.payload.value).toBeInstanceOf(File)
-    // SAFETY: The runtime constructor assertion above establishes the public File snapshot.
     const snapshot = entry.payload.value as File
     expect(snapshot).toMatchObject({
       lastModified: 1_768_435_200_000,
@@ -1008,7 +1002,6 @@ describe("@vite-hub/runtime", () => {
   })
 
   it("falls back to private for WebAssembly.Module payloads unsupported by telemetry", async () => {
-    // SAFETY: Node exposes WebAssembly.Module even though the test's ambient global type omits it.
     const WebAssemblyModule = (globalThis as typeof globalThis & {
       WebAssembly: { Module: new (bytes: Uint8Array) => object }
     }).WebAssembly.Module
@@ -1029,7 +1022,6 @@ describe("@vite-hub/runtime", () => {
   })
 
   it("falls back to private for WebAssembly.Module payloads from another realm", async () => {
-    // SAFETY: Node exposes WebAssembly.Module even though the test's ambient global type omits it.
     const WebAssemblyModule = (globalThis as typeof globalThis & {
       WebAssembly: {
         Module: {
@@ -1070,16 +1062,13 @@ describe("@vite-hub/runtime", () => {
     })
 
     returned.payload = { value: { files: ["returned-secret.txt"] }, visibility: "public" }
-    // SAFETY: The public payload fixture above establishes this canonical attribute shape.
     const returnedValue = returned.attributes!["vitehub.payload.value"] as { files: string[] }
     returnedValue.files.push("returned-secret.txt")
     observed!.payload = { value: { files: ["observed-secret.txt"] }, visibility: "public" }
-    // SAFETY: The onEntry callback receives the public payload fixture's canonical attribute shape.
     const observedValue = observed!.attributes!["vitehub.payload.value"] as { files: string[] }
     observedValue.files.push("observed-secret.txt")
     const listed = log.entries()
     listed[0]!.payload = { value: { files: ["listed-secret.txt"] }, visibility: "public" }
-    // SAFETY: entries() returns the public payload fixture's canonical attribute shape.
     const listedValue = listed[0]!.attributes!["vitehub.payload.value"] as { files: string[] }
     listedValue.files.push("listed-secret.txt")
 
@@ -1259,7 +1248,6 @@ describe("@vite-hub/runtime", () => {
 
   it("falls back to private when a public payload contains shared WebAssembly memory", async () => {
     const log = createTraceEventLog()
-    // SAFETY: This test runs in Node, whose WebAssembly.Memory constructor accepts the asserted shared descriptor.
     const WebAssemblyMemory = (globalThis as typeof globalThis & {
       WebAssembly: {
         Memory: new (descriptor: { initial: number, maximum: number, shared: boolean }) => { buffer: ArrayBufferLike }
@@ -1292,7 +1280,6 @@ describe("@vite-hub/runtime", () => {
   })
 
   it("preserves public payloads while rejecting shared memory when the constructor is hidden", async () => {
-    // SAFETY: The test environment provides WebAssembly.Memory; the structural type narrows its tested constructor contract.
     const WebAssemblyMemory = (globalThis as typeof globalThis & {
       WebAssembly: {
         Memory: new (descriptor: { initial: number, maximum: number, shared: boolean }) => { buffer: ArrayBufferLike }
@@ -1334,7 +1321,6 @@ describe("@vite-hub/runtime", () => {
       type: "lifecycle",
     })
     await log.append({
-      // SAFETY: The fixture proves runtime normalization for JavaScript and untyped producers.
       activity: { owner: "custom", phase: "unknown" } as never,
       attributes: {
         "vitehub.activity.owner": "agent",
@@ -1360,9 +1346,7 @@ describe("@vite-hub/runtime", () => {
     const revokedActivity = Proxy.revocable({}, {})
     revokedActivity.revoke()
 
-    // SAFETY: The fixtures prove runtime normalization for JavaScript and untyped producers.
     await log.append({ activity: changingActivity as never, name: "accessor", type: "lifecycle" })
-    // SAFETY: The fixture proves runtime normalization for a revoked untyped proxy.
     await log.append({ activity: revokedActivity.proxy as never, name: "revoked", type: "lifecycle" })
 
     expect(log.entries().map(event => event.activity)).toEqual([undefined, undefined])
@@ -1483,7 +1467,6 @@ describe("@vite-hub/runtime", () => {
       {
         attributes: { "vitehub.payload.value": "must not leak" },
         name: "custom.invalid-payload",
-        // SAFETY: The fixture proves export normalization for a deserialized untyped entry.
         payload: { value: "must not leak", visibility: "unknown" } as never,
         sequence: 1,
         timestamp: "2026-01-01T00:00:00.000Z",
@@ -1492,7 +1475,6 @@ describe("@vite-hub/runtime", () => {
       },
       {
         name: "custom.hostile-payload",
-        // SAFETY: The fixture proves export normalization for a revoked untyped proxy.
         payload: revokedPayload.proxy as never,
         sequence: 2,
         timestamp: "2026-01-01T00:00:00.010Z",
@@ -1525,11 +1507,8 @@ describe("@vite-hub/runtime", () => {
     const revokedPayload = Proxy.revocable({}, {})
     revokedPayload.revoke()
 
-    // SAFETY: The fixtures prove runtime normalization for JavaScript and untyped producers.
     await log.append({ name: "accessor", payload: accessorPayload as never, type: "lifecycle" })
-    // SAFETY: The fixture proves runtime normalization for a hostile untyped proxy.
     await log.append({ name: "proxy", payload: proxyPayload as never, type: "lifecycle" })
-    // SAFETY: The fixture proves runtime normalization for a revoked untyped proxy.
     await log.append({ name: "revoked", payload: revokedPayload.proxy as never, type: "lifecycle" })
 
     expect(log.entries()).toEqual([
@@ -1977,7 +1956,6 @@ describe("@vite-hub/runtime", () => {
   })
 
   it("recursively redacts traversable non-plain attribute objects", async () => {
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const details = Object.assign(Object.create(null) as Record<string, unknown>, {
       nested: { prompt: "secret prompt", safe: true },
     })
@@ -2023,11 +2001,8 @@ describe("@vite-hub/runtime", () => {
 
   it("derives child span ids from the invocation-specific root", async () => {
     const event = (invocationId: string, sequence: number) => [
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { attributes: { "agent.invocation.id": invocationId }, name: "agent.invocation.start", sequence, timestamp: "2026-01-01T00:00:00.000Z", trace: { id: "host-trace" }, type: "run" as const },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { attributes: { "agent.invocation.id": invocationId, "step.id": "model" }, name: "agent.model.finish", sequence: sequence + 1, timestamp: "2026-01-01T00:00:00.010Z", trace: { id: "host-trace" }, type: "run" as const },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { attributes: { "agent.invocation.id": invocationId }, name: "agent.invocation.finish", sequence: sequence + 2, timestamp: "2026-01-01T00:00:00.020Z", trace: { id: "host-trace" }, type: "run" as const },
     ]
 
@@ -2086,13 +2061,9 @@ describe("@vite-hub/runtime", () => {
 
   it("keeps provider activity open through progress and fails terminal task errors", () => {
     const events = [
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { attributes: { "step.id": "task-1" }, name: "agent.task.started", sequence: 1, timestamp: "2026-01-01T00:00:00.000Z", trace: { id: "run-1" }, type: "run" as const },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { attributes: { "step.id": "task-1" }, name: "agent.task.progress", sequence: 2, timestamp: "2026-01-01T00:00:00.010Z", trace: { id: "run-1" }, type: "run" as const },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { attributes: { "step.id": "task-1", "error.message": "task failed" }, name: "agent.task.failed", sequence: 3, timestamp: "2026-01-01T00:00:00.020Z", trace: { id: "run-1" }, type: "run" as const },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { name: "agent.invocation.error", sequence: 4, timestamp: "2026-01-01T00:00:00.030Z", trace: { id: "run-1" }, type: "error" as const },
     ]
 
@@ -2107,11 +2078,8 @@ describe("@vite-hub/runtime", () => {
 
   it("keeps streamed tool output open so an aborted run fails the child span", () => {
     const events = [
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { attributes: { "step.id": "tool-1" }, name: "agent.tool.start", sequence: 1, timestamp: "2026-01-01T00:00:00.000Z", trace: { id: "run-1" }, type: "run" as const },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { attributes: { "step.id": "tool-1", "tool.output": "still running\n" }, name: "agent.tool.output", sequence: 2, timestamp: "2026-01-01T00:00:00.010Z", trace: { id: "run-1" }, type: "run" as const },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { attributes: { "error.message": "cancelled" }, name: "agent.invocation.error", sequence: 3, timestamp: "2026-01-01T00:00:00.020Z", trace: { id: "run-1" }, type: "error" as const },
     ]
 
@@ -2132,7 +2100,6 @@ describe("@vite-hub/runtime", () => {
       sequence: index + 1,
       timestamp: new Date(index).toISOString(),
       trace: { id: "run-1" },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       type: "run" as const,
     }))
 
@@ -2154,7 +2121,6 @@ describe("@vite-hub/runtime", () => {
       sequence: index + 1,
       timestamp: new Date(index).toISOString(),
       trace: { id: "run-1" },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       type: index === 1_000 ? "error" as const : "run" as const,
     }))
 
@@ -2171,7 +2137,6 @@ describe("@vite-hub/runtime", () => {
       sequence: index + 1,
       timestamp: new Date(index).toISOString(),
       trace: { id: "run-1" },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       type: index === 1_000 || index === 1_500 ? "error" as const : "run" as const,
     }))
 
@@ -2188,7 +2153,6 @@ describe("@vite-hub/runtime", () => {
       sequence: runIndex * 2_000 + index + 1,
       timestamp: new Date(runIndex * 2_000 + index).toISOString(),
       trace: { id: "shared-trace" },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       type: "run" as const,
     })))
 

@@ -150,12 +150,9 @@ describe("Runtime diagnostic errors", () => {
     const nodes: Array<Record<string, unknown>> = []
     const visit = (error: Record<string, unknown>) => {
       nodes.push(error)
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       if (error.cause) visit(error.cause as Record<string, unknown>)
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       for (const child of (error.errors as Array<Record<string, unknown>> | undefined) || []) visit(child)
     }
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     visit(asUnknownBoundary(normalized) as Record<string, unknown>)
 
     expect(nodes.length).toBeLessThanOrEqual(5)
