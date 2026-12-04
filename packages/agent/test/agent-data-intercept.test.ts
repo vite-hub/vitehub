@@ -491,7 +491,7 @@ describe("Agent data and intercept", () => {
     ["keeps", () => {}, undefined],
     ["validates", (data: { count: number }) => { data.count = -1 }, "Invalid Agent input data"],
   ])("%s data that holds a function", async (_name, change, failure) => {
-    const format = (count: number) => `${count} items`
+    const format = () => "2 items"
     const run = vi.fn(({ input }: { input: { data?: unknown } }) => input.data)
     const agent = defineAgent({
       data: v.object({ count: v.pipe(v.number(), v.minValue(0)), format: v.function() }),
