@@ -5,7 +5,7 @@
   "packages/agent/src/capabilities/access.ts": 1100,
   "packages/agent/src/capabilities/content.ts": 1100,
   "packages/agent/src/capabilities/title.ts": 1400,
-  "packages/agent/src/capability-runtime.ts": 2400,
+  "packages/agent/src/capability-runtime.ts": 2100,
   "packages/agent/src/channel-env-discovery.ts": 1100,
   "packages/agent/src/cli.ts": 1400,
   "packages/agent/src/index.ts": 4400,
