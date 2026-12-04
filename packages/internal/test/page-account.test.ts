@@ -38,7 +38,7 @@ it("draws a tool that is on as a checked item, and dots the More button while on
   expect(more.hasAttribute("data-on")).toBe(true)
 })
 
-it("draws what an item's press changed once the menu closes", () => {
+it("updates the dot as soon as an item closes the menu, without redrawing while open", () => {
   const bar = document.createElement("span")
   document.body.append(bar)
   let measuring = false
@@ -53,11 +53,16 @@ it("draws what an item's press changed once the menu closes", () => {
   const shadow = bar.shadowRoot!
   const more = shadow.querySelector<HTMLButtonElement>("button.who")!
   const popover = shadow.querySelector<HTMLElement>("[role=menu]")!
-  popover.hidePopover = () => {}
+  let open = true
+  popover.matches = selector => selector === ":popover-open" && open
+  popover.hidePopover = () => { open = false }
   more.setAttribute("aria-expanded", "true")
-  shadow.querySelector<HTMLElement>("[data-item=measure]")!.click()
-  expect(shadow.querySelector("[data-item=measure]")!.getAttribute("aria-checked")).toBe("false")
-  popover.dispatchEvent(Object.assign(new Event("toggle"), { newState: "closed" }))
+  const measure = shadow.querySelector<HTMLButtonElement>("[data-item=measure]")!
+  measure.focus()
+  menu.update()
+  expect(shadow.activeElement).toBe(measure)
+  measure.click()
+  expect(more.getAttribute("aria-expanded")).toBe("true")
   expect(shadow.querySelector("[data-item=measure]")!.getAttribute("aria-checked")).toBe("true")
   expect(more.hasAttribute("data-on")).toBe(true)
 })

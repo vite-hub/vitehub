@@ -181,7 +181,9 @@ export function mountViteHubPageAccount(options: ViteHubPageAccountOptions): Vit
   const signOut = account ? menuItem(signOutIcon, `Sign out of ${location.host}`) : undefined
   shadow.append(style, button, menu)
 
+  let redrawOnClose = false
   const draw = () => {
+    redrawOnClose = false
     const groups = options.items().filter(group => group.length > 0)
     bar.hidden = !account && groups.length === 0
     const nodes: Node[] = [...fixed]
@@ -217,15 +219,12 @@ export function mountViteHubPageAccount(options: ViteHubPageAccountOptions): Vit
   draw()
   wireMenu({ menu, button, pill, beforeOpen: draw, signal })
   if (account && signOut) wireSignOut(account, signOut, signal)
-  let redrawOnClose = false
   menu.addEventListener("toggle", (event) => {
-    if ((event as ToggleEvent).newState !== "closed" || !redrawOnClose) return
-    redrawOnClose = false
-    draw()
+    if (event.newState === "closed" && redrawOnClose) draw()
   }, { signal })
   return {
     update: () => {
-      if (button.getAttribute("aria-expanded") === "true") redrawOnClose = true
+      if (menu.matches(":popover-open")) redrawOnClose = true
       else draw()
     },
   }
