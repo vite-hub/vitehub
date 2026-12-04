@@ -106,7 +106,7 @@ vi.mock("better-auth/vue", () => ({
 }))
 
 // The app's `auth.client.ts`, which `hubAuth()` serves as `#vitehub/auth/client`.
-vi.mock("#vitehub/auth/client", () => ({ default: { plugins: [{ id: "admin-client" }] } }))
+vi.mock("#vitehub/auth/client", () => ({ default: { plugins: [{ id: "admin-client" }] }, extensions: undefined }))
 
 type Plugin = { setup: (app: { isHydrating?: boolean, payload: typeof mocks.payload, runWithContext?: <T>(run: () => T) => T }) => void }
 // Each test gets new modules, so the default client and its session start empty.

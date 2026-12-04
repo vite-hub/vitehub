@@ -44,7 +44,7 @@ vi.mock("better-auth/vue", () => ({
 
 // The app's `auth.client.ts`, which `hubAuth()` serves as `#vitehub/auth/client`.
 const appClient = vi.hoisted(() => ({ options: { plugins: [{ id: "admin-client" }] } }))
-vi.mock("#vitehub/auth/client", () => ({ default: appClient.options }))
+vi.mock("#vitehub/auth/client", () => ({ default: appClient.options, extensions: undefined }))
 
 const { authClient, createAuthClient, loadAuthClient, onSignOut, setDefaultAuthBasePath, setNuxtAppResolver, setSessionSeedResolver, setSignOutHandler, useAuthClient, useUserSession } = await import("../src/vue.ts")
 

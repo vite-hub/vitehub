@@ -65,7 +65,7 @@ function buildTables<TColumn, TTable>(dialect: Dialect<TColumn, TTable>, specs: 
       if (column) {
         if (column.default !== undefined) builder = builder.default(dialect.raw(column.default))
       }
-      else if (field.defaultValue !== undefined) {
+      else if (field.defaultValue !== undefined && !(current && field.unique && !field.required)) {
         builder = builder.default(field.defaultValue === "now" && field.type !== "string" ? field.type === "number" ? dialect.nowMs : dialect.now : field.defaultValue)
       }
       if (field.onUpdate) builder = builder.$onUpdate(() => new Date())
@@ -317,7 +317,7 @@ const postgresDialect = (uuidIds: boolean): Dialect<PgColumn, AuthPostgresTable>
             : field.type === "string[]"
               ? pgText(name).array()
               : field.type === "number[]"
-                ? pgInteger(name).array()
+                ? (field.bigint ? pgBigint(name, { mode: "number" }) : pgInteger(name)).array()
                 : jsonb(name)
     return builder as unknown as ColumnChain<PgColumn>
   },

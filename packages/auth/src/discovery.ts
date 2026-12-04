@@ -71,6 +71,24 @@ export function discoverAuthClient(appDir: string, options: { layerAppDirs?: rea
   return app ?? layers[0]
 }
 
+/**
+ * The parts of the Auth Definition, `server/auth.extend.ts`: the file of the application first, then the files of
+ * Nuxt layers in priority order.
+ */
+export function discoverAuthExtensions(rootDir: string, options: { serverDirs?: readonly string[] } = {}): string[] {
+  const serverDirs = options.serverDirs ?? [resolve(rootDir, "server")]
+  return serverDirs.flatMap(serverDir => authDefinitionExtensions.map(extension => resolve(serverDir, `auth.extend${extension}`)).find(file => existsSync(file)) ?? [])
+}
+
+/**
+ * The parts of the Auth client options, `auth.client.extend.ts`: the file in the Vite root first, which is `app/` in a
+ * Nuxt app, then the `app/auth.client.extend.ts` of Nuxt layers in priority order.
+ */
+export function discoverAuthClientExtensions(appDir: string, options: { layerAppDirs?: readonly string[] } = {}): string[] {
+  const appDirs = new Set([appDir, ...options.layerAppDirs ?? []])
+  return [...appDirs].flatMap(directory => authDefinitionExtensions.map(extension => resolve(directory, `auth.client.extend${extension}`)).find(file => existsSync(file)) ?? [])
+}
+
 export function discoverAuthDefinition(rootDir: string, options: { serverDirs?: string[] } = {}): DiscoveredAuthDefinition | undefined {
   return discoverAuthDefinitions(rootDir, options)[0]
 }
