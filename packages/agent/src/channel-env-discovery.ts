@@ -1,8 +1,8 @@
-import { readFileSync } from "node:fs"
 import { resolve, sep } from "node:path"
 
 import { forgeEnv } from "@vite-hub/internal/forge"
 import { discoverServerChannelModules, listMatchingFiles, listSourceFiles } from "@vite-hub/internal/definition-catalog"
+import { readSourceText } from "@vite-hub/internal/source-files"
 import { builtInChannelEnv } from "./channel-env.ts"
 import { discoverAgentDefinitions, tokenizeAgentSource, valueModuleSpecifiers } from "./discovery.ts"
 import { simulatedChannelKinds } from "./internal/channel-simulation.ts"
@@ -937,7 +937,7 @@ export function discoverAgentChannelEnv(options: { rootDir: string, serverDirs?:
       .filter(handler => !channelDirectories.some(directory => resolve(handler).startsWith(directory))),
   ])
   for (const handler of handlers) {
-    const source = readFileSync(handler, "utf8")
+    const source = readSourceText(handler)
     const channelUses = discoverBuiltInChannelUses(source, Object.keys(fields), { typescript: /\.(?:c|m)?ts$/i.test(handler) })
     if (valueModuleSpecifiers(source, handler).some(specifier => labellerPresetModules.has(specifier))) channelUses.push({ kind: "gmail" })
     for (const { kind, optionKeys } of channelUses) {
@@ -982,7 +982,7 @@ export function discoverAgentGatewayEnv(options: { rootDir: string, serverDirs?:
     ...listMatchingFiles(options.rootDir, name => /\.channel\.(?:c|m)?[jt]s$/i.test(name)),
   ])
   for (const handler of files) {
-    const source = readFileSync(handler, "utf8")
+    const source = readSourceText(handler)
     // Every gateway module path ends in `vite-hub/gateways`, so a file without it uses no preset.
     if (!source.includes("vite-hub/gateways")) continue
     const uses = discoverBuiltInChannelUses(source, Object.keys(fields), {
