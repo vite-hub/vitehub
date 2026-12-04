@@ -46,6 +46,11 @@ describe("security.headers", () => {
   it("refuses a header that a response cannot hold", () => {
     expect(() => resolveSecurityHeaders({ "X-Robots-Tag": "noindex\r\nSet-Cookie: a=1" })).toThrow(expect.objectContaining({ name: "VITE_HUB_SECURITY_HEADER_INVALID" }))
     expect(() => resolveSecurityHeaders({ "Bad Name": "1" })).toThrow(expect.objectContaining({ name: "VITE_HUB_SECURITY_HEADER_INVALID" }))
+    expect(() => resolveSecurityHeaders({ "X-Robots-Tag": "no\u0001index" })).toThrow(expect.objectContaining({ name: "VITE_HUB_SECURITY_HEADER_INVALID" }))
+  })
+
+  it("keeps the value that a response sends", () => {
+    expect(resolveSecurityHeaders({ "X-Robots-Tag": " noindex\n" }).at(-1)).toEqual(["X-Robots-Tag", "noindex"])
   })
 
   it("adds only the headers that a response does not set itself", () => {

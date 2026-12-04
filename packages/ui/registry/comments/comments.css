@@ -676,9 +676,15 @@
     font-weight: 500;
   }
 
-  :is([data-slot="comment-reply-time"], [data-slot="comment-reply-edited"]) {
+  :is([data-slot="comment-reply-time"], [data-slot="comment-reply-edited"], [data-slot="comment-reply-via"]) {
     color: var(--vh-muted);
     font-size: 0.75rem;
+  }
+
+  [data-slot="comment-reply-via"] > a {
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
 
   [data-slot="comment-reply-body"] {

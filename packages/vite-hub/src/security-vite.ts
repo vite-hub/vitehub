@@ -1,4 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises"
+import { validateHeaderValue } from "node:http"
 import { join } from "node:path"
 
 import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
@@ -63,13 +64,15 @@ export function resolveSecurityHeaders(headers: SecurityOptions["headers"]): Sec
       resolved.delete(name.toLowerCase())
       continue
     }
+    let sent: string
     try {
-      new Headers([[name, value]])
+      sent = new Headers([[name, value]]).get(name) ?? ""
+      validateHeaderValue(name, sent)
     }
     catch {
       throw viteHubErrorDiagnostics.VITE_HUB_SECURITY_HEADER_INVALID({ name: JSON.stringify(name) })
     }
-    resolved.set(name.toLowerCase(), [name, value])
+    resolved.set(name.toLowerCase(), [name, sent])
   }
   return [...resolved.values()]
 }
