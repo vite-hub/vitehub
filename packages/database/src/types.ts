@@ -181,7 +181,10 @@ export interface PostgresDatabaseDefinitionOptions<
   cloudflare?: CloudflareHyperdriveConfig
   connection?: PostgresConnectionConfig
   dialect: "postgresql"
-  /** Without it, a Database that has no URL or PG* variables still runs on PGlite in development. */
+  /**
+   * Without it, a Database that has no URL or PG* variables runs on PGlite in development and in the CLI. With
+   * `drizzle-postgres` or `node-postgres`, it fails with `DATABASE_MISSING_CONNECTION` instead.
+   */
   driver?: PostgresDatabaseDriver
   /**
    * The schema of Drizzle's migration ledger, `__drizzle_migrations`, instead of `drizzle`. ViteHub creates it only on PGlite.
@@ -243,7 +246,7 @@ export type RuntimePostgresDatabase<
   /**
    * The client of the driver: the `sql` function of postgres.js, a `pg` Pool for `driver: "node-postgres"`, a Drizzle
    * Postgres Pool for `driver: "drizzle-postgres"`, or a PGlite instance for `driver: "pglite"`. In development, the
-   * type also permits PGlite when the connection can be absent.
+   * type also permits PGlite when the Definition sets no `driver` and the connection can be absent.
    */
   readonly $client: TClient
   /**

@@ -7,11 +7,22 @@ export function authDatabaseName(database: unknown): string | undefined {
   return typeof name === "string" ? name : undefined
 }
 
-/** The owned schema has text IDs and references, with no database-generated default. */
+/**
+ * The owned tables have text IDs that Better Auth makes, or `uuid` IDs on Postgres. `serial` needs integer IDs, and
+ * `false` needs a database default that a text ID does not have.
+ */
 export function assertAuthDatabaseIdStrategy(generateId: unknown): void {
-  if (generateId === "serial" || generateId === "uuid" || generateId === false) {
-    throw authErrorDiagnostics.AUTH_C0053({ message: "`authDatabase()` owns tables with text IDs. Use Better Auth's default ID generator or a custom function returning strings; `advanced.database.generateId` cannot be `serial`, `uuid`, or `false`. Use another Better Auth adapter to own a different ID schema." })
+  if (generateId === "serial" || generateId === false) {
+    throw authErrorDiagnostics.AUTH_C0053({ message: "`authDatabase()` owns tables with text IDs, or `uuid` IDs on Postgres. Use Better Auth's default ID generator, `uuid`, or a custom function returning strings; `advanced.database.generateId` cannot be `serial` or `false`. Use another Better Auth adapter to own a different ID schema." })
   }
+}
+
+/** The ID columns of a Postgres Database and the `generateId` of the running options do not agree, so no insert can work. */
+export function authDatabaseIdColumnError(database: string, model: string, uuidColumn: boolean): Error {
+  const detail = uuidColumn
+    ? "has a `uuid` ID, but `advanced.database.generateId` is not `\"uuid\"`, so Better Auth would write a text ID"
+    : "has no `uuid` ID, but `advanced.database.generateId` is `\"uuid\"`, so Better Auth would leave the ID to a database default"
+  return authErrorDiagnostics.AUTH_C0053({ message: `The \`${model}\` table of the ${JSON.stringify(database)} Database of \`authDatabase()\` ${detail}. Write \`advanced: { database: { generateId: "uuid" } }\` inline in the Auth Definition so that the Auth Vite plugin can read it, then run \`vitehub database generate\` and apply the migration.` })
 }
 
 /** The Auth Vite plugin reads `additionalFields` from the Definition to add their columns, so they must be static. */
