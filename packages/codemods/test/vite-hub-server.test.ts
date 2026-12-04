@@ -1,0 +1,63 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+
+import { afterAll, describe, expect, it } from "vitest"
+
+import { runCodemod } from "../src/index.ts"
+import { viteHubServer } from "../src/vite-hub-server/index.ts"
+
+const scratch = fileURLToPath(new URL("../.tmp/vite-hub-server-test/", import.meta.url))
+const manifest = JSON.stringify({ dependencies: { "vite-hub": "^0.0.0", h3: "^2.0.8" } })
+
+afterAll(() => rm(scratch, { recursive: true, force: true }))
+
+async function createApp(files: Record<string, string>) {
+  await mkdir(scratch, { recursive: true })
+  const cwd = await mkdtemp(join(scratch, "app-"))
+  for (const [file, code] of Object.entries({ "package.json": manifest, ...files })) {
+    const path = join(cwd, file)
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, code)
+  }
+  return cwd
+}
+
+async function migrate(files: Record<string, string>) {
+  const cwd = await createApp(files)
+  const run = await runCodemod("vite-hub-server", { cwd, dryRun: true })
+  return { cwd, run, after: (path: string) => run.result.edits.find(edit => edit.path === path)?.after }
+}
+
+describe("vite-hub-server", () => {
+  it("moves h3 and nitro/h3 sources and keeps the specifiers and quotes", async () => {
+    const { run, after } = await migrate({
+      "server/api/a.get.ts": "import { defineEventHandler, HTTPError } from \"h3\"\nimport type { H3Event } from 'nitro/h3'\n\nexport default defineEventHandler(() => new HTTPError({ status: 404 }))\n",
+      "server/utils/b.ts": "export { readBody as body } from \"nitro/h3\"\nexport * from 'h3'\nconst lazy = () => import(\"h3\")\n",
+      "server/api/c.ts": "import { kv } from \"vite-hub/kv\"\nimport { other } from \"h3-other\"\nconst text = \"h3\"\n",
+    })
+    expect(after("server/api/a.get.ts")).toBe("import { defineEventHandler, HTTPError } from \"vite-hub/server\"\nimport type { H3Event } from 'vite-hub/server'\n\nexport default defineEventHandler(() => new HTTPError({ status: 404 }))\n")
+    expect(after("server/utils/b.ts")).toBe("export { readBody as body } from \"vite-hub/server\"\nexport * from 'vite-hub/server'\nconst lazy = () => import(\"h3\")\n")
+    expect(run.result.edits.map(edit => edit.path)).not.toContain("server/api/c.ts")
+    expect(run.result.summary).toBe("moved the H3 imports of 2 file(s) to vite-hub/server")
+  })
+
+  it("does nothing for an app without vite-hub", async () => {
+    const { run } = await migrate({ "package.json": JSON.stringify({ dependencies: { h3: "^2.0.8" } }), "server/a.ts": "import { defineEventHandler } from \"h3\"\n" })
+    expect(run.result.edits).toEqual([])
+    expect(await viteHubServer.detect({ cwd: await createApp({ "package.json": JSON.stringify({ dependencies: { h3: "^2.0.8" } }), "server/a.ts": "import \"h3\"\n" }) })).toBeUndefined()
+  })
+
+  it("detects an app that imports h3 and stops once the imports moved", async () => {
+    const stale = await createApp({ "server/a.ts": "import { defineEventHandler } from \"nitro/h3\"\n" })
+    expect(await viteHubServer.detect({ cwd: stale })).toEqual({ reason: "server/a.ts imports from h3 or nitro/h3" })
+    const clean = await createApp({ "server/a.ts": "import { defineEventHandler } from \"vite-hub/server\"\n" })
+    expect(await viteHubServer.detect({ cwd: clean })).toBeUndefined()
+  })
+
+  it("reports a file that does not parse", async () => {
+    const { run } = await migrate({ "server/bad.ts": "import { x } from \"h3\"\nconst = \n" })
+    expect(run.result.edits).toEqual([])
+    expect(run.result.followUps.map(followUp => followUp.file)).toEqual(["server/bad.ts"])
+  })
+})
