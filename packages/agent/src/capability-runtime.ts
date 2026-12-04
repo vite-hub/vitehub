@@ -853,10 +853,8 @@ function githubSourceFingerprintOptions(fingerprint: Record<string, unknown>): R
   return isRuntimeRecord(source.options) ? source.options : source
 }
 
-function sameGitHubSourceScope(left: Record<string, unknown>, right: Record<string, unknown>): boolean {
-  const leftOptions = githubSourceFingerprintOptions(left)
-  const rightOptions = githubSourceFingerprintOptions(right)
-  return JSON.stringify([leftOptions.root, leftOptions.include, leftOptions.ignore]) === JSON.stringify([rightOptions.root, rightOptions.include, rightOptions.ignore])
+function sameGitHubSourceRoot(left: Record<string, unknown>, right: Record<string, unknown>): boolean {
+  return githubSourceFingerprintOptions(left).root === githubSourceFingerprintOptions(right).root
 }
 
 async function capabilityContributionDigest(content: string | Uint8Array): Promise<string> {
@@ -913,7 +911,7 @@ async function applyCapabilityWorkspaceContributions<
           && prOptions && existingOptions
           && typeof prOptions.repo === "string" && prOptions.repo
           && prOptions.repo === existingOptions.repo
-          && sameGitHubSourceScope(prOptions, existingOptions)
+          && sameGitHubSourceRoot(prOptions, existingOptions)
           && !registries.some(entry => entry.sources.includes(key))) {
           delete remaining[key]
           for (const skillsKey of Object.keys(remaining)) {
@@ -923,7 +921,7 @@ async function applyCapabilityWorkspaceContributions<
           continue
         }
         if (!existing.requestOnly && pr.mountPath === existing.mountPath) {
-          throw agentDiagnostics.AGENT_R0327({ message: `[vitehub] The GitHub pull request checkout of ${String(prOptions?.repo)} at "${pr.mountPath || "."}" conflicts with Workspace Source "${key}", which has a different repository or scope. Declare the same repository without root, include, or ignore, set github({ pullRequest: { workspace: { mount } } }) to another path, or remove the Source.` })
+          throw agentDiagnostics.AGENT_R0327({ message: `[vitehub] The GitHub pull request checkout of ${String(prOptions?.repo)} at "${pr.mountPath || "."}" conflicts with Workspace Source "${key}", which has a different repository or root. Declare the same repository without root, limit the trigger with filter: { repository }, set github({ pullRequest: { workspace: { mount } } }) to another path, or remove the Source.` })
         }
       }
       if (replacedSources.size) definition = { ...definition, sources: remaining }
