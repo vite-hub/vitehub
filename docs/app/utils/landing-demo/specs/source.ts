@@ -12,7 +12,7 @@ const spec: CodeResultSpec = {
     },
     {
       "path": "server/api/intro.get.ts",
-      "code": "import { defineEventHandler } from 'h3'\nimport { useSource } from 'vite-hub/source'\n\n// Read one file: docs/intro.md\nexport default defineEventHandler(async () => {\n  const reader = useSource('docs')\n  return reader.read('intro.md')\n})"
+      "code": "import { defineEventHandler } from 'nitro/h3'\nimport { useSource } from 'vite-hub/source'\n\n// Read one file: docs/intro.md\nexport default defineEventHandler(async () => {\n  const reader = useSource('docs')\n  return reader.read('intro.md')\n})"
     },
     {
       "path": "server/collections/articles.ts",

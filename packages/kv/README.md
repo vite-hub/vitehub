@@ -22,7 +22,7 @@ Add `@upstash/redis` when you use the Upstash driver. The `redis` driver uses `i
 ```ts
 // server/api/settings.put.ts
 import { kv } from "@vite-hub/kv"
-import { defineEventHandler, readBody } from "h3"
+import { defineEventHandler, readBody } from "nitro/h3"
 
 export default defineEventHandler(async (event) => {
   const [writeError] = await kv.set("settings", await readBody(event))

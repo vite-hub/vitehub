@@ -36,7 +36,7 @@ export default async function sendWelcome(user: {
 ```
 
 ```ts [server/api/onboard.post.ts]
-import { defineEventHandler, readBody } from 'h3'
+import { defineEventHandler, readBody } from 'nitro/h3'
 import { startWorkflow } from 'vite-hub/workflow'
 
 // Start a run and return its id at once
@@ -50,7 +50,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/runs/[id].get.ts]
-import { defineEventHandler, getRouterParam } from 'h3'
+import { defineEventHandler, getRouterParam } from 'nitro/h3'
 import { getWorkflowRun } from 'vite-hub/workflow'
 
 // Read the status and result of one run

@@ -17,7 +17,7 @@ Test mode is shared by the process. Run tests in the same file in sequence; `tes
 The test examples import routes and Definitions from your app. Adapt those imports and the Database schema to your project.
 
 ```ts [test/signup.test.ts] fragment
-import { H3 } from 'h3'
+import { H3 } from 'nitro/h3'
 import { beforeEach, expect, test } from 'vitest'
 import { useDatabase } from 'vite-hub/database'
 import { kv } from 'vite-hub/kv'
@@ -91,7 +91,7 @@ Node 24.15 or newer runs TypeScript test files without a flag. Nuxt auto-imports
 `hub.signIn()` signs in a user of your Auth Definition and returns headers with the session cookie. Pass them to the request, and `requireAuth()` accepts it.
 
 ```ts [test/me.test.ts] fragment
-import { H3 } from 'h3'
+import { H3 } from 'nitro/h3'
 import { expect, test } from 'vitest'
 import { setupViteHubTest } from 'vite-hub/test'
 

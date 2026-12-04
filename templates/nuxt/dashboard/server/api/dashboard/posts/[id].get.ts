@@ -1,4 +1,4 @@
-import { defineEventHandler, getRouterParam, HTTPError } from "h3"
+import { defineEventHandler, getRouterParam, HTTPError } from "nitro/h3"
 import content from "../../../content"
 
 export default defineEventHandler(async (event) => {

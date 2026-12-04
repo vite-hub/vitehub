@@ -74,7 +74,7 @@ To use Rate Limit on another host, see [Hosts](/docs/rate-limit/hosts).
 Create `server/api/image-upload.post.ts` and call `requireRateLimit()` at the top of the handler. You do not need a dedicated folder, file suffix, or module-scope declaration.
 
 ```ts [server/api/image-upload.post.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { requireRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {

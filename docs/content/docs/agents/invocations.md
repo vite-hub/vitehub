@@ -65,7 +65,7 @@ In a route, pass the host [Runtime Context](/docs/runtime/context) as `runtimeCo
 The route reads the signed-in user with a helper of the app:
 
 ```ts [server/utils/auth.ts]
-import { HTTPError } from 'h3'
+import { HTTPError } from 'nitro/h3'
 import { useAuth } from 'vite-hub/auth/server'
 import type { H3Event } from 'h3'
 
@@ -88,7 +88,7 @@ export default defineAgent({
 ```
 
 ```ts [server/api/support.post.ts]
-import { defineEventHandler, HTTPError, readValidatedBody } from 'h3'
+import { defineEventHandler, HTTPError, readValidatedBody } from 'nitro/h3'
 import * as v from 'valibot'
 import { runAgent } from 'vite-hub/agent'
 import { getRuntimeContext } from 'vite-hub/runtime'
@@ -129,7 +129,7 @@ Without `runtimeContext`, `runAgent()` creates a fresh memo cache and run ID, us
 Use `streamAgent(agent, input, options?)` when a chat UI or internal consumer needs incremental output. It returns `[error, stream]`.
 
 ```ts [server/api/support-stream.post.ts]
-import { defineEventHandler, HTTPError, readValidatedBody } from 'h3'
+import { defineEventHandler, HTTPError, readValidatedBody } from 'nitro/h3'
 import * as v from 'valibot'
 import { streamAgent } from 'vite-hub/agent'
 import { getRuntimeContext } from 'vite-hub/runtime'
@@ -168,7 +168,7 @@ The stream ends when the caller reads all of it, cancels it, or gets an error. A
 A Trigger is a named event that a Capability defines and shapes, such as `chat.message`. Send it with `runAgentTrigger()` or `streamAgentTrigger()`. This example invokes the Chat Capability's `chat.message` Trigger:
 
 ```ts [server/api/support-chat.post.ts]
-import { defineEventHandler, readValidatedBody } from 'h3'
+import { defineEventHandler, readValidatedBody } from 'nitro/h3'
 import * as v from 'valibot'
 import { streamAgentTrigger } from 'vite-hub/agent'
 import { getRuntimeContext } from 'vite-hub/runtime'

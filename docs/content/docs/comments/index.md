@@ -31,7 +31,7 @@ export const comments = defineComments({
 ```
 
 ```ts [server/api/open-threads.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { comments } from '../comments'
 
 // The same threads, from server code

@@ -8,7 +8,7 @@ const spec: CodeResultSpec = {
   "files": [
     {
       "path": "server/api/status.get.ts",
-      "code": "import { useLogger } from 'evlog/nitro/v3'\nimport { defineHandler } from 'h3'\n\nexport default defineHandler((event) => {\n  useLogger(event).set({ message: 'Status checked', deployment: { environment: 'development' } })\n  return { ok: true }\n})"
+      "code": "import { useLogger } from 'evlog/nitro/v3'\nimport { defineHandler } from 'nitro/h3'\n\nexport default defineHandler((event) => {\n  useLogger(event).set({ message: 'Status checked', deployment: { environment: 'development' } })\n  return { ok: true }\n})"
     }
   ],
   "config": {
