@@ -193,7 +193,11 @@ async function listAll(store: Store, statuses: Status[] | undefined, limit: numb
   return { cursors, ids: listed }
 }
 
-async function perform(store: Store, step: Command, index: number): Promise<unknown> {
+function raceUpdates(step: Extract<Command, { kind: "race" }>, timestamp: string): [AgentInvocationStoreUpdateInput, AgentInvocationStoreUpdateInput] {
+  return [{ status: step.first, timestamp }, step.second === "append" ? { appendObservation: observation(9, timestamp), timestamp } : { status: step.second, timestamp }]
+}
+
+async function perform(store: Store, step: Command, index: number, concurrent = true): Promise<unknown> {
   const timestamp = at(index)
   if (step.kind === "create") {
     const result = await store.create({
@@ -218,9 +222,8 @@ async function perform(store: Store, step: Command, index: number): Promise<unkn
   if (step.kind === "delete") return await store.delete?.(step.id)
   if (step.kind === "prune") return (await store.prune?.({ updatedBefore: at(index - step.age) }))?.ids.toSorted()
   if (step.kind === "list") return (await listAll(store, step.status, step.limit)).ids
-  const first = store.update(step.id, { status: step.first, timestamp })
-  const second = store.update(step.id, step.second === "append" ? { appendObservation: observation(9, timestamp), timestamp } : { status: step.second, timestamp })
-  const results = await Promise.all([first, second])
+  const [first, second] = raceUpdates(step, timestamp)
+  const results = concurrent ? await Promise.all([store.update(step.id, first), store.update(step.id, second)]) : [await store.update(step.id, first), await store.update(step.id, second)]
   return results.map(withoutCursor)
 }
 
@@ -272,8 +275,10 @@ function applyModel(model: Model, step: Command, index: number, result: unknown)
     expect(result, "paged list returns each matching record once, newest first").toEqual(expectedList(model, step.status))
     return
   }
-  modelUpdate(model, step.id, { status: step.first, timestamp }, index)
-  modelUpdate(model, step.id, step.second === "append" ? { appendObservation: observation(9, timestamp), timestamp } : { status: step.second, timestamp }, index)
+  const [first] = result as Array<AgentInvocationRecord | undefined>
+  const updates = raceUpdates(step, timestamp)
+  const secondCommittedFirst = step.second !== "append" && step.second !== step.first && first?.status === step.second
+  for (const update of secondCommittedFirst ? updates.toReversed() : updates) modelUpdate(model, step.id, update, index)
 }
 
 function checkRecord(record: AgentInvocationRecord): void {
@@ -437,7 +442,7 @@ describe("Agent Invocation stores against one model", () => {
       for (const [index, step] of commands.entries()) {
         const answers: Array<[string, unknown]> = []
         for (const [name, store] of stores) {
-          const result = await perform(store, step, index + 1)
+          const result = await perform(store, step, index + 1, false)
           const records = await snapshot(store)
           answers.push([name, { records: Object.fromEntries([...records].map(([key, record]) => [key, withoutCursor(record)])), result }])
         }
