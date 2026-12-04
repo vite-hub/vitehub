@@ -1059,6 +1059,23 @@ describe("vitehub database migrate", () => {
     expect(spawn).not.toHaveBeenCalled()
   }, 120_000)
 
+  it.each(["drizzle-postgres", "node-postgres"] as const)("fails with `driver: \"%s\"` and no URL or PG* variable, and creates no PGlite folder", async (driver) => {
+    const project = await createProject()
+    Object.assign(project.database, { connection: undefined, dialect: "postgresql", driver })
+    await folder(project.database.migrationsDir, "20260101000000_init", "CREATE TABLE \"notes\" (\"id\" serial PRIMARY KEY NOT NULL);")
+    const spawn = vi.fn(realSpawn)
+
+    for (const args of [[], ["--dry-run"], ["--allow-data-loss"]]) {
+      const result = await project.run("migrate", args, {}, spawn)
+      expect(result.exitCode).toBe(1)
+      expect(result.stderr).toContain("DATABASE_MISSING_CONNECTION")
+      expect(result.stderr).toContain(`\`driver: "${driver}"\` turns the PGlite fallback off`)
+      expect(result.stderr).not.toContain("--allow-data-loss")
+    }
+    expect(spawn).not.toHaveBeenCalled()
+    expect(existsSync(join(project.rootDir, ".vitehub/data/database/pglite"))).toBe(false)
+  })
+
   it("shows and runs a `-- vitehub:no-transaction` migration outside a transaction on PGlite", async () => {
     const project = await createProject()
     Object.assign(project.database, { connection: undefined, dialect: "postgresql" })
@@ -1316,6 +1333,16 @@ describe("vitehub database migrate with an existing migrations table", () => {
 })
 
 describe("readMigrationPlan", () => {
+  it.each(["drizzle-postgres", "node-postgres"] as const)("returns a missing connection result for driver %s", async (driver) => {
+    const project = await createProject()
+    Object.assign(project.database, { connection: undefined, dialect: "postgresql", driver })
+
+    const [error, plan] = await readMigrationPlan(project.database, { env: {}, projectRoot: project.rootDir })
+
+    expect(error?.code).toBe("DATABASE_MISSING_CONNECTION")
+    expect(plan).toBeUndefined()
+  })
+
   async function d1Project() {
     const project = await createProject()
     await project.writeSchema(["title"])
