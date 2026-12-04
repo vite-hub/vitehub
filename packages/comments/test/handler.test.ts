@@ -500,6 +500,23 @@ describe("Comments API", () => {
     await waitUntil.mock.calls[0]![0]
   })
 
+  it("answers before the work that onComment gives to waitUntil, and the host keeps that work", async () => {
+    let finish!: () => void
+    let finished = false
+    const webhook = new Promise<void>((resolve) => { finish = resolve }).then(() => { finished = true })
+    const comments = await createComments({ identify: () => ({ id: "ada" }), authorize: () => true, onComment: event => event.waitUntil(webhook) })
+    const waitUntil = vi.fn()
+    const handler = createCommentsHandler({ comments, realtime: false })
+    const request = Object.assign(new Request(`${origin}/_vitehub/comments/threads`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ page: "/", body: "Hi" }) }), { waitUntil })
+    const response = await handler.fetch(request)
+    expect(response.status).toBe(200)
+    expect(finished).toBe(false)
+    expect(waitUntil).toHaveBeenCalledOnce()
+    finish()
+    await waitUntil.mock.calls[0]![0]
+    expect(finished).toBe(true)
+  })
+
   it.each([false, true])("answers a bare Request and retains forge work: %s", async (forge) => {
     const comments = await createComments({ identify: () => ({ id: "ada", name: "Ada" }), authorize: () => true, forge: forge ? { provider: "github" } : undefined })
     const work: Promise<unknown>[] = []

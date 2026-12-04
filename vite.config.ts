@@ -62,6 +62,10 @@ export default defineConfig({
         command:
           'node node_modules/vite-doctor/dist/cli.mjs . --since "${VITE_DOCTOR_SINCE:-origin/main}" --no-cache --max-warnings 0',
       },
+      formal: {
+        cache: false,
+        command: "node scripts/formal/tlc.mjs",
+      },
       "docs:build": {
         cache: false,
         command: "vp run --filter vitehub-docs build",

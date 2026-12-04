@@ -14,12 +14,12 @@ import type {
   AgentChannelChatRouteHandler,
   AgentChannelChatRouteHandlerOptions,
   AgentChannelWebhookRouteHandler,
-  AgentChannelWebhookRouteOptions,
   AgentDiscordGatewayRouteOptions,
   AgentTelegramPollingRouteOptions,
   DrainInlineChatInvocationsOptions,
   DrainInlineChatInvocationsResult,
 } from "./routes.ts"
+import type { AgentChannelWebhookRouteOptions } from "./route-runtime.ts"
 
 type AgentRoutesModule = typeof import("./routes.ts")
 

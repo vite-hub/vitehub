@@ -43,7 +43,7 @@ export type { AgentWorkflowCapabilityLoaders, AgentWorkflowRuntimeLoaders } from
 
 export { installChannelsConsoleHost } from "../channels-console-host.ts"
 export { channelConversationArchive } from "../internal/channel-conversation.ts"
-export type { AgentChannelConversation, AgentChannelInfo, AgentChannelRetention } from "./routes.ts"
+export type { AgentChannelConversation, AgentChannelInfo, AgentChannelRetention } from "./channel-history.ts"
 
 export type {
   AgentChannelChatRouteAdmissionContext,
@@ -61,10 +61,10 @@ export type {
   AgentChannelChatRouteStandardSchemaResultSuccess,
   AgentChannelChatRouteStandardSchemaV1,
   AgentChannelChatRouteTrustedInputField,
-  AgentChannelWebhookRouteOptions,
   AgentDiscordGatewayRouteOptions,
   AgentTelegramPollingRouteOptions,
 } from "./routes.ts"
+export type { AgentChannelWebhookRouteOptions } from "./route-runtime.ts"
 
 export { inheritAgentLayerOptions } from "../agent-layers.ts"
 export { decodeColocatedAgentSkills, inspectAgentSkillFiles, withColocatedAgentSkills } from "../internal/colocated-agent-skills.ts"
