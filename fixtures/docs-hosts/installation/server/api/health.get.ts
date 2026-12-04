@@ -1,3 +1,3 @@
-import { defineEventHandler } from "vite-hub/server"
+import { defineEventHandler } from "nitro/h3"
 
 export default defineEventHandler(() => ({ ok: true }))

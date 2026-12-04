@@ -52,7 +52,7 @@ describe("vitehub init", () => {
     if (host === "cloudflare") expect(files["pnpm-workspace.yaml"]).toBe("allowBuilds:\n  esbuild: false\n  workerd: false\n")
     expect(JSON.parse(files["package.json"]!)).toEqual({ ...JSON.parse(await readFile(join(installation, "package.fixture.json"), "utf8")), name: "my-app" })
     expect(files["tsconfig.json"]).toBe(await readFile(join(installation, "tsconfig.json"), "utf8"))
-    expect(files["server/api/health.get.ts"]).toBe(await readFile(join(installation, "server/api/health.get.ts"), "utf8"))
+    expect(files["server/api/health.get.ts"]).toBe('import { defineEventHandler } from "vite-hub/server"\n\nexport default defineEventHandler(() => ({ ok: true }))\n')
     expect(files[".gitignore"]).toBe(`node_modules\n.output\n.vitehub\n${{ cloudflare: ".wrangler\n", netlify: ".netlify\n", vercel: ".vercel\n" }[host as string] ?? ""}.env*\n!.env.example\n`)
 
     const fixture = (await readFile(join(installation, "vite.config.ts"), "utf8")).replace("vitehub()", "VITEHUB")
@@ -703,10 +703,8 @@ describe("vitehub init", () => {
     }
   })
 
-  it("installs the packages that the installation docs list", async () => {
-    const docs = await readFile(join(repository, "docs/content/docs/getting-started/installation.md"), "utf8")
-    expect(docs).toContain(`pnpm add ${initPackages.vite.prod.join(" ")}\n`)
-    expect(docs).toContain(`pnpm add -D ${initPackages.vite.dev.join(" ")}\n`)
-    expect(docs).toContain(`pnpm add ${initPackages.nuxt.prod.join(" ")}\n`)
+  it("scaffolds without installing a direct H3 dependency", () => {
+    expect(initPackages.vite).toEqual({ prod: ["vite-hub", "nitro@3.0.261103-rc", "valibot"], dev: ["vite@^8", "typescript@^6", "@types/node@^24"] })
+    expect(initPackages.nuxt).toEqual({ prod: ["vite-hub", "valibot"], dev: [] })
   })
 })

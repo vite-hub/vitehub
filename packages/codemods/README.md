@@ -226,7 +226,7 @@ npx @vite-hub/codemods vite-hub-server [dir] [--dry-run]
 +import { defineEventHandler } from "vite-hub/server"
 ```
 
-The codemod does not edit `package.json`. Remove `h3` when no other code needs it.
+The codemod only rewrites files in the selected package, not in nested packages. Install a version of `vite-hub` that exports `vite-hub/server` before running it. If that path does not resolve, the codemod leaves your imports unchanged. It does not edit `package.json`. Remove `h3` only when no other code needs it.
 
 ## Check real apps
 

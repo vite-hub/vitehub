@@ -45,9 +45,9 @@ const frameworks: readonly InitFramework[] = ["vite", "nuxt"]
 const packageManagers: readonly SetupPackageManager[] = ["pnpm", "npm", "yarn", "bun"]
 
 /**
- * The packages of a new app, as `getting-started/installation.md` installs them. The Nitro version matches the
+ * The packages of a new scaffolded app. The Nitro version matches the
  * server integration of ViteHub. A new Nuxt app is Nuxt 4.7, so it also gets `nuxtNitroPackage`. Nuxt 5 supplies Nitro 3. The
- * tutorials import H3 from `vite-hub/server`. Valibot validates request bodies in the docs' route examples.
+ * scaffold imports H3 from `vite-hub/server`. Valibot validates request bodies in the docs' route examples.
  */
 export const initPackages: Readonly<Record<InitFramework, { prod: readonly string[], dev: readonly string[] }>> = {
   nuxt: { dev: [], prod: ["vite-hub", "valibot"] },

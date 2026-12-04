@@ -4,18 +4,22 @@ import { fileURLToPath } from "node:url"
 
 import { afterAll, describe, expect, it } from "vitest"
 
-import { runCodemod } from "../src/index.ts"
+import { runCodemod, runMigration } from "../src/index.ts"
 import { viteHubServer } from "../src/vite-hub-server/index.ts"
 
 const scratch = fileURLToPath(new URL("../.tmp/vite-hub-server-test/", import.meta.url))
-const manifest = JSON.stringify({ dependencies: { "vite-hub": "^0.0.0", h3: "^2.0.8" } })
+const manifest = JSON.stringify({ dependencies: { "vite-hub": "^0.9.0", h3: "^2.0.8" } })
+const serverExport = {
+  "node_modules/vite-hub/package.json": JSON.stringify({ name: "vite-hub", version: "0.9.0", exports: { "./server": { import: "./server.js" } } }),
+  "node_modules/vite-hub/server.js": "export {}\n",
+}
 
 afterAll(() => rm(scratch, { recursive: true, force: true }))
 
 async function createApp(files: Record<string, string>) {
   await mkdir(scratch, { recursive: true })
   const cwd = await mkdtemp(join(scratch, "app-"))
-  for (const [file, code] of Object.entries({ "package.json": manifest, ...files })) {
+  for (const [file, code] of Object.entries({ "package.json": manifest, ...serverExport, ...files })) {
     const path = join(cwd, file)
     await mkdir(dirname(path), { recursive: true })
     await writeFile(path, code)
@@ -53,6 +57,33 @@ describe("vite-hub-server", () => {
     expect(await viteHubServer.detect({ cwd: stale })).toEqual({ reason: "server/a.ts imports from h3 or nitro/h3" })
     const clean = await createApp({ "server/a.ts": "import { defineEventHandler } from \"vite-hub/server\"\n" })
     expect(await viteHubServer.detect({ cwd: clean })).toBeUndefined()
+  })
+
+  it("leaves routes alone and reports an upgrade for a pinned release without the server export", async () => {
+    const { cwd, run } = await migrate({
+      "package.json": JSON.stringify({ dependencies: { "vite-hub": "0.8.0", nitro: "^3.0.261103-rc", nuxt: "^4.7.0" } }),
+      "node_modules/vite-hub/package.json": JSON.stringify({ name: "vite-hub", version: "0.8.0", exports: { ".": "./index.js" } }),
+      "server/api/health.get.ts": "import { defineEventHandler } from 'nitro/h3'\n",
+    })
+    expect(run.result.edits).toEqual([])
+    expect(run.result.nextSteps.join(" ")).toContain("Upgrade vite-hub")
+
+    const migration = await runMigration({ cwd, dryRun: true })
+    expect(migration.edits).toEqual([])
+    expect(migration.steps.find(step => step.codemod === viteHubServer)?.result?.nextSteps.join(" ")).toContain("Upgrade vite-hub")
+  })
+
+  it("only detects and migrates files within the selected package", async () => {
+    const nested = {
+      "packages/standalone/package.json": JSON.stringify({ dependencies: { h3: "^2.0.8" } }),
+      "packages/standalone/route.ts": "import 'h3'\n",
+    }
+    expect(await viteHubServer.detect({ cwd: await createApp(nested) })).toBeUndefined()
+
+    const { cwd, run } = await migrate({ ...nested, "server/route.ts": "import 'h3'\n" })
+    expect(run.result.edits.map(edit => edit.path)).toEqual(["server/route.ts"])
+    const migration = await runMigration({ cwd, dryRun: true })
+    expect(migration.edits.map(edit => edit.path)).toEqual(["server/route.ts"])
   })
 
   it("reports a file that does not parse", async () => {

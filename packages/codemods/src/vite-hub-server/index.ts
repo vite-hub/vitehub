@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises"
-import { join } from "node:path"
+import { join, posix } from "node:path"
+import { pathToFileURL } from "node:url"
 
 import { end, parseProgram, start, walk } from "@vite-hub/internal/ast"
+import { resolveModulePath } from "exsolve"
 import MagicString from "magic-string"
 import { glob } from "tinyglobby"
 
@@ -9,12 +11,23 @@ import { readDependencies } from "../shared/detect.ts"
 
 import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from "../types.ts"
 
-const ignoredPatterns = ["**/node_modules/**", "**/.nuxt/**", "**/.output/**", "**/dist/**", "**/*.d.ts", "**/*.d.mts", "**/*.d.cts"]
+const ignoredPatterns = ["**/node_modules/**", "**/.nuxt/**", "**/.output/**", "**/dist/**", "**/.vitehub-migrate-*/**", "**/*.d.ts", "**/*.d.mts", "**/*.d.cts"]
 const sources = new Set(["h3", "nitro/h3"])
 const target = "vite-hub/server"
 
 async function listSources(cwd: string): Promise<string[]> {
-  return (await glob("**/*.{ts,mts,cts,js,mjs,cjs,tsx,jsx}", { cwd, ignore: ignoredPatterns })).sort()
+  const options = { cwd, ignore: ignoredPatterns, followSymbolicLinks: false }
+  const [files, manifests] = await Promise.all([
+    glob("**/*.{ts,mts,cts,js,mjs,cjs,tsx,jsx}", options),
+    glob("**/package.json", options),
+  ])
+  const boundaries = new Set(manifests.map(file => posix.dirname(file)))
+  return files.filter((file) => {
+    for (let directory = posix.dirname(file); directory !== "."; directory = posix.dirname(directory)) {
+      if (boundaries.has(directory)) return false
+    }
+    return true
+  }).sort()
 }
 
 function rewrite(file: string, code: string): string | undefined {
@@ -49,10 +62,21 @@ async function plan(cwd: string): Promise<{ edits: FileEdit[], followUps: Follow
   return { edits, followUps }
 }
 
-async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
+async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<CodemodResult> {
   const empty = { edits: [], followUps: [], notes: [], nextSteps: [] }
   if (!(await readDependencies(cwd)).has("vite-hub")) return { summary: "found no app that depends on vite-hub", ...empty }
   const { edits, followUps } = await plan(cwd)
+  if ((edits.length || followUps.length) && !resolveModulePath(target, {
+    from: pathToFileURL(join(dependencyRoot, "package.json")),
+    try: true,
+    cache: false,
+  })) {
+    return {
+      ...empty,
+      summary: `left H3 imports unchanged because ${target} does not resolve`,
+      nextSteps: [`Upgrade vite-hub to a version that exports ${target}, install the app's dependencies, then rerun the codemod.`],
+    }
+  }
   return {
     summary: edits.length ? `moved the H3 imports of ${edits.length} file(s) to ${target}` : followUps.length ? "left files that need a manual check" : "found no import from h3 or nitro/h3",
     edits,

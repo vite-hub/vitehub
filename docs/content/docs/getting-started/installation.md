@@ -43,13 +43,13 @@ In your Nuxt 4.7 or Nuxt 5 app, install ViteHub, H3, and Valibot for request val
 For Nuxt 4.7, use ViteHub 0.5.1 or newer. ViteHub 0.5.0 stops on Nuxt 4.7.
 
 ```bash pm [commands/install-nuxt-47]
-pnpm add 'vite-hub@>=0.5.1 <1' valibot
+pnpm add 'vite-hub@>=0.5.1 <1' h3@^2.0.8 valibot
 ```
 
 For Nuxt 5, install ViteHub from npm without a minimum version:
 
 ```bash pm [commands/install-nuxt]
-pnpm add vite-hub valibot
+pnpm add vite-hub h3@^2.0.8 valibot
 ```
 
 Add `vite-hub/nuxt` to `nuxt.config.ts` and put its options under `vitehub`. Keep your other options.
@@ -79,7 +79,7 @@ cd vitehub-app
 In your Nitro app, install ViteHub, its H3 version, and Valibot for request validation:
 
 ```bash pm [commands/install-nitro]
-pnpm add vite-hub valibot
+pnpm add vite-hub h3@^2.0.8 valibot
 ```
 
 Add `vitehub()` to `vite.config.ts` before `nitro()`, so ViteHub uses your Nitro plugin. Keep your other plugins.
@@ -129,7 +129,7 @@ Create `package.json`. In an existing app, set `"type": "module"` and add the sc
 Install ViteHub with its Nitro and H3 versions, Valibot for request validation in the route examples, plus Vite and TypeScript. `nitro` is a peer of `vite-hub`, so ViteHub runs on your app's Nitro. It supports `3.0.261102-rc` and `^3.0.261103-rc`.
 
 ```bash pm [commands/install-vite]
-pnpm add vite-hub nitro@3.0.261103-rc valibot
+pnpm add vite-hub nitro@3.0.261103-rc h3@2.0.8 valibot
 pnpm add -D vite@^8 typescript@^6 @types/node@^24
 ```
 
@@ -181,7 +181,7 @@ Add `"postinstall": "vitehub types prepare"` to `scripts` to run this after each
 Create `server/api/health.get.ts`, if the create command did not write it. The file path sets the route: `GET /api/health`.
 
 ```ts [server/api/health.get.ts]
-import { defineEventHandler } from "vite-hub/server"
+import { defineEventHandler } from "nitro/h3"
 
 export default defineEventHandler(() => ({ ok: true }))
 ```
