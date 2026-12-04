@@ -229,13 +229,13 @@ describe("agent capability runtime", () => {
     } finally { await result.close() }
   })
 
-  it("does not overlay a GitHub source with a narrower declared scope", async () => {
+  async function scopedPortalCheckout(options: { root?: string, include?: string[], ignore?: string[] }) {
     const { resolveAgentCapabilities, trustGitHubPullRequestWorkspaceCapability } = await import("../src/capability-runtime.ts")
     const { github } = await import("@vite-hub/workspace")
     const name = `pr-scoped-source-${crypto.randomUUID()}`
-    const source = (ref: string, content: string, options: { root?: string, include?: string[], ignore?: string[] } = {}) => ({
-      ...github({ repo: "example/portal", ref, materialize: "lazy", ...options }),
-      fingerprint: { inferredSource: "github", options: { repo: "example/portal", ref, ...options } },
+    const source = (ref: string, content: string, scope: typeof options = {}) => ({
+      ...github({ repo: "example/portal", ref, materialize: "lazy", ...scope }),
+      fingerprint: { inferredSource: "github", options: { repo: "example/portal", ref, ...scope } },
       prepare: undefined,
       resolveRevision: async () => ({ id: ref, immutable: true }),
       getKeys: async () => ["version.txt"],
@@ -243,20 +243,28 @@ describe("agent capability runtime", () => {
       getItems: async () => [{ key: "version.txt", content }],
       getMeta: async () => ({}),
     })
-    const definition = defineWorkspace({
-      store: { driver: "memory" },
-      sources: { portal: source("main", "support", { root: "packages/portal", include: ["src/**"], ignore: ["**/*.secret"] }) },
-    })
+    const definition = defineWorkspace({ store: { driver: "memory" }, sources: { portal: source("main", "support", options) } })
     registerWorkspace(name, definition)
     const workspace = useWorkspace(name, { mode: "write" })
     const capability = trustGitHubPullRequestWorkspaceCapability({
       id: "github-pull-request-workspace",
       workspace: { sources: { vitehubGitHubPullRequest: { ...source("pr-head", "pull request"), mount: { path: "portal" } } } },
     })
-
-    await expect(resolveAgentCapabilities({ capabilities: [capability] }, runtime(), {}, workspace as never, "write", {
+    return resolveAgentCapabilities({ capabilities: [capability] }, runtime(), {}, workspace as never, "write", {
       driverKind: "provider", invocationKind: "run", workspaceDefinition: { ...definition, name },
-    })).rejects.toThrow('The GitHub pull request checkout of example/portal at "portal" conflicts with Workspace Source "portal", which has a different repository or scope.')
+    })
+  }
+
+  it("does not overlay a GitHub source with a different root", async () => {
+    await expect(scopedPortalCheckout({ root: "packages/portal" })).rejects.toThrow('The GitHub pull request checkout of example/portal at "portal" conflicts with Workspace Source "portal", which has a different repository or root.')
+  })
+
+  it("overlays a GitHub source that only narrows its files with include or ignore", async () => {
+    const result = await scopedPortalCheckout({ include: ["src/**", "version.txt"], ignore: ["public/**"] })
+    try {
+      expect(result.workspaceDefinition?.sources?.portal).toBeUndefined()
+      await expect(result.workspace!.fs.readFile("portal/version.txt")).resolves.toBe("pull request")
+    } finally { await result.close() }
   })
 
   it("overlays a resolved GitHub source fingerprint when its scope matches", async () => {

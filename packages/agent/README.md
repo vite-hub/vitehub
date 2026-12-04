@@ -677,7 +677,7 @@ GitHub pull request Channels use `pullRequest.workspace.mount` for a custom repo
 
 With the Workspace, the Channel adds the `vitehub-resolving-merge-conflicts` Skill at `.agents/skills/vitehub-resolving-merge-conflicts/SKILL.md`, and the pull request prompt names it for merge and rebase conflicts. Without the Workspace, the prompt gives the steps inline.
 
-Provider Drivers get the mount as a real Git checkout of the exact head SHA, with `origin`, the fetched base branch, and a local head branch that tracks the pull request branch. A declared GitHub Source of the same repository and scope at the same mount is replaced for the Invocation; a different repository or scope fails with an error that names the Source. Checkout setup rejects a head branch without an explicit head repository, including pull requests from deleted forks.
+Provider Drivers get the mount as a real Git checkout of the exact head SHA, with `origin`, the fetched base branch, and a local head branch that tracks the pull request branch. A declared GitHub Source of the same repository and `root` at the same mount is replaced for the Invocation, also when it sets `include` or `ignore`, because the checkout has every file. A different repository or `root` fails with an error that names the Source. Checkout setup rejects a head branch without an explicit head repository, including pull requests from deleted forks.
 
 The github(), gitlab(), and forgejo() Channels and the `forge()` Capability talk to the Forge through `@vite-hub/forge`, an optional peer that they load on their first Forge request. Install it with `pnpm add @vite-hub/forge`. `vite-hub` fails the build with that command when an Agent uses one of them without it, and an Agent without them does not bundle it.
 

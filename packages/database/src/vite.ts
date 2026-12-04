@@ -298,10 +298,9 @@ function moduleGraphContainsFile(server: Pick<ViteDevServer, "moduleGraph">, ent
   return false
 }
 
-async function collectSourceDependencies(file: string, require: NodeRequire, files: Set<string>, seen = new Set<string>()) {
+async function collectSourceDependencies(file: string, require: NodeRequire, files: Set<string>) {
   file = normalize(file)
-  if (seen.has(file)) return
-  seen.add(file)
+  if (files.has(file)) return
   files.add(file)
   let source: string
   try { source = await readFile(file, "utf8") } catch { return }
@@ -309,7 +308,7 @@ async function collectSourceDependencies(file: string, require: NodeRequire, fil
   for (const match of imports) {
     try {
       const resolved = resolveSourceImport(match[1]!, file, require)
-      if (resolved) await collectSourceDependencies(normalize(resolved), require, files, seen)
+      if (resolved) await collectSourceDependencies(normalize(resolved), require, files)
     }
     catch { /* unresolved aliases are handled by the host module graph */ }
   }
@@ -382,7 +381,9 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       }
     }))
     contributionDependencyFiles = new Set()
-    for (const file of contributionFiles) await collectSourceDependencies(file, require, contributionDependencyFiles)
+    if (Reflect.get(config, "vitehubCliDiscovery") !== true) {
+      for (const file of contributionFiles) await collectSourceDependencies(file, require, contributionDependencyFiles)
+    }
     contributionDirectories = new Set()
     for (const file of contributionFiles) {
       contributionDirectories.add(dirname(file))
