@@ -1,13 +1,15 @@
 import { existsSync } from "node:fs"
-import { readFile, realpath } from "node:fs/promises"
-import { dirname, extname, join, posix, resolve } from "node:path"
+import { readFile } from "node:fs/promises"
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path"
+import { pathToFileURL } from "node:url"
 
 import { findProperty } from "@vite-hub/internal/ast"
+import { resolveModulePath } from "exsolve"
 import { glob } from "tinyglobby"
 
 import { parseDocument } from "yaml"
 
-import { unwrapExpression } from "./nuxt-config.ts"
+import { literalValue, unwrapExpression } from "./nuxt-config.ts"
 
 import type { Node } from "@babel/types"
 import type { NuxtConfigFile } from "./nuxt-config.ts"
@@ -36,8 +38,12 @@ export function packageLayerSources(config: NuxtConfigFile): Array<{ source: str
   const value = property && unwrapExpression(property.value)
   const entries: Array<Node | null> = value?.type === "ArrayExpression" ? value.elements : value ? [value] : []
   return entries.flatMap((entry) => {
-    const node = entry?.type === "ArrayExpression" ? entry.elements[0] : entry
-    return node?.type === "StringLiteral" && packageSource.test(node.value) ? [{ source: node.value, node }] : []
+    const item = entry && unwrapExpression(entry)
+    const head = item?.type === "ArrayExpression" ? item.elements[0] : item
+    const element = head && unwrapExpression(head)
+    const node = element?.type === "ObjectExpression" ? findProperty(element, "source")?.value : element
+    const source = node && literalValue(node)
+    return node && typeof source === "string" && packageSource.test(source) ? [{ source, node }] : []
   })
 }
 
@@ -52,8 +58,9 @@ async function findWorkspacePackage(from: string, name: string): Promise<string 
   for (let root = from; ; root = dirname(root)) {
     let patterns: unknown
     if (existsSync(join(root, "pnpm-workspace.yaml"))) {
+      if ((await readManifest(root))?.name === name) return root
       const workspace: unknown = parseDocument(await readFile(join(root, "pnpm-workspace.yaml"), "utf8")).toJS()
-      patterns = typeof workspace === "object" && workspace !== null && "packages" in workspace ? workspace.packages : undefined
+      patterns = typeof workspace === "object" && workspace !== null && "packages" in workspace ? workspace.packages : []
     }
     else {
       const workspaces = (await readManifest(root))?.workspaces
@@ -71,25 +78,33 @@ async function findWorkspacePackage(from: string, name: string): Promise<string 
   }
 }
 
-/**
- * The absolute folder of a Nuxt layer that `extends` names by package, or `undefined` when the package is not on disk.
- * Like Nuxt, it finds the package in the nearest `node_modules` and takes the folder of its entry file (`main`, or a
- * string `exports`). A pnpm, npm, or Yarn workspace package also resolves before the install. It does not read
- * conditional `exports`.
- */
+function resolveLayerEntry(source: string, from: string) {
+  return resolveModulePath(source, {
+    try: true,
+    from: pathToFileURL(join(from, "nuxt.config")),
+    suffixes: ["", "/index"],
+    extensions: [".js", ".ts", ".mjs", ".cjs", ".mts", ".cts", ".json", ".jsonc", ".json5", ".yaml", ".yml", ".toml"],
+    cache: false,
+  })
+}
+
+/** Resolves the config entry as Nuxt does, with a fallback for packages in an uninstalled workspace. */
 export async function resolvePackageLayer(from: string, source: string): Promise<string | undefined> {
   const [, name, subpath] = packageSource.exec(source) ?? []
   if (!name) return
-  let root: string | undefined
-  for (let directory = from; !root; directory = dirname(directory)) {
-    const installed = join(directory, "node_modules", name)
-    if (existsSync(join(installed, "package.json"))) root = await realpath(installed)
-    else if (dirname(directory) === directory) break
-  }
-  root ??= await findWorkspacePackage(from, name)
+  const installed = resolveLayerEntry(source, from)
+  if (installed) return dirname(installed)
+  const root = await findWorkspacePackage(from, name)
   if (!root) return
   const manifest = await readManifest(root)
-  const entry = subpath ?? [manifest?.exports, manifest?.main].find(value => typeof value === "string") ?? "."
+  if (manifest?.exports != null) {
+    const entry = resolveLayerEntry(source, root)
+    return entry ? dirname(entry) : undefined
+  }
+  const entry = subpath ?? (typeof manifest?.main === "string" ? manifest.main : "nuxt.config")
   const target = resolve(root, entry)
-  return extname(target) ? dirname(target) : target
+  const path = relative(root, target)
+  if (isAbsolute(path) || path === ".." || path.startsWith(`..${sep}`)) return
+  const resolved = resolveLayerEntry(target, root)
+  return resolved ? dirname(resolved) : undefined
 }
