@@ -122,6 +122,12 @@ export function commentsMcpTools(comments: Comments, options: CommentsMcpToolsOp
     return { thread, grant: toolGrant.issue({ action, threadId: thread.id }) }
   }
 
+  async function finishWrite(context: ViteHubMcpToolContext): Promise<void> {
+    const standard: Pick<CommentsRequestEvent["~standard"], "req" | "waitUntil"> | undefined = context.event?.["~standard"]
+    if (standard?.waitUntil) standard.waitUntil(comments.flush())
+    else await comments.flush()
+  }
+
   return [
     {
       name: "comments_list_threads",
@@ -209,7 +215,7 @@ export function commentsMcpTools(comments: Comments, options: CommentsMcpToolsOp
         spend(grant, "write", thread.id)
         const [error, message] = await comments.reply(thread.id, { body: text(input.body) ?? "", author })
         if (error) return failure(error.why)
-        await comments.flush()
+        await finishWrite(context)
         return { text: `Replied to thread ${thread.id}.`, structured: { message: { ...message } } }
       },
     },
@@ -233,7 +239,7 @@ export function commentsMcpTools(comments: Comments, options: CommentsMcpToolsOp
         const author = identity.user ? authorOf(identity.user) : guestFor(context) ?? { id: "anonymous", name: "Someone" }
         const [error, updated] = input.resolved === false ? await comments.reopen(thread.id) : await comments.resolve(thread.id, { by: author })
         if (error) return failure(error.why)
-        await comments.flush()
+        await finishWrite(context)
         return { text: `Thread ${updated.id} is ${updated.status}.`, structured: { thread: { ...summary(updated) } } }
       },
     },

@@ -6,6 +6,7 @@ import { createRuntimeContext as createHostRuntimeContext } from "@vite-hub/runt
 import { resolveAgentTriggers } from "../trigger-runtime.ts"
 
 import type {
+  AgentChatStateResolver,
   AgentHostIdentity,
   AgentInput,
   AgentRunMetadata,
@@ -14,6 +15,7 @@ import type {
   AgentRuntimeName,
   AgentWaitUntil,
   AgentWebhookRegistrationDefinition,
+  AgentWebhookStateResolver,
   ResolvedAgentRuntimeContext,
   ResolvedAgentTriggerDefinition,
 } from "../types.ts"
@@ -36,6 +38,14 @@ export interface AgentRouteRuntimeOptions {
   /** Maximum inbound request bytes. Defaults to 1 MiB and cannot exceed 10 MiB. */
   maxBodyBytes?: number
   waitUntil?: AgentWaitUntil
+}
+
+export interface AgentChannelWebhookRouteOptions extends AgentRouteRuntimeOptions {
+  agentName?: string
+  /** Explicit host context for trusted polling calls. */
+  runtimeContext?: AgentRuntimeContext
+  state?: AgentChatStateResolver<ViteAgentRouteRuntimeConfig>
+  webhookState?: AgentWebhookStateResolver<ViteAgentRouteRuntimeConfig>
 }
 
 export interface AgentWebhookRegistrationMatch {
