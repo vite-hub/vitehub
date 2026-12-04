@@ -474,6 +474,7 @@ jobs:
       - name: Check whether the published registry changes
         id: registry
         if: ${{ steps.changed.outputs.paths != 'false' }}
+        shell: bash
         env:
           BASE_REF: origin/${{ github.base_ref }}
           PATHS: ${{ steps.changed.outputs.paths }}
