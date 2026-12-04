@@ -6,6 +6,7 @@ import * as Y from "yjs"
 
 import { resolveRealtimeApplicationPath } from "./application-path.ts"
 import { keepRealtimeSocketAlive } from "./keepalive.ts"
+import { showPeersAfterReconnect } from "./reconnect.ts"
 import { readRealtimeStatus, realtimeDocumentLayout } from "./layout.ts"
 import { createRealtimeIdentity, getRealtimePeople } from "./presence.ts"
 import {
@@ -153,6 +154,7 @@ export function connectRealtimeRoom(definition: string, documentId: string, opti
       socket.send(encoding.toUint8Array(encoder))
     })
     const identity = options.identity ?? { id: `guest:${document.clientID}` }
+    showPeersAfterReconnect(current)
     current.awareness.setLocalState({ ...localState, user: createRealtimeIdentity({ ...identity, id: identity.id || `guest:${document.clientID}` }) })
     current.awareness.on("change", emit)
     document.getMap(realtimeDocumentLayout.status).observe(emit)
