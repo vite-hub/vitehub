@@ -47,3 +47,26 @@ it("reschedules an early recovery wake until the interrupted claim expires", asy
     client.close()
   }
 })
+
+it.fails("keeps a stale claim from marking a newer revision sent", async () => {
+  const client = createClient({ url: ":memory:" })
+  await client.executeMultiple(`${webhooksTables.join(";\n")};`)
+  const store = createDrizzleWebhookStore(drizzle({ client }))
+  const now = Date.UTC(2026, 11, 1)
+  const send = (body: string, at: number) => store.record({ id: `whd_${body}`, webhook: "digest", key: "a", event: "digest", body: JSON.stringify(body), dueAt: at, now: at })
+  try {
+    const first = await send("old", now)
+    const stale = await store.claim(first.id, first.revision, now, 0)
+    const takeOver = await store.claim(first.id, first.revision, now + 71_000, now + 1_000)
+    await store.failed(takeOver!, { status: 500, error: "HTTP 500" }, now + 72_000, false)
+    const second = await send("new", now + 73_000)
+    const current = await store.claim(second.id, second.revision, now + 74_000, 0)
+    expect(current).toMatchObject({ revision: 2, attempts: stale!.attempts })
+
+    await store.sent(stale!, { status: 200, error: null }, now + 75_000)
+    expect(await store.get(first.id)).toMatchObject({ state: "sending", revision: 2, body: "new" })
+  }
+  finally {
+    client.close()
+  }
+})
