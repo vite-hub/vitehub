@@ -108,6 +108,7 @@ describe("driver: \"drizzle-postgres\"", () => {
     expect(() => assertDrizzlePostgresHost(config("drizzle-postgres"), "vercel")).not.toThrow()
     expect(() => assertDrizzlePostgresHost(config("drizzle-postgres"), undefined)).not.toThrow()
     expect(() => assertDrizzlePostgresHost(config(undefined), "cloudflare")).not.toThrow()
+    expect(() => assertDrizzlePostgresHost(config("postgres-js"), "cloudflare")).not.toThrow()
   })
 })
 

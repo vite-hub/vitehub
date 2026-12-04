@@ -146,7 +146,7 @@ function findDatabasePlugin(plugins: readonly PluginOption[] | undefined): Datab
 
 function hasPostgresBusDatabase(plugin: DatabaseVitePlugin | undefined): boolean {
   const database = plugin?.api?.getConfig?.()?.databases.default
-  return database?.dialect === "postgresql" && database.driver === undefined
+  return database?.dialect === "postgresql" && (database.driver === undefined || database.driver === "postgres-js")
 }
 
 type RealtimeNodeDriver = "auto" | "postgres" | "redis"
