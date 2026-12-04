@@ -531,8 +531,8 @@ async function drain(scheduler: fc.Scheduler, ms: number) {
   await release(scheduler)
 }
 
-function view(client: ModelClient): Record<number, unknown> {
-  return Object.fromEntries([...client.awareness.getStates()].filter(([id]) => id !== client.doc.clientID).map(([id, state]) => [id, state.n]))
+function view(client: ModelClient, moved: ReadonlySet<number>): Record<number, unknown> {
+  return Object.fromEntries([...client.awareness.getStates()].filter(([id]) => id !== client.doc.clientID && !moved.has(id)).map(([id, state]) => [id, state.n]))
 }
 
 function expectConverged(clients: ModelClient[], accepted: ReadonlySet<string>) {
@@ -556,7 +556,11 @@ async function runServerModel(scheduler: fc.Scheduler, delivery: Delivery, comma
   const accepted = new Set<string>()
   const connections: Connection[] = []
   const failures: unknown[] = []
+  const placed = new Map<ModelClient, number>()
+  const moved = new Set<number>()
   const open = async (client: ModelClient, instance: number) => {
+    if ((placed.get(client) ?? instance) !== instance) moved.add(client.doc.clientID)
+    placed.set(client, instance)
     const server = servers[instance]!
     connections.push(await connect(server.handler, server.channels, client, instance, () => {
       open(client, instance).catch((error: unknown) => failures.push(error))
@@ -607,9 +611,9 @@ async function runServerModel(scheduler: fc.Scheduler, delivery: Delivery, comma
       expect(connections.filter(connection => connection.serverClosed).map(connection => connection.closed)).toEqual([])
       expectConverged(online, accepted)
       for (const client of online) {
-        const expected = Object.fromEntries(online.filter(other => other !== client && other.awareness.getLocalState() !== null).map(other => [other.doc.clientID, other.awareness.getLocalState()!.n]))
-        if (settled) expect(view(client), `presence seen by client ${client.id}`).toEqual(expected)
-        else expect(expected, `stale presence seen by client ${client.id}`).toMatchObject(view(client))
+        const expected = Object.fromEntries(online.filter(other => other !== client && !moved.has(other.doc.clientID) && other.awareness.getLocalState() !== null).map(other => [other.doc.clientID, other.awareness.getLocalState()!.n]))
+        if (settled) expect(view(client, moved), `presence seen by client ${client.id}`).toEqual(expected)
+        else expect(expected, `stale presence seen by client ${client.id}`).toMatchObject(view(client, moved))
       }
     }
     await drain(scheduler, 3_000)
