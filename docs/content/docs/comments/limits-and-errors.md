@@ -16,7 +16,7 @@ The [runtime methods](/docs/comments/server-api#runtime-methods) return `[error,
 - `docs`: a link to the code in [Comments diagnostics](/docs/comments/diagnostics).
 
 ```ts [server/api/threads/[id].get.ts] fragment
-import { defineEventHandler, getRouterParam, HTTPError } from 'h3'
+import { defineEventHandler, getRouterParam, HTTPError } from 'nitro/h3'
 import { comments } from '../../comments'
 
 export default defineEventHandler(async (event) => {

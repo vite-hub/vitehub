@@ -76,6 +76,7 @@ export interface KVVitePluginAPI {
   deploymentEnv: DeploymentEnvContribution
   getConfig: () => KVViteRuntimeConfig
   getBuildConfig: () => KVViteRuntimeConfig
+  whenConfigResolved: () => Promise<void> | undefined
 }
 
 export type KVVitePlugin = Plugin & {
@@ -114,7 +115,10 @@ function hasDatabaseStore(kv: KVViteRuntimeConfig["kv"]): boolean {
 }
 
 interface DatabaseVitePlugin {
-  api?: { getConfig?: () => { databases: Record<string, { dialect?: string, driver?: string } | undefined> } | undefined }
+  api?: {
+    getConfig?: () => { databases: Record<string, { dialect?: string, driver?: string } | undefined> } | undefined
+    whenConfigResolved?: () => Promise<void> | undefined
+  }
 }
 
 function findDatabasePlugin(plugins: readonly Plugin[] | undefined): DatabaseVitePlugin | undefined {
@@ -408,12 +412,32 @@ export function hubKV(options?: KVOptions, input: KVViteInput = {}): KVVitePlugi
   let resolved: ResolvedConfig | undefined
   let providerOutput: ReturnType<typeof useProviderOutputCatalog> | undefined
   let runtimeConfig: KVViteRuntimeConfig | undefined
+  let configReady: Promise<void> | undefined
   let projectRoot = process.cwd()
   const getConfig = () => runtimeConfig ??= resolveKVViteConfig(options, resolutionInput())
   const providerOutputGenerations = createProviderDeploymentOutputGenerationState()
   function reportRedisEnvHint(config: ViteHubHintsConfig): void {
     const hint = kvRedisEnvHint(options, { ...resolutionInput(), env: { ...viteEnv, ...process.env }, hosting: getConfig().hosting })
     if (hint) reportViteHubHint(config, hint)
+  }
+
+  async function resolveRuntimeConfig(config: ResolvedConfig) {
+    resolved = config
+    startViteHubHints(config)
+    if (config.command) command = config.command
+    mode = config.mode ?? mode
+    projectRoot = resolveViteHubProjectRoot(config.root || process.cwd())
+    viteEnv = loadAllEnv((await import("vite")).loadEnv, mode, config.envDir === false ? false : resolve(config.root || process.cwd(), config.envDir ?? "."))
+    databasePlugin = findDatabasePlugin(config.plugins)
+    await databasePlugin?.api?.whenConfigResolved?.()
+    providerOutput = useProviderOutputCatalog(config)
+    runtimeConfig = resolveKVViteConfig(options, resolutionInput())
+    const provisionState = readProvisionStateSync(projectRoot)
+    if (nitroOptions) reconcileNitroCloudflareKV(nitroOptions, runtimeConfig.kv, ownedNitroNamespaces, provisionState)
+    if (hasNitroConfigContext(config) || isPlainObject(getResolvedNitroConfig(config))) {
+      nitroOwned = configureNitroCloudflareKV(config, options, resolutionInput(), ownedNitroNamespaces, provisionState)
+    }
+    if (!config.command && command === "build" && Reflect.get(config, VITEHUB_NUXT_HINTS)) reportRedisEnvHint({ ...config, command })
   }
 
   return {
@@ -423,6 +447,7 @@ export function hubKV(options?: KVOptions, input: KVViteInput = {}): KVVitePlugi
       deploymentEnv: () => kvDeploymentEnv(getConfig().kv),
       getBuildConfig: () => resolveKVViteConfig(options, { hosting: hosting(), postgresDatabase: postgresDatabase() }),
       getConfig,
+      whenConfigResolved: () => configReady,
     },
     nitro: {
       name: "@vite-hub/kv/cloudflare-bindings",
@@ -499,22 +524,8 @@ export function hubKV(options?: KVOptions, input: KVViteInput = {}): KVVitePlugi
     },
     configResolved: {
       order: "pre",
-      async handler(config) {
-        resolved = config
-        startViteHubHints(config)
-        if (config.command) command = config.command
-        mode = config.mode ?? mode
-        projectRoot = resolveViteHubProjectRoot(config.root || process.cwd())
-        viteEnv = loadAllEnv((await import("vite")).loadEnv, mode, config.envDir === false ? false : resolve(config.root || process.cwd(), config.envDir ?? "."))
-        databasePlugin = findDatabasePlugin(config.plugins)
-        providerOutput = useProviderOutputCatalog(config)
-        runtimeConfig = resolveKVViteConfig(options, resolutionInput())
-        const provisionState = readProvisionStateSync(projectRoot)
-        if (nitroOptions) reconcileNitroCloudflareKV(nitroOptions, runtimeConfig.kv, ownedNitroNamespaces, provisionState)
-        if (hasNitroConfigContext(config) || isPlainObject(getResolvedNitroConfig(config))) {
-          nitroOwned = configureNitroCloudflareKV(config, options, resolutionInput(), ownedNitroNamespaces, provisionState)
-        }
-        if (!config.command && command === "build" && Reflect.get(config, VITEHUB_NUXT_HINTS)) reportRedisEnvHint({ ...config, command })
+      handler(config) {
+        return configReady = resolveRuntimeConfig(config)
       },
     },
     configureServer(server) {

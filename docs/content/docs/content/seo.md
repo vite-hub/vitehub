@@ -385,7 +385,7 @@ Off by default. [Docs sites](/docs/docs-site/configure#agent-resources) turn it 
 Some pages send an empty shell and draw their text in the browser, such as a shared note. Their HTML has nothing to convert. Serve the copy from a server route at the page URL plus `.md`:
 
 ```ts [server/routes/notes/[id].md.get.ts]
-import { defineHandler, getRouterParam, HTTPError } from 'h3'
+import { defineHandler, getRouterParam, HTTPError } from 'nitro/h3'
 import { blob } from 'vite-hub/blob'
 
 export default defineHandler(async (event) => {

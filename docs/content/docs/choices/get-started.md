@@ -73,7 +73,7 @@ export const forecast = defineChoices({
 Create `server/api/choices.post.ts`. It calls `resolve()` with the text that the person typed:
 
 ```ts [server/api/choices.post.ts]
-import { defineEventHandler, HTTPError, readBody } from "h3"
+import { defineEventHandler, HTTPError, readBody } from "nitro/h3"
 import { forecast } from "../utils/forecast-choices"
 
 export default defineEventHandler(async (event) => {

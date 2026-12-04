@@ -1324,6 +1324,16 @@ describe("ViteHub Nuxt integration", () => {
     expect(transform).toHaveBeenLastCalledWith('"use workflow"', "/server/workflows/native.ts", { moduleType: "js", ssr: true })
   })
 
+  it("leaves configResolved to the Vite config that the CLI resolves next", async () => {
+    const configResolved = vi.fn()
+    mocks.vitehub.mockReturnValue([{ name: "@vite-hub/workflow/vite", configResolved }])
+    const { nuxt, runNitroConfigHook } = createNuxt()
+    nuxt.options.vitehubCliDiscovery = true
+    await viteHubNuxtModule({ workflow: true, host: "node" }, nuxt)
+    await runNitroConfigHook({})
+    expect(configResolved).not.toHaveBeenCalled()
+  })
+
   it("forwards the i18n server transform in Nitro-only replay", async () => {
     const transform = vi.fn(() => ({ code: "compiled-message" }))
     const filter = { id: { include: [/\.ts$/] } }
@@ -3296,6 +3306,28 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     const result = runNitroConfigHook(nitroOptions(nuxt))
     if (mode === "build") await expect(result).rejects.toMatchObject({ code: "RATE_LIMIT_KV_STORE_UNSUPPORTED" })
     else await expect(result).resolves.toBeUndefined()
+  })
+
+  it.each([undefined, "fs-lite"] as const)("validates KV-backed Rate Limits in CLI build discovery with KV driver %s", async (driver) => {
+    const kv = hubKV(driver ? { driver } : undefined, { hosting: "node" })
+    mocks.vitehub.mockReturnValue([hubRateLimit({ driver: "kv" }), kv])
+    const root = await mkdtemp(resolve(tmp, "cli-postgres-rate-limit-"))
+    const serverDir = resolve(root, "server")
+    const directory = resolve(serverDir, "databases")
+    await mkdir(directory, { recursive: true })
+    await writeFile(resolve(directory, "default.ts"), `import { defineDatabase } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@vite-hub/database")))}\nexport default defineDatabase({ dialect: "postgresql", schema: {} })`)
+
+    const { nuxt, runNitroConfigHook } = createNuxt()
+    Object.assign(nuxt.options, { rootDir: root, serverDir, buildDir: resolve(root, ".nuxt"), vitehubCliDiscovery: true })
+    await viteHubNuxtModule({ console: false, database: true, env: false, host: "node", kv: true, rateLimit: { driver: "kv" } }, nuxt)
+    await runNitroConfigHook(nitroOptions(nuxt))
+    const config = { ...nuxt.options.vite, configFile: false as const, root, vitehubCliDiscovery: true }
+    const resolved = resolveConfig(config, "build", "production")
+    if (driver === "fs-lite") await expect(resolved).rejects.toMatchObject({ code: "RATE_LIMIT_KV_STORE_UNSUPPORTED" })
+    else {
+      await resolved
+      expect(kv.api.getConfig().kv).toMatchObject({ store: { driver: "database" } })
+    }
   })
 
   it("installs only discovered Rate Limit policies for a Rate-Limit-only Console", async () => {

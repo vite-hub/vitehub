@@ -272,7 +272,7 @@ The inline guards use H3's JSON error format. They keep the response status and 
 
 ```ts fragment
 import { requireAuth, requireAuthorization } from "@vite-hub/auth/server";
-import { defineHandler } from "h3";
+import { defineHandler } from "nitro/h3";
 
 export const me = defineHandler(async (event) => {
   const { user } = await requireAuth(event);
@@ -289,7 +289,7 @@ H3 applies `validate.query` and `validate.headers` before the handler runs, so a
 
 ```ts fragment
 import { authMiddleware, requireAuth } from "@vite-hub/auth/server";
-import { defineValidatedHandler } from "h3";
+import { defineValidatedHandler } from "nitro/h3";
 import * as v from "valibot";
 
 export const inbox = defineValidatedHandler({
@@ -310,7 +310,7 @@ For path parameters, call H3's `getValidatedRouterParams(event, schema)` in the 
 
 ```ts fragment
 import { requireAuthorization, useAuth } from "@vite-hub/auth/server";
-import { defineHandler } from "h3";
+import { defineHandler } from "nitro/h3";
 
 // server/auth.ts uses `admin()` from `better-auth/plugins`.
 export default defineHandler(async (event) => {

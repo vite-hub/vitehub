@@ -61,7 +61,7 @@ This handler only logs a line. In production, make your handler safe to run twic
 Create `server/api/welcome.post.ts` to handle `POST /api/welcome`:
 
 ```ts [server/api/welcome.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'h3'
+import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
 import { sendQueue } from 'vite-hub/queue'
 
 export default defineEventHandler(async (event) => {

@@ -85,7 +85,7 @@ OpenWorkflow saves the result of each step. When a step fails, it retries only t
 Create `server/api/onboard.post.ts` to start `onboard-user` with the email from the request:
 
 ```ts [server/api/onboard.post.ts]
-import { defineEventHandler, readBody } from 'h3'
+import { defineEventHandler, readBody } from 'nitro/h3'
 import { startWorkflow } from 'vite-hub/workflow'
 
 export default defineEventHandler(async (event) => {

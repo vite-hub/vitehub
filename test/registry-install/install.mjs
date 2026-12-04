@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -27,6 +27,7 @@ const versions = {
   vueVirtual: "3.13.52",
 };
 
+execFileSync(process.execPath, [join(root, "packages/ui/registry/build.ts")], { stdio: "inherit" });
 const index = JSON.parse(readFileSync(join(published, "registry.json"), "utf8"));
 const publishedOnly = process.env.REGISTRY_PUBLISHED === "1";
 const stableOnly = process.env.REGISTRY_PUBLISHED === "stable";

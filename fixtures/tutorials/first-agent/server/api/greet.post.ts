@@ -1,4 +1,4 @@
-import { defineEventHandler, readBody } from "h3"
+import { defineEventHandler, readBody } from "nitro/h3"
 import { runAgent } from "vite-hub/agent"
 import greeting from "../agents/greeting"
 
