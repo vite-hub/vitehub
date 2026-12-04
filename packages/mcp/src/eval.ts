@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process"
+import { existsSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { join, relative, resolve } from "node:path"
+import { dirname, join, relative, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
 import { createMCPClient, MCPClientError, type ListToolsResult } from "@ai-sdk/mcp"
@@ -11,9 +12,12 @@ import { mcpErrorDiagnostics } from "./error-diagnostics.ts"
 import { caseHash, isRegression, measureSize, readBaseline, staleCases, surfaceHash, type McpEvalRun, type McpEvalRunCase, type McpEvalSize } from "./eval/baseline.ts"
 import { isRecord } from "@vite-hub/internal/object"
 import { loadCases, validateCasesAgainstTools, type McpEvalTool } from "./eval/cases.ts"
+import { scoreMcpEvalRun, type McpEvalBudgets, type McpEvalScore } from "./eval/score.ts"
 import { caseVerdict, gradeSample, needsAnotherSample, type McpEvalCall, type McpEvalCase, type McpEvalCaseStatus, type McpEvalCheck } from "./eval/grade.ts"
 
 export type { McpEvalRun, McpEvalRunCase, McpEvalRunUsage, McpEvalSize } from "./eval/baseline.ts"
+export { scoreMcpEvalRun } from "./eval/score.ts"
+export type { McpEvalBudgets, McpEvalCaseScore, McpEvalLost, McpEvalSampleScore, McpEvalScore } from "./eval/score.ts"
 export type { McpEvalCall, McpEvalCase, McpEvalCaseKind, McpEvalCaseStatus, McpEvalCheck, McpEvalExpect, McpEvalExpectedCall } from "./eval/grade.ts"
 
 /** The `tools/list` result of the server, as the server sent it. */
@@ -99,6 +103,8 @@ export interface McpEvalOptions<MODELS extends Record<string, LanguageModel>> {
   argv?: string[]
   /** The model steps of a case, when the case sets no `maxSteps`. Defaults to 8. */
   maxSteps?: number
+  /** The budgets of the efficiency score. With them, `summary.md` scores each case, and the baseline delta when the baseline folder has `results.jsonl`. */
+  budgets?: McpEvalBudgets
 }
 
 const notExecuted = { content: [{ type: "text", text: "not executed: tool is not read-only" }], isError: true }
@@ -271,6 +277,7 @@ interface SummaryInput {
   results: McpEvalCaseResult[]
   stopped?: string
   baseline?: { path: string, run: McpEvalRun, matches: Map<string, McpEvalRunCase>, regressions: string[], warnings: string[] }
+  score?: { now: McpEvalScore, before?: McpEvalScore }
   sizeLines: string[]
 }
 
@@ -332,11 +339,26 @@ function summarize(input: SummaryInput): string {
   const readOnly = input.toolList.tools.filter(tool => tool.annotations?.readOnlyHint === true).length
   const percent = (rate: number | undefined) => rate === undefined ? "n/a" : `${Math.round(rate * 100)}%`
   const baseline = input.baseline
+  const score = input.score
+  const caseScores = new Map(score?.now.cases.map(item => [item.id, item.score]))
+  const oldScores = new Map(score?.before?.cases.map(item => [item.id, item.score]))
+  const columns = [
+    "Case", "Kind", "Samples", "Pass rate",
+    ...(baseline ? ["Baseline", "Delta"] : []),
+    ...(score ? ["Score", ...score.before ? ["Score baseline", "Score delta"] : []] : []),
+    "Status",
+  ]
   const caseRow = (result: McpEvalCaseResult) => {
     const status = baseline?.regressions.includes(result.id) ? `${result.status}, regression` : result.status
-    if (!baseline) return `| ${result.id} | ${result.kind} | ${result.samples.length} | ${percent(result.passRate)} | ${status} |`
-    const old = baseline.matches.get(result.id)
-    return `| ${result.id} | ${result.kind} | ${result.samples.length} | ${percent(result.passRate)} | ${percent(old?.passRate)} | ${points(result.passRate, old?.passRate)} | ${status} |`
+    const old = baseline?.matches.get(result.id)
+    const now = caseScores.get(result.id)
+    const before = old === undefined ? undefined : oldScores.get(result.id)
+    return `| ${[
+      result.id, result.kind, result.samples.length, percent(result.passRate),
+      ...(baseline ? [percent(old?.passRate), points(result.passRate, old?.passRate)] : []),
+      ...(score ? [now === undefined ? "n/a" : Math.round(now), ...score.before ? [before === undefined ? "n/a" : Math.round(before), now === undefined || before === undefined ? "n/a" : signed(Math.round(now) - Math.round(before))] : []] : []),
+      status,
+    ].join(" | ")} |`
   }
   const lines = [
     "# MCP eval",
@@ -353,10 +375,11 @@ function summarize(input: SummaryInput): string {
     "",
     "## Cases",
     "",
-    baseline ? "| Case | Kind | Samples | Pass rate | Baseline | Delta | Status |" : "| Case | Kind | Samples | Pass rate | Status |",
-    baseline ? "| --- | --- | --- | --- | --- | --- | --- |" : "| --- | --- | --- | --- | --- |",
+    `| ${columns.join(" | ")} |`,
+    `| ${columns.map(() => "---").join(" | ")} |`,
     ...input.results.map(caseRow),
     "",
+    ...(score ? [`Score: ${Math.round(score.now.score)} of 100${score.before ? ` (${signed(Math.round(score.now.score) - Math.round(score.before.score))} since the baseline)` : ""}. Points lost: ${Object.entries(score.now.lost).map(([cause, lost]) => `${cause} ${lost.toFixed(1)}`).join(", ")}.`, ""] : []),
     "## By kind",
     "",
     "| Kind | Pass | Fail | Error | Incomplete |",
@@ -552,6 +575,10 @@ async function executeEval<MODELS extends Record<string, LanguageModel>>(
     if (flags.dryRun) return 0
     if (!model || modelKey === undefined) return 1
 
+    const baselineDir = base ? dirname(base.path) : undefined
+    const baselineScore = options.budgets && baselineDir && existsSync(join(baselineDir, "results.jsonl"))
+      ? scoreMcpEvalRun((await readMcpEvalRun(baselineDir)).samples, options.budgets)
+      : undefined
     const modelId = typeof model === "string" ? model : model.modelId
     const warnings = [
       ...(base && base.run.model !== modelKey ? [`The baseline used the model "${base.run.model}", and this run uses "${modelKey}". Compare runs of the same model.`] : []),
@@ -730,6 +757,7 @@ async function executeEval<MODELS extends Record<string, LanguageModel>>(
       stopped,
       sizeLines,
       ...(base ? { baseline: { ...base, matches, regressions, warnings } } : {}),
+      ...(options.budgets ? { score: { now: scoreMcpEvalRun(samples, options.budgets), ...(baselineScore ? { before: baselineScore } : {}) } } : {}),
     })
     await writeFile(join(outDir, "summary.md"), summary)
     for (const result of report.cases) {

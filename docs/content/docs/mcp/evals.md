@@ -138,6 +138,50 @@ With a baseline, `summary.md` and the dry run show the change in characters of t
 
 In a dry run with a `run.json` baseline, the eval compares the live surface and the cases with the baseline, with no model call. It reports differences alongside case validation errors. It exits with code `1` when the surface is different, when a case was added, removed, or changed, or when validation fails. It exits with code `0` when both match and validation passes.
 
+### Score the efficiency
+
+A pass rate does not say how much a server costs. Give `runMcpEval` budgets, and `summary.md` adds a score from 0 to 100 for each case and for the run. Here the budgets are what a perfect server would cost:
+
+```ts [evals/mcp.ts] fragment
+await runMcpEval({
+  server: { url: 'https://docs.example.com/mcp' },
+  cases: new URL('./cases.ndjson', import.meta.url),
+  models: { sonnet: anthropic('claude-sonnet-4-6') },
+  budgets: {
+    toolListTokens: 4000,
+    resultTokens: 800,
+    answerTokens: 400,
+    mcpMsPerCall: 500,
+    idealCalls: { 'queue-retries': 1, 'plan-limits': 2 },
+  },
+})
+```
+
+| Budget | Meaning |
+| --- | --- |
+| `idealCalls` | The calls a perfect server would need for each case ID. Only these cases are scored. A control has no entry, so it has no score. |
+| `toolListTokens` | The tokens of the tool list, which every model step reads. |
+| `resultTokens` | The tokens of one tool result, which every later step reads again. |
+| `answerTokens` | The tokens of the final answer. |
+| `mcpMsPerCall` | The milliseconds of MCP time that one call may take. |
+
+A sample with an error, or that fails any check other than `maxCalls`, scores 0. A passing sample scores up to 40 points for calls, 40 for tokens, and 20 for MCP time. Each part is the share of its budget that the sample kept: `(ideal + 1) / (calls + 1)` for calls, the token budget `(ideal + 1) * toolListTokens + ideal * resultTokens + answerTokens` over the tokens used, and `mcpMsPerCall * (ideal + 1)` over `mcpMs + mcpMsPerCall`. A sample that beats a budget does not gain more than the maximum. `maxCalls` does not fail a scored sample, because the calls part already charges each call over the ideal. The score of a case is the mean of its samples, and the score of the run is the mean of the scored cases.
+
+`idealCalls` is in the budgets and not in the case, so a change to it does not change the case hash and does not make a baseline stale.
+
+The score is not saved in `run.json`. It is computed from the samples, so a changed budget rescores an old run. To score a saved run, read it and call `scoreMcpEvalRun`:
+
+```ts [evals/score.ts] fragment
+import { readMcpEvalRun, scoreMcpEvalRun } from 'vite-hub/mcp/eval'
+
+const { samples } = await readMcpEvalRun('.data/mcp-eval/latest')
+const { score, lost, cases } = scoreMcpEvalRun(samples, budgets)
+```
+
+`lost` holds the points lost to `answer`, `calls`, `tokens`, and `time`. `cases` and `samples` hold the same for each case and each sample. A passing, scored sample needs `mcpMs`, so `scoreMcpEvalRun` throws for a run saved before the runner timed samples.
+
+With `--baseline`, when the folder of the `run.json` also has its `results.jsonl`, the summary adds the score of the baseline and the change for each case.
+
 ### Run it in CI
 
 A model run costs tokens, so run it on your machine and commit the result:

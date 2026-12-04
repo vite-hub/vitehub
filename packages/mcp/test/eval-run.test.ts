@@ -456,6 +456,21 @@ describe("runMcpEval with a baseline", () => {
     expect(report.baseline).toEqual({ stale: [], regressions: ["say-hello"], warnings: [] })
   })
 
+  it("scores the cases with budgets, and shows the score of the baseline folder", async () => {
+    const budgets = { toolListTokens: 100, resultTokens: 10, answerTokens: 10, mcpMsPerCall: 1000, idealCalls: { "queue-retries": 1 } }
+    const first = join(out, "first")
+    await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: { mock: docsModel() }, argv: ["--out", first, "--samples", "1"], budgets })
+    process.exitCode = undefined
+    expect(await readFile(join(first, "summary.md"), "utf8")).toMatch(/\| queue-retries \| bad \| 1 \| 100% \| 87 \| pass \|\n\| say-hello \| control \| 1 \| 0% \| n\/a \| fail \|/)
+
+    const second = join(out, "second")
+    await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: { mock: docsModel() }, argv: ["--out", second, "--samples", "1", "--baseline", join(first, "run.json")], budgets })
+    const summary = await readFile(join(second, "summary.md"), "utf8")
+    expect(summary).toContain("| Case | Kind | Samples | Pass rate | Baseline | Delta | Score | Score baseline | Score delta | Status |")
+    expect(summary).toContain("| queue-retries | bad | 1 | 100% | 100% | 0 | 87 | 87 | 0 | pass |")
+    expect(summary).toContain("Score: 87 of 100 (0 since the baseline). Points lost: answer 0.0, calls 13.3, tokens 0.0, time 0.0.")
+  })
+
   it("does not compare an edited case with the baseline case of the same ID", async () => {
     const baseline = await baselineRun()
     const edited = cases.map(testCase => testCase.id === "queue-retries"
