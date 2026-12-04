@@ -38,14 +38,14 @@ it("draws a tool that is on as a checked item, and dots the More button while on
   expect(more.hasAttribute("data-on")).toBe(true)
 })
 
-it("updates the dot as soon as an item closes the menu, without redrawing while open", () => {
+it("draws what an item's press changed at once, and a change while the menu is open once it closes", () => {
   const bar = document.createElement("span")
   document.body.append(bar)
   let measuring = false
   const menu = mountViteHubPageAccount({
     bar,
     items: () => [[{ id: "measure", label: "Measure", checked: measuring, press: () => {
-      measuring = true
+      measuring = !measuring
       menu.update()
     } }]],
     signal: new AbortController().signal,
@@ -53,16 +53,19 @@ it("updates the dot as soon as an item closes the menu, without redrawing while 
   const shadow = bar.shadowRoot!
   const more = shadow.querySelector<HTMLButtonElement>("button.who")!
   const popover = shadow.querySelector<HTMLElement>("[role=menu]")!
-  let open = true
-  popover.matches = selector => selector === ":popover-open" && open
-  popover.hidePopover = () => { open = false }
-  more.setAttribute("aria-expanded", "true")
-  const measure = shadow.querySelector<HTMLButtonElement>("[data-item=measure]")!
-  measure.focus()
-  menu.update()
-  expect(shadow.activeElement).toBe(measure)
-  measure.click()
-  expect(more.getAttribute("aria-expanded")).toBe("true")
-  expect(shadow.querySelector("[data-item=measure]")!.getAttribute("aria-checked")).toBe("true")
+  const toggle = (newState: "open" | "closed") => popover.dispatchEvent(Object.assign(new Event("beforetoggle"), { newState }))
+  const checked = () => shadow.querySelector("[data-item=measure]")!.getAttribute("aria-checked")
+  popover.hidePopover = () => toggle("closed")
+
+  toggle("open")
+  shadow.querySelector<HTMLElement>("[data-item=measure]")!.click()
+  expect(checked()).toBe("true")
   expect(more.hasAttribute("data-on")).toBe(true)
+
+  toggle("open")
+  measuring = false
+  menu.update()
+  expect(checked()).toBe("true")
+  toggle("closed")
+  expect(checked()).toBe("false")
 })
