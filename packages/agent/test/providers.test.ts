@@ -20600,10 +20600,13 @@ describe("server helpers", () => {
     vi.useFakeTimers()
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
     const adapter = createTestChatAdapter()
-    const run = vi.fn(async () => {
+    const waitUntilTasks: Promise<unknown>[] = []
+    const started = deferred<void>()
+    const run = async () => {
+      started.resolve()
       await new Promise((resolve) => setTimeout(resolve, 30_000))
       return { text: "" }
-    })
+    }
     const agent = defineAgent({
       channels: {
         telegram: telegram({
@@ -20629,18 +20632,16 @@ describe("server helpers", () => {
     try {
       const responseError = handler(chatWebhookRequest(91_024), "telegram", {
         cloudflare: { env: {} },
-        waitUntil: () => undefined,
+        waitUntil: (task) => waitUntilTasks.push(task),
       }).catch((error) => error)
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { interval: 0 })
-      await vi.advanceTimersByTimeAsync(28_000)
+      await started.promise
+      vi.advanceTimersByTime(28_000)
 
       await expect(responseError).resolves.toMatchObject({
         message: "Chat invocation timed out after 28000ms.",
       })
-      await vi.waitFor(
-        () => expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", timeoutFallbackText),
-        { interval: 0 },
-      )
+      await Promise.all(waitUntilTasks)
+      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", timeoutFallbackText)
 
       await vi.advanceTimersByTimeAsync(2_000)
       expect(adapter.postMessage).not.toHaveBeenCalledWith("telegram:456", "late finish message")
