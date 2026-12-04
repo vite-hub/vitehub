@@ -1,12 +1,6 @@
-import { parseMarkdown } from "comark"
-import alert from "comark/plugins/alert"
-import attributes from "comark/plugins/attributes"
-import components from "comark/plugins/components"
-import frontmatter from "comark/plugins/frontmatter"
-import html from "comark/plugins/html"
-import taskList from "comark/plugins/task-list"
-import { renderMarkdownTemplateInternal } from "@vite-hub/markdown-template/internal/composition"
 import { agentDiagnostics, isAgentTypeDiagnostic } from "./agent-diagnostics.ts"
+
+const instructionMarkdown = () => import("./internal/instruction-markdown.ts")
 
 export interface ComposeInstructionDocumentOptions {
   context?: Record<string, unknown>
@@ -72,7 +66,7 @@ export async function composeInstructionDocument(content: string, options: Compo
   const marked = await markInstructionCoverage(customMasked, coverageMarker)
 
   try {
-    const rendered = await renderMarkdownTemplateInternal(marked, {
+    const rendered = await (await instructionMarkdown()).renderMarkdownTemplateInternal(marked, {
       data: state,
       validateFragmentPath: path => path.startsWith("context.") || path.startsWith("workspace."),
       validateConditionPath: path => contextConditionPathPattern.test(path),
@@ -272,17 +266,8 @@ function rethrowInstructionCompositionError(error: unknown): never {
     : agentDiagnostics.AGENT_R0447({ message, cause: error })
 }
 
-function defaultPluginsWithoutLinkify() {
-  return [frontmatter(), html(), alert(), taskList(), components(), attributes()]
-}
-
 async function parseInstructionMarkdown(content: string) {
-  return await parseMarkdown(content, {
-    autoClose: false,
-    autoUnwrap: false,
-    registerDefaultPlugins: false,
-    plugins: defaultPluginsWithoutLinkify(),
-  })
+  return await (await instructionMarkdown()).parseInstructionMarkdown(content)
 }
 
 function cleanMarkdown(content: string): string {
