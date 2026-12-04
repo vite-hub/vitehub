@@ -13,7 +13,7 @@
   "packages/agent/src/internal/gmail-channel.ts": 1700,
   "packages/agent/src/invocations.ts": 3400,
   "packages/agent/src/invocations/sqlite.ts": 1300,
-  "packages/agent/src/provider-agent.ts": 4500,
+  "packages/agent/src/provider-agent.ts": 4000,
   "packages/agent/src/server/chat-delivery.ts": 1500,
   "packages/agent/src/server/routes.ts": 6100,
   "packages/agent/src/server/webhook-queue.ts": 1600,

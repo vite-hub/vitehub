@@ -4,7 +4,6 @@ import { createMigrateCliNamespace } from "./migrate-cli.ts"
 import { createSandboxCliNamespace } from "./sandbox-cli.ts"
 import { loadViteHubCliConfig } from "./internal/cli-config.ts"
 import { importOptionalOwner, requireOptionalOwner } from "./internal/optional-owners.ts"
-import { secretCliFeatures } from "@vite-hub/env/cli"
 
 import type { ViteHubCliCommandNamespace } from "@vite-hub/internal/cli"
 
@@ -62,9 +61,10 @@ const contentRuntimeFeatures = contentCli?.createContentCliContributor().namespa
   features: namespace.features.filter(feature => feature.name === "check"),
 })) ?? []
 
+const secretCli = process.argv[2] === "secret" ? await import("@vite-hub/env/cli") : undefined
 const secretRuntimeNamespace: ViteHubCliCommandNamespace = {
   description: "Generate and derive app secrets without loading project configuration.",
-  features: secretCliFeatures,
+  features: secretCli?.secretCliFeatures ?? [],
   name: "secret",
 }
 
