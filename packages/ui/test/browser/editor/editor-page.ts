@@ -4,13 +4,11 @@ import { computed, defineComponent, h, provide, ref, shallowRef, type Component 
 
 import { MarkdownEditor } from "../../../src/markdown-editor.ts";
 import { createEditorHandlers, editorHandlersKey, mapEditorItems } from "../../../src/editor/handlers.ts";
-import { useUIComponent } from "../../../src/internal/nuxt-ui.ts";
+import { ViteHubButton, ViteHubDropdownMenu } from "../../../src/ui-sdk/components.ts";
+import { EditorDragHandle } from "../../../src/ui-sdk/editor.ts";
 
 const BlockMenuEditor = defineComponent({
   setup() {
-    const UButton = useUIComponent("UButton");
-    const UDropdownMenu = useUIComponent("UDropdownMenu");
-    const UEditorDragHandle = useUIComponent("UEditorDragHandle");
     const markdown = ref("# One\n\nTwo\n\nThree\n");
     const { editor } = useComarkEditor(markdown);
     const handlers = computed(createEditorHandlers);
@@ -29,11 +27,11 @@ const BlockMenuEditor = defineComponent({
         : [];
       return h("div", { class: "fixture" }, [
         h(EditorContent, { class: "vh-markdown-editor-content", editor: current }),
-        h(UEditorDragHandle, { editor: current, onNodeChange: (node: { pos: number }) => (block.value = node) }, {
-          default: ({ onClick, ui }: { onClick: () => void, ui: { handle: () => string } }) => h(UDropdownMenu, {
+        h(EditorDragHandle, { editor: current, onNodeChange: (node: { pos: number }) => (block.value = node) }, {
+          default: ({ onClick, ui }: { onClick: () => void, ui: { handle: () => string } }) => h(ViteHubDropdownMenu, {
             items,
             "onUpdate:open": (open: boolean) => current.chain().setMeta("lockDragHandle", open).run(),
-          }, () => h(UButton, {
+          }, () => h(ViteHubButton, {
             "aria-label": "Block actions",
             class: ui.handle(),
             color: "neutral",

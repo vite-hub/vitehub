@@ -7,7 +7,6 @@ import { createViteHubUI } from "../../../src/config.ts";
 import { AgentSession, AgentSessionDetailsRow, AgentSessionDetailsSection } from "../../../src/agent-session.ts";
 import { CommentLayer } from "../../../src/components/comment-layer.ts";
 import { useComments, type CommentsState } from "../../../src/headless/comments.ts";
-import { uiSdkComponents } from "../../../src/ui-sdk/components.ts";
 
 declare global {
   interface Window {
@@ -43,4 +42,4 @@ const Session = defineComponent({
 });
 
 const view = new URLSearchParams(location.search).get("view");
-createApp(view === "session" ? Session : Comments).use(createViteHubUI({ components: uiSdkComponents })).mount("#app");
+createApp(view === "session" ? Session : Comments).use(createViteHubUI()).mount("#app");
