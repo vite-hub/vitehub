@@ -101,6 +101,45 @@ function schema<T>(validate: (value: unknown) => T) {
 }
 
 describe("agent capability runtime", () => {
+  it("mounts a pull request for .agents beside the built-in conflict-resolution Skill", async () => {
+    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
+    const { github } = await import("../src/channels.ts")
+    const channel = github({
+      app: {
+        token: "test-token",
+        fetch: async request => Response.json(String(request).endsWith("/pulls/42") ? { head: { ref: "feature", sha: "a".repeat(40) } } : []),
+      },
+      pullRequest: { reply: false },
+    })
+    const trigger = channel.triggers?.webhook
+    if (!trigger) throw new Error("Missing GitHub webhook trigger.")
+    const delivery = await trigger.invoke({
+      capabilities: [],
+      channel,
+      trigger: { channelId: "github", id: "github.webhook", name: "webhook", source: "channel" },
+    } as never, { payload: {
+      action: "created",
+      comment: { body: "/review", id: 99, user: { login: "mona" } },
+      issue: { number: 42, pull_request: { url: "https://api.github.test/repos/acme/.agents/pulls/42" } },
+      repository: { full_name: "acme/.agents" },
+    } })
+    if (delivery instanceof Response) throw new Error("Expected GitHub webhook invocation.")
+
+    const name = `pr-skill-mount-${crypto.randomUUID()}`
+    const definition = defineWorkspace({ store: { driver: "memory" } })
+    registerWorkspace(name, definition)
+    const workspace = useWorkspace(name, { mode: "write" })
+    const result = await resolveAgentCapabilities({ capabilities: [...channel.capabilities] }, runtime(), delivery.input, workspace as never, "write", {
+      driverKind: "provider", invocationKind: "run", workspaceDefinition: { ...definition, name },
+    })
+    try {
+      expect(delivery.input.context?.pullRequest).toMatchObject({ pullRequest: { source: { mount: ".agents-checkout" } } })
+      expect(delivery.input.prompt).toContain("mounted at `.agents-checkout/`")
+      expect(result.workspaceDefinition?.sources?.vitehubGitHubPullRequest).toMatchObject({ mount: { path: ".agents-checkout" } })
+      await expect(result.workspace!.fs.readFile(".agents/skills/vitehub-resolving-merge-conflicts/SKILL.md")).resolves.toContain("resolve an in-progress git merge/rebase conflict")
+    } finally { await result.close() }
+  })
+
   it("accepts workspace source names that shadow object prototype keys", async () => {
     const { capabilityWorkspaceSources } = await import("../src/capability-runtime.ts")
     const workspaceSources = {

@@ -4913,7 +4913,7 @@ describe("agent message protocol", () => {
                   labels: ["agent"],
                   number: 42,
                   source: {
-                    mount: "portal",
+                    mount: "vitehub",
                     ref: "refs/pull/42/head",
                     repo: "vite-hub/vitehub",
                   },
