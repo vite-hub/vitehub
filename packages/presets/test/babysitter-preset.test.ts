@@ -71,7 +71,7 @@ afterEach(async () => {
 
 const testHostLogin = "repair-bot";
 
-async function fixture(autoMerge = false, discovered = false, preset: { number?: number; resolveAfterPush?: string; operationInputs?: Record<string, unknown>[]; expectedOperationErrorAt?: number; operationCount?: number; inboxPath?: string; activityBarrier?: Promise<void>; verifyHostIdentity?: boolean; allowOperationAfterAdmission?: boolean; remoteSandbox?: boolean; sandboxCheckout?: boolean; sandbox?: boolean; actionsDenied?: boolean; admission?: () => Promise<Pick<BabysitterAdmissionResult, "accepting" | "hostOnly" | "reason" | "retryAt" | "detail">>; agentName?: string; result?: Record<string, unknown>; merge?: unknown; driver?: string; mergeableState?: string; draft?: boolean; authorAssociation?: string; baseBranchHead?: string; base?: string; parents?: unknown[]; postPushGraceMs?: number; providerRetryDelayMs?: number; mentionAllowlist?: string[]; options?: Record<string, unknown>; driverEnv?: Record<string, string>; gitWorkspace?: boolean; placement?: BabysitterPlacement; workspaces?: PullRequestWorkspaces; repositories?: BabysitterRepositories; hostCapacity?: Parameters<typeof createBabysitterRuntime>[0]["hostCapacity"]; concurrency?: number; workerCapacity?: AgentDriverCapacityOptions } = {}) {
+async function fixture(autoMerge = false, discovered = false, preset: { number?: number; resolveAfterPush?: string; operationInputs?: Record<string, unknown>[]; expectedOperationErrorAt?: number; operationCount?: number; inboxPath?: string; activityBarrier?: Promise<void>; verifyHostIdentity?: boolean; allowOperationAfterAdmission?: boolean; remoteSandbox?: boolean; sandboxCheckout?: boolean; sandbox?: boolean; actionsDenied?: boolean; admission?: () => Promise<Pick<BabysitterAdmissionResult, "accepting" | "hostOnly" | "reason" | "retryAt" | "detail">>; agentName?: string; result?: Record<string, unknown>; merge?: unknown; driver?: string; mergeableState?: string; title?: string; draft?: boolean; authorAssociation?: string; baseBranchHead?: string; base?: string; parents?: unknown[]; postPushGraceMs?: number; providerRetryDelayMs?: number; mentionAllowlist?: string[]; options?: Record<string, unknown>; driverEnv?: Record<string, string>; gitWorkspace?: boolean; placement?: BabysitterPlacement; workspaces?: PullRequestWorkspaces; repositories?: BabysitterRepositories; hostCapacity?: Parameters<typeof createBabysitterRuntime>[0]["hostCapacity"]; concurrency?: number; workerCapacity?: AgentDriverCapacityOptions } = {}) {
   const number = preset.number ?? 12;
   const others = new Map<number, string>();
   const root = await mkdtemp(join(tmpdir(), "vitehub-babysitter-preset-"));
@@ -117,7 +117,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     node_id: `PR_${n}`,
     state: "open",
     draft: preset.draft ?? false,
-    title: "Fix value",
+    title: preset.title ?? "Fix value",
     body: "Repair the exported value.",
     user: { login: "developer" },
     author_association: preset.authorAssociation ?? "MEMBER",
@@ -144,7 +144,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
         headRefName: "fix",
         baseRefName: "main",
         baseRefOid: baseHead,
-        title: "Fix value",
+        title: preset.title ?? "Fix value",
         body: "Repair the exported value.",
         author: { login: "developer", __typename: "User" },
         authorAssociation: preset.authorAssociation ?? "MEMBER",
@@ -1179,6 +1179,26 @@ describe("Babysitter preset runtime", () => {
       expect(f.passes).toHaveLength(1);
       expect((await f.runtime.inbox.get("acme/app", 12))?.status).not.toBe("terminal");
       expect(f.command.mock.calls.some(([args]) => args.includes("PUT"))).toBe(false);
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("sends a PR whose title is not a conventional commit to a pass that renames it", async () => {
+    const f = await fixture(false, false, { merge: { strategy: "direct", conventionalTitles: true } });
+    try {
+      await f.reconcile();
+      expect(f.passes).toHaveLength(1);
+      expect(f.passes[0]?.prompt).toContain("<pull-request-title>");
+      expect(f.command.mock.calls.some(([args]) => args.includes("repos/acme/app/pulls/12/merge-async"))).toBe(false);
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("squash-merges a conventional title as the commit title", async () => {
+    const f = await fixture(false, false, { merge: { strategy: "direct", conventionalTitles: true }, title: "fix(app): repair the exported value" });
+    try {
+      await f.reconcile();
+      const merge = f.command.mock.calls.find(([args]) => args.join(" ").includes("-X PUT"));
+      expect(merge?.[0]).toEqual(expect.arrayContaining(["repos/acme/app/pulls/12/merge-async", "commit_title=fix(app): repair the exported value (#12)"]));
+      expect(createProviderRuntime).not.toHaveBeenCalled();
     } finally { await f.runtime.inbox.close(); }
   });
 
