@@ -201,7 +201,7 @@ describe("authDatabase()", () => {
   })
 
   it("runs Better Auth joins with Drizzle v1 relations", async () => {
-    const { schema, relations } = await generatedAuthTables("plugins: [admin()]")
+    const { schema, relations } = await generatedAuthTables("plugins: [admin()], verification: { additionalFields: { reviewerId: { type: 'string', required: false, references: { model: 'user', field: 'id' } } } }")
     const joinsClient = createClient({ url: `file:${join(directory, "joins.db")}` })
     try {
       for (const statement of await generateMigration(await generateDrizzleJson({}), await generateDrizzleJson({ ...schema }))) await joinsClient.execute(statement)
@@ -213,6 +213,7 @@ describe("authDatabase()", () => {
         emailAndPassword: { enabled: true },
         plugins: [admin()],
         session: { cookieCache: { enabled: false } },
+        verification: { additionalFields: { reviewerId: { type: "string", required: false, references: { model: "user", field: "id" } } } },
       })
       const auth = createAuthForRequest(definition, new Request(app))
       const signUp = await auth.handler(new Request(`${app}/api/auth/sign-up/email`, {

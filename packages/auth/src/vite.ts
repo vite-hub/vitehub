@@ -108,7 +108,7 @@ export function authSchemaModule(config: Pick<ResolvedAuthViteConfig, "projectRo
 function renderAuthRelations(schema: AuthSchemaOptions): string {
   const specs = resolveAuthTableSpecs(schema)
   const relations: Record<string, string[]> = {}
-  for (const { model, key, target, many, from, to } of authJoinRelations(resolveAuthTableSpecs({ plugins: schema.plugins }))) {
+  for (const { model, key, target, many, from, to } of authJoinRelations(specs)) {
     if (Object.hasOwn(specs[model]?.fields ?? {}, key)) continue
     (relations[model] ??= []).push(`    ${key}: r.${many ? "many" : "one"}.${target}({ from: r.${model}.${from}, to: r.${target}.${to} }),`)
   }

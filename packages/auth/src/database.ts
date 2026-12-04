@@ -32,12 +32,7 @@ function assertAuthDatabaseSchema(options: BetterAuthOptions, schema: Readonly<R
 
 function assertAuthDatabaseJoins(options: BetterAuthOptions, relations: AnyRelations, schema: Readonly<Record<string, unknown>>, database: string): void {
   if (!options.advanced?.database?.joins) return
-  const additionalFields: Readonly<Record<string, object | undefined>> = { user: options.user?.additionalFields, session: options.session?.additionalFields, account: options.account?.additionalFields, verification: options.verification?.additionalFields }
-  const tables = Object.fromEntries(Object.entries(getAuthTables(options)).map(([model, table]) => {
-    const additional = additionalFields[model]
-    return [model, { fields: Object.fromEntries(Object.entries(table.fields).filter(([key]) => !additional || !Object.hasOwn(additional, key))) }]
-  }))
-  for (const { model, key } of authJoinRelations(tables)) {
+  for (const { model, key } of authJoinRelations(getAuthTables(options))) {
     if (relations[model]?.relations[key]) continue
     const drizzleTable = schema[model]
     const collides = isTable(drizzleTable) && Object.hasOwn(getTableColumns(drizzleTable), key)

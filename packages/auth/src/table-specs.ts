@@ -461,10 +461,11 @@ const plural = (model: string): string => model.endsWith("s") ? model : `${model
 /**
  * The relations of the foreign keys of `tables`, with the names that Better Auth's relations-v2 adapter reads for
  * `advanced.database.joins`. A relation is `one` and named after its table in the singular when it joins on an `id` or
- * a unique column. Otherwise it is `many` and named after its table in the plural.
+ * a unique column. Otherwise it is `many` and named after its table in the plural. Two foreign keys that give a table
+ * the same relation name give it neither relation, because Better Auth cannot join on more than one foreign key.
  */
 export function authJoinRelations(tables: Readonly<Record<string, { fields: Readonly<Record<string, { references?: { model: string, field: string }, unique?: boolean }>> }>>): AuthJoinRelation[] {
-  return Object.entries(tables).flatMap(([model, table]) => Object.entries(table.fields).flatMap(([field, spec]) => {
+  const relations = Object.entries(tables).flatMap(([model, table]) => Object.entries(table.fields).flatMap(([field, spec]) => {
     const reference = spec.references
     if (!reference || !Object.hasOwn(tables, reference.model)) return []
     const forwardOne = reference.field === "id" || spec.unique === true
@@ -473,4 +474,5 @@ export function authJoinRelations(tables: Readonly<Record<string, { fields: Read
       { model: reference.model, key: spec.unique ? model : plural(model), target: model, many: !spec.unique, from: reference.field, to: field },
     ]
   }))
+  return relations.filter(relation => relations.filter(other => other.model === relation.model && other.key === relation.key).length === 1)
 }
