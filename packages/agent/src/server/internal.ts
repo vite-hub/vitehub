@@ -61,9 +61,8 @@ export type {
   AgentChannelChatRouteStandardSchemaResultSuccess,
   AgentChannelChatRouteStandardSchemaV1,
   AgentChannelChatRouteTrustedInputField,
-  AgentDiscordGatewayRouteOptions,
-  AgentTelegramPollingRouteOptions,
-} from "./routes.ts"
+} from "./chat-http-route.ts"
+export type { AgentDiscordGatewayRouteOptions, AgentTelegramPollingRouteOptions } from "./routes.ts"
 export type { AgentChannelWebhookRouteOptions } from "./route-runtime.ts"
 
 export { inheritAgentLayerOptions } from "../agent-layers.ts"

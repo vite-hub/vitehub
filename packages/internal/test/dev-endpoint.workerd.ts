@@ -31,7 +31,6 @@ describe("Nitro dev request check in workerd", () => {
     const { grant } = await validateViteHubNitroDevRequest(request, { ...guard, authorize })
     expect(() => assertViteHubDevRequestGrant(grant!, request)).not.toThrow()
     expect((await validateViteHubNitroDevRequest(devRequest({ "x-test-token": "secreT" }), { ...guard, authorize })).rejection?.status).toBe(403)
-    // SAFETY: the test forges a grant at runtime, as JavaScript callers can.
     expect(() => assertViteHubDevRequestGrant({ label: "Test Dev" } as unknown as ViteHubDevRequestGrant, request)).toThrow()
   })
 })

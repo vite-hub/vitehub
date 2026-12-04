@@ -10,7 +10,7 @@ icon: i-lucide-sliders-horizontal
 
 The Auth Definition is the `defineAuth()` file: `server/auth.ts` or `server.auth.ts`, also as `.mts`, `.cts`, `.js`, `.mjs`, or `.cjs`. Two Definitions fail the build.
 
-In Nuxt, a layer can supply `server/auth.ts`, and the app's own Definition replaces it. Definitions in two layers fail the build until the app defines one.
+In Nuxt, a layer can supply `server/auth.ts`, and the app's own Definition replaces it. Definitions in two layers fail the build until the app defines one. With `authDatabase()`, the app's Definition must keep the plugins and the `additionalFields` of the layer Definition it replaces. Otherwise the build and `vitehub database generate` fail with `AUTH_LAYER_DEFINITION_REPLACED` and list the tables and columns that the next migration would drop. A layer that only adds plugins or `user` fields uses [`server/auth.extend.ts`](#add-plugins-and-fields-from-a-nuxt-layer) instead.
 
 ```ts [server/auth.ts]
 import { defineAuth } from 'vite-hub/auth'
@@ -24,6 +24,41 @@ export default defineAuth({
 ```
 
 `defineAuth()` takes Better Auth server options at the top level, plus these ViteHub fields.
+
+### Add plugins and fields from a Nuxt layer
+
+A Nuxt layer that does not own the Auth Definition can add to it. The layer exports `extendAuth()` from `server/auth.extend.ts`, and the app names no layer. The app can have the file too. In a Vite app without Nuxt, the file is `server/auth.extend.ts` in the project.
+
+```ts [layers/payments/server/polar.ts]
+import type { BetterAuthPlugin } from 'better-auth'
+
+export const polar = () => ({
+  id: 'polar',
+  schema: { user: { fields: { polarCustomerId: { type: 'string', required: false } } } },
+}) satisfies BetterAuthPlugin
+```
+
+```ts [layers/payments/server/auth.extend.ts]
+import { extendAuth } from 'vite-hub/auth'
+import { polar } from './polar'
+
+export default extendAuth({
+  plugins: [polar()],
+  user: {
+    additionalFields: {
+      plan: { type: 'string', required: false },
+    },
+  },
+})
+```
+
+- `extendAuth()` takes `plugins` and `user.additionalFields` only. Each other option, such as `trustedOrigins`, stays in `defineAuth()`, or the build fails with `AUTH_EXTENSION_OPTION_INVALID` and names the file and the option. Write the object inline in the default export.
+- The file needs an Auth Definition from the app or a layer. Without one, the build fails with `AUTH_EXTENSION_WITHOUT_DEFINITION`.
+- Auth merges in a fixed order: the Definition, then the file of the app, then the files of the layers in Nuxt priority order. The plugins of each file keep their order.
+- Two files cannot add a plugin with the same id. The build fails with `AUTH_DUPLICATE_PLUGIN` and names the id and both files. The app cannot remove a plugin of a layer.
+- Two files can declare the same `user` field with the same attributes. With different attributes, the build fails with `AUTH_FIELD_CONFLICT` and names the field, the files, and the attributes.
+- With `authDatabase()`, the generated schema, `vitehub database generate`, and the types of `useAuth()` get the plugins and the fields of each file. `vitehub inspect definitions` lists each file with the plugins and the fields that it adds.
+- The dev server reads the list of files when it starts. Restart it after you add or delete one.
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -421,14 +456,14 @@ CREATE TABLE "session" (
 	"user_id" uuid NOT NULL,
 ```
 
-For your own tables, build the same tables with `createAuthPostgresSchema()` and reference them:
+For a foreign key from your own table, use a `uuid` column and reference the generated `authPostgresSchema` table:
 
 ```ts [server/databases/default.ts]
 import { pgTable, serial, uuid } from 'drizzle-orm/pg-core'
-import { createAuthPostgresSchema } from 'vite-hub/auth/schema'
+import { authPostgresSchema } from 'vite-hub/auth/schema'
 import { defineDatabase } from 'vite-hub/database'
 
-const { user } = createAuthPostgresSchema({ generateId: 'uuid' })
+const { user } = authPostgresSchema
 
 export const order = pgTable('order', {
   id: serial('id').primaryKey(),
@@ -511,11 +546,12 @@ export default defineHandler(async (event) => {
 })
 ```
 
-`authSqliteSchema` and `authPostgresSchema` from `vite-hub/auth/schema` have only the core tables. Use them for foreign keys to `user` or `organization`, not to read your fields.
+`authSqliteSchema` and `authPostgresSchema` from `vite-hub/auth/schema` are the same tables, with the same columns. Use them where you build your own tables and relations.
 
 - Write `additionalFields` inline, with a literal `type` and literal `required`, `unique`, `index`, and `bigint`. A list of values, such as `['en', 'es']`, is a text column. Otherwise Auth fails with `AUTH_C0055`. On a new table, `required: true` makes the column `NOT NULL`. On an existing SQLite table, the generated types keep the snapshot's nullability and defaults, and a new required field without a default stays nullable so old rows still work.
-- Auth adds the tables of these plugins when `server/auth.ts` imports and calls them: `admin()`, `twoFactor()`, `username()`, `anonymous()`, `phoneNumber()`, and `lastLoginMethod()` from `better-auth/plugins`, `apiKey()` from `@better-auth/api-key`, and `stripe()` from `@better-auth/stripe`. Auth also finds them in the exports that `server/auth.ts` imports with a relative path, such as `authPlugins()` from `../src/server/auth-plugins.ts`, and in the code those exports use. Import each plugin by name, such as `import { admin } from "better-auth/plugins"`, or as a namespace from its package. Auth does not read a default import of a plugin, a namespace that a local file re-exports, aliases such as `~/`, or the code of other packages.
+- Auth adds the tables of these plugins when `server/auth.ts` imports and calls them: `admin()`, `twoFactor()`, `username()`, `anonymous()`, `phoneNumber()`, and `lastLoginMethod()` from `better-auth/plugins`, `apiKey()` from `@better-auth/api-key`, and `stripe()` from `@better-auth/stripe`. Auth also finds them in the exports that `server/auth.ts` imports with a relative path, such as `authPlugins()` from `../src/server/auth-plugins.ts`, or through a `#layers/<name>/` alias that Nuxt provides, and in the code those exports use. Import each plugin by name, such as `import { admin } from "better-auth/plugins"`, or as a namespace from its package. Auth does not read a default import of a plugin, a namespace that a local file re-exports, other aliases such as `~/`, or the code of other packages.
 - `genericOAuth()` adds no tables, so it works without a change.
+- A plugin that you write in these files, or in `server/auth.extend.ts` and the files it imports, can set `schema`. Auth adds each field that it declares on `user`, `session`, `account`, or `verification` to the generated schema, so you declare the field one time. Write `schema` as an inline object with literal values. When Auth cannot read it, the build fails with `AUTH_PLUGIN_SCHEMA_UNREADABLE` and names the plugin and the file. Auth does not run the plugin at build time. A field that the plugin adds to a table of another plugin, such as `organization`, fails the build with `AUTH_PLUGIN_FIELD_NOT_IN_SCHEMA`.
 - For other plugins, add their tables to the Database Definition. When the options need a table or a column that the Database does not have, the adapter fails with `AUTH_C0056` and names it, before it opens the Database.
 
 ### Move your own Better Auth tables to `authDatabase()`
@@ -540,6 +576,39 @@ Then run `vitehub database generate`. On SQLite, libSQL, and Cloudflare D1, Auth
 The tables of `authSqliteSchema` and `authPostgresSchema` are typed, so queries on them and foreign keys to them type-check.
 
 A Postgres app whose Better Auth IDs are `uuid` sets `generateId: 'uuid'` first. See [Use uuid IDs](#use-uuid-ids).
+
+### Relate your tables to the Auth tables
+
+Import the Auth tables from `vite-hub/auth/schema`, and pass them to Drizzle's `defineRelationsPart()` with your own tables. With `authDatabase()`, the import gives the tables that Auth adds to the Database, with the columns of your plugins and `additionalFields`. A Nuxt layer writes the same code in its own Database Definition.
+
+```ts [server/databases/default.ts]
+import { defineRelationsPart } from 'drizzle-orm'
+import { pgTable, serial, text } from 'drizzle-orm/pg-core'
+import { authPostgresSchema } from 'vite-hub/auth/schema'
+import { defineDatabase } from 'vite-hub/database'
+
+const { user } = authPostgresSchema
+
+export const order = pgTable('order', {
+  id: serial('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+})
+
+export default defineDatabase({
+  dialect: 'postgresql',
+  schema: { order },
+  relations: defineRelationsPart({ user, order }, r => ({
+    order: { user: r.one.user({ from: r.order.userId, to: r.user.id }) },
+    user: { orders: r.many.order() },
+  })),
+})
+```
+
+```ts [server/api/orders.get.ts] fragment
+const orders = await useDatabase('default').db.query.order.findMany({ with: { user: true } })
+```
+
+Each order has its `user`, with the plugin and additional columns such as `role` and `language`. If Postgres Auth uses [uuid IDs](#use-uuid-ids), use `uuid` instead of `text` for `user_id`. Use `authSqliteSchema` for SQLite, libSQL, and Cloudflare D1. Keep the Auth tables out of `schema`: Auth adds them. A relation that holds another object for an Auth table, such as a table that you build with `createAuthPostgresSchema()`, fails with `DATABASE_INVALID_RELATIONS`.
 
 Better Auth's own adapters still work. To use another database, return one from the Definition callback.
 

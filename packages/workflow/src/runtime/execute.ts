@@ -6,6 +6,7 @@ import { createWorkflowError, isNonRetryableError, NonRetryableError } from "../
 import { runInWorkflowPlace } from "./concurrency.ts"
 import { getWorkflowDevRecorder } from "./dev-recorder.ts"
 import { closeInlineWorkflowSignals, createWorkflowSignalToken, openInlineWorkflowSignal, waitForInlineWorkflowSignal } from "./signals.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 /** The options of a step with the default retries filled in. */
 export interface ResolvedWorkflowStepOptions {
@@ -22,10 +23,6 @@ const defaultRetries = {
 const stepOptionKeys = new Set(["retries", "timeout"])
 const retryOptionKeys = new Set(["backoff", "delay", "limit"])
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
 /**
  * Checks the options of a step and fills in the default retries. A step file, `context.step.do()`, and every provider
  * read the options through this function, so an invalid value fails the same way everywhere.
@@ -37,11 +34,11 @@ export function resolveWorkflowStepOptions(step: string, options: unknown): Reso
     value: typeof value === "string" ? JSON.stringify(value) : String(value),
   })
   if (options === undefined) return { retries: { ...defaultRetries } }
-  if (!isPlainObject(options)) throw invalid("options", options)
+  if (!isRecord(options)) throw invalid("options", options)
   for (const key of Object.keys(options)) if (!stepOptionKeys.has(key)) throw invalid(key, options[key])
 
   const retries = options.retries ?? {}
-  if (!isPlainObject(retries)) throw invalid("retries", retries)
+  if (!isRecord(retries)) throw invalid("retries", retries)
   for (const key of Object.keys(retries)) if (!retryOptionKeys.has(key)) throw invalid(`retries.${key}`, retries[key])
   const { backoff = defaultRetries.backoff, delay = defaultRetries.delay, limit = defaultRetries.limit } = retries
   if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 0) throw invalid("retries.limit", limit)

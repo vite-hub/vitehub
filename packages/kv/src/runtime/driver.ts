@@ -6,24 +6,11 @@ import { resolveRuntimeKVOptions } from "./upstash.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { getItemsOneByOne, setItemsOneByOne } from "./batch.ts"
 
-type AnyRecord = Record<PropertyKey, unknown>
-
-const lazyDriverMethods = new Set<PropertyKey>([
-  "clear",
-  "getItem",
-  "getKeys",
-  "hasItem",
-  "listKeys",
-  "removeItem",
-  "setItem",
-])
-
 export type KVRuntimeDriver = Driver & Record<string, unknown> & {
   validateBatch?: (items: Parameters<NonNullable<Driver["setItems"]>>[0], removals: string[], options?: TransactionOptions) => void | Promise<void>
   /** Deletes the key when it holds the serialized `expected` value. Resolves `true` when this call deleted it. */
   deleteIfEqualsItem?: (key: string, expected: string) => Promise<boolean>
-  // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- This mirrors unstorage's caller-typed read contract at the internal driver boundary.
-  getAndDeleteItem?: <T = unknown>(key: string) => Promise<T | null>
+  getAndDeleteItem?: (key: string) => Promise<string | null>
   incrementItem?: (key: string, ttl: number) => Promise<number>
   listKeys: (options: KVPageOptions) => Promise<KVListPage>
   /** Writes the serialized value only when the key is missing. Resolves `true` when this call wrote it. */
@@ -50,8 +37,6 @@ const otherOptionalDriverMethods: Partial<Record<KVDriver, readonly string[]>> =
   "cloudflare": ["validateBatch"],
   "fs-lite": ["getItemRaw", "getMeta", "setItemRaw"],
 }
-
-const batchDriverMethods = new Set<PropertyKey>(["getItems", "setItems"])
 
 const lazyOptionalDriverMethods = Object.fromEntries(Object.entries(driverAtomicOperations).map(([driver, operations]) => [
   driver,
@@ -107,10 +92,10 @@ async function createRuntimeDriver(store: ResolvedKVStoreConfig, loadDatabases: 
 }
 
 export function createLazyKVRuntimeDriver(config: ResolvedKVModuleOptions, loadDatabases?: KVDatabasesLoader): KVRuntimeDriver {
-  let driverPromise: Promise<Driver> | undefined
+  let driverPromise: Promise<KVRuntimeDriver> | undefined
   let disposed = false
 
-  function resolve(): Promise<Driver> {
+  function resolve(): Promise<KVRuntimeDriver> {
     if (disposed) return Promise.reject(new Error("KV storage has been disposed."))
     if (driverPromise) return driverPromise
     const pending = (async () => {
@@ -125,43 +110,37 @@ export function createLazyKVRuntimeDriver(config: ResolvedKVModuleOptions, loadD
     return pending
   }
 
-  // SAFETY: The proxy below supplies driver methods lazily and preserves these two concrete own properties.
-  const target = { name: `lazy:${config.store.driver}`, options: config.store } as AnyRecord
-
-  // SAFETY: The get trap forwards every required method to a resolved KVRuntimeDriver.
-  return new Proxy(target as unknown as KVRuntimeDriver, {
-    get(t, prop) {
-      // SAFETY: AnyRecord is the private representation used to inspect proxy properties.
-      const own = (t as unknown as AnyRecord)[prop]
-      if (own !== undefined) return own
-      if (prop === "dispose") {
-        return async () => {
-          disposed = true
-          if (!driverPromise) return
-          // SAFETY: createRuntimeDriver returns the callable driver record inspected here.
-          const driver = await driverPromise as unknown as AnyRecord
-          // SAFETY: dispose is optional and invoked only when callable.
-          const fn = driver.dispose as ((this: unknown) => unknown) | undefined
-          return fn?.call(driver)
-        }
-      }
-      if (batchDriverMethods.has(prop)) {
-        return async (...args: unknown[]) => {
-          const driver = await resolve()
-          const batch = prop === "getItems" ? driver.getItems ?? getItemsOneByOne(driver) : driver.setItems ?? setItemsOneByOne(driver)
-          // SAFETY: The arguments come from unstorage's batch call, which matches the driver's batch method.
-          return (batch as (this: unknown, ...args: unknown[]) => unknown).apply(driver, args)
-        }
-      }
-      const optionalMethods = lazyOptionalDriverMethods[config.store.driver]
-      if (!lazyDriverMethods.has(prop) && !optionalMethods.has(prop)) return undefined
-      return async (...args: unknown[]) => {
-        // SAFETY: createRuntimeDriver owns the resolved driver's methods.
-        const driver = await resolve() as unknown as AnyRecord
-        // SAFETY: The method name comes from the required or provider-supported method sets above.
-        const method = driver[prop] as ((this: unknown, ...args: unknown[]) => unknown) | undefined
-        return method?.apply(driver, args)
-      }
+  const optionalMethods = lazyOptionalDriverMethods[config.store.driver]
+  const driver: KVRuntimeDriver = {
+    name: `lazy:${config.store.driver}`,
+    options: config.store,
+    clear: async (base, options) => (await resolve()).clear?.(base, options),
+    getItem: async (key, options) => (await resolve()).getItem(key, options),
+    getItems: async (items, options) => {
+      const resolved = await resolve()
+      return (resolved.getItems ?? getItemsOneByOne(resolved))(items, options)
     },
-  })
+    getKeys: async (base, options) => (await resolve()).getKeys(base, options),
+    hasItem: async (key, options) => (await resolve()).hasItem(key, options),
+    listKeys: async options => (await resolve()).listKeys(options),
+    removeItem: async (key, options) => (await resolve()).removeItem?.(key, options),
+    setItem: async (key, value, options) => (await resolve()).setItem?.(key, value, options),
+    setItems: async (items, options) => {
+      const resolved = await resolve()
+      return (resolved.setItems ?? setItemsOneByOne(resolved))(items, options)
+    },
+    dispose: async () => {
+      disposed = true
+      if (driverPromise) await (await driverPromise).dispose?.()
+    },
+    getItemRaw: optionalMethods.has("getItemRaw") ? async (key, options) => (await resolve()).getItemRaw?.(key, options) : undefined,
+    getMeta: optionalMethods.has("getMeta") ? async (key, options) => (await resolve()).getMeta?.(key, options) ?? null : undefined,
+    setItemRaw: optionalMethods.has("setItemRaw") ? async (key, value, options) => (await resolve()).setItemRaw?.(key, value, options) : undefined,
+    validateBatch: optionalMethods.has("validateBatch") ? async (items, removals, options) => (await resolve()).validateBatch!(items, removals, options) : undefined,
+    deleteIfEqualsItem: optionalMethods.has("deleteIfEqualsItem") ? async (key, expected) => (await resolve()).deleteIfEqualsItem!(key, expected) : undefined,
+    getAndDeleteItem: optionalMethods.has("getAndDeleteItem") ? async key => (await resolve()).getAndDeleteItem!(key) : undefined,
+    incrementItem: optionalMethods.has("incrementItem") ? async (key, ttl) => (await resolve()).incrementItem!(key, ttl) : undefined,
+    setIfAbsentItem: optionalMethods.has("setIfAbsentItem") ? async (key, value, ttl) => (await resolve()).setIfAbsentItem!(key, value, ttl) : undefined,
+  }
+  return driver
 }

@@ -10,7 +10,6 @@ import memoryDriver from "unstorage/drivers/memory"
 import { describe, expect, it } from "vitest"
 
 async function resolveConfigWithNitro<T extends object>(config: Parameters<typeof resolveConfig>[0] & { nitro: T }) {
-  // SAFETY: resolveConfig preserves the caller-provided Nitro object while adding Vite's resolved fields.
   return await resolveConfig(config, "build") as Awaited<ReturnType<typeof resolveConfig>> & { nitro: T }
 }
 
@@ -26,7 +25,6 @@ function testHook<T>(hook: unknown, contract: T): T {
   if (!hook) throw new TypeError("Expected Vite plugin hook.")
   void contract
   const handler = Reflect.has(Object(hook), "handler") ? Reflect.get(Object(hook), "handler") : hook
-  // SAFETY: Tests select hooks from concrete plugins and provide the exact argument subset each hook reads.
   return handler as T
 }
 
@@ -335,7 +333,6 @@ describe("hubKV", () => {
       plugins: [
         hubKV({ binding: "KV", driver: "cloudflare", namespaceId: "generated-id" }),
         { name: "nitro:main" },
-        // SAFETY: Vite accepts config hooks that add framework-owned Nitro fields outside its core config type.
         {
           name: "later-manual-namespace",
           config: () => ({
@@ -356,7 +353,6 @@ describe("hubKV", () => {
 
   it("preserves a later manual same-binding namespace in Nitro output", async () => {
     const { hubKV } = await import("../src/vite.ts")
-    // SAFETY: Nitro publishes this Vite plugin at the runtime-resolved `nitro/vite` entry.
     const { nitro }: { nitro: () => unknown } = await import("nitro/vite" as string)
     const root = await mkdtemp(join(tmpdir(), "vitehub-kv-nitro-manual-override-"))
 
@@ -365,13 +361,11 @@ describe("hubKV", () => {
       await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir")
       await writeFile(join(root, "index.html"), "<main>ok</main>\n")
       await writeFile(join(root, "server", "routes", "index.ts"), "export default () => 'ok'\n")
-      // SAFETY: the fixture supplies the Vite builder fields used by Nitro and hubKV.
       const builder = await createBuilder({
         logLevel: "silent",
         nitro: { preset: "cloudflare-module" },
         plugins: [
           hubKV({ binding: "KV", driver: "cloudflare", namespaceId: "generated-id" }),
-          // SAFETY: Vite accepts config hooks that add Nitro-owned configuration fields.
           {
             name: "later-manual-namespace",
             config: () => ({
@@ -384,7 +378,6 @@ describe("hubKV", () => {
               },
             }),
           } as never,
-          // SAFETY: Nitro's runtime-loaded plugin conforms to Vite's plugin contract.
           nitro() as never,
         ],
         root,

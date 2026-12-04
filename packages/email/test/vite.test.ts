@@ -214,7 +214,6 @@ describe("hubEmail", () => {
     }
 
     const definition = plugin.api.getDefinition()!
-    // SAFETY: the test driver returns the options supplied by the generated definition.
     const module = await import(pathToFileURL(definition.handler).href) as {
       default: { driver: () => Record<string, unknown> & { nested: Record<string, unknown> } }
     }
@@ -498,7 +497,6 @@ describe("hubEmail", () => {
     const root = await createTempProject()
     await mkdir(join(root, "server", "emails"), { recursive: true })
     await writeFile(join(root, "server", "emails", "monthly-recap.md"), "Hello there")
-    // SAFETY: hosting is a test-only internal option accepted by hubEmail.
     const plugin = hubEmail({
       driver: "cloudflare",
       hosting: "cloudflare-module",
@@ -528,7 +526,6 @@ describe("hubEmail", () => {
 
   it("exposes its generated definition to explicitly selected Vercel Workflows", async () => {
     const root = await createTempProject()
-    // SAFETY: workflowDriver is a test-only internal option accepted by hubEmail.
     const plugin = hubEmail({
       driver: "resend",
       workflowDriver: "vercel",
@@ -593,13 +590,11 @@ describe("hubEmail", () => {
       server: { middlewareMode: true },
     })
     try {
-      // SAFETY: Email template modules export a renderer with these explicit data inputs.
       const development = await server.ssrLoadModule("#vitehub/emails/welcome") as { default: (data: { name: string, ready: boolean }) => Promise<{ html: string, text: string }> }
       await expect(development.default({ name: "*Draft*", ready: false })).resolves.toEqual({ html: "<p>Hello *Draft*</p>\n<p>@../shared/policy.md</p>", text: "Hello \\*Draft\\*\n\n@../shared/policy.md" })
       await server.close()
       const paths = await plugin.api.prepareTypes({ materialize: true, projectRoot: root })
       await rm(join(root, "server"), { recursive: true })
-      // SAFETY: prepareTypes materializes the same Email renderer contract for deployment.
       const deployed = await import(pathToFileURL(paths.welcome!).href) as typeof development
       await expect(deployed.default({ name: "Team", ready: true })).resolves.toMatchObject({ text: "Hello Team\n\n@../shared/policy.md" })
     }
@@ -618,7 +613,6 @@ describe("hubEmail", () => {
 
     const paths = await hubEmail({ driver: "resend" }).api.prepareTypes({ materialize: true, projectRoot: root })
 
-    // SAFETY: prepareTypes materializes each template as a module that exports its renderer.
     const template = await import(pathToFileURL(paths.welcome!).href) as { default: (data: { name: string }) => Promise<{ html: string, text: string }> }
     await expect(template.default({ name: "ViteHub" })).resolves.toEqual({ html: "<p>Hello ViteHub</p>", text: "Hello ViteHub" })
   })
@@ -643,7 +637,6 @@ describe("hubEmail", () => {
     const server = await createServer({
       appType: "custom",
       configFile: false,
-      // SAFETY: hosting is a test-only internal option accepted by hubEmail.
       plugins: [hubEmail({ driver: "resend", hosting: "vercel" } as Parameters<typeof hubEmail>[0])],
       root,
       server: { middlewareMode: true },
@@ -738,7 +731,6 @@ describe("hubEmail", () => {
     await mkdir(appRoot)
     await writeFile(join(appRoot, "package.json"), JSON.stringify({ private: true }))
     await writeFile(join(root, "server", "emails", "welcome.md"), "Welcome")
-    // SAFETY: hosting is a test-only internal option accepted by hubEmail.
     const plugin = hubEmail({ driver: "resend", hosting: "vercel" } as Parameters<typeof hubEmail>[0])
     const config = buildConfigHook(plugin)
     await expect(config({ root: appRoot })).resolves.toMatchObject({ resolve: { alias: [
@@ -807,7 +799,6 @@ describe("hubEmail", () => {
     const template = join(templatesRoot, "monthly-recap.md")
     await mkdir(templatesRoot, { recursive: true })
     await writeFile(template, "Hello\n@../shared/footer.md")
-    // SAFETY: hosting is a test-only internal option accepted by hubEmail.
     const plugin = hubEmail({
       driver: "resend",
       hosting: "vercel",
@@ -879,7 +870,6 @@ describe("hubEmail", () => {
     const template = join(root, "server", "emails", "monthly-recap.md")
     await mkdir(join(root, "server", "emails"), { recursive: true })
     await writeFile(template, "Initial template")
-    // SAFETY: hosting is a test-only internal option accepted by hubEmail.
     const plugin = hubEmail({
       driver: "resend",
       hosting: "cloudflare-module",
@@ -951,7 +941,6 @@ describe("hubEmail", () => {
       "export const env: Record<string, unknown> = {}",
       "",
     ].join("\n"))
-    // SAFETY: runtimeEnvImport is a test-only internal option accepted by hubEmail.
     const server = await createServer({
       appType: "custom",
       configFile: false,
@@ -974,9 +963,7 @@ describe("hubEmail", () => {
     })
 
     try {
-      // SAFETY: the generated Email definition module exports the createEmail definition shape.
       const module = await server.ssrLoadModule(EMAIL_DEFINITION_ID) as { default: Parameters<typeof createEmail>[0] }
-      // SAFETY: the test fixture exports a mutable Cloudflare env record.
       const cloudflare = await server.ssrLoadModule(cloudflareWorkers) as { env: Record<string, unknown> }
       const client = createEmail(module.default)
       for (const apiKey of ["re_first", "re_second"]) {
@@ -992,7 +979,6 @@ describe("hubEmail", () => {
   })
 
   it("rejects unknown built-in driver names", () => {
-    // SAFETY: this deliberately bypasses the public union to cover runtime validation.
     expect(() => hubEmail({ driver: "postmark" as "resend" })).toThrow('"resend", "smtp", "cloudflare", "log", or the path of a driver module')
   })
 
@@ -1019,7 +1005,6 @@ describe("hubEmail", () => {
     expect(source).not.toContain("name:'custom'")
     expect(source).not.toContain("custom-id")
     const definition = plugin.api.getDefinition()!
-    // SAFETY: the generated definition default-exports `{ driver, canSend }`.
     const module = await import(pathToFileURL(definition.handler).href) as { default: Parameters<typeof createEmail>[0] & { canSend: boolean } }
     expect(module.default.canSend).toBe(true)
     const [error, data] = await createEmail(module.default).send({ from: "app@example.com", subject: "hello", text: "Hi", to: "ada@example.com" })
@@ -1039,7 +1024,6 @@ describe("hubEmail", () => {
     await resolvePlugin(plugin, root)
 
     const definition = plugin.api.getDefinition()!
-    // SAFETY: the generated definition default-exports the createEmail definition shape.
     const module = await import(pathToFileURL(definition.handler).href) as { default: Parameters<typeof createEmail>[0] }
     const send = createEmail(module.default).send({ from: "app@example.com", subject: "hello", text: "Hi", to: "ada@example.com" })
     await expect(send).rejects.toMatchObject({
@@ -1058,7 +1042,6 @@ describe("hubEmail", () => {
       options: { apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }) },
     })
     await resolvePlugin(plugin, root)
-    // SAFETY: the generated definition default-exports the createEmail definition shape with `canSend`.
     const module = await import(pathToFileURL(plugin.api.getDefinition()!.handler).href) as { default: Parameters<typeof createEmail>[0] & { canSend: boolean } }
     const message = { from: "app@example.com", subject: "hello", text: "Hi", to: "ada@example.com" }
 
@@ -1155,7 +1138,6 @@ describe("hubEmail", () => {
 
 describe("renamed Email drivers", () => {
   it("names the new driver for the former cloudflare-email", () => {
-    // SAFETY: An app config without types passes the former driver name.
     expect(() => hubEmail({ driver: "cloudflare-email" } as never)).toThrow(expect.objectContaining({
       code: "EMAIL_UNKNOWN_DRIVER",
       fix: expect.stringContaining("email: { driver: \"cloudflare\" }"),
@@ -1164,7 +1146,6 @@ describe("renamed Email drivers", () => {
   })
 
   it("keeps the driver list for a name that was never a driver", () => {
-    // SAFETY: An app config without types passes an unknown driver name.
     expect(() => hubEmail({ driver: "postmark" } as never)).toThrow(expect.objectContaining({
       code: "EMAIL_UNKNOWN_DRIVER",
       fix: expect.stringContaining("driver: 'log'"),

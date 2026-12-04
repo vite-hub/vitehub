@@ -1,5 +1,4 @@
 import { invariant } from "@vite-hub/internal/invariant"
-import { stopMarkedProcesses } from "@vite-hub/internal/process-sweep"
 import { isChatGPTGateway } from "@vite-hub/gateways/internal"
 import { failOverGatewayKey } from "./internal/gateway-key-failover.ts"
 import type { GatewayKeyAttempt } from "./internal/gateway-key-failover.ts"
@@ -28,7 +27,7 @@ import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { once } from "node:events"
 import { constants } from "node:fs"
-import { chmod, mkdir, mkdtemp, lstat, open, readFile, readlink, readdir, rename, rm, rmdir, symlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, lstat, open, readFile, readlink, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { hostname, tmpdir } from "node:os"
 import { basename, delimiter, dirname, extname, join, posix, relative, resolve } from "node:path"
@@ -36,17 +35,16 @@ import { basename, delimiter, dirname, extname, join, posix, relative, resolve }
 import { isViteHubBearerSecretEqual } from "@vite-hub/internal/secret"
 import { formatRuntimeDiagnosticError, getViteHubErrorShape, normalizeExecutionAuthority, ViteHubError } from "@vite-hub/runtime"
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
-import { resolveWorkspaceAutoCommit } from "@vite-hub/workspace/internal/workspace"
 import { normalizeWorkspaceSourcesMetadata } from "@vite-hub/workspace/source-metadata"
 import { createProviderRuntime, createSqliteProviderRuntimeSessionStore, inspectProvider } from "@t3tools/provider-runtime"
 
 import { trustedWorkspaceAccessScope } from "./access-runtime.ts"
-import { setActiveAgentWorkspaceCommands, setActiveAgentWorkspaceFiles, setAgentWorkspaceDiff } from "./agent-workspace-runtime.ts"
+import { setActiveAgentWorkspaceCommands, setActiveAgentWorkspaceFiles } from "./agent-workspace-runtime.ts"
 import { appendLatestFinalText, streamAgentOutputToEvents } from "./agent-output.ts"
 import { composeInstructionDocument } from "./instruction-composition.ts"
 import { agentInvocationCallbackContextValues } from "./invocation-context.ts"
 import { colocatedAgentSkillsContextKey } from "./internal/colocated-agent-skills.ts"
-import { addProviderSandboxSkills, assertProviderSkillDelivery, hasSafeProviderPath, materializeProviderSkills, selectProviderSkills } from "./internal/provider-skills.ts"
+import { addProviderSandboxSkills, assertProviderSkillDelivery, materializeProviderSkills, selectProviderSkills } from "./internal/provider-skills.ts"
 import { sourceSkillMounts } from "./internal/source-skills.ts"
 import { assertProviderExecutionOptions, defaultAgentProviderPermissions } from "./internal/agent-driver.ts"
 import { resolveInstalledProviderExecutable } from "./internal/provider-runtime-packages.ts"
@@ -64,7 +62,6 @@ import { isAuxiliaryAgentAdapterContext, markAuxiliaryMessageChannelInstructionC
 import { attachmentStringBytes, currentInputAttachments, isArrayBufferValue, isAttachmentBlob, isAttachmentPart, isUint8ArrayValue, resolveAttachmentData } from "./messages.ts"
 import { chatContextModelText, isChatReplyPartType } from "./internal/chat-message-header.ts"
 export { isArrayBufferValue, isBlobValue, isUint8ArrayValue } from "./messages.ts"
-import { workspaceAutoCommitDisabled, workspaceDefinitionWithAutoCommitRules } from "./workspace-agent.ts"
 import { approveAgentToolRequest, executeApprovedAgentTool, withAgentToolExecutionBudget } from "./tool-runtime.ts"
 import { agentInvocationTraceIdContextKey, createAgentStreamEventTracer, traceAgentEvent, traceAgentInputAttachments } from "./trace.ts"
 import { attachmentFetchFailure, inputAttachmentEntry, retainedUserMessages, selectedOutAttachments } from "./internal/input-attachments.ts"
@@ -118,7 +115,8 @@ import type {
 } from "@vite-hub/workspace"
 import { codexWorkspaceWritePolicy } from "./internal/codex-workspace-write.ts"
 import { sandboxSharesHostNetwork, setActiveProviderSandbox, openProviderSandbox, providerSandboxEnvironment, startProviderSandboxRelay } from "./internal/provider-box.ts"
-import type { ProviderSandboxRelay, ProviderSandboxSession } from "./internal/provider-box.ts"
+import { cleanupRoot, codexRuntimeCleanupFailure, createProviderRunState, deferRuntimeCleanup, deferSessionConsume, deferWorkspaceSessionCleanup, finalizeDeferredRuntime, finalizeLateRuntimeCreation, finishProviderRun, observeLateCleanup, providerCleanupTimeoutMs, providerPassEnvironmentKey, releaseCodexCredentialHome, removeProviderRoot, restoreGeneratedProviderFile, waitForProviderOperation } from "./internal/provider-run-cleanup.ts"
+import type { CodexCredentialHome, GeneratedProviderFile, PartitionedProviderSessionStore, ProviderResumeState, ProviderRunState } from "./internal/provider-run-cleanup.ts"
 import type { SandboxDefinition, SandboxToolchain } from "@vite-hub/sandbox"
 import { redactCredentialText } from "./internal/credential-redaction.ts"
 import { createWorkspaceSetupObservers } from "./internal/workspace-observability.ts"
@@ -157,17 +155,6 @@ export interface ProviderAgentAdapterOptions<
   toolchain?: SandboxToolchain
   /** Network and package cache access for Codex's `workspace-write` sandbox. */
   workspaceWrite?: CodexWorkspaceWriteAccess
-}
-
-interface GeneratedProviderFile {
-  root: string
-  appendedContent?: string
-  content?: Uint8Array
-  directories: string[]
-  existed: boolean
-  link?: string
-  mode?: number
-  path: string
 }
 
 async function inspectGeneratedProviderFilePath(root: string, path: string) {
@@ -210,43 +197,6 @@ async function materializeGeneratedProviderFile(root: string, path: string, cont
   }
 }
 
-async function restoreGeneratedProviderFile(generated: GeneratedProviderFile): Promise<void> {
-  // The provider can replace parents after materialization. Leave redirected paths untouched.
-  if (!await hasSafeProviderPath(generated.root, dirname(generated.path))) return
-  if (generated.appendedContent !== undefined) {
-    const entry = await lstat(generated.path).catch(() => undefined)
-    if (entry?.isFile()) {
-      const content = await readFile(generated.path, "utf8")
-      const expectedOffset = (generated.content?.length ?? 0) + (generated.content?.length ? 2 : 0)
-      let offset = -1
-      for (let candidate = content.indexOf(generated.appendedContent); candidate !== -1; candidate = content.indexOf(generated.appendedContent, candidate + 1)) {
-        if (offset === -1 || Math.abs(candidate - expectedOffset) < Math.abs(offset - expectedOffset)) offset = candidate
-      }
-      if (offset !== -1) {
-        await writeFile(generated.path, content.slice(0, offset) + content.slice(offset + generated.appendedContent.length))
-      }
-      else {
-        // The provider may have edited the injected content; preserve the file.
-        return
-      }
-    }
-    return
-  }
-  await rm(generated.path, { force: true, recursive: true })
-  if (generated.link !== undefined) await symlink(generated.link, generated.path)
-  else if (generated.existed) {
-    await writeFile(generated.path, generated.content!)
-    if (generated.mode !== undefined) await chmod(generated.path, generated.mode)
-  }
-  for (const directory of generated.directories.reverse()) {
-    await rmdir(directory).catch((error) => {
-      // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
-      const code = (error as NodeJS.ErrnoException).code
-      if (code !== "EEXIST" && code !== "ENOENT" && code !== "ENOTEMPTY") throw error
-    })
-  }
-}
-
 const imageExtensions: Record<string, string> = {
   "image/avif": ".avif",
   "image/bmp": ".bmp",
@@ -270,12 +220,6 @@ const providerRuntimeMode: Record<AgentProviderPermissions, RuntimeMode> = {
 const providerSessionStores = new Map<string, Promise<ProviderRuntimeSessionStore>>()
 const invalidatedProviderSessions = new WeakMap<ProviderRuntimeSessionStore, Set<ThreadId>>()
 
-/** A provider session cursor and the developer instructions its session started with. */
-interface ProviderResumeState {
-  cursor: unknown
-  instructions?: string
-}
-
 function providerSessionCursorRecord(state: ProviderResumeState, provider: string): ProviderSessionCursorRecord {
   return { [providerSessionCursorRecordKey]: "ready", provider, ...(state.instructions === undefined ? {} : { instructions: state.instructions }), value: state.cursor }
 }
@@ -295,13 +239,6 @@ function providerSessionStore(
     providerSessionStores.set(resolvedPath, store)
   }
   return store
-}
-
-interface PartitionedProviderSessionStore {
-  commit: (state: ProviderResumeState) => Promise<void>
-  consume: () => Promise<ProviderResumeState | undefined>
-  invalidate: () => Promise<void>
-  runtime: ProviderRuntimeSessionStore
 }
 
 function partitionProviderSessionStore(
@@ -354,9 +291,6 @@ function partitionProviderSessionStore(
   }
 }
 
-const providerCleanupTimeoutMs = 10_000
-
-// SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
 const providerHostEnvironmentKeys = [
   "APPDATA",
   "ComSpec",
@@ -416,10 +350,6 @@ interface ProviderSessionLog {
   path: Promise<string>
   wroteMetadata: boolean
 }
-
-// Every process of a host pass starts with this variable. Commands that leave the provider's
-// process group still have it, so the pass stops them when it ends.
-const providerPassEnvironmentKey = "VITEHUB_PROVIDER_PASS"
 
 // Credential-bearing Node and native processes must not accept startup loaders from driver.env.
 const chatgptLaunchEnvironmentKeys = new Set<string>([
@@ -481,7 +411,6 @@ function normalizedProviderLaunch(value: unknown): AgentProviderLaunchCommand {
     launch.prepare = value.prepare as AgentProviderLaunchCommand["prepare"]
   }
   if (typeof value.onExit === "function") {
-    // SAFETY: Runtime validation establishes a callable host-supplied lifecycle hook.
     launch.onExit = value.onExit as AgentProviderLaunchCommand["onExit"]
   }
   if (value.args !== undefined) launch.args = [...value.args]
@@ -817,14 +746,6 @@ async function providerLaunchFailure(
   })
 }
 
-interface CodexCredentialHome {
-  scope?: string
-  homePath: string
-  /** True for a credential-profile home, which outlives the invocation. */
-  persistent?: boolean
-  release(reason?: unknown): Promise<void>
-}
-
 const codexCredentialProfileLocks = new Map<string, Promise<void>>()
 const codexCredentialProfilesByInvocation = new WeakMap<object, Set<string>>()
 const unavailableCodexCredentialProfiles = new Map<string, unknown>()
@@ -838,10 +759,6 @@ const codexCredentialAuthMaxBytes = 1_048_576
 const codexCredentialConfigMaxBytes = 1_048_576
 const codexCredentialNextFilePattern = /^\.(?:auth\.json|config\.toml|\.vitehub-seed\.sha256)-[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\.next$/i
 let codexCredentialScavenging = Promise.resolve()
-
-function codexRuntimeCleanupFailure(reason: unknown): unknown {
-  return reason ?? agentDiagnostics.AGENT_R0677({ message: "[vitehub] Codex Driver runtime cleanup rejected without a reason." })
-}
 
 function normalizeCodexCredentials(value: unknown): string {
   const unseal = value && typeof value === "object" ? Reflect.get(value, "unseal") : undefined
@@ -1544,87 +1461,6 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
   }
 }
 
-async function waitForProviderOperation<T>(
-  operation: Promise<T>,
-  signal: AbortSignal | undefined,
-  disposeLateResult?: (value: T) => void | Promise<void>,
-  observeLateCleanup?: (cleanup: Promise<void>) => void,
-  disposeLateError?: () => void | Promise<void>,
-): Promise<T> {
-  if (signal?.aborted && disposeLateResult) {
-    const cleanup = operation.then(disposeLateResult, disposeLateError)
-    observeLateCleanup?.(cleanup)
-    void cleanup.catch(() => undefined)
-  }
-  signal?.throwIfAborted()
-  if (!signal) return await operation
-  let rejectAbort: ((reason: unknown) => void) | undefined
-  const aborted = new Promise<never>((_resolve, reject) => {
-    rejectAbort = reject
-  })
-  const abort = () => rejectAbort?.(signal.reason ?? new DOMException("[vitehub] Provider Agent Driver invocation aborted.", "AbortError"))
-  signal.addEventListener("abort", abort, { once: true })
-  try {
-    return await Promise.race([operation, aborted])
-  }
-  catch (error) {
-    if (signal.aborted && disposeLateResult) {
-      const cleanup = operation.then(disposeLateResult, disposeLateError)
-      observeLateCleanup?.(cleanup)
-      void cleanup.catch(() => undefined)
-    }
-    throw error
-  }
-  finally {
-    signal.removeEventListener("abort", abort)
-  }
-}
-
-function createProviderCleanupSignal(invocationSignal: AbortSignal | undefined): { dispose: () => void, signal: AbortSignal } {
-  const controller = new AbortController()
-  const timeout = setTimeout(() => {
-    controller.abort(new DOMException("[vitehub] Provider Agent Driver cleanup timed out.", "TimeoutError"))
-  }, providerCleanupTimeoutMs)
-  const abort = () => controller.abort(invocationSignal?.reason ?? new DOMException("[vitehub] Provider Agent Driver invocation aborted.", "AbortError"))
-  if (invocationSignal?.aborted) abort()
-  else invocationSignal?.addEventListener("abort", abort, { once: true })
-  return {
-    dispose() {
-      clearTimeout(timeout)
-      invocationSignal?.removeEventListener("abort", abort)
-    },
-    signal: controller.signal,
-  }
-}
-
-function providerCleanupTimedOut(error: unknown): boolean {
-  return error instanceof DOMException
-    && error.name === "TimeoutError"
-    && error.message === "[vitehub] Provider Agent Driver cleanup timed out."
-}
-
-async function removeProviderRoot(root: string): Promise<void> {
-  if (dirname(root) !== tmpdir() || !basename(root).startsWith("vitehub-provider-")) {
-    throw agentDiagnostics.AGENT_R0693({ message: `[vitehub] Refusing to remove unexpected Provider Agent Driver root: ${root}` })
-  }
-  if (process.platform === "win32") return await rm(root, { force: true, recursive: true })
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn("rm", ["-rf", "--", root], { stdio: "ignore" })
-    let settled = false
-    const finish = (error?: unknown) => {
-      if (settled) return
-      settled = true
-      if (error) reject(error)
-      else resolve()
-    }
-    child.once("error", finish)
-    child.once("close", (code, childSignal) => {
-      if (code === 0) finish()
-      else finish(agentDiagnostics.AGENT_R0694({ message: `[vitehub] Provider Agent Driver root cleanup exited with ${childSignal ? `signal ${childSignal}` : `code ${code}`}.` }))
-    })
-  })
-}
-
 async function acquireProviderSessionLock(locks: Map<string, Promise<void>>, key: string, signal?: AbortSignal): Promise<() => void> {
   const previous = locks.get(key) || Promise.resolve()
   let release!: () => void
@@ -1645,7 +1481,6 @@ async function acquireProviderSessionLock(locks: Map<string, Promise<void>>, key
   return releaseLock
 }
 
-// SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
 const emptyToolInputSchema = { additionalProperties: false, properties: {}, type: "object" } as const
 
 function toolJsonSchema(schema: AgentToolSchema | undefined): Record<string, unknown> {
@@ -1665,7 +1500,6 @@ async function validateToolInput(tool: AgentToolDefinition, input: unknown): Pro
     return "value" in result ? result.value : input
   }
   const { Validator } = await import("@cfworker/json-schema")
-  // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
   const result = new Validator({ ...tool.inputSchema } as never, "7").validate(input)
   if (!result.valid) throw agentDiagnostics.AGENT_R0698({ message: `[vitehub] Invalid input for Agent tool "${tool.name}": ${result.errors.map(error => error.error).join("; ")}` })
   return input
@@ -1688,7 +1522,6 @@ async function validateToolInputUntilCanceled(tool: AgentToolDefinition, input: 
 
 function toolResult(value: unknown) {
   const text = typeof value === "string" ? value : JSON.stringify(value) ?? String(value)
-  // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
   return { content: [{ text, type: "text" as const }] }
 }
 
@@ -1710,7 +1543,6 @@ async function startToolServer(
   mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: Object.entries(tools).map(([name, tool]) => ({
       description: tool.description,
-      // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
       inputSchema: toolJsonSchema(tool.inputSchema) as never,
       name,
     })),
@@ -1729,7 +1561,6 @@ async function startToolServer(
         let toolError = error
         const shape = getViteHubErrorShape(error)
         const approvalRequest = shape?.code === "APPROVAL_REQUIRED" && error instanceof Error && error.cause && typeof error.cause === "object"
-          // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
           ? error.cause as { capability?: unknown, id?: unknown, input?: unknown, reason?: unknown }
           : undefined
         if (approvalRequest && typeof approvalRequest.id === "string") {
@@ -1744,9 +1575,7 @@ async function startToolServer(
           let abortApproval: (() => void) | undefined
           const approved = await new Promise<boolean>((resolve) => {
             abortApproval = () => resolve(false)
-            // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
             approvals.set(approvalRequest.id as string, (approved) => {
-              // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
               approvals.delete(approvalRequest.id as string)
               if (executionSignal.aborted) {
                 resolve(false)
@@ -1759,7 +1588,6 @@ async function startToolServer(
             if (executionSignal.aborted) abortApproval()
           }).finally(() => {
             executionSignal.removeEventListener("abort", abortApproval!)
-            // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
             approvals.delete(approvalRequest.id as string)
           })
           if (approved) {
@@ -1834,7 +1662,6 @@ export function localWorkspaceHost(hostOptions: { path?: readonly string[] | (()
     files: {
       async exists(path, options) {
         options?.signal?.throwIfAborted()
-        // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
         const exists = await lstat(path).then(() => true, error => (error as NodeJS.ErrnoException).code === "ENOENT" ? false : Promise.reject(error))
         options?.signal?.throwIfAborted()
         return exists
@@ -1869,7 +1696,6 @@ export function localWorkspaceHost(hostOptions: { path?: readonly string[] | (()
         options?.signal?.throwIfAborted()
       },
       async read(path, options) {
-        // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
         return await readFile(path, { signal: options?.signal }).then(value => new Uint8Array(value), error => (error as NodeJS.ErrnoException).code === "ENOENT" ? null : Promise.reject(error))
       },
       async remove(path, options) {
@@ -1894,7 +1720,6 @@ export function localWorkspaceHost(hostOptions: { path?: readonly string[] | (()
           cwd,
           detached: true,
           env: withPathPrefix({
-            // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
             ...providerEnvironment(options.env as Record<string, string> | undefined),
             INIT_CWD: cwd,
             OLDPWD: cwd,
@@ -1956,9 +1781,7 @@ export function localWorkspaceHost(hostOptions: { path?: readonly string[] | (()
 
 function workspaceSessionStarter(workspace: ReadonlyWorkspaceFacade) {
   type StartSession = (options?: WorkspaceSessionOptions) => Promise<WorkspaceSession>
-  // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
   const facade = workspace as ReadonlyWorkspaceFacade & { startSession?: StartSession }
-  // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
   const files = workspace.fs as typeof workspace.fs & { startSession?: StartSession }
   const startSession = facade.startSession || files.startSession
   if (!startSession) throw agentDiagnostics.AGENT_R0700({ message: "[vitehub] Provider Agent Driver workspace requires Workspace Session support." })
@@ -1987,11 +1810,9 @@ function workspaceSetupObserverOptions(context: AgentAdapterRunContext) {
 
 async function materializeWorkspaceSources(context: AgentAdapterRunContext, paths: readonly string[] | undefined) {
   const workspace = context.workspaceMaterializationSource || context.workspace
-  // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
   const materialize = (workspace as ReadonlyWorkspaceFacade & { materializeSources?: ReadonlyWorkspaceFacade["fs"]["materializeSources"] } | undefined)?.materializeSources
     || workspace?.fs.materializeSources
   if (!materialize || (paths && !paths.length)) return
-  // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
   const owner = (workspace as { materializeSources?: unknown } | undefined)?.materializeSources ? workspace : workspace?.fs
   const observers = createWorkspaceSetupObservers(workspaceSetupObserverOptions(context))
   const results = await Promise.allSettled((paths || [""]).map(path => materialize.call(owner, {
@@ -2160,24 +1981,6 @@ async function prepareWorkspace(
     pullRequestRoot: Boolean(checkoutPullRequest && pullRequest?.mount === ""),
     pullRequestCheckout: checkoutPullRequest,
     session,
-  }
-}
-
-/** Closes the Workspace session. It commits the changes only when the invocation completed without `failed`. */
-async function closeWorkspace(context: AgentAdapterRunContext, session: WorkspaceSession | undefined, failed: boolean, abortSignal: AbortSignal) {
-  if (!session) return
-  try {
-    if (failed || !context.workspaceDefinition || context.workspaceMode !== "write") return
-    if (workspaceAutoCommitDisabled(context.workspaceDefinition, context.workspaceAutoCommit)) return
-    const diff = await session.diff({ abortSignal })
-    const definition = workspaceDefinitionWithAutoCommitRules(context.workspaceDefinition, context.workspaceAutoCommit)
-    const commit = resolveWorkspaceAutoCommit(definition, diff)
-    if (!commit) return
-    await session.commit({ abortSignal, message: commit.message || "provider-workspace-session" })
-    setAgentWorkspaceDiff(context.context, diff)
-  }
-  finally {
-    await session.close({ abortSignal })
   }
 }
 
@@ -2353,7 +2156,6 @@ async function prepareAttachments(runtime: ProviderRuntime, context: AgentAdapte
       mimeType: mediaType,
       name: part.name || basename(`${id}${extension}`),
       sizeBytes: bytes.byteLength,
-      // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
       type: "image" as const,
     })
   }
@@ -2374,16 +2176,13 @@ async function respondToInput(runtime: ProviderRuntime, threadId: ThreadId, mess
       }
       else if (!capabilityApprovalIds.has(part.id)) {
         responded = true
-        // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
         await runtime.respondToRequest(threadId, part.id as never, approvalDecision(part.approved))
       }
     }
     if (part.type === "data-agent-input" && part.data && typeof part.data === "object") {
-      // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
       const data = part.data as { answers?: unknown, requestId?: unknown }
       if (typeof data.requestId === "string" && data.answers && typeof data.answers === "object") {
         responded = true
-        // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
         await runtime.respondToUserInput(threadId, data.requestId as never, data.answers as ProviderUserInputAnswers)
       }
     }
@@ -2645,7 +2444,6 @@ function terminalUsageEvent(event: Extract<ProviderRuntimeEvent, { type: "turn.c
 }
 
 function providerDataEvent(event: ProviderRuntimeEvent): StreamEvent {
-  // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
   const payload = event.payload as Record<string, unknown>
   const id = event.itemId
     || (typeof payload.toolUseId === "string" ? payload.toolUseId : undefined)
@@ -2663,7 +2461,6 @@ function isProviderToolItem(itemId: string | undefined, itemType: string): itemI
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
-  // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
@@ -2729,7 +2526,6 @@ function providerToolActivity(
   tools: AgentToolSet | undefined,
 ) {
   const name = providerToolName(event)
-  // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
   return name && tools?.[name]?.activity ? tools[name].activity : { kind: "tool" as const }
 }
 
@@ -2921,7 +2717,6 @@ async function* runProvider<
     assertProviderEmulationSupported({ provider: options.provider, sandbox: Boolean(options.sandbox), tools: Object.keys(context.tools || {}).length })
   }
   const chatgptExpiry = !emulated && isChatGPTGateway(options.gateway) ? new AbortController() : undefined
-  let chatgptExpiryTimer: ReturnType<typeof setTimeout> | undefined
   const timeoutSignal = context.input.timeout === undefined ? undefined : AbortSignal.timeout(context.input.timeout)
   const invocationSignal = context.input.abortSignal && timeoutSignal
     ? AbortSignal.any([context.input.abortSignal, timeoutSignal])
@@ -2962,7 +2757,6 @@ async function* runProvider<
   let releaseCwdLock: (() => void) | undefined
   // driver.cwd is owned by the application. Title and progress summary runs keep a disposable root.
   let ownsRoot = true
-  let eventLog: Awaited<ReturnType<typeof open>> | undefined
   try {
     effectiveSignal?.throwIfAborted()
     const configuredRoot = options.cwd === undefined || auxiliary
@@ -3002,39 +2796,12 @@ async function* runProvider<
     releaseSessionLock?.()
     throw error
   }
-  let workspaceSession: WorkspaceSession | undefined
-  // Filled after the checkout exists. Workspace commands read it when they run.
-  const toolchainPath: string[] = []
-  // A pull request can be mounted below the Workspace root. The provider must
-  // run from the checkout itself, while the Workspace session keeps the outer
-  // root so it can preserve unrelated mounted sources.
-  let providerCwd = root
-  let workspaceCommandCwd = "/workspace"
-  let sourceProvenance: ProviderSourceProvenance[] = []
-  let onProviderExit: AgentProviderLaunchCommand["onExit"]
-  let runtime: ProviderRuntime | undefined
-  let providerLaunchDiagnosticPath: string | undefined
-  let providerSandbox: ProviderSandboxSession | undefined
-  let clearActiveSandbox: (() => void) | undefined
-  let providerSandboxRelay: ProviderSandboxRelay | undefined
-  const providerSandboxHomeFiles: Record<string, string | Uint8Array> = {}
-  let claudeSandboxPromptFile: string | undefined
-  let providerLaunchSecretEnvironmentKeys: readonly string[] = []
-  let providerLaunchDiagnosticSecrets: readonly string[] = []
-  let providerRuntimeEnvironment: Record<string, string> | undefined
-  let chatgptCommandEnvironment: Record<string, string> | undefined
-  const workspaceCommandEnvironment = (environment: Record<string, string> | undefined) => {
-    const base = chatgptCommandEnvironment ?? providerRuntimeEnvironment
-    return workspaceBrowserEnvironment(
-      browserRuntimeEnvironment(context.context),
-      base ? { ...base, ...environment, ...(chatgptExpiry ? { [chatgptTokenEnvironment]: "", VITEHUB_MCP_BEARER_TOKEN: "" } : {}) } : environment,
-    )
+  const memoryResumeState = preservesProviderSession && sessionKey ? resumeCursors.get(sessionKey) : undefined
+  const state: ProviderDriverRun = {
+    ...createProviderRunState({ context, effectiveSignal, launchRoot, ownsRoot, pendingResumeCursor: memoryResumeState?.cursor, preservesProviderSession, providerPass, releaseCwdLock, releaseSessionLock, resumeCursors, root, sessionKey, temporaryRoot }),
+    providerLaunchDiagnosticSecrets: [],
+    providerLaunchSecretEnvironmentKeys: [],
   }
-  let developerInstructionsDigest: string | undefined
-  let sessionStore: PartitionedProviderSessionStore | undefined
-  let codexCredentialHome: CodexCredentialHome | undefined
-  let toolServer: Awaited<ReturnType<typeof startToolServer>> | undefined
-  let chatgptTransport: Awaited<ReturnType<typeof startChatGPTTransport>> | undefined
   const pendingToolEvents: StreamEvent[] = []
   const capabilityApprovals = new Map<string, (approved: boolean) => boolean>()
   const capabilityApprovalIds = new Set<string>()
@@ -3047,794 +2814,13 @@ async function* runProvider<
   const waitForToolEvent = async () => {
     if (!pendingToolEvents.length) await new Promise<void>(resolve => notifyToolEvent = resolve)
   }
-  let caught: unknown
-  let completed = false
   let acceptingSteering = true
   let abort: (() => void) | undefined
   let unregister: (() => void) | undefined
-    const generatedProviderFiles: GeneratedProviderFile[] = []
-  let restoreGeneratedGitMetadata: (() => Promise<void>) | undefined
-    let claudePromptFile: string | undefined
-  let providerSkillDirectory: string | undefined
-  const memoryResumeState = preservesProviderSession && sessionKey ? resumeCursors.get(sessionKey) : undefined
-  let pendingResumeCursor = memoryResumeState?.cursor
-  let resumeInstructions = memoryResumeState?.instructions
-  let deferredSessionConsume: Promise<void> | undefined
-  let runtimeCleanupDeferred = false
-  let deferredRuntimeCleanup: Promise<void> | undefined
-  let deferredRuntimeFailure: unknown
-  let releaseDeferredRuntimeStopped: (() => void) | undefined
-  const deferredRuntimeStopped = new Promise<void>((resolve) => {
-    releaseDeferredRuntimeStopped = resolve
-  })
-  let rootCleanup: Promise<void> | undefined
-  const closeProviderSandbox = async () => {
-    // Closing a Sandbox can synchronize an authoritative cwd back, so a close failure fails the invocation.
-    await Promise.all([
-      providerSandboxRelay?.close().catch(() => undefined),
-      providerSandbox?.session.close(),
-    ])
-  }
-  const removeOwnedRoot = () => ownsRoot ? removeProviderRoot(root) : Promise.resolve()
-  // A command can leave a file that the invocation cannot remove. That must not fail
-  // the invocation. A later invocation removes the root after this process stops.
-  const removeTemporaryRoot = () => temporaryRoot ? removeProviderRoot(temporaryRoot.root).catch(() => undefined) : Promise.resolve()
-  const removeRoots = () => Promise.all([
-    removeOwnedRoot(),
-    removeTemporaryRoot(),
-    launchRoot ? rm(launchRoot, { force: true, recursive: true }) : undefined,
-  ]).then(() => undefined)
-  const stopPassProcesses = () => providerPass ? stopMarkedProcesses(providerPassEnvironmentKey, providerPass) : Promise.resolve()
-  const cleanupRoot = () => rootCleanup ??= closeProviderSandbox().then(stopPassProcesses).then(removeRoots, async (error: unknown) => {
-    await removeRoots().catch(() => undefined)
-    throw error
-  })
-  let workspaceCleanupDeferred = false
-  let deferredWorkspaceCleanup: Promise<void> | undefined
-  const activeWorkspaceCommands = new Set<Promise<unknown>>()
-  let releaseWorkspaceCleanup: (() => void) | undefined
-  const workspaceCleanup = new Promise<void>((resolve) => {
-    releaseWorkspaceCleanup = resolve
-  })
-  let clearActiveWorkspaceCommands: (() => void) | undefined
-  let clearActiveWorkspaceFiles: (() => void) | undefined
-  const observeLateCleanup = (cleanup: Promise<void>) => {
-    void cleanup.catch(() => undefined)
-    try {
-      context.runtime.waitUntil(cleanup)
-    }
-    catch {}
-  }
-  const deferRuntimeCleanup = (cleanup: Promise<void>) => {
-    runtimeCleanupDeferred = true
-    deferredRuntimeCleanup = cleanup
-    observeLateCleanup(cleanup)
-  }
-  const deferSessionConsume = (cleanup: Promise<void>) => {
-    deferredSessionConsume = cleanup
-    observeLateCleanup(cleanup)
-  }
-  const deferWorkspaceSessionCleanup = (cleanup: Promise<void>) => {
-    workspaceCleanupDeferred = true
-    deferredWorkspaceCleanup = cleanup
-    observeLateCleanup(cleanup)
-  }
-  const releaseCodexCredentialHome = async (reason?: unknown) => {
-    const home = codexCredentialHome
-    if (!home) return
-    await home.release(reason)
-    if (codexCredentialHome === home) codexCredentialHome = undefined
-  }
-  const finalizeDeferredRuntime = async (sessionThreadId?: ThreadId, turnId?: TurnId) => {
-    try {
-      if (sessionThreadId && turnId) await runtime!.interruptTurn(sessionThreadId, turnId).catch(() => undefined)
-      if (sessionThreadId) await runtime!.stopSession(sessionThreadId)
-    }
-    finally {
-      try {
-        await runtime!.close()
-      }
-      catch (error) {
-        deferredRuntimeFailure = codexRuntimeCleanupFailure(error)
-        throw error
-      }
-      finally {
-        releaseDeferredRuntimeStopped?.()
-        await workspaceCleanup
-        await cleanupRoot()
-      }
-    }
-  }
   try {
-    effectiveSignal?.throwIfAborted()
-    const preparedWorkspace = await waitForProviderOperation(
-      prepareWorkspace(context, root, !ownsRoot, toolchainPath),
-      effectiveSignal,
-      async (lateWorkspace) => {
-        try {
-          await lateWorkspace?.session?.close()
-        }
-        finally {
-          await cleanupRoot()
-        }
-      },
-      deferWorkspaceSessionCleanup,
-      cleanupRoot,
-    )
-    workspaceSession = preparedWorkspace?.session
-    sourceProvenance = preparedWorkspace?.provenance || []
-    if (preparedWorkspace?.projectRoot) {
-      providerCwd = preparedWorkspace.projectRoot
-      const mount = relative(root, preparedWorkspace.projectRoot).replace(/\\/g, "/")
-      if (mount && !mount.startsWith("..") && mount !== ".") workspaceCommandCwd = `/workspace/${mount}`
-    }
-    if (options.toolchain !== undefined && !options.sandbox && !auxiliary) {
-      // SAFETY: The split specifier keeps @vite-hub/sandbox optional for bundlers. It resolves to the toolchain module.
-      const { prepareHostToolchain } = await import("@vite-hub/" + "sandbox/internal/toolchain") as typeof import("@vite-hub/sandbox/internal/toolchain")
-      const toolchain = await waitForProviderOperation(
-        prepareHostToolchain(options.toolchain, preparedWorkspace?.projectRoot ?? root, { abortSignal: effectiveSignal }),
-        effectiveSignal,
-      )
-      toolchainPath.push(...toolchain.bin)
-    }
-    if (workspaceSession) {
-      clearActiveWorkspaceFiles = setActiveAgentWorkspaceFiles(context.context, {
-        async readFile(path) {
-          try {
-            return { active: true, body: await workspaceSession!.readFile(path, { encoding: "binary" }) }
-          }
-          catch {
-            return { active: true, body: undefined }
-          }
-        },
-      })
-      clearActiveWorkspaceCommands = setActiveAgentWorkspaceCommands(context.context, (command, args, execOptions) => {
-        const environment = workspaceCommandEnvironment(execOptions?.env)
-        const execution = workspaceSession!.exec(command, args, {
-          ...execOptions,
-          ...(execOptions?.cwd === undefined && workspaceCommandCwd !== "/workspace" ? { cwd: workspaceCommandCwd } : {}),
-          ...(environment ? { env: environment } : {}),
-        })
-        activeWorkspaceCommands.add(execution)
-        void execution.finally(() => activeWorkspaceCommands.delete(execution)).catch(() => undefined)
-        return execution
-      })
-    }
-    else if (!ownsRoot && context.workspace) {
-      // In-place runs have no Workspace session, but capability commands still need to execute
-      // in the provider checkout. Bind them directly to the local host and map /workspace paths.
-      clearActiveWorkspaceCommands = setActiveAgentWorkspaceCommands(context.context, async (command, args, execOptions) => {
-        const requested = execOptions?.cwd || "/workspace"
-        const suffix = requested.replace(/^\/workspace(?:\/|$)/, "")
-        const cwd = resolve(root, suffix)
-        if (cwd !== root && !cwd.startsWith(`${root}/`)) throw agentDiagnostics.AGENT_WORKSPACE_COMMAND_CWD_OUTSIDE()
-        const { abortSignal, ...hostOptions } = execOptions || {}
-        const environment = workspaceCommandEnvironment(execOptions?.env)
-        const execution = localWorkspaceHost({ path: [browserRuntimeEnvironment(context.context)?.PATH, ...toolchainPath].filter((entry): entry is string => Boolean(entry)) }).exec(command, args, {
-          ...hostOptions,
-          ...(environment ? { env: environment } : {}),
-          cwd: execOptions?.cwd === undefined ? providerCwd : cwd,
-          signal: abortSignal,
-        }).then(result => ({
-          command,
-          args: args || [],
-          exitCode: result.code,
-          stdout: result.stdout,
-          stderr: result.stderr,
-        }))
-        activeWorkspaceCommands.add(execution)
-        void execution.finally(() => activeWorkspaceCommands.delete(execution)).catch(() => undefined)
-        return execution
-      })
-    }
-    effectiveSignal?.throwIfAborted()
-    codexCredentialHome = emulated ? undefined : await waitForProviderOperation(
-      prepareCodexCredentialHome(options, context),
-      effectiveSignal,
-      async (home) => {
-        codexCredentialHome = home
-        try {
-          await releaseCodexCredentialHome()
-        }
-        catch {
-          await releaseCodexCredentialHome()
-        }
-      },
-      observeLateCleanup,
-    )
-    const resolverContext: AgentProviderCredentialContext<TRuntimeConfig> = {
-      ...providerMetadataContext(context),
-      abortSignal: effectiveSignal,
-      purpose: "invocation",
-    }
-    // A run that opts out of the managed checkout still acts on its pull
-    // request's repositories, so keep credentials scoped to them. Other runs
-    // reach the Agent's GitHub Sources.
-    const githubScope = forgeGitScope(context.context, context.workspaceDefinition)
-    const githubEnvironment = auxiliary || !readForgeAccess(context.runtime)
-      ? undefined
-      : await waitForProviderOperation(
-          forgeGitEnvironment(resolverContext, context.runtime, githubScope, effectiveSignal),
-          effectiveSignal,
-        )
-    const configuredEnvironmentOverrides = options.env === undefined
-      ? undefined
-      : normalizedProviderEnvironment(await waitForProviderOperation(
-          Promise.resolve(resolveRuntimeValue(options.env, resolverContext)),
-          effectiveSignal,
-        ))
-    // The emulator owns the run. Only a Sandbox run has no temporary root, and the emulator cannot reach a Sandbox.
-    let emulatedCodexHome: string | undefined
-    let gateway: ResolvedAgentDriverGateway | undefined
-    if (emulated) {
-      if (!temporaryRoot) throw agentDiagnostics.AGENT_MODELS_EMULATE_SANDBOX_UNSUPPORTED()
-      emulatedCodexHome = join(temporaryRoot.root, "codex-home")
-      await mkdir(emulatedCodexHome, { mode: 0o700 })
-      gateway = await waitForProviderOperation(emulatedCodexGateway(resolverContext, { cwd: providerCwd, root: temporaryRoot.root }), effectiveSignal)
-    }
-    else if (options.gateway !== undefined) {
-      gateway = keyAttempt?.gateway ?? await waitForProviderOperation(resolveAgentDriverGateway(options.gateway, options.provider, resolverContext, { ...options, avoidApiKey: keyAttempt?.avoid }), effectiveSignal)
-      if (keyAttempt && gateway.pooledApiKey) {
-        if (gateway.pooledApiKey === keyAttempt.avoid) throw keyAttempt.previous
-        keyAttempt.gateway = gateway
-      }
-      if (gateway.home) {
-        if (!temporaryRoot) throw agentDiagnostics.AGENT_R0976({ message: `[vitehub] ${providerHarnessProfile(options.provider).displayName} reads its gateway configuration from a folder, which a Sandbox run cannot receive yet. Run the Agent without a Sandbox, or sign in inside the Sandbox and remove driver.gateway.` })
-        gateway = await materializeAgentDriverGatewayHome(gateway, join(temporaryRoot.root, "gateway-home"))
-      }
-    }
-    if (gateway?.chatgpt && chatgptExpiry) {
-      const expire = () => chatgptExpiry.abort(agentDiagnostics.AGENT_R1024())
-      const remaining = gateway.chatgpt.expiresAt - Date.now()
-      if (remaining <= 0) expire()
-      else chatgptExpiryTimer = setTimeout(expire, Math.min(remaining, 2_147_483_647))
-      effectiveSignal?.throwIfAborted()
-    }
-    if (gateway?.chatgpt) {
-      chatgptTransport = await waitForProviderOperation(
-        startChatGPTTransport(gateway.chatgpt, effectiveSignal),
-        effectiveSignal,
-        transport => transport.close(),
-        observeLateCleanup,
-      )
-      gateway = {
-        ...gateway,
-        environment: { [chatgptTokenEnvironment]: "" },
-        launchArgs: chatgptCodexLaunchArgs(chatgptTransport.url),
-      }
-    }
-    // driver.env can override the forge access environment. The gateway owns its own variables. Auxiliary and emulated
-    // runs compose driver.env.T3CODE_CODEX_LAUNCH_ARGS into their launch arguments below, before the gateway arguments.
-    const providerEnvironmentOverrides = withAgentDriverGatewayEnvironment(gateway, githubEnvironment
-      ? { ...githubEnvironment, ...configuredEnvironmentOverrides }
-      : configuredEnvironmentOverrides, { auxiliary: auxiliary || emulated })
-    if (codexCredentialHome && providerEnvironmentOverrides?.CODEX_HOME !== undefined) {
-      throw agentDiagnostics.AGENT_R0713({ message: "[vitehub] driver.credentials owns CODEX_HOME and cannot be combined with resolved driver.env.CODEX_HOME." })
-    }
-    if ((options.reasoningEffort !== undefined || options.reasoningSummary !== undefined)
-      && providerEnvironmentOverrides?.T3CODE_CODEX_LAUNCH_ARGS !== undefined) {
-      throw agentDiagnostics.AGENT_R0714({ message: "[vitehub] Codex reasoning options cannot be combined with resolved driver.env.T3CODE_CODEX_LAUNCH_ARGS." })
-    }
-    if (options.provider === "codex" && providerEnvironmentOverrides?.T3_MCP_BEARER_TOKEN !== undefined && providerEnvironmentOverrides.VITEHUB_MCP_BEARER_TOKEN === undefined) {
-      throw agentDiagnostics.AGENT_MCP_BEARER_TOKEN_RENAMED()
-    }
-    const finalizeLateRuntimeCreation = async () => {
-      releaseDeferredRuntimeStopped?.()
-      await workspaceCleanup
-      await cleanupRoot()
-    }
-    if (options.sessionStorePath !== undefined && (typeof options.sessionStorePath !== "string" || !options.sessionStorePath.trim())) {
-      throw agentDiagnostics.AGENT_R0715({ message: "[vitehub] driver.sessionStorePath must be a non-empty string." })
-    }
-    sessionStore = options.sessionStorePath && preservesProviderSession && sessionKey
-      ? partitionProviderSessionStore(
-          await waitForProviderOperation(
-            providerSessionStore(options.sessionStorePath, createSqliteProviderRuntimeSessionStore),
-            effectiveSignal,
-          ),
-          sessionKey,
-          options.provider,
-        )
-      : undefined
-    const durableResumeState = sessionStore
-      ? await waitForProviderOperation(
-          sessionStore.consume(),
-          effectiveSignal,
-          () => undefined,
-          deferSessionConsume,
-        )
-      : undefined
-    let resumeCursor = pendingResumeCursor ?? durableResumeState?.cursor
-    if (pendingResumeCursor === undefined && durableResumeState !== undefined) {
-      pendingResumeCursor = durableResumeState.cursor
-      resumeInstructions = durableResumeState.instructions
-    }
-    const providerExecutable = options.providerSettings?.binaryPath ?? resolveInstalledProviderExecutable(options.provider)
-    if (gateway?.chatgpt && !providerExecutable) throw agentDiagnostics.AGENT_R1026()
-    const providerCommand = providerExecutable === undefined || (typeof providerExecutable === "string" && !providerExecutable.trim())
-      ? providerHarnessProfile(options.provider).command
-      : providerExecutable
-    const capabilityEnvironment = auxiliary ? undefined : browserRuntimeEnvironment(context.context)
-    if (options.sandbox) assertProviderSandboxInvocation(options.sandbox, context, Boolean(capabilityEnvironment?.PATH))
-    if (options.launch !== undefined && capabilityEnvironment?.PATH) {
-      throw agentDiagnostics.AGENT_BROWSER_MANAGED_WITH_LAUNCH({ explicit: false })
-    }
-    providerRuntimeEnvironment = providerEnvironment({
-      ...(!codexCredentialHome ? inheritedHomeEnvironment(options.provider) : {}),
-      // Test fixtures, tool caches, and Node's compile cache go to $TMPDIR. driver.env can replace it.
-      ...(temporaryRoot ? { TEMP: temporaryRoot.path, TMP: temporaryRoot.path, TMPDIR: temporaryRoot.path } : {}),
-      ...providerEnvironmentOverrides,
-      ...capabilityEnvironment,
-      VITEHUB_BROWSER_ACTIVE: capabilityEnvironment?.VITEHUB_BROWSER_ACTIVE || "0",
-      ...(providerPass ? { [providerPassEnvironmentKey]: providerPass } : {}),
-      ...(capabilityEnvironment?.LD_LIBRARY_PATH
-        ? { LD_LIBRARY_PATH: [capabilityEnvironment.LD_LIBRARY_PATH, providerEnvironmentOverrides?.LD_LIBRARY_PATH].filter(Boolean).join(delimiter) }
-        : {}),
-      // driver.toolchain comes after managed capability commands and before the host PATH.
-      ...(capabilityEnvironment?.PATH || toolchainPath.length
-        ? { PATH: `${[capabilityEnvironment?.PATH, ...toolchainPath].filter(Boolean).join(delimiter)}${delimiter}${providerEnvironmentOverrides?.PATH || process.env.PATH || ""}` }
-        : {}),
-    })
-    // A fresh Codex Home has no sign-in, config, or MCP server that could reach a real provider.
-    if (emulatedCodexHome) providerRuntimeEnvironment.CODEX_HOME = emulatedCodexHome
-    const nativeUnattendedTools = options.provider === "codex" && options.permissions === "allow-edits-unattended" && Object.keys(context.tools || {}).length > 0
-    const providerAgentTools = context.tools ? withAgentToolExecutionBudget(context.tools, context.executionBudget) : context.tools
-    if (nativeUnattendedTools) {
-      toolServer = await waitForProviderOperation(
-        startToolServer(providerAgentTools!, effectiveSignal, emitToolEvent, capabilityApprovals, capabilityApprovalIds),
-        effectiveSignal,
-        lateToolServer => lateToolServer.close(),
-        observeLateCleanup,
-      )
-      if (!gateway?.chatgpt) providerRuntimeEnvironment.VITEHUB_MCP_BEARER_TOKEN = toolServer.mcp.authorizationHeader.slice("Bearer ".length)
-    }
-    let providerLauncher: string | undefined
-    let chatgptHome: string | undefined
-    if (gateway?.chatgpt) {
-      if (!launchRoot || typeof providerCommand !== "string") throw agentDiagnostics.AGENT_R1015()
-      providerRuntimeEnvironment.VITEHUB_MCP_BEARER_TOKEN = ""
-      chatgptCommandEnvironment = { ...providerRuntimeEnvironment, [chatgptTokenEnvironment]: "" }
-      chatgptHome = join(launchRoot, "codex-home")
-      await mkdir(chatgptHome, { mode: 0o700 })
-      providerRuntimeEnvironment.CODEX_HOME = chatgptHome
-      providerRuntimeEnvironment = Object.fromEntries(Object.entries(providerRuntimeEnvironment).filter(([key]) => chatgptLaunchEnvironmentKeys.has(key)))
-      // Codex also launches helpers such as git outside shell tools. Pin their
-      // search path to the host, resolving relative entries before changing cwd.
-      providerRuntimeEnvironment.PATH = (process.env.PATH ?? "").split(delimiter).filter(Boolean).map(entry => resolve(entry)).join(delimiter)
-      delete providerRuntimeEnvironment.PATHEXT
-      if (process.env.PATHEXT !== undefined) providerRuntimeEnvironment.PATHEXT = process.env.PATHEXT
-      providerLaunchSecretEnvironmentKeys = providerSecretEnvironmentKeys(providerEnvironmentOverrides, [chatgptTokenEnvironment, "VITEHUB_MCP_BEARER_TOKEN"])
-      const launcher = await materializeProviderLauncher(launchRoot, { command: process.execPath, args: [providerCommand] }, providerLaunchSecretEnvironmentKeys, [], providerCwd, undefined, gateway.chatgpt.clientInfo, [...Object.keys(providerRuntimeEnvironment), "VITEHUB_MCP_BEARER_TOKEN"])
-      providerLauncher = launcher.path
-      providerLaunchDiagnosticPath = launcher.diagnosticPath
-    }
-    if (options.launch !== undefined) {
-      if (typeof providerCommand !== "string") {
-        throw agentDiagnostics.AGENT_R0716({ message: "[vitehub] driver.providerSettings.binaryPath must be a string." })
-      }
-      const requiredEnvironment = Object.freeze([
-        "VITEHUB_BROWSER_ACTIVE",
-        // A launcher that forwards only required names must keep the credential or emulator Codex Home.
-        ...(codexCredentialHome || emulatedCodexHome ? ["CODEX_HOME"] : []),
-        ...(Object.keys(context.tools || {}).length ? ["VITEHUB_MCP_BEARER_TOKEN"] : []),
-        ...Object.keys(gateway?.environment || {}),
-      ])
-      providerLaunchSecretEnvironmentKeys = providerSecretEnvironmentKeys(providerEnvironmentOverrides, requiredEnvironment)
-      const launchContext: AgentProviderLaunchContext<TRuntimeConfig> = {
-        ...resolverContext,
-        command: providerCommand,
-        providerCommand,
-        cwd: providerCwd,
-        environment: Object.freeze({ ...providerRuntimeEnvironment }),
-        requiredEnvironment,
-      }
-      const launch = normalizedProviderLaunch(await waitForProviderOperation(
-        Promise.resolve(resolveRuntimeValue(options.launch, launchContext)),
-        effectiveSignal,
-      ))
-      if (launch.prepare) await waitForProviderOperation(Promise.resolve(launch.prepare({ abortSignal: effectiveSignal })), effectiveSignal)
-      effectiveSignal?.throwIfAborted()
-      providerLaunchDiagnosticSecrets = providerLaunchSecretValues(launch)
-      onProviderExit = launch.onExit
-      invariant(launchRoot, "the Provider Agent Driver creates launchRoot whenever driver.launch is set")
-      const materializedLauncher = await waitForProviderOperation(
-        materializeProviderLauncher(launchRoot, launch, providerLaunchSecretEnvironmentKeys, providerLaunchDiagnosticSecrets, providerCwd),
-        effectiveSignal,
-      )
-      providerLauncher = materializedLauncher.path
-      providerLaunchDiagnosticPath = materializedLauncher.diagnosticPath
-    }
-    // Launch may restore source Git ancestry after Workspace initialization.
-    // Only host-prepared checkout ancestry owns an otherwise ordinary Workspace root.
-    let pullRequestRoot = preparedWorkspace?.pullRequestRoot === true
-      || (!ownsRoot && Boolean(await lstat(join(root, ".git")).catch(() => undefined)))
-    if (!pullRequestRoot && workspaceSession && !preparedWorkspace?.projectRoot) {
-      const expected = await waitForProviderOperation(
-        preparedProviderCheckoutHead(root),
-        effectiveSignal,
-      )
-      if (expected) {
-        const head = await waitForProviderOperation(
-          workspaceSession.exec("git", ["rev-parse", "--verify", "HEAD"], { abortSignal: effectiveSignal }),
-          effectiveSignal,
-        )
-        if (head.exitCode !== 0 || head.stdout.trim() !== expected) throw agentDiagnostics.AGENT_PROVIDER_CHECKOUT_HEAD_CHANGED()
-        pullRequestRoot = true
-      }
-    }
-    // Host launch preparation must see source-authored instruction files.
-    let instructions = await waitForProviderOperation(resolveInstructions(options, context), effectiveSignal)
-    let materializeInstructions = Boolean(instructions)
-    let turnInstructions: string | undefined
-    if (!instructions && options.provider === "claude-code") {
-      const nativeInstructions = await readFile(join(providerCwd, providerHarnessProfile(options.provider).instructionFile), "utf8").catch(() => undefined)
-      if (nativeInstructions !== undefined) instructions = nativeInstructions
-      else {
-        instructions = await readFile(join(providerCwd, "AGENTS.md"), "utf8").catch(() => undefined)
-        materializeInstructions = Boolean(instructions)
-      }
-    }
-    const preserveNativeInstructions = !materializeInstructions
-    const provenanceInstructions = sourceProvenanceInstructions(sourceProvenance)
-    if (!instructions && provenanceInstructions && options.provider !== "claude-code") {
-      instructions = await readFile(join(providerCwd, providerHarnessProfile(options.provider).instructionFile), "utf8").catch(() => undefined)
-    }
-    if (provenanceInstructions) {
-      instructions = [instructions, provenanceInstructions].filter(Boolean).join("\n\n")
-      materializeInstructions = true
-    }
-    const unmergedInstructions = instructions && materializeInstructions && !options.sandbox && (pullRequestRoot || preparedWorkspace?.projectRoot)
-      ? await unmergedProviderGitFiles(providerCwd)
-      : new Set<string>()
-    // Codex renders AGENTS.md under a header that contains the absolute cwd, and
-    // an owned root is new for each invocation. Driver instructions go to Codex
-    // developer instructions instead, which come before every cwd-dependent
-    // message, so the provider can reuse the cached prompt prefix across
-    // invocations. A launch-argument override would drop them, so it keeps AGENTS.md.
-    const generatedCodexInstructionsArg = instructions === undefined
-      ? undefined
-      : codexDeveloperInstructionsArg(instructions)
-    const hasCallerDeveloperInstructions = [options.providerSettings?.launchArgs, providerRuntimeEnvironment.T3CODE_CODEX_LAUNCH_ARGS]
-      .some(args => typeof args === "string" && args.includes("developer_instructions")
-        && !(auxiliary && args.includes(generatedCodexInstructionsArg ?? "\u0000")))
-    const codexDeveloperInstructions = options.provider === "codex"
-      && !options.sandbox
-      && instructions
-      && materializeInstructions
-      && !preserveNativeInstructions
-      && Buffer.byteLength(instructions) <= codexDeveloperInstructionsMaxBytes
-      && (auxiliary || providerRuntimeEnvironment.T3CODE_CODEX_LAUNCH_ARGS === undefined)
-      && !hasCallerDeveloperInstructions
-      ? instructions
-      : undefined
-    const effectiveCodexInstructions = options.provider === "codex" ? (codexDeveloperInstructions ?? instructions) : undefined
-    if (options.provider === "codex") {
-      // Even when ViteHub has no driver instructions, Codex may read a native
-      // AGENTS.md. Fingerprint that source and the launch configuration so a
-      // resumed thread never silently keeps stale instruction state.
-      const fallbackInstructions = effectiveCodexInstructions ?? await readFile(join(providerCwd, "AGENTS.md"), "utf8").catch(() => "")
-      let digestInput = codexDeveloperInstructions === undefined
-        ? JSON.stringify([fallbackInstructions, options.providerSettings?.launchArgs, providerRuntimeEnvironment?.T3CODE_CODEX_LAUNCH_ARGS])
-        : codexDeveloperInstructions
-      if (unmergedInstructions.has("AGENTS.md")) {
-        // Conflict repair leaves native instructions active alongside the Driver
-        // instructions. Their current contents must also match before resuming.
-        const nativeInstructions = await Promise.all(["AGENTS.md", "AGENTS.override.md"].map(name =>
-          readFile(join(providerCwd, name), "utf8").catch(() => null)))
-        digestInput = JSON.stringify([digestInput, nativeInstructions])
-      }
-      developerInstructionsDigest = createHash("sha256").update(digestInput).digest("hex")
-    }
-    // Codex renders developer instructions only when a thread starts. Resume a
-    // thread only with the instructions it started with; otherwise start a new
-    // thread, which receives the transcript and the current instructions.
-    // A one-sided or changed digest means the thread started with different
-    // effective instructions. Two matching digests are safe to resume.
-    if (resumeCursor !== undefined && ((developerInstructionsDigest === undefined) !== (resumeInstructions === undefined)
-      || (developerInstructionsDigest !== undefined
-        && resumeInstructions !== developerInstructionsDigest))) {
-      resumeCursor = undefined
-      pendingResumeCursor = undefined
-    }
-    const inspectedTools = inspectAgentTools(context.tools)
-    if (!isAuxiliaryAgentAdapterContext(context)) {
-      const workspace = getAgentTelemetryConfiguration(context.context)?.source.workspace
-      // An in-place cwd or a managed PR checkout is not the retained Workspace tree.
-      const revision = preparedWorkspace?.pullRequestCheckout ? undefined : workspaceSession?.revision
-      const head = revision && context.workspace ? await observeAgentWorkspaceRevision(context.workspace) : undefined
-      await updateAgentTelemetryConfiguration(context.context, {
-        ...(workspace && revision ? { workspace: { ...workspace, revision, ...(head?.id === revision ? { ref: head.ref } : {}) } } : {}),
-        driver: {
-          ...(options.model || emulated
-            ? { model: { ...(emulated ? { gateway: emulatedGateway } : {}), ...(options.model ? { id: options.model } : {}), provider: options.provider } }
-            : {}),
-          provider: options.provider,
-        },
-        ...(instructions ? { instructions: [instructions] } : {}),
-        ...(inspectedTools ? { tools: inspectedTools } : {}),
-      })
-    }
-    if (instructions && materializeInstructions && options.sandbox) {
-      // The provider reads these from Sandbox Home, so the checked-out tree stays unchanged.
-      if (options.provider === "claude-code") {
-        claudeSandboxPromptFile = ".claude/vitehub-system-prompt.md"
-        providerSandboxHomeFiles[claudeSandboxPromptFile] = instructions
-      }
-      else {
-        const { homeInstructionFile } = providerHarnessProfile(options.provider)
-        if (homeInstructionFile) providerSandboxHomeFiles[homeInstructionFile] = instructions
-        else turnInstructions = instructions
-      }
-    }
-    else if (instructions && materializeInstructions) {
-      const promptFileInstructions = options.provider === "claude-code" && preserveNativeInstructions && provenanceInstructions
-        ? provenanceInstructions
-        : instructions
-      if (options.provider === "claude-code") {
-        // Deliver generated instructions once, without Claude's native @path imports.
-        // Preserve native instruction files when only adding source provenance.
-        if (!preserveNativeInstructions && !unmergedInstructions.has("CLAUDE.md")) {
-          generatedProviderFiles.push(await materializeGeneratedProviderFile(providerCwd, join(providerCwd, "CLAUDE.md"), ""))
-        }
-        claudePromptFile = join(providerCwd, ".claude", "vitehub-system-prompt.md")
-        generatedProviderFiles.push(await materializeGeneratedProviderFile(providerCwd, claudePromptFile, promptFileInstructions))
-      } else if (unmergedInstructions.has(providerHarnessProfile(options.provider).instructionFile)) {
-        if (codexDeveloperInstructions === undefined) turnInstructions = instructions
-      } else {
-        const generated = await materializeGeneratedProviderFile(providerCwd, join(providerCwd, providerHarnessProfile(options.provider).instructionFile), codexDeveloperInstructions === undefined ? instructions : "")
-        if (preserveNativeInstructions && provenanceInstructions && generated.content !== undefined) {
-          // Remove only the injected text so native instruction edits reach Workspace write-back.
-          generated.appendedContent = `${generated.content.length ? "\n\n" : ""}${provenanceInstructions}`
-        }
-        generatedProviderFiles.push(generated)
-      }
-    }
-    // Provider Skills go to one private folder outside the checkout, so the
-    // checkout keeps only its own files. A Sandbox reads them from its Home.
-    const privateHome = gateway?.home ? gateway.environment[gateway.home.env] : undefined
-    const providerSkills = await selectProviderSkills({
-      colocated: context.context.get(colocatedAgentSkillsContextKey),
-      cwd: providerCwd,
-      privateHome: privateHome !== undefined,
-      provider: options.provider,
-      sources: sourceSkillMounts(context.workspaceDefinition?.sources),
-      workspaceRoot: root,
-    })
-    if (privateHome !== undefined && providerHarnessProfile(options.provider).skills?.extra.kind === "private-home") await materializeProviderSkills(providerSkills, options.provider, privateHome)
-    else if (options.sandbox) await addProviderSandboxSkills(providerSkills, options.provider, providerSandboxHomeFiles)
-    else if (temporaryRoot) providerSkillDirectory = await materializeProviderSkills(providerSkills, options.provider, join(temporaryRoot.root, "skills"))
-    if (pullRequestRoot || preparedWorkspace?.projectRoot) {
-      restoreGeneratedGitMetadata = await protectGeneratedProviderGitFiles(providerCwd, generatedProviderFiles.map(file => file.path))
-    }
-    // A root pull request checkout is the Driver's repository. Do not add a baseline commit to its branch.
-    if (workspaceSession && !pullRequestRoot) {
-      await workspaceSession.exec("git", ["add", "-A"], { abortSignal: effectiveSignal })
-      await workspaceSession.exec("git", ["-c", "user.name=ViteHub", "-c", "user.email=vitehub@localhost", "commit", "--allow-empty", "-qm", "vitehub provider baseline"], { abortSignal: effectiveSignal })
-    }
-    if (options.sandbox) {
-      invariant(launchRoot, "the Provider Agent Driver creates launchRoot whenever the Agent has a sandbox")
-      const configuredCommand = options.providerSettings?.binaryPath
-      if (configuredCommand !== undefined && typeof configuredCommand !== "string") {
-        throw agentDiagnostics.AGENT_R0716({ message: "[vitehub] driver.providerSettings.binaryPath must be a string." })
-      }
-      // In a Sandbox, binaryPath names the provider command inside the Sandbox.
-      const sandboxCommand = configuredCommand?.trim() || providerHarnessProfile(options.provider).command
-      const sandboxContext: AgentRunCallbackContext<TRuntimeConfig, CALL_OPTIONS> = {
-        ...providerMetadataContext(context),
-        input: context.input,
-        run: context.runtime.run,
-      }
-      providerSandbox = await waitForProviderOperation(
-        openProviderSandbox({ command: sandboxCommand, context: sandboxContext, definition: options.sandbox, files: providerSandboxHomeFiles, signal: effectiveSignal }),
-        effectiveSignal,
-        lateSandbox => lateSandbox.session.close(),
-        observeLateCleanup,
-      )
-      clearActiveSandbox = setActiveProviderSandbox(context.context, providerSandbox)
-      if (claudeSandboxPromptFile) claudePromptFile = posix.join(providerSandbox.home, claudeSandboxPromptFile)
-      const explicitEnvironment = Object.keys(providerEnvironmentOverrides || {})
-      const preparedEnvironment = { ...providerRuntimeEnvironment }
-      providerLaunchSecretEnvironmentKeys = providerSecretEnvironmentKeys(providerEnvironmentOverrides, Object.keys(context.tools || {}).length ? ["VITEHUB_MCP_BEARER_TOKEN"] : [])
-      providerLaunchDiagnosticPath = join(launchRoot, "sandbox-diagnostic.json")
-      providerSandboxRelay = await startProviderSandboxRelay({
-        sandbox: providerSandbox,
-        command: sandboxCommand,
-        diagnosticPath: providerLaunchDiagnosticPath,
-        environment: received => providerSandboxEnvironment({ explicit: explicitEnvironment, host: process.env, prepared: preparedEnvironment, received }),
-        filterArgs: options.provider === "claude-code" ? claudeSandboxArgs : undefined,
-        launchRoot,
-        localCwd: providerCwd,
-        localRoot: root,
-      })
-      providerLauncher = providerSandboxRelay.launcher
-    }
-    // The runtime chooses T3CODE_CODEX_LAUNCH_ARGS over settings. On the emulator, the emulator arguments must come last
-    // so that they win, so the environment arguments join the list like on an auxiliary run.
-    const composedEnvironmentLaunchArgs = options.provider === "codex" && (auxiliary || emulated)
-      ? providerRuntimeEnvironment.T3CODE_CODEX_LAUNCH_ARGS
-      : undefined
-    const generatedLaunchArgs = options.provider === "codex" ? codexLaunchArgs(options) : undefined
-    const launchArgs = [
-      options.providerSettings?.launchArgs,
-      ...(claudePromptFile ? [`--append-system-prompt-file ${JSON.stringify(claudePromptFile)}`] : []),
-      // Claude Code reads `.claude/skills` in every `--add-dir` directory.
-      ...(providerSkillDirectory && providerHarnessProfile(options.provider).skills?.extra.kind === "added-directory" ? [`--add-dir ${JSON.stringify(providerSkillDirectory)}`] : []),
-      composedEnvironmentLaunchArgs,
-      generatedLaunchArgs,
-      ...(codexDeveloperInstructions === undefined ? [] : [codexDeveloperInstructionsArg(codexDeveloperInstructions)]),
-      gateway?.launchArgs,
-      ...(gateway?.chatgpt ? [
-        codexConfigArg("mcp_servers", "{}"),
-        codexConfigArg("projects", `{${JSON.stringify(providerCwd)}={trust_level="untrusted"}}`),
-        // Command tools have no ChatGPT token. Keep their search path and managed
-        // Chromium loaders separate from the credential-bearing processes.
-        ...Object.entries({
-          PATH: chatgptCommandEnvironment?.PATH ?? "",
-          ...(capabilityEnvironment?.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: capabilityEnvironment.LD_LIBRARY_PATH } : {}),
-          ...(capabilityEnvironment?.FONTCONFIG_PATH ? { FONTCONFIG_PATH: capabilityEnvironment.FONTCONFIG_PATH } : {}),
-        }).map(([key, value]) => codexConfigArg(`shell_environment_policy.set.${key}`, JSON.stringify(value))),
-      ] : []),
-      // The assigned host tools enforce Capability authorization themselves.
-      // Preauthorize their exact names so unattended native approval cannot
-      // reject them before the host receives the request. Shell policy stays intact.
-      ...(nativeUnattendedTools && !gateway?.chatgpt
-        ? [
-          ...(toolServer ? [`-c 'mcp_servers.vitehub-invocation.url=${JSON.stringify(toolServer.mcp.endpoint)}'`] : []),
-          '-c \'mcp_servers.vitehub-invocation.bearer_token_env_var="VITEHUB_MCP_BEARER_TOKEN"\'',
-          // Clear only this invocation's transport token in native shell tools.
-          // Preserve the caller's existing environment exclusions.
-          '-c \'shell_environment_policy.set.VITEHUB_MCP_BEARER_TOKEN=""\'',
-          // CLI override paths split on dots without parsing quoted TOML keys.
-          // An inline table preserves the exact tool names, including punctuation.
-          `-c '${(`mcp_servers.vitehub-invocation.tools={${Object.keys(context.tools ?? {}).map(name => `${JSON.stringify(name)}={approval_mode="approve"}`).join(",")}}`).replaceAll("'", "'\\''")}'`,
-        ]
-        : []),
-      // A login shell reads /etc/profile, which sets PATH again on Debian. It drops the PATH that the run sets (managed
-      // browser CLI, toolchain, driver.env) and, on a launched runner such as SSH, the folder of Codex's apply_patch.
-      ...(options.provider === "codex" && (options.launch !== undefined || capabilityEnvironment?.PATH || toolchainPath.length || providerEnvironmentOverrides?.PATH)
-        ? ['-c "allow_login_shell=false"']
-        : []),
-      ...(codexCredentialHome ? ['-c "cli_auth_credentials_store=\\"file\\""'] : []),
-    ].filter(Boolean).join(" ") || undefined
-    if (options.provider === "claude-code"
-      && materializeInstructions
-      && typeof options.providerSettings?.launchArgs === "string"
-      && shellArgTokens(options.providerSettings.launchArgs).some(token => token === "--append-system-prompt-file" || token.startsWith("--append-system-prompt-file="))) {
-      throw agentDiagnostics.AGENT_R0924({ message: "[vitehub] Claude launchArgs cannot include --append-system-prompt-file when instructions are materialized. Compose the caller prompt file contents into driver.instructions and remove the flag." })
-    }
-    // The runtime chooses environment arguments over settings. Give auxiliary
-    // overrides the complete argument list, including managed credential storage.
-    if (composedEnvironmentLaunchArgs !== undefined && launchArgs !== undefined) {
-      providerRuntimeEnvironment.T3CODE_CODEX_LAUNCH_ARGS = launchArgs
-    }
-    const settings = Object.fromEntries(Object.entries({
-      ...options.providerSettings,
-      binaryPath: providerLauncher || providerExecutable,
-      ...(codexCredentialHome ? { homePath: codexCredentialHome.homePath } : {}),
-      ...(chatgptHome ? { homePath: chatgptHome } : {}),
-      ...(emulatedCodexHome ? { homePath: emulatedCodexHome, shadowHomePath: undefined } : {}),
-      ...(launchArgs === undefined ? {} : { launchArgs }),
-    }).filter(([, value]) => value !== undefined))
-    const runtimeSettings = providerRuntimeSettings(options.provider, options.agentId, withAgentDriverGatewayModel(options.provider, gateway, options.model, settings))
-    const eventLogRoot = temporaryRoot?.root ?? launchRoot
-    const runtimeOptions: Parameters<typeof createProviderRuntime>[0] = {
-      cwd: providerCwd,
-      environment: providerRuntimeEnvironment,
-      provider: providerHarnessProfiles[options.provider].runtimeKind,
-      ...(sessionStore ? { sessionStore: sessionStore.runtime } : {}),
-      ...(Object.keys(runtimeSettings).length ? { settings: runtimeSettings } : {}),
-    }
-    runtime = await waitForProviderOperation(
-      createProviderRuntime(runtimeOptions),
-      effectiveSignal,
-      async lateRuntime => {
-        try {
-          await lateRuntime.close()
-        }
-        catch (error) {
-          deferredRuntimeFailure = codexRuntimeCleanupFailure(error)
-          throw error
-        }
-        finally {
-          await finalizeLateRuntimeCreation()
-        }
-      },
-      deferRuntimeCleanup,
-      finalizeLateRuntimeCreation,
-    )
-    effectiveSignal?.throwIfAborted()
-    if (!toolServer && Object.keys(context.tools || {}).length) {
-      toolServer = await waitForProviderOperation(
-        startToolServer(providerAgentTools!, effectiveSignal, emitToolEvent, capabilityApprovals, capabilityApprovalIds),
-        effectiveSignal,
-        lateToolServer => lateToolServer.close(),
-        observeLateCleanup,
-      )
-    }
-    const events = runtime.events[Symbol.asyncIterator]()
-    let nextEvent = events.next()
-    effectiveSignal?.throwIfAborted()
-    const permissions = options.permissions ?? defaultAgentProviderPermissions
-    const sandboxPolicy = options.provider === "codex" && (permissions === "allow-edits" || permissions === "allow-edits-unattended")
-      ? await codexWorkspaceWritePolicy(options.workspaceWrite, providerSandbox
-        ? { sandbox: providerSandbox.session, signal: effectiveSignal }
-        : { environment: providerRuntimeEnvironment })
-      : undefined
-    effectiveSignal?.throwIfAborted()
-    const session = await waitForProviderOperation(runtime.startSession({
-      cwd: providerCwd,
-      // ChatGPT's launcher consumes the private thread configuration and restores
-      // the complete MCP map, including unattended approval modes. Other Drivers
-      // use their launch configuration for unattended tools.
-      mcp: chatgptTransport ? chatgptSessionConfiguration(chatgptTransport.key, toolServer ? {
-        url: toolServer.mcp.endpoint,
-        http_headers: { Authorization: toolServer.mcp.authorizationHeader },
-        ...(nativeUnattendedTools ? { tools: Object.fromEntries(Object.keys(context.tools ?? {}).map(name => [name, { approval_mode: "approve" as const }])) } : {}),
-      } : undefined) : nativeUnattendedTools ? undefined : toolServer?.mcp,
-      model: agentDriverSessionModel(gateway, options.model),
-      resumeCursor,
-      runtimeMode: providerRuntimeMode[permissions],
-      ...(providerSkillDirectory && providerHarnessProfile(options.provider).skills?.extra.kind === "skill-root" ? { skillRoots: [providerSkillDirectory] } : {}),
-      // Deny native permission escalation without removing the edit-mode boundary.
-      ...(permissions === "allow-edits-unattended" ? { approvalPolicy: "never" as const } : {}),
-      ...(sandboxPolicy ? { sandboxPolicy } : {}),
-      threadId,
-    }), effectiveSignal, session => finalizeDeferredRuntime(session.threadId), deferRuntimeCleanup, () => finalizeDeferredRuntime())
-    const eventLogPath = sessionLog ? await sessionLog.path : eventLogRoot && join(eventLogRoot, providerEventLogFile)
-    if (eventLogPath) {
-      await mkdir(dirname(eventLogPath), { mode: 0o700, recursive: true })
-      eventLog = await open(eventLogPath, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NONBLOCK, 0o600)
-      if (!sessionLog?.wroteMetadata) {
-        await eventLog.appendFile(`${JSON.stringify({
-          type: "meta",
-          kind: runtimeOptions.provider,
-          cwd: session.cwd ?? providerCwd,
-          model: session.model,
-          threadId,
-          startedAt: session.createdAt ?? new Date().toISOString(),
-        })}\n`)
-        if (sessionLog) sessionLog.wroteMetadata = true
-      }
-    }
-    if (session.resumeCursor !== undefined) pendingResumeCursor = session.resumeCursor
-    // The provider runtime starts a new native thread when it cannot resume the
-    // requested one. Opaque cursors do not identify a thread, so they count as resumed.
-    const requestedNativeThreadId = providerNativeThreadId(resumeCursor)
-    const startedNativeThreadId = providerNativeThreadId(session.resumeCursor)
-31
-    const resumeFailed = requestedNativeThreadId !== undefined && requestedNativeThreadId !== startedNativeThreadId
-    const resumed = resumeCursor !== undefined && !resumeFailed
-    if (resumeFailed) {
-      await traceAgentEvent({
-        context: context.context,
-        driverContributions: context.driverContributions,
-        input: context.input,
-        invoker: context.invoker,
-        run: context.runtime.run,
-        runtime: context.runtime,
-      }, {
-        attributes: {
-          "gen_ai.provider.name": options.provider,
-          "vitehub.provider.requested_thread.id": requestedNativeThreadId,
-          "vitehub.provider.started_thread.id": startedNativeThreadId,
-        },
-        name: "agent.provider.session.resume-failed",
-        type: "run",
-      })
-    }
-    const { attachments, report: attachmentReport } = await waitForProviderOperation(
-      // A Sandbox provider cannot read host attachment files, so it gets no history images.
-      prepareAttachments(runtime, context, threadId, options.execution?.attachments?.maxBytes ?? defaultProviderAttachmentMaxBytes, resumed, !options.sandbox, options.provider),
-      effectiveSignal,
-      () => finalizeDeferredRuntime(threadId),
-      deferRuntimeCleanup,
-      () => finalizeDeferredRuntime(threadId),
-    )
-    // The lost native thread had the earlier attachments, so replay them like an unpreserved session.
-    const replayAttachments = (!preservesProviderSession || resumeFailed) && context.messages.length > 1
-    const prompt = providerPrompt(context.messages, resumed, context.prompt, replayAttachments) || (attachments?.length ? "Inspect the attached image." : undefined)
-    if (!prompt) throw agentDiagnostics.AGENT_R0718({ message: "[vitehub] Provider Agent Driver invocation requires a prompt, user message, or image attachment." })
-    effectiveSignal?.throwIfAborted()
+    const started = await startProviderDriver(state, { auxiliary, capabilityApprovalIds, capabilityApprovals, chatgptExpiry, context, emitToolEvent, emulated, keyAttempt, options, resumeInstructions: memoryResumeState?.instructions, sessionLog, threadId })
+    const { attachmentReport, attachments, events, gateway, prompt, resumed, runtime, turnInstructions } = started
+    let { nextEvent } = started
     const activeRuntime = runtime
     const invocationId = ownedAgentInvocationControlId(context.runtime)
     let activeTurnId: string | undefined
@@ -3883,12 +2869,12 @@ async function* runProvider<
     const turn = await waitForProviderOperation(
       runtime.sendTurn({ attachments, input: turnInstructions ? `${turnInstructions}\n\n${prompt}` : prompt, threadId }),
       effectiveSignal,
-      lateTurn => finalizeDeferredRuntime(threadId, lateTurn.turnId),
-      deferRuntimeCleanup,
-      () => finalizeDeferredRuntime(threadId),
+      lateTurn => finalizeDeferredRuntime(state, threadId, lateTurn.turnId),
+      cleanup => deferRuntimeCleanup(state, cleanup),
+      () => finalizeDeferredRuntime(state, threadId),
     )
     activeTurnId = turn.turnId
-    if (turn.resumeCursor !== undefined) pendingResumeCursor = turn.resumeCursor
+    if (turn.resumeCursor !== undefined) state.pendingResumeCursor = turn.resumeCursor
     let rejectAbort: ((reason: unknown) => void) | undefined
     const aborted = new Promise<never>((_resolve, reject) => {
       rejectAbort = reject
@@ -3929,7 +2915,6 @@ async function* runProvider<
       }
       const raced = await Promise.race([
         nextEvent.then(result => ({ provider: result })),
-        // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
         waitForToolEvent().then(() => ({ tool: true as const })),
         aborted,
       ])
@@ -3938,7 +2923,7 @@ async function* runProvider<
         continue
       }
       const current = raced.provider
-      if (!current.done && eventLog) await eventLog.appendFile(`${JSON.stringify(current.value)}\n`)
+      if (!current.done && state.eventLog) await state.eventLog.appendFile(`${JSON.stringify(current.value)}\n`)
       if (current.done) throw agentDiagnostics.AGENT_R0719({ message: "[vitehub] Provider Agent Driver event stream ended before the turn completed." })
       if (current.value.threadId && current.value.threadId !== threadId) {
         nextEvent = events.next()
@@ -3969,20 +2954,20 @@ async function* runProvider<
       if (current.value.type === "item.completed" && current.value.itemId) messagePhases.delete(current.value.itemId)
       const failure = normalized.find(event => event.type === "error" && !event.recoverable)
       if (failure?.type === "error") {
-        caught = chatgptExpiry ? chatgptProviderError(JSON.stringify(current.value), isChatGPTGateway(options.gateway) ? options.gateway.connection : undefined) ?? agentDiagnostics.AGENT_R1023() : agentDiagnostics.AGENT_R0726({ message: failure.error })
-        if (chatgptExpiry) failure.error = caught instanceof Error ? caught.message : "ChatGPT plan inference failed."
-        if (codexCredentialHome?.scope && /spend.?cap|spend(ing)? limit|budget.*exceed|quota.*exhaust/i.test(failure.error)) {
+        state.caught = chatgptExpiry ? chatgptProviderError(JSON.stringify(current.value), isChatGPTGateway(options.gateway) ? options.gateway.connection : undefined) ?? agentDiagnostics.AGENT_R1023() : agentDiagnostics.AGENT_R0726({ message: failure.error })
+        if (chatgptExpiry) failure.error = state.caught instanceof Error ? state.caught.message : "ChatGPT plan inference failed."
+        if (state.codexCredentialHome?.scope && /spend.?cap|spend(ing)? limit|budget.*exceed|quota.*exhaust/i.test(failure.error)) {
           if (recentProviderQuotaFailures.size >= 128) recentProviderQuotaFailures.clear()
-          recentProviderQuotaFailures.set(codexCredentialHome.scope, { message: failure.error, expiresAt: Date.now() + 30_000 })
+          recentProviderQuotaFailures.set(state.codexCredentialHome.scope, { message: failure.error, expiresAt: Date.now() + 30_000 })
         }
       }
       if (current.value.type === "session.exited") {
         const { exitKind, reason } = current.value.payload
         const cause = exitKind === "error" && reason ? agentDiagnostics.AGENT_R0726({ message: reason }) : undefined
-        caught = agentDiagnostics.AGENT_R0721({ cause, message: `[vitehub] Provider Agent Driver session exited before the turn completed${reason ? `: ${reason}` : "."}` })
+        state.caught = agentDiagnostics.AGENT_R0721({ cause, message: `[vitehub] Provider Agent Driver session exited before the turn completed${reason ? `: ${reason}` : "."}` })
       }
       if (current.value.turnId === turn.turnId && current.value.type === "turn.aborted") {
-        caught = effectiveSignal?.aborted
+        state.caught = effectiveSignal?.aborted
           ? effectiveSignal.reason ?? new DOMException("[vitehub] Provider Agent Driver invocation aborted.", "AbortError")
           : agentDiagnostics.AGENT_R0722({ message: `[vitehub] Provider Agent Driver turn aborted${current.value.payload.reason ? `: ${current.value.payload.reason}` : "."}` })
         if (effectiveSignal?.aborted) {
@@ -3990,12 +2975,12 @@ async function* runProvider<
           for (const event of normalized) {
             if (event.type === "usage") yield event
           }
-          throw caught
+          throw state.caught
         }
       }
-      if (isTerminalEvent(current.value, turn.turnId) && !caught) completed = true
+      if (isTerminalEvent(current.value, turn.turnId) && !state.caught) state.completed = true
       while (pendingToolEvents.length) yield pendingToolEvents.shift()!
-      if (isTerminalEvent(current.value, turn.turnId) && !caught) {
+      if (isTerminalEvent(current.value, turn.turnId) && !state.caught) {
         // A submitted steering request may settle after the terminal event.
         // Keep the stream open until its acceptance evidence has been drained.
         drainingSteering = true
@@ -4007,7 +2992,7 @@ async function* runProvider<
             aborted,
           ])
           if (drainResult === "timeout") {
-            caught = agentDiagnostics.AGENT_R0723({ message: "[vitehub] Provider Agent steering did not settle before cleanup timed out." })
+            state.caught = agentDiagnostics.AGENT_R0723({ message: "[vitehub] Provider Agent steering did not settle before cleanup timed out." })
           }
         }
         finally {
@@ -4016,277 +3001,778 @@ async function* runProvider<
         }
         while (pendingToolEvents.length) yield pendingToolEvents.shift()!
       }
-      if (chatgptExpiry && caught) throw caught
+      if (chatgptExpiry && state.caught) throw state.caught
       for (const event of normalized) yield event
-      if (caught) throw caught
+      if (state.caught) throw state.caught
       if (isTerminalEvent(current.value, turn.turnId)) break
       nextEvent = events.next()
     }
   }
   catch (error) {
     const launchFailure = await providerLaunchFailure(
-      providerLaunchDiagnosticPath,
-      providerRuntimeEnvironment,
-      providerLaunchSecretEnvironmentKeys,
-      providerLaunchDiagnosticSecrets,
+      state.providerLaunchDiagnosticPath,
+      state.providerRuntimeEnvironment,
+      state.providerLaunchSecretEnvironmentKeys,
+      state.providerLaunchDiagnosticSecrets,
       error,
     )
-    caught = (chatgptExpiry ? chatgptProviderError(error, isChatGPTGateway(options.gateway) ? options.gateway.connection : undefined) : undefined) ?? launchFailure ?? error
-    throw caught
+    state.caught = (chatgptExpiry ? chatgptProviderError(error, isChatGPTGateway(options.gateway) ? options.gateway.connection : undefined) : undefined) ?? launchFailure ?? error
+    throw state.caught
   }
   finally {
-    if (chatgptExpiryTimer) clearTimeout(chatgptExpiryTimer)
+    if (state.chatgptExpiryTimer) clearTimeout(state.chatgptExpiryTimer)
     acceptingSteering = false
     unregister?.()
-    clearActiveSandbox?.()
-    clearActiveWorkspaceCommands?.()
-    clearActiveWorkspaceFiles?.()
+    state.clearActiveSandbox?.()
+    state.clearActiveWorkspaceCommands?.()
+    state.clearActiveWorkspaceFiles?.()
     if (abort) effectiveSignal?.removeEventListener("abort", abort)
-    const cleanupErrors: unknown[] = []
-    if (eventLog) await eventLog.close().catch(error => { cleanupErrors.push(error) })
-    const cleanup = createProviderCleanupSignal(completed ? undefined : effectiveSignal)
-    let cleanupTimedOut = false
-    let invocationCleanupDeferred: Promise<void> | undefined
-    let forcedRootCleanup: Promise<void> | undefined
-    let runtimeCleanupSettled = false
-    let runtimeCleanupFailure: unknown
-    if (runtimeCleanupDeferred) {
-      observeLateCleanup((async () => {
-        let timeout: ReturnType<typeof setTimeout> | undefined
-        const stopped = await Promise.race([
-          deferredRuntimeStopped.then(() => true),
-          new Promise<false>(resolve => timeout = setTimeout(() => resolve(false), providerCleanupTimeoutMs)),
-        ])
-        if (timeout) clearTimeout(timeout)
-        if (stopped) runtimeCleanupSettled = true
-        else cleanupTimedOut = true
-        await releaseCodexCredentialHome(stopped
-          ? deferredRuntimeFailure
-          : agentDiagnostics.AGENT_R0723({ message: "[vitehub] Provider Agent Driver deferred runtime cleanup timed out." }))
-      })())
-    }
-    let exitCallbackPending = false
-    let exitCallbackFailed = false
-    let workspaceFinalization: Promise<void> | undefined
-    const finalizeWorkspace = (signal = cleanup.signal) => workspaceFinalization ??= (async () => {
+    const recoverable = await finishProviderRun(state)
+    if (recoverable) yield recoverable
+  }
+}
+
+/** The run state of a Provider Agent Driver run, with the values that only the run itself reads. */
+interface ProviderDriverRun extends ProviderRunState {
+  chatgptExpiryTimer?: ReturnType<typeof setTimeout>
+  clearActiveSandbox?: () => void
+  clearActiveWorkspaceCommands?: () => void
+  clearActiveWorkspaceFiles?: () => void
+  providerLaunchDiagnosticPath?: string
+  providerLaunchSecretEnvironmentKeys: readonly string[]
+  providerLaunchDiagnosticSecrets: readonly string[]
+  providerRuntimeEnvironment?: Record<string, string>
+}
+
+/**
+ * Prepares the Workspace, credentials, instructions, launcher, and provider
+ * runtime, then starts the session and prepares the first turn. It writes each
+ * resource into `state` as soon as it exists, so the run can release it.
+ */
+async function startProviderDriver<
+  CALL_OPTIONS,
+  TRuntimeConfig extends AgentRuntimeConfig,
+>(state: ProviderDriverRun, input: {
+  auxiliary: boolean
+  capabilityApprovalIds: Set<string>
+  capabilityApprovals: Map<string, (approved: boolean) => boolean>
+  chatgptExpiry: AbortController | undefined
+  context: AgentAdapterRunContext<CALL_OPTIONS, TRuntimeConfig>
+  emitToolEvent: (event: StreamEvent) => void
+  emulated: boolean
+  keyAttempt: GatewayKeyAttempt | undefined
+  options: ProviderAgentAdapterOptions<TRuntimeConfig, CALL_OPTIONS>
+  resumeInstructions: string | undefined
+  sessionLog: ProviderSessionLog | undefined
+  threadId: ThreadId
+}) {
+  const { auxiliary, capabilityApprovalIds, capabilityApprovals, chatgptExpiry, context, emitToolEvent, emulated, keyAttempt, options, sessionLog, threadId } = input
+  let { resumeInstructions } = input
+  const { activeWorkspaceCommands, effectiveSignal, generatedProviderFiles, launchRoot, ownsRoot, preservesProviderSession, providerPass, root, sessionKey, temporaryRoot } = state
+  // Filled after the checkout exists. Workspace commands read it when they run.
+  const toolchainPath: string[] = []
+  // A pull request can be mounted below the Workspace root. The provider must
+  // run from the checkout itself, while the Workspace session keeps the outer
+  // root so it can preserve unrelated mounted sources.
+  let workspaceCommandCwd = "/workspace"
+  let sourceProvenance: ProviderSourceProvenance[] = []
+  const providerSandboxHomeFiles: Record<string, string | Uint8Array> = {}
+  let claudeSandboxPromptFile: string | undefined
+  let chatgptCommandEnvironment: Record<string, string> | undefined
+  const workspaceCommandEnvironment = (environment: Record<string, string> | undefined) => {
+    const base = chatgptCommandEnvironment ?? state.providerRuntimeEnvironment
+    return workspaceBrowserEnvironment(
+      browserRuntimeEnvironment(context.context),
+      base ? { ...base, ...environment, ...(chatgptExpiry ? { [chatgptTokenEnvironment]: "", VITEHUB_MCP_BEARER_TOKEN: "" } : {}) } : environment,
+    )
+  }
+  let claudePromptFile: string | undefined
+  let providerSkillDirectory: string | undefined
+  effectiveSignal?.throwIfAborted()
+  const preparedWorkspace = await waitForProviderOperation(
+    prepareWorkspace(context, root, !ownsRoot, toolchainPath),
+    effectiveSignal,
+    async (lateWorkspace) => {
       try {
-        for (const generated of generatedProviderFiles.reverse()) await restoreGeneratedProviderFile(generated)
-      }
-      catch (error) {
-        cleanupErrors.push(error)
-      }
-      try {
-        await restoreGeneratedGitMetadata?.()
-      }
-      catch (error) {
-        cleanupErrors.push(error)
-      }
-      try {
-        await closeWorkspace(
-          context,
-          workspaceSession,
-          Boolean(caught ?? cleanupErrors[0] ?? !completed),
-          signal,
-        )
-      }
-      catch (error) {
-        cleanupErrors.push(error)
+        await lateWorkspace?.session?.close()
       }
       finally {
-        releaseWorkspaceCleanup?.()
+        await cleanupRoot(state)
       }
-    })()
-    const toolCleanup = Promise.all([
-      Promise.resolve().then(() => toolServer?.close()),
-      Promise.resolve().then(() => chatgptTransport?.close()),
-    ])
-    const shutdownTask = (async () => {
-      const runtimeCleanup = runtimeCleanupDeferred
-        ? deferredRuntimeStopped.finally(() => runtimeCleanupSettled = true)
-        : Promise.resolve()
-            .then(() => runtime?.close())
-            .catch((error) => {
-              runtimeCleanupFailure = codexRuntimeCleanupFailure(error)
-              throw error
-            })
-            .finally(() => runtimeCleanupSettled = true)
-      const runtimeAndToolCleanup = await Promise.allSettled([
-        runtimeCleanup,
-        toolCleanup,
-      ])
-      for (const result of runtimeAndToolCleanup) {
-        const repeatsInvocationFailure = caught !== undefined
-          && result.status === "rejected"
-          && (result.reason === caught || result.reason === effectiveSignal?.reason)
-        if (result.status === "rejected" && !repeatsInvocationFailure) cleanupErrors.push(result.reason)
-      }
-      if (!runtimeCleanupDeferred) {
+    },
+    cleanup => deferWorkspaceSessionCleanup(state, cleanup),
+    () => cleanupRoot(state),
+  )
+  state.workspaceSession = preparedWorkspace?.session
+  sourceProvenance = preparedWorkspace?.provenance || []
+  if (preparedWorkspace?.projectRoot) {
+    state.providerCwd = preparedWorkspace.projectRoot
+    const mount = relative(root, preparedWorkspace.projectRoot).replace(/\\/g, "/")
+    if (mount && !mount.startsWith("..") && mount !== ".") workspaceCommandCwd = `/workspace/${mount}`
+  }
+  if (options.toolchain !== undefined && !options.sandbox && !auxiliary) {
+    // SAFETY: The split specifier keeps @vite-hub/sandbox optional for bundlers. It resolves to the toolchain module.
+    const { prepareHostToolchain } = await import("@vite-hub/" + "sandbox/internal/toolchain") as typeof import("@vite-hub/sandbox/internal/toolchain")
+    const toolchain = await waitForProviderOperation(
+      prepareHostToolchain(options.toolchain, preparedWorkspace?.projectRoot ?? root, { abortSignal: effectiveSignal }),
+      effectiveSignal,
+    )
+    toolchainPath.push(...toolchain.bin)
+  }
+  if (state.workspaceSession) {
+    state.clearActiveWorkspaceFiles = setActiveAgentWorkspaceFiles(context.context, {
+      async readFile(path) {
         try {
-          const runtimeResult = runtimeAndToolCleanup[0]
-          await releaseCodexCredentialHome(runtimeResult?.status === "rejected" ? codexRuntimeCleanupFailure(runtimeResult.reason) : undefined)
+          return { active: true, body: await state.workspaceSession!.readFile(path, { encoding: "binary" }) }
         }
-        catch (error) {
-          cleanupErrors.push(error)
+        catch {
+          return { active: true, body: undefined }
         }
-      }
-      for (const result of await Promise.allSettled(activeWorkspaceCommands)) {
-        if (result.status === "rejected" && !caught) cleanupErrors.push(result.reason)
-      }
-    })()
-    const exitCallbackTask = shutdownTask.then(async () => {
-      if (onProviderExit && !isAuxiliaryAgentAdapterContext(context) && !runtimeCleanupFailure && !deferredRuntimeFailure && !cleanupTimedOut) {
-        exitCallbackPending = true
-        const exitCleanup = createProviderCleanupSignal(undefined)
-        try {
-          await waitForProviderOperation(
-            Promise.resolve().then(() => onProviderExit!({ cwd: providerCwd, abortSignal: exitCleanup.signal })),
-            exitCleanup.signal,
-          )
-        }
-        catch (error) {
-          exitCallbackFailed = true
-          cleanupErrors.push(error)
-        }
-        finally {
-          exitCallbackPending = false
-          exitCleanup.dispose()
-        }
-      }
+      },
     })
-    const cleanupTask = exitCallbackTask.then(async () => {
-      const finalizationCleanup = createProviderCleanupSignal(undefined)
-      const finalizationTask = (async () => {
-        await finalizeWorkspace(finalizationCleanup.signal)
-        if (!runtimeCleanupDeferred && !workspaceCleanupDeferred) {
-          try {
-            await cleanupRoot()
-          }
-          catch (error) {
-            cleanupErrors.push(error)
-          }
-        }
-      })()
+    state.clearActiveWorkspaceCommands = setActiveAgentWorkspaceCommands(context.context, (command, args, execOptions) => {
+      const environment = workspaceCommandEnvironment(execOptions?.env)
+      const execution = state.workspaceSession!.exec(command, args, {
+        ...execOptions,
+        ...(execOptions?.cwd === undefined && workspaceCommandCwd !== "/workspace" ? { cwd: workspaceCommandCwd } : {}),
+        ...(environment ? { env: environment } : {}),
+      })
+      activeWorkspaceCommands.add(execution)
+      void execution.finally(() => activeWorkspaceCommands.delete(execution)).catch(() => undefined)
+      return execution
+    })
+  }
+  else if (!ownsRoot && context.workspace) {
+    // In-place runs have no Workspace session, but capability commands still need to execute
+    // in the provider checkout. Bind them directly to the local host and map /workspace paths.
+    state.clearActiveWorkspaceCommands = setActiveAgentWorkspaceCommands(context.context, async (command, args, execOptions) => {
+      const requested = execOptions?.cwd || "/workspace"
+      const suffix = requested.replace(/^\/workspace(?:\/|$)/, "")
+      const cwd = resolve(root, suffix)
+      if (cwd !== root && !cwd.startsWith(`${root}/`)) throw agentDiagnostics.AGENT_WORKSPACE_COMMAND_CWD_OUTSIDE()
+      const { abortSignal, ...hostOptions } = execOptions || {}
+      const environment = workspaceCommandEnvironment(execOptions?.env)
+      const execution = localWorkspaceHost({ path: [browserRuntimeEnvironment(context.context)?.PATH, ...toolchainPath].filter((entry): entry is string => Boolean(entry)) }).exec(command, args, {
+        ...hostOptions,
+        ...(environment ? { env: environment } : {}),
+        cwd: execOptions?.cwd === undefined ? state.providerCwd : cwd,
+        signal: abortSignal,
+      }).then(result => ({
+        command,
+        args: args || [],
+        exitCode: result.code,
+        stdout: result.stdout,
+        stderr: result.stderr,
+      }))
+      activeWorkspaceCommands.add(execution)
+      void execution.finally(() => activeWorkspaceCommands.delete(execution)).catch(() => undefined)
+      return execution
+    })
+  }
+  effectiveSignal?.throwIfAborted()
+  state.codexCredentialHome = emulated ? undefined : await waitForProviderOperation(
+    prepareCodexCredentialHome(options, context),
+    effectiveSignal,
+    async (home) => {
+      state.codexCredentialHome = home
       try {
-        await waitForProviderOperation(finalizationTask, finalizationCleanup.signal)
+        await releaseCodexCredentialHome(state)
       }
-      finally {
-        finalizationCleanup.dispose()
+      catch {
+        await releaseCodexCredentialHome(state)
       }
-    })
-    try {
-      await waitForProviderOperation(shutdownTask, cleanup.signal)
-      cleanup.dispose()
-      await cleanupTask
-      if (codexCredentialHome) {
-        try {
-          await releaseCodexCredentialHome()
-        }
-        catch (error) {
-          cleanupErrors.push(error)
-        }
-      }
+    },
+    cleanup => observeLateCleanup(state, cleanup),
+  )
+  const resolverContext: AgentProviderCredentialContext<TRuntimeConfig> = {
+    ...providerMetadataContext(context),
+    abortSignal: effectiveSignal,
+    purpose: "invocation",
+  }
+  // A run that opts out of the managed checkout still acts on its pull
+  // request's repositories, so keep credentials scoped to them. Other runs
+  // reach the Agent's GitHub Sources.
+  const githubScope = forgeGitScope(context.context, context.workspaceDefinition)
+  const githubEnvironment = auxiliary || !readForgeAccess(context.runtime)
+    ? undefined
+    : await waitForProviderOperation(
+        forgeGitEnvironment(resolverContext, context.runtime, githubScope, effectiveSignal),
+        effectiveSignal,
+      )
+  const configuredEnvironmentOverrides = options.env === undefined
+    ? undefined
+    : normalizedProviderEnvironment(await waitForProviderOperation(
+        Promise.resolve(resolveRuntimeValue(options.env, resolverContext)),
+        effectiveSignal,
+      ))
+  // The emulator owns the run. Only a Sandbox run has no temporary root, and the emulator cannot reach a Sandbox.
+  let emulatedCodexHome: string | undefined
+  let gateway: ResolvedAgentDriverGateway | undefined
+  if (emulated) {
+    if (!temporaryRoot) throw agentDiagnostics.AGENT_MODELS_EMULATE_SANDBOX_UNSUPPORTED()
+    emulatedCodexHome = join(temporaryRoot.root, "codex-home")
+    await mkdir(emulatedCodexHome, { mode: 0o700 })
+    gateway = await waitForProviderOperation(emulatedCodexGateway(resolverContext, { cwd: state.providerCwd, root: temporaryRoot.root }), effectiveSignal)
+  }
+  else if (options.gateway !== undefined) {
+    gateway = keyAttempt?.gateway ?? await waitForProviderOperation(resolveAgentDriverGateway(options.gateway, options.provider, resolverContext, { ...options, avoidApiKey: keyAttempt?.avoid }), effectiveSignal)
+    if (keyAttempt && gateway.pooledApiKey) {
+      if (gateway.pooledApiKey === keyAttempt.avoid) throw keyAttempt.previous
+      keyAttempt.gateway = gateway
     }
-    catch (error) {
-      cleanupTimedOut = providerCleanupTimedOut(error)
-      const repeatsInvocationFailure = caught !== undefined && (error === caught || error === effectiveSignal?.reason)
-      if (!repeatsInvocationFailure) cleanupErrors.push(error)
-      if (cleanupTimedOut) {
-        if (runtimeCleanupFailure !== undefined) cleanupErrors.push(runtimeCleanupFailure)
-        try {
-          await releaseCodexCredentialHome(runtimeCleanupFailure ?? (runtimeCleanupSettled ? undefined : error))
-        }
-        catch (releaseError) {
-          cleanupErrors.push(releaseError)
-        }
-        forcedRootCleanup = toolCleanup
-          .catch(() => undefined)
-          .then(() => finalizeWorkspace())
-          .finally(cleanupRoot)
-        observeLateCleanup(forcedRootCleanup)
-        void cleanupTask.catch(() => undefined)
-      }
-      else if (repeatsInvocationFailure && !runtimeCleanupDeferred && !workspaceCleanupDeferred) {
-        let timeout: ReturnType<typeof setTimeout> | undefined
-        const cleanupTimeout = agentDiagnostics.AGENT_R0725({ message: "[vitehub] Provider Agent Driver invocation cleanup timed out." })
-        invocationCleanupDeferred = Promise.race([
-          shutdownTask.then(() => true),
-          new Promise<false>(resolve => timeout = setTimeout(() => resolve(false), providerCleanupTimeoutMs)),
-        ]).then(async (stopped) => {
-          if (stopped) await exitCallbackTask
-          else cleanupTimedOut = true
-        }).finally(async () => {
-          if (timeout) clearTimeout(timeout)
-          try {
-            await releaseCodexCredentialHome(runtimeCleanupFailure ?? (runtimeCleanupSettled ? undefined : cleanupTimeout))
-          }
-          finally {
-            await finalizeWorkspace()
-            await cleanupRoot()
-          }
-        })
-        observeLateCleanup(invocationCleanupDeferred)
-        void cleanupTask.catch(() => undefined)
-      }
-    }
-    finally {
-      cleanup.dispose()
-    }
-    // Keep the checkout lock held until every cleanup path that can still touch
-    // the provider root has settled. A forced root cleanup may finish while a
-    // deferred runtime shutdown is still stopping provider code in that root.
-    const deferredResourceCleanups = [
-      forcedRootCleanup,
-      invocationCleanupDeferred,
-      cleanupTimedOut ? cleanupTask : undefined,
-      deferredRuntimeCleanup,
-      deferredWorkspaceCleanup,
-    ].filter((cleanup): cleanup is Promise<void> => cleanup !== undefined)
-    if (deferredSessionConsume) deferredResourceCleanups.push(deferredSessionConsume)
-    const deferredCleanup = deferredResourceCleanups.length
-      ? Promise.allSettled(deferredResourceCleanups).then(() => undefined)
-      : undefined
-    if (preservesProviderSession && sessionKey) {
-      if (completed && caught === undefined && cleanupErrors.length === 0 && !deferredCleanup && pendingResumeCursor !== undefined) {
-        try {
-          const resumeState = { cursor: pendingResumeCursor, ...(developerInstructionsDigest === undefined ? {} : { instructions: developerInstructionsDigest }) }
-          await sessionStore?.commit(resumeState)
-          resumeCursors.set(sessionKey, resumeState)
-        }
-        catch (error) {
-          cleanupErrors.push(error)
-          resumeCursors.delete(sessionKey)
-          try {
-            await sessionStore?.invalidate()
-          }
-          catch (invalidationError) {
-            cleanupErrors.push(invalidationError)
-          }
-        }
-      }
-      else {
-        resumeCursors.delete(sessionKey)
-        try {
-          await sessionStore?.invalidate()
-        }
-        catch (error) {
-          cleanupErrors.push(error)
-        }
-      }
-    }
-    const releaseLocks = () => {
-      releaseCwdLock?.()
-      releaseSessionLock?.()
-    }
-    if (deferredCleanup) void deferredCleanup.then(releaseLocks, releaseLocks)
-    else releaseLocks()
-    if (cleanupErrors.length) {
-      const cleanupError = new AggregateError(caught === undefined ? cleanupErrors : [caught, ...cleanupErrors], "[vitehub] Provider Agent Driver cleanup failed.")
-      if (completed && caught === undefined && !exitCallbackPending && !exitCallbackFailed && cleanupErrors.every(providerCleanupTimedOut)) {
-        yield { error: cleanupError.message, recoverable: true, type: "error" }
-      }
-      else throw cleanupError
+    if (gateway.home) {
+      if (!temporaryRoot) throw agentDiagnostics.AGENT_R0976({ message: `[vitehub] ${providerHarnessProfile(options.provider).displayName} reads its gateway configuration from a folder, which a Sandbox run cannot receive yet. Run the Agent without a Sandbox, or sign in inside the Sandbox and remove driver.gateway.` })
+      gateway = await materializeAgentDriverGatewayHome(gateway, join(temporaryRoot.root, "gateway-home"))
     }
   }
+  if (gateway?.chatgpt && chatgptExpiry) {
+    const expire = () => chatgptExpiry.abort(agentDiagnostics.AGENT_R1024())
+    const remaining = gateway.chatgpt.expiresAt - Date.now()
+    if (remaining <= 0) expire()
+    else state.chatgptExpiryTimer = setTimeout(expire, Math.min(remaining, 2_147_483_647))
+    effectiveSignal?.throwIfAborted()
+  }
+  if (gateway?.chatgpt) {
+    state.chatgptTransport = await waitForProviderOperation(
+      startChatGPTTransport(gateway.chatgpt, effectiveSignal),
+      effectiveSignal,
+      transport => transport.close(),
+      cleanup => observeLateCleanup(state, cleanup),
+    )
+    gateway = {
+      ...gateway,
+      environment: { [chatgptTokenEnvironment]: "" },
+      launchArgs: chatgptCodexLaunchArgs(state.chatgptTransport.url),
+    }
+  }
+  // driver.env can override the forge access environment. The gateway owns its own variables. Auxiliary and emulated
+  // runs compose driver.env.T3CODE_CODEX_LAUNCH_ARGS into their launch arguments below, before the gateway arguments.
+  const providerEnvironmentOverrides = withAgentDriverGatewayEnvironment(gateway, githubEnvironment
+    ? { ...githubEnvironment, ...configuredEnvironmentOverrides }
+    : configuredEnvironmentOverrides, { auxiliary: auxiliary || emulated })
+  if (state.codexCredentialHome && providerEnvironmentOverrides?.CODEX_HOME !== undefined) {
+    throw agentDiagnostics.AGENT_R0713({ message: "[vitehub] driver.credentials owns CODEX_HOME and cannot be combined with resolved driver.env.CODEX_HOME." })
+  }
+  if ((options.reasoningEffort !== undefined || options.reasoningSummary !== undefined)
+    && providerEnvironmentOverrides?.T3CODE_CODEX_LAUNCH_ARGS !== undefined) {
+    throw agentDiagnostics.AGENT_R0714({ message: "[vitehub] Codex reasoning options cannot be combined with resolved driver.env.T3CODE_CODEX_LAUNCH_ARGS." })
+  }
+  if (options.provider === "codex" && providerEnvironmentOverrides?.T3_MCP_BEARER_TOKEN !== undefined && providerEnvironmentOverrides.VITEHUB_MCP_BEARER_TOKEN === undefined) {
+    throw agentDiagnostics.AGENT_MCP_BEARER_TOKEN_RENAMED()
+  }
+  if (options.sessionStorePath !== undefined && (typeof options.sessionStorePath !== "string" || !options.sessionStorePath.trim())) {
+    throw agentDiagnostics.AGENT_R0715({ message: "[vitehub] driver.sessionStorePath must be a non-empty string." })
+  }
+  state.sessionStore = options.sessionStorePath && preservesProviderSession && sessionKey
+    ? partitionProviderSessionStore(
+        await waitForProviderOperation(
+          providerSessionStore(options.sessionStorePath, createSqliteProviderRuntimeSessionStore),
+          effectiveSignal,
+        ),
+        sessionKey,
+        options.provider,
+      )
+    : undefined
+  const durableResumeState = state.sessionStore
+    ? await waitForProviderOperation(
+        state.sessionStore.consume(),
+        effectiveSignal,
+        () => undefined,
+        cleanup => deferSessionConsume(state, cleanup),
+      )
+    : undefined
+  let resumeCursor = state.pendingResumeCursor ?? durableResumeState?.cursor
+  if (state.pendingResumeCursor === undefined && durableResumeState !== undefined) {
+    state.pendingResumeCursor = durableResumeState.cursor
+    resumeInstructions = durableResumeState.instructions
+  }
+  const providerExecutable = options.providerSettings?.binaryPath ?? resolveInstalledProviderExecutable(options.provider)
+  if (gateway?.chatgpt && !providerExecutable) throw agentDiagnostics.AGENT_R1026()
+  const providerCommand = providerExecutable === undefined || (typeof providerExecutable === "string" && !providerExecutable.trim())
+    ? providerHarnessProfile(options.provider).command
+    : providerExecutable
+  const capabilityEnvironment = auxiliary ? undefined : browserRuntimeEnvironment(context.context)
+  if (options.sandbox) assertProviderSandboxInvocation(options.sandbox, context, Boolean(capabilityEnvironment?.PATH))
+  if (options.launch !== undefined && capabilityEnvironment?.PATH) {
+    throw agentDiagnostics.AGENT_BROWSER_MANAGED_WITH_LAUNCH({ explicit: false })
+  }
+  state.providerRuntimeEnvironment = providerEnvironment({
+    ...(!state.codexCredentialHome ? inheritedHomeEnvironment(options.provider) : {}),
+    // Test fixtures, tool caches, and Node's compile cache go to $TMPDIR. driver.env can replace it.
+    ...(temporaryRoot ? { TEMP: temporaryRoot.path, TMP: temporaryRoot.path, TMPDIR: temporaryRoot.path } : {}),
+    ...providerEnvironmentOverrides,
+    ...capabilityEnvironment,
+    VITEHUB_BROWSER_ACTIVE: capabilityEnvironment?.VITEHUB_BROWSER_ACTIVE || "0",
+    ...(providerPass ? { [providerPassEnvironmentKey]: providerPass } : {}),
+    ...(capabilityEnvironment?.LD_LIBRARY_PATH
+      ? { LD_LIBRARY_PATH: [capabilityEnvironment.LD_LIBRARY_PATH, providerEnvironmentOverrides?.LD_LIBRARY_PATH].filter(Boolean).join(delimiter) }
+      : {}),
+    // driver.toolchain comes after managed capability commands and before the host PATH.
+    ...(capabilityEnvironment?.PATH || toolchainPath.length
+      ? { PATH: `${[capabilityEnvironment?.PATH, ...toolchainPath].filter(Boolean).join(delimiter)}${delimiter}${providerEnvironmentOverrides?.PATH || process.env.PATH || ""}` }
+      : {}),
+  })
+  // A fresh Codex Home has no sign-in, config, or MCP server that could reach a real provider.
+  if (emulatedCodexHome) state.providerRuntimeEnvironment.CODEX_HOME = emulatedCodexHome
+  const nativeUnattendedTools = options.provider === "codex" && options.permissions === "allow-edits-unattended" && Object.keys(context.tools || {}).length > 0
+  const providerAgentTools = context.tools ? withAgentToolExecutionBudget(context.tools, context.executionBudget) : context.tools
+  if (nativeUnattendedTools) {
+    state.toolServer = await waitForProviderOperation(
+      startToolServer(providerAgentTools!, effectiveSignal, emitToolEvent, capabilityApprovals, capabilityApprovalIds),
+      effectiveSignal,
+      lateToolServer => lateToolServer.close(),
+      cleanup => observeLateCleanup(state, cleanup),
+    )
+    if (!gateway?.chatgpt) state.providerRuntimeEnvironment.VITEHUB_MCP_BEARER_TOKEN = state.toolServer.mcp.authorizationHeader.slice("Bearer ".length)
+  }
+  let providerLauncher: string | undefined
+  let chatgptHome: string | undefined
+  if (gateway?.chatgpt) {
+    if (!launchRoot || typeof providerCommand !== "string") throw agentDiagnostics.AGENT_R1015()
+    state.providerRuntimeEnvironment.VITEHUB_MCP_BEARER_TOKEN = ""
+    chatgptCommandEnvironment = { ...state.providerRuntimeEnvironment, [chatgptTokenEnvironment]: "" }
+    chatgptHome = join(launchRoot, "codex-home")
+    await mkdir(chatgptHome, { mode: 0o700 })
+    state.providerRuntimeEnvironment.CODEX_HOME = chatgptHome
+    state.providerRuntimeEnvironment = Object.fromEntries(Object.entries(state.providerRuntimeEnvironment).filter(([key]) => chatgptLaunchEnvironmentKeys.has(key)))
+    // Codex also launches helpers such as git outside shell tools. Pin their
+    // search path to the host, resolving relative entries before changing cwd.
+    state.providerRuntimeEnvironment.PATH = (process.env.PATH ?? "").split(delimiter).filter(Boolean).map(entry => resolve(entry)).join(delimiter)
+    delete state.providerRuntimeEnvironment.PATHEXT
+    if (process.env.PATHEXT !== undefined) state.providerRuntimeEnvironment.PATHEXT = process.env.PATHEXT
+    state.providerLaunchSecretEnvironmentKeys = providerSecretEnvironmentKeys(providerEnvironmentOverrides, [chatgptTokenEnvironment, "VITEHUB_MCP_BEARER_TOKEN"])
+    const launcher = await materializeProviderLauncher(launchRoot, { command: process.execPath, args: [providerCommand] }, state.providerLaunchSecretEnvironmentKeys, [], state.providerCwd, undefined, gateway.chatgpt.clientInfo, [...Object.keys(state.providerRuntimeEnvironment), "VITEHUB_MCP_BEARER_TOKEN"])
+    providerLauncher = launcher.path
+    state.providerLaunchDiagnosticPath = launcher.diagnosticPath
+  }
+  if (options.launch !== undefined) {
+    if (typeof providerCommand !== "string") {
+      throw agentDiagnostics.AGENT_R0716({ message: "[vitehub] driver.providerSettings.binaryPath must be a string." })
+    }
+    const requiredEnvironment = Object.freeze([
+      "VITEHUB_BROWSER_ACTIVE",
+      // A launcher that forwards only required names must keep the credential or emulator Codex Home.
+      ...(state.codexCredentialHome || emulatedCodexHome ? ["CODEX_HOME"] : []),
+      ...(Object.keys(context.tools || {}).length ? ["VITEHUB_MCP_BEARER_TOKEN"] : []),
+      ...Object.keys(gateway?.environment || {}),
+    ])
+    state.providerLaunchSecretEnvironmentKeys = providerSecretEnvironmentKeys(providerEnvironmentOverrides, requiredEnvironment)
+    const launchContext: AgentProviderLaunchContext<TRuntimeConfig> = {
+      ...resolverContext,
+      command: providerCommand,
+      providerCommand,
+      cwd: state.providerCwd,
+      environment: Object.freeze({ ...state.providerRuntimeEnvironment }),
+      requiredEnvironment,
+    }
+    const launch = normalizedProviderLaunch(await waitForProviderOperation(
+      Promise.resolve(resolveRuntimeValue(options.launch, launchContext)),
+      effectiveSignal,
+    ))
+    if (launch.prepare) await waitForProviderOperation(Promise.resolve(launch.prepare({ abortSignal: effectiveSignal })), effectiveSignal)
+    effectiveSignal?.throwIfAborted()
+    state.providerLaunchDiagnosticSecrets = providerLaunchSecretValues(launch)
+    state.onProviderExit = launch.onExit
+    invariant(launchRoot, "the Provider Agent Driver creates launchRoot whenever driver.launch is set")
+    const materializedLauncher = await waitForProviderOperation(
+      materializeProviderLauncher(launchRoot, launch, state.providerLaunchSecretEnvironmentKeys, state.providerLaunchDiagnosticSecrets, state.providerCwd),
+      effectiveSignal,
+    )
+    providerLauncher = materializedLauncher.path
+    state.providerLaunchDiagnosticPath = materializedLauncher.diagnosticPath
+  }
+  // Launch may restore source Git ancestry after Workspace initialization.
+  // Only host-prepared checkout ancestry owns an otherwise ordinary Workspace root.
+  let pullRequestRoot = preparedWorkspace?.pullRequestRoot === true
+    || (!ownsRoot && Boolean(await lstat(join(root, ".git")).catch(() => undefined)))
+  if (!pullRequestRoot && state.workspaceSession && !preparedWorkspace?.projectRoot) {
+    const expected = await waitForProviderOperation(
+      preparedProviderCheckoutHead(root),
+      effectiveSignal,
+    )
+    if (expected) {
+      const head = await waitForProviderOperation(
+        state.workspaceSession.exec("git", ["rev-parse", "--verify", "HEAD"], { abortSignal: effectiveSignal }),
+        effectiveSignal,
+      )
+      if (head.exitCode !== 0 || head.stdout.trim() !== expected) throw agentDiagnostics.AGENT_PROVIDER_CHECKOUT_HEAD_CHANGED()
+      pullRequestRoot = true
+    }
+  }
+  // Host launch preparation must see source-authored instruction files.
+  let instructions = await waitForProviderOperation(resolveInstructions(options, context), effectiveSignal)
+  let materializeInstructions = Boolean(instructions)
+  let turnInstructions: string | undefined
+  if (!instructions && options.provider === "claude-code") {
+    const nativeInstructions = await readFile(join(state.providerCwd, providerHarnessProfile(options.provider).instructionFile), "utf8").catch(() => undefined)
+    if (nativeInstructions !== undefined) instructions = nativeInstructions
+    else {
+      instructions = await readFile(join(state.providerCwd, "AGENTS.md"), "utf8").catch(() => undefined)
+      materializeInstructions = Boolean(instructions)
+    }
+  }
+  const preserveNativeInstructions = !materializeInstructions
+  const provenanceInstructions = sourceProvenanceInstructions(sourceProvenance)
+  if (!instructions && provenanceInstructions && options.provider !== "claude-code") {
+    instructions = await readFile(join(state.providerCwd, providerHarnessProfile(options.provider).instructionFile), "utf8").catch(() => undefined)
+  }
+  if (provenanceInstructions) {
+    instructions = [instructions, provenanceInstructions].filter(Boolean).join("\n\n")
+    materializeInstructions = true
+  }
+  const unmergedInstructions = instructions && materializeInstructions && !options.sandbox && (pullRequestRoot || preparedWorkspace?.projectRoot)
+    ? await unmergedProviderGitFiles(state.providerCwd)
+    : new Set<string>()
+  // Codex renders AGENTS.md under a header that contains the absolute cwd, and
+  // an owned root is new for each invocation. Driver instructions go to Codex
+  // developer instructions instead, which come before every cwd-dependent
+  // message, so the provider can reuse the cached prompt prefix across
+  // invocations. A launch-argument override would drop them, so it keeps AGENTS.md.
+  const generatedCodexInstructionsArg = instructions === undefined
+    ? undefined
+    : codexDeveloperInstructionsArg(instructions)
+  const hasCallerDeveloperInstructions = [options.providerSettings?.launchArgs, state.providerRuntimeEnvironment.T3CODE_CODEX_LAUNCH_ARGS]
+    .some(args => typeof args === "string" && args.includes("developer_instructions")
+      && !(auxiliary && args.includes(generatedCodexInstructionsArg ?? "\u0000")))
+  const codexDeveloperInstructions = options.provider === "codex"
+    && !options.sandbox
+    && instructions
+    && materializeInstructions
+    && !preserveNativeInstructions
+    && Buffer.byteLength(instructions) <= codexDeveloperInstructionsMaxBytes
+    && (auxiliary || state.providerRuntimeEnvironment.T3CODE_CODEX_LAUNCH_ARGS === undefined)
+    && !hasCallerDeveloperInstructions
+    ? instructions
+    : undefined
+  const effectiveCodexInstructions = options.provider === "codex" ? (codexDeveloperInstructions ?? instructions) : undefined
+  if (options.provider === "codex") {
+    // Even when ViteHub has no driver instructions, Codex may read a native
+    // AGENTS.md. Fingerprint that source and the launch configuration so a
+    // resumed thread never silently keeps stale instruction state.
+    const fallbackInstructions = effectiveCodexInstructions ?? await readFile(join(state.providerCwd, "AGENTS.md"), "utf8").catch(() => "")
+    let digestInput = codexDeveloperInstructions === undefined
+      ? JSON.stringify([fallbackInstructions, options.providerSettings?.launchArgs, state.providerRuntimeEnvironment?.T3CODE_CODEX_LAUNCH_ARGS])
+      : codexDeveloperInstructions
+    if (unmergedInstructions.has("AGENTS.md")) {
+      // Conflict repair leaves native instructions active alongside the Driver
+      // instructions. Their current contents must also match before resuming.
+      const nativeInstructions = await Promise.all(["AGENTS.md", "AGENTS.override.md"].map(name =>
+        readFile(join(state.providerCwd, name), "utf8").catch(() => null)))
+      digestInput = JSON.stringify([digestInput, nativeInstructions])
+    }
+    state.developerInstructionsDigest = createHash("sha256").update(digestInput).digest("hex")
+  }
+  // Codex renders developer instructions only when a thread starts. Resume a
+  // thread only with the instructions it started with; otherwise start a new
+  // thread, which receives the transcript and the current instructions.
+  // A one-sided or changed digest means the thread started with different
+  // effective instructions. Two matching digests are safe to resume.
+  if (resumeCursor !== undefined && ((state.developerInstructionsDigest === undefined) !== (resumeInstructions === undefined)
+    || (state.developerInstructionsDigest !== undefined
+      && resumeInstructions !== state.developerInstructionsDigest))) {
+    resumeCursor = undefined
+    state.pendingResumeCursor = undefined
+  }
+  const inspectedTools = inspectAgentTools(context.tools)
+  if (!isAuxiliaryAgentAdapterContext(context)) {
+    const workspace = getAgentTelemetryConfiguration(context.context)?.source.workspace
+    // An in-place cwd or a managed PR checkout is not the retained Workspace tree.
+    const revision = preparedWorkspace?.pullRequestCheckout ? undefined : state.workspaceSession?.revision
+    const head = revision && context.workspace ? await observeAgentWorkspaceRevision(context.workspace) : undefined
+    await updateAgentTelemetryConfiguration(context.context, {
+      ...(workspace && revision ? { workspace: { ...workspace, revision, ...(head?.id === revision ? { ref: head.ref } : {}) } } : {}),
+      driver: {
+        ...(options.model || emulated
+          ? { model: { ...(emulated ? { gateway: emulatedGateway } : {}), ...(options.model ? { id: options.model } : {}), provider: options.provider } }
+          : {}),
+        provider: options.provider,
+      },
+      ...(instructions ? { instructions: [instructions] } : {}),
+      ...(inspectedTools ? { tools: inspectedTools } : {}),
+    })
+  }
+  if (instructions && materializeInstructions && options.sandbox) {
+    // The provider reads these from Sandbox Home, so the checked-out tree stays unchanged.
+    if (options.provider === "claude-code") {
+      claudeSandboxPromptFile = ".claude/vitehub-system-prompt.md"
+      providerSandboxHomeFiles[claudeSandboxPromptFile] = instructions
+    }
+    else {
+      const { homeInstructionFile } = providerHarnessProfile(options.provider)
+      if (homeInstructionFile) providerSandboxHomeFiles[homeInstructionFile] = instructions
+      else turnInstructions = instructions
+    }
+  }
+  else if (instructions && materializeInstructions) {
+    const promptFileInstructions = options.provider === "claude-code" && preserveNativeInstructions && provenanceInstructions
+      ? provenanceInstructions
+      : instructions
+    if (options.provider === "claude-code") {
+      // Deliver generated instructions once, without Claude's native @path imports.
+      // Preserve native instruction files when only adding source provenance.
+      if (!preserveNativeInstructions && !unmergedInstructions.has("CLAUDE.md")) {
+        generatedProviderFiles.push(await materializeGeneratedProviderFile(state.providerCwd, join(state.providerCwd, "CLAUDE.md"), ""))
+      }
+      claudePromptFile = join(state.providerCwd, ".claude", "vitehub-system-prompt.md")
+      generatedProviderFiles.push(await materializeGeneratedProviderFile(state.providerCwd, claudePromptFile, promptFileInstructions))
+    } else if (unmergedInstructions.has(providerHarnessProfile(options.provider).instructionFile)) {
+      if (codexDeveloperInstructions === undefined) turnInstructions = instructions
+    } else {
+      const generated = await materializeGeneratedProviderFile(state.providerCwd, join(state.providerCwd, providerHarnessProfile(options.provider).instructionFile), codexDeveloperInstructions === undefined ? instructions : "")
+      if (preserveNativeInstructions && provenanceInstructions && generated.content !== undefined) {
+        // Remove only the injected text so native instruction edits reach Workspace write-back.
+        generated.appendedContent = `${generated.content.length ? "\n\n" : ""}${provenanceInstructions}`
+      }
+      generatedProviderFiles.push(generated)
+    }
+  }
+  // Provider Skills go to one private folder outside the checkout, so the
+  // checkout keeps only its own files. A Sandbox reads them from its Home.
+  const privateHome = gateway?.home ? gateway.environment[gateway.home.env] : undefined
+  const providerSkills = await selectProviderSkills({
+    colocated: context.context.get(colocatedAgentSkillsContextKey),
+    cwd: state.providerCwd,
+    privateHome: privateHome !== undefined,
+    provider: options.provider,
+    sources: sourceSkillMounts(context.workspaceDefinition?.sources),
+    workspaceRoot: root,
+  })
+  if (privateHome !== undefined && providerHarnessProfile(options.provider).skills?.extra.kind === "private-home") await materializeProviderSkills(providerSkills, options.provider, privateHome)
+  else if (options.sandbox) await addProviderSandboxSkills(providerSkills, options.provider, providerSandboxHomeFiles)
+  else if (temporaryRoot) providerSkillDirectory = await materializeProviderSkills(providerSkills, options.provider, join(temporaryRoot.root, "skills"))
+  if (pullRequestRoot || preparedWorkspace?.projectRoot) {
+    state.restoreGeneratedGitMetadata = await protectGeneratedProviderGitFiles(state.providerCwd, generatedProviderFiles.map(file => file.path))
+  }
+  // A root pull request checkout is the Driver's repository. Do not add a baseline commit to its branch.
+  if (state.workspaceSession && !pullRequestRoot) {
+    await state.workspaceSession.exec("git", ["add", "-A"], { abortSignal: effectiveSignal })
+    await state.workspaceSession.exec("git", ["-c", "user.name=ViteHub", "-c", "user.email=vitehub@localhost", "commit", "--allow-empty", "-qm", "vitehub provider baseline"], { abortSignal: effectiveSignal })
+  }
+  if (options.sandbox) {
+    invariant(launchRoot, "the Provider Agent Driver creates launchRoot whenever the Agent has a sandbox")
+    const configuredCommand = options.providerSettings?.binaryPath
+    if (configuredCommand !== undefined && typeof configuredCommand !== "string") {
+      throw agentDiagnostics.AGENT_R0716({ message: "[vitehub] driver.providerSettings.binaryPath must be a string." })
+    }
+    // In a Sandbox, binaryPath names the provider command inside the Sandbox.
+    const sandboxCommand = configuredCommand?.trim() || providerHarnessProfile(options.provider).command
+    const sandboxContext: AgentRunCallbackContext<TRuntimeConfig, CALL_OPTIONS> = {
+      ...providerMetadataContext(context),
+      input: context.input,
+      run: context.runtime.run,
+    }
+    state.providerSandbox = await waitForProviderOperation(
+      openProviderSandbox({ command: sandboxCommand, context: sandboxContext, definition: options.sandbox, files: providerSandboxHomeFiles, signal: effectiveSignal }),
+      effectiveSignal,
+      lateSandbox => lateSandbox.session.close(),
+      cleanup => observeLateCleanup(state, cleanup),
+    )
+    state.clearActiveSandbox = setActiveProviderSandbox(context.context, state.providerSandbox)
+    if (claudeSandboxPromptFile) claudePromptFile = posix.join(state.providerSandbox.home, claudeSandboxPromptFile)
+    const explicitEnvironment = Object.keys(providerEnvironmentOverrides || {})
+    const preparedEnvironment = { ...state.providerRuntimeEnvironment }
+    state.providerLaunchSecretEnvironmentKeys = providerSecretEnvironmentKeys(providerEnvironmentOverrides, Object.keys(context.tools || {}).length ? ["VITEHUB_MCP_BEARER_TOKEN"] : [])
+    state.providerLaunchDiagnosticPath = join(launchRoot, "sandbox-diagnostic.json")
+    state.providerSandboxRelay = await startProviderSandboxRelay({
+      sandbox: state.providerSandbox,
+      command: sandboxCommand,
+      diagnosticPath: state.providerLaunchDiagnosticPath,
+      environment: received => providerSandboxEnvironment({ explicit: explicitEnvironment, host: process.env, prepared: preparedEnvironment, received }),
+      filterArgs: options.provider === "claude-code" ? claudeSandboxArgs : undefined,
+      launchRoot,
+      localCwd: state.providerCwd,
+      localRoot: root,
+    })
+    providerLauncher = state.providerSandboxRelay.launcher
+  }
+  // The state.runtime chooses T3CODE_CODEX_LAUNCH_ARGS over settings. On the emulator, the emulator arguments must come last
+  // so that they win, so the environment arguments join the list like on an auxiliary run.
+  const composedEnvironmentLaunchArgs = options.provider === "codex" && (auxiliary || emulated)
+    ? state.providerRuntimeEnvironment.T3CODE_CODEX_LAUNCH_ARGS
+    : undefined
+  const generatedLaunchArgs = options.provider === "codex" ? codexLaunchArgs(options) : undefined
+  const launchArgs = [
+    options.providerSettings?.launchArgs,
+    ...(claudePromptFile ? [`--append-system-prompt-file ${JSON.stringify(claudePromptFile)}`] : []),
+    // Claude Code reads `.claude/skills` in every `--add-dir` directory.
+    ...(providerSkillDirectory && providerHarnessProfile(options.provider).skills?.extra.kind === "added-directory" ? [`--add-dir ${JSON.stringify(providerSkillDirectory)}`] : []),
+    composedEnvironmentLaunchArgs,
+    generatedLaunchArgs,
+    ...(codexDeveloperInstructions === undefined ? [] : [codexDeveloperInstructionsArg(codexDeveloperInstructions)]),
+    gateway?.launchArgs,
+    ...(gateway?.chatgpt ? [
+      codexConfigArg("mcp_servers", "{}"),
+      codexConfigArg("projects", `{${JSON.stringify(state.providerCwd)}={trust_level="untrusted"}}`),
+      // Command tools have no ChatGPT token. Keep their search path and managed
+      // Chromium loaders separate from the credential-bearing processes.
+      ...Object.entries({
+        PATH: chatgptCommandEnvironment?.PATH ?? "",
+        ...(capabilityEnvironment?.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: capabilityEnvironment.LD_LIBRARY_PATH } : {}),
+        ...(capabilityEnvironment?.FONTCONFIG_PATH ? { FONTCONFIG_PATH: capabilityEnvironment.FONTCONFIG_PATH } : {}),
+      }).map(([key, value]) => codexConfigArg(`shell_environment_policy.set.${key}`, JSON.stringify(value))),
+    ] : []),
+    // The assigned host tools enforce Capability authorization themselves.
+    // Preauthorize their exact names so unattended native approval cannot
+    // reject them before the host receives the request. Shell policy stays intact.
+    ...(nativeUnattendedTools && !gateway?.chatgpt
+      ? [
+        ...(state.toolServer ? [`-c 'mcp_servers.vitehub-invocation.url=${JSON.stringify(state.toolServer.mcp.endpoint)}'`] : []),
+        '-c \'mcp_servers.vitehub-invocation.bearer_token_env_var="VITEHUB_MCP_BEARER_TOKEN"\'',
+        // Clear only this invocation's transport token in native shell tools.
+        // Preserve the caller's existing environment exclusions.
+        '-c \'shell_environment_policy.set.VITEHUB_MCP_BEARER_TOKEN=""\'',
+        // CLI override paths split on dots without parsing quoted TOML keys.
+        // An inline table preserves the exact tool names, including punctuation.
+        `-c '${(`mcp_servers.vitehub-invocation.tools={${Object.keys(context.tools ?? {}).map(name => `${JSON.stringify(name)}={approval_mode="approve"}`).join(",")}}`).replaceAll("'", "'\\''")}'`,
+      ]
+      : []),
+    // A login shell reads /etc/profile, which sets PATH again on Debian. It drops the PATH that the run sets (managed
+    // browser CLI, toolchain, driver.env) and, on a launched runner such as SSH, the folder of Codex's apply_patch.
+    ...(options.provider === "codex" && (options.launch !== undefined || capabilityEnvironment?.PATH || toolchainPath.length || providerEnvironmentOverrides?.PATH)
+      ? ['-c "allow_login_shell=false"']
+      : []),
+    ...(state.codexCredentialHome ? ['-c "cli_auth_credentials_store=\\"file\\""'] : []),
+  ].filter(Boolean).join(" ") || undefined
+  if (options.provider === "claude-code"
+    && materializeInstructions
+    && typeof options.providerSettings?.launchArgs === "string"
+    && shellArgTokens(options.providerSettings.launchArgs).some(token => token === "--append-system-prompt-file" || token.startsWith("--append-system-prompt-file="))) {
+    throw agentDiagnostics.AGENT_R0924({ message: "[vitehub] Claude launchArgs cannot include --append-system-prompt-file when instructions are materialized. Compose the caller prompt file contents into driver.instructions and remove the flag." })
+  }
+  // The state.runtime chooses environment arguments over settings. Give auxiliary
+  // overrides the complete argument list, including managed credential storage.
+  if (composedEnvironmentLaunchArgs !== undefined && launchArgs !== undefined) {
+    state.providerRuntimeEnvironment.T3CODE_CODEX_LAUNCH_ARGS = launchArgs
+  }
+  const settings = Object.fromEntries(Object.entries({
+    ...options.providerSettings,
+    binaryPath: providerLauncher || providerExecutable,
+    ...(state.codexCredentialHome ? { homePath: state.codexCredentialHome.homePath } : {}),
+    ...(chatgptHome ? { homePath: chatgptHome } : {}),
+    ...(emulatedCodexHome ? { homePath: emulatedCodexHome, shadowHomePath: undefined } : {}),
+    ...(launchArgs === undefined ? {} : { launchArgs }),
+  }).filter(([, value]) => value !== undefined))
+  const runtimeSettings = providerRuntimeSettings(options.provider, options.agentId, withAgentDriverGatewayModel(options.provider, gateway, options.model, settings))
+  const eventLogRoot = temporaryRoot?.root ?? launchRoot
+  const runtimeOptions: Parameters<typeof createProviderRuntime>[0] = {
+    cwd: state.providerCwd,
+    environment: state.providerRuntimeEnvironment,
+    provider: providerHarnessProfiles[options.provider].runtimeKind,
+    ...(state.sessionStore ? { sessionStore: state.sessionStore.runtime } : {}),
+    ...(Object.keys(runtimeSettings).length ? { settings: runtimeSettings } : {}),
+  }
+  state.runtime = await waitForProviderOperation(
+    createProviderRuntime(runtimeOptions),
+    effectiveSignal,
+    async lateRuntime => {
+      try {
+        await lateRuntime.close()
+      }
+      catch (error) {
+        state.deferredRuntimeFailure = codexRuntimeCleanupFailure(error)
+        throw error
+      }
+      finally {
+        await finalizeLateRuntimeCreation(state)
+      }
+    },
+    cleanup => deferRuntimeCleanup(state, cleanup),
+    () => finalizeLateRuntimeCreation(state),
+  )
+  effectiveSignal?.throwIfAborted()
+  if (!state.toolServer && Object.keys(context.tools || {}).length) {
+    state.toolServer = await waitForProviderOperation(
+      startToolServer(providerAgentTools!, effectiveSignal, emitToolEvent, capabilityApprovals, capabilityApprovalIds),
+      effectiveSignal,
+      lateToolServer => lateToolServer.close(),
+      cleanup => observeLateCleanup(state, cleanup),
+    )
+  }
+  const events = state.runtime.events[Symbol.asyncIterator]()
+  let nextEvent = events.next()
+  effectiveSignal?.throwIfAborted()
+  const permissions = options.permissions ?? defaultAgentProviderPermissions
+  const sandboxPolicy = options.provider === "codex" && (permissions === "allow-edits" || permissions === "allow-edits-unattended")
+    ? await codexWorkspaceWritePolicy(options.workspaceWrite, state.providerSandbox
+      ? { sandbox: state.providerSandbox.session, signal: effectiveSignal }
+      : { environment: state.providerRuntimeEnvironment })
+    : undefined
+  effectiveSignal?.throwIfAborted()
+  const session = await waitForProviderOperation(state.runtime.startSession({
+    cwd: state.providerCwd,
+    // ChatGPT's launcher consumes the private thread configuration and restores
+    // the complete MCP map, including unattended approval modes. Other Drivers
+    // use their launch configuration for unattended tools.
+    mcp: state.chatgptTransport ? chatgptSessionConfiguration(state.chatgptTransport.key, state.toolServer ? {
+      url: state.toolServer.mcp.endpoint,
+      http_headers: { Authorization: state.toolServer.mcp.authorizationHeader },
+      ...(nativeUnattendedTools ? { tools: Object.fromEntries(Object.keys(context.tools ?? {}).map(name => [name, { approval_mode: "approve" as const }])) } : {}),
+    } : undefined) : nativeUnattendedTools ? undefined : state.toolServer?.mcp,
+    model: agentDriverSessionModel(gateway, options.model),
+    resumeCursor,
+    runtimeMode: providerRuntimeMode[permissions],
+    ...(providerSkillDirectory && providerHarnessProfile(options.provider).skills?.extra.kind === "skill-root" ? { skillRoots: [providerSkillDirectory] } : {}),
+    // Deny native permission escalation without removing the edit-mode boundary.
+    ...(permissions === "allow-edits-unattended" ? { approvalPolicy: "never" as const } : {}),
+    ...(sandboxPolicy ? { sandboxPolicy } : {}),
+    threadId,
+  }), effectiveSignal, session => finalizeDeferredRuntime(state, session.threadId), cleanup => deferRuntimeCleanup(state, cleanup), () => finalizeDeferredRuntime(state))
+  const eventLogPath = sessionLog ? await sessionLog.path : eventLogRoot && join(eventLogRoot, providerEventLogFile)
+  if (eventLogPath) {
+    await mkdir(dirname(eventLogPath), { mode: 0o700, recursive: true })
+    state.eventLog = await open(eventLogPath, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NONBLOCK, 0o600)
+    if (!sessionLog?.wroteMetadata) {
+      await state.eventLog.appendFile(`${JSON.stringify({
+        type: "meta",
+        kind: runtimeOptions.provider,
+        cwd: session.cwd ?? state.providerCwd,
+        model: session.model,
+        threadId,
+        startedAt: session.createdAt ?? new Date().toISOString(),
+      })}\n`)
+      if (sessionLog) sessionLog.wroteMetadata = true
+    }
+  }
+  if (session.resumeCursor !== undefined) state.pendingResumeCursor = session.resumeCursor
+  // The provider state.runtime starts a new native thread when it cannot resume the
+  // requested one. Opaque cursors do not identify a thread, so they count as resumed.
+  const requestedNativeThreadId = providerNativeThreadId(resumeCursor)
+  const startedNativeThreadId = providerNativeThreadId(session.resumeCursor)
+31
+  const resumeFailed = requestedNativeThreadId !== undefined && requestedNativeThreadId !== startedNativeThreadId
+  const resumed = resumeCursor !== undefined && !resumeFailed
+  if (resumeFailed) {
+    await traceAgentEvent({
+      context: context.context,
+      driverContributions: context.driverContributions,
+      input: context.input,
+      invoker: context.invoker,
+      run: context.runtime.run,
+      runtime: context.runtime,
+    }, {
+      attributes: {
+        "gen_ai.provider.name": options.provider,
+        "vitehub.provider.requested_thread.id": requestedNativeThreadId,
+        "vitehub.provider.started_thread.id": startedNativeThreadId,
+      },
+      name: "agent.provider.session.resume-failed",
+      type: "run",
+    })
+  }
+  const { attachments, report: attachmentReport } = await waitForProviderOperation(
+    // A Sandbox provider cannot read host attachment files, so it gets no history images.
+    prepareAttachments(state.runtime, context, threadId, options.execution?.attachments?.maxBytes ?? defaultProviderAttachmentMaxBytes, resumed, !options.sandbox, options.provider),
+    effectiveSignal,
+    () => finalizeDeferredRuntime(state, threadId),
+    cleanup => deferRuntimeCleanup(state, cleanup),
+    () => finalizeDeferredRuntime(state, threadId),
+  )
+  // The lost native thread had the earlier attachments, so replay them like an unpreserved session.
+  const replayAttachments = (!preservesProviderSession || resumeFailed) && context.messages.length > 1
+  const prompt = providerPrompt(context.messages, resumed, context.prompt, replayAttachments) || (attachments?.length ? "Inspect the attached image." : undefined)
+  if (!prompt) throw agentDiagnostics.AGENT_R0718({ message: "[vitehub] Provider Agent Driver invocation requires a prompt, user message, or image attachment." })
+  effectiveSignal?.throwIfAborted()
+  return { attachmentReport, attachments, events, gateway, nextEvent, prompt, resumed, runtime: state.runtime, turnInstructions }
 }
 
 function shellArgTokens(input: string): string[] {

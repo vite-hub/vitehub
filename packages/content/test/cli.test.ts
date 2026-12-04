@@ -1173,7 +1173,6 @@ describe("hubContent", () => {
   function configHook(plugin: ReturnType<typeof hubContent>): ConfigHook {
     const hook = plugin.config
     const handler = hook && "handler" in hook ? hook.handler : hook
-    // SAFETY: The test calls the concrete hook with the Vite config fields that it reads.
     return handler as unknown as ConfigHook
   }
 

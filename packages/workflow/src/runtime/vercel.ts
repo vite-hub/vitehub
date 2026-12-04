@@ -234,8 +234,8 @@ async function readVercelRunError(run: VercelRun): Promise<WorkflowRunError> {
     await run.returnValue
   }
   catch (error) {
-    const cause = typeof error === "object" && error !== null && Reflect.get(error, "name") === "WorkflowRunFailedError"
-      ? Reflect.get(error, "cause")
+    const cause = typeof error === "object" && error !== null && "name" in error && error.name === "WorkflowRunFailedError" && "cause" in error
+      ? error.cause
       : undefined
     return toWorkflowRunError(cause ?? error)
   }
@@ -282,7 +282,7 @@ export async function inspectVercelWorkflowRun<TPayload = unknown, TResult = unk
   const output = snapshot.status === "completed"
     ? await runWorkflowProviderOperation("vercel", "get-run", () => run.returnValue)
     : undefined
-  const result = (definition.native && Reflect.get(definition.native, generatedNativeRootStepKey) === true && isSerializedResponse(output)
+  const result = (definition.native && generatedNativeRootStepKey in definition.native && definition.native[generatedNativeRootStepKey] === true && isSerializedResponse(output)
     ? deserializeResponse(output)
     // SAFETY: A completed run's return value has the Workflow definition's declared result contract.
     : output) as TResult | undefined
@@ -317,7 +317,7 @@ export async function startVercelWorkflow<TPayload = unknown, TResult = unknown>
       details: { ...(safeWorkflowName(name) ? { name } : {}), provider: "vercel" },
     })
   }
-  if (startAt !== undefined && Reflect.get(native, generatedNativeEntryKey) !== true) {
+  if (startAt !== undefined && !(generatedNativeEntryKey in native && native[generatedNativeEntryKey] === true)) {
     throw createWorkflowError({ code: "WORKFLOW_OPERATION_UNSUPPORTED", details: { operation: "delay", provider: "vercel" } })
   }
   const context: WorkflowProviderContext<TPayload> & { [workflowStartAtKey]?: number } = {

@@ -12,6 +12,7 @@ import { detectPackageManager, setupLockfiles } from "./project.ts"
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { SetupChange } from "./add.ts"
 import type { SetupPackageManager } from "./project.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 const usage = "vitehub update [--preview <commit>] [--dry-run] [--no-install] [--json]"
 
@@ -81,19 +82,15 @@ interface Resolved {
 
 type JsonObject = { [key: string]: unknown }
 
-function isObject(value: unknown): value is JsonObject {
-  return !!value && typeof value === "object" && !Array.isArray(value)
-}
-
 function visitManifest(manifest: JsonObject, visit: (holder: JsonObject, key: string, found: Found) => void): void {
   const entries = (holder: unknown, place: Place, nameOf: (key: string) => string | undefined) => {
-    if (!isObject(holder)) return
+    if (!isRecord(holder)) return
     for (const [key, value] of Object.entries(holder)) {
       const name = nameOf(key)
       if (typeof value === "string") {
         if (name && isReplaceable(value)) visit(holder, key, { name, place })
       }
-      else if (place === "override" && isObject(value)) {
+      else if (place === "override" && isRecord(value)) {
         if (name && typeof value["."] === "string" && isReplaceable(value["."])) visit(value, ".", { name, place })
         entries(value, place, overrideTarget)
       }
@@ -103,10 +100,10 @@ function visitManifest(manifest: JsonObject, visit: (holder: JsonObject, key: st
   for (const field of dependencyFields) entries(manifest[field], "dependency", plainName)
   entries(manifest.overrides, "override", overrideTarget)
   entries(manifest.resolutions, "override", overrideTarget)
-  if (isObject(manifest.pnpm)) entries(manifest.pnpm.overrides, "override", overrideTarget)
-  if (isObject(manifest.workspaces)) {
+  if (isRecord(manifest.pnpm)) entries(manifest.pnpm.overrides, "override", overrideTarget)
+  if (isRecord(manifest.workspaces)) {
     entries(manifest.workspaces.catalog, "dependency", plainName)
-    if (isObject(manifest.workspaces.catalogs)) for (const catalog of Object.values(manifest.workspaces.catalogs)) entries(catalog, "dependency", plainName)
+    if (isRecord(manifest.workspaces.catalogs)) for (const catalog of Object.values(manifest.workspaces.catalogs)) entries(catalog, "dependency", plainName)
   }
 }
 
@@ -244,7 +241,7 @@ function workspacePatterns(yaml: string | undefined, manifest: JsonObject): stri
     return yamlList(lines, yamlBlocks(lines).get("packages")).map(item => item.value)
   }
   const workspaces = manifest.workspaces
-  const list: unknown[] = Array.isArray(workspaces) ? workspaces : isObject(workspaces) && Array.isArray(workspaces.packages) ? workspaces.packages : []
+  const list: unknown[] = Array.isArray(workspaces) ? workspaces : isRecord(workspaces) && Array.isArray(workspaces.packages) ? workspaces.packages : []
   return list.filter(item => typeof item === "string")
 }
 
@@ -262,7 +259,7 @@ async function workspaceRoot(start: string): Promise<string> {
 
 async function readJson(file: string): Promise<JsonObject> {
   const value: unknown = JSON.parse(await readFile(file, "utf8"))
-  return isObject(value) ? value : {}
+  return isRecord(value) ? value : {}
 }
 
 function stringifyLike(before: string, value: JsonObject): string {
@@ -321,7 +318,7 @@ async function resolvePackages(names: readonly string[], preview: string | undef
     if (!response.ok) throw cliErrorDiagnostics.CLI_UPDATE_REQUEST_FAILED({ status: response.status, url: target })
     if (preview) return
     const body: unknown = await response.json()
-    const version = isObject(body) && typeof body.version === "string" ? body.version : undefined
+    const version = isRecord(body) && typeof body.version === "string" ? body.version : undefined
     if (!version) throw cliErrorDiagnostics.CLI_UPDATE_REQUEST_FAILED({ status: "a response without a version", url: target })
     versions.set(name, version)
   }))
@@ -380,7 +377,7 @@ export async function planSetupUpdate(rootDir: string, args: Pick<SetupUpdateArg
     const direct = new Map<string, string>()
     for (const field of dependencyFields) {
       const dependencies = manifest.value[field]
-      if (!isObject(dependencies)) continue
+      if (!isRecord(dependencies)) continue
       for (const [name, value] of Object.entries(dependencies)) {
         if (isViteHubPackage(name) && typeof value === "string" && isReplaceable(value) && !missing.includes(name)) direct.set(name, nextSpecifier(name, value, "dependency", resolved))
       }

@@ -24,7 +24,6 @@ const whoami = defineMcpTool({
 
 function event(body: unknown, headers: Record<string, string> = {}): H3Event {
   const req = new Request("https://app.example.com/mcp", { body: JSON.stringify(body), headers: { "content-type": "application/json", ...headers }, method: "POST" })
-  // SAFETY: The handler reads only `req` and passes the event to the tools.
   return { req, url: new URL(req.url) } as unknown as H3Event
 }
 
@@ -50,7 +49,6 @@ interface Answer {
 async function rpc(options: Partial<McpHandlerOptions>, method: string, params?: unknown, headers?: Record<string, string>) {
   const handler = createMcpHandler({ name: "fixture", route: "/mcp", tools: { add, whoami }, ...options })
   const response = await handler(event({ id: 1, jsonrpc: "2.0", method, ...(params ? { params } : {}) }, headers))
-  // SAFETY: The tests read the fields of the answer that they assert.
   return { body: await response.json() as Answer, response }
 }
 
@@ -386,7 +384,6 @@ describe("optional sign-in on one route", () => {
 describe("app MCP hooks", () => {
   const signedIn = { clientId: "client", clientName: "Claude Code", scopes: [], user: { id: "u1", name: "Ada" } }
   const verify = async () => [undefined, signedIn] as const
-  // SAFETY: These tests pass `resolveCaller` without the generated registry, so `caller` is typed as the OAuth caller.
   const teamOf = (caller: unknown) => (caller as { team: string }).team
   const team = defineMcpTool({ description: "The team of the caller.", handler: (_input, { caller }) => `Team ${teamOf(caller)}` })
   const brief: McpPromptDefinition<undefined> = { handler: (_input, { caller }) => `Brief for ${teamOf(caller)}` }

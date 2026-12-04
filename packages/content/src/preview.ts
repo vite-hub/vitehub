@@ -4,6 +4,7 @@ import { defineGrant } from "@vite-hub/runtime/internal/grant"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { frameAnswer, frameError, frameHop, framePageUrl } from "./preview-frame.ts"
 import { contentDraftTag, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter } from "./preview-parameters.ts"
+import { isPlainRecord } from "@vite-hub/internal/object"
 
 /** Name of the cookie that carries the Content preview token. */
 export const contentPreviewCookieName = "vitehub-content-preview"
@@ -129,12 +130,12 @@ export interface ContentPreview {
 
 type HeaderBag = { get?: unknown, append?: unknown, set?: unknown, [name: string]: unknown }
 
-function isObject(value: unknown): value is Record<string, unknown> {
+function isObjectOrFunction(value: unknown): value is Record<string, unknown> {
   return value !== null && Object(value) === value
 }
 
 function readHeader(headers: unknown, name: string): string | undefined {
-  if (!isObject(headers)) return
+  if (!isObjectOrFunction(headers)) return
   const bag: HeaderBag = headers
   if (bag.get instanceof Function) {
     const value: unknown = Reflect.apply(bag.get, headers, [name])
@@ -147,10 +148,10 @@ function readHeader(headers: unknown, name: string): string | undefined {
 
 function eventParts(event: ContentPreviewEvent) {
   if (event instanceof Request) return { request: event, response: undefined, headers: event.headers, url: event.url }
-  const request = isObject(event.req) ? event.req : undefined
+  const request = isObjectOrFunction(event.req) ? event.req : undefined
   return {
     request,
-    response: isObject(event.res) ? event.res : undefined,
+    response: isObjectOrFunction(event.res) ? event.res : undefined,
     headers: request?.headers ?? event.headers,
     url: event.url ?? request?.url,
   }
@@ -173,7 +174,7 @@ function secureRequest(event: ContentPreviewEvent): boolean {
 
 function appendResponseHeader(event: ContentPreviewEvent, name: string, value: string, mode: "append" | "set"): void {
   const headers = eventParts(event).response?.headers
-  if (isObject(headers) && headers.append instanceof Function && headers.set instanceof Function) {
+  if (isObjectOrFunction(headers) && headers.append instanceof Function && headers.set instanceof Function) {
     Reflect.apply(mode === "append" ? headers.append : headers.set, headers, [name, value])
   }
 }
@@ -193,7 +194,7 @@ function taggedResponse<TResult>(result: TResult, tag: string): TResult {
 }
 
 function isResponseLike(value: unknown): value is Response {
-  if (!isObject(value) || !isObject(value.headers)) return false
+  if (!isObjectOrFunction(value) || !isObjectOrFunction(value.headers)) return false
   const headers = value.headers
   // Use the Web Response shape instead of instanceof so responses from another
   // realm (or a host Web API implementation) are handled too.
@@ -422,7 +423,7 @@ function cookie(value: string, maxAge: number, secure: boolean): string {
 }
 
 function assertEvent(event: unknown, method: string): asserts event is ContentPreviewEvent {
-  if (!isObject(event)) {
+  if (!isObjectOrFunction(event)) {
     throw contentErrorDiagnostics.CONTENT_PREVIEW_EVENT_INVALID({ method })
   }
 }
@@ -535,7 +536,7 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
       return { setCookie, expiresAt: new Date(expires * 1000) }
     },
     async sign(signOptions) {
-      const { collection, id } = isObject(signOptions) ? signOptions : {}
+      const { collection, id } = isObjectOrFunction(signOptions) ? signOptions : {}
       if (String(collection) !== collection || !collection || String(id) !== id || !id) {
         throw contentErrorDiagnostics.CONTENT_PREVIEW_DOCUMENT_INVALID({ tooLong: false })
       }
@@ -554,7 +555,7 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
       return { setCookie, expiresAt: null }
     },
     async run(event, callback) {
-      if (!options.enabled || !isObject(event)) return await callback()
+      if (!options.enabled || !isObjectOrFunction(event)) return await callback()
       // A nested run in the same request, such as /api/content inside the generated plugin's scope, keeps its grant
       // and the documents of a preview frame, or its published reads.
       let state: State | undefined = scope.getStore()
@@ -642,12 +643,6 @@ const frames = new WeakMap<ContentPreview, ContentPreviewFrames>()
 
 export async function contentPreviewDraftTag(preview: ContentPreview, collection: string, id: string): Promise<string | undefined> {
   return await frames.get(preview)?.tagFor(collection, id)
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (!isObject(value) || Array.isArray(value)) return false
-  const prototype: unknown = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
 }
 
 /** Reads the form a preview frame posts. Undefined for anything else. */
@@ -910,7 +905,7 @@ function hasPreviewCookie(event: ContentPreviewEvent): boolean {
  */
 export function defineContentPreviewPlugin(content: ContentPreviewHost | ContentPreviewHostLoader): (nitroApp: unknown) => void {
   return (nitroApp) => {
-    if (!isObject(nitroApp) || (!(content instanceof Function) && !content.preview)) return
+    if (!isObjectOrFunction(nitroApp) || (!(content instanceof Function) && !content.preview)) return
     const source = previewSource(content)
     /** Runs `callback` with the preview, or `fallback` when the runtime has none. */
     const withPreview = (fallback: () => unknown, callback: (preview: ContentPreview) => unknown): unknown => {
@@ -935,7 +930,7 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
     const signed = signedScope
     const removeSignedBypass = signed ? addCacheBypass(() => signed.getStore() === true) : () => {}
     const hooks = nitroApp.hooks
-    if (isObject(hooks) && hooks.hook instanceof Function) {
+    if (isObjectOrFunction(hooks) && hooks.hook instanceof Function) {
       const dispose = () => {
         removeCacheBypass()
         removeSignedBypass()
@@ -945,7 +940,7 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
       }
     }
     const scoped = (event: unknown, next: () => unknown): unknown => {
-      if (!isObject(event)) return next()
+      if (!isObjectOrFunction(event)) return next()
       if (signedRefRequest(event)) {
         appendResponseHeader(event, "cache-control", "private, no-store", "set")
         const run = () => previewScoped(event, next)

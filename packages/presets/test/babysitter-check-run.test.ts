@@ -78,7 +78,6 @@ function provider(fail?: (method: string) => unknown) {
       calls.push({ method, path, body: options.body as Record<string, unknown> | undefined });
       const failure = fail?.(method);
       if (failure) throw failure;
-      // SAFETY: the publisher reads only `check_runs` and `id` from these responses.
       if (method === "GET") return { data: { check_runs: [] } as T };
       return { data: { id: method === "POST" ? nextId++ : Number(path.split("/").pop()) } as T };
     },

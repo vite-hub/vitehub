@@ -20,7 +20,6 @@ function isPackageResolutionMiss(error: unknown): boolean {
 // release that runs from another directory as another user may not read that path or its parents.
 // Node then fails while it reads the nearest package.json. Try the next candidate instead.
 function isUnreadableCandidate(error: unknown): boolean {
-  // SAFETY: Node module resolution failures expose their stable error code through ErrnoException.
   const failure = error as NodeJS.ErrnoException | undefined
   if (failure?.code === "EACCES" || failure?.code === "EPERM") return true
   return failure?.code === "ERR_INVALID_PACKAGE_CONFIG"
@@ -59,7 +58,6 @@ function resolvePackageJson(name: string, resolveFrom: string): string | undefin
     packageJsonPath = resolver.resolve(`${name}/package.json`)
   }
   catch (error) {
-    // SAFETY: Node module resolution failures expose their stable error code through ErrnoException.
     if ((error as NodeJS.ErrnoException | undefined)?.code !== "ERR_PACKAGE_PATH_NOT_EXPORTED") {
       if (!isPackageResolutionMiss(error)) throw error
       return

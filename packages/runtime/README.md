@@ -33,12 +33,9 @@ The package declares Node.js 24.15 or newer. Import the root entry for portable
 Runtime contracts. The `/operations` entry exports `defineOperation()`, its types,
 and the `vitehub: { operations }` contribution types of a Vite plugin.
 
-Trace payload inspection relies on the host's platform intrinsics. Load the
-Runtime before application code replaces platform methods. The Runtime captures
-`WebAssembly.Module.exports` at import time to recognize foreign modules even
-when that method is later replaced. It cannot recover the original intrinsic
-if the host replaces it before import; payload inspection is not an isolation
-boundary for code that can modify the host's JavaScript environment.
+Trace payload inspection uses the host's platform intrinsics, such as
+`WebAssembly.Module.exports` and the `SharedArrayBuffer` `byteLength` getter. It
+is not an isolation boundary for code that replaces these intrinsics.
 
 ViteHub packages use the private `/internal/node` entry. `createProcessReconciler()`
 lets a long-lived Node service coalesce event-driven work, run periodic repair, stop admission, and await

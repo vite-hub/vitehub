@@ -27,7 +27,8 @@ Options:
   -h, --help     Show this help.
 
 A .cfg file names the source files that its spec models in a comment line:
-  \\* sources: packages/runtime/src/lease.ts packages/database/src/runtime/leases.ts`
+  \\* sources: packages/runtime/src/lease.ts packages/database/src/runtime/leases.ts
+A .tla file in that line is a module that the spec can extend or instance.`
 
 function git(args) {
   const result = spawnSync("git", args, { cwd: repo, encoding: "utf8" })
@@ -101,7 +102,8 @@ function parse(output, exitCode) {
 
 function runTlc(jar, spec, workers) {
   const meta = mkdtempSync(join(tmpdir(), "vitehub-tlc-"))
-  const args = ["-XX:+UseParallelGC", "-cp", jar, "tlc2.TLC", "-workers", String(workers), "-metadir", meta, "-config", basename(spec.cfg), basename(spec.path)]
+  const library = [...new Set(spec.sources.filter(source => source.endsWith(".tla")).map(source => join(repo, dirname(source))))]
+  const args = ["-XX:+UseParallelGC", ...(library.length ? [`-DTLA-Library=${library.join(":")}`] : []), "-cp", jar, "tlc2.TLC", "-workers", String(workers), "-metadir", meta, "-config", basename(spec.cfg), basename(spec.path)]
   const started = performance.now()
   return new Promise((resolvePromise, reject) => {
     const child = spawn("java", args, { cwd: join(repo, dirname(spec.path)), stdio: ["ignore", "pipe", "pipe"] })

@@ -6,6 +6,11 @@ import { defineQueue } from "../src/definition.ts"
 import type { Result } from "@vite-hub/runtime"
 import type { CloudflareQueueClient, CloudflareQueueErrorCode, LocalQueueDriverOptions, QueueErrorCode, QueueJob, QueueSendResult, ResolvedLocalQueueOptions, VercelQueueClient, VercelQueueErrorCode } from "../src/index.ts"
 import { hubQueue } from "../src/vite.ts"
+import { startPostgresQueue } from "../src/internal/runtime/postgres-client.ts"
+
+it("accepts the Database registry as a Postgres Queue loader", () => {
+  startPostgresQueue(false, () => import("@vite-hub/database/runtime/registry").then(module => module.databases))
+})
 
 it("keeps development disclosure out of public local provider options", () => {
   expectTypeOf<LocalQueueDriverOptions>().not.toHaveProperty("development")

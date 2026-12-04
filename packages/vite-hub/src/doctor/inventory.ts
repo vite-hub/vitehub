@@ -8,6 +8,7 @@ import * as v from "valibot"
 import { importOptionalOwner } from "../internal/optional-owners.ts"
 import { configObject } from "./config-object.ts"
 import type { ProjectInfo, ProjectInventoryContributor, RuleContext } from "vite-doctor/extension"
+import { isRecord } from "@vite-hub/internal/object"
 
 /** Name of the ViteHub Project Inventory contribution, read by rules through `viteHubInventory()`. */
 export const inventoryName = "vite-hub"
@@ -312,10 +313,6 @@ function relativeImports(root: string, file: string): { imports?: string[] } {
   const imports = [...readFileSync(file, "utf8").matchAll(importSpecifier)]
     .map(match => relative(root, resolve(dirname(file), match[1] ?? "")).replaceAll("\\", "/").replace(/\.(?:c|m)?[jt]sx?$/, ""))
   return imports.length ? { imports } : {}
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function readJson(file: string): Record<string, unknown> | undefined {

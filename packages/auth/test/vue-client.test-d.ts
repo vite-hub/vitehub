@@ -2,10 +2,37 @@ import { inferAdditionalFields } from "better-auth/client/plugins"
 import { admin, bearer, customSession, organization } from "better-auth/plugins"
 import { describe, expectTypeOf, it } from "vitest"
 
-import { defineAuth } from "../src/index.ts"
+import { defineAuth, extendAuth, type AuthFor, type ExtendedAuthDefinition } from "../src/index.ts"
+import { extendAuthClient, type ExtendedAuthClientOptions } from "../src/vue.ts"
 import { authClient, createAuthClient, loadAuthClient, provideAuthClient, setNuxtAppResolver, useAbility, useAuthClient, useUserSession, type RegisteredAuthClient } from "../src/vue.ts"
 
 describe("Vue Auth client types", () => {
+  it("types the plugins and user fields that parts add to the Auth Definition and the client options", () => {
+    const definition = defineAuth({ plugins: [bearer()], user: { additionalFields: { locale: { type: "string" } } } })
+    const billing = { id: "billing", schema: { user: { fields: { polarCustomerId: { type: "string", required: false } } } } } as const
+    const part = extendAuth({ plugins: [admin(), billing], user: { additionalFields: { plan: { type: "string" } } } })
+    type Definition = ExtendedAuthDefinition<typeof definition, [typeof part]>
+    type ServerUser = AuthFor<Definition>["$Infer"]["Session"]["user"]
+
+    expectTypeOf<ServerUser["locale"]>().toEqualTypeOf<string>()
+    expectTypeOf<ServerUser["plan"]>().toEqualTypeOf<string>()
+    expectTypeOf<ServerUser["polarCustomerId"]>().toEqualTypeOf<string | null | undefined>()
+    expectTypeOf<AuthFor<Definition>["api"]["listUsers"]>().toBeFunction()
+
+    const billingClient = () => ({ id: "billing-client", getActions: () => ({ checkout: async (plan: string) => ({ url: plan }) }) })
+    const clientPart = extendAuthClient({ plugins: [billingClient()] })
+    type Client = RegisteredAuthClient<{ definition: Definition, client: ExtendedAuthClientOptions<{}, [typeof clientPart]> }>
+    expectTypeOf<Client["checkout"]>().toEqualTypeOf<(plan: string) => Promise<{ url: string }>>()
+    expectTypeOf<Client["$Infer"]["Session"]["user"]["polarCustomerId"]>().toEqualTypeOf<string | null | undefined>()
+
+    // @ts-expect-error A part takes only `plugins` and `user.additionalFields`.
+    extendAuth({ trustedOrigins: ["https://example.com"] })
+    // @ts-expect-error A part of `user` takes only `additionalFields`.
+    extendAuth({ user: { modelName: "people" } })
+    // @ts-expect-error A part of the client options takes only `plugins`.
+    extendAuthClient({ baseURL: "https://example.com" })
+  })
+
   it("gives the client the user and session fields that the Auth Definition adds", () => {
     const definition = defineAuth({
       plugins: [admin()],

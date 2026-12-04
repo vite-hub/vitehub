@@ -94,7 +94,6 @@ describe("Vercel cron jobs in a Nitro build", () => {
       expect(config).not.toBeNull()
       const nitro = await createNitro({
         ...nitroOptions,
-        // SAFETY: createScheduleNitroConfig() returns Nitro module paths and plugin paths.
         modules: config!.modules as NonNullable<NitroConfig["modules"]>,
         plugins: [...config!.plugins as string[], ...nitroOptions.plugins!],
       })
@@ -148,7 +147,6 @@ describe("Vercel cron jobs in a Nitro build", () => {
       dev: false,
       logLevel: 0,
       ...nitroOptions,
-      // SAFETY: createScheduleNitroConfig() returns Nitro module paths and plugin paths.
       modules: config!.modules as NonNullable<NitroConfig["modules"]>,
       plugins: [...config!.plugins as string[], join(root, "register.ts")],
       preset: "vercel",
@@ -227,7 +225,6 @@ describe("Vercel cron jobs in a Nitro build", () => {
       compatibilityDate: "2026-10-01",
       dev: false,
       logLevel: 0,
-      // SAFETY: createScheduleNitroConfig() returns Nitro module paths.
       modules: config!.modules as NitroConfig["modules"],
       preset: "vercel",
       rootDir: root,

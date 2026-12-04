@@ -33,7 +33,6 @@ describe("Nuxt Definition imports outside Nitro", () => {
       await generateProviderOutputs({ clientOutDir: "dist/client", host: "vercel", rootDir })
 
       const output = join(rootDir, ".vercel/output/functions/api/vitehub/schedules/vercel/cleanup.func/index.mjs")
-      // SAFETY: The real Schedule generator emits this request/response handler contract.
       const generated = await import(pathToFileURL(output).href) as {
         default: (req: { headers: Record<string, string>, url: string }, res: { end: () => void, statusCode?: number }) => Promise<void>
       }
@@ -69,7 +68,6 @@ describe("Nuxt Definition imports outside Nitro", () => {
         handler: handlerFile, name: "cleanup", source: "server-workflows",
       }]))
 
-      // SAFETY: The provider registry above loads this exact Workflow Definition fixture.
       const generated = await import(pathToFileURL(registryFile).href) as {
         default: { cleanup: () => Promise<{ default: { handler: () => Promise<string> } }> }
       }

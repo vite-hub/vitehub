@@ -36,7 +36,6 @@ async function runProviderOutputHooks(plugin: ReturnType<typeof hubSchedule>) {
 function hookHandler<T>(hook: unknown): T {
   const handler: unknown = typeof hook === "function" ? hook : Reflect.get(Object(hook), "handler")
   if (typeof handler !== "function") throw new TypeError("Expected a Vite hook.")
-  // SAFETY: Each test passes the argument subset that the hook reads.
   return handler as T
 }
 
@@ -402,7 +401,6 @@ describe("Vite schedule integration", () => {
     const drainJavaScript = pluginSource.slice(drainStart, drainEnd)
     const closed = vi.fn(async () => {})
     const drains = new Map<string, () => Promise<void>>()
-    // SAFETY: The generated statement uses only the names that this test passes in.
     new Function("onShutdown", "nitroApp", "runtimeInstallation", "captureRuntimeError", drainJavaScript)(
       (_app: unknown, name: string, drain: () => Promise<void>) => drains.set(name, drain),
       {},
@@ -659,7 +657,6 @@ describe("Vite schedule integration", () => {
     const write = vi.fn(async () => undefined)
     contributeProviderDeploymentOutput(catalog, { owner: "blob", rootDir: root, write })
 
-    // SAFETY: This focused hook test supplies no Vite plugin context because the failing discovery path does not read it.
     await expect((plugin.buildEnd as (this: never) => Promise<void>).call({} as never)).rejects.toThrow()
     await finalizeProviderDeploymentOutputs(catalog)
 

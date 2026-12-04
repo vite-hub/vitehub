@@ -219,7 +219,6 @@ export default async function handleRequest(request) {
       outputs.set(mode, code)
       expect(code).toContain('"node:path"')
       expect(code).toContain("process.env.NODE_ENV")
-      // SAFETY: The entry above defines these exports and each output is imported from its own path.
       const loaded = await import(pathToFileURL(outfile).href) as {
         default: (request: Request) => Promise<Response>
         branch: () => string
@@ -1314,7 +1313,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(rawEntry, outfile, { format: "esm", platform: "node" })
 
-    // SAFETY: This bundle's entry module exports the string imported from context.md.
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: string }
     expect(loaded.default).toBe("# Repository context\n\nUse **trusted** Markdown.\n")
     // Without the query, Rolldown parses the Markdown file as JavaScript and fails.
@@ -1345,7 +1343,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     })
     await Promise.all([rm(template), rm(partial)])
 
-    // SAFETY: This bundle's entry module exports an async Markdown template renderer.
     const bundled = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: () => Promise<string> }
     await expect(bundled.default()).resolves.toBe("Review PR 42.\n\n[Policy](@./missing.md)\n\n`@./missing.md`\n\n`multiline @./missing.md code`\n\n> ```md\n> @./missing.md\n> ```\n\n```\n@./missing.md\n```\n\n- Example\n\n  @./missing.md\n- Fenced example\n  ```md\n    @./missing.md\n  ```\n- Context\n@./missing.md\n\n\\> Waiting")
   })
@@ -1387,7 +1384,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
 
     const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { format: "esm", platform: "node", rootDir })
-    // SAFETY: The fixture exports the renderer built above.
     const bundled = await import(pathToFileURL(outfile).href) as { default: (data: { name: string }) => Promise<string> }
     await expect(bundled.default({ name: "ViteHub" })).resolves.toBe("Hello ViteHub")
   })
@@ -1418,7 +1414,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
 
     const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { format: "esm", platform: "node", rootDir })
-    // SAFETY: The fixture exports the renderer built above.
     const bundled = await import(pathToFileURL(outfile).href) as { default: () => Promise<string> }
     await expect(bundled.default()).resolves.toBe("@./missing.md")
   })
@@ -1435,7 +1430,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { format: "esm", platform: "node", rootDir })
 
-    // SAFETY: This bundle's entry module exports the root-relative raw file contents.
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: string }
     expect(loaded.default).toBe("# Root context\n")
   })
@@ -1460,7 +1454,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { format: "esm", platform: "node", rootDir })
 
-    // SAFETY: This bundle's entry module exports the two raw file contents under these keys.
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: { outside: string, robots: string } }
     expect(loaded.default).toEqual({ outside: "outside context\n", robots: "public robots\n" })
   })
@@ -1483,7 +1476,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { format: "esm", platform: "node", plugins: [callerPlugin] })
 
-    // SAFETY: The caller plugin defines this bundle's default export as a string.
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: string }
     expect(loaded.default).toBe("caller handled raw")
   })
@@ -1500,7 +1492,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { format: "esm", platform: "node", rootDir })
 
-    // SAFETY: This bundle's entry module exports a renderer for the template's named input.
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: (data: { name: string }) => Promise<string> }
     await expect(loaded.default({ name: "ViteHub" })).resolves.toBe("Hello ViteHub!")
   })
@@ -1558,7 +1549,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
 
     const bundled = await readFile(outfile, "utf8")
     expect(bundled).not.toMatch(/(?:const|let|var|import).*__vitehub/)
-    // SAFETY: This entry exports a function returning the three tested CommonJS values.
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: () => { dirname: string, filename: string, requireType: string } }
     expect(loaded.default()).toEqual({
       dirname: dirname(outfile),
@@ -1585,7 +1575,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     expect(bundled).not.toContain("const __filename")
     await writeFile(outfile, `${bundled}\nconst __filename = "netlify-runtime";\n`, "utf8")
 
-    // SAFETY: This entry exports a function returning the two tested CommonJS values.
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: () => { filename: string, requireType: string } }
     expect(loaded.default()).toEqual({
       filename: "netlify-runtime",
@@ -1606,7 +1595,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { format: "esm", platform: "neutral" })
 
-    // SAFETY: This bundle's entry module exports the package's string default export.
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: string }
     expect(loaded.default).toBe("neutral-main")
   })
@@ -1629,7 +1617,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       platform: "node",
     })
 
-    // SAFETY: This bundle's entry module exports the linked package's string default export.
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: string }
     expect(loaded.default).toBe("aliased subpath")
   })
@@ -1653,7 +1640,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       platform: "node",
     })
 
-    // SAFETY: This bundle exports values from the exact alias and the untouched package subpath.
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: { errors: string, root: string } }
     expect(loaded.default).toEqual({ errors: "public subpath", root: "aliased root" })
   })
@@ -1700,7 +1686,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       platform: "node",
     })
 
-    // SAFETY: Every alias target exports a string literal as its default.
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: string }
     expect(loaded.default).toBe("first")
   })
@@ -1725,7 +1710,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       platform: "node",
     })
 
-    // SAFETY: The chained alias target exports a string literal as its default.
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: string }
     expect(loaded.default).toBe("chained")
   })
@@ -1760,12 +1744,10 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { format: "esm", platform: "node" })
 
-    // SAFETY: This ESM bundle exports the selected conditional string.
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: string }
     expect(loaded.default).toBe("node")
 
     await bundleEsmEntry(requireEntry, requireOutfile, { format: "esm", platform: "node" })
-    // SAFETY: This bundle's CommonJS entry exports the selected string condition.
     const requireLoaded = await import(`${pathToFileURL(requireOutfile).href}?t=${Date.now()}`) as { default: string }
     expect(requireLoaded.default).toBe("require")
   })
@@ -1805,7 +1787,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     expect(code).not.toContain("UNUSED_AGENT")
     expect(code).not.toContain("UNUSED_HOST")
     expect(code).not.toMatch(/^export \{[^}]*\binit_/m)
-    // SAFETY: This bundle exports the loader of the job module.
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { load: () => Promise<string> }
     await expect(loaded.load()).resolves.toBe("named job")
   })
@@ -1819,7 +1800,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { platform: "node" })
 
-    // SAFETY: This bundle exports the self-import loader.
     const loaded = await import(pathToFileURL(outfile).href) as { load: () => Promise<string> }
     await expect(loaded.load()).resolves.toBe("entry")
   })

@@ -61,7 +61,6 @@ async function resolveCliContributor(plugin: ReturnType<typeof hubDatabase>) {
 }
 
 function resolveConfigResolved(plugin: ReturnType<typeof hubDatabase>): (config: unknown) => Promise<void> {
-  // SAFETY: hubDatabase returns a Vite plugin whose configResolved property is the hook handler used by these tests.
   return plugin.configResolved as (config: unknown) => Promise<void>
 }
 
@@ -398,7 +397,6 @@ describe("hubDatabase", () => {
 
   async function buildStartForCloudflare(plugin: ReturnType<typeof hubDatabase>, rootDir: string, plugins: unknown[] = [], command = "build") {
     await resolveConfigResolved(plugin)({ build: { outDir: "dist" }, command, nitro: { preset: "cloudflare-module" }, plugins: [{ name: "nitro:main" }, ...plugins], root: rootDir })
-    // SAFETY: hubDatabase exposes buildStart as a callable Vite hook.
     return () => Reflect.apply(plugin.buildStart as () => void, { environment: {} }, [])
   }
 
@@ -584,7 +582,6 @@ describe("hubDatabase", () => {
     expect(await buildStartForCloudflare(hubDatabase({ driver: "cloudflare" }), rootDir, [], "serve")).not.toThrow()
     const plugin = hubDatabase()
     await resolveConfigResolved(plugin)({ build: { outDir: "dist" }, command: "build", nitro: { preset: "node-server" }, plugins: [{ name: "nitro:main" }], root: rootDir })
-    // SAFETY: hubDatabase exposes buildStart as a callable Vite hook.
     expect(() => Reflect.apply(plugin.buildStart as () => void, { environment: {} }, [])).not.toThrow()
   })
 
@@ -842,7 +839,6 @@ describe("hubDatabase", () => {
 
     try {
       await server.listen()
-      // SAFETY: This fixture writes the queried module immediately before Vite loads it.
       const module = await server.ssrLoadModule(join(rootDir, "server", "query.ts")) as {
         query: () => Promise<Array<{ title: string }>>
       }
@@ -900,7 +896,6 @@ describe("hubDatabase", () => {
     }
     const server = await createViteServer({ configFile: false, logLevel: "silent", plugins: [hubDatabase()], root: rootDir, server: { middlewareMode: true, watch: null } })
     try {
-      // SAFETY: This fixture writes the module before Vite evaluates its public Database imports.
       const module = await server.ssrLoadModule(queryFile) as {
         query: (binding: typeof localBinding) => Promise<{ registry: Array<{ title: string }> }>
       }
@@ -955,7 +950,6 @@ describe("hubDatabase", () => {
     await writeDefinition(rootDir, "server/databases/default.ts", "notes", { cloudflare: "databaseId: 'real-database-id'," })
     const definition = join(rootDir, "server/databases/default.ts")
     await writeFile(definition, (await readFile(definition, "utf8")).replace("  schema:", "  remote: true,\n  schema:"))
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const load = (plugin: ReturnType<typeof hubDatabase>) => (plugin.load as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
     const render = async (command: "build" | "serve") => {
       const plugin = hubDatabase()
@@ -1009,7 +1003,6 @@ describe("hubDatabase", () => {
     try {
       await server.listen()
       async function query() {
-        // SAFETY: This fixture writes the module before Vite evaluates its public Database imports.
         const module = await server.ssrLoadModule(queryFile) as {
           query: (nativeBinding: typeof binding) => Promise<{ registry: Array<{ title: string }> }>
         }
@@ -1112,9 +1105,7 @@ describe("hubDatabase", () => {
     const configResolved = resolveConfigResolved(plugin)
     await configResolved({ [VITEHUB_FEATURES]: { database: undefined }, root: await createTempProject() })
 
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const resolveId = (plugin.resolveId as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const load = (plugin.load as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
     const id = await resolveId("#vitehub/database/definition-defaults")
 
@@ -1173,9 +1164,7 @@ describe("hubDatabase", () => {
     const plugin = hubDatabase(undefined)
     await resolveConfigResolved(plugin)({ root: rootDir })
 
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const resolveId = (plugin.resolveId as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const load = (plugin.load as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
     const code = await load((await resolveId(DB_VIRTUAL_DATABASES_ID))!)
     const evaluable = code!.replace(/^import .+$/gm, "").replace("export const databases", "const databases").replace("export default databases", "return databases")
@@ -1196,7 +1185,6 @@ describe("hubDatabase", () => {
       : kind === "drive-rooted" ? `\\${relative(driveRoot, projectRoot)}`
       : "packages/db"
     const plugin = hubDatabase({ projectRoot: projectOption })
-    // SAFETY: The test invokes Vite's config hook with its documented arguments.
     const { handler: configure } = plugin.config as { handler: (config: unknown, env: unknown) => void }
     configure({ [VITEHUB_SERVER_DIRS]: [join(rootDir, "server")] }, { command: "serve", mode: "test" })
     const configResolved = resolveConfigResolved(plugin)
@@ -1515,9 +1503,7 @@ describe("hubDatabase", () => {
     const configResolved = resolveConfigResolved(plugin)
     await configResolved({ root: rootDir })
 
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const resolveId = (plugin.resolveId as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const load = (plugin.load as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
 
     const resolvedSchemaId = await resolveId(DB_VIRTUAL_SCHEMA_ID)
@@ -1560,7 +1546,6 @@ describe("hubDatabase", () => {
       cloudflare: { binding: "HOST_DB", databaseId: "application-id", databaseName: "application" },
     }
     const loadRuntime = async () => {
-      // SAFETY: This source module exports the direct Definition runtime config resolver.
       return await server.ssrLoadModule(runtimeFile) as typeof import("../src/runtime/definition-config.ts")
     }
 

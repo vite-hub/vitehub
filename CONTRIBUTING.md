@@ -88,7 +88,7 @@ Replace `vite-hub` with a manifest package name, such as `@vite-hub/agent`, and 
 | Change | Check from the repository root |
 | --- | --- |
 | Source code | `corepack pnpm exec vp run lint` and the owner package's typecheck |
-| File size, local record guards, or realm probes in `packages/*/src` | `corepack pnpm exec vp check --no-fmt <files>` runs the `vitehub-ratchet` rules, then `node scripts/lint/update-baseline.mjs` when a count went down. For Vue components with a lintable script, the size limit counts the whole file. |
+| File size, local record guards, or realm probes in `packages/*/src`, or `vi.mock` and `vitest.mock` calls in package tests | `corepack pnpm exec vp check --no-fmt <files>` runs the `vitehub-ratchet` rules, then `node scripts/lint/update-baseline.mjs` when a count went down. For Vue components with a lintable script, the size limit counts the whole file. |
 | Root contracts or development tooling | `corepack pnpm exec vp test --config vitest.config.ts test/<file>.test.ts` after required builds |
 | Published imports or consumer integration | `corepack pnpm exec vp run test:consumer` |
 | Generated Cloudflare or Vercel output | `corepack pnpm exec vp run test:output:cloudflare` or `test:output:vercel` |
@@ -101,10 +101,11 @@ Replace `vite-hub` with a manifest package name, such as `@vite-hub/agent`, and 
 | Console styles that must not move pixels | `node packages/vite-hub/test/console-pixels.browser.mjs capture <dir>` on the base and on the branch, then `compare <base> <head>` (see the [Console playground](playground/console/README.md)). CI runs it on a pull request that changes the Console, its playground, the kit styles, or `packages/ui/theme.css`. Add the `console-pixels:expected` label when pixels change on purpose |
 | Headless UI parts, such as Tabs, Collapsible, Toast, or Dialog | `corepack pnpm --filter @vite-hub/ui test:parity` (needs Chromium as above, not in CI) |
 | What the Console adds to an app | `corepack pnpm exec vp run console:weight` after `vp run build` (not in CI, see below) |
+| Dev server start, and rediscovery after one change, at 10, 100 and 1000 Definitions | `heavy corepack pnpm exec vp run bench dev-start --runs 5`. Apps go in `.bench/dev-start`. It also counts the Definition files read and parsed in each phase |
 | Test time or speed of a command | `corepack pnpm exec vp run bench test-time --packages <name> --runs 2` or `vp run bench --runs 10 -- <command>` (not in CI, see below) |
 | Repository-wide impact | `corepack pnpm exec vp run verify` |
 
-The `vitehub-ratchet` rules fail a file in `packages/*/src` that has more than 1,000 lines, defines its own `isRecord`, `isObject`, `isPlainObject`, `isPlainRecord`, or `readString`, or reads an `Object.prototype.toString` tag or `Symbol.toStringTag` outside `packages/runtime/src`. Files that broke a rule before the rules existed are listed in `scripts/lint/ratchet-baseline/<rule>/<area>.json`. When you split a long file or delete a guard or a probe, run `node scripts/lint/update-baseline.mjs` and commit the lower counts. The script fails when a count goes up. Fix the code instead; pass `--allow-raise` only when a reviewer agrees.
+The `vitehub-ratchet` rules fail a file in `packages/*/src` that has more than 1,000 lines, defines its own `isRecord`, `isObject`, `isPlainObject`, `isPlainRecord`, or `readString`, or reads an `Object.prototype.toString` tag or `Symbol.toStringTag` outside `packages/runtime/src`. The `max-vi-mocks` rule fails a test file in `packages/*` when the combined count of `vi.mock` and `vitest.mock` calls exceeds its baseline. Files that broke a rule before the rules existed are listed in `scripts/lint/ratchet-baseline/<rule>/<area>.json`. When you split a long file or delete a guard, probe, or mock, run `node scripts/lint/update-baseline.mjs` and commit the lower counts. The script fails when a count goes up. Fix the code instead; pass `--allow-raise` only when a reviewer agrees.
 
 `console:weight` builds a small app with the Console off and on, on Cloudflare and Node, and prints what the Console adds: startup code, page HTML, public files, server size, tables, Auth schema, env and memory. It fails while any row misses its target, so it is not a CI job; add `--json <file>` for machine output.
 

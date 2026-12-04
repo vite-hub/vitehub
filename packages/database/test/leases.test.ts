@@ -71,7 +71,6 @@ afterAll(async () => {
 // Each case starts without the leases table. A Postgres database is shared, so the case drops the table first.
 const drivers: [string, () => Promise<IdempotencyDatabase>][] = [
   ["libSQL", async () => drizzleLibsql({ client: createClient({ url: ":memory:" }) })],
-  // SAFETY: the stand-in has the D1 methods that Drizzle calls.
   ["D1", async () => drizzleD1(createD1() as never)],
   ["PGlite", async () => {
     await pglite.exec("DROP TABLE IF EXISTS vitehub_leases")
@@ -153,7 +152,6 @@ it("returns RUNTIME_LEASE_FAILED when a D1 binding is not active, and reads the 
   const db = new Proxy({}, {
     get(_, property) {
       if (!binding) throw missing
-      // SAFETY: the stand-in has the D1 methods that Drizzle calls.
       return Reflect.get(drizzleD1(binding as never), property)
     },
   })

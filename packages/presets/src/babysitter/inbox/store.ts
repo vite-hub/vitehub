@@ -30,6 +30,7 @@ export type Snapshot = {
   dailyPassBudget?: DailyPassBudget
   /** Generation of the last human comment or review. A wait rejected before it stays free. */
   humanFeedbackGeneration?: number
+  metadataEdits?: Partial<Record<'title' | 'body', { generation: number; externalGeneration: number }>>
   recoveryHead?: string
   sourcePushHead?: string
   sourcePushHeads?: string[]
@@ -97,13 +98,17 @@ function parseSnapshot(value: unknown): Snapshot {
   }
   if (input.prospectivePush !== undefined) v.parse(v.object({ token: v.string(), heads: v.array(v.pipe(v.string(), v.regex(/^[a-f\d]{40}$/i))) }), input.prospectivePush)
   if (input.hostUpdates !== undefined) v.parse(v.array(v.pipe(v.string(), v.regex(/^[a-f\d]{40}$/i))), input.hostUpdates)
-  if (input.hostHeads !== undefined) v.parse(v.array(v.object({ head: v.pipe(v.string(), v.regex(/^[a-f\d]{40}$/i)), parent: v.pipe(v.string(), v.regex(/^[a-f\d]{40}$/i)) })), input.hostHeads)
+  if (input.hostHeads !== undefined) v.parse(v.array(v.object({ head: v.pipe(v.string(), v.regex(/^[a-f\d]{40}$/i)), parent: v.pipe(v.string(), v.regex(/^[a-f\d]{40}$/i)), repair: v.optional(v.literal(true)) })), input.hostHeads)
   if (input.threadReopens !== undefined) v.parse(v.record(v.string(), v.pipe(v.number(), v.integer(), v.minValue(0))), input.threadReopens)
   if (input.sourcePushHeads !== undefined) v.parse(v.array(v.string()), input.sourcePushHeads)
   if (input.sourcePushOverflow !== undefined) v.parse(v.boolean(), input.sourcePushOverflow)
   if (input.sourcePushHead !== undefined) v.parse(v.string(), input.sourcePushHead)
   if (input.recoveryHead !== undefined) v.parse(v.string(), input.recoveryHead)
   if (input.humanFeedbackGeneration !== undefined) v.parse(v.pipe(v.number(), v.integer(), v.minValue(0)), input.humanFeedbackGeneration)
+  if (input.metadataEdits !== undefined) {
+    const edit = v.optional(v.object({ generation: v.number(), externalGeneration: v.number() }))
+    v.parse(v.object({ title: edit, body: edit }), input.metadataEdits)
+  }
   if (input.ciEvidence !== undefined) v.parse(v.array(v.record(v.string(), v.unknown())), input.ciEvidence)
   if (input.ownedReviewCommentIds !== undefined) v.parse(v.array(v.string()), input.ownedReviewCommentIds)
   if (input.wait !== undefined) parseWait(input.wait)
@@ -985,7 +990,7 @@ export class PullRequestInbox {
     if (!s.lease) s.status = s.wait ? 'waiting' : 'ready'
     s.reasons = [...new Set([...s.reasons, reason])]
   }
-  private updatePr(s: Snapshot, pr: GitHubPullRequestRecord) {
+  private updatePr(s: Snapshot, pr: GitHubPullRequestRecord, ownChanges?: GitHubDelivery['changes']) {
     pr = normalizePullRequest(pr)
     if (s.pr && stamp(pr) < stamp(s.pr)) return false
     const previous = s.pr
@@ -1009,6 +1014,12 @@ export class PullRequestInbox {
     if (pr.state === 'closed') delete s.prospectivePush
     // A wait on a pushed head survives that head's synchronize event.
     if (newHead && pr.head?.sha !== s.wait?.headSha || pr.state === 'closed') delete s.wait
+    for (const field of ['title', 'body'] as const) {
+      if (pr[field] === undefined || pr[field] === previous?.[field]) continue
+      const edits = s.metadataEdits ??= {}
+      const generation = s.generation + 1
+      edits[field] = { generation, externalGeneration: ownChanges?.[field] ? edits[field]?.externalGeneration ?? 0 : generation }
+    }
     s.pr = { ...previous, ...pr }
     if (previous && !newHead && conflicted(s.pr) && !conflicted(previous)) this.grantProgress(s, 'conflict')
     if (newHead) {
@@ -1141,7 +1152,11 @@ export class PullRequestInbox {
         const pendingHead = sha && (check || event === 'status') && (s.wait?.headSha === sha || s.lease && s.leaseUntil > this.clock() && (s.sourcePushHeads?.includes(sha) || s.prospectivePush?.token === s.lease && s.prospectivePush.heads.includes(sha)))
         if (sha && s.pr?.head?.sha && s.pr.head.sha !== sha && !pushRefMatch && !pendingHead) continue // unrelated old-head CI cannot wake current head
         let changed = false
-        if (payload.pull_request) changed = this.updatePr(s, payload.pull_request)
+        if (payload.pull_request) {
+          const ownEdit = event === 'pull_request' && payload.action === 'edited'
+            && payload.sender?.type?.toLowerCase() === 'bot' && this.activityAuthors.has(payload.sender.login?.toLowerCase() ?? '')
+          changed = this.updatePr(s, payload.pull_request, ownEdit ? payload.changes : undefined)
+        }
         if (event === 'pull_request' && payload.action === 'synchronize' && s.hostUpdates?.length) this.settleHostUpdate(s, payload)
         const upsert = (map: Record<string, GitHubEvidence>, value: GitHubEvidence | undefined, itemKey?: string) => {
           if (!value) return
@@ -1393,7 +1408,7 @@ export class PullRequestInbox {
         heads.push(head)
       }
       s.prospectivePush = { token: claim.token, heads }
-      if (lineage?.hostOnly && /^[a-f\d]{40}$/i.test(lineage.parent)) this.addHostHead(s, head, lineage.parent)
+      if (lineage?.hostOnly && /^[a-f\d]{40}$/i.test(lineage.parent)) this.addHostHead(s, head, lineage.parent, true)
       s.revision = (s.revision ?? 0) + 1
       await this.put(tx, s)
       return true
@@ -1416,10 +1431,10 @@ export class PullRequestInbox {
       await this.put(tx, s)
     })
   }
-  private addHostHead(s: Snapshot, head: string, parent: string): void {
+  private addHostHead(s: Snapshot, head: string, parent: string, repair = false): void {
     if (s.hostHeads?.some(entry => entry.head === head)) return
     // The newest 64 are enough: each approval needs only the chain since it, and push budgets keep that short.
-    s.hostHeads = [...s.hostHeads ?? [], { head, parent }].slice(-64)
+    s.hostHeads = [...s.hostHeads ?? [], { head, parent, ...repair && { repair: true as const } }].slice(-64)
   }
   /**
    * A webhook head move ends every pending update. Only the host's own move from a registered head carries an
@@ -1455,12 +1470,15 @@ export class PullRequestInbox {
    * Records that a claimed pass started the model, with the exemption that let it run past
    * `budgets.dailyPasses`. It changes no evidence, so the claim stays current.
    */
-  async recordModelPass(claim: Claim, exemption?: string): Promise<number | false> {
+  async recordModelPass(claim: Claim, exemption?: string): Promise<number | false>
+  async recordModelPass(claim: Claim, exemption?: string, observed?: Pick<Snapshot, 'generation' | 'revision'>): Promise<number | false | 'changed'>
+  async recordModelPass(claim: Claim, exemption?: string, observed?: Pick<Snapshot, 'generation' | 'revision'>): Promise<number | false | 'changed'> {
     if (this.budgets.dailyPasses === undefined) return false
     return await this.transaction(async tx => {
       const s = await this.getIn(tx, claim.snapshot.repository, claim.snapshot.number)
       const at = this.clock()
       if (!s || s.lease !== claim.token || s.leaseUntil <= at) return false
+      if (observed && (s.generation !== observed.generation || (s.revision ?? 0) !== (observed.revision ?? 0))) return 'changed'
       s.dailyPassBudget = nextDailyPassBudget(s.dailyPassBudget, at, s.humanFeedbackGeneration, exemption)
       s.revision = (s.revision ?? 0) + 1
       await this.put(tx, s)

@@ -223,3 +223,18 @@ it("preserves NOT NULL on optional existing Auth fields", () => {
   } })
   expect(getSqliteTableConfig(schema.user).columns.find(column => column.name === "role")?.notNull).toBe(true)
 })
+
+it("keeps existing users unbackfilled when adding a nullable unique field", () => {
+  const schema = createAuthSqliteSchema({ additionalFields: { user: { code: { type: "string", unique: true, defaultValue: "default" } } } }, { user: {
+    columns: {}, indexes: [], uniques: [], foreignKeys: [],
+  } })
+  const user = getSqliteTableConfig(schema.user)
+  expect(user.columns.find(column => column.name === "code")).toMatchObject({ default: undefined, notNull: false })
+  expect(user.indexes.find(index => index.config.name === "user_code_uidx")?.config.unique).toBe(true)
+})
+
+it("uses bigint elements for a Postgres number array marked bigint", () => {
+  const schema = createAuthPostgresSchema({ additionalFields: { user: { counters: { type: "number[]", bigint: true } } } })
+  expect(schema.user.counters?.getSQLType()).toBe("bigint")
+  expect(schema.user.counters?.dimensions).toBe(1)
+})

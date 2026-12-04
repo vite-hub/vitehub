@@ -10,7 +10,6 @@ it("gives FORGE_UNSUPPORTED a fix and its own docs page", () => {
 })
 
 it("reports an unknown Forge with its code and fix", async () => {
-  // SAFETY: the test passes a Forge name that the type forbids, as a JavaScript caller can.
   await expect(forgeProvider({ forge: "bitbucket" } as never)).rejects.toMatchObject({
     code: "FORGE_UNSUPPORTED",
     fix: expect.stringContaining("`forgejo`"),

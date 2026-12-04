@@ -1,8 +1,4 @@
 {
   "packages/realtime/src/client.ts": 2,
-  "packages/realtime/src/request.ts": 1,
-  "packages/realtime/test/harness.ts": 1,
-  "packages/realtime/test/live.test.ts": 1,
-  "packages/realtime/test/logs.test.ts": 1,
-  "packages/realtime/test/vite.test.ts": 2
+  "packages/realtime/src/request.ts": 1
 }

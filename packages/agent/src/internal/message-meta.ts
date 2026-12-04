@@ -153,7 +153,6 @@ export async function parseAgentMessageMeta<TRuntimeConfig extends AgentRuntimeC
   }
   if (isRuntimeObject(channel)) invocationContext.set("channel", { ...channel, meta }, { overwrite: true })
   if (isRuntimeObject(chat)) invocationContext.set("chat", { ...chat, meta }, { overwrite: true })
-  // SAFETY: the object-output check above establishes a metadata record.
   const user = isRuntimeObject(channel) ? channel.user : isRuntimeObject(chat) ? chat.user : undefined
   const invoker = withParsedMeta(
     invocationContext.get("invoker"),

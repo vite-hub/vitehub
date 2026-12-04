@@ -14,7 +14,6 @@ const notes = sqliteTable("notes", { id: text("id").primaryKey(), body: text("bo
 function operation(name: string) {
   const found = syncOperations.find(candidate => candidate.name === name)
   if (!found) throw new TypeError(`Missing ${name}`)
-  // SAFETY: the test calls the operation with the input of its schema.
   return found as typeof found & { run: (input: unknown, context: never) => Promise<unknown>, cli: { format: (output: never) => string } }
 }
 
