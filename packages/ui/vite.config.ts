@@ -64,7 +64,6 @@ export default defineConfig({
       highlight: "src/highlight.ts",
       markdown: "src/markdown.ts",
       editor: "src/editor.ts",
-      theme: "src/theme.ts",
       playground: "src/playground.ts",
       "markdown-editor": "src/markdown-editor.ts",
       "message-parts": "src/message-parts.ts",
