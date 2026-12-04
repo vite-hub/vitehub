@@ -4450,6 +4450,10 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: "[vitehub] An emulateModels() scope is already active in this test worker.",
       fix: "Close the active emulator before starting another. Do not use concurrent tests that each call `emulateModels()` in the same worker.",
     },
+    AGENT_EVAL_CHECKLIST_INVALID: {
+      why: "[vitehub] checklistJudge() requires at least one check, and each check id must be unique.",
+      fix: "Give checklistJudge() at least one check, and give each check a different id.",
+    },
     AGENT_EXECUTION_BUDGET_AI_SDK_UNSUPPORTED: {
       why: "[vitehub] Execution budgets require AI SDK wrapLanguageModel support.",
       fix: "Upgrade the `ai` package to a version that exports `wrapLanguageModel`, or turn the execution budget off.",

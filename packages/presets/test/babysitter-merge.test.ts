@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Snapshot } from "../src/babysitter/inbox/store.ts";
-import { approvedIfOutside, directMergeReadiness, feedbackFingerprints, headChecksUnreported, liveMergeReadiness, matchesMergeReviewEvidence, mergeReviewEvidenceKey, resolveBabysitterMerge, snapshotCheckEvidence } from "../src/babysitter/merge.ts";
+import { approvedIfOutside, directMergeReadiness, feedbackFingerprints, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, mergeReviewEvidenceKey, resolveBabysitterMerge, snapshotCheckEvidence } from "../src/babysitter/merge.ts";
 import { directMergeBranchSafety, foldMethod, foldParent, isForkHead, runsOnPush, sameRepositoryBranches, stackRetargetBase } from "../src/babysitter/stack.ts";
 
 const head = "a".repeat(40);
@@ -17,6 +17,24 @@ function snapshot(): Snapshot {
 }
 
 describe("Babysitter merge evidence", () => {
+  it("accepts only conventional commit titles", () => {
+    for (const title of ["fix: keep the row", "feat(ui)!: drop the old menu", "docs(readme): add `pnpm` steps", "chore(deps): update vite to 8"]) expect(isConventionalTitle(title)).toBe(true);
+    for (const title of ["Fix bug", "fix: Keep the row", "fix:keep the row", "feature: add a menu", "fix(): keep the row", undefined]) expect(isConventionalTitle(title)).toBe(false);
+  });
+
+  it("holds a PR whose title is not a conventional commit when the option is on", () => {
+    const s = snapshot();
+    expect(directMergeReadiness(s, "passed").ready).toBe(true);
+    expect(directMergeReadiness(s, "passed", { conventionalTitles: true })).toEqual({ ready: false, reason: "the title is not a conventional commit" });
+    s.pr!.title = "fix: repair the bug";
+    expect(directMergeReadiness(s, "passed", { conventionalTitles: true })).toEqual({ ready: true, head });
+    const live = { ...s.pr, mergeable: true, mergeable_state: "clean", title: "Fix bug" };
+    expect(liveMergeReadiness(live, head, { conventionalTitles: true })).toEqual({ ready: false, reason: "the title is not a conventional commit" });
+    expect(liveMergeReadiness({ ...live, title: "fix: repair the bug" }, head, { conventionalTitles: true }).ready).toBe(true);
+    expect(() => resolveBabysitterMerge({ strategy: "direct", conventionalTitles: "yes" })).toThrow();
+    expect(resolveBabysitterMerge({ strategy: "direct", conventionalTitles: true })).toMatchObject({ mode: "direct", conventionalTitles: true });
+  });
+
   it("compares base repository identity without transport counters or owner metadata", () => {
     const s = snapshot(), original = mergeReviewEvidenceKey(s);
     s.pr!.base!.repo = { ...s.pr!.base!.repo!, pushed_at: "2026-10-08T20:00:00Z", size: 12345, open_issues_count: 20, owner: { login: "acme", avatar_url: "https://example.test/new-avatar" } };

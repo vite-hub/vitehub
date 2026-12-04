@@ -36,6 +36,8 @@ export interface McpEvalRun {
   cases: McpEvalRunCase[]
   usage: McpEvalRunUsage
   toolCalls: number
+  /** The SHA-256 of `results.jsonl`, to match samples to this run even if this file is renamed. */
+  resultsHash?: string
   /** The fewest input tokens of a first model step: the system prompt, the tool list, and the shortest case prompt. */
   fixedTokens?: number
   size?: McpEvalSize

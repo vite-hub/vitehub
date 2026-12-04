@@ -2222,6 +2222,7 @@ describe("agent public types", () => {
     })
 
     const observation: AgentObservation = {
+      messages: [],
       raw: {},
       scenario: "hello",
       text: "ok",
