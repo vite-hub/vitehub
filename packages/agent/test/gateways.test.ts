@@ -40,7 +40,6 @@ describe("gateway presets", () => {
     expect(() => defineAiGateway({ name: "x", baseURL: { codex: "https://proxy" } })).toThrow("needs apiKey or apiKeyEnv")
     expect(() => defineAiGateway({ name: "x", baseURL: { codex: "https://proxy" }, apiKey: "k", headers: { "bad header": "v" } })).toThrow("not a valid HTTP header name")
     expect(() => defineAiGateway({ name: "x", baseURL: { codex: "https://proxy" }, apiKey: "k", headers: { Authorization: "v" } })).toThrow("sets the API key with apiKey")
-    // SAFETY: This fixture supplies an unknown option to test runtime validation.
     expect(() => defineAiGateway({ name: "x", baseURL: { codex: "https://proxy" }, apiKey: "k", url: "https://proxy" } as never)).toThrow("does not support: url")
   })
 })
@@ -142,7 +141,6 @@ describe("gateway Server Env", () => {
     vi.stubEnv("VITEHUB_CLOUDFLARE_ACCESS_CLIENT_ID", "canonical-id")
     vi.stubEnv("CF_ACCESS_CLIENT_SECRET", "secret")
     const resolved = await resolveAgentDriverGateway(cliproxy({ headers: cloudflareAccess() }), "claude-code", context)
-    // An empty canonical value counts as unset, so the vendor key supplies it.
     expect(resolved.environment).toMatchObject({
       ANTHROPIC_AUTH_TOKEN: "vendor-key",
       ANTHROPIC_BASE_URL: "https://canonical.example",
@@ -314,7 +312,6 @@ describe("driver.gateway", () => {
   })
 
   it("is not accepted by model drivers", () => {
-    // SAFETY: This fixture sets a provider-only option on a model Driver to test runtime validation.
     expect(() => defineAgent({ driver: { model: "openai/gpt-5", gateway: vercel() } } as never)).toThrow()
   })
 })

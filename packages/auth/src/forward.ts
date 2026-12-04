@@ -8,12 +8,6 @@ import { forwardSignIns } from "./forward-sign-ins.ts"
 
 import type { BetterAuthPlugin } from "better-auth"
 
-/**
- * Sign-in through a trusted reverse proxy, such as oauth2-proxy, Cloudflare Access, or Tailscale Serve. The proxy
- * sends the person's identity, or a credential for it, in a request header. Auth trusts the header only when `verify`
- * returns an identity, and then signs that identity in as a Better Auth account.
- */
-
 /** The person that `verify` found in the header. Auth links it to a user as a Better Auth account. */
 export interface ForwardedIdentity {
   /** The provider of the account, such as `github` or `cloudflare-access`. */
@@ -106,8 +100,6 @@ export function forwardAuth(options: ForwardAuthOptions): BetterAuthPlugin {
     throw authErrorDiagnostics.AUTH_C0067({ message: "`forwardAuth()` needs a `header` name and a `verify` function. Auth never trusts a forwarded header without `verify`." })
   }
   const { onRefused, verify } = options
-  // The session that this process made for each identity. The browser does not have its cookie when the first
-  // requests come from server code, such as a guard, so later requests reuse the session instead of making another.
   const sessions = new Map<string, { token: string, userId: string, expiresAt: number }>()
   const signIns = new Map<string, Promise<void>>()
 
@@ -115,7 +107,6 @@ export function forwardAuth(options: ForwardAuthOptions): BetterAuthPlugin {
     id: forwardAuthPluginId,
     hooks: {
       before: [{
-        // Signing out ends the Better Auth session; the proxy session stays, so the next request signs in again.
         matcher: context => context.path !== "/sign-out" && nonEmpty(context.headers?.get(header)),
         handler: createAuthMiddleware(async (ctx) => {
           const headers = ctx.headers
@@ -152,7 +143,6 @@ export function forwardAuth(options: ForwardAuthOptions): BetterAuthPlugin {
             }
           }
 
-          // Parallel first requests of one identity wait for each other, so they share one sign-in and one user.
           const previous = signIns.get(key)
           let release = () => {}
           const turn = new Promise<void>((resolve) => { release = resolve })
@@ -187,7 +177,6 @@ export function forwardAuth(options: ForwardAuthOptions): BetterAuthPlugin {
                 throw error
               }
               const { data, error } = result
-              // Better Auth refused the sign-in, for example a database hook or an unverified email of an existing user.
               if (!data) {
                 await onRefused?.({ code: refusalCode(error), identity, headers, ...(ctx.request ? { request: ctx.request } : {}) })
                 deleteSessionCookie(ctx)
@@ -203,7 +192,6 @@ export function forwardAuth(options: ForwardAuthOptions): BetterAuthPlugin {
             for (const [entry, stored] of sessions) if (stored.expiresAt <= now) sessions.delete(entry)
             sessions.set(key, { token: session.session.token, userId: session.session.userId, expiresAt: new Date(session.session.expiresAt).getTime() })
             await setSessionCookie(ctx, session)
-            // The endpoint and the later hooks read the cookie from these same headers, so they see the session now.
             applySetCookies(headers, ctx.responseHeaders?.getSetCookie() ?? [])
           }
           finally {

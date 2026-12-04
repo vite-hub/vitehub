@@ -29,7 +29,6 @@ const runtime = {
   waitUntil: vi.fn(),
 }
 
-// Agents create AI Gateway models with the `createGateway` that `ai` re-exports, so the bundle keeps one gateway copy.
 function mockCreateGateway(createGateway: unknown) {
   vi.doMock("ai", async importOriginal => ({ ...await importOriginal<typeof import("ai")>(), createGateway }))
 }
@@ -180,7 +179,6 @@ describe("Agent model materialization", () => {
       async doGenerate() { return generateResult }
       async doStream() { return { stream: new ReadableStream() } }
     }
-    // SAFETY: This fixture implements the model members materializeAgentModel reads.
     const model = new ClassBackedModel() as AgentModelInput
     const { materializeAgentModel } = await import("../src/internal/agent-model.ts")
 

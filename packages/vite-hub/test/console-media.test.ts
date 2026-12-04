@@ -141,9 +141,7 @@ describe("Console media library", () => {
   it("uploads into a folder without overwriting, and reuses stored bytes", async () => {
     const first = await upload({ file: file("Cover Photo.txt", "one"), folder: "posts" })
     expect(first).toMatchObject({ status: 200, body: { ok: true, value: { duplicate: false, file: { name: "cover-photo.txt", pathname: "posts/cover-photo.txt", url: "/_vitehub/blob/posts/cover-photo.txt" } } } })
-    // Another file with the same name gets its own pathname.
     await expect(upload({ file: file("cover photo.txt", "two"), folder: "posts" })).resolves.toMatchObject({ body: { value: { duplicate: false, file: { pathname: "posts/cover-photo-2.txt" } } } })
-    // The same bytes return the stored file.
     await expect(upload({ file: file("again.txt", "one") })).resolves.toMatchObject({ body: { value: { duplicate: true, file: { pathname: "posts/cover-photo.txt" } } } })
   })
 
@@ -208,7 +206,6 @@ describe("Console media library", () => {
       store: "default",
     })
     await expect(media("list", { folder: "blog-heroes" })).resolves.toMatchObject({ body: { value: { folder: "blog-heroes", folders: [], items: [{ pathname: "blog-heroes/b.txt" }] } } })
-    // Search finds file names in every folder below the listed one.
     await expect(media("list", { search: "B." })).resolves.toMatchObject({ body: { value: { folders: [], items: [{ pathname: "blog-heroes/b.txt" }] } } })
     await expect(media("list", { search: "history" })).resolves.toMatchObject({ body: { value: { items: [] } } })
     await expect(media("info")).resolves.toMatchObject({ body: { value: { access: roles.editor, served: "/_vitehub/blob/", store: "default" } } })
@@ -253,7 +250,6 @@ describe("Console media library", () => {
     installConsoleAccess({ authorize: () => ({ sections: ["kv"] }), mode: "open" })
     await expect(media("list")).resolves.toMatchObject({ status: 403 })
     await expect(upload({ file: file("a.txt", "a") })).resolves.toMatchObject({ status: 403 })
-    // Blob access is not needed: Content users manage media through the Content section.
     installConsoleAccess({ authorize: () => ({ sections: ["content"] }), mode: "open" })
     await expect(media("list")).resolves.toMatchObject({ status: 200 })
     install(["content"])
@@ -276,7 +272,6 @@ describe("Console media library", () => {
       const site = createBlobStorage(createDriver({ base: siteDirectory, driver: "fs" }), "media", { images: false, url: pathname => `/media/${pathname}` })
       installConsoleBlob("/app", { ...storage, store: (name: string) => name === "media" ? site : storage }, ["default", "media"])
       setBlobRuntimeConfig({ images: false, serve: { route: "/media", store: "media" }, store: { base: directory, driver: "fs" }, stores: { default: { base: directory, driver: "fs" }, media: { base: siteDirectory, driver: "fs" } } })
-      // The policy of an app whose private Content store is `default` and whose Media library is `media`.
       installConsoleAccess({ authorize: () => ({ sections: ["content", "comments", "blob:media"] }), mode: "open" })
       await expect(media("info")).resolves.toMatchObject({ body: { value: { served: "/media/", store: "media" } }, status: 200 })
       await expect(upload({ file: file("Hero.txt", "hero"), folder: "guides" })).resolves.toMatchObject({ body: { value: { file: { pathname: "guides/hero.txt", url: "/media/guides/hero.txt" } } }, status: 200 })
@@ -290,7 +285,6 @@ describe("Console media library", () => {
 
   it("rejects cross-site and oversized uploads, and unknown actions", async () => {
     await expect(upload({ file: file("a.txt", "a") }, { origin: "https://evil.example" })).resolves.toMatchObject({ status: 403 })
-    // The body limit of `media.upload` holds a 32 MiB file as base64. A larger body stops before the operation runs.
     const huge = new Request("http://localhost/_vitehub/rpc", { body: operationRpcBody("media.upload", { data: "A".repeat(45 * 1024 * 1024) }), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
     await expect(respond(huge)).resolves.toMatchObject({ body: { code: "CONSOLE_REQUEST_INVALID" }, status: 413 })
     const malformed = new Request("http://localhost/_vitehub/rpc", {

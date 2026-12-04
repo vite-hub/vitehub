@@ -47,7 +47,7 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SCHEDULE_C0007: {
       ...dynamicError,
-      fix: "Write `defineSchedule({ cron, handler })`. Run `npx @vite-hub/codemods define-forms` to rewrite every Schedule.",
+      fix: "Write `defineSchedule({ cron, handler })`.",
     },
     SCHEDULE_R0003: {
       ...dynamicError,

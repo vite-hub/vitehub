@@ -1,4 +1,3 @@
-// Framework-neutral `<picture>` and `<img>` attributes for a media record.
 import { blobBrowserDiagnostics } from "../browser-diagnostics.ts"
 import { defaultResponsiveWidths, focalCropRegion, focalPointToObjectPosition, imageVariantUrl, parseAspectRatio, snapImageSize } from "./variant.ts"
 

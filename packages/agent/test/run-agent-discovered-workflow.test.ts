@@ -18,7 +18,6 @@ afterEach(() => {
   })
 })
 
-/** A host with one discovered Workflow, `hello`. Returns the Workflows that runs start, and whether each brought its own handler. */
 function discoveredWorkflowHost(onStart?: (payload: AgentWorkflowInvocationPayload) => void) {
   const started: Array<{ inline: boolean, name: string }> = []
   setAgentWorkflowRuntimeLoaders({
@@ -30,7 +29,6 @@ function discoveredWorkflowHost(onStart?: (payload: AgentWorkflowInvocationPaylo
     }),
     workflow: async () => ({
       ...await import("@vite-hub/workflow"),
-      // SAFETY: This fixture supplies the Workflow dispatch boundary under test.
       createWorkflow: ((name: string, handler?: unknown) => ({
         name,
         start: async (payload: AgentWorkflowInvocationPayload) => {
@@ -117,7 +115,6 @@ it.each(["constructor", "toString", "__proto__"])("starts an inline Workflow nam
 })
 
 it.each(["@vite-hub/workflow", "@vite-hub/workflow/runtime/state"])("runs a discovered Agent inline when the app does not install %s", async (specifier) => {
-  // The message that Node gives when an optional peer is absent from the deployed app.
   const missing = () => Promise.reject(Object.assign(new Error(`Cannot find package '${specifier}' imported from /app/.output/server/_libs/agent.mjs`), { code: "ERR_MODULE_NOT_FOUND" }))
   setAgentWorkflowRuntimeLoaders({ state: missing, workflow: missing })
   const run = vi.fn(() => "inline")

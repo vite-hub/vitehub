@@ -61,8 +61,6 @@ export async function rerunFailedActions(
       continue;
     }
     try {
-      // Check-run payloads do not contain run_attempt. Read the actual workflow
-      // before requesting a rerun or deciding that a prior rerun has finished.
       const workflowRun = await forge.ci.getRun({ forge: forge.forge, instance: forge.instance, repo, id: String(run.runId) }, { signal });
       const current = v.parse(workflowRunSchema, workflowRun.raw);
       if (current.head_sha !== headSha || current.status !== "completed" || !failed(current)) {
@@ -73,12 +71,7 @@ export async function rerunFailedActions(
         const newerAttempt = hasRuntimeType(previous.runAttempt, "number")
           ? current.run_attempt > previous.runAttempt
           : Date.parse(current.run_started_at) > Number(previous.attemptedAt);
-        // A missed webhook can leave the original failed job in the snapshot.
-        // The idle recovery wake forces hydration; only fresh failed jobs may
-        // reach repair, even when the workflow has already finished its rerun.
         if (!newerAttempt && previous.status === "pending" && now - Number(previous.attemptedAt) >= 120_000) {
-          // An interrupted request with no newer attempt is ambiguous. Keep the
-          // fence and release repair instead of issuing a duplicate POST.
           continue;
         }
         if (!newerAttempt || run.completedAt < Date.parse(current.run_started_at)) {
@@ -90,7 +83,6 @@ export async function rerunFailedActions(
       await inbox.setMeta(metadataKey, { status: "pending", runId: run.runId, headSha, runAttempt: current.run_attempt, attemptedAt: now });
       fenced = true;
       const endpoint = current.conclusion === "cancelled" ? "rerun" : "rerun-failed-jobs";
-      // forges has `ci.rerunFailed()`, but no rerun of a whole run (https://github.com/danielroe/forges/issues/301).
       await forge.request("POST", `/repos/${repository}/actions/runs/${run.runId}/${endpoint}`, { signal });
       posted = true;
       await inbox.setMeta(metadataKey, { status: "succeeded", runId: run.runId, headSha, runAttempt: current.run_attempt, attemptedAt: now });
@@ -99,9 +91,6 @@ export async function rerunFailedActions(
       const reason = error instanceof Error ? error.message : String(error);
       const status = forgeErrorStatus(error);
       const permission = status === 403 || permissionFailure(reason);
-      // A failed reconciliation read must not overwrite a successful POST and
-      // allow another rerun after the retry window.
-      // Server errors leave delivery ambiguous; retain the pre-request fence.
       const rejected = status !== undefined && status >= 400 && status < 500;
       if (!fenced || (!succeeded && !posted && (permission || rejected))) {
         const retryAt = now + (permission ? 15 * 60_000 : 2 * 60_000);

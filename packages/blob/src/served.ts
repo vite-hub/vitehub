@@ -1,6 +1,3 @@
-// The served Blob route of the generated Blob config, readable without loading the Blob runtime. It has no
-// dependencies, so browser code such as `contentHead()` may import it; there it stays empty.
-
 /** Where `blob.serve` serves one Blob Store: its route and, optionally, a public origin. */
 export interface ServedBlobRoute {
   route: string

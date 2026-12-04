@@ -6,7 +6,6 @@ import { promisify } from "node:util";
 import { afterEach, expect, it, vi } from "vitest";
 import { commitGitHubPullRequestWorkspace, prepareGitHubRepairBase } from "../src/github/repair.ts";
 
-// Each case builds and merges real Git repositories, which takes seconds on a loaded host.
 vi.setConfig({ testTimeout: 30_000 });
 const exec = promisify(execFile);
 const roots: string[] = [];
@@ -26,7 +25,6 @@ const write = async (root: string, files: Files) => {
   }
 };
 
-/** A repository whose PR branch `repair` and base branch `main` both changed `base`. */
 async function conflict(base: Files, pr: Files, main: Files, setup?: (root: string) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), "vitehub-host-conflicts-")); roots.push(root);
   await git(root, "init", "-q", "-b", "repair");
@@ -63,7 +61,6 @@ it("merges independent package.json key changes and keeps the file's indentation
 
 it.each([
   ["the same key changed differently", { scripts: { test: "vp test --pr" } }, { scripts: { test: "vp test --main" } }],
-  // Merged key by key these would be independent, but condition order decides which file loads.
   ["export conditions changed on both sides", { exports: { ".": { types: "./a.d.ts", import: "./a.js" } } }, { exports: { ".": { import: "./a.js", default: "./a.cjs" } } }],
   ["an array changed on both sides", { files: ["dist", "pr"] }, { files: ["dist", "main"] }],
 ])("leaves package.json conflicted when %s", async (_, pr, main) => {
@@ -85,7 +82,6 @@ it("leaves a package.json that would be reformatted for the model", async () => 
     { "package.json": '{\n  "name": "a",\n  "version": "1.1.0",\n  "files": ["dist"]\n}\n' },
     { "package.json": '{\n  "name": "b",\n  "version": "1.0.0",\n  "files": ["dist"]\n}\n' },
   );
-  // Git conflicts on the adjacent lines; rewriting the inline array would add unrelated changes.
   expect((await prepareGitHubRepairBase(root, { expectedHead, base, conflicts: noLockfile }))?.remaining).toEqual(["package.json"]);
 });
 
@@ -152,14 +148,12 @@ it("leaves the lockfile conflicted when regeneration drops a resolution only the
   const regenerated: string[] = [];
   const { root, expectedHead, base } = await conflict(
     { "package.json": manifest({ foo: "^1.0.0" }), "pnpm-lock.yaml": lockfile(entry("foo", "^1.0.0", "1.0.0")) },
-    // `pnpm update foo`: the lockfile moves, the manifest does not.
     { "pnpm-lock.yaml": lockfile(entry("foo", "^1.0.0", "1.0.1")) },
     { "package.json": manifest({ foo: "^1.0.0", zed: "^2.0.0" }), "pnpm-lock.yaml": lockfile(entry("foo", "^1.0.0", "1.0.0") + entry("zed", "^2.0.0", "2.0.0")) },
   );
   const conflicted = await git(root, "merge-tree", "--write-tree", "--name-only", expectedHead, base).catch((error: { stdout: string }) => error.stdout);
   expect(conflicted).toContain("pnpm-lock.yaml");
   const result = await prepareGitHubRepairBase(root, { expectedHead, base, conflicts: {
-    // pnpm keeps the base's resolution while it still satisfies the manifest range.
     regenerateLockfile: async target => { regenerated.push(await readFile(join(target, "pnpm-lock.yaml"), "utf8")); return regenerated[0]!; },
   } });
   expect(regenerated).toEqual([lockfile(entry("foo", "^1.0.0", "1.0.0") + entry("zed", "^2.0.0", "2.0.0"))]);
@@ -179,8 +173,6 @@ packages:\n\n  foo@1.0.0:\n    resolution: {integrity: sha512-foo}\n\n  x@1.0.0:
     { "pnpm-lock.yaml": graph("1.0.1") },
     { "pnpm-lock.yaml": graph("1.0.2") },
   );
-  // pnpm keeps the base lockfile's edge: every version is still in the graph and satisfies foo.
-  // Keeping the PR's edge instead would drop the base's choice, so that also needs the model.
   const result = await prepareGitHubRepairBase(root, { expectedHead, base, conflicts: { regenerateLockfile: async target => kept === "base" ? await readFile(join(target, "pnpm-lock.yaml"), "utf8") : graph("1.0.1") } });
   expect(result).toMatchObject({ resolved: [], remaining: ["pnpm-lock.yaml"], lockfile: expect.stringContaining("foo@1.0.0 dependencies x") });
   expect(await readFile(join(root, "pnpm-lock.yaml"), "utf8")).toContain("<<<<<<<");
@@ -269,7 +261,6 @@ it.runIf(pnpm)("regenerates a conflicted pnpm lockfile through the protected ins
   const pkg = (name: string, extra: Record<string, unknown> = {}) => json({ name, version: "1.0.0", private: true, ...extra });
   const workspace = { ".gitignore": "node_modules\n", "package.json": pkg("root"), "pnpm-workspace.yaml": "packages:\n  - packages/*\n", "packages/b/package.json": pkg("b"), "packages/c/package.json": pkg("c"), "packages/d/package.json": pkg("d"), "packages/e/package.json": pkg("e") };
   const lock = async (root: string) => { await exec(pnpm, ["install", "--lockfile-only", "--ignore-scripts"], { cwd: root }); };
-  // package.json merges cleanly in Git; only the lockfile importer entries meet.
   const { root, expectedHead, base } = await conflict(
     { ...workspace, "packages/a/package.json": pkg("a", { dependencies: { d: "workspace:*" }, license: "MIT" }) },
     { "packages/a/package.json": pkg("a", { dependencies: { d: "workspace:*", e: "workspace:*" }, license: "MIT" }) },
@@ -277,7 +268,6 @@ it.runIf(pnpm)("regenerates a conflicted pnpm lockfile through the protected ins
     lock,
   );
   const bin = await mkdtemp(join(tmpdir(), "vitehub-host-conflicts-bin-")); roots.push(bin);
-  // Stands in for Corepack: records the protected arguments, then runs this host's pnpm.
   await writeFile(join(bin, "corepack"), `#!/bin/sh\nprintf '%s\\n' "$@" > "${bin}/args.txt"\nshift\nCOREPACK_HOME="${process.env.COREPACK_HOME ?? join(homedir(), ".cache/node/corepack")}" exec "${pnpm}" "$@"\n`, { mode: 0o755 });
   const previousPath = process.env.PATH;
   let result;

@@ -25,14 +25,8 @@ const googleIssuers = new Set(["https://accounts.google.com", "accounts.google.c
 const requestTimeoutMs = 30_000
 const clockSkewMs = 60_000
 const labelCacheMs = 5 * 60_000
-/**
- * The mailbox lock lasts this long without renewal. A request that the host cancels in the middle of a message, such as a
- * push whose client disconnected, frees the mailbox within about this time.
- */
 const syncLockTtlMs = 60_000
-/** A sync stops after this time by default, below the 15 minute Cloudflare Cron limit. */
 const syncDeadlineMs = 4 * 60_000
-/** A sync that started this long ago and did not finish is stuck. The extra minute lets a stopped sync save its checkpoint. */
 const stuckSyncMs = syncDeadlineMs + 60_000
 const watchRenewalMarginMs = 24 * 60 * 60_000
 const messageFetchConcurrency = 5
@@ -42,8 +36,6 @@ const maxSkippedMessages = 100
 const failingAfterSyncs = 2
 const maxErrorLength = 500
 const gmailWatchLabelIds: readonly string[] = ["INBOX"]
-
-// Gmail API: https://developers.google.com/workspace/gmail/api/reference/rest
 
 /**
  * One Gmail REST request. `path` is relative to `https://gmail.googleapis.com/gmail/v1/users/me/`.
@@ -62,15 +54,12 @@ export interface GmailRequest {
  */
 export type GmailClient = (request: GmailRequest) => Promise<unknown>
 
-/** A Gmail API or Google OAuth HTTP error, with the numeric `status` that a `GmailClient` error has. */
 function gmailRequestError(request: string, status: number, reason?: string) {
   return Object.assign(agentDiagnostics.AGENT_GMAIL_REQUEST_FAILED({ reason, request, status }), { status })
 }
 
-/** Token refresh failures concern the account, including transport and malformed-response errors. */
 function gmailOAuthRefreshError(cause: unknown) {
   if (isRuntimeDiagnostic(cause) && cause.code === "AGENT_GMAIL_OAUTH_REFRESH_FAILED") return cause
-  // Transport failures have no HTTP status.
   const status = gmailErrorStatus(cause) ?? 0
   return Object.assign(agentDiagnostics.AGENT_GMAIL_OAUTH_REFRESH_FAILED({ cause, detail: cause instanceof Error ? cause.message : String(cause), status }), { status })
 }
@@ -111,8 +100,6 @@ export function gmailSettings(namespace: Record<string, unknown>, env: (name: st
   }
   return settings
 }
-
-// Gmail API response shapes. Unknown fields are dropped.
 
 interface GmailApiPart {
   body?: { attachmentId?: string, data?: string, size?: number }
@@ -307,7 +294,6 @@ export interface GmailOAuthCredentials {
   refreshToken: string
 }
 
-// Access tokens stay in process memory. They are not written to the State Adapter.
 const accessTokens = new Map<string, { expiresAt: number, token: Promise<string> }>()
 const oauthClients = new Map<string, GmailClient>()
 
@@ -335,7 +321,6 @@ async function refreshAccessToken(credentials: GmailOAuthCredentials, fetchImpl:
 function accessToken(credentials: GmailOAuthCredentials, fetchImpl: typeof fetch, cacheKey: string, refresh: boolean): Promise<string> {
   const cached = accessTokens.get(cacheKey)
   if (cached && !refresh && cached.expiresAt > Date.now()) return cached.token
-  // Google access tokens last one hour. Refresh a minute early.
   const token = refreshAccessToken(credentials, fetchImpl).catch((error: unknown) => { throw gmailOAuthRefreshError(error) })
   accessTokens.set(cacheKey, { expiresAt: Date.now() + 59 * 60_000, token })
   token.catch(() => {
@@ -373,7 +358,6 @@ export function createGmailOAuthClient(credentials: GmailOAuthCredentials, fetch
       signal: withTimeout(),
     })
     let response = await send(false)
-    // A revoked or expired access token gets one refresh.
     if (response.status === 401) response = await send(true)
     const body = await responseJson(response)
     if (!response.ok) {
@@ -443,8 +427,6 @@ async function gmailRequest<TSchema extends v.GenericSchema>(client: GmailClient
   return parsed.output
 }
 
-// Message mapping
-
 function decodeBase64UrlBytes(data: string): Uint8Array {
   const base64 = data.replaceAll("-", "+").replaceAll("_", "/")
   const binary = atob(base64.padEnd(base64.length + (4 - base64.length % 4) % 4, "="))
@@ -481,16 +463,12 @@ function messageBodyPart(parts: GmailApiPart[]): GmailApiPart | undefined {
 }
 
 const latin1Charsets = new Set(["iso-8859-1", "iso_8859-1", "iso_8859-1:1987", "iso-ir-100", "latin1", "l1", "ibm819", "cp819", "csisolatin1"])
-// ISO-2022-KR is a historical MIME label but is not part of the Encoding Standard.
-// Some runtimes still accept it in TextDecoder, so reject it explicitly and keep
-// the documented UTF-8 fallback consistent across hosts.
 const unsupportedMimeCharsets = new Set(["iso-2022-kr"])
 
 function decodeMimeBody(data: string, charset: string | undefined): string {
   const bytes = decodeBase64UrlBytes(data)
   const normalizedCharset = charset?.trim().toLowerCase()
   if (normalizedCharset && unsupportedMimeCharsets.has(normalizedCharset)) return new TextDecoder().decode(bytes)
-  // MIME ISO-8859-1 keeps C1 bytes; TextDecoder aliases it to Windows-1252.
   if (normalizedCharset && latin1Charsets.has(normalizedCharset)) {
     let text = ""
     for (let start = 0; start < bytes.length; start += 8192) text += String.fromCharCode(...bytes.subarray(start, start + 8192))
@@ -521,7 +499,6 @@ function bodyText(parts: GmailApiPart[], limit: number): string {
     .slice(0, limit)
 }
 
-// Headers that describe transport, not the message. They are long and repeat.
 const omittedHeaders = new Set([
   "arc-authentication-results",
   "arc-message-signature",
@@ -638,7 +615,6 @@ export async function getGmailMessage(client: GmailClient, id: string, bodyLimit
   return await toGmailMessage(client, message, bodyLimit)
 }
 
-/** History labels can be stale. Read current labels without downloading a non-Inbox body. */
 async function getGmailInboxMessage(client: GmailClient, id: string, bodyLimit: number): Promise<GmailMessage | undefined> {
   let metadata: { labelIds?: string[] }
   try {
@@ -653,7 +629,6 @@ async function getGmailInboxMessage(client: GmailClient, id: string, bodyLimit: 
   return metadata.labelIds?.includes("INBOX") ? await getGmailMessage(client, id, bodyLimit) : undefined
 }
 
-/** Reads messages in order with bounded concurrency. Deleted messages are skipped. */
 async function getGmailMessages(client: GmailClient, ids: readonly string[], bodyLimit: number): Promise<GmailMessage[]> {
   const messages: (GmailMessage | undefined)[] = []
   for (let start = 0; start < ids.length; start += messageFetchConcurrency) {
@@ -688,8 +663,6 @@ export function gmailMessagePrompt(message: GmailMessage): string {
   return `${lines.join("\n")}\n\n${message.body || message.snippet}`
 }
 
-// Labels
-
 const labelCaches = new WeakMap<GmailClient, { fetchedAt: number, labels: GmailApiLabel[] }>()
 
 async function listLabels(client: GmailClient, refresh = false): Promise<GmailApiLabel[]> {
@@ -716,7 +689,6 @@ async function createLabel(client: GmailClient, name: string, settings: GmailLab
     return label
   }
   catch (error) {
-    // Another process created the label first.
     if (gmailErrorStatus(error) !== 409) throw error
     const existing = (await listLabels(client, true)).find(label => label.name === name)
     if (!existing) throw error
@@ -724,10 +696,6 @@ async function createLabel(client: GmailClient, name: string, settings: GmailLab
   }
 }
 
-/**
- * Maps label names to IDs. System labels such as `INBOX` and `STARRED` and existing label IDs pass through.
- * A missing label is created only when `labels` declares it.
- */
 async function gmailLabelIds(client: GmailClient, names: readonly string[], declared: Record<string, GmailLabelSettings>): Promise<string[]> {
   const ids: string[] = []
   for (const name of names) {
@@ -755,7 +723,6 @@ export async function modifyGmailMessage(client: GmailClient, id: string, input:
     gmailLabelIds(client, input.addLabels || [], declared),
     gmailLabelIds(client, input.removeLabels || [], declared),
   ])
-  // Gmail accepts at most 100 label IDs in each list of one modify request.
   for (let start = 0; start < Math.max(addLabelIds.length, removeLabelIds.length); start += gmailModifyLabelLimit) {
     const body = { addLabelIds: addLabelIds.slice(start, start + gmailModifyLabelLimit), removeLabelIds: removeLabelIds.slice(start, start + gmailModifyLabelLimit) }
     await client({ body, method: "POST", path: `messages/${encodeURIComponent(id)}/modify` })
@@ -765,8 +732,6 @@ export async function modifyGmailMessage(client: GmailClient, id: string, input:
 export async function trashGmailMessage(client: GmailClient, id: string): Promise<void> {
   await client({ method: "POST", path: `messages/${encodeURIComponent(id)}/trash` })
 }
-
-// Pub/Sub push authentication
 
 const jwkSchema = v.object({ e: v.string(), kid: v.string(), kty: v.literal("RSA"), n: v.string() })
 const jwksSchema = v.object({ keys: v.array(v.looseObject({ kid: v.optional(v.string()), kty: v.optional(v.string()) })) })
@@ -786,7 +751,6 @@ const googleKeyCaches = new WeakMap<typeof fetch, { expiresAt: number, fetchedAt
 
 async function googleKeys(fetchImpl: typeof fetch, refresh: boolean): Promise<GoogleJwk[]> {
   const cached = googleKeyCaches.get(fetchImpl)
-  // Refetch for an unknown key at most once a minute, so forged key IDs cannot flood Google.
   if (cached && (refresh ? Date.now() - cached.fetchedAt < 60_000 : cached.expiresAt > Date.now())) return cached.keys
   const response = await fetchImpl(googleCertsUrl, { signal: withTimeout() })
   const body = await responseJson(response)
@@ -906,8 +870,6 @@ export async function readGmailPush(input: unknown, settings: GmailSettings, fet
   return { emailAddress: parsedNotification.output.emailAddress, historyId: parsedNotification.output.historyId, ok: true }
 }
 
-// Mailbox synchronization
-
 function log(event: string, details: Record<string, unknown>): void {
   console.info(JSON.stringify({ event, scope: "vitehub.channel.gmail", ...details }))
 }
@@ -972,7 +934,6 @@ export async function gmailMailboxHistoryId(client: GmailClient): Promise<string
   return (await gmailRequest(client, profileSchema, { method: "GET", path: "profile" })).historyId
 }
 
-/** Checkpoint of a sync that reads history from the stored cursor. A later sync resumes it. */
 interface GmailSyncProgress {
   historyId: string
   mode: "history" | "recovery"
@@ -983,7 +944,6 @@ interface GmailSyncProgress {
   done: boolean
   pendingIds: string[]
   retryIds: string[]
-  /** Failed attempts of messages that are still retried. */
   attempts?: Record<string, { attempts: number, error: string }>
 }
 
@@ -993,24 +953,16 @@ interface GmailSyncHealth {
   failures: number
 }
 
-/**
- * Everything that a sync reads and writes, in one State value, so a sync with nothing new reads it once and writes it once.
- * Only the holder of the mailbox lock writes it.
- */
 interface GmailMailboxRecord {
-  /** The history cursor: the sync has read the mailbox up to this history ID. */
   historyId?: string
-  /** The address of the mailbox that `historyId` belongs to. */
   mailbox?: string
   health?: GmailSyncHealth
   progress?: GmailSyncProgress
   syncedAt?: string
-  /** Set while a sync runs. A sync keeps the time of an earlier sync that did not finish. */
   syncStartedAt?: string
   watchExpiresAt?: string
 }
 
-/** The record that a sync writes when it ends, whatever the outcome. */
 function finishedRecord(record: GmailMailboxRecord): GmailMailboxRecord {
   const { syncStartedAt: _syncStartedAt, ...finished } = record
   return finished
@@ -1018,14 +970,11 @@ function finishedRecord(record: GmailMailboxRecord): GmailMailboxRecord {
 
 function mailboxKeys(keyPrefix: string) {
   return {
-    /** The cursor before the mailbox record. Read only when the record does not exist yet. */
     legacyCursor: `${keyPrefix}history-id`,
-    /** The checkpoint before the mailbox record. */
     legacyProgress: `${keyPrefix}sync-progress`,
     lock: `${keyPrefix}sync`,
     mailbox: `${keyPrefix}mailbox`,
     pending: `${keyPrefix}sync-pending`,
-    // Keep the growing deduplication snapshot separate from per-message checkpoints.
     seen: `${keyPrefix}sync-seen-ids`,
     skipped: `${keyPrefix}sync-skipped`,
   }
@@ -1033,16 +982,11 @@ function mailboxKeys(keyPrefix: string) {
 
 type GmailMailboxKeys = ReturnType<typeof mailboxKeys>
 
-/** Mailbox State with the lease-fenced writes that the sync needs. */
 function mailboxState(binding: AgentChannelStateBinding): AtomicAgentStateLockAdapter {
   const atomic = requireAtomicAgentStateLock(binding.state)
   return requireAtomicAgentStateLock(atomic.forCacheLocks?.() ?? atomic)
 }
 
-/**
- * Reads the mailbox record. A record of another mailbox reads as empty. Without a record, it reads the cursor and the
- * checkpoint of earlier versions, so failed messages that wait for a retry are not lost on upgrade.
- */
 async function readMailboxRecord(
   state: AtomicAgentStateLockAdapter,
   keys: GmailMailboxKeys,
@@ -1072,24 +1016,20 @@ export function isGmailNotificationCovered(cursors: ReadonlyMap<string, string>,
   return known !== undefined && !isNewerHistoryId(historyId, known)
 }
 
-/** Gmail history IDs are decimal integers that only grow. */
 function isNewerHistoryId(historyId: string, cursor: string): boolean {
   return BigInt(historyId) > BigInt(cursor)
 }
 
-/** Redacted and capped provider or sync error text. */
 function failureText(error: unknown): string {
   return redactCredentialText(error instanceof Error ? error.message : String(error)).slice(0, maxErrorLength)
 }
 
-/** Authentication and rate limit errors concern the account, not the message, so they do not count as attempts. */
 function isMessageFailure(error: unknown): boolean {
   if (isRuntimeDiagnostic(error) && (error.code === "AGENT_GMAIL_OAUTH_REFRESH_FAILED" || error.code === "AGENT_GMAIL_CONNECTION_FAILED")) return false
   const status = gmailErrorStatus(error)
   return status !== 401 && status !== 403 && status !== 429
 }
 
-/** Changes the skipped list under its own lock, so a replay and a sync cannot lose each other's writes. */
 async function updateSkippedMessages(
   state: AtomicAgentStateLockAdapter,
   keyPrefix: string,
@@ -1138,24 +1078,16 @@ export async function clearGmailSkippedMessages(binding: AgentChannelStateBindin
     skipped.some(message => remove.has(message.id)) ? skipped.filter(message => !remove.has(message.id)) : skipped)
 }
 
-/** The mailbox record of the lock holder. Every write is fenced by the mailbox lease. */
 interface MailboxLease {
-  /** Throws when the lease renewal failed, before the sync starts work that a successor could repeat. */
   assertOwner: () => void
   keys: GmailMailboxKeys
-  /** Whether the time budget of this sync is used. */
   pastDeadline: () => boolean
-  /** The record as this holder last read or wrote it. */
   record: GmailMailboxRecord
   state: AtomicAgentStateLockAdapter
   write: (record: GmailMailboxRecord, mutations?: readonly AgentStateCacheMutation[]) => Promise<void>
   finish: (record: GmailMailboxRecord, mutations?: readonly AgentStateCacheMutation[]) => void
 }
 
-/**
- * `current`: the notification is not newer than the cursor, so the sync read nothing.
- * `stopped`: the sync used its time budget and saved a checkpoint for the next sync.
- */
 type MailboxSyncOutcome = "advanced" | "current" | "resumed" | "retrying" | "stopped"
 
 async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, notification: string | undefined): Promise<MailboxSyncOutcome> {
@@ -1165,7 +1097,6 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
   const record = lease.record
   const cursor = record.historyId
   if (notification !== undefined && cursor && !isNewerHistoryId(notification, cursor)) return "current"
-  // Record the start before the first Gmail request, which can hang, so status can report a sync that does not finish.
   if (!record.syncStartedAt) await lease.write({ ...record, syncStartedAt: new Date().toISOString() })
   if (!cursor) {
     const historyId = typeof sync.notificationHistoryId === "string" ? sync.notificationHistoryId : await sync.notificationHistoryId()
@@ -1178,14 +1109,12 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
     historyId: cursor, mode: "history", pageLoaded: false, done: false, pendingIds: [], retryIds: [],
   }
   const seen = new Set(resumable ? await state.get<string[]>(keys.seen) ?? [] : [])
-  // A checkpoint is valid only with the seen IDs of the same sync, so the first checkpoint writes them too.
   let seenStored = resumable
   const save = async (next: GmailSyncProgress, saveSeen = false): Promise<void> => {
     await lease.write({ ...lease.record, progress: next }, saveSeen || !seenStored ? [{ key: keys.seen, type: "set", value: [...seen] }] : [])
     seenStored = true
     progress = next
   }
-  /** Saves the checkpoint and ends the sync when its time budget is used. The next push or poll continues. */
   const stop = async (): Promise<MailboxSyncOutcome> => {
     await lease.write({ ...finishedRecord(lease.record), progress }, seenStored ? [] : [{ key: keys.seen, type: "set", value: [...seen] }])
     log("sync.stopped", { pendingIds: progress.pendingIds.length })
@@ -1199,10 +1128,6 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
     return true
   }
 
-  /**
-   * Settles one message. A failure is retried on later syncs until the message has failed `maxAttempts` times.
-   * Then the message is recorded as skipped, so the cursor can advance past it. Returns whether it will be retried.
-   */
   const settle = async (id: string, failure: string | undefined, dispatched: boolean): Promise<boolean> => {
     const { [id]: previous, ...attempts } = progress.attempts ?? {}
     const count = (previous?.attempts ?? 0) + 1
@@ -1214,7 +1139,6 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
         [{ attempts: count, error: failure, id, skippedAt }, ...skipped.filter(message => message.id !== id)].slice(0, maxSkippedMessages))
       log("message.skipped", { attempts: count, error: failure, id })
     }
-    // A fetch failure keeps the message pending, so the next sync checks its Inbox label again.
     const pending = retry && !dispatched
     await save({
       ...progress,
@@ -1224,7 +1148,6 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
     })
     return retry
   }
-  /** Returns `false` when the time budget stopped it before every message settled. */
   const dispatchMessageIds = async (ids: readonly string[], retrying = false): Promise<boolean> => {
     for (let start = 0; start < ids.length; start += messageFetchConcurrency) {
       if (lease.pastDeadline()) return false
@@ -1237,19 +1160,15 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
         const result = fetched[index]!
         if (result.status === "rejected") {
           if (!isMessageFailure(result.reason)) throw result.reason
-          // The sync stops so that the cursor stays. Later syncs retry the message until it is skipped.
           if (await settle(id, failureText(result.reason), false)) throw result.reason
           continue
         }
         const message = result.value
         let failure: string | undefined
         if (message && (retrying || message.labelIds.includes("INBOX"))) {
-          // The unsettled messages stay pending, so the next sync reads them again.
           if (lease.pastDeadline()) return false
           lease.assertOwner()
           const dispatched = await sync.dispatch([message])
-          // A terminal journal entry deduplicates dispatch without recovering the failed message.
-          // Driver errors may echo the email, so keep them out of Channel State and status.
           if (dispatched.failed > 0 || dispatched.items.some(item => item.reason === "existing" && item.invocationStatus === "failed")) failure = "The Invocation failed."
         }
         await settle(id, failure, true)
@@ -1257,7 +1176,6 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
     }
     return true
   }
-  // Only failures from an earlier attempt are retried in this pass.
   if (!await dispatchMessageIds(progress.retryIds, true)) return await stop()
   while (!progress.done) {
     if (!progress.pageLoaded) {
@@ -1267,7 +1185,6 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
       let nextPageToken: string | undefined
       let historyId = progress.historyId
       if (progress.mode === "history") {
-        // Only an expired history request triggers recovery, not a dispatch failure.
         const page = await gmailRequest(client, historyListSchema, {
           method: "GET", path: "history",
           query: { historyTypes: ["messageAdded"], pageToken: progress.pageToken, startHistoryId: cursor },
@@ -1279,7 +1196,6 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
         if (page === null) continue
         if (!page) {
           const profile = await gmailRequest(client, profileSchema, { method: "GET", path: "profile" })
-          // Handler label changes must not remove messages from the paginated search.
           await save({
             ...progress, mode: "recovery", historyId: profile.historyId,
             query: `after:${Math.floor((Date.now() - 2 * 24 * 60 * 60 * 1000) / 1000)}`,
@@ -1307,14 +1223,11 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
         return true
       })
       const loaded = { ...progress, historyId, nextPageToken, pendingIds, pageLoaded: true }
-      // Save enumeration before body fetches, which can exceed one worker's time window.
-      // A page without new messages needs no checkpoint: a resumed sync lists it again.
       if (pendingIds.length) await save(loaded, true)
       else progress = loaded
     }
     if (!await dispatchMessageIds(progress.pendingIds)) return await stop()
     const next = { ...progress, pageToken: progress.nextPageToken, nextPageToken: undefined, pageLoaded: false, done: !progress.nextPageToken }
-    // The last page without retries goes straight to the cursor write below.
     if (next.done && !next.retryIds.length) progress = next
     else await save(next)
   }
@@ -1323,7 +1236,6 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
     return "retrying"
   }
   if (progress.mode === "recovery") log("history.expired", { historyId: cursor, recovered: seen.size })
-  // Completion, health, and checkpoint cleanup commit in one write, only while this worker owns the mailbox lease.
   lease.finish(
     { historyId: progress.historyId, syncedAt: new Date().toISOString(), ...(lease.record.watchExpiresAt ? { watchExpiresAt: lease.record.watchExpiresAt } : {}) },
     seenStored ? [{ key: keys.seen, type: "delete" }] : [],
@@ -1345,7 +1257,6 @@ export interface GmailMailboxSyncResult {
  * and the lock holder runs once more, so overlapping notifications never read the same history twice.
  */
 export async function syncGmailMailbox(sync: GmailMailboxSync): Promise<GmailMailboxSyncResult> {
-  // One time budget for this call, including the extra syncs for pending notifications.
   const deadline = Date.now() + (sync.deadlineMs ?? syncDeadlineMs)
   const pastDeadline = () => Date.now() >= deadline
   const keyPrefix = sync.state.keyPrefix
@@ -1354,7 +1265,6 @@ export async function syncGmailMailbox(sync: GmailMailboxSync): Promise<GmailMai
   const notification = typeof sync.notificationHistoryId === "string" ? sync.notificationHistoryId : undefined
   const cacheKey = cursorCacheKey(keyPrefix, sync.mailbox)
   if (notification !== undefined) {
-    // Cursors of one mailbox only move forward, so a remembered cursor is a lower bound of the stored one.
     let known = sync.cursors?.get(cacheKey)
     if (known === undefined) {
       known = (await readMailboxRecord(state, keys, sync.mailbox)).record.historyId
@@ -1368,20 +1278,16 @@ export async function syncGmailMailbox(sync: GmailMailboxSync): Promise<GmailMai
     return lock ? { lock, stored: { record: (values[0] ?? null) as GmailMailboxRecord | null } } : undefined
   }
   let acquired = await acquire(false)
-  // The lock holder clears the pending mark before it reads history. Only a holder that saw a mark has one to clear.
   let clearPending = false
   if (!acquired) {
     await state.set(keys.pending, true)
-    // The holder may have released the lock before it saw the pending mark.
     acquired = await acquire(true)
     if (!acquired) {
       if (sync.throwOnDispatchFailure) throw agentDiagnostics.AGENT_GMAIL_SYNC_BUSY()
-      // The holder reads once more. The caller still learns that no sync covered this notification yet.
       return { finished: false }
     }
     clearPending = true
   }
-  // Work that waits for the next sync: a checkpoint, newer history, or a pending notification.
   let unfinished = false
   const failures: unknown[] = []
   let watchFailure: unknown
@@ -1428,7 +1334,6 @@ export async function syncGmailMailbox(sync: GmailMailboxSync): Promise<GmailMai
     }
     let renewalTask = Promise.resolve()
     const timer = setInterval(() => {
-      // A sync that hangs past its deadline is not renewed, so it loses the lease one TTL later and its late writes fail.
       if (pastDeadline()) return
       renewalTask = renewalTask.then(async () => {
         if (ownershipLost || !await state.extendLock(heldLock, syncLockTtlMs)) ownershipLost = true
@@ -1441,13 +1346,10 @@ export async function syncGmailMailbox(sync: GmailMailboxSync): Promise<GmailMai
       legacy = read.legacy
       lease.record = read.record
       recordRead = true
-      // Keep the matching checkpoint and its existing seen-ID snapshot before dispatching retries.
       if (legacy) await lease.write(lease.record)
       do {
-        // A holder that cleared a pending mark reads history for a notification that it has not seen.
         outcome = await syncMailboxOnce(sync, lease, first && !clearPending ? notification : undefined)
       } while (outcome === "resumed" && !pastDeadline())
-      // A resumed checkpoint can end before the newest history.
       if (outcome === "stopped" || outcome === "resumed") unfinished = true
       if (outcome !== "stopped" && sync.topic && (!lease.record.watchExpiresAt || Date.parse(lease.record.watchExpiresAt) - Date.now() <= watchRenewalMarginMs)) {
         if (finishing) await lease.write(lease.record)
@@ -1465,7 +1367,6 @@ export async function syncGmailMailbox(sync: GmailMailboxSync): Promise<GmailMai
       failures.push(error)
     }
     finally {
-      // Persist this owner's outcome before a successor can acquire the lease, and fence a delayed write after lease loss.
       const failure = failures.length > previousFailures ? failureText(failures.at(-1)) : outcome === "retrying" ? "Messages failed and will be retried on the next sync." : undefined
       if (failure !== undefined) {
         await (async () => {
@@ -1488,7 +1389,6 @@ export async function syncGmailMailbox(sync: GmailMailboxSync): Promise<GmailMai
     }
     if (pendingMark === null) break
     if (pastDeadline()) {
-      // The pending notification waits for the next push or poll.
       unfinished = true
       break
     }
@@ -1511,14 +1411,9 @@ async function startGmailWatch(client: GmailClient, topic: string): Promise<{ ex
   return { expiration: new Date(Number(watch.expiration)).toISOString(), historyId: watch.historyId }
 }
 
-// History Collection
-
 const historyQuerySchema = v.object({
-  /** Gmail message IDs to read instead of a search, such as the IDs that `vitehub channels status` lists as skipped. */
   ids: v.optional(v.array(v.pipe(v.string(), v.minLength(1)))),
-  /** Gmail label IDs that every message must have. */
   labelIds: v.optional(v.array(v.string())),
-  /** Gmail search query, such as `in:inbox newer_than:7d`. */
   query: v.optional(v.string(), "in:inbox"),
 })
 
@@ -1534,7 +1429,6 @@ export function gmailHistoryCollection(
       const query = v.parse(historyQuerySchema, options.query)
       const client = await resolveClient()
       if (query.ids) {
-        // The cursor of an ID list is the offset of its next ID.
         const ids = [...new Set(query.ids)]
         let start = options.cursor === undefined ? 0 : Number(options.cursor)
         if (options.cursor !== undefined && !(Number.isSafeInteger(start) && start > 0 && start < ids.length)) throw agentDiagnostics.AGENT_R0936({ message: "[vitehub] Invalid Gmail history cursor." })
@@ -1577,8 +1471,6 @@ export function gmailHistoryCollection(
   }
 }
 
-// Channel sync: managed labels and the watch
-
 function labelNeedsUpdate(label: GmailApiLabel, settings: GmailLabelSettings): boolean {
   const colorChanged = settings.color !== undefined
     && (label.color?.textColor.toLowerCase() !== settings.color.textColor || label.color?.backgroundColor.toLowerCase() !== settings.color.backgroundColor)
@@ -1587,10 +1479,6 @@ function labelNeedsUpdate(label: GmailApiLabel, settings: GmailLabelSettings): b
     || (label.messageListVisibility ?? "show") !== (settings.messageListVisibility ?? "show")
 }
 
-/**
- * User labels that the Channel does not declare and that Gmail still lists in the sidebar.
- * Parents of declared nested labels such as `GitHub` for `GitHub/Bots` stay visible, so the nested label stays reachable.
- */
 function unmanagedVisibleLabels(labels: readonly GmailApiLabel[], declared: Record<string, GmailLabelSettings>): GmailApiLabel[] {
   const names = Object.keys(declared)
   return labels.filter(label => label.type === "user"
@@ -1610,7 +1498,6 @@ async function planLabels(client: GmailClient, declared: Record<string, GmailLab
       create.push(name)
       continue
     }
-    // labels.list omits color; fetch full state only when the declaration manages it.
     if (settings.color) label = await gmailRequest(client, labelSchema, { method: "GET", path: `labels/${encodeURIComponent(label.id)}` })
     current[name] = {
       ...(label.color ? { color: label.color } : {}),
@@ -1644,7 +1531,6 @@ export function createGmailChannelSyncProvider(options: GmailSyncProviderOptions
     resourceKey: options.resourceKey,
     async apply(_plan, fetchImpl) {
       const client = options.client(fetchImpl)
-      // Plan again: labels may have changed since the reviewed plan.
       const { create, hide, update } = await planLabels(client, options.labels, hideUnmanaged)
       for (const name of create) await createLabel(client, name, options.labels[name])
       for (const { id, name } of update) {

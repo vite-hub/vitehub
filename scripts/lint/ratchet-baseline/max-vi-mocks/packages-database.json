@@ -1,0 +1,17 @@
+{
+  "packages/database/test/cli-export.test.ts": 2,
+  "packages/database/test/connect.test.ts": 1,
+  "packages/database/test/drizzle-postgres-tls.test.ts": 1,
+  "packages/database/test/idempotency.test.ts": 2,
+  "packages/database/test/leases.test.ts": 2,
+  "packages/database/test/libsql-startup.test.ts": 1,
+  "packages/database/test/node-postgres.test.ts": 2,
+  "packages/database/test/nuxt.test.ts": 2,
+  "packages/database/test/postgres.test.ts": 2,
+  "packages/database/test/schema-tables-retry.test.ts": 1,
+  "packages/database/test/test-mode.test.ts": 1,
+  "packages/database/test/vite-generation.test.ts": 1,
+  "packages/database/test/web-container.test.ts": 1,
+  "packages/database/test/workspace-store-database.test.ts": 1,
+  "packages/database/test/workspace-store-postgres.test.ts": 2
+}

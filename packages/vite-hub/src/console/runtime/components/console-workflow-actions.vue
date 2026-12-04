@@ -12,13 +12,9 @@ import Icon from "./console-icon.vue";
 import ConsoleSection from "./console-section.vue";
 
 const props = defineProps<{
-  /** Console route that runs the `workflow.*` operations. */
   base: string;
-  /** `workflow.resume` is registered for this access. Without it the page hides Resume. */
   canResume: boolean;
-  /** `workflow.start` is registered for this access. Without it the page hides Start. */
   canStart: boolean;
-  /** Name of the selected Workflow Definition. */
   workflow: string;
 }>();
 

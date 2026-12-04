@@ -46,7 +46,6 @@ test('one invalid row does not stop claims, wait evaluation or the summary', asy
   assert.deepEqual((await inbox.claim(2)).map(claim => claim.snapshot.number), [8])
   assert.deepEqual(await inbox.waitsToEvaluate(true, true), [])
   await inbox.recoverLeases()
-  // Each invalid row is reported once per process, not on every reconcile.
   assert.deepEqual(invalid, [{ repository, number: 7 }])
 })
 
@@ -377,7 +376,6 @@ test('a pass whose wait loses to a new event on the same head still uses the no-
   for (let index = 0; index < 3; index++) {
     const [claim] = await inbox.claim(1)
     assert.ok(claim, `pass ${index + 1} is claimed`)
-    // A check finishes while the pass runs, so its wait no longer matches the stored generation.
     await inbox.ingest(`check-${index}`, 'check_run', { repository: { full_name: repository }, action: 'completed',
       check_run: { id: 100 + index, name: 'lint', head_sha: 'a', status: 'completed', conclusion: 'success', app: { id: 1 }, pull_requests: [{ number: 7 }] } })
     assert.equal(await inbox.finish(claim, { text: 'Needs a maintainer', progress: { kind: 'no-progress' }, wait: { kind: 'external', reason: 'Needs a maintainer', evidenceKey: 'maintainer' } }), false)
@@ -389,7 +387,6 @@ test('a pass whose wait loses to a new event on the same head still uses the no-
 })
 
 test('an exhausted head waits three hours, then gets one more pass without a person', async t => {
-  // 2026-10-19: exhausted heads waited for a person to push until someone noticed.
   let now = Date.UTC(2026, 9, 19)
   const inbox = new PullRequestInbox({ path: ':memory:', repositories: [repository], budgets: { noProgress: 3 }, clock: () => now })
   t.onTestFinished(() => inbox.close())
@@ -436,7 +433,6 @@ test('a new merge conflict gives an exhausted head one more pass, once', async t
   assert.deepEqual(claim.snapshot.progressBudget?.grants, ['conflict'])
   await inbox.finish(claim, { text: 'Conflict needs a person', progress: { kind: 'no-progress' } })
   assert.equal((await inbox.get(repository, 7))?.progressBudget?.exhausted, true)
-  // The conflict clears and returns on the same head: the grant is spent.
   await inbox.seed(repository, { ...pr(), mergeable: true, mergeable_state: 'clean' })
   await inbox.seed(repository, { ...pr(), mergeable: false, mergeable_state: 'dirty' })
   assert.equal((await inbox.claim(1)).length, 0)
@@ -467,14 +463,12 @@ test('counts each review-driven push once and shows the count in the summary', a
     assert.ok(await inbox.finish(claim, { text: 'done', progress }))
   }
   await pass(1, { kind: 'verified', evidence: 'push:b', reviewDriven: true })
-  // The same push receipt recorded again, and a conflict or CI repair push, do not count.
   await pass(2, { kind: 'verified', evidence: 'push:b', reviewDriven: true })
   await pass(3, { kind: 'verified', evidence: 'push:c' })
   assert.deepEqual((await inbox.get(repository, 7))?.reviewPushBudget, { count: 1, heads: ['b', 'c'] })
   await pass(4, { kind: 'verified', evidence: 'push:d', reviewDriven: true })
   const [summary] = await inbox.summary()
   assert.deepEqual(summary?.reviewPushBudget, { count: 2, heads: ['b', 'c', 'd'] })
-  // After the budget is spent, a model pass on the head someone else pushed handles that head once.
   await pass(5, { kind: 'no-progress' })
   assert.deepEqual((await inbox.get(repository, 7))?.reviewPushBudget, { count: 2, heads: ['b', 'c', 'd', 'a'] })
 })
@@ -492,16 +486,13 @@ test('settles automated review after minorReviewRounds heads in a row with nothi
     assert.ok(await inbox.finish(claim, { text: 'done', progress: { kind: 'no-progress' } }))
   }
   await pass(1, 'a', 'P2')
-  // A P0 or P1 starts the count again.
   await pass(2, 'b', 'P1')
   await pass(3, 'c', 'none')
   assert.deepEqual((await inbox.get(repository, 7))?.reviewPushBudget, { count: 0, heads: [], minorHeads: ['c'] })
-  // The same head assessed again is not a second round.
   await pass(4, 'c', 'P2')
   assert.equal((await inbox.get(repository, 7))?.reviewPushBudget?.count, 0)
   await pass(5, 'd', 'P2')
   assert.deepEqual((await inbox.get(repository, 7))?.reviewPushBudget, { count: 3, heads: ['d'], minorHeads: ['c', 'd'] })
-  // A later push keeps the record.
   await wake(inbox, 6)
   const [claim] = await inbox.claim(1)
   assert.ok(await inbox.finish(claim!, { text: 'done', progress: { kind: 'verified', evidence: 'push:e', reviewDriven: true } }))
@@ -538,18 +529,15 @@ test('records model passes in a rolling 24-hour window with the exemptions they 
   const first = Date.parse('2026-10-19T00:00:00Z')
   assert.deepEqual((await inbox.get(repository, 7))?.dailyPassBudget, { passes: [first, now], exemptions: ['required-failure:a'] })
   assert.deepEqual((await inbox.summary())[0]?.dailyPassBudget?.passes, [first, now])
-  // The budget is spent until the oldest pass leaves the window.
   assert.equal(dailyPassResumeAt((await inbox.get(repository, 7))?.dailyPassBudget, 2, now), first + 24 * 60 * 60_000)
   assert.equal(dailyPassResumeAt((await inbox.get(repository, 7))?.dailyPassBudget, 3, now), undefined)
   now = first + 24 * 60 * 60_000 + 1
   assert.equal(dailyPassResumeAt((await inbox.get(repository, 7))?.dailyPassBudget, 2, now), undefined)
-  // The first claim's lease expired meanwhile, so a new claim records the pass.
   assert.equal(await inbox.recordModelPass(claim!), false)
   await inbox.recoverLeases()
   const [next] = await inbox.claim(1)
   assert.ok(await inbox.recordModelPass(next!))
   assert.deepEqual((await inbox.get(repository, 7))?.dailyPassBudget?.passes, [first + 60 * 60_000, now])
-  // Another claim's lease cannot record a pass.
   assert.equal(await inbox.recordModelPass({ ...next!, token: 'other' }), false)
 })
 
@@ -560,6 +548,46 @@ test('lists a daily budget park with the time it resumes', async t => {
   const resumeAt = Date.parse('2026-10-20T00:00:00Z')
   assert.ok(await inbox.finish(claim!, { text: 'Daily pass budget spent.', wait: { reason: 'daily-pass-budget', evidenceKey: 'k', retryAt: resumeAt } }))
   assert.deepEqual(budgetParks(await inbox.summary()), [{ repository, number: 7, budget: 'daily-pass-budget', reason: 'Daily pass budget spent.', resumeAt: '2026-10-20T00:00:00.000Z' }])
+})
+
+test('does not charge a model pass against stale budget admission', async t => {
+  const inbox = new PullRequestInbox({ path: ':memory:', repositories: [repository], budgets: { dailyPasses: 1 }, priorityLabels: ['urgent'] })
+  t.onTestFinished(() => inbox.close())
+  await inbox.seed(repository, { ...pr(), labels: ['urgent'] })
+  const [claim] = await inbox.claim(1)
+  assert.ok(claim)
+  assert.equal(inbox.isPriority(claim.snapshot.pr), true)
+  await inbox.ingest('unlabel', 'pull_request', { repository: { full_name: repository }, action: 'unlabeled', pull_request: { ...pr(), labels: [] } })
+  assert.equal(await inbox.recordModelPass(claim, undefined, claim.snapshot), 'changed')
+  const current = await inbox.get(repository, 7)
+  assert.ok(current)
+  assert.equal(inbox.isPriority(current.pr), false)
+  assert.equal(current.dailyPassBudget, undefined)
+  assert.equal(typeof await inbox.recordModelPass(claim, undefined, current), 'number')
+})
+
+test('tracks external metadata edits separately from the verified App edits', async t => {
+  const inbox = new PullRequestInbox({ path: ':memory:', repositories: [repository], activityAuthors: ['repair[bot]'] })
+  t.onTestFinished(() => inbox.close())
+  await inbox.seed(repository, { ...pr(), body: 'Original', title: 'Title' })
+  const edit = (body: string, from: string, sender: { login: string, type: string }, title = 'Title') => inbox.ingest(body, 'pull_request', {
+    repository: { full_name: repository }, action: 'edited', sender, changes: { body: { from } }, pull_request: { ...pr(), body, title },
+  })
+  const bot = { login: 'repair[bot]', type: 'Bot' }
+  await edit('First', 'Original', bot)
+  const first = await inbox.get(repository, 7)
+  assert.ok(first)
+  assert.equal(first.metadataEdits?.body?.generation, first.generation)
+  assert.ok(first.metadataEdits?.body?.externalGeneration !== first.generation)
+  await edit('Second', 'First', { login: 'maintainer', type: 'User' })
+  const second = await inbox.get(repository, 7)
+  assert.ok(second)
+  assert.equal(second.metadataEdits?.body?.externalGeneration, second.generation)
+  await edit('Third', 'Second', bot, 'External title')
+  const third = await inbox.get(repository, 7)
+  assert.ok(third)
+  assert.equal(third.metadataEdits?.body?.externalGeneration, second.generation)
+  assert.equal(third.metadataEdits?.title?.externalGeneration, third.generation)
 })
 
 test('gives back a pass and its exemption that the provider failed', async t => {
@@ -586,9 +614,7 @@ test('lets a PR push past its daily push budget only for conflicts, priority and
   assert.deepEqual(repairPushAllowance(five, 5, state), { allowed: false, count: 5, nextAt: five[0]! + 24 * hour })
   assert.deepEqual(repairPushAllowance(five, 5, { ...state, conflicted: true }), { allowed: true, count: 5 })
   assert.deepEqual(repairPushAllowance([...five, now - hour], 5, { ...state, requiredChecks: 'unknown', priority: true }), { allowed: true, count: 6 })
-  // Failing required checks still get one push every two hours.
   assert.deepEqual(repairPushAllowance(five, 5, { ...state, requiredChecks: 'failed' }), { allowed: true, count: 5, spaced: true })
   assert.deepEqual(repairPushAllowance([...five, now - hour], 5, { ...state, requiredChecks: 'failed' }), { allowed: false, count: 6, nextAt: now + hour })
-  // Pushes older than a day do not count.
   assert.deepEqual(repairPushAllowance([now - 25 * hour, ...five.slice(1)], 5, state), { allowed: true, count: 4 })
 })

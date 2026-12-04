@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest"
 
 import { connectGitHubRepository } from "../src/providers/github/shared.ts"
 
-// The Forge provider fails to load once, as an import can fail when a dependency is reinstalled during development.
 const forge = vi.hoisted(() => ({ failures: 1 }))
 
 vi.mock("@vite-hub/forge", async (importOriginal) => {

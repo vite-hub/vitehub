@@ -1,8 +1,5 @@
 <script setup lang="ts">
-// `::product-features` is the feature list of a product landing page. Its default slot holds
-// `:::product-feature-item` entries: one claim, one sentence, one link. No code: the hero carries the code.
 defineProps<{
-  /** Optional heading above the list. */
   title?: string
 }>()
 </script>

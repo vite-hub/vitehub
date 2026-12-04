@@ -11,7 +11,6 @@ interface PageEvents {
   removeEventListener(type: string, listener: PageListener): void
 }
 
-// The Console helpers compile without DOM types, so the page is read through the few members presence uses.
 // SAFETY: The Console runs in a browser, where `window` and `document` have these members.
 const page = globalThis as unknown as PageEvents & { document: PageEvents & { visibilityState: string } }
 
@@ -19,7 +18,6 @@ function hidden(): boolean {
   return page.document.visibilityState === "hidden"
 }
 
-/** One token per page load: two tabs of one person are two sessions, and a reload starts a new one. */
 function tabToken(): string {
   const random = globalThis.crypto?.randomUUID?.()
   return random ?? `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
@@ -121,7 +119,6 @@ export function useConsoleDocumentPresence(options: {
       if (result.editing) mode.value = "editing"
       return
     }
-    // The live room of this document holds the lease for this tab too.
     const other = result.holder && !result.holder.self && !(live() && result.holder.kind === "live") ? result.holder : undefined
     if (result.editing) {
       mode.value = "editing"
@@ -133,9 +130,7 @@ export function useConsoleDocumentPresence(options: {
       else if (mode.value === "left") mode.value = "blocked"
     }
     else if (mode.value === "blocked" || mode.value === "taken") mode.value = "left"
-    // An idle or expired lease lapsed: the next edit claims it again.
     else if (mode.value === "editing") mode.value = "free"
-    // A held document opens with the dialog, so a writer decides before typing.
     if (!opened) {
       opened = true
       if (other && options.canWrite()) {
@@ -158,7 +153,6 @@ export function useConsoleDocumentPresence(options: {
 
   async function report(): Promise<void> {
     const idle = mode.value === "editing" && Date.now() - lastInput > consolePresenceTimings.idle
-    // After 15 minutes without input, this tab views again and frees the lease.
     const kind = mode.value === "editing" && !idle ? "edit" : "view"
     const input = inputSinceReport
     inputSinceReport = false
@@ -182,7 +176,6 @@ export function useConsoleDocumentPresence(options: {
     lastInput = Date.now()
     claiming ??= send("acquire").then(() => {
       if (mode.value === "editing" || !leased.value) return true
-      // Another tab took the lease first.
       if (presence.value?.holder && !presence.value.holder.self) {
         holder.value = presence.value.holder
         mode.value = "blocked"
@@ -221,7 +214,6 @@ export function useConsoleDocumentPresence(options: {
   }
 
   function onVisibility(): void {
-    // A tab that comes back reports at once, which renews a lease it holds.
     if (!hidden()) void refresh()
   }
 
@@ -230,7 +222,6 @@ export function useConsoleDocumentPresence(options: {
   }
 
   function onPageShow(event: { persisted?: boolean }): void {
-    // A page restored from the back-forward cache released its session on pagehide.
     if (event.persisted) {
       mode.value = "free"
       void refresh()
@@ -330,7 +321,6 @@ export function useConsoleDocumentSessions(options: { client: ConsoleDocumentsCl
     user,
     of: (collection, id) => {
       const open = sessions.value.filter(session => session.collection === collection && session.id === id && !session.self)
-      // A live room stands for the people in it: their own tabs only add the people who view without editing live.
       const live = open.find(session => session.kind === "live")
       const names = new Set(live ? consoleLiveNames(live) : [])
       const rank = (session: ConsoleDocumentSession) => (session.kind === "view" ? 1 : 0)

@@ -63,8 +63,6 @@ export function createAuthEventsPlugin(options: AuthEventsConfiguration): Better
       await options.store.append(event)
     }
     catch {
-      // Auth mutations may already be committed. Do not turn a completed sign-in into a retry.
-      // The message has no provider error, body, URL, headers, or credentials.
       const message = "AUTH_EVENT_WRITE_FAILED: Could not record an auth event."
       const log = authRequestLog(ctx)
       if (log) log.warn(`[vitehub] ${message}`, { authEvent: { type } })
@@ -78,7 +76,6 @@ export function createAuthEventsPlugin(options: AuthEventsConfiguration): Better
   async function notify(onEvent: NonNullable<AuthEventsConfiguration["onEvent"]>, event: AuthEvent, ctx: GenericEndpointContext | null): Promise<void> {
     const request = currentAuthEvent() ?? (ctx?.request ? authRequestEvent(ctx.request) : undefined)
     const waitUntil = request ? getStandardContext(request).waitUntil : undefined
-    // A task after the response can end after the request's wide event, so only a task before it writes there.
     const log = waitUntil ? undefined : authRequestLog(ctx)
     const task = (async () => {
       try {
@@ -118,7 +115,6 @@ export function createAuthEventsPlugin(options: AuthEventsConfiguration): Better
         getAndDelete: key => storage.getAndDelete(key),
         increment: (key, ttl) => storage.increment(key, ttl),
         async delete(key) {
-          // Claim the actual removed value atomically, across requests and workers.
           const value = await storage.getAndDelete(key)
           if (!value) return
           let parsed: unknown
@@ -132,7 +128,6 @@ export function createAuthEventsPlugin(options: AuthEventsConfiguration): Better
       }
     },
     captureOutcome(ctx) {
-      // Better Auth passes dispatch state to after-hooks outside the public middleware input type.
       const context = record(ctx).context
       if (context !== null && typeof context === "object") outcomes.set(context, record(context).returned)
     },
@@ -165,7 +160,6 @@ export function createAuthEventsPlugin(options: AuthEventsConfiguration): Better
           }
           if (session.impersonatedBy || ctx?.path === "/admin/impersonate-user") {
             if (await append("impersonation.started", session.userId, ctx, { sessionId: session.id }, identifier(session.impersonatedBy))) return
-            // An impersonation without a record must not start. Better Auth sets no cookie when this hook throws.
             await ctx?.context.internalAdapter.deleteSession(session.token)
             throw new APIError("INTERNAL_SERVER_ERROR", {
               code: "IMPERSONATION_NOT_RECORDED",
@@ -196,7 +190,6 @@ export function createAuthEventsPlugin(options: AuthEventsConfiguration): Better
             }
             return found
           }
-          // Carry request attribution to the atomic secondary-storage deletion.
           const storageOnly = ctx.context.options.secondaryStorage && !ctx.context.options.session?.storeSessionInDatabase
           ctx.context.internalAdapter = {
             ...adapter,
@@ -216,8 +209,6 @@ export function createAuthEventsPlugin(options: AuthEventsConfiguration): Better
       }, {
         matcher: ctx => Boolean(ctx.path?.startsWith("/oauth2/")),
         handler: createAuthMiddleware(async (ctx) => {
-          // OAuth Provider writes its own models through the public adapter, outside core databaseHooks.
-          // Wrap this request's adapter, so only a successful consent mutation records an event.
           const adapter = ctx.context.adapter
           if (wrappedAdapters.has(adapter)) return
           await getSessionFromCtx(ctx, { disableRefresh: true })

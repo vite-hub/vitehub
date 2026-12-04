@@ -88,6 +88,11 @@
       "import": "./dist/definition-catalog.js",
       "default": "./dist/definition-catalog.js"
     },
+    "./source-files": {
+      "types": "./dist/source-files.d.ts",
+      "import": "./dist/source-files.js",
+      "default": "./dist/source-files.js"
+    },
     "./deployment": {
       "types": "./dist/deployment.d.ts",
       "import": "./dist/deployment.js",

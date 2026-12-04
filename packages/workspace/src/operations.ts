@@ -6,15 +6,12 @@ import { workspaceCommitRequestBytes, workspaceHistoryDefaultLimit, workspaceHis
 import type { AnyOperation, OperationDefinition } from "@vite-hub/internal/operations"
 import type { WorkspaceChanges, WorkspaceCommitResult, WorkspaceStaleList, WorkspaceHistoryDetails, WorkspaceHistoryFile, WorkspaceHistoryList, WorkspaceHistoryRefs, WorkspaceHistoryRevision } from "./results.ts"
 
-// The runtime module reads the Workspace registry of the app, which only exists in the Nitro runtime. The operations
-// load it when they run, so the CLI and `vitehub inspect` can list them without it.
 const runtime = () => import("./runtime/operations.ts")
 
 const name = v.pipe(v.string(), v.check(value => value.trim() !== "", "Name a Workspace."))
 const nonEmpty = (message: string) => v.pipe(v.string(), v.check(value => value !== "", message))
 
 function defineWorkspaceOperation<Input, Output>(definition: Omit<OperationDefinition<Input, Output>, "kind" | "section" | "user">, kind: "read" | "write" = "read"): OperationDefinition<Input, Output> {
-  // Console section `workspaces` grants these. Only a write reads the signed-in user: the commit records it as the author.
   return defineOperation({ ...definition, kind, section: "workspaces", ...(kind === "read" ? { user: false as const } : {}) })
 }
 
@@ -135,7 +132,6 @@ const commit = defineWorkspaceOperation<{ delete?: string[], ifHead: string | nu
     ref: v.optional(nonEmpty("The ref cannot be empty.")),
     workspace: name,
   }),
-  // A push sends whole files. 4 MiB fits the request body limit of every host; `vitehub push` refuses a larger push.
   maxRequestBytes: workspaceCommitRequestBytes,
   name: "workspace.commit",
   run: async (input, context) => await (await runtime()).runWorkspaceCommit(input, context),

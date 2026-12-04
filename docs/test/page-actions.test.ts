@@ -6,7 +6,6 @@ import config from "../nuxt.config";
 
 const docsRoot = resolve(import.meta.dirname, "..");
 const site = { name: "ViteHub", url: "https://vitehub.dev" };
-// The docs module serves the MCP server at `/mcp` on the site origin.
 const docsMcpUrl = "https://vitehub.dev/mcp";
 const docsMcpServerName = "vitehub";
 
@@ -39,7 +38,6 @@ describe("docs page actions", () => {
     const pageLabels = ["View as Markdown", "Copy Markdown URL", "Open in ChatGPT", "Open in Claude"];
     const mcpLabels = ["Copy MCP server URL", "Add MCP server to Cursor", "Add MCP server to VS Code", "Set up other AI tools"];
 
-    // The component defines the MCP items before the page items, so compare the sets.
     expect([...labels].sort()).toEqual([...pageLabels, ...mcpLabels].sort());
     expect(guide).toContain("| Copy page |");
     for (const label of [...pageLabels, "Copy MCP server URL"]) expect(guide).toContain(`| ${label} |`);

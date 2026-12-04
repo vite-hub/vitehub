@@ -181,7 +181,6 @@ describe("Console definition inspection", () => {
   it("validates definition sections", async () => {
     installConsoleDefinitions("/project", { workflows: { definitions: [], kind: "definition-catalog" } })
 
-    // Console access cannot scope a call without a section, so it rejects the call before the reader runs.
     await expect(runOperation(consoleOperationRegistry(), "definitions.list", { section: "" }, { access: await consoleAccess(), surface: "console", user: null })).resolves.toMatchObject({ ok: false, status: 403 })
     await expect(definitions("Future")).rejects.toThrow(expect.objectContaining({ statusCode: 400 }))
     await expect(definitions("future")).rejects.toThrow(expect.objectContaining({ statusCode: 404 }))

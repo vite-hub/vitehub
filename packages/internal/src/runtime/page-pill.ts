@@ -19,41 +19,18 @@ import type { ViteHubPageToolsDock, ViteHubPageToolsEdge } from "./page-tools-wi
  */
 export const viteHubPillMotion = { effects: [pressEffect] }
 
-// Drop's review toolbar: dark glass with the system font on every page. The tools in its segments inherit the colors
-// and the font. Space groups the buttons: 8px between segments, 2px inside one.
-//
-// The pill docks to an edge of the screen, like the floating frame of Nuxt and Vite DevTools: `edge` names the edge and
-// `--at` the place along it, from 0 (left or top end) to 100 (right or bottom end). Expanded, the pill sits 16px from
-// the edge and stays 16px inside both ends. On the left and right edges the mark and the exit button share the first
-// row, and the tools stack under them, aligned at the left. Collapsed, the glass is the ViteHub hexagon (24px high, the
-// mark's 20:18; 40px on touch screens), 2px from the edge, so it covers almost nothing of the page. The bar keeps its layout and only its clip changes, so the fold never reflows: 12 clip points go from
-// the bar to the hexagon, at the center of the bar, while the bar moves so that the hexagon lands on the edge. The fold
-// is a spring of the motion layer (`snappy`): it moves and resizes, so ¼× and reduced motion apply to it. Each
-// corner of the hexagon is two points where the mark's path meets its rounded corner, so the shape is the mark at every
-// size. The bar's corner points cut 6px corners that stay outside the 12px border-radius, so the shape keeps soft
-// corners at every frame instead of square ones that round only at the end. The shape grows from its center and
-// shrinks from its ends, so the mark and the exit button at the ends of the bar fade with their own timing. Folding
-// fades the ends out in 40ms and the tools in 80ms, and closes the shape 40ms in, so it never cuts through a label.
-// Expanding shows the tools from 80ms and the ends from 120ms, when the shape has reached them. A pill whose mark is a
-// picture of its own can fold to that mark instead: the glass fades in 120ms, before the shape has closed enough to
-// show as a box, and the mark glides to the center and grows to the hexagon's size. When the exit button turns the tools off, the bar first folds the same way.
-/** The 12 points of a clip shape, as CSS lengths. */
 type ClipPoints = Array<[string, string]>
 const barPoints: ClipPoints = [
   ["0px", "6px"], ["6px", "0px"], ["calc(100% - 6px)", "0px"], ["100%", "6px"], ["100%", "50%"], ["100%", "50%"],
   ["100%", "calc(100% - 6px)"], ["calc(100% - 6px)", "100%"], ["6px", "100%"], ["0px", "calc(100% - 6px)"], ["0px", "50%"], ["0px", "50%"],
 ]
-// The points of the mark's path in its 20 by 18 box, from its center, as parts of its width and height.
 const around = (points: Array<[number, number]>): ClipPoints => points.map(([x, y]) => [`calc(50% + var(--vitehub-hex-w) * ${x})`, `calc(50% + var(--vitehub-hex-h) * ${y})`])
 const hexagonPoints = around([
   [-0.28, -0.453], [-0.208, -0.5], [0.208, -0.5], [0.28, -0.453], [0.488, -0.047], [0.488, 0.047],
   [0.28, 0.453], [0.208, 0.5], [-0.208, 0.5], [-0.28, 0.453], [-0.488, 0.047], [-0.488, -0.047],
 ])
-// A pill that folds to its bare mark (`fold: "mark"`) clips to the box of the hexagon instead, with the same 12 points,
-// so the fold is the same and the mark inside is never cut. The glass and its line fade out while the shape closes.
 const markBoxPoints = around([[-0.5, -0.5], [-0.5, -0.5], [0.5, -0.5], [0.5, -0.5], [0.5, 0], [0.5, 0], [0.5, 0.5], [0.5, 0.5], [-0.5, 0.5], [-0.5, 0.5], [-0.5, 0], [-0.5, 0]])
 const polygon = (points: ClipPoints) => `polygon(${points.map(([x, y]) => `${x} ${y}`).join(",")})`
-/** The shape `amount` of the way from `from` to `to`. An amount past 1 or below 0, from the spring, overshoots. */
 function between(from: ClipPoints, to: ClipPoints, amount: number): string {
   const a = (1 - amount).toFixed(4)
   const b = amount.toFixed(4)
@@ -66,7 +43,7 @@ const pillHexagon = polygon(hexagonPoints)
 const pillMarkBox = polygon(markBoxPoints)
 const along = (size: string) => `calc(var(--start) + ${size} / 2 + (100% - var(--start) - var(--end) - ${size}) * var(--at) / 100)`
 /** The pill's styles. A pill of its own, such as the small mark that stays when the tools are off, can reuse them. */
-export const viteHubPagePillStyles: string = `:host{all:initial;position:fixed;z-index:2147483001;pointer-events:none;filter:drop-shadow(0 8px 24px rgb(0 0 0/25%));color-scheme:dark;font:500 12px/1 ui-sans-serif,system-ui,sans-serif;color:#d4d4d4;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;--vitehub-pill-text:#d4d4d4;--vitehub-pill-strong:#fafafa;--vitehub-pill-muted:#a3a3a3;--vitehub-pill-hover:rgb(255 255 255/8%);--vitehub-pill-on:#fafafa;--vitehub-pill-on-text:#0a0a0a;--vitehub-pill-line:rgb(255 255 255/12%);--vitehub-pill-surface:#111;--vitehub-pill-flow:row;--vitehub-hex-h:24px;--vitehub-hex-w:calc(var(--vitehub-hex-h) * 10 / 9);--vitehub-pill-fade:opacity 160ms ease-out 80ms,visibility 0s;--vitehub-pill-fade-end:opacity 160ms ease-out 120ms,visibility 0s;--at:50;--margin:16px;--safe-top:env(safe-area-inset-top,0px);--safe-right:env(safe-area-inset-right,0px);--safe-bottom:env(safe-area-inset-bottom,0px);--safe-left:env(safe-area-inset-left,0px)}
+export const viteHubPagePillStyles: string = `:host{all:initial;position:fixed;z-index:2147483001;pointer-events:none;filter:drop-shadow(0 8px 24px rgb(0 0 0/25%));color-scheme:dark;font:500 12px/1 ui-sans-serif,system-ui,sans-serif;color:#d4d4d4;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;--vitehub-pill-text:#d4d4d4;--vitehub-pill-strong:#fafafa;--vitehub-pill-muted:#a3a3a3;--vitehub-pill-hover:rgb(255 255 255/8%);--vitehub-pill-on:#fafafa;--vitehub-pill-on-text:#0a0a0a;--vitehub-pill-line:rgb(255 255 255/12%);--vitehub-pill-surface:#111;--vitehub-pill-flow:row;--vitehub-hex-h:20px;--vitehub-hex-w:calc(var(--vitehub-hex-h) * 10 / 9);--vitehub-pill-fade:opacity 160ms ease-out 80ms,visibility 0s;--vitehub-pill-fade-end:opacity 160ms ease-out 120ms,visibility 0s;--at:50;--margin:16px;--safe-top:env(safe-area-inset-top,0px);--safe-right:env(safe-area-inset-right,0px);--safe-bottom:env(safe-area-inset-bottom,0px);--safe-left:env(safe-area-inset-left,0px)}
 :host([collapsed]){--margin:2px;--vitehub-pill-fade:opacity 80ms ease-out,visibility 0s 80ms;--vitehub-pill-fade-end:opacity 40ms ease-out,visibility 0s 40ms}
 :host(:is([edge=top],[edge=bottom])){left:${along("0px")};width:max-content;--start:max(var(--margin),var(--safe-left));--end:max(var(--margin),var(--safe-right));--x:calc(var(--at) * -1%)}
 :host(:is([edge=left],[edge=right])){top:${along("0px")};--start:max(var(--margin),var(--safe-top));--end:max(var(--margin),var(--safe-bottom));--y:calc(var(--at) * -1%);--vitehub-pill-flow:column;--vitehub-pill-justify:flex-start}
@@ -188,10 +165,6 @@ export function viteHubPageToolsEdgeAt(x: number, y: number, width: number, heig
   return "left"
 }
 
-/**
- * The place along an edge, from 0 to 100, that puts a part of `size` pixels with its center at `center`, when the part
- * stays inside the safe `start` and `end` margins of a `length` edge. It snaps to the ends and to the middle.
- */
 function placeAlong(center: number, size: number, start: number, end: number, length: number): number {
   const free = length - start - end - size
   const at = free > 0 ? Math.min(100, Math.max(0, (center - start - size / 2) / free * 100)) : 50
@@ -290,36 +263,22 @@ export interface ViteHubPagePillOptions {
   signal: AbortSignal
 }
 
-/** The fold of a pill between its bar and its collapsed shape, and its glide to a new place, on springs of the motion layer. */
 interface PillFold {
-  /**
-   * Runs `change`, which may fold or unfold the pill or move it, and moves the pill there from where it was. `wait`:
-   * milliseconds of motion time before it starts. Resolves when the pill is at rest.
-   */
   move(change: () => void, wait?: number): Promise<void>
-  /** True while the pill folds or moves. */
   readonly moving: boolean
 }
 
 const folds = new WeakMap<HTMLElement, PillFold>()
 
-/** The scale of the `transform` of an element, such as the mark of a folded pill. */
 function restScale(element: Element | null): number {
   const transform = element ? getComputedStyle(element).transform : "none"
   const scale = /^matrix\(([^,]+)/.exec(transform)?.[1]
   return scale ? Number.parseFloat(scale) || 1 : 1
 }
 
-/**
- * The fold of `pill`. The stylesheet draws the bar and the collapsed shape at rest. While the pill folds, a `snappy`
- * spring draws the way there: the clip of the bar, the place of the mark, and the size of its icon. The pill itself
- * moves to its new place on two more springs, from where it was, so the collapsed shape lands on the edge. `onRest`
- * runs when nothing moves.
- */
 function createPillFold(pill: HTMLElement, toolbar: HTMLElement, mark: HTMLElement, onStart: () => void, onRest: () => void): PillFold {
   const collapsedPoints = () => pill.getAttribute("fold") === "mark" ? markBoxPoints : hexagonPoints
   const icon = () => mark.querySelector("svg")
-  // 0 is the bar, 1 the collapsed shape. The mark's place and its icon's size when collapsed are read at each change.
   let markPlace = { x: 0, y: 0 }
   let markScale = 1
   let holding = false
@@ -342,7 +301,6 @@ function createPillFold(pill: HTMLElement, toolbar: HTMLElement, mark: HTMLEleme
     const amount = folded.value
     writeMotionStyle(toolbar, { "clip-path": holding || folded.active ? between(barPoints, collapsedPoints(), amount) : null })
     writeMotionStyle(pill, { translate: `${x.value.toFixed(2)}px ${y.value.toFixed(2)}px` })
-    // The stylesheet puts the collapsed mark at the center. The spring draws the way from where the stylesheet puts it now.
     const rest = collapsed ? markPlace : { x: 0, y: 0 }
     writeMotionStyle(mark, { translate: `${(markPlace.x * amount - rest.x).toFixed(2)}px ${(markPlace.y * amount - rest.y).toFixed(2)}px` })
     const svg = icon()
@@ -351,7 +309,6 @@ function createPillFold(pill: HTMLElement, toolbar: HTMLElement, mark: HTMLEleme
   const folded = createSpring(0, draw, springs.snappy)
   const x = createSpring(0, draw, springs.snappy)
   const y = createSpring(0, draw, springs.snappy)
-  // Where the pill is without its own motion: the center of its bar.
   const place = () => {
     const box = toolbar.getBoundingClientRect()
     return { x: box.left + box.width / 2 - x.value, y: box.top + box.height / 2 - y.value }
@@ -375,7 +332,6 @@ function createPillFold(pill: HTMLElement, toolbar: HTMLElement, mark: HTMLEleme
       const after = place()
       const collapsed = pill.hasAttribute("collapsed")
       clearTimeout(waiting)
-      // The pill stays where it was: each spring starts there and keeps the speed it has.
       holding = true
       for (const [spring, distance] of [[x, before.x - after.x + x.value], [y, before.y - after.y + y.value]] as const) {
         const velocity = spring.velocity
@@ -404,8 +360,6 @@ function createPillFold(pill: HTMLElement, toolbar: HTMLElement, mark: HTMLEleme
 export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLElement {
   const { signal } = options
   const pill = document.createElement(options.name)
-  // Its own name keeps the pill in place through a page's View Transition. In the page's snapshot it would fade and
-  // slide away with the old page, under any part that the page names itself.
   pill.style.viewTransitionName = options.name
   if (options.fold === "mark") pill.setAttribute("fold", "mark")
   const shadow = pill.attachShadow({ mode: "open" })
@@ -415,7 +369,6 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   toolbar.setAttribute("role", "toolbar")
   toolbar.setAttribute("aria-label", options.label)
   if (options.fold !== "mark") toolbar.append(createPillHexagon())
-  // The mark collapses the pill to itself. The tools keep running: their windows, pins, and modes stay.
   const mark = document.createElement("button")
   mark.className = "mark"
   mark.dataset.motionPress = ""
@@ -424,7 +377,6 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   const collapse = (collapsed: boolean) => {
     if (collapsed) toolbar.scrollTo(0, 0)
     pill.toggleAttribute("collapsed", collapsed)
-    // The folded glass is the hexagon that a person presses, so a press squashes it. A bare mark squashes its icon.
     if (collapsed && options.fold !== "mark") mark.dataset.motionPressTarget = "[role=toolbar]"
     else delete mark.dataset.motionPressTarget
     mark.setAttribute("aria-expanded", String(!collapsed))
@@ -437,11 +389,9 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   collapse(folded())
   const foldTo = (collapsed: boolean) => {
     const from = shown
-    // A fold hides the focused button of a segment. The focus moves to the mark, which stays, and not to the page.
     const focused = collapsed && pill.contains(document.activeElement)
     foldingFromSide = undefined
     if (collapsed && from.edge !== "bottom" && bottomMarkDock(dock)) foldingFromSide = from
-    // Folding waits 40ms, so the ends of the bar fade before the shape cuts through them.
     void fold.move(() => {
       collapse(collapsed)
       place(dock)
@@ -462,7 +412,6 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
       opened = !collapsed
       return
     }
-    // The key stays only while the pill differs from its initial state, so a later change of that state applies.
     try {
       if (collapsed === initiallyCollapsed) localStorage.removeItem(options.storage.collapsed)
       else localStorage.setItem(options.storage.collapsed, collapsed ? "1" : "0")
@@ -478,14 +427,9 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
     button.setAttribute("aria-label", exit.label)
     button.title = exit.label
     button.append(viteHubPageSvgIcon("0 0 24 24", "M18 6 6 18M6 6l12 12", { width: "15", height: "15", fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round" }))
-    // A click from Enter or Space has no pointer press, so its `detail` is 0.
     if (!exit.menu) button.addEventListener("click", event => exit.press(event.detail === 0))
   }
   toolbar.append(mark, ...button ? [button] : [])
-  // Tabs stand on the bar's inner side, outside its clip, like a tab on top of a chat box. Each one is a child of the
-  // pill with `slot="tab"`. They come before the bar, so a tab that grows in comes out from under it.
-  // Align the same dock percentage of the tabs and bar, so even a larger tab stays inside the viewport's safe margins.
-  // A tab follows the bar's flow, so its controls stack on the left and right edges as the bar's buttons do.
   const tabs = document.createElement("slot")
   tabs.name = "tab"
   tabs.className = "tabs"
@@ -535,26 +479,21 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
     if (corner && !collapsed) upright = { width: toolbar.offsetWidth, height: toolbar.offsetHeight }
     const besidePill = corner && !collapsed && windowRoom().fit === "beside" ? { beside: upright.width + 8 } : { thickness: toolbar.offsetHeight }
     options.onPlace?.(corner ? { ...corner, collapsed: false, ...besidePill } : { ...shown, collapsed, thickness })
-    // Collapsed, the mark moves to the hexagon at the bar's center. It only translates, so the bar keeps its size and
-    // the clip morph is not cut short by the resize animation below.
     mark.style.setProperty("--vitehub-mark-x", `${toolbar.clientWidth / 2 - mark.offsetLeft - mark.offsetWidth / 2}px`)
     mark.style.setProperty("--vitehub-mark-y", `${toolbar.clientHeight / 2 - mark.offsetTop - mark.offsetHeight / 2}px`)
   }
-  // Dragging the mark docks the pill to the edge under the pointer and keeps the mark under it.
   const dragged = dragViteHubPageDock({
     host: pill,
     handle: mark,
     dock: () => dock,
     shape: (side) => {
       const collapsed = pill.hasAttribute("collapsed")
-      // Expanded, the mark leads the bar; collapsed, the mark is the hexagon at the bar's center.
       const size = collapsed ? side ? pill.offsetHeight : pill.offsetWidth : side ? toolbar.offsetHeight : toolbar.offsetWidth
       const lead = collapsed ? size / 2 : side ? mark.offsetTop + mark.offsetHeight / 2 : mark.offsetLeft + mark.offsetWidth / 2
       const part = collapsed ? side ? viteHubPageHexagonSize(pill).height : viteHubPageHexagonSize(pill).width : size
       return { size, lead, part, margin: collapsed ? 2 : 16 }
     },
     place,
-    // A drop can move the pill aside, where the page asks for its mark. It glides there.
     drop: () => {
       void fold.move(() => place(dock)).then(refit)
       try { localStorage.setItem(options.storage.dock, JSON.stringify({ edge: dock.edge, at: dock.at })) }
@@ -563,15 +502,11 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
     signal,
   })
 
-  // A segment that grows or shrinks, such as a tool that draws more buttons once it loads, would move every other
-  // button at once. Each button moves from its old place instead, with the list mover of the motion layer, and the glass
-  // grows out of its old outline. Only transforms and the clip change, so the page sees no layout shift.
   const parts = createMotionList(toolbar, {
     items: () => [mark, ...[...pill.children].filter((part): part is HTMLElement => part instanceof HTMLElement && part.slot !== "tab"), ...button ? [button] : []],
     movesOnly: true,
   })
   let box = { width: 0, height: 0 }
-  // How far the glass was from its new outline, on each side, and the spring that closes it: 1 is the old outline.
   let grown = { top: 0, right: 0, bottom: 0, left: 0 }
   const glass = createSpring(0, (value, velocity) => {
     const rest = velocity === 0 && value === 0
@@ -579,9 +514,6 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   }, springs.snappy)
   const fold = createPillFold(pill, toolbar, mark, () => glass.stop(), () => parts.measure())
   folds.set(pill, fold)
-  // The motion layer moves the pill and what it holds: the host covers the segments and the tabs, also the shadow roots
-  // in them. The shadow root has its own install, because an observer does not see into it. The page around the pill
-  // does not move.
   const stopMotion = [installMotion(pill, viteHubPillMotion), installMotion(shadow, viteHubPillMotion)]
   if (signal.aborted) {
     for (const stop of stopMotion) stop()
@@ -593,14 +525,10 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
     if (!entries.some(entry => entry.target === toolbar)) return
     const before = box
     box = { width: toolbar.offsetWidth, height: toolbar.offsetHeight }
-    // The first observation only measures: the pill must not move when the page loads. A folded or moving pill measures
-    // when it comes to rest.
     if (pill.hasAttribute("collapsed") || pill.hasAttribute("dragging") || fold.moving) return
     if (!before.width) return parts.measure()
     parts.play()
     parts.measure()
-    // How far the bar's corner moved back: the size change times its place along the edge, and the whole change on the
-    // right and bottom edges, where the bar grows away from the edge.
     const change = { x: box.width - before.width, y: box.height - before.height }
     const corner = {
       x: vertical() ? shown.edge === "right" ? change.x : 0 : change.x * shown.at / 100,
@@ -619,13 +547,10 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
     parts.destroy()
     for (const stop of stopMotion) stop()
   }, { once: true })
-  // A router may replace the body. By default the tools stay connected as siblings of it throughout the swap.
   const parent = options.parent ?? document.documentElement
   parent.append(pill)
   keepViteHubPageToolAboveTopLayer(pill, signal)
   place(dock)
-  // The first observation only measures: the pill must not glide in when the page loads.
-  // The initial placement callback can also end the owner's lifetime.
   if (!signal.aborted) {
     resized.observe(toolbar)
     resized.observe(pageBar)
@@ -652,7 +577,6 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
 export async function closeViteHubPagePill(pill: HTMLElement): Promise<void> {
   pill.inert = true
   if (pill.hasAttribute("collapsed") || matchMedia("(prefers-reduced-motion: reduce)").matches) return
-  // The bar keeps its size while it closes, so the tools can stop at once without the hexagon moving.
   const bar = pill.shadowRoot?.querySelector("div")
   const fold = folds.get(pill)
   if (!bar?.offsetWidth || !fold) {
@@ -661,7 +585,6 @@ export async function closeViteHubPagePill(pill: HTMLElement): Promise<void> {
   }
   Object.assign(bar.style, { width: `${bar.offsetWidth}px`, height: `${bar.offsetHeight}px` })
   const closed = fold.move(() => pill.setAttribute("collapsed", ""), 40)
-  // The timer covers a tab in the background, where the frames of the springs may not run.
   await Promise.race([closed, new Promise(resolve => setTimeout(resolve, 600 * getMotionSlowFactor()))])
 }
 
@@ -722,7 +645,6 @@ export function dragViteHubPageDock(options: ViteHubPageDragOptions): () => bool
       const side = edge === "left" || edge === "right"
       const { size, lead, part, margin } = options.shape(side)
       const center = (side ? y : x) - lead + size / 2
-      // Use the same asymmetric safe margins as CSS, so a drag keeps its place on devices with cutouts.
       const computed = getComputedStyle(host)
       const start = Math.max(margin, Number.parseFloat(computed.getPropertyValue(side ? "--safe-top" : "--safe-left")) || 0)
       const end = Math.max(margin, Number.parseFloat(computed.getPropertyValue(side ? "--safe-bottom" : "--safe-right")) || 0)
@@ -737,7 +659,6 @@ export function dragViteHubPageDock(options: ViteHubPageDragOptions): () => bool
       if (!dragged) return
       host.removeAttribute("dragging")
       options.drop()
-      // The click that ends the drag comes first, so a later key press on the handle still counts as a click.
       setTimeout(() => { dragged = false })
     }
     handle.addEventListener("lostpointercapture", finish)
@@ -747,7 +668,7 @@ export function dragViteHubPageDock(options: ViteHubPageDragOptions): () => bool
 
 /** The collapsed hexagon's size, from the CSS of a pill or of its off mark. */
 export function viteHubPageHexagonSize(pill: HTMLElement): { width: number, height: number } {
-  const height = Number.parseFloat(getComputedStyle(pill).getPropertyValue("--vitehub-hex-h")) || 24
+  const height = Number.parseFloat(getComputedStyle(pill).getPropertyValue("--vitehub-hex-h")) || 20
   return { width: height * 10 / 9, height }
 }
 

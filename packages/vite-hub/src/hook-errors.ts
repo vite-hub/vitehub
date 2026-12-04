@@ -6,21 +6,15 @@ import type { Diagnostic } from "nostics"
 
 import type { Plugin, PluginOption } from "vite"
 
-/** Vite prints a `config` or `configResolved` error with `util.inspect`, as an error of the config file itself. */
 const inspectedByVite = new Set(["config", "configResolved"])
 const printed = new WeakSet<object>()
 
-/** A nostics diagnostic from any bundled copy of nostics: an error with a code and a fix or docs link. */
 function isDiagnostic(error: unknown): error is Diagnostic {
   return error instanceof Error
     && typeof Reflect.get(error, "code") === "string"
     && (typeof Reflect.get(error, "fix") === "string" || typeof Reflect.get(error, "docs") === "string")
 }
 
-/**
- * `[CODE] message`, then the sources, the cause, the docs link and the fix, so the last line says what to do. nostics
- * prints the fix before the docs link.
- */
 function formatViteHubDiagnostic(diagnostic: Diagnostic<unknown>, cause?: string): string {
   const details = [
     ...(diagnostic.sources?.length ? [`sources: ${diagnostic.sources.join(", ")}`] : []),
@@ -31,7 +25,6 @@ function formatViteHubDiagnostic(diagnostic: Diagnostic<unknown>, cause?: string
   return [`[${diagnostic.name}] ${diagnostic.message}`, ...details.map((detail, index) => `${index < details.length - 1 ? "├▶" : "╰▶"} ${detail}`)].join("\n")
 }
 
-/** Prints to stderr, with the original error of a diagnostic after it when the diagnostic has a `cause`. */
 const printDiagnostic = createConsoleReporter({ method: "error", formatter: formatViteHubDiagnostic })
 
 /**
@@ -52,16 +45,9 @@ function throwShort(error: unknown): never {
   throw withShortInspect(error)
 }
 
-/**
- * Prints a diagnostic once, with its fix, docs link and cause. Rolldown wraps a hook error in "Build failed with 1 error".
- * It keeps `fix`, `docs` and `cause` on `errors[0]` and prints `cause`, but no bundler prints `fix`, so the fix of a
- * ViteHub code would not reach the terminal. Rolldown also drops `url` (https://github.com/rolldown/rolldown/issues/11739).
- * `vite dev` prints neither `cause` nor `url`.
- */
 function report(error: unknown): never {
   if (isDiagnostic(error) && !printed.has(error)) {
     printed.add(error)
-    // nostics 1.4.0 types the options argument as required, but the reporter defaults it.
     printDiagnostic(error, {})
   }
   throw error
@@ -95,7 +81,6 @@ function wrapPlugin(plugin: Plugin): void {
  */
 export function withPrintedDiagnostics<T extends PluginOption>(option: T): T {
   if (option instanceof Promise) {
-    // Vite awaits the same promise after this callback has wrapped the plugins. Vite reports a rejection itself.
     option.then(withPrintedDiagnostics, () => {})
     return option
   }

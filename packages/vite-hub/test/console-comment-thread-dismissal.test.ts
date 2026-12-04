@@ -79,7 +79,6 @@ async function panel(request?: typeof mocks.request, operationView = false) {
 it("guards slideover dismissal with unsent text and still closes an empty composer", async () => {
   const { wrapper, onClose } = await panel()
   await wrapper.get("textarea").setValue("Unsent reply")
-  // Escape and outside interaction both request this open-state update from Nuxt UI.
   wrapper.getComponent(Slideover).vm.$emit("update:open", false)
   await flushPromises()
   expect(onClose).not.toHaveBeenCalled()

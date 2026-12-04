@@ -11,7 +11,6 @@ expectTypeOf(manifest).toEqualTypeOf<DocsManifest>()
 expectTypeOf(content).toEqualTypeOf<DocsContentRuntime | undefined>()
 expectTypeOf(parser).toEqualTypeOf<DocsParserOptions>()
 
-// The server handlers read typed modules, not `any`.
 // @ts-expect-error A manifest is not a number.
 export const manifestValue: number = manifest
 // @ts-expect-error The Content runtime is not a number.

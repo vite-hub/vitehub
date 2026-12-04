@@ -13,7 +13,6 @@ vi.mock("@vite-hub/auth/internal/server", () => {
 })
 
 it("loads ViteHub Auth on the first Comments request that needs a user, not at startup", async () => {
-  // The generated Comments plugin and route import these modules when the server starts.
   const [runtime, { commentsAuthSession, commentsAuthUsers }] = await Promise.all([import("../src/runtime/index.ts"), import("../src/runtime/auth.ts")])
   expect(runtime.createCommentsGitHubLogin().configured()).toBe(false)
   expect(auth.loads).toBe(0)

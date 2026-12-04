@@ -282,8 +282,6 @@ describe("Auth Console with real Better Auth plugins", () => {
           findMany<T>(query: Parameters<typeof ctx.adapter.findMany>[0]) {
             if (adapter !== "mongodb" || query.model !== "user" || query.where)
               return ctx.adapter.findMany<T>(query);
-            // Mongo sorts logical `id` on a missing field instead of physical `_id`.
-            // Reverse tied rows between requests to expose overlapping offset batches.
             db.user.reverse();
             return ctx.adapter.findMany<T>({
               ...query,
@@ -300,7 +298,6 @@ describe("Auth Console with real Better Auth plugins", () => {
       },
     });
     const page = await data(inspect.users({ filter: "admins", offset: 100, limit: 25 }));
-    // 110 bulk users end in 7, plus the operator, whose stored admin role stays when `read` returns null.
     expect(page.total).toBe(111);
     expect(page.items).toHaveLength(11);
     expect(page.items.every((user) => user.role === "admin")).toBe(true);

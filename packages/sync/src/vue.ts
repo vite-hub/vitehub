@@ -46,7 +46,6 @@ function useSync<TName extends SyncName, TWhere extends SyncSubsetOf<TName> = Sy
   const options: UseSyncOptions<SyncRowOf<TName>, SyncActionsOf<TName>, SyncSubsetOf<TName>> = checked ?? {}
   const open = () => openSync(name, { ...options, where: toValue(options.where) })
   const store = shallowRef(open())
-  // A change only marks the state. The store builds it when a render or a script reads it, once for many writes.
   const changed = shallowRef(0)
   const state = computed(() => {
     void changed.value
@@ -59,7 +58,6 @@ function useSync<TName extends SyncName, TWhere extends SyncSubsetOf<TName> = Sy
     store.value.destroy()
   }
   if (options.where !== undefined) {
-    // A ref, a getter or a reactive object can change, and the store follows the subset. Equal values keep the store.
     watch(() => whereKey(toValue(options.where)), () => {
       const next = open()
       close()
@@ -80,7 +78,6 @@ function useSync<TName extends SyncName, TWhere extends SyncSubsetOf<TName> = Sy
     persisted: computed(() => state.value.persisted),
     live: computed(() => state.value.live),
     get: (key: SyncKey) => {
-      // Reads the state, so a template that calls `get()` renders again after a change.
       void state.value
       return store.value.get(key)
     },

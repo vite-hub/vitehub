@@ -141,7 +141,6 @@ export function defaultContentImageUrl(image: unknown): string | undefined {
   return servedBlobUrl(String(image.pathname))
 }
 
-/** The `seo()` field of a collection: its reported name, or the property whose JSON Schema has `x-vitehub-seo`. */
 function seoFieldOf(collection: ContentHeadCollection | undefined): string | undefined {
   if (text(collection?.seo)) return collection!.seo
   const properties = isRecord(collection?.schema) && isRecord(collection.schema.properties) ? collection.schema.properties : {}
@@ -188,7 +187,6 @@ export function contentHead(document: ContentHeadDocument | null | undefined, op
   const path = text(document?.url)
   const locale = text(document?.locale)
   const alternates = Array.isArray(document?.alternates) ? document.alternates.filter(page => text(page?.locale) && text(page?.url)) : []
-  // A fallback page shows the source locale version, so the source locale page is the canonical one.
   const source = document?.fallback === true ? alternates.find(page => page.locale === locale)?.url : undefined
   const canonical = absolute(text(seo.canonical) ?? source ?? path, site.url)
   const siteName = text(site.name)

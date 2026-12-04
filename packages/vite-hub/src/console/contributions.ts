@@ -86,18 +86,12 @@ function registerConsoleSection<TOptions>(
 
 const { authConsole, cmsVite, commentsVite, contentVite, emailVite, queueVite, rateLimitVite, sandboxTaskVite, scheduleVite, workflowVite, workspaceVite } = ownerModules
 
-/**
- * Console sections that owner packages contribute. Each owner defines the label, icon, view, and reader. This list only
- * maps the host discovery roots to the owner reader options. Sections of owner packages that the app did not install
- * are absent.
- */
 const registeredSections: readonly ConsoleRegisteredSection[] = [
   authConsole && registerConsoleSection(authConsole.authConsoleSection, () => undefined),
   contentVite && registerConsoleSection(contentVite.contentConsoleSection, context => ({
     contentImportBase: context.contentImportBase,
     projectRoot: context.projectRoot,
     schedules: context.scheduleDefinitions,
-    // The GitHub store of the CMS cannot schedule publishes, so the editor needs no publishDue() runner.
     scheduling: cmsVite?.cmsStore({ projectRoot: context.projectRoot, serverDirs: context.serverDirs }) !== "github",
     serverDirs: context.serverDirs,
   })),

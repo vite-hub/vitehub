@@ -38,7 +38,6 @@ async function createProject() {
 }
 
 function hooks(plugin: ReturnType<typeof hubDatabase>) {
-  // SAFETY: The tests call the Database plugin's Vite hooks with the fields those hooks use.
   return {
     configResolved: plugin.configResolved as (config: unknown) => Promise<void>,
     hotUpdate: plugin.handleHotUpdate as (context: unknown) => Promise<void>,
@@ -67,7 +66,6 @@ it("serializes startup and hot-update writes and waits for the latest artifacts 
 
   const ids = [DB_VIRTUAL_SCHEMA_ID, DB_VIRTUAL_DATABASES_ID].map(id => `\0${id}`)
   let loaded = false
-  // These loads start before the newer generation is queued.
   const modules = Promise.all(ids.map(load)).then(result => { loaded = true; return result })
   await writeFile(definition, "export default { schema: { tasks: {} } }\n")
   const invalidateModule = vi.fn()

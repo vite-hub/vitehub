@@ -9,7 +9,6 @@ import { expect, it } from "vitest"
 
 const execFileAsync = promisify(execFile)
 const packageRoot = fileURLToPath(new URL("..", import.meta.url))
-// Use the workspace's installed Nuxt for the framework lifecycle check.
 const nuxtPackage = createRequire(new URL("../../../docs/package.json", import.meta.url)).resolve("nuxt/package.json")
 const nuxtCli = createRequire(nuxtPackage).resolve("@nuxt/cli/cli")
 
@@ -39,7 +38,6 @@ it.each(["default", "orders"])("preserves the %s Database alias through Nuxt pre
       "})",
     ].join("\n"))
 
-    // Real CLI prepare initializes Nitro, clears buildDir, then generates Nuxt templates without bundling.
     await execFileAsync(process.execPath, [nuxtCli, "prepare", root], {
       cwd: root,
       env: { ...process.env, NODE_ENV: "production", NUXT_TELEMETRY_DISABLED: "1" },

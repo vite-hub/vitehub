@@ -1,6 +1,3 @@
-// The motion page: every role that the motion layer of `@vite-hub/ui/motion` moves, with Nuxt UI components and with
-// plain elements. `?mode=today` turns the layer off and gives UButton the press of the theme before the layer, to record
-// both. The bar on top sets the speed (1×, ¼×) and reduced motion. Each later effect adds its role here.
 import { addCollection } from "@iconify/vue";
 import lucide from "@iconify-json/lucide/icons.json";
 import "@fontsource-variable/geist";
@@ -26,13 +23,10 @@ import { togetherRows } from "./together.ts";
 const today = new URLSearchParams(location.search).get("mode") === "today";
 const inverted = new URLSearchParams(location.search).has("inverted");
 const pressMode = new URLSearchParams(location.search).get("press");
-// The press of `vitehubTheme.button` before the motion layer.
 const todayPress = "transition-[color,background-color,box-shadow,transform] duration-150 ease-out motion-safe:active:not-disabled:scale-[.97]";
 const buttonClass = today ? todayPress : undefined;
-// The thumb of USwitch before the motion layer: a CSS transition on its translate, and one size.
 const todayThumb = "transition-transform duration-200 ease-out data-[state=unchecked]:scale-100";
 const switchUI = today ? { thumb: todayThumb } : undefined;
-// The UTabs indicator transition of Nuxt UI's theme before the motion layer.
 const todayIndicator = "transition-[translate,width] duration-200 ease-out";
 
 if (new URLSearchParams(location.search).has("override")) {
@@ -75,8 +69,6 @@ const hovered = ref<string | null>(null);
 
 const plainRoles = ["button", "link", "tab", "radio", "menuitem", "menuitemradio", "menuitemcheckbox", "option", "switch", "checkbox"];
 
-// A plain group with no indicator, keyboard included: the selected item draws its own look, and the select effect
-// moves a copy of it.
 function plainGroup(testId: string, role: "tablist" | "radiogroup", items: string[], model: { value: string }): VNode {
   const itemRole = role === "tablist" ? "tab" : "radio";
   const attribute = role === "tablist" ? "aria-selected" : "aria-checked";
@@ -96,7 +88,6 @@ function row(title: string, children: VNode[]): VNode {
   return h("section", { class: "row" }, [h("h2", title), ...children]);
 }
 
-// A button inside a shadow root, as the page pill and the comments overlay render theirs.
 class ShadowButton extends HTMLElement {
   connectedCallback() {
     if (this.shadowRoot) return;
@@ -306,11 +297,9 @@ const app = createApp({
       h(UButton, { "data-test": "bookmark", "variant": "ghost", "icon": "i-lucide-bookmark", "aria-label": "Save", "aria-pressed": saved.value, "class": buttonClass, "onClick": () => (saved.value = !saved.value) }),
       h(UButton, { "data-test": "star", "variant": "outline", "icon": "i-lucide-star", "label": starred.value ? "Starred" : "Star", "aria-pressed": starred.value, "class": buttonClass, "onClick": () => (starred.value = !starred.value) }),
       h(UButton, { "data-test": "pin", "variant": "ghost", "icon": "i-lucide-pin", "aria-label": "Pin", "aria-pressed": pinned.value, "class": buttonClass, "onClick": () => (pinned.value = !pinned.value) }),
-      // An Iconify CSS icon, as `@nuxt/icon` renders one in CSS mode: a span that draws `--svg` as a mask.
       h("button", { "class": "plain", "data-test": "css-bookmark", "aria-label": "Save", "aria-pressed": String(cssSaved.value), "onClick": () => (cssSaved.value = !cssSaved.value) }, [h("span", { class: "iconify css-bookmark" })]),
       h("button", { "class": "plain", "data-test": "inline-mask", "aria-label": "Save", "aria-pressed": String(inlineSaved.value), "onClick": () => (inlineSaved.value = !inlineSaved.value) }, [h(UIcon, { name: "i-lucide-bookmark", mode: "css" })]),
       h(UButton, { "data-test": "bold", "icon": "i-lucide-bold", "aria-label": "Bold", "aria-pressed": bold.value, "onClick": () => (bold.value = !bold.value) }),
-      // A segmented control: a choice of one of many, not a toggle. Its icons do not wobble.
       h("div", { class: "segments" }, ["grid", "list"].map(value => h(UButton, { "data-test": `view-${value}`, "variant": "ghost", "icon": value === "grid" ? "i-lucide-layout-grid" : "i-lucide-list", "aria-label": value, "aria-pressed": view.value === value, "onClick": () => (view.value = value) }))),
     ]),
     row("Toggle with data-motion=none", [

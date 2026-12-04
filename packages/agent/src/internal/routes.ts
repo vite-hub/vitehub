@@ -42,7 +42,6 @@ export function validateAgentStaticRoute(route: string, handlers: readonly { rou
     const parts = (normalizeAgentRoute(handler).replace(/\/$/, "") || "/").split("/")
     for (let index = 0; index < parts.length; index++) {
       const part = parts[index]!
-      // Unlike :path*, :path+ requires at least one remaining segment.
       if (target[index] === undefined && part.startsWith(":") && part.endsWith("+")) return false
       if (part === "*" || part === "(.*)" || part.startsWith("**") || part.startsWith(":...")
         || (part.startsWith(":") && (part.endsWith("(.*)") || part.endsWith("+") || part.endsWith("*")))) {
@@ -50,8 +49,6 @@ export function validateAgentStaticRoute(route: string, handlers: readonly { rou
           && index === parts.length - 1
           && index < namespaceDepth
           && !parts.slice(0, index).some(prefix => prefix.startsWith(":") || prefix.includes("*"))
-        // The application's own fallback at the root may name its parameter, as `server/routes/[...path].get.ts`
-        // (`/:path(.*)`) does. Inside the reserved namespace, only the literal `**` of the Console page is a fallback.
         const applicationFallback = index === 1
           && index === parts.length - 1
           && index < namespaceDepth

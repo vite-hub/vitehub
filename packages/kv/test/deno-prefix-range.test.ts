@@ -50,7 +50,6 @@ function denoKV(keys: string[]) {
 }
 
 function install(kv: unknown) {
-  // SAFETY: The test supplies the Deno KV methods that the adapter calls.
   ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = { openKv: async () => kv }
 }
 

@@ -27,7 +27,6 @@ const renderer = createRenderer({
   patchProp() {}, remove() {}, setElementText() {}, setText() {},
 })
 
-// Only the DOM surface read by the rail is needed by the node renderer.
 class EditingElement {
   constructor(readonly tagName: string, readonly isContentEditable = false) {}
   matches() { return ["INPUT", "TEXTAREA"].includes(this.tagName) }
@@ -40,7 +39,7 @@ describe("Console Go to chord focus", () => {
     new EditingElement("INPUT"),
     new EditingElement("TEXTAREA"),
     new EditingElement("DIV", true),
-    new EditingElement("SPAN", true), // A child inherits contenteditable from its parent.
+    new EditingElement("SPAN", true),
   ])("rejects chords that start in or cross an editor: %o", async (editor) => {
     const target = new EventTarget()
     const document = { activeElement: new EditingElement("BODY") }
@@ -55,11 +54,9 @@ describe("Console Go to chord focus", () => {
     mocks.closeDrawer.mockClear()
     route.fullPath = "/auth"
     await nextTick()
-    route.fullPath = "/" // Browser Back updates the route without calling the rail navigation helper.
+    route.fullPath = "/"
     await nextTick()
     expect(mocks.closeDrawer).toHaveBeenCalledTimes(2)
-    // Model Nuxt UI's matching boundary: it can invoke a matched g-a handler even
-    // when g was typed in an editor. The rail must reject that callback itself.
     const shortcuts = mocks.shortcuts.mock.calls[0]![0] as { value: Record<string, () => void> }
     function key(key: string) {
       target.dispatchEvent(Object.assign(new Event("keydown"), { key }))

@@ -3,7 +3,6 @@ import type { AgentChannelState, AgentChannelStateBinding } from "../types.ts"
 import { createAgentChannelState } from "./channel-state.ts"
 import { createAgentInvocationCancellationError } from "./invocation-cancellation.ts"
 
-/** The last branch events of one pull request, saved in Channel State. Times are milliseconds since the epoch. */
 interface PullRequestBranchRecord {
   closed?: { actor: string, at: number }
   lastClose?: { actor: string, at: number }
@@ -44,7 +43,6 @@ export function pullRequestBranchEvent(event: string | undefined, payload: unkno
 /** Saves `event` for `pullRequest` (`owner/repo#number`), so reconcile runs that start later can see it. */
 export async function recordPullRequestBranchEvent(channelState: AgentChannelState | undefined, pullRequest: string, event: PullRequestBranchEvent, deliveryId?: string): Promise<boolean> {
   if (!channelState) return false
-  // Lifecycle invalidation must be durable before aborting work releases queue slots.
   return createAgentChannelState(channelState).transaction<PullRequestBranchRecord, boolean>(stateKey(pullRequest), (record) => {
     if (deliveryId && record.value?.deliveries?.includes(deliveryId)) return false
     const at = Date.now()
@@ -81,7 +79,6 @@ export function pullRequestBranchMovedNotice(push: NonNullable<PullRequestBranch
   return `While this request waited, ${push.actor} pushed ${commit} to the pull request branch. The checkout includes that push. Check whether the request still applies before you edit or push, and do not repeat work that the push already did.`
 }
 
-// State identity and prefix retain the Agent and Channel that own each execution.
 const owners = new WeakMap<AgentChannelStateBinding["state"], Map<string, Map<AbortSignal, { controller: AbortController, invocationId: () => Promise<string> }>>>()
 const releases = new WeakMap<AbortSignal, () => void>()
 

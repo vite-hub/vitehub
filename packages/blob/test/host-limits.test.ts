@@ -56,7 +56,6 @@ describe("Cloudflare R2 object keys", () => {
     })
     expect(error?.fix).toContain("shorter pathname")
     expect(puts).toEqual([])
-    // Two bytes per character in UTF-8, so 513 characters are 1026 bytes.
     expect((await storage.put("é".repeat(513), "x"))[0]?.code).toBe("BLOB_PATHNAME_TOO_LONG")
     for (const [readError] of [await storage.get("k".repeat(1025)), await storage.head("k".repeat(1025)), await storage.delete("k".repeat(1025))]) {
       expect(readError?.code).toBe("BLOB_PATHNAME_TOO_LONG")
@@ -122,7 +121,6 @@ describe("generated Nitro plugin", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-blob-host-limits-"))
     roots.push(root)
     const plugin = hubBlob({ driver: "fs" })
-    // SAFETY: These are Vite hook handlers returned by hubBlob.
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ build: { outDir: "dist" }, plugins: [{ name: "nitro:main" }], root, ...config })
     return readFile(join(root, ".vitehub", "nitro", "blob", "plugin.ts"), "utf8")
   }

@@ -24,10 +24,8 @@ const kvModule = vi.hoisted(() => ({
   },
 }))
 
-// Chat adapters load the optional @vite-hub/kv through this helper when they send.
 vi.mock("../src/internal/optional-kv.ts", () => ({ importOptionalKV: async () => kvModule }))
 
-/** A fake with the thread ID shape of @chat-adapter/slack: `slack:<channel>:<thread ts>`. Message IDs are `ts` values. */
 function createAdapter() {
   let next = 100
   const ts = () => `1700000000.${next++}`
@@ -57,7 +55,6 @@ beforeEach(() => {
 async function setup() {
   const adapter = createAdapter()
   const { slack } = await import("../src/channels.ts")
-  // SAFETY: The fake implements the Slack adapter methods that the connector calls.
   return { adapter, connector: slack({ adapter: adapter as never }) }
 }
 
@@ -129,7 +126,6 @@ describe("slack() send", () => {
     const { connector } = await setup()
     await expect(connector.send("x", { recipient: "slack:C123:1700000000.1", thread: { key: "k" } })).rejects.toThrow("channel recipient without a message ID")
     const { slack } = await import("../src/channels.ts")
-    // SAFETY: The test checks the runtime guard for an untyped caller.
     await expect(slack().send("x", { recipient: "slack:C123:" })).rejects.toThrow("requires an adapter")
   })
 })
@@ -163,7 +159,6 @@ describe("useChannel() with a Channel that an Agent defines inline", () => {
     const { slack } = await import("../src/channels.ts")
     const { loadInlineAgentChannel } = await import("../src/internal/named-channels.ts")
     const { setChannelRuntimeRegistry, useChannel } = await import("@vite-hub/channels/server")
-    // SAFETY: The fake implements the Slack adapter methods that the connector calls.
     const support = defineAgent({ name: "support", channels: { slack: slack({ adapter: adapter as never }) }, driver: { run: () => "unused" }, runtime: false })
     const agents = { support: async () => ({ default: support }) }
     setChannelRuntimeRegistry({}, name => loadInlineAgentChannel(agents, name))

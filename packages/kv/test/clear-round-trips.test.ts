@@ -54,7 +54,6 @@ interface Target {
 function stubUpstashRest(commands: string[]) {
   const values = new Map<string, string>()
   vi.stubGlobal("fetch", vi.fn(async (_url: unknown, init: RequestInit) => {
-    // SAFETY: The Upstash client sends one JSON command array per request when auto pipelining is off.
     const [command, ...args] = JSON.parse(String(init.body)) as string[]
     const name = command!.toLowerCase()
     commands.push(name)
@@ -125,7 +124,6 @@ const targets: Record<string, () => Promise<Target>> = {
         return { keys: keys.slice(offset, next).map(name => ({ name })), list_complete: next >= keys.length, cursor: String(next) }
       },
     }
-    // SAFETY: The Cloudflare factory supplies the RuntimeStorage methods.
     return { storage: createCloudflareKVStorage({ binding }) as RuntimeStorage, deletes: () => deletes }
   },
 }

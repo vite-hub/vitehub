@@ -1,4 +1,4 @@
-import { asUnknownBoundary, isRuntimeRecord } from "./runtime-type.ts"
+import { isRuntimeRecord } from "./runtime-type.ts"
 
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { requireViteHubDevServerUrl, type ViteHubCliContext } from "@vite-hub/internal/cli"
@@ -97,8 +97,6 @@ function parseInfoArgs(args: string[], context: Pick<AgentInfoCliContext, "env" 
     throw agentDiagnostics.AGENT_R0500({ message: `Unexpected argument: ${arg}.` })
   }
 
-  // A Nuxt or Vite dev server records its URL in the project root, and Nuxt's Vite root is the `app/` folder below it.
-  // Help needs no server, and the command never guesses a port.
   return { ...parsed, console: parsed.url !== undefined && !dev, url: parsed.url ?? (parsed.help ? "" : requireViteHubDevServerUrl([...new Set([context.rootDir, resolveViteHubProjectRoot(context.rootDir)])], context.env, "agent get")) }
 }
 
@@ -165,6 +163,20 @@ function agentInfoNames(values: Array<{ id?: string, name?: string }>, fallback:
   const names = values.slice(0, 5).map(value => value.name || value.id).filter(value => value !== undefined)
   if (!names.length) return fallback
   return values.length > names.length ? `${names.join(", ")}, +${values.length - names.length} more` : names.join(", ")
+}
+
+const inspectionLists = ["capabilities", "files", "instructions", "invokerProfiles", "tools", "warnings"] as const
+
+function parseInspectionMetadata(value: unknown): AgentInspectionMetadata | undefined {
+  if (
+    !isRuntimeRecord(value)
+    || inspectionLists.some(key => value[key] !== undefined && !Array.isArray(value[key]))
+    || (value.config !== undefined && !isRuntimeRecord(value.config))
+    || (value.name !== undefined && typeof value.name !== "string")
+    || (value.version !== undefined && typeof value.version !== "string")
+  ) return undefined
+  // SAFETY: The Agent inspection route of the app writes this record, and the checks above cover its top-level fields.
+  return value as AgentInspectionMetadata
 }
 
 function writeAgentInfo(context: AgentInfoCliContext, metadata: AgentInspectionMetadata, emulator: AgentEmulatorInfo | undefined): void {
@@ -314,12 +326,11 @@ export async function runAgentInfoCli<TContext extends AgentInfoCliContext>(
     context.stderr.write(`Compatible Vite Development Server root mismatch: ${result.root}\n`)
     return 1
   }
-  if (!isRuntimeRecord(result.inspection)) {
+  const inspection = parseInspectionMetadata(result.inspection)
+  if (!inspection) {
     context.stderr.write(`Agent inspection returned an invalid response from ${parsed.url}.\n`)
     return 1
   }
-  // SAFETY: The discovery response parser verifies that inspection metadata is a record before its owned fields are rendered.
-  const inspection = asUnknownBoundary(result.inspection) as AgentInspectionMetadata
 
   const emulator = agentEmulatorInfo(result)
   if (parsed.json) context.stdout.write(`${JSON.stringify(agentInfoMetadata(inspection, emulator), null, 2)}\n`)

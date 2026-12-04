@@ -2,7 +2,6 @@ import { fileURLToPath } from "node:url"
 import ts from "typescript"
 import { expect, it } from "vitest"
 
-/** Type-checks `source` as a file next to these tests and returns its error messages. */
 function typeErrors(source: string, options: ts.CompilerOptions = {}): string[] {
   const config = ts.getParsedCommandLineOfConfigFile(fileURLToPath(new URL("../tsconfig.json", import.meta.url)), options, {
     ...ts.sys,
@@ -10,7 +9,6 @@ function typeErrors(source: string, options: ts.CompilerOptions = {}): string[] 
       throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"))
     },
   })!
-  // TypeScript names files with forward slashes on every platform.
   const file = fileURLToPath(new URL("./define-auth-probe.ts", import.meta.url)).replaceAll("\\", "/")
   const host = ts.createCompilerHost(config.options)
   const { fileExists, getSourceFile } = host
@@ -20,7 +18,6 @@ function typeErrors(source: string, options: ts.CompilerOptions = {}): string[] 
   return ts.getPreEmitDiagnostics(program, program.getSourceFile(file)).map(diagnostic => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"))
 }
 
-// A full program loads the Better Auth types, which takes seconds.
 it("rejects the removed runtime option in a typed Definition", { timeout: 60_000 }, () => {
   const errors = typeErrors(`
     import { defineAuth } from "../src/index.ts"
@@ -61,7 +58,6 @@ it("keeps contextual inference for an inline Definition callback", { timeout: 60
   expect(errors).toEqual([])
 })
 
-// A composite project writes declarations, so TypeScript must write the type of the default export.
 const declarations = { declaration: true, emitDeclarationOnly: true }
 const compositeDefinition = (exported: string) => `
   import { apiKey } from "@better-auth/api-key"
@@ -81,8 +77,6 @@ const compositeDefinition = (exported: string) => `
 `
 
 it("exports a Definition with a Better Auth plugin from a composite project with explicit options", { timeout: 120_000 }, () => {
-  // TypeScript cannot write the inferred type of a Definition with `apiKey()`: it is too long (TS7056), or it names
-  // types that Better Auth does not export.
   const inferred = typeErrors(compositeDefinition("export default defineAuth(({ requestOrigin }) => ({"), declarations)
   expect(inferred.length).toBeGreaterThan(0)
   for (const error of inferred) expect(error).toMatch(/type annotation is (?:needed|necessary)/)

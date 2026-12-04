@@ -64,12 +64,10 @@ interface Running {
 const running = new WeakMap<HTMLElement, Running>();
 const keys = ["left", "top", "width", "height"] as const;
 
-/** The element's box with nothing of the travel written, and the point of the screen that its scale turns around. */
 function measure(element: HTMLElement) {
   const { translate, scale } = element.style;
   writeMotionStyle(element, { translate: null, scale: null });
   const box = element.getBoundingClientRect();
-  // A scale of one half moves each corner halfway to the origin, so the origin is twice the half box less the box.
   writeMotionStyle(element, { scale: "0.5" });
   const half = element.getBoundingClientRect();
   writeMotionStyle(element, { translate: "100px 100px" });
@@ -122,7 +120,6 @@ export function travel(element: HTMLElement, options: TravelOptions): Travel {
     }
     finish(true);
   };
-  // A travel in the middle of another one starts where the element is now, with its speed.
   const spring = (key: keyof TravelBox) => createSpring(options.from?.[key] ?? previous?.parts[key].value ?? box[key], draw, preset);
   const parts = { left: spring("left"), top: spring("top"), width: spring("width"), height: spring("height") };
   const velocity = keys.map(key => previous?.parts[key].velocity ?? 0);

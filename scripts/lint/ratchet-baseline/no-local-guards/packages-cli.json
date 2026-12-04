@@ -1,7 +1,0 @@
-{
-  "packages/cli/src/operations.ts": 1,
-  "packages/cli/src/setup/add.ts": 1,
-  "packages/cli/src/setup/init.ts": 1,
-  "packages/cli/src/setup/session.ts": 1,
-  "packages/cli/src/setup/update.ts": 1
-}

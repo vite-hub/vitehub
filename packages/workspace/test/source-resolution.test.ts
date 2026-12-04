@@ -82,7 +82,6 @@ function customerSource() {
 }
 
 function facade(workspace: ReturnType<typeof createWorkspace>): ReadonlyWorkspaceFacade {
-  // SAFETY: This test fixture intentionally supplies only the Workspace tools exercised by these cases.
   const tools = {
     inspect: () => ({}),
     none: () => ({}),
@@ -90,12 +89,10 @@ function facade(workspace: ReturnType<typeof createWorkspace>): ReadonlyWorkspac
   return {
     history: workspace.history!,
     fs: {
-      // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
       readFile: async (path, options) => await workspace.readFile(path, options as never),
       stat: async path => await workspace.stat(path),
       exists: async path => await workspace.exists(path),
       list: async (path, options) => await workspace.list(path, options),
-      // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
       glob: async (pattern, options) => await workspace.glob(pattern as never, options),
       search: async query => await workspace.search(query),
       materializeSources: async options => await workspace.materializeSources?.(options) ?? {
@@ -113,7 +110,6 @@ function facade(workspace: ReturnType<typeof createWorkspace>): ReadonlyWorkspac
 }
 
 function writableFacade(workspace: ReturnType<typeof createWorkspace>): WritableWorkspaceFacade {
-  // SAFETY: This test fixture intentionally supplies only the Workspace tools exercised by these cases.
   const tools = {
     inspect: () => ({}),
     none: () => ({}),
@@ -131,7 +127,6 @@ function writableFacade(workspace: ReturnType<typeof createWorkspace>): Writable
         await workspace.writeFile(to, await workspace.readFile(from, { encoding: "binary" }))
       },
       exists: async path => await workspace.exists(path),
-      // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
       glob: async (pattern, options) => await workspace.glob(pattern as never, options),
       list: async (path, options) => await workspace.list(path || "", options),
       mkdir: async (path, options) => await workspace.mkdir(path, options),
@@ -139,7 +134,6 @@ function writableFacade(workspace: ReturnType<typeof createWorkspace>): Writable
         await workspace.writeFile(to, await workspace.readFile(from, { encoding: "binary" }))
         await workspace.rm(from, { force: true, recursive: true })
       },
-      // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
       readFile: async (path, options) => await workspace.readFile(path, options as never),
       rm: async (path, options) => await workspace.rm(path, options),
       search: async query => await workspace.search(query),
@@ -172,10 +166,8 @@ function writableFacade(workspace: ReturnType<typeof createWorkspace>): Writable
 }
 
 async function runShell(workspace: ReadonlyWorkspaceFacade, command: string, sourceRequests = false): Promise<WorkspaceShellResult> {
-  // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
   return await (sourceRequests ? workspace.tools.inspect({ sourceRequests: true }) : workspace.tools).shell.execute!(
     { command },
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     { toolCallId: "test", messages: [] } as never,
   ) as WorkspaceShellResult
 }
@@ -224,7 +216,6 @@ describe("Workspace Source Resolution", () => {
       invocation: {
         context: {
           entries: () => values.entries(),
-          // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
           get: (id: string) => values.get(id) as never,
           has: id => values.has(id),
           toJSON: () => Object.fromEntries(values),
@@ -601,7 +592,6 @@ describe("Workspace Source Resolution", () => {
       "~standard": {
         jsonSchema: { input: () => ({ properties: { region: { type: "string" } }, type: "object" }) },
         validate(input: unknown) {
-          // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
           return { value: input as Record<string, unknown> }
         },
       },
@@ -633,18 +623,14 @@ describe("Workspace Source Resolution", () => {
       definition,
       scope("support", [workspaceSourceRequestDescriptorPath("inventoryHealthSummary")]),
     )
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     const result = await workspace.tools.inspect({ sourceRequests: true }).shell.execute!(
       { command: "curl 'https://portal.example.com/runtime/inventory-health?region=eu'" },
-      // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
       { toolCallId: "test", messages: [] } as never,
     ) as WorkspaceShellResult
 
     expect(result).toMatchObject({ exitCode: 0, stdout: JSON.stringify({ status: "ok" }, null, 2) })
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     const hiddenResult = await workspace.tools.inspect({ sourceRequests: true }).shell.execute!(
       { command: "curl 'https://portal.example.com/runtime/hidden-inventory'" },
-      // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
       { toolCallId: "test", messages: [] } as never,
     ) as WorkspaceShellResult
 
@@ -652,11 +638,8 @@ describe("Workspace Source Resolution", () => {
       exitCode: 126,
       stderr: expect.stringContaining("not visible in the selected workspace scope"),
     })
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     const init = request.mock.calls[0]?.[1] as RequestInit
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     expect((init.headers as Headers).get("cookie")).toBe("auth_token=secret")
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     expect((init.headers as Headers).get("x-scope")).toBe("support")
     expect(request).toHaveBeenCalledOnce()
     expect(requestFactory).toHaveBeenCalledWith(expect.objectContaining({
@@ -1072,7 +1055,6 @@ describe("Workspace Source Resolution", () => {
     await base.materializeSources?.({ sources: ["docs"] })
     getItem.mockRejectedValue(new Error("provider unavailable"))
 
-    // A pre-migration snapshot has no local file metadata version in its hash.
     const baseFacade = facade(base)
     provideWorkspaceStoreTarget(baseFacade, () => ({ provider }))
     const { workspace } = await createWorkspaceSourceResolutionFacade(baseFacade, definition, {
@@ -1081,7 +1063,6 @@ describe("Workspace Source Resolution", () => {
     })
 
     await expect(workspace.fs.readFile("docs/ready.md")).resolves.toBe("prepared\n")
-    // Local snapshots must attempt replay to persist ownership before reuse.
     expect(getItem).toHaveBeenCalledTimes(provider === "local" ? 2 : 1)
   })
 
@@ -1280,11 +1261,6 @@ describe("Workspace Source Resolution", () => {
       invocation,
       overlay: true,
     })
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     const writable = workspace as WritableWorkspaceFacade
 
     await expect(writable.fs.readFile("pull-request/body.md")).resolves.toBe("# Pull request\n")
@@ -1328,7 +1304,6 @@ describe("Workspace Source Resolution", () => {
       invocation,
       overlay: true,
     })
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     const writable = workspace as WritableWorkspaceFacade
 
     await expect(writable.fs.appendFile("pull-request/body.md", "nope")).rejects.toThrow("read-only")
@@ -1366,7 +1341,6 @@ describe("Workspace Source Resolution", () => {
         async getItem(key) { return { key, path: key, content: "guide" } },
       }) },
     }, { invocation, overlay: true })
-    // SAFETY: Source resolution preserves the writable facade supplied above.
     const writable = workspace as WritableWorkspaceFacade
     await writable.fs.writeFile("notes/draft.md", "draft")
     expect(write.mock.calls[0]?.slice(0, 2)).toEqual(["notes/draft.md", "draft"])
@@ -1695,7 +1669,6 @@ describe("Workspace Source Resolution", () => {
       invocation,
       overlay: true,
     })
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     const writable = workspace as WritableWorkspaceFacade
 
     await expect(writable.history.rebase({ takeRemote: ["pull-request/body.md"] })).rejects.toThrow("read-only")
@@ -1727,7 +1700,6 @@ describe("Workspace Source Resolution", () => {
       overlay: true,
     })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     await expect((workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })).resolves.toMatchObject({
       status: "ready",
       sources: [expect.objectContaining({ source: "docs", status: "ready" })],
@@ -1758,7 +1730,6 @@ describe("Workspace Source Resolution", () => {
       invocation,
       overlay: true,
     })
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     await expect((first.workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })).resolves.toMatchObject({
       status: "ready",
     })
@@ -1771,7 +1742,6 @@ describe("Workspace Source Resolution", () => {
       invocation,
       overlay: true,
     })
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     await expect((second.workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })).resolves.toMatchObject({
       status: "ready",
       sources: [expect.objectContaining({
@@ -1853,7 +1823,6 @@ describe("Workspace Source Resolution", () => {
       invocation,
       overlay: true,
     })
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     const startSession = vi.spyOn(workspace.fs as typeof workspace.fs & {
       startSession(options?: { paths?: string[] }): Promise<unknown>
     }, "startSession")
@@ -1916,7 +1885,6 @@ describe("Workspace Source Resolution", () => {
     })
 
     expect(workspace).toHaveProperty("startSession")
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     await (workspace as ReadonlyWorkspaceFacade & { startSession(options?: { paths?: string[] }): Promise<unknown> }).startSession({
       paths: ["public"],
     })
@@ -1948,7 +1916,6 @@ describe("Workspace Source Resolution", () => {
       invocation,
       overlay: true,
     })
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     const session = await (workspace as WritableWorkspaceFacade).startSession()
 
     await expect(session.readFile("pull-request/body.md")).resolves.toBe("# Pull request\n")
@@ -1971,7 +1938,6 @@ describe("Workspace Source Resolution", () => {
       invocation,
       overlay: true,
     })
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     const session = await (workspace as WritableWorkspaceFacade).startSession({ paths: ["artifacts"] })
 
     try {

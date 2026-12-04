@@ -26,7 +26,6 @@ async function generateTypes(content: ContentTypesHost, options: ContentTypesOpt
     typedInstances.add(instance)
     instance.hooks.hook("typegen:field", integerAsNumber)
   }
-  // The watcher reads live Content state. Comark's forced init would emit bulk-load events on every pass.
   const instances = currentState
     ? content.instances.map(instance => ({ ...instance, init: () => instance.init() }))
     : [...content.instances]
@@ -36,9 +35,6 @@ async function generateTypes(content: ContentTypesHost, options: ContentTypesOpt
 
 const typedInstances = new WeakSet<ComarkContent>()
 
-/**
- * Comark writes JSON Schema's `integer`, from a field such as `z.number().int()`, as a TypeScript type name.
- */
 function integerAsNumber(field: TypegenFieldContext): void {
   if (![field.schema.type].flat().includes("integer")) return
   field.type = field.type.split(" | ").map(part => part === "integer" ? "number" : part).join(" | ")
@@ -73,7 +69,6 @@ export function defineContentTypesPlugin(load: () => Promise<ContentTypesHost>, 
         await write(declarations)
       }
       catch (error) {
-        // Types are a development aid. A Source that fails to load reports its own error when the app reads it.
         if (!warned) console.warn(`[vitehub] Could not generate Content types: ${error instanceof Error ? error.message : String(error)}`)
         warned = true
       }

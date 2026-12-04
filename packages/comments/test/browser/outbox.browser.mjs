@@ -1,7 +1,3 @@
-// Runs the comments client in headless Chromium with the real IndexedDB store: a comment with a picture waits in the
-// outbox, the page reloads, and the new page sends it with the same bytes. The page loads from a routed origin, so no
-// server listens.
-// Run: pnpm --filter @vite-hub/comments test:browser
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"

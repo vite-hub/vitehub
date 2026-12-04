@@ -148,7 +148,7 @@ export default defineConfig({
 Call `requireRateLimit()` before the work. This route allows 10 requests per minute per signed-in user. Request 11 in the same clock minute gets a `429` with `Retry-After`.
 
 ```ts [server/api/messages.post.ts]
-import { defineEventHandler, type H3Event } from 'h3'
+import { defineEventHandler, type H3Event } from 'nitro/h3'
 import { withAuth } from 'vite-hub/auth/server'
 import { requireRateLimit } from 'vite-hub/rate-limit'
 
@@ -169,7 +169,7 @@ Without `key`, the count is per client address. The build reads this call, so th
 To answer a limited request with something cheaper than an error, use `checkRateLimit()`. It takes the same ID, policy, and key, uses the same counter, and returns `[error, decision]`:
 
 ```ts [server/api/search.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { checkRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
@@ -236,7 +236,7 @@ For a per-user limit, pass the signed-in user's identity as the Invoker. Use `id
 A rejected Invocation fails with the code `RATE_LIMIT_REJECTED`. `runAgent()` returns it as `error.cause` of `AGENT_RUN_FAILED`. The generated Agent HTTP routes map it to `429`. In your own route, map it yourself:
 
 ```ts [server/api/support.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'h3'
+import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
 import { runAgent } from 'vite-hub/agent'
 import { getViteHubErrorShape } from 'vite-hub/runtime'
 import support from '../agents/support'

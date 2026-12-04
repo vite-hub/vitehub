@@ -21,7 +21,6 @@ import { operationRpcRequest, operationRpcResponse } from "../../internal/test-u
 
 import type { ConsoleRpcResult } from "../src/console/runtime/rpc.ts"
 
-// Decode each stateless call and answer with the result that mocks.call returns.
 const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
   const payload = operationRpcRequest(init?.body)
   const signal = init?.signal ?? undefined
@@ -30,7 +29,6 @@ const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit)
     signal?.addEventListener("abort", () => reject(signal.reason), { once: true })
     Promise.resolve(mocks.call(payload.operation, payload.input)).then(resolve, reject)
   })
-  // A failure without a code stands for host middleware, which answers without a birpc reply.
   if (!result.ok && !result.code) return Response.json(result, { status: result.status })
   return operationRpcResponse(init?.body, result)
 })

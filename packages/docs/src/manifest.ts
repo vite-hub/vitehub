@@ -74,7 +74,6 @@ export function resolveDocsSources(inputs: readonly DocsSourceInput[], rootDir: 
   })
 }
 
-/** A page whose frontmatter or section file does not match the schema: `DOCS_CONTENT_INVALID`. The build stops on it. */
 function docsContentError(file: string, issues: readonly { path: readonly PropertyKey[], message: string }[]) {
   const details = issues
     .map((issue) => `${issue.path.map(String).join(".") || "(root)"}: ${issue.message}`)
@@ -97,13 +96,11 @@ export function createDocsContent(
   return defineContent({
     route: false,
     live: false,
-    // A `.navigation.yml` that does not parse stops the build, like a page whose frontmatter does not parse.
     plugins: [yaml({ onError: "throw" })],
     ...options.check ? { check: options.check } : {},
     sources: Object.fromEntries(sources.map(({ dir, source }, index) => {
       const input: ContentSourceInput = source
         ? () => useSource(source, { rootDir })
-        // A folder that does not exist yet has no pages.
         : dir && existsSync(dir)
           ? () => useSource(glob({ include: ["**/*.md", "**/.navigation.yml"], dot: true }), { rootDir: dir })
           : { items: async () => [] }
@@ -121,22 +118,14 @@ export interface DocsContentOptions {
 }
 
 interface DocsContentFile {
-  /** Path in its Source, such as `guide/install.md`. */
   file: string;
-  /** The file in errors: its absolute path for a folder, else its path in the Source. */
   label: string;
   data: Record<string, unknown>;
-  /** The Markdown, read for a `frontmatter` adapter, a Content Source, or a file that Content does not list. */
   markdown?: string;
   source: ResolvedDocsSource;
   index: number;
 }
 
-/**
- * The pages and `.navigation.yml` files of each docs source, from `content.list()`. Content rejects two files of one
- * Source with the same URL, such as `guide.md` and `guide/index.md`, with `CONTENT_R0003`, and lists no empty file.
- * Empty files are read from the Source, so the manifest still names them in a `DOCS_CONTENT_INVALID` error.
- */
 async function listDocsContent(content: ContentRuntime, sources: readonly ResolvedDocsSource[]): Promise<DocsContentFile[]> {
   const files: DocsContentFile[] = []
   for (const [index, source] of sources.entries()) {
@@ -183,7 +172,6 @@ export async function readDocsContent(options: DocsManifestOptions): Promise<Doc
 function docsManifestOf(options: DocsManifestOptions, listed: readonly DocsContentFile[]): DocsManifest {
   const base = normalizeDocsBase(options.base)
   const files = new Map<string, DocsContentFile>();
-  /** The `.navigation.yml` files of each logical folder, such as `docs/kv`, in source order. */
   const folders = new Map<string, DocsContentFile[]>();
   for (const entry of listed) {
     const logical = joinPath(normalizeDocsBase(entry.source.mount ?? "/"), entry.file).slice(1);
@@ -295,7 +283,6 @@ function parse<TOutput>(file: string, schema: z.ZodType<TOutput>, input: unknown
   return result.data
 }
 
-/** `index.md` is the folder's page: `operations/index.md` is `operations`. */
 function idOf(file: string): string {
   return (
     file
@@ -314,7 +301,6 @@ export interface DocsAppPanel {
   pages: DocsAppPage[]
 }
 
-/** A page with only its `DocsAppPage` fields. */
 function appPage(full: DocsPage): DocsAppPage {
   return {
     id: full.id,
@@ -379,9 +365,7 @@ export function docsAppManifest(manifest: DocsManifest, options: { panels: boole
   }
 }
 
-/** JSON of app pages. A `sourceTitle` equal to `title` is left out, and the module fills it back when it loads. */
 function appJson(value: unknown): string {
-  // `JSON.parse` of a string parses much faster than an object literal of the same size.
   const json = JSON.stringify(value, (_key, field: unknown) => field && typeof field === "object" && "sourceTitle" in field && "title" in field && field.sourceTitle === field.title ? { ...field, sourceTitle: undefined } : field)
   return JSON.stringify(json)
 }
@@ -406,7 +390,6 @@ export function docsAppPanelSource(panel: DocsAppPanel): string {
   ].join("\n")
 }
 
-/** With the base `/`, the section `guide` is `/guide`, not `//guide`. */
 function joinPath(base: string, ...segments: string[]): string {
   return `${base.replace(/\/+$/, "")}/${segments.join("/")}`
 }

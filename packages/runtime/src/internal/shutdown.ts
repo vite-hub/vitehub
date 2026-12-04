@@ -218,8 +218,6 @@ function installSignalTrap(runtime: ShutdownRuntime, state: ShutdownState): void
     })
   }
   for (const signal of signals) runtime.on(signal, stop)
-  // The server's stop listener (srvx in the Node, Bun, and Deno presets) comes after sync plugins and before plugins
-  // that follow an async one. Hold it until the drains settle so HTTP stays up, then exit: srvx only closes HTTP.
   setTimeout(() => {
     const interrupts = new Set(runtime.listeners("SIGINT"))
     const candidates = runtime.listeners("SIGTERM").filter(listener => interrupts.has(listener)).filter(isSrvxShutdown)
@@ -232,7 +230,6 @@ function installSignalTrap(runtime: ShutdownRuntime, state: ShutdownState): void
       resolveSetup()
       return
     }
-    // No unique srvx callback was found. Keep the existing signal behavior.
     for (const signal of signals) runtime.off(signal, stop)
     state.trap = "skipped"
     resolveSetup()

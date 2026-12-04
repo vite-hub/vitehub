@@ -35,7 +35,6 @@ describe("i18n in a built Nitro 3 app", () => {
         "",
       ].join("\n"),
       "src/App.vue": "<template><h1>{{ t`Deploy your agent` }}</h1></template>\n",
-      // The delay lets concurrent requests interleave, so a shared locale would leak between them.
       "server/routes/greeting.ts": [
         "import { getLocale, plural, t } from 'vite-hub/i18n'",
         "",
@@ -68,7 +67,6 @@ describe("i18n in a built Nitro 3 app", () => {
     expect(JSON.parse(status.stdout)[1]).toMatchObject({ locale: "es", translated: 2, missing: 1 })
 
     const { nitro } = (await import("nitro/vite" as string)) as { nitro: () => unknown }
-    // Vitest sets NODE_ENV=test, and the build drops message text only in production.
     const nodeEnv = process.env.NODE_ENV
     process.env.NODE_ENV = "production"
     try {
@@ -91,7 +89,6 @@ describe("i18n in a built Nitro 3 app", () => {
       const greet = async (headers: Record<string, string>, count = 1) => await (await server.fetch(`/greeting?count=${count}`, { headers })).json() as Greeting
       expect(await greet({ "accept-language": "es-MX,es;q=0.9,en;q=0.5" }, 2)).toEqual({ locale: "es", message: "Pago recibido", items: "2 items" })
       expect(await greet({ "accept-language": "fr, en;q=0.8" })).toEqual({ locale: "en", message: "Payment received", items: "1 item" })
-      // A cookie that `setLocale()` wrote wins over the browser languages.
       expect(await greet({ "accept-language": "es", "cookie": "theme=dark; locale=en" })).toMatchObject({ locale: "en", message: "Payment received" })
 
       const requests = Array.from({ length: 40 }, (_, index) => index % 2 === 0 ? "es" : "en")
@@ -111,7 +108,6 @@ describe("i18n in a built Nitro 3 app", () => {
       "package.json": JSON.stringify({ name: "i18n-workspace", private: true, type: "module" }),
       "src/main.ts": "import { createApp } from 'vue'\nimport { createI18n } from 'vite-hub/i18n/vue'\nimport App from './App.vue'\n\ncreateApp(App).use(await createI18n()).mount('#app')\n",
       "src/App.vue": "<template><h1>{{ t`Deploy your agent` }}</h1></template>\n",
-      // The cms preset adds the `content` Workspace, with retained history in Blob and Database.
       "server/content.ts": contentDefinition,
       "server/routes/greeting.ts": "import { t } from 'vite-hub/i18n'\n\nexport default () => ({ message: t`Payment received` })\n",
       "server/routes/translate.post.ts": [
@@ -130,7 +126,6 @@ describe("i18n in a built Nitro 3 app", () => {
       ].join("\n"),
       "server/routes/__vitehub_fixture_ready.ts": "export default () => 'ok'\n",
     })
-    // The libSQL file and the Blob folder are relative to the working directory, as when the app runs.
     process.chdir(root)
     process.env.PATH = `${join(import.meta.dirname, "../node_modules/.bin")}${delimiter}${path}`
     for (const command of [["database", "generate"], ["database", "migrate"]]) {
@@ -160,7 +155,6 @@ describe("i18n in a built Nitro 3 app", () => {
       type Published = { draft: string, revision: string, published: number, missing: { total: number, items: Array<{ source: string, origins: string[] }> }, status: unknown[] }
       const published = await (await server.fetch("/translate", { method: "POST" })).json() as Published
       expect(published).toMatchObject({ draft: "build", published: 2 })
-      // The build embedded every message of the browser and the server, so the server knows what is missing.
       expect(published.missing.total).toBe(2)
       expect(published.missing.items).toEqual(expect.arrayContaining([
         expect.objectContaining({ source: "Deploy your agent", origins: [expect.stringMatching(/^src\/App\.vue:\d+$/)] }),
@@ -173,7 +167,6 @@ describe("i18n in a built Nitro 3 app", () => {
       expect(response.headers.get("etag")).toBe(`"${published.revision}"`)
       const body = await response.json() as { revision: string, messages: Record<string, unknown> }
       expect(body.revision).toBe(published.revision)
-      // `Payment received` is only in server code, so its translation stays on the server.
       expect(Object.values(body.messages)).toEqual([["Despliega tu agente"]])
       expect((await catalog({ "if-none-match": `"${published.revision}"` })).status).toBe(304)
     }

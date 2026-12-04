@@ -49,13 +49,11 @@ describe("blob.store(name, { mode: \"read\" })", () => {
 
   it("rejects a signed PUT request", async () => {
     const reader = blob.store("default", { mode: "read" })
-    // SAFETY: A JavaScript caller can pass a PUT request that the type rejects.
     const options = { expiresIn: 60, method: "PUT" } as BlobSignOptions as { expiresIn: number, method: "GET" }
     await expect(reader.sign("q1.txt", options)).rejects.toMatchObject({ code: "BLOB_R0037" })
   })
 
   it("rejects an unknown mode instead of returning a writable handle", () => {
-    // SAFETY: A JavaScript caller can pass a mode that the type rejects.
     const options = { mode: "readonly" } as unknown as BlobStoreOptions
     expect(() => blob.store("default", options)).toThrow(expect.objectContaining({ code: "BLOB_R0038" }))
   })

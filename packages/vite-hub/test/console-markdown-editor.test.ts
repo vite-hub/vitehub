@@ -47,7 +47,6 @@ async function mountEditor() {
     editor,
     codec,
     serialize: () => codec.toMarkdown(editor.getJSON()),
-    // Vue exposes commit to the document editor through the same component ref.
     commit: async (): Promise<void> => { await wrapper.vm.$.exposed!.commit() },
   }
 }
@@ -151,11 +150,9 @@ describe("Rich edit commits", () => {
 })
 
 describe("Block menu", () => {
-  // Nuxt UI's handle and menu, reduced to what the editor uses: the handle's slot, and the menu's items and `update:open`.
   const selected = vi.fn()
   const DragHandle = defineComponent({
     setup(_, { slots }) {
-      // Nuxt UI's `onClick` selects the block under the handle and returns it.
       const onClick = () => selected()
       return () => h("div", slots.default?.({ onClick, ui: { handle: () => "" } }))
     },
@@ -183,7 +180,6 @@ describe("Block menu", () => {
       const editor = wrapper.getComponent(EditorContent).props("editor")
       await vi.waitFor(() => expect(editor?.isEditable).toBe(true))
       const menu = await vi.waitFor(() => wrapper.getComponent(DropdownMenu))
-      // A keyboard opens Nuxt UI's menu on keydown, and no click follows.
       menu.vm.$emit("update:open", true)
       await flushPromises()
       expect(selected).toHaveBeenCalledOnce()
@@ -197,7 +193,6 @@ describe("Block menu", () => {
 })
 
 describe("Section links", () => {
-  // The test tsconfig has no DOM library. happy-dom provides `location`.
   const setHash = (hash: string) => Reflect.set(Reflect.get(globalThis, "location"), "hash", hash)
   afterEach(() => setHash(""))
 

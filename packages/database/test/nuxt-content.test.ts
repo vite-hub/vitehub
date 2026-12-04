@@ -47,7 +47,6 @@ function runtimeContentDatabase(nitroConfig: Record<string, unknown>) {
 describe("Nuxt Content database from the default Database Definition", () => {
   it("passes a Postgres URL from the environment without building it in", async () => {
     const { dependencies, nitroConfig, options, rootDir } = await createApp("{ dialect: 'postgresql', connection: { url: process.env.DATABASE_URL }, schema: {} }")
-    // Nuxt applies dependency defaults before any module runs, so Content sees them in any module order.
     expect(dependencies).toEqual({ "@nuxt/content": { defaults: { database: { type: "postgresql", url: "" } } } })
     expect(options.content).toEqual({ database: { type: "postgresql", url: "" } })
     expect(runtimeContentDatabase(nitroConfig)).toEqual({ type: "postgresql", url: "" })

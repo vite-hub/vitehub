@@ -174,11 +174,6 @@ export function parseTaskWrapperLog(wrapper: string): string | undefined {
   return wrapper.match(/^\$log = '((?:[^']|'')*)'\r?$/m)?.[1]?.replaceAll("''", "'")
 }
 
-/**
- * The base64 PowerShell command that runs the wrapper and exits with its exit code. Task Scheduler expands `%NAME%` in
- * the arguments of a task and has no escape for `%`, so a wrapper path in the arguments breaks under a folder such as
- * `C:\Users\pct %PATH%`. Base64 has no `%`.
- */
 function runWrapperCommand(wrapper: string): string {
   const script = `$global:LASTEXITCODE = 1\n& ${powerShellString(wrapper)}\nexit $global:LASTEXITCODE`
   return Buffer.from(script, "utf16le").toString("base64")

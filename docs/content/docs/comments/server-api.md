@@ -41,7 +41,7 @@ icon: i-lucide-code-2
 | `people` | ViteHub Auth users, else authors of earlier comments | `{ search(query, limit), byIds(ids) }`: where `@` finds people. See [Mention people](/docs/comments/configure#mention-people). |
 | `canMention({ user, person, thread?, subject? })` | `person` may read the thread | Return `true` when `user` may mention `person` there. |
 | `onMention({ users, message, thread, link? })` | None | Runs once per message that mentions people for the first time. See [Notify mentioned people](/docs/comments/configure#notify-mentioned-people). |
-| `onComment({ thread, message, mentions })` | None | Runs after a new thread or reply saves, before the response. Errors are logged, not returned. |
+| `onComment({ thread, message, mentions, waitUntil })` | None | Runs after a new thread or reply saves, before the response. `waitUntil(promise)` keeps slow work running after the response. Errors are logged, not returned. |
 | `storeAttachment(file, { user, subject? })` | The app's Blob store | Stores an uploaded file and returns its key. See [Attach files](/docs/comments/configure#attach-files). |
 | `readAttachment(key, { user, thread })` | Reads Comments uploads from the app's Blob store only when `storeAttachment` is unset. With a custom `storeAttachment`, a missing `readAttachment` returns `501` (`COMMENTS_R0021`). | Returns a `Blob` with its media type, or `null` when gone, after Comments checks that `user` may read `thread`. See [Attach files](/docs/comments/configure#attach-files). |
 | `rateLimit` | None | `{ limit, window }`, such as `{ limit: 5, window: '1m' }`. Limits writes and uploads per guest address; returns `COMMENTS_GUEST_RATE_LIMITED` (`429`). |
@@ -57,7 +57,7 @@ These methods are trusted server API. They do not call `authorize`.
 ::
 
 ```ts [server/api/threads/[id]/resolve.post.ts] fragment
-import { defineEventHandler, getRouterParam } from 'h3'
+import { defineEventHandler, getRouterParam } from 'nitro/h3'
 import { comments } from '../../../comments'
 
 export default defineEventHandler(async (event) => {
@@ -88,14 +88,14 @@ export default defineEventHandler(async (event) => {
 | `people({ query, user, thread?, subject?, limit? })` | Up to 20 people whose name contains `query` and whom `user` may mention there. | `COMMENTS_NOT_INSTALLED` |
 | `can({ user, action, thread?, subject? }, gate?)` | `true` when `authorize` allows the action. Without `authorize`, [the default policy](/docs/comments/configure#decide-who-can-comment) decides; `gate` says what your server already checked: `{ development, console }`. | None |
 | `sync(threadId)` | Nothing. With `forge`, syncs the thread's pull request comments now, and retries failed posts. | None |
-| `flush()` | Nothing. Waits for pending pull request syncs and `onMention` calls. | None |
+| `flush()` | Nothing. Waits for pending pull request syncs, `onMention` calls, and the work that `onComment` gave to `waitUntil`. | None |
 
 A route of your own can do work for a comment before it calls `create` or `reply`, such as storing pasted images. Look up the retry key first to skip that work if the first comment has already been saved. A lookup does not reserve the key: overlapping calls can both get `null`. If the work must happen only once, make it idempotent separately.
 
 For example, a route can return the saved reply before doing any additional work:
 
 ```ts [server/api/feedback/[id]/replies.post.ts] fragment
-import { defineEventHandler, getRouterParam, HTTPError, readBody } from 'h3'
+import { defineEventHandler, getRouterParam, HTTPError, readBody } from 'nitro/h3'
 import { comments } from '../../../comments'
 
 export default defineEventHandler(async (event) => {
@@ -173,6 +173,8 @@ interface CommentActor {
   id: string
   name?: string                   // the comment parts show the Agent in place of `author`: "Claude (Ana Ruiz)"
   image?: string                  // the Agent's logo, its avatar in the comment parts
+  via?: string                    // the client the Agent signed in through, shown as "via Executor"
+  url?: string                    // an HTTP or HTTPS session link for `via` in full threads; previews show plain text
 }
 
 interface CommentSubject {

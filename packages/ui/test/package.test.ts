@@ -61,8 +61,6 @@ const packageJson = parsePackageManifest(
 const stylesheet = readFileSync(new URL("../dist/styles.css", import.meta.url), "utf8");
 const sourceStylesheet = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
 
-// The root holds every component. An entry of its own is only for parts whose dependencies a chat page must not load, and
-// for modules that load without the components: the theme, which apps import from nuxt.config, and the share links.
 const publicEntries = [".", "./diffs", "./editor", "./file-tree", "./headless", "./highlight", "./markdown", "./markdown-editor", "./message-parts", "./motion", "./motion/core", "./nuxt", "./playground", "./theme", "./vite", "./workspace"];
 
 describe("@vite-hub/ui package contract", () => {
@@ -75,7 +73,6 @@ describe("@vite-hub/ui package contract", () => {
       vue: expect.any(String),
     });
     expect(packageJson.peerDependenciesMeta).toEqual({
-      // The ui-sdk editor parts' drag handle and its placement.
       "@floating-ui/dom": { optional: true },
       "@iconify-json/lucide": { optional: true },
       "@tiptap/core": { optional: true },
@@ -91,7 +88,6 @@ describe("@vite-hub/ui package contract", () => {
     });
   });
 
-  // Each fresh Node process gets its own timeout and reports the failing entrypoint.
   it.each(publicEntries)("loads JavaScript entrypoint %s from the built package", async (entry) => {
     await verifyBuiltPackageExports(new URL("../", import.meta.url), "@vite-hub/ui", [entry]);
   });
@@ -100,7 +96,6 @@ describe("@vite-hub/ui package contract", () => {
     for (const block of ['[data-slot="chat"]', '[data-slot="chat-session"]', '[data-slot="agent-session"]']) {
       expect(stylesheet, block).toMatch(new RegExp(`\\n\\s*${block.replace(/[.[\]]/g, "\\$&")}\\s*\\{[^}]*height: 100%;[^}]*min-height: 0;`));
     }
-    // Folded text fades to signal more content; the surrounding surfaces stay flat.
     const surfaces = stylesheet.replace(/\[data-slot="agent-session-bubble"\]\[data-folded\] \[data-slot="agent-session-bubble-text"\]\s*\{[^}]*\}/g, "");
     expect(surfaces).not.toMatch(/backdrop-filter|mask-image|linear-gradient/);
   });
@@ -115,7 +110,6 @@ describe("@vite-hub/ui package contract", () => {
     const read = (name: string) => readFileSync(new URL(name, dist), "utf8");
     const root = read("index.js");
     for (const name of ["@vite-hub/web-container", "@codemirror/", "@xterm/"]) expect(root, name).not.toContain(name);
-    // The parts render the state of a WebContainer. Only the webContainer() runner of Workspace runs one.
     const webContainerImporters = (readdirSync(dist, { recursive: true }) as string[])
       .filter((name) => name.endsWith(".js") && /from\s*"@vite-hub\/web-container(?:\/vue)?"/.test(read(name)));
     expect(webContainerImporters).toEqual(["parts/workspace/runners/web-container.js"]);
@@ -130,7 +124,6 @@ describe("@vite-hub/ui package contract", () => {
   it("keeps Tiptap out of the root barrel and its own dependency", () => {
     const dist = new URL("../dist/", import.meta.url);
     expect(readFileSync(new URL("index.js", dist), "utf8")).not.toContain("@tiptap/");
-    // Bundled Tiptap would be a second copy beside the one the app installs.
     expect(readFileSync(new URL("markdown-editor.js", dist), "utf8")).toMatch(/from\s*"@tiptap\/vue-3"/);
   });
 

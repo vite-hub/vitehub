@@ -6,7 +6,6 @@ import { defaultUrl } from "./definition-config.ts"
 
 import type { RuntimeDrizzleDatabaseConfig } from "../types.ts"
 
-/** The libSQL variables that NuxtHub and `connectDatabase()` read without config, in NuxtHub's order, with their tokens. */
 const urlVariables: ReadonlyArray<readonly [variable: string, token?: string]> = [
   ["TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN"],
   ["LIBSQL_URL", "LIBSQL_AUTH_TOKEN"],

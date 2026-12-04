@@ -59,7 +59,6 @@ export function vitehub(options: ViteHubOptions = {}): PluginOption[] {
     return [...viteHubPlugins(options, false), includedNitro()]
   }
   catch (error) {
-    // Vite prints an error of the config file with `util.inspect`.
     throw withShortInspect(error)
   }
 }

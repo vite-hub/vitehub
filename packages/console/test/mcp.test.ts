@@ -101,7 +101,6 @@ beforeAll(async () => {
     plugins: [organization({ creatorRole: "owner" }), ...mcpOAuth({ loginPage: "/oauth", resource })],
     secret: "test-secret-at-least-32-bytes-long",
   })
-  // SAFETY: The instance has the JWT and OAuth provider endpoints of mcpOAuth().
   auth = instance as unknown as typeof auth
   const ids: Record<string, string> = {}
   for (const name of ["ada", "bob"]) {
@@ -176,7 +175,6 @@ async function rpc(server: typeof publicServer, path: string, method: string, pa
     headers: { "accept": "application/json, text/event-stream", "content-type": "application/json", "mcp-protocol-version": "2025-11-25", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     method: "POST",
   })
-  // SAFETY: The MCP handler reads only `req` and `url`, and passes the event to the tools, which do not read it.
   const response = await server({ req, url: new URL(req.url) } as unknown as H3Event)
   return { response, body: response.status === 200 ? await response.json() as Answer : undefined }
 }

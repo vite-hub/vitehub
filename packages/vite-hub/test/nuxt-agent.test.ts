@@ -55,7 +55,6 @@ it.each([false, true].flatMap(dev => [undefined, false, true].map(noExternals =>
       callback: (() => Promise<void>) | ((config: Record<string, unknown>) => Promise<void>),
     ) {
       if (name === "nitro:config") {
-        // SAFETY: Nuxt passes the nitro:config callback for this hook name.
         nitroConfigHook = callback as (config: Record<string, unknown>) => Promise<void>
       }
     },

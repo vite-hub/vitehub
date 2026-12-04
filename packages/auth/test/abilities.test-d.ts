@@ -9,7 +9,6 @@ import type { AuthAnonymousAuthorization, AuthAuthorization, AuthDefinition, Aut
 import type abilities from "./fixtures/abilities.ts"
 import type { Post } from "./fixtures/abilities.ts"
 
-// What `.vitehub/types/auth.d.ts` declares for an app with `shared/abilities.ts`.
 declare global {
   namespace ViteHub {
     interface AuthRegistry {

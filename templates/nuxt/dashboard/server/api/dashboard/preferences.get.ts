@@ -1,4 +1,4 @@
-import { defineEventHandler } from "h3"
+import { defineEventHandler } from "nitro/h3"
 import { requireAuth } from "vite-hub/auth/server"
 import { kv } from "vite-hub/kv"
 import { type Preferences, PreferencesSchema } from "../../../shared/preferences"

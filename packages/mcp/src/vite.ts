@@ -271,10 +271,7 @@ export function hubMcp(options: McpVitePluginOptions = {}): McpVitePlugin {
       const kit = createNitroServerKit((config as { nitro?: unknown }).nitro)
       base = typeof kit.config.baseURL === "string" ? kit.config.baseURL.replace(/\/+$/, "") : ""
       write(writeFileIfChangedSync)
-      // With `auth: true`, the route checks the access token of each request. `auth: false` and `"optional"` serve tools
-      // without a token, so the app's Auth access routes still guard the route.
       kit.addHandler({ handler: handlerFile(), ...auth === true ? { meta: { ...ownAccessRouteMeta } } : {}, route })
-      // The public route serves only the tools with `access: "public"`.
       if (publicRoute) kit.addHandler({ handler: publicHandlerFile(), meta: { ...ownAccessRouteMeta }, route: publicRoute })
       if (auth) {
         const discoveryFile = resolve(projectRoot, generatedDir, "discovery.ts")

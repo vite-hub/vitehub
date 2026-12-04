@@ -6,7 +6,6 @@ describe("learn facts", () => {
   it("estimates time from the prose and the steps, without code blocks", () => {
     const prose = (words: number) => Array.from({ length: words }, () => "word").join(" ")
     expect(tutorialMinutes(prose(10))).toBe(5)
-    // 1000 words is 5 minutes of reading, and 3 steps add 6 minutes: 11, rounded up to 15.
     const lesson = `---\ntitle: T\n---\n${prose(1000)}\n::tutorial-step{title="a"}\n::\n::tutorial-step{title="b"}\n::\n::tutorial-step{title="c"}\n::\n`
     expect(tutorialMinutes(lesson)).toBe(15)
     expect(tutorialMinutes(`${lesson}\n\`\`\`ts\n${prose(5000)}\n\`\`\`\n`)).toBe(15)

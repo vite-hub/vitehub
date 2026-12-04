@@ -65,7 +65,6 @@ describe("the mcp access preset", () => {
 
   it("requires a provider mcp endpoint", () => {
     expect(() => defineConnection({ access: { "agent:bot": "mcp" }, provider: testProvider(), scopes: [] })).toThrow(expect.objectContaining({ code: "CONNECTIONS_INVALID_DEFINITION" }))
-    // SAFETY: The test checks that runtime validation rejects an unknown preset name.
     const unknown = { "agent:bot": "all" } as unknown as Record<string, ConnectionAccessPreset>
     expect(() => defineConnection({ access: unknown, provider: { ...testProvider(), mcp: MCP }, scopes: [] })).toThrow(expect.objectContaining({ code: "CONNECTIONS_INVALID_DEFINITION" }))
   })

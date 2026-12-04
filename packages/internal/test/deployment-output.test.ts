@@ -910,7 +910,6 @@ describe("provider deployment outputs", () => {
     })
 
     const parsedConfig: unknown = JSON.parse(await readFile(join(vercelDir, "config.json"), "utf8"))
-    // SAFETY: writeProviderDeploymentOutputs writes a JSON object, whose owned properties are asserted below.
     const config = parsedConfig as { crons?: unknown, routes?: unknown, version?: unknown }
     expect(config.crons).toBeUndefined()
     expect(config.routes).toEqual([{ handle: "filesystem" }, { dest: "/__server", src: "/(.*)" }])

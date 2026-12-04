@@ -1,0 +1,6 @@
+{
+  "packages/i18n/test/build-manifest.test.ts": 1,
+  "packages/i18n/test/cli-import.test.ts": 1,
+  "packages/i18n/test/dev-records.test.ts": 1,
+  "packages/i18n/test/vue.test.ts": 1
+}

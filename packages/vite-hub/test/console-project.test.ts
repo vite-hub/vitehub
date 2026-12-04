@@ -47,7 +47,6 @@ describe("Console project transport", () => {
     const [rpcUrl, rpcInit] = fetchMock.mock.calls[0]!
     expect(rpcUrl).toBe("https://agents.example.com/portal/_vitehub/rpc")
     expect(rpcInit?.headers).toEqual({ "content-type": "application/json", [consoleRpcHeader]: "1" })
-    // Cookies never go to another origin.
     expect(rpcInit?.credentials).toBe("same-origin")
   })
 

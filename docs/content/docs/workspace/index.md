@@ -45,7 +45,7 @@ export default defineWorkspace({
 ```
 
 ```ts [server/api/docs.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useWorkspace } from 'vite-hub/workspace'
 
 // List every Markdown file
@@ -56,7 +56,7 @@ export default defineEventHandler(async () => {
 ```
 
 ```ts [server/api/drafts.post.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useWorkspace } from 'vite-hub/workspace'
 
 // Write a draft, return the change

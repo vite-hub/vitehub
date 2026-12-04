@@ -110,7 +110,6 @@ describe("createDocsManifest", () => {
         })
         expect(findDocsPage(manifest, "/")?.page).toMatchObject({ file: "index.md", source: "docs-0" })
         expect(docsManifestPages(manifest).map(page => page.path)).not.toContain("/zoom/partials/note")
-        // The server reads a folder itself, and gets the pages of a Content Source from the build.
         expect(files.map(file => [file.source, file.file])).toEqual([["docs-1", "guide/install.md"], ["docs-1", "index.md"]])
         expect(files[0]!.markdown).toBe("---\ntitle: Install\n---\n# Install")
       },
@@ -200,7 +199,6 @@ describe("createDocsManifest", () => {
       fold: true,
       order: 30,
     })
-    // The overview comes first. A page without an order sorts after the ordered ones.
     expect(manifest.sections[0]?.pages.map(page => page.path)).toEqual([
       "/docs/server-primitives",
       "/docs/server-primitives/middle",

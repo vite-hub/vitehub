@@ -1,6 +1,5 @@
 import { defineDiagnostics } from "nostics"
 
-// The codes that `vite-hub/content/client` raises in the browser, so a page does not load the whole Content catalog.
 export const contentClientDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/content/diagnostics",
   codes: {

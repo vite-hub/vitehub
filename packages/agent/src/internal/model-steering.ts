@@ -54,8 +54,6 @@ export function agentSteeringInput(input: AgentRunInput): { text: string } | { i
  */
 export function openModelSteering(invocationId: string): ModelSteering {
   const pending: PendingSteering[] = []
-  // AI SDK 7 carries a `messages` override into later steps. AI SDK 6 does not, so steered
-  // messages that a later step lacks go back in at the place where the model first read them.
   const injected: Array<{ index: number, message: UserModelMessage }> = []
   let closed = false
   const unregister = registerAgentInvocationInputHandler(invocationId, {
@@ -83,8 +81,6 @@ export function openModelSteering(invocationId: string): ModelSteering {
         let messages = options.messages
         let nextIndex = 0
         for (const entry of injected) {
-          // Callers can clone messages or normalize string content into text parts. Match
-          // each submission once, in order, without mistaking an earlier user prompt for it.
           const index = messages.findIndex((message, index) => index >= Math.max(nextIndex, entry.index)
             && message.role === "user"
             && (typeof message.content === "string"

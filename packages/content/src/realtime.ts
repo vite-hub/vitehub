@@ -30,7 +30,6 @@ export interface ContentDocumentOptions {
   sessions?: ContentSessions
 }
 
-/** Plain JSON of document fields: dates become ISO strings, as in the Console. */
 function jsonFields(data: Record<string, unknown>): Record<string, RealtimeFieldValue> {
   // SAFETY: A JSON round trip yields JSON values only.
   return JSON.parse(JSON.stringify(data ?? {})) as Record<string, RealtimeFieldValue>
@@ -48,7 +47,6 @@ function realtimeIssues(issues: readonly ContentFieldIssue[] | undefined): Realt
   })
 }
 
-/** Who a revision names: the most recent editor as `author`, and everyone who edited since the last save. */
 function liveMetadata(editors: readonly RealtimeUser[], user: RealtimeUser | undefined): Record<string, unknown> {
   const person = (entry: RealtimeUser) => Object.fromEntries(Object.entries({ id: entry.id, name: entry.name, email: entry.email }).filter(([, value]) => value))
   const metadata: Record<string, unknown> = { source: "live" }
@@ -96,7 +94,6 @@ export function contentDocument(collection: AnyContentCollection, options: Conte
       const result: Awaited<ReturnType<RealtimeDocumentAdapter["save"]>> = { digest: saved.digest }
       const issues = realtimeIssues(saved.issues)
       if (issues?.length) result.issues = issues
-      // Content stores fields with their defaults and in its own form; the room merges them without a reset.
       if (saved.body !== snapshot.body || !jsonEqual(stored, fields)) result.stored = { body: saved.body, fields: stored }
       return result
     },
@@ -111,7 +108,6 @@ export function contentDocument(collection: AnyContentCollection, options: Conte
         result = await options.sessions.acquire(collection.name, id, { kind: "live", session, user })
       }
       catch (error) {
-        // Without the sessions table nobody holds leases, so live editing needs none.
         if (errorCode(error) === "CONTENT_R0012") return
         throw error
       }

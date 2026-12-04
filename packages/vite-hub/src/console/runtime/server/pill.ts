@@ -78,7 +78,7 @@ export function installConsolePill(nitroApp: unknown, options: ConsolePillOption
     id: "console",
     label: "Console",
     icon: "i-lucide-square-terminal",
-    script: consolePillScript(options.version, base),
+    get script() { return consolePillScript(options.version, base) },
     allowed: ({ request }) => consoleMember(request),
   })
   if (!options.content) return
@@ -86,7 +86,7 @@ export function installConsolePill(nitroApp: unknown, options: ConsolePillOption
     id: contentPageToolId,
     label: "Content",
     icon: "i-lucide-file-pen-line",
-    script: consolePillScript(options.version, base, "content-tool.js"),
+    get script() { return consolePillScript(options.version, base, "content-tool.js") },
     async allowed({ request }) {
       return new URL(request.url).searchParams.get("open") === contentPageToolId || await consoleMember(request)
     },

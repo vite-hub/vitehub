@@ -9,7 +9,6 @@ import { readDocsPage } from "../content.ts"
 
 import type { DocsSearchSection } from "../../types.ts"
 
-/** Every page split by heading, read through the Content of the page route, for the search dialog. The build prerenders it. */
 async function buildIndex(): Promise<DocsSearchSection[]> {
   const sections: DocsSearchSection[] = []
   for (const page of docsIndexedPages(manifest)) {
@@ -19,10 +18,7 @@ async function buildIndex(): Promise<DocsSearchSection[]> {
     const [entry, ...headings] = docsSearchSections(page.path, page.sourceTitle, document.nodes)
     sections.push(page.keywords.length ? { ...entry!, keywords: page.keywords } : entry!, ...headings)
   }
-  // A page with `seo.index: false` gets one record with its title and description, so search finds it by name
-  // and thousands of generated pages do not fill the index with their headings.
   sections.push(...docsUnindexedSearchSections(manifest))
-  // Visibility comes from the full server manifest; the app may not have loaded a panel yet.
   const listed = new Set(docsManifestPages(manifest).filter(page => page.navigation).map(page => page.path))
   return docsPanelSearchSections(manifest, sections.filter(record => listed.has(record.id.split("#")[0] ?? record.id)))
 }

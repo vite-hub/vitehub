@@ -84,14 +84,12 @@ export interface ObservabilityOptions {
   browserErrors?: boolean
 }
 
-/** Observability options with a service name, which install `useObservability()`. */
 type ObservabilityTelemetryOptions = Omit<ObservabilityOptions, "browserErrors"> & { service: string }
 
 const generatedObservabilityPlugin = ".vitehub/nitro/observability/plugin.mjs"
 
 function renderObservabilityNitroPlugin(options: ObservabilityTelemetryOptions): string {
   const papercuts = options.papercuts === true ? {} : options.papercuts
-  // JSON.stringify drops unset values.
   const settings = { service: options.service, environment: options.environment, maxPending: options.maxPending }
   const posthog = options.posthog ? { host: options.posthog.host, service: options.service } : undefined
   return [
@@ -178,7 +176,6 @@ export function observabilityVitePlugin(options: Omit<ObservabilityOptions, "bro
       const evlogOptions = options.evlog ?? {}
       const env: NonNullable<ObservabilityEvlogOptions["env"]> = { ...evlogOptions.env, ...(service ? { service } : {}) }
       if (service) env.environment = environment
-      // One evlog module per Nitro app. Skip it when this hook already ran on the same config.
       if (!modules.some(module => module instanceof Object && "name" in module && module.name === "evlog")) {
         kit.config.modules = [...modules, evlog({ ...evlogOptions, ...(Object.keys(env).length ? { env } : {}) })]
       }

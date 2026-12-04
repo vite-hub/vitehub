@@ -32,16 +32,13 @@ async function createApp(dialect: "postgresql" | "sqlite", serverDir = "server",
 type Hook<T extends unknown[], R> = { handler: (...args: T) => R }
 
 function databasePlugin(root: string, serverDirs?: string[]): Plugin {
-  // SAFETY: KV reads only `name` and `api.getConfig()` of the Database plugin.
   return { name: "@vite-hub/database/vite", api: { getConfig: () => resolveDBViteConfig(undefined, root, { implicitDefault: true, serverDirs }) } } as Plugin
 }
 
 async function generatedConfig(root: string, plugins: Plugin[], options?: Parameters<typeof hubKV>[1], kv?: Parameters<typeof hubKV>[0]): Promise<string> {
   const plugin = hubKV(kv, options)
-  // SAFETY: The test passes the fields of a resolved Vite config that the KV plugin reads.
   const config = { command: "build", envDir: false, mode: "production", plugins, root } as unknown as ResolvedConfig
   await (plugin.configResolved as Hook<[ResolvedConfig], Promise<void>>).handler(config)
-  // SAFETY: buildStart reads only the provider output catalog, which this test does not use.
   ;(plugin.buildStart as Hook<[], void>).handler.call({} as never)
   const resolveId = (plugin.resolveId as Hook<[string, string | undefined, { ssr: boolean }], { id: string } | string | undefined>).handler
   const id = resolveId("#vitehub/kv/config", undefined, { ssr: true })
@@ -108,9 +105,7 @@ describe("KV Redis env warning in a build", () => {
     await mkdir(frontend)
     await writeFile(join(frontend, "package.json"), "{}")
     const plugin = hubKV(undefined, { hosting: "node-server" })
-    // SAFETY: The test passes the fields of a resolved Vite config that the KV plugin reads.
     await (plugin.configResolved as Hook<[ResolvedConfig], Promise<void>>).handler({ command: "build", envDir: false, logger: { warn }, mode: "production", plugins: [databasePlugin(root)], root: frontend, [VITEHUB_PROJECT_ROOT]: root } as unknown as ResolvedConfig)
-    // SAFETY: buildStart reads only the provider output catalog, which this test does not use.
     ;(plugin.buildStart as Hook<[], void>).handler.call({} as never)
     ;(plugin.buildStart as Hook<[], void>).handler.call({} as never)
 
@@ -133,7 +128,6 @@ describe("KV Nitro plugin", () => {
     const plugin = hubKV(options, { hosting })
     const nitro = { options: {} as { plugins?: string[] } }
     plugin.nitro.setup(nitro)
-    // SAFETY: The test passes the fields of a resolved Vite config that the KV plugin reads.
     await (plugin.configResolved as Hook<[ResolvedConfig], Promise<void>>).handler({ command: "build", envDir: false, mode: "production", plugins: [], root } as unknown as ResolvedConfig)
     return nitro.options.plugins
   }

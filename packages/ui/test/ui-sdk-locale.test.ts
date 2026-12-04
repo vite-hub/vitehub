@@ -30,7 +30,6 @@ describe("patched ui-sdk date parsing", () => {
     const reference = { referenceDate: "2126-01-01" };
     expect(parseDate("16.10.08 R", "de-DE-u-ca-japanese", reference)).toBe("2126-10-16");
     expect(parseDate("16.10.8 R", "de-DE-u-ca-japanese", reference)).toBe("2026-10-16");
-    // ROC numeric 1926 and short 2026 are identical: retain the documented numeric preference.
     expect(parseDate("16.10.15 Minguo", "de-DE-u-ca-roc", options)).toBe("1926-10-16");
   });
 });

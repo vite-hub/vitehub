@@ -30,12 +30,9 @@ export function stackRetargetBase(pr: GitHubPullRequestRecord, baseBranchPulls: 
   const owner = field(pr, "base", "repo", "owner", "login");
   const parents = baseBranchPulls.filter(parent => field(parent, "head", "ref") === base
     && (!hasRuntimeType(owner, "string") || field(parent, "head", "repo", "owner", "login") === owner));
-  // An open parent still owns the base branch.
   if (parents.some(parent => String(field(parent, "state")).toLowerCase() === "open")) return undefined;
   const merged = parents.filter(parent => Boolean(field(parent, "merged_at")));
   if (merged.some(parent => field(parent, "base", "ref") === defaultBranch)) return defaultBranch;
-  // A parent that merged into another branch did not land on the default branch. Its change is
-  // on that branch, so the PR moves there and not to the default branch.
   const landed = merged.map(parent => field(parent, "base", "ref")).find(ref => hasRuntimeType(ref, "string") && ref !== base);
   return hasRuntimeType(landed, "string") ? landed : undefined;
 }
@@ -58,7 +55,6 @@ export function foldParent(pr: unknown, parents: readonly unknown[]): { number: 
       && String(field(parent, "head", "repo", "full_name")).toLowerCase() === repository.toLowerCase()
       && hasRuntimeType(number, "number") && Number.isSafeInteger(number) && number !== field(pr, "number") ? [number] : [];
   });
-  // Two open pull requests from one branch make the target unclear.
   return open.length === 1 ? { number: open[0]!, branch: base } : undefined;
 }
 
@@ -138,9 +134,7 @@ export function runsOnPush(workflow: string, branch: string): boolean {
   const list = (value: unknown) => value === undefined ? undefined : [value].flat().map(String);
   const branches = list(push.branches);
   const ignored = list(push["branches-ignore"]);
-  // Complex branch filters count as matching.
   if ([...branches ?? [], ...ignored ?? []].some(pattern => /[[\\?+]/.test(pattern))) return true;
-  // A push trigger with only tag filters never starts on a branch push.
   if (!branches && !ignored) return push.tags === undefined && push["tags-ignore"] === undefined;
   if (ignored) return !ignored.some(pattern => branchFilter(pattern).test(branch));
   let match = false;
@@ -151,7 +145,6 @@ export function runsOnPush(workflow: string, branch: string): boolean {
   return match;
 }
 
-/** GitHub's branch filter pattern as a regular expression: `**` crosses `/`, `*` does not. */
 function branchFilter(pattern: string): RegExp {
   let source = "";
   for (let index = 0; index < pattern.length; index++) {

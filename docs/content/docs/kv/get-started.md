@@ -74,7 +74,7 @@ export default defineConfig({
 Create `server/api/settings.put.ts` for `PUT /api/settings`. It saves the theme that you send:
 
 ```ts [server/api/settings.put.ts]
-import { defineEventHandler, HTTPError, readBody } from 'h3'
+import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
 import { kv } from 'vite-hub/kv'
 
 export default defineEventHandler(async (event) => {
@@ -102,7 +102,7 @@ export default defineEventHandler(async (event) => {
 Create `server/api/settings.get.ts` for `GET /api/settings`. This route only reads the value:
 
 ```ts [server/api/settings.get.ts]
-import { defineEventHandler, HTTPError } from 'h3'
+import { defineEventHandler, HTTPError } from 'nitro/h3'
 import { kv } from 'vite-hub/kv'
 
 export default defineEventHandler(async () => {

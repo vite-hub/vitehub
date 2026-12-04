@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs"
 
 import { afterAll, describe, expect, it, vi } from "vitest"
 
-// Run the demo's real Auth Definition on Auth's source, with its users in memory in place of the `users` Database.
 vi.mock("vite-hub/auth", () => import("../../auth/src/index.ts"))
 vi.mock("vite-hub/auth/database", () => ({ authDatabase: () => "memory" }))
 vi.mock("vite-hub/cms/access", () => import("../../cms/src/access.ts"))
@@ -13,13 +12,11 @@ import auth from "../playground/server/auth.ts"
 const origin = "https://docs-demo.vitehub.dev"
 const onmax = 22072217
 
-/** The `VITEHUB_ADMINS` that the `docs-demo deploy` job gives the Worker. */
 function deployedAdmins() {
   const workflow = readFileSync(new URL("../../../.github/workflows/ci.yml", import.meta.url), "utf8")
   return /^\s*DOCS_DEMO_VITEHUB_ADMINS: (\S+)$/m.exec(workflow)?.[1]
 }
 
-/** GitHub's token, user, and email endpoints, answering for one GitHub account. */
 function stubGitHub(id: number, email: string) {
   const realFetch = globalThis.fetch
   vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
@@ -36,7 +33,6 @@ function cookieHeader(response: Response) {
   return response.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
 }
 
-/** Signs in with GitHub through Better Auth's OAuth flow, and returns the role of the signed-in user. */
 async function signInWithGitHub(id: number, email: string) {
   stubGitHub(id, email)
   const provider = createAuthForRequest(auth, new Request(origin))
@@ -65,7 +61,6 @@ describe("the demo's admin role", () => {
     vi.stubEnv("GITHUB_CLIENT_ID", "client")
     vi.stubEnv("GITHUB_CLIENT_SECRET", "secret")
 
-    // The source names no admin: without the variable, onmax signs in as a plain user.
     expect(await signInWithGitHub(onmax, "onmax@example.com")).toBe("user")
 
     const admins = deployedAdmins()

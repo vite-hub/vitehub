@@ -12,7 +12,6 @@ function isPlainData(value: object): boolean {
   return Array.isArray(value) ? prototype === Array.prototype : prototype === Object.prototype || prototype === null
 }
 
-/** Write the key of `value` to `parts`. Returns false for a value that gives no key. */
 function writeKey(value: unknown, parts: string[], parents: Set<object>): boolean {
   if (typeof value === "symbol") return false
   if (typeof value === "string") {
@@ -24,7 +23,6 @@ function writeKey(value: unknown, parts: string[], parents: Set<object>): boolea
     return true
   }
   const descriptors = isPlainData(value) && !parents.has(value) ? Object.getOwnPropertyDescriptors(value) : undefined
-  // Getters, symbol keys, and cycles are not read: the object itself is the key.
   if (!descriptors || Object.getOwnPropertySymbols(descriptors).length > 0 || Object.values(descriptors).some(descriptor => !("value" in descriptor))) {
     parts.push(identityKey(value))
     return true

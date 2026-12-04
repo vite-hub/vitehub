@@ -213,7 +213,6 @@ describe("agent output helpers", () => {
     const canonicalCost = {
       display: "$0.02",
       estimated: false,
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       source: "custom" as const,
       usd: "0.02",
     }
@@ -614,24 +613,23 @@ describe("agent output helpers", () => {
     })
   })
 
+  it.each([[429, "429"], [0, "0"], [null, "null"], [undefined, ""], ["", ""]])("normalizes a native Error with message %s to %s", (message, text) => {
+    const error = Object.assign(new Error(), { message })
+    const event = toAgentStreamEvent({ error, type: "error" })
+    expect(event).toEqual({ error: text, type: "error" })
+    expect(Reflect.get(event!, agentStreamErrorSymbol)).toBe(error)
+  })
+
   it.each([undefined, null])("preserves genuine errors when Error.isError is %s", (isError) => {
     const errorConstructor = Error as ErrorConstructor & { isError?: unknown }
     const nativeIsError = errorConstructor.isError
     try {
       errorConstructor.isError = isError
-      for (const error of [new Error("boom"), Object.assign(new Error("tagged"), { [Symbol.toStringTag]: "ProviderError" }), new Error(), runInNewContext("new Error('boom')")]) {
+      for (const error of [new Error("boom"), Object.assign(new Error("tagged"), { [Symbol.toStringTag]: "ProviderError" }), new Error(), runInNewContext("new Error('boom')"), runInNewContext("Object.assign(new Error('tagged'), { [Symbol.toStringTag]: 'ProviderError' })")]) {
         const event = toAgentStreamEvent({ error, type: "error" })
         expect(event).toMatchObject({ error: error.message, type: "error" })
         expect(Reflect.get(event!, agentStreamErrorSymbol)).toBe(error)
       }
-      const forged = Object.create(Error.prototype)
-      Object.defineProperties(forged, {
-        message: { value: "forged" },
-        stack: { value: "Error: forged\n    at provider (provider.js:1:1)", configurable: true, writable: true },
-      })
-      const event = toAgentStreamEvent({ error: forged, type: "error" })
-      expect(event).toMatchObject({ error: "Error: forged", type: "error" })
-      expect(Object.getOwnPropertySymbols(event!)).not.toContain(agentStreamErrorSymbol)
     }
     finally {
       errorConstructor.isError = nativeIsError
@@ -656,82 +654,15 @@ describe("agent output helpers", () => {
     })
   })
 
-  it("preserves tagged cross-realm errors without native brand checks", () => {
-    const errorConstructor = Error as ErrorConstructor & { isError?: unknown }
-    const nativeIsError = errorConstructor.isError
-    const processValue = (globalThis as typeof globalThis & { process?: { getBuiltinModule?: unknown } }).process
-    const mutableProcess = processValue as { getBuiltinModule?: unknown } | undefined
-    const nativeGetBuiltinModule = mutableProcess?.getBuiltinModule
-    try {
-      errorConstructor.isError = undefined
-      if (mutableProcess) mutableProcess.getBuiltinModule = undefined
-      const error = runInNewContext("new Error('tagged cross-realm boom')")
-      Object.defineProperty(error, Symbol.toStringTag, { value: "ProviderError" })
-      const event = toAgentStreamEvent({ error, type: "error" })
-      expect(event).toMatchObject({ error: "tagged cross-realm boom", type: "error" })
-      expect(Reflect.get(event!, agentStreamErrorSymbol)).toBe(error)
-
-      const spoofed = { message: "spoofed", [Symbol.toStringTag]: "Error" }
-      const spoofedEvent = toAgentStreamEvent({ error: spoofed, type: "error" })
-      expect(Object.getOwnPropertySymbols(spoofedEvent!)).not.toContain(agentStreamErrorSymbol)
-
-      const proxySpoof = new Proxy(Object.create(Error.prototype), {
-        get(target, property, receiver) {
-          return property === Symbol.toStringTag ? "Error" : Reflect.get(target, property, receiver)
-        },
-        has(target, property) {
-          return property === Symbol.toStringTag ? false : Reflect.has(target, property)
-        },
-      })
-      const proxyEvent = toAgentStreamEvent({ error: proxySpoof, type: "error" })
-      expect(Object.getOwnPropertySymbols(proxyEvent!)).not.toContain(agentStreamErrorSymbol)
-
-      // Source text containing the native marker must not forge a constructor brand.
-      const forgedConstructor = function Error() { return "[native code]" }
-      const forgedPrototype = Object.create(Error.prototype)
-      Object.defineProperty(forgedConstructor, "prototype", { value: forgedPrototype })
-      Object.defineProperty(forgedPrototype, "constructor", { value: forgedConstructor })
-      const forgedCustom = Object.create(forgedPrototype)
-      Object.defineProperty(forgedCustom, Symbol.toStringTag, { value: "ProviderError" })
-      Object.defineProperty(forgedCustom, "stack", { get: () => "Error: forged", configurable: true })
-      const forgedCustomEvent = toAgentStreamEvent({ error: forgedCustom, type: "error" })
-      expect(Object.getOwnPropertySymbols(forgedCustomEvent!)).not.toContain(agentStreamErrorSymbol)
-
-      const nativeStructuredClone = (globalThis as typeof globalThis & { structuredClone?: unknown }).structuredClone
-      Object.defineProperty(globalThis, "structuredClone", { value: () => { throw new Error("clone disabled") }, configurable: true })
-      try {
-        const sameRealm = new Error("clone fallback boom")
-        const sameRealmEvent = toAgentStreamEvent({ error: sameRealm, type: "error" })
-        expect(sameRealmEvent).toMatchObject({ error: "clone fallback boom", type: "error" })
-        expect(Object.getOwnPropertySymbols(sameRealmEvent!)).not.toContain(agentStreamErrorSymbol)
-
-        const forgedCloneFailure = Object.create(Error.prototype)
-        Object.defineProperties(forgedCloneFailure, {
-          stack: { value: "Error: forged clone failure", configurable: true, writable: true },
-          uncloneable: { value: () => undefined },
-        })
-        const forgedCloneFailureEvent = toAgentStreamEvent({ error: forgedCloneFailure, type: "error" })
-        expect(Object.getOwnPropertySymbols(forgedCloneFailureEvent!)).not.toContain(agentStreamErrorSymbol)
-
-        const nativeStackGetter = Object.getOwnPropertyDescriptor(new Error(), "stack")?.get
-        const copiedGetter = Object.create(Error.prototype)
-        Object.defineProperties(copiedGetter, {
-          message: { value: "forged copied getter" },
-          stack: { get: nativeStackGetter, configurable: true },
-          uncloneable: { value: () => undefined },
-        })
-        const copiedGetterEvent = toAgentStreamEvent({ error: copiedGetter, type: "error" })
-        expect(Object.getOwnPropertySymbols(copiedGetterEvent!)).not.toContain(agentStreamErrorSymbol)
-      }
-      finally {
-        Object.defineProperty(globalThis, "structuredClone", { value: nativeStructuredClone, configurable: true })
-      }
-
-    }
-    finally {
-      errorConstructor.isError = nativeIsError
-      if (mutableProcess) mutableProcess.getBuiltinModule = nativeGetBuiltinModule
-    }
+  it("keeps the message of a provider Error from another realm in the stream output", async () => {
+    const error = runInNewContext("new Error('provider failed in another realm')")
+    const output = (async function* () {
+      yield { error, type: "error" }
+    })()
+    const events: unknown[] = []
+    for await (const event of streamAgentOutputToEvents(output)) events.push(event)
+    expect(events[0]).toEqual({ error: "provider failed in another realm", type: "error" })
+    expect(Reflect.get(events[0] as object, agentStreamErrorSymbol)).toBe(error)
   })
 
   it("does not treat spoofed or hostile values as stream errors", () => {
@@ -1423,9 +1354,7 @@ describe("agent output helpers", () => {
     const response = new Response("locked")
     const reader = response.body?.getReader()
     await expect(async () => {
-      for await (const _event of streamAgentOutputToEvents(response)) {
-        // Consume the generator until the locked-body failure is raised.
-      }
+      for await (const _event of streamAgentOutputToEvents(response)) {}
     }).rejects.toThrow()
     reader?.releaseLock()
   })

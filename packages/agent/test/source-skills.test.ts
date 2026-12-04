@@ -32,7 +32,6 @@ async function writeFiles(root: string, files: Record<string, string>) {
   }
 }
 
-/** A repository Source like `github()`: `subset()` returns a Source that lists only the matching files. */
 function repository(files: Record<string, string>, include?: readonly string[]): WorkspaceSource & { subsets: (readonly string[])[] } {
   const subsets: (readonly string[])[] = []
   const keys = Object.keys(files).filter(key => !include || include.some(pattern => key.startsWith(pattern.replace(/\*\*$/, ""))))

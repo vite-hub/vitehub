@@ -58,7 +58,6 @@ it.each([undefined, true, false])("discovers MCP tools only with immediate Conne
 })
 
 function mcpEndpointConnection(): ConnectionOAuthDefinition {
-  // SAFETY: The helper narrows the typed Mail API to the runtime definition shape, like mailConnection().
   return defineConnection({
     access: { "agent:agent": { read: true, write: ["fetch"], approve: false } },
     provider: { ...testProvider(), mcp: "https://mcp.example.com/mcp" },
@@ -110,7 +109,6 @@ it.each(["run", "stream"] as const)("registers the child Agent identity before %
     memo: vi.fn(),
     waitUntil: vi.fn(),
     runtimeConfig: {},
-    // Host attribution must not substitute for the Definition's Connection authority.
     agentIdentity: { name: "host-alias" },
     capabilities: { connections: { runtime: () => connections } },
   }
@@ -118,7 +116,7 @@ it.each(["run", "stream"] as const)("registers the child Agent identity before %
   const result = mode === "stream"
     ? await streamAgentInline(agent, context, {}, { output: "events" })
     : await runAgentWithContext(agent, context, {})
-  for await (const _event of streamAgentOutputToEvents(result)) { /* Drain to close the MCP client. */ }
+  for await (const _event of streamAgentOutputToEvents(result)) {  }
 
   expect(client).toHaveBeenCalledWith("mail", expect.objectContaining({
     access: expect.objectContaining({ actor: { kind: "agent", id: "agent" } }),

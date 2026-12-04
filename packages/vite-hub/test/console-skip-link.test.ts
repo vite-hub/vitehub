@@ -14,7 +14,6 @@ import App from "../src/console/runtime/client/app.vue"
 import ConsoleFrame from "../src/console/runtime/components/console-frame.vue"
 import ConsolePageHeader from "../src/console/runtime/components/console-page-header.vue"
 
-// SAFETY: This test runs in happy-dom, whose window is the global scope.
 const { document } = globalThis as unknown as Pick<Window, "document">
 
 const passthrough = defineComponent({ setup: (_props, { slots }) => () => h("div", slots.default?.()) })
@@ -62,7 +61,6 @@ describe("Console skip link", () => {
     finally { app.unmount() }
   })
 
-  // Focus never lands on a container, so the focus ring never frames the whole page.
   it("moves focus to the hidden content target when the page content has no control", async () => {
     const { app, link } = await mount(`<main><h1>Overview</h1></main>`)
     try {

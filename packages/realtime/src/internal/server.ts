@@ -1,4 +1,3 @@
-import { assertAuthOrigin } from "@vite-hub/auth/internal/server"
 import { isWorkspaceConflict, normalizeSafeWorkspacePath } from "@vite-hub/workspace/files"
 import { HTTPError, defineEventHandler, defineWebSocketHandler } from "nitro/h3"
 import * as decoding from "lib0/decoding"
@@ -578,7 +577,7 @@ async function identify(request: Request, event: H3Event, definitionName: string
   if (definition.authorize === true && !definition.identify) {
     let auth
     try {
-      auth = await assertAuthOrigin(request, event)
+      auth = await (await import("@vite-hub/auth/internal/server")).assertAuthOrigin(request, event)
     }
     catch (error) {
       throw refusal("origin", new HTTPError({ status: 403 }), error)
@@ -603,7 +602,7 @@ async function identify(request: Request, event: H3Event, definitionName: string
   if (!readsSession) return requestIdentity(definition, null)
   let auth
   try {
-    auth = await assertAuthOrigin(request, event)
+    auth = await (await import("@vite-hub/auth/internal/server")).assertAuthOrigin(request, event)
   }
   catch (error) {
     if (!foreign && isMissingAuth(error)) return requestIdentity(definition, null)

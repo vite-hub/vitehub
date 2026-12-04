@@ -1,0 +1,11 @@
+{
+  "packages/docs/test/assistant-pages.test.ts": 2,
+  "packages/docs/test/document-cache.test.ts": 9,
+  "packages/docs/test/nuxt.test.ts": 3,
+  "packages/docs/test/playground-admins.test.ts": 3,
+  "packages/docs/test/playground-connections-auth.test.ts": 2,
+  "packages/docs/test/preview.test.ts": 8,
+  "packages/docs/test/runnable-nuxt.test.ts": 2,
+  "packages/docs/test/runnable-snapshot-worker.test.ts": 1,
+  "packages/docs/test/server.test.ts": 8
+}

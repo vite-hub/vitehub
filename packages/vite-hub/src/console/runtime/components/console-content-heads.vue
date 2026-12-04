@@ -11,11 +11,6 @@ import ConsoleState from "./console-state.vue";
 
 import type { ConsoleContentHead } from "../client/content-heads";
 
-/**
- * The `github()` Sources of Content on its dashboard: the commit that each one serves, whether a pin holds it, and the
- * last push webhook. It reads `content.head`, the operation of `vitehub content head`, and hides itself when the app
- * has no `github()` Source.
- */
 const heads = ref<ConsoleContentHead[]>();
 const error = ref<unknown>();
 const loading = ref(false);

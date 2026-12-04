@@ -138,7 +138,6 @@ export function createAgentHealth(options: AgentHealthOptions): () => Promise<Ag
       return report
     }).finally(() => {
       clearTimeout(timer)
-      // Keep one sample in flight even when a dependency ignores cancellation.
       void probe.finally(() => { pending = undefined }).catch(() => undefined)
     })
     return pending

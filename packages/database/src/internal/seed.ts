@@ -6,7 +6,6 @@ import { isRecord } from "@vite-hub/internal/object"
 import { dirname, join, resolve } from "pathe"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
-// Keep this static: a dynamic namespace shares Rolldown's Node helpers with the hosted D1 runtime.
 import { createCloudflareD1HttpDb } from "../runtime/d1-http.ts"
 import { describeExportTarget, resolveExportTarget } from "./export.ts"
 import { connectPostgres, readMigrationPlan } from "./migration-plan.ts"
@@ -15,7 +14,6 @@ import type { AnyRelations } from "drizzle-orm"
 import type { ResolvedDrizzleDatabaseConfig } from "../types.ts"
 import type { ExportTarget } from "./export.ts"
 
-/** The file names that `vitehub seed` looks for, beside the migrations folder of a Database. */
 const seedFileNames = ["seed.ts", "seed.mts", "seed.js", "seed.mjs"]
 
 export interface SeedOptions {
@@ -37,14 +35,12 @@ export function findSeedFile(database: ResolvedDrizzleDatabaseConfig, projectRoo
   return file ? { exists: true, file } : { exists: false, file: join(dir, seedFileNames[0]!) }
 }
 
-/** The message of an error, with the message of its cause, such as the SQLite error of a Drizzle query error. */
 function describeError(error: unknown): string {
   if (!(error instanceof Error)) return String(error)
   const cause = error.cause instanceof Error ? error.cause.message : undefined
   return cause && !error.message.includes(cause) ? `${error.message.trimEnd()} ${cause}` : error.message
 }
 
-/** A Drizzle database for the seed, and how to close its client. */
 interface SeedConnection {
   close: () => Promise<void> | void
   db: unknown
@@ -56,7 +52,6 @@ async function loadModule(file: string, options: SeedOptions): Promise<Record<st
   return await jiti.import<Record<string, unknown>>(file)
 }
 
-/** Why the target cannot be seeded, like `vitehub database export`: only a local database runs without `--remote`. */
 function targetProblem(target: ExportTarget, description: string, remote: boolean): string | undefined {
   const local = target.kind === "local" || target.kind === "pglite"
   if (local && remote) return `It uses ${description}, which is not remote. Remove \`--remote\`, or set the remote \`connection.url\` in the environment or with \`--stage\`.`
@@ -67,13 +62,11 @@ function targetProblem(target: ExportTarget, description: string, remote: boolea
   if (target.kind === "d1-proxy" && (!target.url || !target.token)) return "Seeding through the D1 HTTP proxy needs `cloudflare.http.url` and `cloudflare.http.authToken`."
 }
 
-/** The Database config that `readMigrationPlan()` reads for this target, with the connection already resolved. */
 function migrationPlanDatabase(database: ResolvedDrizzleDatabaseConfig, target: ExportTarget): ResolvedDrizzleDatabaseConfig {
   switch (target.kind) {
     case "local":
       return { ...database, connection: { url: `file:${target.path}` } }
     case "d1":
-      // A native binding with `--remote` uses the Cloudflare API, like `cloudflare.http: true`.
       return { ...database, cloudflare: { ...database.cloudflare!, databaseId: target.databaseId, http: true } }
     case "d1-proxy":
       return { ...database, cloudflare: { ...database.cloudflare!, databaseId: database.cloudflare?.databaseId ?? "" } }
@@ -93,7 +86,6 @@ async function connect(target: ExportTarget, relations: AnyRelations, options: S
     }
     case "d1":
     case "d1-proxy": {
-      // `targetProblem()` checked the id, account, token, and proxy URL.
       const connection = target.kind === "d1"
         ? { token: target.token!, url: `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(target.accountId!)}/d1/database/${encodeURIComponent(target.databaseId!)}/raw` }
         : { token: target.token!, url: target.url! }
@@ -106,7 +98,6 @@ async function connect(target: ExportTarget, relations: AnyRelations, options: S
       return { close: () => client.end({ timeout: 5 }), db: drizzle({ client, relations }) }
     }
     case "pglite": {
-      // The app installs PGlite, so load it from the project, like `vitehub database migrate`.
       const { PGlite } = createRequire(join(options.projectRoot, "package.json"))("@electric-sql/pglite") as typeof import("@electric-sql/pglite")
       const { drizzle } = await import("drizzle-orm/pglite")
       await mkdir(dirname(target.path), { recursive: true })

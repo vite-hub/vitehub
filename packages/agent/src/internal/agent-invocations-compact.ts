@@ -50,7 +50,6 @@ export interface JournalCompactOptions {
   path: string
 }
 
-/** VACUUM can write a little more than the live data, for example while it rebuilds indexes. */
 const spaceMargin = 1.1
 
 const autoVacuumModes: Record<number, JournalAutoVacuum> = { 0: "none", 1: "full", 2: "incremental" }
@@ -93,7 +92,6 @@ async function writableDirectory(directory: string): Promise<boolean> {
   }
 }
 
-/** The directory where SQLite writes the temporary copy that VACUUM builds. It uses the same search order as the SQLite Unix VFS. */
 async function sqliteTemporaryDirectory(): Promise<string> {
   if (process.platform === "win32") return tmpdir()
   for (const candidate of [process.env.SQLITE_TMPDIR, process.env.TMPDIR, "/var/tmp", "/usr/tmp", "/tmp"]) {
@@ -107,11 +105,6 @@ async function statfsFreeSpace(directory: string): Promise<number> {
   return stats.bavail * stats.bsize
 }
 
-/**
- * VACUUM builds a copy of the live data in the SQLite temporary directory. Then it writes the copy back through
- * the WAL or the rollback journal next to the database. Both need about the live bytes. When both directories
- * are on the same volume, that volume needs both.
- */
 async function checkSpace(path: string, before: JournalFileMeasurement, freeSpace: (directory: string) => Promise<number>) {
   const copyBytes = Math.ceil(before.liveBytes * spaceMargin)
   const databaseDirectory = dirname(path)
@@ -147,7 +140,6 @@ function isSqliteLockError(error: unknown): boolean {
  */
 export async function compactJournalFile(options: JournalCompactOptions): Promise<JournalCompactResult> {
   const { client, label, path } = options
-  // A file that another process holds open waits for the lock this long, then compact fails instead of waiting forever.
   await client.execute(`PRAGMA busy_timeout = ${Math.max(0, Math.floor(options.busyTimeoutMs))}`)
   const before = await measure(client, path)
   const space = await checkSpace(path, before, options.freeSpace ?? statfsFreeSpace)
@@ -158,8 +150,6 @@ export async function compactJournalFile(options: JournalCompactOptions): Promis
     throw agentDiagnostics.AGENT_INVOCATIONS_COMPACT_SPACE({ label, liveBytes: before.liveBytes, volumes: lines })
   }
   try {
-    // auto_vacuum changes on an existing file only when VACUUM rebuilds it.
-    // execute() runs one step of a statement. executeMultiple() runs the script to the end.
     await client.executeMultiple("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;")
   }
   catch (error) {
@@ -172,8 +162,6 @@ export async function compactJournalFile(options: JournalCompactOptions): Promis
     walTruncated = numberValue(checkpoint.rows[0]?.busy) === 0
   }
   catch (error) {
-    // VACUUM has already committed at this point. A competing reader or writer
-    // can prevent the cleanup checkpoint, but must not hide the compact result.
     if (!isSqliteLockError(error)) throw error
     walTruncated = false
   }

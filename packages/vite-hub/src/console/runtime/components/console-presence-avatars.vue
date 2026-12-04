@@ -6,24 +6,15 @@ import { consoleLiveLabel } from "../client/presence";
 
 import type { ConsoleDocumentSession, ConsoleDocumentSessionUser } from "../client/documents";
 
-/**
- * Who else has a document open, as overlapping avatars: the first three, then `+N`. Editors come first. In a header each
- * avatar says `Ana · Editing` or `Ana · Viewing`; in a list row one avatar says `Ana is editing`. A live room shows as
- * one avatar that says `Live session: Ana, Ben`.
- */
 const props = withDefaults(defineProps<{
   sessions: readonly ConsoleDocumentSession[];
-  /** The signed-in user, so another tab of theirs reads as "You". */
   user?: ConsoleDocumentSessionUser | null;
-  /** `row` shows one small avatar for list rows and the dashboard. */
   variant?: "header" | "row";
 }>(), { user: null, variant: "header" });
 
-/** One avatar per person: two tabs of one person show once, as editing when either edits. */
 const people = computed(() => {
   const byUser = new Map<string, ConsoleDocumentSession>();
   for (const session of props.sessions) {
-    // A row does not show you viewing in another tab; it shows you editing there, since that blocks this tab.
     if (props.variant === "row" && props.user && session.user.id === props.user.id && session.kind === "view") continue;
     const known = byUser.get(session.user.id);
     if (!known || (known.kind === "view" && session.kind === "edit")) byUser.set(session.user.id, session);

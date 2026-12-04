@@ -2,7 +2,6 @@ import { defineConfig } from "vite-plus";
 
 import { normalizePackageExports, packDefaults } from "@vite-hub/internal/package-exports";
 
-// Generated code imports these modules by path. They are not public API.
 const privateEntries = new Set([
   "./internal/schema-worker",
   "./runtime/agent",
@@ -51,7 +50,6 @@ export default defineConfig({
       "src/index.ts",
       "src/cli.ts",
       "src/config.ts",
-      // Its own module, so a Definition that the generated registry imports can call defineDatabase() first.
       "src/definition.ts",
       "src/nuxt.ts",
       "src/virtual.ts",

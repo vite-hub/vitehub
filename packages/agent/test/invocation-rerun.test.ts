@@ -15,7 +15,6 @@ function runtime(runId: string) {
   return {
     memo: vi.fn(),
     run: { runId },
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     runtime: "unknown" as const,
     waitUntil: vi.fn(),
   }

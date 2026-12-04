@@ -5,7 +5,6 @@ interface RegisteredIdentity {
   parents: readonly string[]
 }
 
-/** Identities are registered only while resolving an Agent Definition. */
 const identities = new WeakMap<object, RegisteredIdentity>()
 export const agentEnvIdentity: unique symbol = Symbol("vitehub.agentEnvIdentity")
 

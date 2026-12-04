@@ -6,10 +6,6 @@ import { viteHubErrorDiagnostics } from "../../../error-diagnostics.ts"
 
 import type { ConsoleMediaAccess, ConsoleMediaClient, ConsoleMediaFile, ConsoleMediaListing } from "./media-library"
 
-// The Blob section browses a Blob Store with the media browser of Content. The Blob route lists raw objects; this
-// client maps them to media files and keeps the raw metadata for the detail panel. It uploads and deletes through the
-// `blob.put` and `blob.delete` operations. Folders, moves, and edits of media details are not part of a Blob Store.
-
 /** One Blob object as the Console Blob route returns it. */
 export interface ConsoleBlobObject {
   contentType?: string
@@ -91,8 +87,6 @@ export function parseConsoleBlobPage(value: unknown): ConsoleBlobPage {
   return page
 }
 
-// Stores record a content type at upload, but some drivers, such as `fs`, do not keep it. The browser then picks an
-// icon from the file extension. The detail panel still shows the recorded type.
 const extensionTypes: Record<string, string> = {
   avif: "image/avif", gif: "image/gif", jpeg: "image/jpeg", jpg: "image/jpeg", png: "image/png", svg: "image/svg+xml", webp: "image/webp",
   m4a: "audio/mp4", mp3: "audio/mpeg", ogg: "audio/ogg", wav: "audio/wav",
@@ -118,11 +112,9 @@ export function consoleBlobMediaFile(object: ConsoleBlobObject): ConsoleMediaFil
   }
 }
 
-/** Upload needs write, and delete needs manage. A read-only grant (`"blob:read"`) has neither. */
 const writableAccess: ConsoleMediaAccess = { manage: true, read: true, write: true }
 const readOnlyAccess: ConsoleMediaAccess = { manage: false, read: true, write: false }
 
-/** Largest file that `blob.put` takes. The base64 text of the file travels in one JSON call. */
 const maximumUploadBytes = 8 * 1024 * 1024
 
 function unsupportedError(): Promise<never> {
@@ -186,7 +178,6 @@ export function createConsoleBlobMediaClient(base: string, options: ConsoleBlobM
         folded: !search,
         prefix: `${folder ? `${folder}/` : ""}${search}`,
       }, signal)
-      // Folder markers end in `/` and are not files.
       const items = listing.blobs.filter(object => !object.pathname.endsWith("/")).map(consoleBlobMediaFile)
       const result: ConsoleMediaListing = {
         access: blobAccess,
@@ -252,7 +243,6 @@ export function createConsoleBlobMediaClient(base: string, options: ConsoleBlobM
       }
       let response: unknown
       try {
-        // The first try never replaces a blob. A taken pathname asks the person before the second try does.
         response = await send(false)
       }
       catch (error) {

@@ -8,20 +8,10 @@ import { consoleItemTitle, consoleSchemaItemValue } from "../client/schema-form"
 import type { ConsoleSchemaField } from "../client/schema-form";
 import Icon from "./console-icon.vue";
 
-/**
- * The items of a list field, such as the links of a navigation menu. An item that is an object is one row with its
- * title and detail, and opens in place to show its fields. Any other item is one row with its control. Each row can
- * move up, move down, or be removed, and Add appends a new item. The item controls come from the `item` slot.
- *
- * Rows move with the list mover of @vite-hub/ui. Remove is a hold: the row's content leaves toward the trash, the row
- * shows Undo for a few seconds. The value changes at once, so form actions see the removal.
- */
 const props = defineProps<{
   disabled?: boolean;
-  /** Nesting level of the list's own row. Items sit one level deeper. */
   depth: number;
   field: ConsoleSchemaField & { item: ConsoleSchemaField };
-  /** Id of the list's property row. Item ids start with it. */
   inputId: string;
 }>();
 
@@ -35,7 +25,6 @@ const items = computed(() => (Array.isArray(model.value) ? model.value : []));
 const objectItems = computed(() => props.field.item.kind === "object");
 const noun = computed(() => props.field.item.label.toLowerCase());
 
-// Stable keys for the rows, so an open item stays open when it moves. Values have no ids of their own.
 let nextKey = 0;
 const keys = ref<number[]>([]);
 const pending = ref(new Map<number, unknown>());
@@ -77,7 +66,6 @@ function update(key: number, value: unknown): void {
   model.value = next;
 }
 
-/** Focuses an element once the list has rendered the change, which goes through the parent form first. */
 async function focus(find: () => HTMLElement | null | undefined): Promise<void> {
   for (let frame = 0; frame < 3; frame++) {
     await nextTick();
@@ -102,7 +90,6 @@ function move(index: number, offset: -1 | 1): void {
   [next[index], next[target]] = [next[target], next[index]];
   [nextKeys[from], nextKeys[to]] = [targetKey, key];
   write(next, nextKeys);
-  // Keep focus on the same button of the moved row, so several moves need no pointer.
   void focus(() => document.getElementById(`${itemId(key)}-${offset < 0 ? "up" : "down"}`));
 }
 
@@ -137,7 +124,6 @@ async function add(): Promise<void> {
   const key = nextKey++;
   write([...items.value, consoleSchemaItemValue(props.field.item)], [...keys.value, key]);
   if (objectItems.value) open.value = new Set(open.value).add(key);
-  // The first control of the new item: a field of an object item, or the item's own input.
   const selector = objectItems.value ? "input, textarea, button[role=combobox]" : "input, textarea, button[role=combobox], button[role=switch]";
   await focus(() => document.getElementById(objectItems.value ? `${props.inputId}-${key}-fields` : `${props.inputId}-${key}`)?.querySelector<HTMLElement>(selector));
 }

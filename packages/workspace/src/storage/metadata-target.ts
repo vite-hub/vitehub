@@ -21,9 +21,6 @@ export type WorkspaceMetadataCarrier = Workspace | ReadonlyWorkspaceFiles | Writ
 
 type WorkspaceMetadataTargetResolver = () => Promise<WorkspaceMetadataTarget | undefined> | WorkspaceMetadataTarget | undefined
 
-// A metadata target can write to the raw Store and skip every write grant.
-// Keep the resolvers in this module. Do not export them from a package entry.
-// Lookups accept any object, because callers pass unknown values. Only carriers are registered.
 const metadataTargetResolvers = new WeakMap<WeakKey, WorkspaceMetadataTargetResolver>()
 
 type WorkspaceMetadataStore = WorkspaceMetadataTarget & {

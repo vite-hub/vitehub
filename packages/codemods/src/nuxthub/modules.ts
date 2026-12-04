@@ -12,6 +12,7 @@ import { moduleName } from "./config.ts"
 import type { ObjectExpression } from "@babel/types"
 import type { NuxtConfigFile } from "../shared/nuxt-config.ts"
 import type { FollowUp } from "../types.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 const guide = "https://vitehub.dev/docs/compare/nuxthub#modules-that-expect-nuxthub"
 const contributions = "https://vitehub.dev/docs/database/layers-and-packages#contribute-tables-from-a-nuxt-module"
@@ -26,7 +27,6 @@ const hookMessages = new Map<string, string>(Object.entries({
 const scripts = "{ts,mts,js,mjs,cjs}"
 const ignored = ["**/node_modules/**", "**/.nuxt/**", "**/.output/**", "**/dist/**"]
 
-/** Finds NuxtHub database hooks in the app config, local modules, and local layers. */
 async function findHooks(cwd: string, config: NuxtConfigFile, postgres: boolean): Promise<FollowUp[]> {
   const patterns = (await localLayerDirectories(cwd, config)).flatMap((directory) => {
     const base = directory === "." ? "" : `${directory}/`
@@ -59,11 +59,6 @@ async function findHooks(cwd: string, config: NuxtConfigFile, postgres: boolean)
   return followUps
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
-/** Installed dependencies that peer on, or depend on, `@nuxthub/core`. */
 async function findNuxtHubDependents(cwd: string, dependencyRoot: string): Promise<FollowUp[]> {
   const packageFile = join(cwd, "package.json")
   if (!existsSync(packageFile)) return []
@@ -94,7 +89,6 @@ async function findNuxtHubDependents(cwd: string, dependencyRoot: string): Promi
   return followUps
 }
 
-/** `studio.media.external` uploads media only through NuxtHub Blob. */
 function findStudioExternalMedia(config: NuxtConfigFile): FollowUp[] {
   const option = (object: ObjectExpression | undefined, name: string) => {
     const property = object && findProperty(object, name)

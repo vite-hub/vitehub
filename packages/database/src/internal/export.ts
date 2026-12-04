@@ -9,10 +9,9 @@ import { basename, dirname, join, resolve } from "pathe"
 
 import { resolveConfigValue } from "../config-value.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
-import { localPgliteDir, resolveLocalSqlitePath } from "../runtime/local-path.ts"
-import { runsOnPglite } from "../runtime/postgres-env.ts"
+import { resolveLocalSqlitePath } from "../runtime/local-path.ts"
 import { createD1Query } from "./d1-migrations.ts"
-import { withoutCredentials } from "./migration-plan.ts"
+import { resolvePostgresTarget, withoutCredentials } from "./migration-plan.ts"
 
 import type { ResolvedDrizzleDatabaseConfig } from "../types.ts"
 import type { D1Query } from "./d1-migrations.ts"
@@ -26,13 +25,11 @@ export type ExportTarget =
   | { kind: "pglite", path: string }
   | { kind: "postgres", url?: string }
 
-/** Makes `DATABASE_EXPORT_FAILED` for the database that `vitehub database export` reads. */
 type ExportFailure = (problem: string) => Error
 
 interface ExportOptions {
   env: NodeJS.ProcessEnv
   fetch?: typeof fetch
-  /** Absolute path of the SQL file. The export fails when it exists. */
   output: string
   projectRoot: string
   remote: boolean
@@ -42,9 +39,7 @@ interface ExportOptions {
 /** Resolves the target of `vitehub database export`, `seed`, `sql`, and `drop` with the same connection rules as `vitehub database migrate`. */
 export function resolveExportTarget(database: ResolvedDrizzleDatabaseConfig, { env, projectRoot, remote }: Pick<ExportOptions, "env" | "projectRoot" | "remote">): ExportTarget {
   if (database.dialect === "postgresql") {
-    const url = resolveConfigValue(database.connection?.url, env)?.trim() || undefined
-    if (runsOnPglite(database.driver, url, env)) return { kind: "pglite", path: resolve(projectRoot, localPgliteDir(database.name)) }
-    return { kind: "postgres", url }
+    return resolvePostgresTarget(database, { env, projectRoot })
   }
   const cloudflare = database.cloudflare
   if (cloudflare?.http && typeof cloudflare.http === "object") {
@@ -53,8 +48,6 @@ export function resolveExportTarget(database: ResolvedDrizzleDatabaseConfig, { e
   const defaultUrl = database.name === "default" ? "file:.vitehub/data/database/sqlite.db" : `file:.vitehub/data/database/${database.name}.sqlite.db`
   const url = resolveConfigValue(database.connection?.url, env)?.trim() || defaultUrl
   const isLibsql = /^(?:libsql:|https?:|wss?:)/i.test(url)
-  // A native D1 binding reads the local SQLite file during development. `--remote` reads the deployed D1 database.
-  // An explicitly configured remote libSQL connection takes precedence over a native binding.
   if (cloudflare && (cloudflare.http || (remote && !isLibsql))) {
     return {
       accountId: env.CLOUDFLARE_ACCOUNT_ID?.trim() || undefined,
@@ -127,7 +120,6 @@ export async function exportDatabase(database: ResolvedDrizzleDatabaseConfig, op
         await exportPostgres(target, partial, options, fail)
         break
     }
-    // Linking publishes the completed file atomically and refuses an existing destination.
     try {
       await link(partial, options.output)
     }
@@ -145,7 +137,6 @@ export async function exportDatabase(database: ResolvedDrizzleDatabaseConfig, op
 async function dumpLibsql(config: { authToken?: string, url: string }, file: string, fail: ExportFailure) {
   const client = createClient(config)
   try {
-    // One read transaction gives a consistent snapshot while the app keeps writing.
     const transaction = await client.transaction("read")
     try {
       await writeSqliteDump(async sql => (await transaction.execute(sql)).rows, file, fail, true)
@@ -161,7 +152,6 @@ async function dumpLibsql(config: { authToken?: string, url: string }, file: str
 
 const pageSize = 500
 
-/** Writes a dump like `wrangler d1 export`: no transaction, foreign keys deferred, data before indexes and triggers. */
 async function writeSqliteDump(query: D1Query, file: string, fail: ExportFailure, inTransaction = false): Promise<void> {
   const handle = await open(file, "wx")
   try {
@@ -199,7 +189,6 @@ async function writeSqliteDump(query: D1Query, file: string, fail: ExportFailure
 }
 
 function isContentlessFts5(sql: string): boolean {
-  // Keep quoted strings whole and discard comments before inspecting module options.
   const tokens = (sql.match(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/|\w+|[^\s]/g) ?? [])
     .filter(token => !token.startsWith("--") && !token.startsWith("/*"))
     .map(token => (/^['"`[]/.test(token) ? token.slice(1, -1) : token).toLowerCase())
@@ -214,21 +203,18 @@ async function writeRows(query: D1Query, table: string, kind: { type: string, wi
   const rowid = kind && !kind.withoutRowid ? ["_rowid_", "rowid", "oid"].find(name => !info.some(row => String(field(row, "name", 1)).toLowerCase() === name)) : undefined
   if (rowid) {
     const primaryKey = info.filter(row => Number(field(row, "pk", 5)) > 0)
-    // INTEGER PRIMARY KEY aliases rowid, except when SQLite creates a separate PK index (e.g. PRIMARY KEY DESC).
     const aliasesRowid = primaryKey.length === 1 && String(field(primaryKey[0], "type", 2)).toUpperCase() === "INTEGER"
       && !(await query(`PRAGMA index_list(${quoteIdentifier(table)})`)).some(row => field(row, "origin", 3) === "pk")
     if (!aliasesRowid) columns.unshift(rowid)
   }
   const values = columns.map((column, index) => {
     const name = quoteIdentifier(column)
-    // quote() truncates TEXT at NUL and emits invalid Inf tokens for infinite REALs.
     return `CASE WHEN typeof(${name}) = 'text' AND instr(${name}, char(0)) > 0 THEN 'CAST(X''' || hex(${name}) || ''' AS TEXT)' WHEN typeof(${name}) = 'real' AND ${name} = 1e999 THEN '1e999' WHEN typeof(${name}) = 'real' AND ${name} = -1e999 THEN '-1e999' ELSE quote(${name}) END AS c${index}`
   }).join(", ")
   const insert = `INSERT INTO ${quoteIdentifier(table)} (${columns.map(quoteIdentifier).join(",")}) VALUES(`
   const writePage = async (rows: unknown[], offset: number) => {
     for (const row of rows) await write(`${insert}${columns.map((_, index) => field(row, `c${index}`, index + offset)).join(",")});\n`)
   }
-  // Offset pages are stable only inside a read transaction. A proxy cannot share one across requests.
   const pageRowid = kind?.type === "table" ? rowid : undefined
   if (!pageRowid && !inTransaction) {
     await writePage(await query(`SELECT ${values} FROM ${quoteIdentifier(table)}`), 0)
@@ -306,7 +292,6 @@ export function missingD1Credentials(target: Extract<ExportTarget, { kind: "d1" 
   ].filter(value => typeof value === "string")
 }
 
-/** Exports a D1 database with Cloudflare's export API, like `wrangler d1 export --remote`. */
 async function exportD1(target: Extract<ExportTarget, { kind: "d1" }>, file: string, options: ExportOptions, fail: ExportFailure) {
   const missing = missingD1Credentials(target)
   if (missing.length) throw fail(`ViteHub exports D1 with the Cloudflare API, which needs ${missing.join(" and ")}.`)
@@ -332,13 +317,11 @@ async function exportD1(target: Extract<ExportTarget, { kind: "d1" }>, file: str
     if (attempt < maxPolls - 1) await sleep(1000)
   }
   if (!signedUrl) throw fail(`Cloudflare D1 export did not complete after ${maxPolls} polls.`)
-  // The signed URL authorizes the download by itself. Do not send the API token to it.
   const download = await request(signedUrl)
   if (!download.ok || !download.body) throw fail(`The D1 export download returned HTTP ${download.status}.`)
   await pipeline(Readable.fromWeb(download.body), createWriteStream(file, { flags: "wx" }))
 }
 
-/** Exports Postgres with `pg_dump`. The password goes in `PGPASSWORD`, so it is not in the process arguments. */
 async function exportPostgres(target: Extract<ExportTarget, { kind: "postgres" }>, file: string, options: ExportOptions, fail: ExportFailure) {
   const env = { ...options.env }
   const args = ["--no-owner", "--no-privileges", "--file", file]

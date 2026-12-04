@@ -483,9 +483,6 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       }
       return result
     })()
-    // Keep a cancelled waiter registered until its predecessor settles. Otherwise
-    // a later operation can overtake the still-active predecessor and mutate the
-    // same Store concurrently.
     const tail = current.then(
       () => undefined,
       async () => { await Promise.allSettled(predecessors) },
@@ -507,7 +504,6 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
   async function ensureMaterialized(sourceKey: string, verifyRootOwnership = true, path?: SourceSnapshotScope): Promise<void> {
     const source = sources.find(item => item.key === sourceKey)
     if (!source) return
-    // File reads can validate overlapping root Sources per path and fall through to a lazy Source.
     const verifyOwnership = options.reuseStartupSnapshots ? true
       : verifyRootOwnership || source.mountPath || !sources.some(item => !item.mountPath && item.materialize === "lazy") ? "workspace" : false
     const isUncachedLazySource = source.materialize === "lazy" && source.cache === false
@@ -523,7 +519,6 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       }
       catch {
         // A lazy consumer owns its fallback independently from a preparation
-        // lifecycle that it happened to join.
       }
       if (materializedSources.has(sourceKey) || completedSources.has(sourceKey)) {
         if (isUncachedLazySource) uncachedMaterializedSources.add(sourceKey)
@@ -542,8 +537,6 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       completedSources.delete(sourceKey)
       reusedStartupSources.delete(sourceKey)
     }
-    // Snapshot validation can yield while another consumer starts recovery.
-    // Join that recovery instead of queuing another provider refresh.
     const recovery = pendingBySource.get(sourceKey)
     if (recovery && recovery !== pending) return await ensureMaterialized(sourceKey, verifyRootOwnership, path)
     await materializeSerialized({ sources: [sourceKey] })
@@ -697,7 +690,6 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
   }
 
   async function readOwnedRootStartupFile(path: string, sourceKey?: string) {
-    // Only a root startup Source can own the file. Check the owner record before any content read.
     if (!sources.some(source => !source.mountPath && source.materialize === "startup")) return
     const sourceStore = readStore()
     const owner = await readWorkspaceFileOwner(sourceStore, path)
@@ -789,7 +781,6 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     return resolution
   }
 
-  // Only grants from this view unlock writes through this view.
   const writeGrants = new WeakMap<WorkspaceSourceWriteGrant, string>()
 
   async function grantWritablePath(path: string) {
@@ -799,8 +790,6 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     return grant
   }
 
-  // Recheck after the async policy hook. Source ownership may change while it runs,
-  // even when the policy keeps the path unchanged.
   async function grantPolicyPath(path: string) {
     return await grantWritablePath(path)
   }
@@ -892,14 +881,12 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
           for (const entry of previous ? await previous.list("", { recursive: true }) : []) {
             if (entry.type === "file") entries.set(entry.path, entry)
           }
-          // Digests of a revision view are the digests of the Store's history. The working tree lists SHA-256 digests.
           const historyDigest = async (content: string | Uint8Array) => history.digest ? await history.digest(contentToBytes(content)) : await sha256(content)
           const digestOf = async (path: string, entry: WorkspaceEntry) => entry.digest ?? await historyDigest(await previous!.readFile(path, { encoding: "binary" }))
           const sameFile = async (file: WorkspaceFile, digest: string, entry: Pick<WorkspaceEntry, "mediaType" | "metadata">, compute: (content: string | Uint8Array) => Promise<string> = historyDigest) =>
             digest === await compute(file.content) &&
             (file.mediaType === undefined || entry.mediaType === file.mediaType) &&
             (file.metadata === undefined || JSON.stringify(entry.metadata) === JSON.stringify(file.metadata))
-          // The next state of one path: a put file, a deletion, or the unchanged head entry.
           const next = (path: string): WorkspaceFile | WorkspaceEntry | undefined => {
             if (options.files) return options.files[path]
             if (options.changes.put && Object.hasOwn(options.changes.put, path)) return options.changes.put[path]
@@ -919,8 +906,6 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
             throw workspaceError("[vitehub] History publication requires a Source write grant for every affected path.")
           }
           for (const path of paths) await assertWritableCurrentPath(path)
-          // A Store's own history replaces its working tree when the default ref moves, including materialized Source files.
-          // Overlay Sources live outside the backing Store's retained file tree.
           if (history === store.history && ref === defaultWorkspaceHistoryRef && allSources.length) {
             for (const entry of await store.list("", { recursive: true })) {
               if (entry.type !== "file" || !allSources.some(source => source.key === entry.metadata?.source)) continue
@@ -939,7 +924,6 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     async assertWritable(path) {
       return await grantWritablePath(path)
     },
-    // Internal callers already holding the mutation queue must not enter it again.
     assertWritableCurrentPath,
     requireWriteGrant,
     requireRebaseGrants,
@@ -1023,7 +1007,6 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       await ensureMaterializedSources(sources.filter(source => !usesLiveProvider(source)))
 
       const result = new Map<string, WorkspaceEntry>()
-      // The descriptor directory is virtual and reserved by backing Stores.
       if (cwd !== ".vitehub/sources") {
         for (const entry of await readStore().glob(patterns, options)) {
           if (matches(entry.path)) result.set(entry.path, entry)

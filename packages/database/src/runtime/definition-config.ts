@@ -7,7 +7,6 @@ interface DatabaseDefinitionDefaults {
   cloudflare?: DatabaseDefinition["cloudflare"]
   cloudflareProjections?: Record<string, CloudflareD1Projection>
   connection?: DatabaseDefinition["connection"]
-  /** Set only in defaults generated for `vite dev`, where `remote` applies. */
   dev?: true
 }
 

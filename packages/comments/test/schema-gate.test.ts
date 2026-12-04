@@ -23,7 +23,6 @@ afterEach(async () => {
   for (const directory of directories.splice(0)) await rm(directory, { force: true, recursive: true })
 })
 
-/** A SQLite file with the live-site tables of Comments 0.1.0 and one thread. */
 async function liveFile(): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), "comments-schema-"))
   directories.push(directory)
@@ -43,7 +42,6 @@ describe("a Database that Comments opens itself", () => {
     const database = connectDatabase(`file:${file}`, { name: "comments" }) as unknown as CommentsDatabase
     const comments = defineComments({ authorize: () => true })
     installComments(comments, { database, schema: "comments" })
-    // Two requests at once share one migration.
     const [[error, threads], [, again]] = await Promise.all([comments.list(), comments.list()])
     expect(error).toBeUndefined()
     expect(threads).toMatchObject([{ id: "thread-1", n: 4, subject: { kind: "page", id: "/pricing" }, messages: [{ id: "comment-1", body: "Typo" }] }])
@@ -51,7 +49,6 @@ describe("a Database that Comments opens itself", () => {
     const [, created] = await comments.create({ page: "/pricing", body: "Next", author: ada })
     expect(created?.n).toBe(5)
     expect((await commentsSchemaState(database)).state).toBe("current")
-    // The backup stays.
     const sqlite = new DatabaseSync(file)
     expect(sqlite.prepare("SELECT count(*) AS count FROM vitehub_comment_threads_live").get()).toEqual({ count: 1 })
     sqlite.close()
@@ -72,7 +69,6 @@ describe("a Database that the app migrates", () => {
   it("fails with COMMENTS_R0019 and the migration to write until the tables move, then works without a restart", async () => {
     const client = createClient({ url: ":memory:" })
     await client.executeMultiple(liveCommentsMigration)
-    // SAFETY: the libSQL Drizzle database implements the batch contract that ViteHub Databases expose.
     const database = drizzle({ client }) as unknown as CommentsDatabase
     const comments = defineComments({ authorize: () => true })
     installComments(comments, { database })
@@ -80,7 +76,6 @@ describe("a Database that the app migrates", () => {
     expect(failure).toMatchObject({ code: "COMMENTS_R0019", status: 503 })
     expect(String(Reflect.get(Object(failure), "fix"))).toContain("commentsMigrationSql({ from: \"live\" })")
     expect(String(Reflect.get(Object(failure), "fix"))).toContain("https://vitehub.dev/docs/comments/configure#upgrade-to-one-model")
-    // The app never gets a half-migrated Database from Comments: the old table is still there.
     expect((await commentsSchemaState(database)).state).toBe("live")
 
     const { migrateComments } = await import("../src/migrate.ts")
@@ -95,7 +90,6 @@ describe("a Database that the app migrates", () => {
     const client = createClient({ url: ":memory:" })
     await client.executeMultiple(liveCommentsMigration)
     const comments = defineComments({ authorize: () => true })
-    // SAFETY: the libSQL Drizzle database implements the batch contract that ViteHub Databases expose.
     installComments(comments, { database: drizzle({ client }) as unknown as CommentsDatabase })
     const app = new H3().all("/_vitehub/comments/**", createCommentsHandler({ comments, realtime: false }))
     const response = await app.fetch(new Request("http://site.test/_vitehub/comments/threads?page=/"))
@@ -107,7 +101,6 @@ describe("a Database that the app migrates", () => {
   it("names the missing columns of an outdated one-model Database", async () => {
     const client = createClient({ url: ":memory:" })
     await client.executeMultiple("CREATE TABLE `vitehub_comment_threads` (`id` text PRIMARY KEY NOT NULL, `scope` text NOT NULL, `n` integer NOT NULL, `subject_kind` text NOT NULL, `subject_id` text NOT NULL, `anchor` text NOT NULL, `status` text NOT NULL, `resolved_by` text, `resolved_at` integer, `author_id` text NOT NULL, `author_name` text, `author_image` text, `actor` text, `created_at` integer NOT NULL, `updated_at` integer NOT NULL);")
-    // SAFETY: the libSQL Drizzle database implements the batch contract that ViteHub Databases expose.
     const comments = defineComments({ authorize: () => true })
     installComments(comments, { database: drizzle({ client }) as unknown as CommentsDatabase })
     const failure = await comments.get("x").then(() => undefined, (error: unknown) => error)
@@ -121,7 +114,6 @@ describe("a Database that the app migrates", () => {
     const { commentsMigration } = await import("./harness.ts")
     await client.executeMultiple(commentsMigration)
     const execute = vi.spyOn(client, "execute")
-    // SAFETY: the libSQL Drizzle database implements the batch contract that ViteHub Databases expose.
     const comments = defineComments({ authorize: () => true })
     installComments(comments, { database: drizzle({ client }) as unknown as CommentsDatabase })
     await comments.list()

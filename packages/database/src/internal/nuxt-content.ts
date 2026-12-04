@@ -27,7 +27,6 @@ export function resolveNuxtContentDatabase(runtime: ResolvedDBViteConfig | undef
     return withRuntimeValues({ type: "postgresql", url: "" }, { url })
   }
   if (database.cloudflare) return
-  // A static local file stays the app's own SQLite file. Content keeps its separate default file.
   if (typeof url === "string" && !/^(?:libsql|https?|wss?):/i.test(url)) return
   const authToken = database.connection?.authToken
   return withRuntimeValues({ type: "libsql", url: "" }, authToken === undefined ? { url } : { authToken, url })

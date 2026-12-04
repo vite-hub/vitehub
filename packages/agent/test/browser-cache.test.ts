@@ -39,7 +39,6 @@ it.each(["parent", "root", "cli"])("rejects a writable %s before trusting the ca
 
 it("defers mutable content validation until after root reservation", async () => {
   const { root } = await fixture()
-  // A lock owner can temporarily leave a broken link while replacing files.
   await symlink("not-yet-published", join(root, "command"))
   await expect(assertTrustedBrowserCache(root, { contents: false })).resolves.toBeUndefined()
   await expect(assertTrustedBrowserCache(root)).rejects.toMatchObject({ code: "ENOENT" })

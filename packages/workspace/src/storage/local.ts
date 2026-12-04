@@ -51,14 +51,11 @@ async function backupFile(path: string, backup: string): Promise<number | undefi
     await link(path, backup)
   } catch (error) {
     if (!["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"].includes(Reflect.get(Object(error), "code"))) throw error
-    // Keep the public path readable until atomic replacement, even without links.
     const original = await stat(path)
     try {
       await copyFile(path, backup, constants.COPYFILE_EXCL)
       const copied = await stat(backup)
       if (process.platform !== "win32" && copied.gid !== original.gid) {
-        // A group-authorized writer cannot assume another user's UID. Keep the
-        // copy owned by this writer, as an ordinary replacement would be.
         await chown(backup, copied.uid, original.gid)
       }
       await chmod(backup, original.mode & (copied.uid === original.uid ? 0o7777 : 0o777))
@@ -73,7 +70,6 @@ async function backupFile(path: string, backup: string): Promise<number | undefi
 
 async function restoreBackup(backup: string, path: string, foreignUid: number | undefined, publicationError: unknown): Promise<void> {
   if (foreignUid !== undefined) {
-    // Keep the recovery copy, but never claim to restore a different owner's file.
     throw new AggregateError([publicationError], `[vitehub] Cannot roll back ${path} without changing owner UID ${foreignUid}. Recovery content remains at ${backup}.`)
   }
   await rename(backup, path)
@@ -91,8 +87,6 @@ async function reclaimBackup(path: string, retryDelay = 1000, attempts = 0): Pro
     await rm(path, { force: true })
   } catch {
     if (attempts >= 5) return
-    // Only committed backups enter this retry loop; active rollback files stay intact.
-    // Keep retrying transient failures without keeping the process alive.
     setTimeout(() => {
       void reclaimBackup(path, Math.min(retryDelay * 2, 30_000), attempts + 1)
     }, retryDelay).unref()
@@ -100,8 +94,6 @@ async function reclaimBackup(path: string, retryDelay = 1000, attempts = 0): Pro
 }
 
 async function reclaimCommittedBackups(root: string): Promise<void> {
-  // Only the post-publication rename makes a backup eligible for a later sweep.
-  // Plain .bak files may still be needed by active writers or failed rollbacks.
   const entries = await readdir(root).catch(() => [])
   await Promise.all(entries.filter(name => /^[0-9a-f-]{36}\.committed\.bak$/.test(name))
     .map(name => reclaimBackup(`${root}/${name}`)))
@@ -121,7 +113,6 @@ async function applyMetadataPermissions(path: string, mode: number, gid: number)
     try { await chown(path, info.uid, gid) }
     catch (error) {
       if (!["EPERM", "EACCES"].includes(Reflect.get(Object(error), "code"))) throw error
-      // If the Workspace group cannot be assigned, keep metadata owner-only.
       mode &= 0o700
     }
   }
@@ -129,8 +120,6 @@ async function applyMetadataPermissions(path: string, mode: number, gid: number)
     try { await chmod(path, mode) }
     catch (error) {
       if (!["EPERM", "EACCES"].includes(Reflect.get(Object(error), "code"))) throw error
-      // Existing shared sidecars need not be owned by this writer. Keep their
-      // permissions only when they already grant no more access than requested.
       if ((info.mode & 0o777 & ~mode) !== 0) throw error
     }
   }
@@ -246,8 +235,6 @@ async function withLeaseHeartbeat<T>(file: import("node:fs/promises").FileHandle
     return await Promise.race([active, heartbeatFailure])
   }
   catch (error) {
-    // A failed heartbeat cannot cancel filesystem I/O. Keep the lease until
-    // the protected operation settles before its caller releases the lock.
     await active.catch(() => undefined)
     throw error
   }
@@ -323,7 +310,6 @@ async function withFilesystemLock<T>(lock: string, permissions: Pick<import("nod
 
 async function withFilesystemReadLock<T>(lock: string, permissions: Pick<import("node:fs").Stats, "mode" | "gid">, description: string, operation: () => Promise<T>, onFailure?: (error: unknown) => void): Promise<T> {
   const reader = `${lock}.readers/${leaseOwner()}`
-  // The admission batch already owns the gate during reader registration.
   await ensureLockDirectory(`${lock}.readers`)
   if (process.platform !== "win32") await applyMetadataPermissions(`${lock}.readers`, permissions.mode & 0o770, permissions.gid)
   const lease = await open(reader, "wx")
@@ -332,8 +318,6 @@ async function withFilesystemReadLock<T>(lock: string, permissions: Pick<import(
   }
   finally {
     await rm(reader, { force: true })
-    // Cleanup must not wait behind a writer or reject an already completed read.
-    // Keep registration serialized; a writer also reclaims empty reader directories.
     await withFilesystemLock(`${lock}.gate`, permissions, description, async () => {
       await rmdir(`${lock}.readers`).catch((error: NodeJS.ErrnoException) => {
         if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(error.code ?? "")) throw error
@@ -360,8 +344,6 @@ async function withFilesystemWriteLock<T>(lock: string, permissions: Pick<import
         await rmdir(readers).catch(() => {})
         return await operation()
       }
-      // Reader markers also remain authoritative until their owners release
-      // them; a failed heartbeat must never permit a concurrent writer.
       if (Date.now() >= deadline) throw lockTimeoutError(description, lock)
       await delay(25)
     }
@@ -369,12 +351,8 @@ async function withFilesystemWriteLock<T>(lock: string, permissions: Pick<import
 }
 
 async function withFilesystemWriterIntent<T>(lock: string, permissions: Pick<import("node:fs").Stats, "mode" | "gid">, operation: () => Promise<T>): Promise<T> {
-  // Publish intent before competing for the gate. Readers that observe this
-  // marker wait, so a writer cannot lose every gate race to new admissions.
   const intents = `${lock}.writers`
   const intent = `${intents}/${leaseOwner()}`
-  // The last writer can remove the empty parent during permission setup or
-  // child creation. Retry the full sequence to revalidate the new parent.
   for (;;) {
     try {
       await ensureLockDirectory(intents)
@@ -384,8 +362,6 @@ async function withFilesystemWriterIntent<T>(lock: string, permissions: Pick<imp
     }
     catch (error) {
       if (Reflect.get(Object(error), "code") !== "ENOENT") {
-        // A failed setup can leave an empty parent that readers interpret as
-        // writer intent. Remove only an empty directory and retain the error.
         await rmdir(intents).catch(() => {})
         throw error
       }
@@ -411,14 +387,7 @@ interface SharedReadLease {
   settled: Promise<void>
 }
 
-// Parallel reads below one directory all need a read lock on that directory.
-// One filesystem reader marker per path and process keeps them from polling
-// the same gate until one of them times out.
 const sharedReadLeases = new Map<string, SharedReadLease>()
-// New readers wait in memory while a writer in this process is pending. The
-// writer then waits only for active readers and does not compete with new
-// readers for the gate. Locked operations never call locked store methods, so
-// this wait cannot include the writer's own operation.
 const pendingWriters = new Map<string, { count: number, idle: Promise<void>, resolve: () => void }>()
 
 async function openSharedReadLease(lock: string, permissions: Pick<import("node:fs").Stats, "mode" | "gid">, description: string): Promise<SharedReadLease> {
@@ -440,8 +409,6 @@ async function openSharedReadLease(lock: string, permissions: Pick<import("node:
   return lease
 }
 
-// Readers that arrive together share one gate acquisition. The gate protects
-// the count update as well as the filesystem registration from external writers.
 interface ReadAdmissionTicket {
   deadline: number
   charged: boolean
@@ -491,8 +458,6 @@ async function admitSharedReader(lock: string, permissions: Pick<import("node:fs
       if (readAdmissions.get(lock) === batch) readAdmissions.delete(lock)
     })
   }
-  // The gate acquisition lasts for the remaining callers. Each expired caller
-  // detaches without reducing another caller's own admission budget.
   admission.tickets.add(ticket)
   const batch = admission
   let timedOut = false
@@ -528,11 +493,8 @@ async function releaseSharedReaders(lock: string, lease: SharedReadLease, count 
   if (lease.readers === 0) {
     if (sharedReadLeases.get(lock) === lease) sharedReadLeases.delete(lock)
     lease.release()
-    // The last reader reports a failed release, as an unshared reader does.
     await lease.settled
   }
-  // Every affected reader reports the shared heartbeat failure, after its
-  // protected operation finishes and its registration has been released.
   if (lease.failure) throw lease.failure.error
 }
 
@@ -551,8 +513,6 @@ async function withSharedFilesystemReadLock<T>(lock: string, permissions: Pick<i
         })
       })
     }
-    // A writer in another process holds the gate while existing readers drain.
-    // Do not extend their shared lease while that writer is waiting.
     const writerIntent = await lstat(`${lock}.writers`).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return undefined
       throw error
@@ -616,8 +576,6 @@ async function withWorkspacePathLock<T>(root: string, path: string, operation: (
   if (paths.length === 0) return await operation()
   await mkdir(root, { recursive: true })
   const permissions = await stat(root)
-  // Shared service accounts need access to both the persistent lock tree and
-  // transient gates/readers, independently of the creating process's umask.
   for (const directory of [`${root}/.vitehub`, `${root}/.vitehub/locks`]) {
     await ensureLockDirectory(directory)
     if (process.platform !== "win32") await applyMetadataPermissions(directory, permissions.mode & 0o770, permissions.gid)
@@ -626,8 +584,6 @@ async function withWorkspacePathLock<T>(root: string, path: string, operation: (
   const lock = async (index: number): Promise<T> => {
     if (index === paths.length) return await operation()
     const lockedPath = paths[index]!
-    // A listing batch already holds these ancestors in this lexical scope.
-    // Descendants still need their own leases to exclude same-path writers.
     if (readOnly && heldReadPrefix && (heldReadPrefix === lockedPath || heldReadPrefix.startsWith(`${lockedPath}/`))) return await lock(index + 1)
     const key = createHash("sha256").update(lockedPath).digest("hex")
     const lockPath = `${root}/.vitehub/locks/${key}`
@@ -647,7 +603,6 @@ function isGitMetadataName(name: string): boolean {
   return name === ".git" || (process.platform === "win32" && name.toLowerCase() === ".git")
 }
 
-/** Check whether a path belongs to a Git worktree before classifying Git errors. */
 async function hasGitMetadata(root: string): Promise<boolean> {
   let current = resolve(root)
   while (true) {
@@ -662,19 +617,14 @@ async function hasGitMetadata(root: string): Promise<boolean> {
   }
 }
 
-/** Paths that Git ignores under a checkout root. Ignored directories are listed once, not descended. */
 async function gitIgnoredWorkspacePaths(root: string): Promise<string[]> {
   const { execFile } = await import("node:child_process")
   const gitMetadata = await hasGitMetadata(root)
   const output = await new Promise<string>((resolveOutput, reject) => execFile(
     "git",
     ["-C", root, "-c", "core.hooksPath=/dev/null", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"],
-    // The C locale keeps Git's messages in English, so the stderr check below works on every system.
     { encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }, maxBuffer: 64 * 1024 * 1024 },
     (error, stdout, stderr) => {
-      // `ignore: "git"` is also valid for ordinary directories. Treat a
-      // non-repository root as having no Git exclusions, while preserving
-      // failures from an unavailable or unreadable Git checkout.
       if (error) {
         const code = Reflect.get(Object(error), "code")
         if (code === 128 && /not a git repository/i.test(stderr) && !gitMetadata) {
@@ -690,7 +640,6 @@ async function gitIgnoredWorkspacePaths(root: string): Promise<string[]> {
   return [".git", ...output.split("\0").filter(Boolean).map(path => path.replace(/\/$/, ""))]
 }
 
-/** Include ignore rules from Git roots that contain a non-root listing prefix. */
 async function gitIgnoredWorkspacePathsForPrefix(root: string, current: string, excluded: readonly string[]): Promise<string[]> {
   const { relative, sep } = await import("node:path")
   const relativePrefix = relative(root, current)
@@ -724,7 +673,6 @@ async function withProcessLock<T>(key: string, exclusive: boolean, operation: ()
   let state = processPathLocks.get(key)
   if (!state) processPathLocks.set(key, state = { pendingWriters: 0, readers: 0, writer: false, waiters: [] })
   const current = state
-  // Waiting writers block new readers, as pending writer intents do in filesystem mode.
   if (exclusive) current.pendingWriters++
   try {
     while (current.writer || (exclusive ? current.readers > 0 : current.pendingWriters > 0)) {
@@ -752,8 +700,6 @@ async function prepareProcessMetadataRoot(root: string): Promise<void> {
   const { lstat, mkdir, stat } = await import("node:fs/promises")
   const previous = processMetadataRoots.get(root)
   if (previous) {
-    // A reused root, such as a reset checkout, can lose .vitehub between stores.
-    // Prepare it again when it is missing.
     const ready = await previous.then(() => lstat(`${root}/.vitehub`).then(() => true, () => false), () => false)
     if (ready) return
     if (processMetadataRoots.get(root) === previous) processMetadataRoots.delete(root)
@@ -775,17 +721,11 @@ async function prepareProcessMetadataRoot(root: string): Promise<void> {
   await prepared
 }
 
-/**
- * Keeps the lock order of withWorkspacePathLock in memory: shared reads on
- * each parent path and an exclusive lock on the target path for a write. Use
- * it only for a store root that one process owns.
- */
 async function withProcessPathLock<T>(root: string, path: string, operation: () => Promise<T>, readOnly = false): Promise<T> {
   const parts = normalizeWorkspacePath(path).split("/").filter(Boolean)
   const paths = parts.map((_, index) => parts.slice(0, index + 1).join("/"))
   if (paths.length === 0) return await operation()
   const key = resolve(root)
-  // Metadata directories keep the root permissions, as in filesystem lock mode.
   await prepareProcessMetadataRoot(key)
   const lock = async (index: number): Promise<T> => {
     if (index === paths.length) return await operation()
@@ -812,9 +752,6 @@ async function walk(
     throw error
   })
   let currentExcluded = excluded
-  // The outer repository's Git query does not apply ignore rules from a
-  // nested repository. Discover those rules before descending into it so
-  // ignored dependencies and build output remain hidden at every boundary.
   if (current !== root && dirents.some(dirent => isGitMetadataName(dirent.name))) {
     const nestedExcluded = await gitIgnoredWorkspacePaths(current)
     const prefix = normalizeWorkspacePath(relative(root, current))
@@ -827,9 +764,6 @@ async function walk(
     if (privatePaths.some(path => !relative(path, absolute))) continue
     const path = normalizeWorkspacePath(relative(root, absolute))
     if (path.split("/")[0]?.toLowerCase() === ".vitehub") continue
-    // Git metadata is private at every depth, including nested repositories.
-    // `git ls-files --ignored` only reports ignored paths, so nested `.git`
-    // directories need an explicit traversal guard.
     if (path.split("/").some(component => isGitMetadataName(component))) continue
     if (isExcludedWorkspacePath(path, currentExcluded)) continue
     const info = await stat(absolute).catch((error: NodeJS.ErrnoException) => {
@@ -876,7 +810,6 @@ class LocalWorkspaceStore implements WorkspaceStore {
         })
         const destination = await readIdentity(resolveInside(this.root, ancestor))
         if (!destination) return false
-        // Compare filesystem identities, since path spelling need not be unique.
         const root = resolve(this.root)
         let current = resolveInside(root, path)
         while (current !== root) {
@@ -1008,7 +941,6 @@ class LocalWorkspaceStore implements WorkspaceStore {
       const opened = await file.stat()
       assertTrustedMetadata(metadataPath, opened, root)
       if (!opened.isFile()) return
-      // Read the opened sidecar even if another writer replaces its path.
       content = await file.readFile("utf8")
     }
     finally {
@@ -1022,7 +954,6 @@ class LocalWorkspaceStore implements WorkspaceStore {
       mediaType: fallback(optional(string()), undefined),
       metadata: fileMetadataSchema,
     }), value)
-    // Invalid ownership must not turn a Source file into an ordinary writable file.
     if (!parsed.success) throw workspaceError(`[vitehub] Invalid Workspace metadata for ${path}.`)
     const { path: _path, ...result } = parsed.output
     return { ...result, metadata: assertFileMetadata(path, result.metadata) }
@@ -1195,7 +1126,6 @@ class LocalWorkspaceStore implements WorkspaceStore {
       else await rm(absolute, { force: true })
       throw error
     }
-    // Publication has committed; backup cleanup must not turn success into failure.
     await reclaimBackup(backup)
   }
 
@@ -1204,8 +1134,6 @@ class LocalWorkspaceStore implements WorkspaceStore {
     const parts = relative(root, resolveInside(root, path)).split(sep).filter(Boolean)
     if (!includeTarget) parts.pop()
     let current = root
-    // Check from the root so inspecting a child never follows an unchecked link.
-    // The configured root is trusted; concurrent external writers need OS isolation.
     for (const part of parts) {
       current = join(current, part)
       const info = await lstat(current).catch((error: NodeJS.ErrnoException) => {
@@ -1309,7 +1237,6 @@ class LocalWorkspaceStore implements WorkspaceStore {
     const normalizedPrefix = normalizeWorkspacePath(prefix)
     const current = normalizedPrefix ? resolveInside(this.root, normalizedPrefix) : this.root
     const privatePaths = [this.#fileMetadataRoot, this.#metaPath]
-    // ignore: "git" hides .git and Git-ignored output such as dependencies from listings and snapshots.
     let excluded = this.#ignoreGit ? [...options.exclude ?? [], ...await gitIgnoredWorkspacePaths(this.root)] : options.exclude
     if (this.#ignoreGit) excluded = await gitIgnoredWorkspacePathsForPrefix(this.root, current, excluded ?? [])
     const all = await walk(this.root, current, privatePaths, excluded, options.recursive === true)
@@ -1321,9 +1248,6 @@ class LocalWorkspaceStore implements WorkspaceStore {
         return options.recursive || !entry.path.slice(normalizedPrefix.length + 1).includes("/")
       })
     const entries: WorkspaceEntry[] = []
-    // Keep common ancestors leased for short batches. Yield between entries
-    // before accumulated reads consume a queued writer's ten-second deadline.
-    // Individual entries retain their own leases until their I/O settles.
     const readBatchDurationMs = 1_000
     const groups = new Map<string, WorkspaceEntry[]>()
     for (const entry of filtered) {
@@ -1332,10 +1256,9 @@ class LocalWorkspaceStore implements WorkspaceStore {
       group.push(entry)
       groups.set(key, group)
     }
-    // Process locks share parent reads in memory, so entries of one folder do not contend.
     const independent = this.#processLocks ? filtered.map(entry => [entry]) : [...groups.values()]
     for (let index = 0; index < independent.length; index += 64) {
-      await Promise.all(independent.slice(index, index + 64).map(async (group) => {
+      const batch = independent.slice(index, index + 64).map(async (group) => {
         if (this.#processLocks) {
           for (const entry of group) {
             const info = await this.#pathLock(this.root, entry.path, () => this.#stat(entry.path, includeDigest), true)
@@ -1355,7 +1278,14 @@ class LocalWorkspaceStore implements WorkspaceStore {
             } while (offset < group.length && Date.now() - startedAt < readBatchDurationMs)
           }, true)
         }
-      }))
+      })
+      try {
+        await Promise.all(batch)
+      }
+      catch (error) {
+        await Promise.allSettled(batch)
+        throw error
+      }
     }
     return entries.sort((a, b) => a.path.localeCompare(b.path))
   }
@@ -1408,7 +1338,6 @@ class LocalWorkspaceStore implements WorkspaceStore {
       const info = await lstat(absolute).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error
       })
-      // Windows rmdir can remove a directory junction instead of rejecting it.
       if (!info || info.isSymbolicLink()) return
       await rmdir(absolute).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error
@@ -1478,8 +1407,6 @@ class LocalWorkspaceStore implements WorkspaceStore {
       assertTrustedMetadata(directory, info, metadata.root)
       if (!info.isDirectory()) throw workspaceError(`[vitehub] Invalid Workspace removal directory.`)
       if (process.platform !== "win32") await applyMetadataPermissions(directory, metadata.root.mode & 0o770, metadata.root.gid)
-      // Keep this marker outside the sidecar subtree so interrupted recursive
-      // cleanup cannot expose descendants with reusable ownership metadata.
       const file = await open(marker, "wx", 0o600).catch((error: NodeJS.ErrnoException) => {
         if (error.code === "EEXIST") return undefined
         throw error
@@ -1492,7 +1419,6 @@ class LocalWorkspaceStore implements WorkspaceStore {
       recursive: options.recursive ?? false,
       force: options.force ?? false,
     }).catch(async (error: NodeJS.ErrnoException) => {
-      // Preserve non-recursive empty-directory removal before sidecar cleanup.
       if (error.code === "ERR_FS_EISDIR" && !options.recursive) {
         await rmdir(resolveInside(this.root, path))
         return
@@ -1503,8 +1429,6 @@ class LocalWorkspaceStore implements WorkspaceStore {
         if (!options.force) missingTargetError = error
         return
       }
-      // A failed non-recursive removal deleted no descendants. Only
-      // clear our own marker; an earlier interrupted removal still needs recovery.
       if (createdMarker && !options.recursive) await rm(marker, { force: true })
       throw error
     })

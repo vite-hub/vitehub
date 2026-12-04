@@ -43,18 +43,12 @@ export function createWorkspaceSourceMountAuthority(owner: string) {
   const grants = new WeakMap<WorkspaceSourceMountGrant, { mountPath: string, source: string }>()
 
   return {
-    /** Creates a grant bound to the Source key and its normalized mount. */
     grant(source: { key: string, mountPath: string }): WorkspaceSourceMountGrant {
       const mountPath = normalizeSafeWorkspacePath(source.mountPath, { allowEmpty: true })
       const grant = new WorkspaceSourceMountGrant(source.key, mountPath)
       grants.set(grant, { mountPath, source: source.key })
       return grant
     },
-    /**
-     * Returns the Store limited to the mount of a grant from this authority.
-     * File writes, `mkdir`, and `rm` must stay inside the mount. `removeEmptyDirectory` can also remove
-     * an ancestor of the mount, because the owner created it for the mount.
-     */
     store(grant: WorkspaceSourceMountGrant, store: WorkspaceStore): WorkspaceStore {
       const scope = grants.get(grant)
       if (!scope) throw workspaceError(`[vitehub] ${owner} requires a Source mount grant to change Workspace files.`)
@@ -64,7 +58,6 @@ export function createWorkspaceSourceMountAuthority(owner: string) {
         throw workspaceError(`[vitehub] ${owner} for Source ${JSON.stringify(scope.source)} cannot change ${path} outside its mount ${JSON.stringify(scope.mountPath)}.`)
       }
 
-      // Call the Store at call time, so wrappers and test doubles still see each call.
       const scoped: WorkspaceStore = {
         readFile: async path => await store.readFile(path),
         writeFile: async (path, file) => await store.writeFile(assertInMount(path), file),
@@ -82,7 +75,6 @@ export function createWorkspaceSourceMountAuthority(owner: string) {
       if (store.removeEmptyDirectory) scoped.removeEmptyDirectory = async path => await store.removeEmptyDirectory!(assertInMount(path, true))
       if (store.getMeta) scoped.getMeta = async key => await store.getMeta!(key)
       if (store.setMeta) scoped.setMeta = async (key, value) => await store.setMeta!(key, value)
-      // Ownership records and mutation queues stay shared with the Store.
       registerWorkspaceStoreAlias(scoped, store)
       forwardWorkspaceStoreTarget(store, scoped)
       return scoped

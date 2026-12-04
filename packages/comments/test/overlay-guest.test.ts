@@ -27,7 +27,6 @@ afterEach(() => {
 
 const presenceJoins = () => vi.mocked(connectRealtimeRoom).mock.calls.filter(([definition]) => definition === commentsRealtimeDefinition)
 
-/** A site with presence, where `user` is who the server says, and anyone may comment. */
 async function join(user: CommentsUser | null) {
   await serveComments({ identify: () => user, authorize: () => true }, { realtime: true })
   const tools = pageTools()
@@ -50,7 +49,6 @@ describe("guests of the Comments overlay", () => {
     tool(bar, "Comment on the page (C)")!.click()
     await vi.waitFor(() => expect(shadow.querySelector('input[aria-label="Your name"]')).not.toBeNull())
     const name = shadow.querySelector<HTMLInputElement>('input[aria-label="Your name"]')!
-    // An empty name keeps the card open.
     name.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
     expect(readCommentsGuest()).toBeUndefined()
     expect(shadow.activeElement).toBe(name)
@@ -96,7 +94,6 @@ describe("a first-time guest who selected text", () => {
     getSelection()!.addRange(range)
     press(document.body, "c")
     await vi.waitFor(() => expect(shadow.querySelector('input[aria-label="Your name"]')).not.toBeNull())
-    // In a browser, the focus in the name field takes the selection away from the page.
     getSelection()!.removeAllRanges()
     const name = shadow.querySelector<HTMLInputElement>('input[aria-label="Your name"]')!
     await type(name, "Ana")

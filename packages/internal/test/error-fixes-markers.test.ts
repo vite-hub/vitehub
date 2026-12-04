@@ -4,7 +4,6 @@ import { describeViteHubConsoleSection } from "../src/console.ts"
 import { internalErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { createWasmSqliteClient } from "../src/runtime/sqlite-wasm.ts"
 
-/** The codes that replaced errors marked as internal invariants in the SQLite WASM client. */
 const codes = ["INTERNAL_SQLITE_ARGUMENT_INVALID", "INTERNAL_SQLITE_INTEGER_UNSAFE"] as const
 
 describe("internal marked error codes", () => {
@@ -19,7 +18,6 @@ describe("internal marked error codes", () => {
   it("reports an undefined query argument with its code and fix in the cause of the LibsqlError", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {})
     const client = createWasmSqliteClient({ url: ":memory:" })
-    // The client keeps the libSQL contract: a failed statement is a LibsqlError, and the cause is the coded error.
     await expect(client.execute("SELECT ? AS value", [undefined as unknown as null])).rejects.toMatchObject({
       code: "SQLITE_ERROR",
       cause: expect.objectContaining({

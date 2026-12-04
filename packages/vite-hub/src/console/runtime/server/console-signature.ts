@@ -27,10 +27,6 @@ export function consoleSignatureRejection(status: 401 | 500, code: ConsoleSignat
   })
 }
 
-/**
- * Print a setup failure of the app, such as a malformed `VITEHUB_CONSOLE_KEY_<NAME>`, in the server log, as an
- * unhandled error prints. Only the caller gets the coded `500`, so without this line the host log shows nothing.
- */
 function logSetupFailure(code: ConsoleSignatureCode, message: string): void {
   globalThis.console.error(formatDiagnostic(consoleDiagnostic(code, message)))
 }
@@ -80,7 +76,6 @@ export async function checkConsoleSignature(request: Request, event: ConsoleRequ
   const nodeRequest = "runtime" in request && typeof request.runtime === "object" && request.runtime !== null && "node" in request.runtime
   const origin = resolvePublicUrl({ configuredOnly: nodeRequest, request })
   if (!origin) {
-    // An unsigned request is an error of the caller. A signed request is an error of the app setup.
     if (!request.headers.has(consoleSignatureHeader)) return { ok: false, response: consoleSignatureRejection(401, "CONSOLE_SIGNATURE_MISSING", "This request is not signed.") }
     const message = "Signed requests on Node require VITEHUB_PUBLIC_URL or vitehub({ publicUrl }) to identify this deployment. The request Host cannot supply its identity."
     logSetupFailure("CONSOLE_SIGNATURE_ORIGIN", message)

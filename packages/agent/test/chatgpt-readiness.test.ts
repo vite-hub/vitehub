@@ -20,7 +20,6 @@ function setup(connection: { status: string, plan: "enabled" | "disabled" }) {
   const useChatGPTCredential = vi.fn()
   const agent = defineAgent({
     name: "docs", runtime: false,
-    // A Capability with a prepare hook makes the Invocation check provider readiness first.
     capabilities: [defineCapability({ id: "setup", prepare })],
     driver: codexDriver({ gateway: chatgpt() }),
   })
@@ -71,7 +70,6 @@ it("asks to install Codex when Codex is gone at launch", async () => {
     capabilities: {
       connections: {
         runtime: () => ({ inspect: async () => ({ status: "connected", chatgpt: { hostId: "urn:uuid:host", plan: "enabled" } }) }),
-        // Readiness found Codex. It is removed before the Driver resolves the executable that it launches.
         useChatGPTCredential: async (_name: string, _options: unknown, use: (credential: unknown) => Promise<unknown>) => {
           codex.executable = undefined
           return await use({ accessToken: "token" })

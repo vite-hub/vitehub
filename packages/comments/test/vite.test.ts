@@ -293,7 +293,6 @@ export async function commentsAuthSession() { calls.push(true); throw new Error(
     expect(await response.json()).toMatchObject({ data: { user: { id: "custom", name: "Custom" }, can: { read: true } } })
 
     const { default: room } = await import(pathToFileURL(join(directory, "comments.mjs")).href) as { default: ReturnType<typeof commentsRealtime> }
-    // SAFETY: the room only keys access by this event; the Auth reader must never run.
     const event = new H3Event(new Request("http://site.test/"))
     const context = { event, definition: "comments", request: new Request("http://site.test?page=%2F") }
     const user = await room.identify!(context)
@@ -486,18 +485,23 @@ describe("comments() without vite-hub", () => {
     expect(await readFile(join(root, ".vitehub/nitro/comments/handler.mjs"), "utf8")).toContain("githubLogin: createCommentsGitHubLogin(")
   })
 
-  it("connects a production build to the database it finds at runtime, or to the location it gets", async () => {
+  it.each([
+    { database: undefined, connector: "connectDatabase(undefined, { name: \"comments\" })" },
+    { database: "file:./data/comments.sqlite", connector: "connectDatabase(\"file:./data/comments.sqlite\"" },
+  ])("generates a Node database connector for production with database $database", async ({ database, connector }) => {
     const root = await project({ "package.json": "{}" })
-    const plugin = () => readFile(join(root, ".vitehub/nitro/comments/plugin.mjs"), "utf8")
-    await configure(standalone(), root)
-    expect(await plugin()).toContain("connectDatabase(undefined, { name: \"comments\" })")
-    expect(await plugin()).toContain("from \"@vite-hub/comments/runtime/connect/node\"")
-    await configure(comments({ database: "file:./data/comments.sqlite" })[0] as Plugin, root)
-    expect(await plugin()).toContain("connectDatabase(\"file:./data/comments.sqlite\"")
-    expect(await plugin()).toContain("from \"@vite-hub/comments/runtime/connect/node\"")
+    await configure(database === undefined ? standalone() : comments({ database })[0] as Plugin, root)
+    const source = await readFile(join(root, ".vitehub/nitro/comments/plugin.mjs"), "utf8")
+    expect(source).toContain(connector)
+    expect(source).toContain("from \"@vite-hub/comments/runtime/connect/node\"")
+  }, 30_000)
+
+  it("generates a local SQLite fallback for a database environment variable in development", async () => {
+    const root = await project({ "package.json": "{}" })
     await configure(comments({ database: "env:COMMENTS_DATABASE_URL" })[0] as Plugin, root, "serve")
-    expect(await plugin()).toContain(`connectDatabase("env:COMMENTS_DATABASE_URL", { name: "comments", fallback: ${JSON.stringify(`file:${join(root, ".vitehub/data/comments.sqlite")}`)} })`)
-  })
+    const source = await readFile(join(root, ".vitehub/nitro/comments/plugin.mjs"), "utf8")
+    expect(source).toContain(`connectDatabase("env:COMMENTS_DATABASE_URL", { name: "comments", fallback: ${JSON.stringify(`file:${join(root, ".vitehub/data/comments.sqlite")}`)} })`)
+  }, 30_000)
 
   it("reports a hint when the database URL holds a token", async () => {
     const root = await project({ "package.json": "{\"type\":\"module\"}" })

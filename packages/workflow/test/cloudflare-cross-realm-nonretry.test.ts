@@ -7,7 +7,6 @@ import { runCloudflareWorkflow } from "../src/runtime/cloudflare-runner.ts"
 
 describe("Cloudflare workflow errors", () => {
   it("translates an explicitly non-retryable error from another realm", async () => {
-    // SAFETY: The VM fixture intentionally creates the cross-realm error that a worker can receive.
     const original = runInNewContext("Object.assign(new Error('invalid input'), { isRetryable: false })") as Error & { isRetryable: false }
     const converted = new Error("non-retryable: invalid input")
     const createNonRetryableError = vi.fn((_error: Error) => converted)

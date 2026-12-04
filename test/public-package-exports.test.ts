@@ -10,6 +10,16 @@ import { listWorkspacePackageInfos } from "../packages/internal/src/workspace-in
 import { packageDir, packageInfos, packageManifestSchema, readPackageManifest, repoRoot, toRepoPath, walkFiles } from "./utils/repo"
 
 describe("public package export contracts", () => {
+  it("exports Observability only from vite-hub/observability, with its optional peers", () => {
+    const exports = readPackageManifest("vite-hub").exports
+    expect(exports?.["./agent/observability"]).toBeUndefined()
+    expect(exports?.["./observability"]).toBeDefined()
+
+    const contract = publicPackageExportContracts.find(entry => entry.specifier === "vite-hub/observability")
+    expect(contract?.optionalRuntimePeers.toSorted()).toEqual(["@vite-hub/agent", "evlog"])
+    expect(contract?.optionalDeclarationPeers.toSorted()).toEqual(["@vite-hub/agent", "evlog"])
+  })
+
   it("limits Content's Tiptap peers to the editor and Realtime exports", () => {
     const tiptapPeers = Object.keys(readPackageManifest("content").peerDependencies || {})
       .filter(peer => peer.startsWith("@tiptap/"))

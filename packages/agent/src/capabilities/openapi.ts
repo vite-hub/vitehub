@@ -71,7 +71,6 @@ interface OpenAPIOperationTool {
   bodySchema?: JsonSchema
   description: string
   method: OpenAPIMethod
-  /** Name from the `operations` record. It replaces the tool name and the CLI command name. */
   name?: string
   operationId: string
   path: string
@@ -203,7 +202,6 @@ export function openapi<
 >(options: OpenAPICapabilityOptions<TRuntimeConfig, Name>): AgentCapabilityDefinition<TRuntimeConfig, Name> {
   assertOpenAPIOptions(options)
   const selection = selectOpenAPIOperations(options.operations)
-  // The schema trims the name, so lookup and metadata use the parsed value.
   const connectionName = options.connection === undefined ? undefined : v.parse(connectionNameSchema, options.connection)
   let operations: Promise<{ baseUrl: URL, tools: OpenAPIOperationTool[] }> | undefined
   const dynamicOperations = typeof options.spec === "function" || typeof options.server === "function"
@@ -320,7 +318,6 @@ function resolveBaseUrl(baseUrl: string | URL | undefined, document: OpenAPIDocu
   return value instanceof URL ? new URL(value) : new URL(value, specUrl)
 }
 
-/** Reads only the selected operations, so an unselected operation with an unusable or duplicate operationId does not fail the spec. */
 function collectOperations(document: OpenAPIDocument, allowed: Set<string>): Map<string, OpenAPIOperationTool> {
   const result = new Map<string, OpenAPIOperationTool>()
   for (const [path, pathItem] of Object.entries(document.paths || {})) {
@@ -349,10 +346,6 @@ function collectOperations(document: OpenAPIDocument, allowed: Set<string>): Map
   return result
 }
 
-/**
- * Accepts `["operationId"]` or `{ name: "operationId" }`.
- * A list uses each operationId as the tool name. A record name is used verbatim as the tool name and the CLI command name.
- */
 function selectOpenAPIOperations(operations: OpenAPIOperationSelection): OpenAPISelectedOperation[] {
   const selection: OpenAPISelectedOperation[] = isOperationIdList(operations)
     ? operations.map(operationId => ({ operationId }))
@@ -373,7 +366,6 @@ function isOperationIdList(operations: OpenAPIOperationSelection): operations is
   return Array.isArray(operations)
 }
 
-// Same rule as Capability CLI names, so one record name works as both a tool name and a command name.
 function assertOperationName(name: string): void {
   if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(name)) {
     throw agentDiagnostics.AGENT_R0135({ message: `[vitehub] openapi() operation name "${name}" must start with a letter and use only letters, numbers, underscores, and hyphens.` })
@@ -449,7 +441,6 @@ function createOpenAPICli<
   context: AgentCapabilityContext<TRuntimeConfig, Name>,
   connection: OpenAPIConnection | undefined,
 ): AgentCapabilityCliContribution<TRuntimeConfig, Name> {
-  // A record name such as `toString` is a valid command, so the map has no prototype to collide with.
   const commands: AgentCapabilityCliContribution<TRuntimeConfig, Name>["commands"] = Object.create(null)
   for (const operation of operations) {
     const name = operation.name ?? operationCommandName(cli.name, operation.operationId)
@@ -538,7 +529,6 @@ async function executeOpenAPIOperation<
     timeout: draft.timeout,
     url,
   }, {
-    // The Connection adds credentials after the request hook, so hooks never see the token.
     ...(connection ? {
       fetch: (target: string, init: RequestInit) => connection.client.fetch(target, {
         body: connectionRequestBody(init.body),

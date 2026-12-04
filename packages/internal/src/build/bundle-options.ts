@@ -1,5 +1,3 @@
-// Kept apart from esbuild.ts so that packages which only need these helpers do not import esbuild.
-
 export interface ViteAlias {
   customResolver?: boolean
   find: string | RegExp

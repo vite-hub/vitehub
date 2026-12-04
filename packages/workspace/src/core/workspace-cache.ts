@@ -1,7 +1,5 @@
 import type { WorkspaceDefinition, WorkspaceStore } from "./types.ts"
 
-// One process can load two copies of this package, for example one for the app and one for Realtime.
-// The cache lives on globalThis so that both copies use one Store per definition, like the registry.
 const workspaceStoreCacheKey = Symbol.for("vitehub.workspace.storeCache")
 
 type WorkspaceStoreCacheGlobal = typeof globalThis & Record<symbol, WeakMap<WorkspaceDefinition, WorkspaceStore> | undefined>

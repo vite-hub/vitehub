@@ -10,15 +10,11 @@ import { readPnpmCatalogVersion } from "./pnpm-catalog.ts"
 
 import type { FeatureId } from "@vite-hub/internal/features"
 import type { FileEdit, FollowUp } from "../types.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
-type Manifest = Record<string, unknown>
 type DependencyMap = Record<string, string>
 
 const sections = ["dependencies", "devDependencies"] as const
-
-function isRecord(value: unknown): value is Manifest {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 function isDependencyMap(value: unknown): value is DependencyMap {
   return isRecord(value) && Object.values(value).every(entry => typeof entry === "string")

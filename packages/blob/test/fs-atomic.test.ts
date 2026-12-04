@@ -12,7 +12,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
 const roots: string[] = []
 
-// A separate module has its own queue, like a writer in another process.
 async function externalDriver(root: string) {
   vi.resetModules()
   const { createDriver } = await import("../src/drivers/fs.ts")
@@ -54,7 +53,6 @@ it.each(["bytes", "metadata", "publication"] as const)("keeps partial %s hidden 
     if (data instanceof Uint8Array || typeof data === "string") await actual.writeFile(path, data.slice(0, 1), options)
     reached()
     await paused
-    // Complete the same already-created temporary file.
     await actual.writeFile(path, data)
   })
   const publication = driver.put("file.txt", "complete", { contentType: "application/custom", customMetadata: { version: "new" } })
@@ -228,7 +226,6 @@ it.each([false, true])("keeps concurrent deletion idempotent with replacement=%s
         await actual.rename(from, to)
       }
       catch (error) {
-        // Publish after the losing rename fails, before its error is handled.
         if (replace) await other.put("file.txt", "new bytes", { contentType: "text/html", customMetadata: { version: "new" } })
         throw error
       }

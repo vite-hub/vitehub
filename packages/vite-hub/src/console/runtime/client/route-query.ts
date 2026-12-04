@@ -4,8 +4,6 @@ import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 
 import type { Ref } from "vue"
 import type { LocationQuery, LocationQueryRaw, RouteLocationNormalizedLoaded, Router } from "vue-router"
 
-// Page state in the URL, such as `?q=error&level=warn&entry=42`, so a reload, a shared link, or a new tab opens the same view.
-
 /** One query parameter of a page. */
 export interface ConsoleQueryParam<T> {
   /** The value without the parameter. A value equal to it leaves the URL. */
@@ -92,11 +90,8 @@ export function writeConsoleQuery<P extends ConsoleQueryParams>(params: P, value
   return next
 }
 
-// The query of the newest write in flight. Two parts of a page that write in one tick build on each other's query.
-// A write that replaces a pending `push` pushes too.
 const pendingWrites = new WeakMap<Router, { push: boolean, query: LocationQueryRaw }>()
 
-/** True when the two queries hold the same page state. */
 function sameState(params: ConsoleQueryParams, left: LocationQueryRaw, right: LocationQueryRaw): boolean {
   return Object.keys(params).every(name => consoleQueryText(left[name]) === consoleQueryText(right[name]))
 }
@@ -116,7 +111,6 @@ export function useConsoleQuery<P extends ConsoleQueryParams>(
     onRestore?: (names: Array<keyof P & string>) => void
   } = {},
 ): { [K in keyof P]: Ref<ConsoleQueryValues<P>[K]> } {
-  // `useRoute()` and `useRouter()` return `undefined` in an app without a router.
   const injectedRoute: RouteLocationNormalizedLoaded | undefined = useRoute()
   const injectedRouter: Router | undefined = useRouter()
   if (!injectedRoute || !injectedRouter) {
@@ -125,12 +119,10 @@ export function useConsoleQuery<P extends ConsoleQueryParams>(
   }
   const route: RouteLocationNormalizedLoaded = injectedRoute
   const router: Router = injectedRouter
-  // By default the binding follows the route that mounted the page.
   const owner = route.name
   const isActive = () => options.active ? options.active(route) : route.name === owner
   const initial = readConsoleQuery(params, route.query)
   const refs: Record<string, Ref<unknown>> = Object.fromEntries(Object.keys(params).map(name => [name, ref(initial[name])]))
-  // Writes in flight. The URL catches up with the refs when they finish, so it does not reset the refs before that.
   let writing = 0
   let restoring = false
   let disposed = false
@@ -139,7 +131,6 @@ export function useConsoleQuery<P extends ConsoleQueryParams>(
     return Object.fromEntries(Object.entries(refs).map(([name, value]) => [name, value.value]))
   }
 
-  // Reads the URL into the refs. Values that write the same URL text, such as a search with a trailing space, stay.
   function restore(): void {
     if (disposed || writing || !isActive()) return
     const next = readConsoleQuery(params, route.query)
@@ -174,8 +165,6 @@ export function useConsoleQuery<P extends ConsoleQueryParams>(
     void (push ? router.push({ query }) : router.replace({ query })).then((failure) => {
       writing--
       if (pendingWrites.get(router) === write) pendingWrites.delete(router)
-      // A guard stopped the navigation, so the URL keeps the previous state. A later navigation that replaced this
-      // one brings its own query.
       if (isNavigationFailure(failure, NavigationFailureType.aborted)) restore()
     }, () => {
       writing--
