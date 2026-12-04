@@ -58,7 +58,7 @@ async function createRunning(store: AgentInvocationStore): Promise<void> {
 
 interface Harness {
   name: string
-  fresh: () => Promise<AgentInvocationStore>
+  fresh: () => Promise<AgentInvocationStore & Required<Pick<AgentInvocationStore, "delete">>>
   slow?: true
 }
 

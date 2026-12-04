@@ -1819,7 +1819,7 @@ export function applyAgentInvocationStoreUpdate(
   return updated
 }
 
-export function createMemoryAgentInvocationStore(): AgentInvocationStore {
+export function createMemoryAgentInvocationStore(): AgentInvocationStore & Required<Pick<AgentInvocationStore, "delete">> {
   const claims = new Map<string, { claimId: string, expiresAt: number, token: string }>()
   const supersededClaims = new Map<string, Set<string>>()
   const records = new Map<string, AgentInvocationRecord>()
