@@ -9,7 +9,6 @@ import { CollectionAccessError, useCollection } from "../src/client.ts"
 import type { CollectionPage } from "../src/index.ts"
 import type { CollectionRequester, UseCollectionReturn } from "../src/client.ts"
 
-// SAFETY: The fixture loader intentionally returns no rows while retaining its row contract.
 const definition = defineCollection(async () => [] as Array<{ id: number }>, {
   access: "public",
   cursor: (item: { id: number }) => item.id,
@@ -415,7 +414,6 @@ describe("useCollection default requester", () => {
     const scope = effectScope()
     let collection!: UseCollectionReturn<typeof definition>
     scope.run(() => {
-      // SAFETY: The filter adds array, object and null values to check how the default requester encodes them.
       collection = useCollection("items", { filter: filter as never, immediate: false, limit: 2 })
     })
 

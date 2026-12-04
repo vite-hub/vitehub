@@ -13,7 +13,7 @@ interface WorkflowResolutionInput {
 
 const knownDrivers = new Set(["cloudflare", "openworkflow", "vercel"])
 
-function readString(value: unknown, label: string): string | undefined {
+function readOptionalNonEmptyString(value: unknown, label: string): string | undefined {
   if (typeof value === "undefined") {
     return undefined
   }
@@ -28,7 +28,7 @@ function readRuntimeConfigValue(value: unknown, label: string, preserveWhitespac
     return undefined
   }
   if (typeof value === "string") {
-    const normalized = readString(value, label)
+    const normalized = readOptionalNonEmptyString(value, label)
     return preserveWhitespace ? value : normalized
   }
   if (!isRuntimeEnvDeclaration(value)) {
@@ -78,9 +78,9 @@ function normalizeOpenWorkflowPostgresOptions(value: unknown): OpenWorkflowPostg
     throw workflowErrorDiagnostics.WORKFLOW_C0005({ message: "`workflow.postgres` must be a plain object." })
   }
 
-  const namespaceId = readString(value.namespaceId, "workflow.postgres.namespaceId")
+  const namespaceId = readOptionalNonEmptyString(value.namespaceId, "workflow.postgres.namespaceId")
   const runMigrations = readBoolean(value.runMigrations, "workflow.postgres.runMigrations")
-  const schema = readString(value.schema, "workflow.postgres.schema")
+  const schema = readOptionalNonEmptyString(value.schema, "workflow.postgres.schema")
   const url = readRuntimeConfigValue(value.url, "workflow.postgres.url")
 
   return {
@@ -99,7 +99,7 @@ function normalizeOpenWorkflowSqliteOptions(value: unknown): OpenWorkflowSqliteO
     throw workflowErrorDiagnostics.WORKFLOW_C0006({ message: "`workflow.sqlite` must be a plain object." })
   }
 
-  const namespaceId = readString(value.namespaceId, "workflow.sqlite.namespaceId")
+  const namespaceId = readOptionalNonEmptyString(value.namespaceId, "workflow.sqlite.namespaceId")
   const path = readRuntimeConfigValue(value.path, "workflow.sqlite.path", true)
   const runMigrations = readBoolean(value.runMigrations, "workflow.sqlite.runMigrations")
 

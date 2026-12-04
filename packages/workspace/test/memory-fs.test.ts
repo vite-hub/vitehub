@@ -42,7 +42,6 @@ describe("Workspace MemoryFS", () => {
     const input = new Uint8Array([1, 2, 3])
     const arrayBuffer = new Uint8Array([4, 5, 6]).buffer
     const buffer = Buffer.from([7, 8, 9])
-    // SAFETY: Node's VM evaluates the exact binary object literal owned by this fixture.
     const crossRealm = runInNewContext(
       "({ bytes: new Uint8Array([10, 11, 12]), buffer: new Uint8Array([13, 14, 15]).buffer })",
     ) as {

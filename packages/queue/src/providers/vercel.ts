@@ -1,3 +1,5 @@
+import { isRecord } from "@vite-hub/internal/object"
+
 import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
@@ -9,59 +11,6 @@ import type { QueueSendResult, VercelQueueBatchSendResult, VercelQueueClient, Ve
 
 function invalidVercelSendResponse(cause: unknown): Result<never, "QUEUE_PROVIDER_INVALID_RESPONSE"> {
   return [queueErrorDiagnostics.QUEUE_PROVIDER_INVALID_RESPONSE({ cause }), undefined]
-}
-
-function isVercelQueueSDK(value: unknown): value is VercelQueueSDK {
-  if (value === null || typeof value !== "object") return false
-  try {
-    if (Array.isArray(value)) return false
-  }
-  catch {
-    return false
-  }
-
-  const hasCallableMethod = (name: "send" | "handleCallback") => {
-    let owner: object | null = value
-    while (owner && owner !== Object.prototype) {
-      let descriptor: PropertyDescriptor | undefined
-      try {
-        descriptor = Object.getOwnPropertyDescriptor(owner, name)
-      }
-      catch {
-        return false
-      }
-      if (descriptor) {
-        if (owner !== value) {
-          let constructor: PropertyDescriptor | undefined
-          try {
-            constructor = Object.getOwnPropertyDescriptor(owner, "constructor")
-            if (!constructor || !("value" in constructor) || typeof constructor.value !== "function" || constructor.value.prototype !== owner) {
-              return false
-            }
-          }
-          catch {
-            return false
-          }
-        }
-        if ("value" in descriptor) return typeof descriptor.value === "function"
-        try {
-          return typeof Reflect.get(value, name) === "function"
-        }
-        catch {
-          return false
-        }
-      }
-      try {
-        owner = Object.getPrototypeOf(owner)
-      }
-      catch {
-        return false
-      }
-    }
-    return false
-  }
-
-  return hasCallableMethod("send") && hasCallableMethod("handleCallback")
 }
 
 function batchRejected(results: readonly VercelQueueBatchSendResult[]) {
@@ -81,16 +30,8 @@ function parseVercelBatchResults(value: unknown, length: number): Result<QueueSe
 }
 
 function parseVercelMessageId(value: unknown): Result<string | undefined, "QUEUE_PROVIDER_INVALID_RESPONSE"> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return invalidVercelSendResponse(value)
-
-  let messageId: unknown
-  try {
-    if (!Object.prototype.hasOwnProperty.call(value, "messageId")) return invalidVercelSendResponse(value)
-    messageId = Reflect.get(value, "messageId")
-  }
-  catch (cause) {
-    return invalidVercelSendResponse(cause)
-  }
+  if (!isRecord(value) || !Object.hasOwn(value, "messageId")) return invalidVercelSendResponse(value)
+  const messageId = value.messageId
   if (messageId === null) return [undefined, undefined]
   if (typeof messageId !== "string" || !messageId || messageId.length > 128 || messageId.trim() !== messageId) {
     return invalidVercelSendResponse(value)
@@ -169,7 +110,7 @@ export async function createVercelQueueClient(provider: VercelQueueDriverOptions
   }
 
   const client = provider.client === undefined ? await loadVercelQueueClient(provider.region) : provider.client
-  if (!isVercelQueueSDK(client)) {
+  if (typeof client?.send !== "function" || typeof client.handleCallback !== "function") {
     throw queueErrorDiagnostics.QUEUE_VERCEL_SDK_INVALID()
   }
   return {

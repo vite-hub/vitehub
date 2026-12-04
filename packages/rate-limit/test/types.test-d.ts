@@ -18,7 +18,6 @@ type H3EventWithHostContext = Omit<H3Event, "req"> & {
 }
 
 it("types the portable Rate Limit contract", async () => {
-  // SAFETY: This type-only fixture is never evaluated and exists to exercise the request event contract.
   const event = {} as H3EventWithHostContext
   expectTypeOf(await requireRateLimit(event, "uploads", { enforcement: "strict", failure: "deny", limit: 10, window: "1m" })).toEqualTypeOf<void>()
   expectTypeOf(await checkRateLimit(event, "uploads", { limit: 10, window: "1m" })).toEqualTypeOf<Result<RateLimitDecision, CheckRateLimitErrorCode>>()
@@ -38,7 +37,6 @@ it("types the portable Rate Limit contract", async () => {
   // @ts-expect-error a managed Rate Limit requires a window.
   requireRateLimit(event, "uploads", { limit: 10 })
   expectTypeOf(await requireRateLimit(new Request("https://example.com"), "uploads", { key: "user", limit: 10, window: "1m" })).toEqualTypeOf<void>()
-  // SAFETY: This type-only fixture is never evaluated. Auth passes the fields of a Request that it reads.
   const authRequest = {} as Pick<Request, "body" | "headers" | "method" | "signal" | "url">
   expectTypeOf(await checkRateLimit(authRequest, "uploads", { key: "user", limit: 10, window: "1m" })).toEqualTypeOf<Result<RateLimitDecision, CheckRateLimitErrorCode>>()
   // @ts-expect-error the guard requires a Request or an event with Standard Context properties.

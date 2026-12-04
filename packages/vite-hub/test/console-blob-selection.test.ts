@@ -34,7 +34,6 @@ it("reloads selected metadata into the replacement client when read-only access 
   app.provide(ssrContextKey, {})
   try {
     const instance = app.mount({})
-    // SAFETY: These are the component setup bindings exposed by Vue's test renderer.
     const state = (instance.$ as unknown as { setupState: { active?: ConsoleMediaFile, client: ConsoleBlobMediaClient } }).setupState
     await vi.waitFor(() => expect(state.active?.pathname).toBe("images/selected.png"))
     const previous = state.client

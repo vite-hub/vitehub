@@ -45,7 +45,6 @@ async function setup(options: Partial<McpOAuthOptions> = {}, rateLimit = false, 
   }))
   // One instance, as a server keeps it: memory rate limits live in the instance.
   const instance = createAuthForRequest(definition, new Request(resource))
-  // SAFETY: The registered Auth type does not know the endpoints that jwt() and oauthProvider() add at runtime.
   const auth = instance as unknown as McpOAuthAuth
   await (await instance.$context).runMigrations()
   const call = (path: string, init: RequestInit = {}) => instance.handler(new Request(`${app}/api/auth${path}`, init))
@@ -398,7 +397,6 @@ describe("serveMcpOAuthDiscovery", () => {
   it("throws AUTH_MCP_OAUTH_MISSING for an Auth without mcpOAuth()", async () => {
     const database = new DatabaseSync(":memory:")
     databases.push(database)
-    // SAFETY: The helper reads only `$context` before it throws.
     const auth = createAuthForRequest(defineAuth(() => ({ baseURL: app, database, secret: "test-secret-at-least-32-bytes-long" })), new Request(app)) as unknown as McpOAuthAuth
     await expect(serveMcpOAuthDiscovery(new Request(`${app}/.well-known/oauth-protected-resource`), { auth })).rejects.toMatchObject({ code: "AUTH_MCP_OAUTH_MISSING" })
   })

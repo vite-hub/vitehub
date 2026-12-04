@@ -170,8 +170,8 @@ const mockFix = "Use a real implementation, pass a fake as an argument, or use a
 const maxViMocks = defineRule({
   meta: {
     messages: {
-      mock: `Do not add vi.mock to this test file. ${mockFix}`,
-      ratchet: `This test file has {{count}} vi.mock calls, and scripts/lint/ratchet-baseline allows {{allowed}}. ${mockFix}`,
+      mock: `Do not add vi.mock or vitest.mock to this test file. ${mockFix}`,
+      ratchet: `This test file has {{count}} Vitest module mock calls, and scripts/lint/ratchet-baseline allows {{allowed}}. ${mockFix}`,
     },
   },
   ...countRule("max-vi-mocks", {
@@ -179,7 +179,9 @@ const maxViMocks = defineRule({
     collect(found) {
       return {
         CallExpression(node) {
-          if (isStaticMember(node.callee, "vi", "mock")) found.push({ node, messageId: "mock" })
+          if (isStaticMember(node.callee, "vi", "mock") || isStaticMember(node.callee, "vitest", "mock")) {
+            found.push({ node, messageId: "mock" })
+          }
         },
       }
     },

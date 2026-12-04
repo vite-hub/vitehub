@@ -24,7 +24,6 @@ vi.mock("nitro/kv", () => ({
 vi.mock("nitro/cache", async () => {
   const ocache = await import("ocache")
   const storage = (): StorageInterface => ({
-    // SAFETY: Nitro's adapter returns what unstorage parsed. The cache checks the entry shape when it reads it.
     get: <T>(key: string) => root().getItem(key) as Promise<T | null>,
     set: (key, value, opts) => root().setItem(key, JSON.parse(JSON.stringify(value)), opts?.ttl ? { ttl: opts.ttl } : undefined),
   })
@@ -257,7 +256,6 @@ it("keeps a custom storage", async () => {
   kvState.root = createStorage()
   const entries = new Map<string, unknown>()
   const storage: StorageInterface = {
-    // SAFETY: the test stores ocache entries only.
     get: <V>(key: string) => (entries.get(key) ?? null) as V | null,
     set: (key, value) => void entries.set(key, value),
   }

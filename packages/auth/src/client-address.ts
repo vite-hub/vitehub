@@ -10,7 +10,7 @@ export const clientAddressHeader = "x-vitehub-client-address"
 /** The addresses that `handleAuthRequest()` read from the request event, for the Request that it passes to Better Auth. */
 const eventAddresses = new WeakMap<object, string>()
 
-function readString(value: unknown, path: readonly string[]): string | undefined {
+function readStringAtPath(value: unknown, path: readonly string[]): string | undefined {
   let current = value
   for (const key of path) {
     if (current === null || (typeof current !== "object" && typeof current !== "function")) return undefined
@@ -25,7 +25,7 @@ function readString(value: unknown, path: readonly string[]): string | undefined
  * not read.
  */
 export function eventClientAddress(event: unknown): string | undefined {
-  return readString(event, ["~standard", "runtime", "clientAddress"])
+  return readStringAtPath(event, ["~standard", "runtime", "clientAddress"])
 }
 
 /** Remember the host address of a Request that Auth passes to Better Auth. */
@@ -40,7 +40,7 @@ interface RequestInitWithDuplex extends RequestInit {
 
 /** Return the request with only the host address in {@link clientAddressHeader}. srvx adds that address as `ip`. */
 function addressedRequest(request: Request): Request {
-  const address = eventAddresses.get(request) ?? readString(request, ["ip"])
+  const address = eventAddresses.get(request) ?? readStringAtPath(request, ["ip"])
   const sent = request.headers.get(clientAddressHeader)
   if (sent === (address ?? null)) return request
   const headers = new Headers(request.headers)

@@ -53,7 +53,6 @@ async function call(handler: ReturnType<typeof defineContentMcpHandler>, method:
     headers: { "content-type": "application/json", "mcp-protocol-version": "2025-11-25" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   }))
-  // SAFETY: The tests read only the fields that MCP defines for these methods.
   return { status: response.status, body: await response.json() as McpResponse["body"] }
 }
 
@@ -75,7 +74,6 @@ describe("seo.mcp for collections", () => {
         posts: documents({ path: "posts/*.md", url: "/blog/:id", fields: { title: z.string(), description: z.string().optional(), seo: seo() } }),
         data: documents({ path: "data/*.json", url: "/data/:id", fields: { title: z.string() } }),
       },
-      // SAFETY: Some tests pass an invalid option on purpose.
       seo: { site: "https://example.com", mcp } as never,
     })
     cleanup.push(() => content.dispose())

@@ -92,6 +92,7 @@
     "@vite-hub/internal": "workspace:*",
     "@vite-hub/kv": "workspace:*",
     "esbuild": "catalog:tooling",
+    "fast-check": "catalog:tooling",
     "nitro": "catalog:unjs",
     "postgres": "catalog:database",
     "publint": "catalog:tooling",

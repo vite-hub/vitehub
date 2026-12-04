@@ -48,7 +48,7 @@ export default defineDatabase({
 | [`'drizzle-postgres'`](#use-drizzles-postgres-driver) | `drizzle-orm` | A `Pool` from `drizzle-orm/postgres/client`. |
 | `'pglite'` | `@electric-sql/pglite` | PGlite, also when a URL is set. Production builds fail. |
 
-The generated types give `db.$client` the type shown for the selected driver. You do not need `pg` to use postgres.js. In development, the type also allows for PGlite when the connection can be absent. A Postgres [`DatabaseSeed`](/docs/database/manage-data#seed-data) gets an `unknown` `$client` because the seed target selects the client separately from the server driver.
+The generated types give `db.$client` the type shown for the selected driver. You do not need `pg` to use postgres.js. In development, the type also allows for PGlite when the Definition sets no `driver` and the connection can be absent. A Postgres [`DatabaseSeed`](/docs/database/manage-data#seed-data) gets an `unknown` `$client` because the seed target selects the client separately from the server driver.
 
 Other options, such as `remote` or `cloudflare.databaseId`, fail with `DATABASE_UNKNOWN_OPTION`.
 
@@ -57,7 +57,7 @@ ViteHub connects in this order:
 1. The Hyperdrive binding, inside a Cloudflare request.
 2. `connection.url`.
 3. `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, and `PGPASSWORD`.
-4. PGlite in development. In production, the first query fails with `DATABASE_MISSING_CONNECTION`.
+4. PGlite in development, when the Definition sets no `driver`. In production, or with `driver: 'drizzle-postgres'` or `'node-postgres'`, the first query fails with `DATABASE_MISSING_CONNECTION`.
 
 The client drops server notices and prints warnings with `console.warn`. Read [Hosts](/docs/database/hosts#use-postgres) for each host.
 
@@ -79,7 +79,7 @@ export default defineDatabase({
 })
 ```
 
-- The connection order does not change.
+- The connection order does not change, but it has no PGlite fallback.
 - When connected through `pg`, `db.$client` is a Pool. Each Cloudflare request gets its own Pool with at most 5 connections.
 - The app loads only the drivers that its Definitions use.
 - Migrations use `pg` with the same advisory lock.
@@ -106,7 +106,7 @@ The driver is opt-in while it has open issues upstream. postgres.js stays the de
 - It needs `drizzle-orm` 1.0.0-rc.6 or later.
 - It runs on Node. A Cloudflare build fails with [`DATABASE_DRIVER_HOST_UNSUPPORTED`](/docs/database/diagnostics/database_driver_host_unsupported), because the driver cannot connect from Workers yet ([drizzle-orm#6735](https://github.com/drizzle-team/drizzle-orm/issues/6735)).
 - A bundler drops the Node transport of the driver, and the first query fails with `no transport` ([drizzle-orm#6715](https://github.com/drizzle-team/drizzle-orm/issues/6715)). ViteHub keeps it in the server bundle. When you bundle `drizzle-orm/postgres` without ViteHub, keep the side effects of `drizzle-orm/postgres/client/dist/node.js` and `dist/index.js`.
-- The connection rules do not change: `connection.url`, then the PG* variables. Development without either still runs on PGlite.
+- It connects with `connection.url`, then the PG* variables. It has no PGlite fallback: without either, development and `vitehub database migrate` fail with `DATABASE_MISSING_CONNECTION`.
 - TLS follows postgres.js: a nonempty `sslmode` in the URL takes precedence over `ssl`, then `PGSSL` is the fallback. If a URL key appears more than once, its last value wins. Use `sslmode=disable` or `ssl=false` in the URL to turn TLS off. `require` encrypts without a certificate check. Other nonempty values, such as `verify-full`, check the certificate. `sslrootcert=system` forces that check. Drizzle has no plaintext fallback, so `prefer` and `allow` act as `require`.
 - `migrateOnStart` and `vitehub database migrate` use the driver too, with the same advisory lock. A migration file can hold more than one statement.
 - Request stats do not count its queries.
@@ -207,12 +207,13 @@ export default defineEventHandler(() => {
 pnpm add -D @electric-sql/pglite
 ```
 
-Leave `DATABASE_URL` and `PG*` unset on your computer. Development then runs on PGlite, and production uses `DATABASE_URL`.
+Leave `driver`, `DATABASE_URL` and `PG*` unset on your computer. Development then runs on PGlite, and production uses `DATABASE_URL`.
 
 - The data goes in `.vitehub/data/database/pglite`, or `.vitehub/data/database/<name>.pglite` for a named database.
 - The CLI and `vitehub inspect definitions` use the same folder.
 - App tests with `vite-hub/test` get an empty in-memory PGlite with the Definition's migrations applied, again after each reset.
-- With the fallback, `db.$client` is a PGlite instance. Use Drizzle queries with either client. For driver methods, narrow the client first: use `typeof client === 'function'` for postgres.js or `client instanceof Pool` for node-postgres.
+- With the fallback, `db.$client` is a PGlite instance. Use Drizzle queries with either client. For driver methods, narrow the client first with `typeof client === 'function'`, which is true for postgres.js.
+- `driver: 'drizzle-postgres'` and `driver: 'node-postgres'` turn the fallback off. A missing or misspelled `DATABASE_URL` then fails with `DATABASE_MISSING_CONNECTION`, in development and in the CLI, and never migrates a local folder.
 
 > [!NOTE]
 > PGlite opens its folder in one process only. Stop the dev server before you migrate.

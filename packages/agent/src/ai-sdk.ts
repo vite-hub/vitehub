@@ -1,6 +1,5 @@
 import { executionBudgetMiddleware } from "./internal/execution-budget-middleware.ts"
 import { resolveAgentInstructions } from "./agent-instructions.ts"
-import { asUnknownBoundary } from "./internal/runtime-type.ts"
 import { formatRuntimeDiagnosticError, type ExecutionBudget, type ExecutionBudgetExceededError } from "@vite-hub/runtime"
 import { isExecutionBudgetExceededError } from "@vite-hub/runtime/internal/execution-budget"
 import { readAgentErrorProperty } from "./agent-error.ts"
@@ -812,7 +811,7 @@ function withWorkspaceFallbackStreamResult<T extends { fullStream?: AsyncIterabl
   context: AgentAdapterRunContext,
   fallback: Required<AiSdkWorkspaceFallbackOptions>,
   capturedEvidence?: () => string[],
-): T {
+): T | AsyncIterable<unknown> {
   if (!fallback.enabled) return result
   const stream = result.stream
   const fullStream = result.fullStream
@@ -832,8 +831,7 @@ function withWorkspaceFallbackStreamResult<T extends { fullStream?: AsyncIterabl
     }) as T
   }
   if (isAsyncIterable(result)) {
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
-    return asUnknownBoundary(withWorkspaceFallbackFullStream(result, model, context, fallback.maxToolResults, capturedEvidence)) as T
+    return withWorkspaceFallbackFullStream(result, model, context, fallback.maxToolResults, capturedEvidence)
   }
   return result
 }
@@ -1669,12 +1667,11 @@ async function createAgent(
           let repairResult: AgentAdapterResult | undefined
           try {
             context.executionBudget?.recordRetry()
-            // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
-            repairResult = asUnknownBoundary(await repairAgent.generate({
+            repairResult = await repairAgent.generate({
               ...repairCallInput,
               ...("options" in resolvedCallInput ? { options: resolvedCallInput.options } : {}),
               prompt: outputRepairPrompt(latestFailure.text, latestFailure.error, latestFailure.evidence),
-            } as never)) as AgentAdapterResult
+            } as never)
             await validateAgentOutput(context.output!, repairResult)
             return repairResult
           }
@@ -1885,12 +1882,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
           value: usageRecord,
         })
       }
-      const text = result.text.trim()
-      // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
-      if (text) return asUnknownBoundary(result) as AgentAdapterResult
-
-      // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
-      return asUnknownBoundary(result) as AgentAdapterResult
+      return result
     },
     async metadata(context) {
       const instructions = await resolveInstructions(options, context)

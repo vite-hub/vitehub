@@ -510,13 +510,16 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Run `vitehub provision run --host cloudflare --dry-run` again, and check the Cloudflare token permissions.",
     },
     DATABASE_INVALID_RELATIONS: {
-      why: ({ database, field, reason, table }: { database: string, field?: string, reason: "missing" | "replaced", table: string }) => {
+      why: ({ database, field, reason, table }: { database: string, field?: string, reason: "contributed" | "missing" | "replaced", table: string }) => {
         const subject = field ? `The relation "${field}" of the database "${database}" targets the table "${table}"` : `The relations of the database "${database}" name the table "${table}"`
-        return reason === "missing"
-          ? `${subject}, which is not in the merged schema.`
+        if (reason === "missing") return `${subject}, which is not in the merged schema.`
+        return reason === "contributed"
+          ? `${subject}, but a plugin adds that table to the database, and the relations hold another table object for that key.`
           : `${subject}, but the merged schema holds another table object for that key. A later Nuxt layer replaced the table.`
       },
-      fix: "Pass `defineRelations()` the same table objects that the schema of the database holds. When a layer replaces a table, define the relations of that table in the same layer.",
+      fix: ({ reason }: { reason: "contributed" | "missing" | "replaced" }) => reason === "contributed"
+        ? "Pass `defineRelations()` the table object that the plugin exports, not a copy that you build."
+        : "Pass `defineRelations()` the same table objects that the schema of the database holds. When a layer replaces a table, define the relations of that table in the same layer.",
     },
     DATABASE_MIGRATIONS_OLD_LAYOUT: {
       why: ({ database, dir, layout }: { database?: string, dir: string, layout: "journal" | "flat" }) => `${database ? `The migrations of the database "${database}" in ` : ""}${dir} ${layout === "journal" ? "use the layout of Drizzle Kit 0.x, with `meta/_journal.json`" : "are flat `.sql` files, as Wrangler writes them"}. Drizzle Kit 1.0 and ViteHub read one \`<timestamp>_<name>/migration.sql\` folder per migration.`,

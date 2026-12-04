@@ -25,7 +25,6 @@ function tempFile(): string {
 /** Comments as `comments()` connects it: its tables, created on first use. */
 function open(where: string) {
   const comments = defineComments()
-  // SAFETY: the SQLite proxy database of connectDatabase() has the methods and batch contract that the store uses.
   installComments(comments, { database: connectDatabase(where, { name: "comments", setup: commentsTables }) as unknown as CommentsDatabase })
   return comments
 }

@@ -83,7 +83,21 @@ export const authErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ definition }: { definition: string }) => `${definition} keeps users in the app Database with \`authDatabase()\`, but \`vitehub()\` sets \`database: false\`.`,
       fix: "Remove `database: false` from `vitehub()`, or from the `vitehub` key of `nuxt.config.ts`. `authDatabase()` turns the Database on. To keep the Database off, set `database: \"memory\"` or `preset: stateless()` in `defineAuth()`.",
     },
+    AUTH_LAYER_CLIENT_IGNORED: {
+      why: ({ files, app }: { files: string[], app?: string }) => app
+        ? `Auth uses the client options of ${app} and would ignore the \`auth.client.ts\` of a Nuxt layer: ${files.join(", ")}.`
+        : `More than one Nuxt layer has an \`auth.client.ts\`, and Auth loads one file: ${files.join(", ")}.`,
+      fix: "Keep one `auth.client.ts`. Move the client plugins of each layer file that the message lists to another file of that layer, such as `app/auth-client-plugins.ts`, delete the layer `auth.client.ts`, and import the plugins in `app/auth.client.ts` of the app.",
+    },
+    AUTH_LAYER_DEFINITION_REPLACED: {
+      why: ({ app, layer, dropped }: { app: string, layer: string, dropped: string[] }) => `${app} replaces the Auth Definition of a Nuxt layer, ${layer}, and has no plugin or additional field for these tables and columns of the layer: ${dropped.join(", ")}. The next migration would drop them.`,
+      fix: "Add the plugins and the `additionalFields` of the layer Definition to the Definition of the app, for example import the plugin list of the layer and spread it in `plugins`. To drop the tables and columns, delete `server/auth.ts` of the layer.",
+    },
     AUTH_PAGE_ROUTES_INVALID: withFix("Write `access.pages` inline in `defineAuth()`, and do not use a spread or a computed key in `access`. Start each key with `/` and use only static segments, `:name`, and a last `**`. Keep one key for the same pages, and set each value to `'user'`, `'guest'`, `false`, or `{ role }`, for example `pages: { '/dashboard/**': 'user', '/login': 'guest' }`. For an optional segment, add one key with the segment and one key without it."),
+    AUTH_PLUGIN_FIELD_NOT_IN_SCHEMA: {
+      why: ({ plugin, file, fields }: { plugin: string, file: string, fields: string[] }) => `The Better Auth plugin "${plugin}" in ${file} adds ${fields.join(", ")} to a table that \`authDatabase()\` owns. Auth generates columns only for its known plugins and for \`additionalFields\`, so the Database would not have ${fields.length > 1 ? "these columns" : "this column"}.`,
+      fix: "Declare each field that the message lists in `additionalFields` of its model in the Auth Definition, with the same `type`, for example `user: { additionalFields: { customerId: { type: 'string', required: false } } }`. Then run `vitehub database generate`.",
+    },
     AUTH_REDIRECTS_MOVED: {
       why: "`vitehub({ auth })` takes only `true` or `false`. The `redirects` option moved to the Auth Definition.",
       fix: "Remove the object from `auth` in `vitehub()`. In `server/auth.ts`, set `access: { signIn: '/login', afterSignIn: '/' }`: `redirects.login` is now `signIn`, and `redirects.guest` is now `afterSignIn`. `vitehub migrate` moves them.",
@@ -145,7 +159,7 @@ export const authErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AUTH_C0050: withFix("Set `events: { store: createDatabaseAuthEventStore({ db }) }`, or `events: false` to disable the log. `events.authorize` and `events.onEvent` must be functions."),
     AUTH_C0051: withFix("Add `admin()` from `better-auth/plugins` to the `plugins` of `defineAuth()`, or unset the variable that the message names."),
     AUTH_C0052: withFix("Pass the Database name as one string literal, for example `authDatabase('content')`, or no argument for the `default` Database."),
-    AUTH_C0053: withFix("Remove `advanced.database.generateId`, or set it to a function that returns strings. Use another Better Auth adapter for numeric or UUID IDs."),
+    AUTH_C0053: withFix("Remove `advanced.database.generateId`, set it to `'uuid'` inline in the Auth Definition, or set it to a function that returns strings. Use another Better Auth adapter for numeric IDs or IDs that only the database makes."),
     AUTH_C0054: withFix("Call `authDatabase()` inline as `database` in the object of `defineAuth()`, or in the one object that its callback returns. Do not select it in a branch."),
     AUTH_C0055: withFix("Write `additionalFields` inline in `server/auth.ts`, with a literal `type` for each field, for example `user: { additionalFields: { login: { type: 'string', required: false } } }`."),
     AUTH_C0056: withFix("Remove the `modelName` or `fieldName` change. For a plugin that adds a table or a column, import it by name from its package, such as `import { admin } from 'better-auth/plugins'`, and call it in `server/auth.ts` or in a file that `server/auth.ts` imports with a relative path, so that the Auth Vite plugin adds its tables, or add its tables to the Database Definition. Then run `vitehub database generate`."),

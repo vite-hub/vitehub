@@ -8,6 +8,7 @@ import { parseContentRef } from "./source-refs.ts"
 import type { ContentHandlerOptions } from "./read-gate.ts"
 import type { ContentSourceAllowReason } from "./source-access.ts"
 import type { ContentSourcePull, ContentSourceRefKind } from "./source-refs.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 /** The URL shape of a preview route: `/tree/<branch>/-/<path>`, `/blob/<sha>/<path>`, or `/pr/<number>/<path>`. */
 export type ContentPreviewRouteKind = "tree" | "blob" | "pr"
@@ -210,10 +211,6 @@ function withQuery(href: string, query: string | undefined): string {
  */
 export function previewLink(href: string, prefix: string, query?: string): string {
   return isInternalLink(href, prefix) ? withQuery(`${prefix}${href}`, query) : href
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
 }
 
 /**

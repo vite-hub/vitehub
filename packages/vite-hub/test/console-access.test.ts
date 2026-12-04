@@ -437,6 +437,7 @@ describe("generated Console access", () => {
       access: { routes: [{ route: "/**" }] },
       basePath: "/api/auth",
       definition: { handler: "/server/auth.ts", name: "default", source: "server-auth" },
+      projectRoot: "/",
       rootDir: "/",
       route: "/api/auth",
       tables: false,

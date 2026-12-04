@@ -167,7 +167,6 @@ export function createHarness(): Harness {
         url: syncRoute(name),
         page: options.page ?? page,
         ...(options.where ? { where: options.where } : {}),
-        // SAFETY: each optimistic function takes the JSON arguments of its action.
         ...(options.actions ? { actions: options.actions as Record<string, SyncOptimisticAction> } : {}),
         fetch,
         storage: options.storage ?? storage,

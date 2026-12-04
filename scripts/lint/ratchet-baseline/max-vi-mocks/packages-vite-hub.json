@@ -1,6 +1,7 @@
 {
   "packages/vite-hub/test/agent-channel-env.test.ts": 1,
   "packages/vite-hub/test/agent-journal-open.test.ts": 1,
+  "packages/vite-hub/test/auth-database-postgres-uuid.test.ts": 1,
   "packages/vite-hub/test/auth-database.test.ts": 1,
   "packages/vite-hub/test/cache-operations.test.ts": 1,
   "packages/vite-hub/test/cache-stale-if-error.test.ts": 2,
