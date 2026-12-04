@@ -42,12 +42,12 @@ export interface CodexDriverOptions<TOutput = unknown> extends AgentProviderDriv
   /** A gateway with a `codex` URL, such as `cliproxy()` or `openrouter()`, or `chatgpt()`. */
   gateway?: AiGateway<{ routes: "codex" }> | ChatGPTGateway
   /**
-   * Run Codex in a private Home for each Invocation, for evals and other runs that must not depend on the host.
-   * Codex then reads no host `~/.codex` config, sign-in, MCP servers, plugins, or Skills, and no `~/.agents/skills`.
+   * Run Codex in a private Home for each Invocation, so evals do not depend on the host user's Codex settings.
+   * By default this excludes the host user's `~/.codex` and `~/.agents/skills`. System and project settings still apply.
    * It also turns off plugins, remote plugins, apps, browser use, computer use, image generation, and the bundled
    * Skills. Sign in with `credentials` or `gateway`. `driver.env.HOME`, `driver.env.CODEX_HOME`, and
-   * `providerSettings.homePath` still apply. A Sandbox run already has its own Home, so there it only turns off the
-   * features. Defaults to `false`.
+   * `providerSettings.homePath` still apply. Local isolated runs are not supported on Windows. A Sandbox run already
+   * has its own Home, so there isolation only turns off the features. Defaults to `false`.
    */
   isolated?: boolean
   /** Advanced Codex runtime settings passed to the provider runtime. */

@@ -10,7 +10,7 @@ import type { ChatGPTGateway } from "@vite-hub/gateways"
 import { copyProviderCallbackMetadata, providerCallbackMetadata, withProviderCallbackMetadata } from "./internal/provider-callback-metadata.ts"
 import { protectGeneratedProviderGitFiles, unmergedProviderGitFiles } from "./internal/generated-provider-git-files.ts"
 import { preparedProviderCheckoutHead } from "./internal/prepared-provider-checkout.ts"
-import { codexConfigArg, codexDeveloperInstructionsArg, codexDeveloperInstructionsMaxBytes, codexIsolatedLaunchArgs, codexLaunchArgs } from "./internal/codex-launch-args.ts"
+import { codexConfigArg, codexDeveloperInstructionsArg, codexDeveloperInstructionsMaxBytes, codexLaunchArgs, withCodexIsolation } from "./internal/codex-launch-args.ts"
 import { agentDriverGatewayReplacesHome, agentDriverSessionModel, materializeAgentDriverGatewayHome, resolveAgentDriverGateway, withAgentDriverGatewayEnvironment, withAgentDriverGatewayModel } from "./internal/agent-gateway.ts"
 import type { ResolvedAgentDriverGateway } from "./internal/agent-gateway.ts"
 import { emulatedGateway, resolveModelEmulation } from "./internal/agent-emulation.ts"
@@ -1299,6 +1299,14 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
   context: AgentProviderCredentialContext<TRuntimeConfig>,
   inspectionOptions: { checkRequirements?: boolean } = {},
 ): Promise<AgentProviderStatus> {
+  const isolated = configuredOptions.provider === "codex" && configuredOptions.isolated
+  if (isolated && !configuredOptions.sandbox && process.platform === "win32") {
+    const error = agentDiagnostics.AGENT_CODEX_ISOLATION_WINDOWS()
+    return withProviderStatusError({
+      agent: context.agentIdentity?.name ?? "agent", provider: "codex", checkedAt: new Date().toISOString(), stale: false,
+      readiness: "unavailable", reason: error.message,
+    }, error)
+  }
   const emulatedStatus = emulatedProviderStatus(configuredOptions.provider, context)
   if (emulatedStatus) return emulatedStatus
   const options = withoutReplacedCredentials(configuredOptions)
@@ -1307,6 +1315,10 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
     const status = await inspectChatGPTGateway(options.gateway, context)
     return resolveInstalledProviderExecutable("codex") ? status
       : withProviderStatusError({ ...status, readiness: "unavailable", reason: "Install @openai/codex in this app so the ChatGPT gateway can launch Codex." }, agentDiagnostics.AGENT_R1026())
+  }
+  if (isolated) return {
+    agent: context.agentIdentity?.name ?? "agent", provider: "codex", checkedAt: new Date().toISOString(), stale: false,
+    readiness: "unknown", reason: "Codex readiness is not checked outside the isolated Invocation.",
   }
   const checkRequirements = inspectionOptions.checkRequirements !== false
   const providedToolchainCommands = providerToolchainCommandsFor(options)
@@ -2962,6 +2974,8 @@ async function startProviderDriver<
   threadId: ThreadId
 }) {
   const { auxiliary, capabilityApprovalIds, capabilityApprovals, chatgptExpiry, context, emitToolEvent, emulated, keyAttempt, options, sessionLog, threadId } = input
+  const isolated = options.provider === "codex" && options.isolated
+  if (isolated && !options.sandbox && process.platform === "win32") throw agentDiagnostics.AGENT_CODEX_ISOLATION_WINDOWS()
   let { resumeInstructions } = input
   const { activeWorkspaceCommands, effectiveSignal, generatedProviderFiles, launchRoot, ownsRoot, preservesProviderSession, providerPass, root, sessionKey, temporaryRoot } = state
   const toolchainPath: string[] = []
@@ -3443,17 +3457,16 @@ async function startProviderDriver<
     })
     providerLauncher = state.providerSandboxRelay.launcher
   }
-  const composedEnvironmentLaunchArgs = options.provider === "codex" && (auxiliary || emulated)
-    ? state.providerRuntimeEnvironment.T3CODE_CODEX_LAUNCH_ARGS
-    : undefined
+  const environmentLaunchArgs = state.providerRuntimeEnvironment.T3CODE_CODEX_LAUNCH_ARGS
+  const composeEnvironmentLaunchArgs = options.provider === "codex" && (auxiliary || emulated)
+  const overrideLaunchArgs = isolated && !composeEnvironmentLaunchArgs && environmentLaunchArgs?.trim() ? environmentLaunchArgs : undefined
   const generatedLaunchArgs = options.provider === "codex" ? codexLaunchArgs(options) : undefined
-  const launchArgs = [
-    options.providerSettings?.launchArgs,
+  const combinedLaunchArgs = [
+    overrideLaunchArgs ?? options.providerSettings?.launchArgs,
     ...(claudePromptFile ? [`--append-system-prompt-file ${JSON.stringify(claudePromptFile)}`] : []),
     ...(providerSkillDirectory && providerHarnessProfile(options.provider).skills?.extra.kind === "added-directory" ? [`--add-dir ${JSON.stringify(providerSkillDirectory)}`] : []),
-    composedEnvironmentLaunchArgs,
+    composeEnvironmentLaunchArgs ? environmentLaunchArgs : undefined,
     generatedLaunchArgs,
-    ...(options.provider === "codex" && options.isolated ? [codexIsolatedLaunchArgs] : []),
     ...(codexDeveloperInstructions === undefined ? [] : [codexDeveloperInstructionsArg(codexDeveloperInstructions)]),
     gateway?.launchArgs,
     ...(gateway?.chatgpt ? [
@@ -3478,13 +3491,14 @@ async function startProviderDriver<
       : []),
     ...(state.codexCredentialHome ? ['-c "cli_auth_credentials_store=\\"file\\""'] : []),
   ].filter(Boolean).join(" ") || undefined
+  const launchArgs = isolated ? withCodexIsolation(combinedLaunchArgs) : combinedLaunchArgs
   if (options.provider === "claude-code"
     && materializeInstructions
     && typeof options.providerSettings?.launchArgs === "string"
     && shellArgTokens(options.providerSettings.launchArgs).some(token => token === "--append-system-prompt-file" || token.startsWith("--append-system-prompt-file="))) {
     throw agentDiagnostics.AGENT_R0924({ message: "[vitehub] Claude launchArgs cannot include --append-system-prompt-file when instructions are materialized. Compose the caller prompt file contents into driver.instructions and remove the flag." })
   }
-  if (composedEnvironmentLaunchArgs !== undefined && launchArgs !== undefined) {
+  if (environmentLaunchArgs !== undefined && (isolated || composeEnvironmentLaunchArgs) && launchArgs !== undefined) {
     state.providerRuntimeEnvironment.T3CODE_CODEX_LAUNCH_ARGS = launchArgs
   }
   const settings = Object.fromEntries(Object.entries({

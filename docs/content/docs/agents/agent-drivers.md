@@ -307,7 +307,7 @@ Without `credentialProfile`, each Invocation gets a temporary Home that ViteHub 
 
 ### Run Codex in isolation for evals
 
-By default, Codex runs in the host Codex Home (`CODEX_HOME`, or `~/.codex`), so the host config, sign-in, MCP servers, plugins, and Skills apply to the run. An eval must not depend on the host. Set `isolated: true`:
+By default, Codex runs in the host Codex Home (`CODEX_HOME`, or `~/.codex`), so the host user's config, sign-in, MCP servers, plugins, and Skills apply to the run. To run an eval without those user settings, set `isolated: true`:
 
 ```ts [server/agents/eval/agent.ts]
 import { codexDriver, defineAgent } from 'vite-hub/agent'
@@ -324,9 +324,10 @@ export default defineAgent({
 })
 ```
 
-- Each Invocation gets an empty `HOME` and an empty Codex Home in it, which ViteHub removes when Codex stops. Codex then reads no host config and no host Skills in `~/.agents/skills`. With `credentials`, the credentials Home is the Codex Home.
+- Each Invocation gets an empty `HOME` and an empty Codex Home in it, which ViteHub removes when Codex stops. Codex does not load the host user's Codex config or `~/.agents/skills` by default. System and project settings can still apply. With `credentials`, the credentials Home is the Codex Home.
 - Codex turns off plugins, remote plugins, apps, browser use, computer use, image generation, and its bundled Skills.
 - `driver.env.HOME`, `driver.env.CODEX_HOME`, and `providerSettings.homePath` still apply.
+- Local isolated runs are not supported on Windows. Codex finds user Skills in the Windows account profile even when `HOME` is set.
 - Sign in with `gateway` or `credentials`, because the host sign-in is not there.
 - Use `permissions: 'allow-edits-unattended'`. The default `'ask'` waits for an approval that no one gives. In an unattended run, Codex calls Capability tools, including the tools of `mcp({ servers })`, without a prompt. A Capability policy that requires approval still asks.
 - Pass `timeout` to `runAgent()` to stop a run that does not end. The Driver has no default timeout.
