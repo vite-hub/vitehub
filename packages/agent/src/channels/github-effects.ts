@@ -292,7 +292,7 @@ export function githubPullRequestWorkspaceCapability<TRuntimeConfig extends Agen
           vitehubGitHubPullRequest: githubSource({
             ...(token ? { auth: token } : {}),
             materialize: "lazy",
-            mount: { path: workspace.mount },
+            mount: { path: workspace.mount ?? value.source!.mount },
             ref: value.head!.sha!,
             repo: value.source!.repo!,
           }),
