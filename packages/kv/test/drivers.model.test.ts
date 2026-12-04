@@ -430,6 +430,7 @@ const nul = "\u0000"
 const bom = "\uFEFF"
 const isPglite = (target: Target) => target.name === "database on PGlite"
 const keepsText = (target: Target, text: string) => !isPglite(target) || !text.startsWith(bom)
+const wellFormed = (text: string) => Buffer.from(text, "utf8").toString("utf8")
 const hostileValue = fc.oneof(hostileJson, fc.string({ maxLength: 8, unit: "binary" })).filter(value => !stringify(value).includes(nul))
 
 describe("KV keys and values with hostile text", () => {
@@ -444,7 +445,7 @@ describe("KV keys and values with hostile text", () => {
     try {
       await fc.assert(fc.asyncProperty(hostileValue.filter(value => keepsText(target, stringify(value))), async (value) => {
         await storage.setItem("value", value)
-        expect(await storage.getItem("value")).toEqual(destr(stringify(value).toWellFormed()))
+        expect(await storage.getItem("value")).toEqual(destr(wellFormed(stringify(value))))
       }), { ...runs(100), examples: isPglite(target) ? [] : [[`${bom}a`]] })
     }
     finally {
@@ -474,7 +475,7 @@ describe("KV keys and values with hostile text", () => {
           set: { value: undefined },
           get: { value: "v" },
           has: { value: true },
-          list: { value: [normalizeKey(name).toWellFormed()] },
+          list: { value: [wellFormed(normalizeKey(name))] },
           remove: { value: undefined },
           gone: { value: false },
         })

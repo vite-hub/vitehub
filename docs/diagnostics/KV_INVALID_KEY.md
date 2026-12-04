@@ -1,6 +1,6 @@
 ---
 description: "Fix KV_INVALID_KEY in ViteHub. The key is empty, has a . or .. segment, or has a NUL character. Use a key with at least one plain segment, such as users:alice."
-seo.title: "KV_INVALID_KEY: Empty keys, dot segments, and NUL characters"
+seo.title: "KV_INVALID_KEY: Empty keys, dot segments, and NUL"
 ---
 
 A keyed `kv` call, such as `kv.get()` or `kv.set()`, returns `KV_INVALID_KEY`.
