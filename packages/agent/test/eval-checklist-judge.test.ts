@@ -20,7 +20,7 @@ const checks = [
   { id: "C4", text: "Answers in French." },
 ]
 
-function judgeModel(results: Record<string, { evidence: string, outcome: string }>) {
+function judgeModel(results: Record<string, unknown>) {
   const prompts: string[] = []
   const model = new MockLanguageModelV3({
     async doGenerate(options) {
@@ -78,6 +78,51 @@ describe("checklistJudge", () => {
     const score = await checklistJudge({ checks: checks.slice(0, 2), context: () => "Reference: Paris.", model, name: "correctness" }).score(observation)
 
     expect(score).toMatchObject({ passed: true, score: 1 })
+  })
+
+  it("includes call IDs so a result and an error can be matched to the right input", async () => {
+    const { model, prompts } = judgeModel({})
+    await checklistJudge({ checks, model }).score({
+      ...observation,
+      toolSteps: [{
+        toolCalls: [
+          { input: "first", toolCallId: "call-1", toolName: "lookup" },
+          { id: "call-2", input: "second", toolName: "lookup" },
+        ],
+        toolErrors: [{ id: "call-2", output: "not found", toolName: "lookup" }],
+        toolResults: [{ output: "found", toolCallId: "call-1", toolName: "lookup" }],
+      }],
+    })
+
+    expect(prompts[0]).toContain('- call lookup [call-1]: "first"')
+    expect(prompts[0]).toContain('- call lookup [call-2]: "second"')
+    expect(prompts[0]).toContain('- result lookup [call-1]: "found"')
+    expect(prompts[0]).toContain('- error lookup [call-2]: "not found"')
+  })
+
+  it("fails a pass or n/a without string evidence, without discarding valid results", async () => {
+    const { model } = judgeModel({
+      C1: { outcome: "pass" },
+      C2: { evidence: 2, outcome: "n/a" },
+      C3: { evidence: "No links.", outcome: "pass" },
+      C4: { evidence: "Not sure.", outcome: "unknown" },
+    })
+    const score = await checklistJudge({ checks, model }).score(observation)
+
+    expect(score).toMatchObject({
+      metadata: {
+        applicable: 4,
+        checks: [
+          { evidence: "The judge returned no valid result for this check.", outcome: "fail" },
+          { evidence: "The judge returned no valid result for this check.", outcome: "fail" },
+          { evidence: "No links.", outcome: "pass" },
+          { outcome: "fail" },
+        ],
+        passed: 1,
+      },
+      passed: false,
+      score: 1 / 4,
+    })
   })
 
   it("scores 0 when no check applies", async () => {

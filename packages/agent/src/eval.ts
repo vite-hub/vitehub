@@ -32,6 +32,7 @@ import type { JSONSchema7 } from "json-schema"
 import type { WorkspaceName } from "@vite-hub/workspace"
 import type { TraceRunView } from "@vite-hub/runtime"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { getRunMessages } from "./capability-runtime.ts"
 import { isProviderHarness } from "./internal/provider-profiles.ts"
 import { materializeAgentModel } from "./internal/agent-model.ts"
 import { loadAiSdk } from "./internal/ai-sdk-runtime.ts"
@@ -399,20 +400,9 @@ function normalizeTestSendInput<CALL_OPTIONS>(input: string | AgentRunInput<CALL
 }
 
 function messagesFromInput<CALL_OPTIONS>(input: AgentRunInput<CALL_OPTIONS>): Message[] {
-  const messages = [...(input.messages || [])]
-  if (typeof input.message === "string") {
-    messages.push(createMessage({ role: "user", text: input.message }))
-  }
-  else if (input.message) {
-    messages.push(input.message)
-  }
-  if (typeof input.prompt === "string") {
-    messages.push(createMessage({ role: "user", text: input.prompt }))
-  }
-  else if (Array.isArray(input.prompt)) {
-    messages.push(...input.prompt)
-  }
-  return messages
+  const messages = getRunMessages(input)
+  if (messages.length) return [...messages]
+  return typeof input.prompt === "string" && input.prompt ? [createMessage({ role: "user", text: input.prompt })] : []
 }
 
 function withTestHistory<CALL_OPTIONS>(
@@ -721,7 +711,10 @@ export interface ChecklistJudgeOptions {
 }
 
 function stepItemsText(label: string, items: AgentToolStep["toolCalls"], key: "input" | "output"): string[] {
-  return (items || []).map(item => `- ${label} ${item.toolName ?? item.name ?? "tool"}: ${JSON.stringify(item[key] ?? null)}`)
+  return (items || []).map((item) => {
+    const id = item.toolCallId ?? item.id
+    return `- ${label} ${item.toolName ?? item.name ?? "tool"}${id ? ` [${id}]` : ""}: ${JSON.stringify(item[key] ?? null)}`
+  })
 }
 
 function toolStepsText(steps: AgentToolStep[]): string {
@@ -766,7 +759,7 @@ Give an outcome and evidence for every check id. "pass": you saw the check hold.
 export function checklistJudge(options: ChecklistJudgeOptions): AgentScorer {
   const ids = options.checks.map(check => check.id)
   if (!ids.length || new Set(ids).size !== ids.length) {
-    throw agentDiagnostics.AGENT_R0413({ message: "[vitehub] checklistJudge() requires at least one check, and each check id must be unique." })
+    throw agentDiagnostics.AGENT_EVAL_CHECKLIST_INVALID()
   }
   const answer: JSONSchema7 = {
     additionalProperties: false,
@@ -797,12 +790,15 @@ export function checklistJudge(options: ChecklistJudgeOptions): AgentScorer {
       const [model, { generateText, jsonSchema, Output }] = await Promise.all([materializeAgentModel(options.model, {}), loadAiSdk()])
       const { output } = await generateText({
         model,
-        output: Output.object({ schema: jsonSchema<{ results?: Partial<Record<string, { evidence: string, outcome: ChecklistOutcome }>> }>(schema) }),
+        output: Output.object({ schema: jsonSchema<{ results?: Record<string, unknown> }>(schema) }),
         prompt: checklistPrompt(observation, options.checks, context),
       })
       const checks = options.checks.map((check): ChecklistCheckResult => {
         const result = output.results?.[check.id]
         if (!result) return { ...check, evidence: "The judge returned no result for this check.", outcome: "fail" }
+        if (!isRuntimeRecord(result) || typeof result.evidence !== "string") {
+          return { ...check, evidence: "The judge returned no valid result for this check.", outcome: "fail" }
+        }
         return { ...check, evidence: result.evidence, outcome: result.outcome === "pass" || result.outcome === "n/a" ? result.outcome : "fail" }
       })
       const applicable = checks.filter(check => check.outcome !== "n/a")

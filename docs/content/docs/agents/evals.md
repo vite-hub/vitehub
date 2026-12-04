@@ -135,9 +135,10 @@ export default defineEval({
 ```
 
 The score is passed checks divided by applicable checks. A `n/a` check is
-not applicable. A check that the judge leaves out fails. When every check is
-`n/a`, the score is `0`, so write at least one check that applies to every
-reply. The scorer metadata has each check's `outcome` and `evidence`.
+not applicable. A check fails if the judge omits it, gives an unknown outcome,
+or does not give evidence as text. When every check is `n/a`, the score is `0`,
+so write at least one check that applies to every reply. The scorer metadata
+has each check's `outcome` and `evidence`.
 
 `model` takes the same values as an Agent model: an AI Gateway model id or an
 AI SDK model. Use a model that is stronger than the Agent's model.

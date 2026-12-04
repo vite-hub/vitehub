@@ -410,6 +410,46 @@ describe("agent eval", () => {
     })
   })
 
+  it("observes the messages the model gets when a scenario also has a prompt", async () => {
+    const { defineEval } = await import("../src/eval.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { createMessage } = await import("../src/messages.ts")
+    const { toAiSdkModelMessages } = await import("../src/ai-sdk.ts")
+    const messages = [createMessage({ role: "user", text: "What is the capital of France?" })]
+    defineEval({
+      agent: defineAgent({ driver: { model: {} as never } }),
+      name: "capital",
+      scenarios: [{ input: { messages, prompt: "What is the capital of Germany?" }, name: "capital" }],
+    })
+
+    const observation = await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
+
+    expect(agentGenerate.mock.calls[0]?.[0]).toMatchObject({ messages: toAiSdkModelMessages(messages) })
+    expect(agentGenerate.mock.calls[0]?.[0]).not.toHaveProperty("prompt")
+    expect(observation.messages).toEqual(messages)
+  })
+
+  it("keeps ignored prompts and messages out of later sends", async () => {
+    const { defineEval } = await import("../src/eval.ts")
+    const { createMessage, getMessageText } = await import("../src/messages.ts")
+    const messages = [createMessage({ role: "user", text: "first" })]
+    const followUp = createMessage({ role: "user", text: "second" })
+    const generate = vi.fn(async (_input: unknown) => ({ text: "reply" }))
+    defineEval({
+      agent: adapterDefinition({ generate, stream: vi.fn() }),
+      name: "support",
+      async test(context) {
+        const first = await context.send({ messages, prompt: "ignored prompt" })
+        expect(first.messages).toEqual(messages)
+        const second = await context.send({ message: "ignored message", prompt: [followUp] })
+        expect(second.messages.map(getMessageText)).toEqual(["first", "reply", "second"])
+        expect(generate.mock.lastCall?.[0]).toMatchObject({ messages: second.messages })
+      },
+    })
+
+    await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
+  })
+
   it("adds scenario scorers to global scorers and captures observations", async () => {
     const { defineEval, textContains } = await import("../src/eval.ts")
     const globalScorer = textContains("ok")
