@@ -107,9 +107,9 @@ function linkHref(value: string | undefined, protocols: string[]): string | unde
   }
 }
 
-function viaOf({ actor }: CommentMessage): VNode | null {
+function viaOf({ actor }: CommentMessage, compact: boolean): VNode | null {
   if (!actor?.via) return null;
-  const href = linkHref(actor.url, ["http:", "https:"]);
+  const href = compact ? undefined : linkHref(actor.url, ["http:", "https:"]);
   const text = `via ${actor.via}`;
   return h("span", { "data-slot": "comment-reply-via" }, href ? h("a", { href, rel: "noreferrer", target: "_blank" }, text) : text);
 }
@@ -283,7 +283,7 @@ export const CommentReply = defineComponent({
             h("div", { "data-slot": "comment-reply-header" }, [
               h(AvatarStack, { "aria-hidden": "true", people: [writerPerson(message)], size: "sm" }),
               h("span", { "data-agent": message.actor ? "true" : undefined, "data-slot": "comment-reply-author" }, writerName(message)),
-              viaOf(message),
+              viaOf(message, props.compact),
               h(RelativeTime, { at: message.createdAt, "data-slot": "comment-reply-time" }),
               message.editedAt ? h("span", { "data-slot": "comment-reply-edited" }, "edited") : null,
             ]),

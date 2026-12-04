@@ -683,6 +683,7 @@
 
   [data-slot="comment-reply-via"] > a {
     color: inherit;
+    text-decoration: underline;
     text-underline-offset: 2px;
   }
 

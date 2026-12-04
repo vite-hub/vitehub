@@ -576,6 +576,14 @@ describe("posted messages", () => {
     expect(via.find("a").exists()).toBe(false);
   });
 
+  it("shows the client as plain text in a pin preview even with a session URL", () => {
+    const actor = { id: "claude-code", url: "https://claude.ai/code/session-1", via: "Executor" };
+    const wrapper = keep(mount(CommentThread, { global, props: { preview: true, thread: thread(1, { messages: [message("m1", { actor })] }) } }));
+    const via = wrapper.get("[data-slot=comment-reply-via]");
+    expect(via.text()).toBe("via Executor");
+    expect(via.find("a").exists()).toBe(false);
+  });
+
   it("names files without a link when there is no attachmentUrl", () => {
     const wrapper = keep(mount(CommentReply, { global, props: { message: message("m1", { attachments: ["shots/a.png"] }) } }));
     expect(wrapper.find("[data-slot=comment-reply-images]").exists()).toBe(false);
