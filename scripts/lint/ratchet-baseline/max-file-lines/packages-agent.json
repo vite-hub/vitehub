@@ -1,6 +1,6 @@
 {
   "packages/agent/src/agent-diagnostics.ts": 5300,
-  "packages/agent/src/agent-output.ts": 1200,
+  "packages/agent/src/agent-output.ts": 1100,
   "packages/agent/src/ai-sdk.ts": 2000,
   "packages/agent/src/capabilities/access.ts": 1100,
   "packages/agent/src/capabilities/content.ts": 1100,
@@ -20,7 +20,6 @@
   "packages/agent/src/server/webhook-queue.ts": 1600,
   "packages/agent/src/sessions.ts": 1100,
   "packages/agent/src/state/sqlite.ts": 1300,
-  "packages/agent/src/types.ts": 3600,
   "packages/agent/src/vite.ts": 4100,
   "packages/agent/src/workspace-agent.ts": 2300
 }
