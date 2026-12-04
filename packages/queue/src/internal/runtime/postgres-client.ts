@@ -7,15 +7,20 @@ import type { QueueClient } from "../../types.ts"
 import type { QueueRuntimeOptions, QueueRuntimeDriverOptions } from "./types.ts"
 import { queueErrorDiagnostics } from "../../error-diagnostics.ts"
 
+const databaseConnectionUrl: unique symbol = Symbol.for("vitehub.database.postgres.connection-url")
+
+interface PostgresQueueDatabase {
+  readonly $client?: unknown
+  readonly [databaseConnectionUrl]?: unknown
+}
+
 /** The Databases of the app, as `@vite-hub/database/runtime/registry` exports them. */
-export type PostgresQueueDatabases = Readonly<Record<string, { db: object } | undefined>>
+export type PostgresQueueDatabases = Readonly<Record<string, { db: PostgresQueueDatabase } | undefined>>
 
 /** Loads the Databases of the app. The generated server passes it when the jobs use the connection of a Database. */
 export type PostgresQueueDatabasesLoader = () => Promise<PostgresQueueDatabases>
 
 const postgresUrl = /^postgres(?:ql)?:\/\//i
-
-const databaseConnectionUrl = Symbol.for("vitehub.database.postgres.connection-url")
 
 let loadDatabases: PostgresQueueDatabasesLoader | undefined
 let closing: Promise<void> | undefined
@@ -80,9 +85,9 @@ export async function resolvePostgresQueueConnection(
   }
   if (config.database && databases) {
     const entry = (await databases())[config.database]
-    const client: unknown = entry ? Reflect.get(entry.db, "$client") : undefined
+    const client = entry?.db.$client
     if (isPostgresQueueSql(client)) return { connection: { client }, key: client }
-    const readUrl: unknown = entry ? Reflect.get(entry.db, databaseConnectionUrl) : undefined
+    const readUrl = entry?.db[databaseConnectionUrl]
     const databaseUrl: unknown = typeof readUrl === "function" ? readUrl() : undefined
     if (typeof databaseUrl === "string") return { connection: { url: databaseUrl }, key: databaseUrl }
   }

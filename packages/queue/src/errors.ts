@@ -25,10 +25,10 @@ export function queueRemovedOptionsError(provider: QueueDriver, options?: object
   if (removed.length) return queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: formatQueueOptionNames(removed), provider })
 }
 
-export function queueBatchOptionsError(provider: QueueDriver, options: object | undefined, items: readonly object[]): ResultError<"QUEUE_UNSUPPORTED_OPTION"> | undefined {
+export function queueBatchOptionsError(provider: QueueDriver, options: { transaction?: unknown } | undefined, items: readonly { transaction?: unknown }[]): ResultError<"QUEUE_UNSUPPORTED_OPTION"> | undefined {
   const removed = queueRemovedOptionsError(provider, options, items)
   if (removed) return removed
-  if ((options && Reflect.get(options, "transaction") !== undefined) || items.some(item => Reflect.get(item, "transaction") !== undefined)) {
+  if (options?.transaction !== undefined || items.some(item => item.transaction !== undefined)) {
     return queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: "`transaction`", provider })
   }
 }
