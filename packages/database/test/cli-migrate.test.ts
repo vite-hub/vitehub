@@ -1681,7 +1681,7 @@ describe("vitehub database migrate with D1 over HTTP", () => {
   }, 120_000)
 
   it("upgrades the merged Console D1 history without replaying applied migrations", async () => {
-    const migrationNames = [
+    const historicalMigrationNames = [
       "0000_careful_stature.sql",
       "0001_keep_sign_in_method.sql",
       "0002_sign_project_calls.sql",
@@ -1696,6 +1696,9 @@ describe("vitehub database migrate with D1 over HTTP", () => {
     const migrationsDir = project.database.migrationsDir
     project.database.cloudflare = { binding: "DB", databaseId: "database-id", http: true, migrationsDir }
     await cp(join(import.meta.dirname, "../../console/server/databases/default/migrations"), migrationsDir, { recursive: true })
+    const recordedNames = JSON.parse(await readFile(join(migrationsDir, d1MigrationNamesFile), "utf8")) as Record<string, string>
+    const migrationNames = Object.values(recordedNames).sort()
+    expect(migrationNames.slice(0, historicalMigrationNames.length)).toEqual(historicalMigrationNames)
     const initial = await readFile(join(migrationsDir, "20261109200643_left_namorita/migration.sql"), "utf8")
     const triggers = await readFile(join(migrationsDir, "20261111050000_keep_sign_in_method/migration.sql"), "utf8")
     // Main applied these exact SQL files under these names before conversion to RC folders.
