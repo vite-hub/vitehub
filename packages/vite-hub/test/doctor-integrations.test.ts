@@ -378,13 +378,14 @@ describe("vitehub/no-removed-apis", () => {
         "import { cms } from \"vite-hub/content/presets/cms\"",
         "import { cost, gmail } from \"vite-hub/agent/capabilities\"",
         "import { documents } from \"@vite-hub/content/collections\"",
+        "import { useObservability } from \"vite-hub/agent/observability\"",
         "export const tools = [cost(), gmail({ mode: \"draft\" })]",
         "export const pages = documents({ route: id => `/blog/${id}` })",
-        "export { runSandboxTask, cms }",
+        "export { runSandboxTask, cms, useObservability }",
       ),
       "server/api/reminders.post.ts": "import { schedules } from \"vite-hub/schedule/runtime\"\nexport const create = () => schedules.create({ target: \"reminder\", cron: \"0 9 * * *\" })\n",
       "src/Chat.vue": "<script setup lang=\"ts\">\nimport { AgentChat, AgentFileTree } from \"@vite-hub/ui\"\n</script>\n",
-    })).toEqual(Array(8).fill("VHUB0033"))
+    })).toEqual(Array(9).fill("VHUB0033"))
   })
 
   it("accepts current APIs", async () => {

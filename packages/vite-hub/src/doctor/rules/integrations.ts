@@ -482,6 +482,7 @@ const removedPaths = new Map([
   ["@vite-hub/database/drizzle", { replacement: "@vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root." }],
   ["vite-hub/email/server", { replacement: "vite-hub/email", note: "`email` moved to the Email root." }],
   ["@vite-hub/email/server", { replacement: "@vite-hub/email", note: "`email` moved to the Email root." }],
+  ["vite-hub/agent/observability", { replacement: "vite-hub/observability", note: "`useObservability()` has its own entry." }],
   ["#vitehub/env/server", { replacement: "vite-hub/env", note: "`useServerEnv()` and the other Server Env helpers moved to the Env root." }],
   ...oneEntryPerConcept(),
 ])
