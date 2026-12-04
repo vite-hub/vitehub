@@ -7,7 +7,7 @@ import { afterAll, describe, expect, it } from "vitest"
 import { subset } from "semver"
 import { parse } from "yaml"
 
-import { codemods, runCli, runMigration, upgradeCodemods } from "../src/index.ts"
+import { codemods, runCli, runMigration } from "../src/index.ts"
 import { nitroRange } from "../src/shared/nuxt-version.ts"
 
 const packageRoot = fileURLToPath(new URL("..", import.meta.url))
@@ -227,14 +227,6 @@ describe("codemods that add vite-hub/nuxt before Nuxt 4.7", () => {
     const directory = await app("nuxt-5", { ...nuxt4App, "package.json": nuxt4App["package.json"].replace("^4.2.0", "^5.0.0") })
     expect((await cli([directory, "--nuxt-nightly"])).code).toBe(0)
     expect((await dependencies(directory)).nuxt).toBe("^5.0.0")
-  })
-
-  it("does not stop the upgrade codemods, which do not add vite-hub/nuxt", async () => {
-    const directory = await app("upgrade", {
-      "nuxt.config.ts": "export default defineNuxtConfig({ modules: ['vite-hub/nuxt'], vitehub: { kv: true } })\n",
-      "package.json": `${JSON.stringify({ dependencies: { "nuxt": "^4.2.0", "vite-hub": "^0.4.0" } })}\n`,
-    })
-    await expect(runMigration({ cwd: directory, dryRun: true, codemods: upgradeCodemods })).resolves.toMatchObject({ cwd: directory })
   })
 
   it("marks plans from codemods that add vite-hub/nuxt", async () => {

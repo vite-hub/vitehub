@@ -72,7 +72,7 @@ A define function takes one object with `handler` and the options. The file defa
 | Content | `export default defineContent({ ... })` |
 | Database | `export default defineDatabase({ schema })` in `server/databases/<name>.ts` |
 
-The removed forms fail with a diagnostic that names the new form: `defineQueue(handler)` fails with `QUEUE_INVALID_DEFINITION`, `defineSchedule(cron, handler)` with `SCHEDULE_C0007`, `defineSandboxTask({ run })` with `SANDBOX_TASK_C0014`, `defineWorkflow(name, handler)` with `WORKFLOW_C0015`, a named `content` export with `SOURCE_B0009`, and `server/databases/config.ts` with `DATABASE_LEGACY_CONFIG_FILE`. Use the [`define-forms` codemod](/docs/codemods/upgrade-vitehub#define-forms) to migrate them.
+The removed forms fail with a diagnostic that names the new form: `defineQueue(handler)` fails with `QUEUE_INVALID_DEFINITION`, `defineSchedule(cron, handler)` with `SCHEDULE_C0007`, `defineSandboxTask({ run })` with `SANDBOX_TASK_C0014`, `defineWorkflow(name, handler)` with `WORKFLOW_C0015`, a named `content` export with `SOURCE_B0009`, and `server/databases/config.ts` with `DATABASE_LEGACY_CONFIG_FILE`. Move each one to the new form by hand.
 
 Avoid aggregate named exports for discovered Definitions. The generated Runtime Registry expects one discovered boundary per file convention.
 

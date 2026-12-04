@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 
 import { afterAll, describe, expect, it } from "vitest"
 
-import { formatReport, runCodemod, runMigration, upgradeCodemods } from "../src/index.ts"
+import { formatReport, runCodemod } from "../src/index.ts"
 import { nuxtServerImports } from "../src/nuxt-server-imports/index.ts"
 
 const fixtures = fileURLToPath(new URL("./fixtures/", import.meta.url))
@@ -216,18 +216,5 @@ describe("nuxt-server-imports", () => {
   it("reports a file that does not parse", async () => {
     const { run } = await migrate({ "server/api/a.ts": "export default { fetch: () => kv.get(\"a\" }\n" })
     expect(run.result.followUps).toEqual([expect.objectContaining({ file: "server/api/a.ts" })])
-  })
-
-  it("imports the helper names that earlier upgrade codemods write", async () => {
-    const cwd = await createApp({
-      "package.json": JSON.stringify({ dependencies: { "vite-hub": "0.0.0" } }),
-      "server/api/a.ts": "import { runQueue } from \"vite-hub/queue\"\nexport default { fetch: () => runQueue(\"a\", {}) }\n",
-      "server/api/b.ts": "export default { fetch: () => useAuth().user }\n",
-    })
-    const migration = await runMigration({ cwd, dryRun: true, codemods: upgradeCodemods })
-    expect(migration.steps.map(step => step.codemod.name)).toContain("nuxt-server-imports")
-    const after = (path: string) => migration.edits.find(edit => edit.path === path)?.after
-    expect(after("server/api/a.ts")).toContain("sendQueue")
-    expect(after("server/api/b.ts")).toBe("import { useAuth } from \"vite-hub/auth/server\"\n\nexport default { fetch: () => useAuth().user }\n")
   })
 })
