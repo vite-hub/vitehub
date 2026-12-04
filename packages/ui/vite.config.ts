@@ -32,7 +32,7 @@ export default defineConfig({
         },
       },
     ],
-    copy: [{ from: "theme-focus-ring.css", to: "dist" }, { from: "comment-marks.css", to: "dist" }, { from: "comment-send.css", to: "dist" }],
+    copy: [{ from: "theme-focus-ring.css", to: "dist" }, { from: "comment-marks.css", to: "dist" }],
     deps: {
       alwaysBundle: [/@pierre\//, "@vite-hub/icons", "@vite-hub/runtime", "@vite-hub/blob/client", /^comark-(?!chat(?:\/|$))/, "vega-canvas"],
       neverBundle: [
@@ -91,7 +91,7 @@ export default defineConfig({
             if (entry && typeof entry === "object") delete entry.require;
           }
         }
-        return { ...normalized, "./comment-marks.css": "./dist/comment-marks.css", "./comment-send.css": "./dist/comment-send.css", "./styles.css": "./dist/styles.css" };
+        return { ...normalized, "./comment-marks.css": "./dist/comment-marks.css", "./styles.css": "./dist/styles.css" };
       },
       inlinedDependencies: false,
     },
