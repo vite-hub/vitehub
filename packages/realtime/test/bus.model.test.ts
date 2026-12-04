@@ -12,7 +12,7 @@ import { propertyRuns } from "../../internal/test-utils/property.ts"
 import { createRealtimeAwarenessOwners } from "../src/awareness.ts"
 import { createPostgresRealtimeBus } from "../src/bus.ts"
 import { decodeRealtimeBusMessage, encodeRealtimeBusMessage, realtimeBusMessageTypes } from "../src/bus-protocol.ts"
-import { encodeSyncStep1, encodeSyncUpdate, realtimeRoomKey } from "../src/internal/server.ts"
+import { applyRealtimeSyncMessage, encodeSyncStep1, encodeSyncUpdate, realtimeRoomKey } from "../src/internal/server.ts"
 import { decodeRealtimeControlPayload, messageAwareness, messageRealtimeControl } from "../src/protocol.ts"
 import { createRealtimeHandler } from "../src/server.ts"
 import { appendParagraph, createClientAwareness, createMemoryAdapter, createMemoryBusNetwork, createStubEditor, createTestServer, paragraphs, presence, registryOf, settle } from "./harness.ts"
@@ -748,6 +748,44 @@ describe("Realtime awareness owners across instances", () => {
     expect(room.getStates().get(1)).toEqual({ n: 3 })
     room.destroy()
     room.doc.destroy()
+  })
+})
+
+describe("Realtime writes while a room waits for bus updates", () => {
+  it("accepts a browser edit while the room holds an update from another instance that waits for an earlier one", () => {
+    const remote = new Y.Doc()
+    const updates: Uint8Array[] = []
+    remote.on("update", (update: Uint8Array) => void updates.push(update))
+    remote.getText("body").insert(0, "a")
+    remote.getText("body").insert(1, "b")
+    const room = new Y.Doc()
+    Y.applyUpdate(room, updates[1]!)
+    expect(room.store.pendingStructs).not.toBeNull()
+    const browser = new Y.Doc()
+    Y.applyUpdate(browser, Y.encodeStateAsUpdate(room))
+    const before = Y.encodeStateVector(browser)
+    browser.getText("notes").insert(0, "mine")
+    expect(() => applyRealtimeSyncMessage(encodeSyncUpdate(Y.encodeStateAsUpdate(browser, before)), room, "browser")).not.toThrow()
+    expect(room.getText("notes").toString()).toBe("mine")
+    const gap = Y.encodeStateVector(browser)
+    browser.getText("notes").insert(4, "!")
+    const skipped = Y.encodeStateVector(browser)
+    browser.getText("notes").insert(5, "?")
+    expect(() => applyRealtimeSyncMessage(encodeSyncUpdate(Y.encodeStateAsUpdate(browser, skipped)), room, "browser")).toThrow("depends on state")
+    applyRealtimeSyncMessage(encodeSyncUpdate(Y.encodeStateAsUpdate(browser, gap)), room, "browser")
+    expect(room.getText("notes").toString()).toBe("mine!?")
+    Y.applyUpdate(room, updates[0]!)
+    expect(room.getText("body").toString()).toBe("ab")
+  })
+
+  it("rejects a browser edit that depends on state the room does not have", () => {
+    const browser = new Y.Doc()
+    browser.getText("body").insert(0, "a")
+    const before = Y.encodeStateVector(browser)
+    browser.getText("body").insert(1, "b")
+    const room = new Y.Doc()
+    expect(() => applyRealtimeSyncMessage(encodeSyncUpdate(Y.encodeStateAsUpdate(browser, before)), room, "browser")).toThrow("depends on state")
+    expect(room.getText("body").toString()).toBe("")
   })
 })
 
