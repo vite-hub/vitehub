@@ -487,6 +487,34 @@ describe("Agent data and intercept", () => {
     expect(run).toHaveBeenCalledOnce()
   })
 
+  it.each([
+    ["keeps", () => {}, undefined],
+    ["validates", (data: { count: number }) => { data.count = -1 }, "Invalid Agent input data"],
+  ])("%s data that holds a function", async (_name, change, failure) => {
+    const format = (count: number) => `${count} items`
+    const run = vi.fn(({ input }: { input: { data?: unknown } }) => input.data)
+    const agent = defineAgent({
+      data: v.object({ count: v.pipe(v.number(), v.minValue(0)), format: v.function() }),
+      driver: { run },
+      intercept: ({ data }) => {
+        change(data)
+        return undefined
+      },
+      runtime: false,
+    })
+
+    const [error, result] = await runAgent(agent, { data: { count: 2, format } })
+
+    if (failure) {
+      expect(String(error?.cause)).toContain(failure)
+      expect(run).not.toHaveBeenCalled()
+    }
+    else {
+      expect(error).toBeUndefined()
+      expect(result?.output).toEqual({ count: 2, format })
+    }
+  })
+
   it("does not reparse unchanged custom class data", async () => {
     class Count {
       constructor(readonly value: number) {}
