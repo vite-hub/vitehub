@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm"
 import { bigint as pgBigint, boolean, foreignKey as pgForeignKey, index as pgIndex, integer as pgInteger, jsonb, pgTable, text as pgText, timestamp, uniqueIndex as pgUniqueIndex, uuid } from "drizzle-orm/pg-core"
-import { foreignKey as sqliteForeignKey, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
+import { customType, foreignKey as sqliteForeignKey, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 
 import { authSqlName, authTableSpecs, resolveAuthTableSpecs } from "./table-specs.ts"
 
@@ -259,6 +259,25 @@ export type AuthPostgresSchemaFor<TOptions extends AuthSchemaOptions> =
   & { readonly [TModel in AuthTableName]: AuthPostgresTableOf<TableFields<TOptions, TModel>, UuidIds<TOptions>> }
   & { readonly [TTable in keyof PluginTables<SchemaPlugins<TOptions>>]: AuthPostgresTableOf<PluginTableFields<TOptions, TTable>, UuidIds<TOptions>> }
 
+function readSqliteJsonFromEitherAdapter(value: unknown): unknown {
+  const parsed: unknown = typeof value === "string" ? JSON.parse(value) : value
+  if (typeof parsed !== "string") return parsed
+  try {
+    const legacy: unknown = JSON.parse(parsed)
+    return typeof legacy === "object" && legacy !== null ? legacy : parsed
+  }
+  catch {
+    return parsed
+  }
+}
+
+const sqliteJson = customType<{ data: unknown, driverData: string }>({
+  dataType: () => "text",
+  toDriver: value => JSON.stringify(value),
+  fromDriver: readSqliteJsonFromEitherAdapter,
+  fromJson: readSqliteJsonFromEitherAdapter,
+})
+
 // SAFETY: Every Drizzle column builder has the chain methods; the casts give the two dialects one builder type.
 const sqliteDialect: Dialect<SQLiteColumn, AuthSqliteTable> = {
   column(name, field) {
@@ -270,7 +289,7 @@ const sqliteDialect: Dialect<SQLiteColumn, AuthSqliteTable> = {
           ? integer(name)
           : field.type === "string"
             ? text(name)
-            : text(name, { mode: "json" })
+            : sqliteJson(name)
     return builder as unknown as ColumnChain<SQLiteColumn>
   },
   index: (name, unique, columns) => (unique ? uniqueIndex(name) : index(name)).on(...columns as [SQLiteColumn, ...SQLiteColumn[]]),

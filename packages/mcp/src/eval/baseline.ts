@@ -36,6 +36,8 @@ export interface McpEvalRun {
   cases: McpEvalRunCase[]
   usage: McpEvalRunUsage
   toolCalls: number
+  /** The SHA-256 of `results.jsonl`, to match samples to this run even if this file is renamed. */
+  resultsHash?: string
   /** The fewest input tokens of a first model step: the system prompt, the tool list, and the shortest case prompt. */
   fixedTokens?: number
   size?: McpEvalSize
@@ -52,7 +54,7 @@ export interface McpEvalSize {
   chars: number
   instructionsChars: number
   tools: Record<string, number>
-  /** The Claude tokens of the raw `tools/list` and the instructions, from is-mcp-ok. A `size.json` from an older version has none. */
+  /** Estimated Claude tokens for the raw `tools/list` and instructions, from is-mcp-ok. Older `size.json` files omit this. */
   tokens?: McpEvalTokens
 }
 

@@ -286,7 +286,7 @@
 
 /* A picture's Remove button in a comment box is a 20px round badge in the inverted color, as in Drop. The button is a
    Nuxt UI button, so this rule stays outside a layer to win over its classes. */
-[data-slot="comment-image-stack-remove"] {
+:is([data-slot="comment-image-stack-remove"], [data-part="comment-image-stack-remove"]) {
   background: var(--vh-highlighted);
   border: 0;
   border-radius: 9999px;

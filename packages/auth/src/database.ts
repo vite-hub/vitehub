@@ -1,4 +1,4 @@
-import { drizzleAdapter } from "better-auth/adapters/drizzle"
+import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2"
 import { databases } from "@vite-hub/database/runtime/registry"
 import { getAuthTables } from "better-auth/db"
 import { getTableColumns, is, isTable } from "drizzle-orm"
@@ -7,8 +7,10 @@ import { PgAsyncDatabase } from "drizzle-orm/pg-core"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import { assertAuthDatabaseIdStrategy, authDatabaseIdColumnError, authDatabaseSchemaError } from "./database-options.ts"
 import { assertAuthDatabaseNames } from "./database-schema-options.ts"
+import { authJoinRelations } from "./table-specs.ts"
 
 import type { BetterAuthOptions } from "better-auth"
+import type { AnyRelations } from "drizzle-orm"
 import type { AuthAppDatabase } from "./types.ts"
 
 export type { AuthAppDatabase } from "./types.ts"
@@ -25,6 +27,18 @@ function assertAuthDatabaseSchema(options: BetterAuthOptions, schema: Readonly<R
     for (const key of Object.keys(table.fields)) {
       if (!Object.hasOwn(columns, key)) throw authDatabaseSchemaError(`the \`${model}\` table of the ${JSON.stringify(database)} Database has no \`${key}\` column. ${fix}`)
     }
+  }
+}
+
+function assertAuthDatabaseJoins(options: BetterAuthOptions, relations: AnyRelations, schema: Readonly<Record<string, unknown>>, database: string): void {
+  if (!options.advanced?.database?.joins) return
+  for (const { model, key } of authJoinRelations(getAuthTables(options))) {
+    if (relations[model]?.relations[key]) continue
+    const drizzleTable = schema[model]
+    const collides = isTable(drizzleTable) && Object.hasOwn(getTableColumns(drizzleTable), key)
+    throw authDatabaseSchemaError(collides
+      ? `the \`${model}\` table of the ${JSON.stringify(database)} Database has a column named \`${key}\`, so it cannot have the \`${key}\` relation that \`advanced.database.joins\` reads. Rename the column, or turn off \`advanced.database.joins\``
+      : `the \`${model}\` table of the ${JSON.stringify(database)} Database has no \`${key}\` relation, which \`advanced.database.joins\` reads. Add it to the \`relations\` of the Database Definition, or turn off \`advanced.database.joins\``)
   }
 }
 
@@ -45,6 +59,7 @@ export function authDatabase(name: string = "default"): AuthAppDatabase {
     }
     const postgres = is(entry.db, PgAsyncDatabase)
     assertAuthDatabaseSchema(options, entry.schema, name, postgres)
+    assertAuthDatabaseJoins(options, entry.relations, entry.schema, name)
     return drizzleAdapter(entry.db, { provider: postgres ? "pg" : "sqlite", schema: entry.schema })(options)
   }
   return Object.assign(adapter, { vitehubDatabase: name })

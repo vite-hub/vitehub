@@ -94,7 +94,7 @@ The output folder has five files:
 
 - `results.jsonl`: one line for each sample, with each tool call, its arguments, the size of its result in characters, the checks, the final text, and the token usage with cache tokens. An executed call also has `ms`, the time the server took to answer, and `isError`. Each sample has `ms`, from the prompt to the final text, and `mcpMs`, the time in which at least one call waited for the server.
 - `tools.json`: the raw `tools/list` result.
-- `size.json`: the characters the model reads, in total and for each tool: the server instructions, and the name, description, and input schema of each tool. Output schemas and annotations do not count, because the model does not get them. `tokens` has the Claude tokens of the raw `tools/list` and the instructions, which [is-mcp-ok](https://ismcpok.dev) counts: `total`, `instructions`, and one count for each tool. They match `npx is-mcp-ok` on the same list. A `size.json` from an older version has no `tokens`. The file holds no tool result.
+- `size.json`: the characters the model reads, in total and for each tool: the server instructions, and the name, description, and input schema of each tool. Output schemas and annotations do not count, because the model does not get them. `tokens` holds [is-mcp-ok](https://ismcpok.dev)'s Claude token estimates for the raw `tools/list` and instructions: `total`, `instructions`, and one estimate for each tool. These match `npx is-mcp-ok` on the same input; they are not measured model usage. A `size.json` from an older version has no `tokens`. The file holds no tool result.
 - `run.json`: the run in one small file, to commit as the baseline.
 - `summary.md`: the commit, the model, the tool count, the surface hash, the pass rate of each case, totals for each kind, the tokens, tool calls, and time, and the tool list size.
 
@@ -178,9 +178,9 @@ const { samples } = await readMcpEvalRun('.data/mcp-eval/latest')
 const { score, lost, cases } = scoreMcpEvalRun(samples, budgets)
 ```
 
-`lost` holds the points lost to `answer`, `calls`, `tokens`, and `time`. `cases` and `samples` hold the same for each case and each sample. A passing, scored sample needs `mcpMs`, so `scoreMcpEvalRun` throws for a run saved before the runner timed samples.
+`lost` holds the points lost to `answer`, `calls`, `tokens`, and `time`. `cases` and `samples` hold the same for each case and each sample. If no case was scored, `score` is `undefined` and the summary shows `n/a`. A passing, scored sample needs `mcpMs`, so `scoreMcpEvalRun` throws for a run saved before the runner timed samples.
 
-With `--baseline`, when the folder of the `run.json` also has its `results.jsonl`, the summary adds the score of the baseline and the change for each case.
+With `--baseline`, put the baseline's `results.jsonl` next to the selected baseline file to compare scores. For older runs without a results hash, keep the original `run.json` alongside the samples. If the samples are missing, do not match the baseline, or cannot be scored, the eval still runs without a baseline score. Each case delta requires a matching case ID and hash. The run delta also requires the same set of scored cases on both sides.
 
 ### Run it in CI
 
@@ -225,7 +225,7 @@ await runMcpEval({
 
 The summary and the dry run show the findings. Findings do not change the exit code.
 
-The eval also runs [is-mcp-ok](https://ismcpok.dev) on the raw `tools/list` and the server instructions, with every MCP client. Its findings come after yours, worst first: each has the tool, the code, such as `MCP0003`, a short message, and the fix. They are in the dry run, in `summary.md`, and in `report.findings`, with `code`, `severity`, and `fix` set. They are warnings, so they do not change the exit code, like your own findings. The token counts of `size.json` come from the same list, so they match `npx is-mcp-ok`.
+The eval also runs [is-mcp-ok](https://ismcpok.dev) on the raw `tools/list` and the server's initialization result. Its findings come after yours, worst first: each has a code such as `MCP0003`, a short message, a fix, and a tool name when applicable. They are in the dry run, in `summary.md`, and in `report.findings`, with `code`, `severity`, and `fix` set. Like your own findings, they do not change the exit code.
 
 A dry run fails with exit code `1` when a case names a tool that is not in the list, or an argument key that the tool's input schema rules out.
 

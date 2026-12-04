@@ -54,8 +54,8 @@ export interface McpEvalCaseScore {
 }
 
 export interface McpEvalScore {
-  /** The mean score of the scored cases. */
-  score: number
+  /** The mean score of the scored cases, or undefined when no case was scored. */
+  score: number | undefined
   lost: McpEvalLost
   cases: McpEvalCaseScore[]
   samples: McpEvalSampleScore[]
@@ -97,5 +97,5 @@ export function scoreMcpEvalRun(samples: McpEvalSavedSample[], budgets: McpEvalB
   }
   const cases = [...perCase].map(([id, rows]) => ({ id, score: 100 - mean(rows.map(sumLost)), lost: meanLost(rows) }))
   const lost = meanLost(cases.map(item => item.lost))
-  return { score: 100 - sumLost(lost), lost, cases, samples: scored }
+  return { score: cases.length ? 100 - sumLost(lost) : undefined, lost, cases, samples: scored }
 }
