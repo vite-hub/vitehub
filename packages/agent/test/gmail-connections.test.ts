@@ -49,7 +49,6 @@ async function fixture(rule: { read?: boolean, write?: readonly string[], approv
   const tools = async (active = runtime, name = "labeller") => {
     const capability = gmail({ operations: ["search", "read", "draft"] })
     if (typeof capability.tools !== "function") throw new Error("Missing Gmail tools")
-    // SAFETY: Gmail reads only these fields from the Invocation context.
     return await capability.tools({
       agentIdentity: createAgentEnvIdentity({ name }),
       capabilities: { connections: { runtime: () => active } },

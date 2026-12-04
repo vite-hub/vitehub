@@ -219,6 +219,19 @@ const billingPlugin = [
 const extension = (options: string[], imports: string[] = []) => ["import { extendAuth } from '@vite-hub/auth'", ...imports, "export default extendAuth({", ...options, "})"]
 
 describe("parts of the Auth Definition", () => {
+  it("keeps UUID generation when a layer adds a plugin field", () => {
+    const { rootDir, serverDirs, write } = createLayeredProject(["payments"])
+    write("server/auth.ts", definition(["  advanced: { database: { generateId: 'uuid' } },"]))
+    write("layers/payments/server/auth.extend.ts", extension([
+      "  plugins: [{ id: 'billing', schema: { user: { fields: { customerId: { type: 'string' } } } } }],",
+    ]))
+    const tables = resolveAuthViteConfig(undefined, rootDir, { serverDirs })?.tables
+    expect(tables).toEqual({
+      database: "default",
+      schema: { generateId: "uuid", additionalFields: { user: { customerId: { type: "string" } } } },
+    })
+  })
+
   it("does not scan unregistered plugin objects or known factory calls", () => {
     const { rootDir, serverDirs, write } = createLayeredProject(["payments"])
     write("server/auth.ts", definition(["  plugins: [admin()],"], ["import { admin } from 'better-auth/plugins'"]))

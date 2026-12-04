@@ -43,7 +43,6 @@ afterEach(() => {
 
 describe("Agent Invocation enforcement", () => {
   it("rejects an unknown enforcement value", () => {
-    // SAFETY: The test passes an invalid runtime value through the typed option.
     expect(() => defineAgentInvocations({ enforcement: "loose" as never, store: createMemoryAgentInvocationStore() }))
       .toThrow(expect.objectContaining({ code: "AGENT_R0624" }))
   })

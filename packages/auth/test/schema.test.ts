@@ -4,6 +4,7 @@ import { passkey } from "@better-auth/passkey"
 import { stripe } from "@better-auth/stripe"
 import { getAuthTables } from "better-auth/db"
 import { getTableName } from "drizzle-orm"
+import type { SQL } from "drizzle-orm"
 import { admin, anonymous, jwt, lastLoginMethod, organization, phoneNumber, twoFactor, username } from "better-auth/plugins"
 import Stripe from "stripe"
 import { PgDialect, getTableConfig as getPostgresTableConfig } from "drizzle-orm/pg-core"
@@ -14,6 +15,7 @@ import { describe, expect, it } from "vitest"
 
 import { authPluginSchemas, authPostgresSchema, authSqliteSchema, authTableSpecs, createAuthPostgresSchema, createAuthSqliteSchema, resolveAuthTableSpecs } from "../src/schema.ts"
 import { authTableNames } from "../src/table-names.ts"
+import { authSqlName } from "../src/table-specs.ts"
 import { assertAuthDatabaseNames } from "../src/database-schema-options.ts"
 
 import type { BetterAuthOptions } from "better-auth"
@@ -96,6 +98,26 @@ describe("Auth tables", () => {
       expect(dialect.codecs.apply(postgres, "normalize", String(counter))).toBe(counter)
       expect(sqlite.mapFromDriverValue(counter)).toBe(counter)
     }
+  })
+
+  it("makes each Postgres ID and each reference to one `uuid` for `generateId: \"uuid\"`, as Better Auth's schema generator does", () => {
+    const options = { generateId: "uuid", plugins: ["admin", "apiKey", "stripe", "twoFactor"] } as const
+    const specs = resolveAuthTableSpecs(options)
+    const postgres = createAuthPostgresSchema(options)
+    const sqlite = createAuthSqliteSchema(options)
+    for (const [model, spec] of Object.entries(specs)) {
+      const columns = Object.fromEntries(getPostgresTableConfig(postgres[model as keyof typeof postgres]).columns.map(column => [column.name, column]))
+      expect(columns.id).toMatchObject({ primary: true, hasDefault: true })
+      expect(new PgDialect().sqlToQuery(columns.id!.default as SQL).sql, model).toBe("gen_random_uuid()")
+      const expected = Object.fromEntries([["id", "uuid"], ...Object.entries(spec.fields).filter(([, field]) => field.type === "string").map(([key, field]) => [authSqlName(key), field.references?.field === "id" ? "uuid" : "text"])])
+      expect(Object.fromEntries(Object.keys(expected).map(name => [name, columns[name]!.getSQLType()])), model).toEqual(expected)
+      expect(getSqliteTableConfig(sqlite[model as keyof typeof sqlite]).columns.filter(column => column.name === "id" || column.name.endsWith("_id")).map(column => column.getSQLType()), model).not.toContain("uuid")
+    }
+    expect(postgres.session.userId.getSQLType()).toBe("uuid")
+    expect(postgres.twoFactor.userId.getSQLType()).toBe("uuid")
+    expect(postgres.oauthAccessToken.refreshId.getSQLType()).toBe("uuid")
+    expect(postgres.oauthAccessToken.clientId.getSQLType()).toBe("text")
+    expect(authPostgresSchema.user.id.getSQLType()).toBe("text")
   })
 
   it("stores monthly API-key durations as JavaScript numbers in both dialects", () => {

@@ -531,10 +531,14 @@ function assertAuthDatabasePlacement(options: Expression, body: ObjectExpression
     const unconditional = options.body.body.some(statement => statement.type === "ReturnStatement" && statement.argument && unwrapExpression(statement.argument) === body)
     if (returns !== 1 || !unconditional) throw authDatabasePlacementError()
   }
+  assertAuthDatabaseIdStrategy(readAuthGenerateId(body))
+}
+
+function readAuthGenerateId(body: ObjectExpression | undefined): unknown {
   const advanced = objectLiteral(readObjectPropertyValue(body, "advanced"))
   const database = objectLiteral(readObjectPropertyValue(advanced, "database"))
   const generateId = readObjectPropertyValue(database, "generateId")
-  if (generateId) assertAuthDatabaseIdStrategy(staticValue(generateId))
+  return generateId && staticValue(generateId)
 }
 
 function readStaticStringProperty(body: ObjectExpression | undefined, property: string, label: string): string | undefined {
@@ -790,7 +794,7 @@ function readAuthTablesConfig(definition: DefinitionObjectBody, extensions: read
     ...staticOptionFieldDeclarations(source, rootDir),
     ...source.pluginFields.flatMap(written => written.fields.flatMap(({ model, field, attributes }) => attributes ? [{ model, field, file: file(written), attributes }] : [])),
   ]), (left, right) => differentFieldAttributes(left, right).filter(key => left[key] !== dynamic && right[key] !== dynamic))
-  const additionalFields = mergeFieldDeclarations(sources.flatMap(source => [
+  const mergedFields = mergeFieldDeclarations(sources.flatMap(source => [
     ...Object.entries(source.additionalFields ?? {}).flatMap(([model, fields]) => Object.entries(fields).map(([field, attributes]) => ({ model, field, file: file(source), attributes }))),
     ...source.pluginFields.flatMap(written => written.fields.flatMap(({ model, field, spec }) => spec ? [{ model, field, file: file(written), attributes: spec }] : [])),
   ]))
@@ -805,14 +809,16 @@ function readAuthTablesConfig(definition: DefinitionObjectBody, extensions: read
       if (attributes.length) throw authErrorDiagnostics.AUTH_PLUGIN_SCHEMA_UNREADABLE({ plugin: written.plugin, file: file(written), detail: `${model}.${field} cannot change existing column attributes: ${attributes.join(", ")}` })
     }
   }
-  const schema: AuthSchemaOptions = { ...(plugins.length ? { plugins } : {}), ...(Object.keys(additionalFields).length ? { additionalFields } : {}) }
+  const additionalFields = Object.keys(mergedFields).length ? mergedFields : undefined
+  const uuidIds = readAuthGenerateId(body) === "uuid"
+  const schema: AuthSchemaOptions = { ...(plugins.length ? { plugins } : {}), ...(additionalFields ? { additionalFields } : {}), ...(uuidIds ? { generateId: "uuid" } : {}) }
   // Report a field that a plugin or a core table already has with another type now, not when the schema loads.
   const specs = resolveAuthTableSpecs(schema)
   for (const written of sources.flatMap(source => source.pluginFields)) {
     const missing = written.fields.filter(({ model, field }) => Object.hasOwn(specs, model) && !Object.hasOwn(specs[model]!.fields, field)).map(({ model, field }) => `${model}.${field}`)
     if (missing.length) throw authErrorDiagnostics.AUTH_PLUGIN_FIELD_NOT_IN_SCHEMA({ plugin: written.plugin, file: file(written), fields: missing })
   }
-  return Object.keys(schema).length ? { database: name, schema } : { database: name }
+  return plugins.length || additionalFields || uuidIds ? { database: name, schema } : { database: name }
 }
 
 function assertAppKeepsLayerTables(app: { handler: string, tables: ResolvedAuthViteConfig["tables"] }, serverDirs: readonly string[] | undefined, scan: ScanContext): void {

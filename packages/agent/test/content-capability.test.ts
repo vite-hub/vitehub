@@ -89,7 +89,6 @@ async function tools(
   primitives: Record<string, unknown> = { auth },
 ): Promise<Record<string, AgentToolDefinition>> {
   if (!(capability.tools instanceof Function)) throw new Error("content() must resolve tools from the Invocation context")
-  // SAFETY: The Content tools read only the fields that this context sets.
   return await capability.tools({
     invoker: actor,
     agentIdentity: { name: "editor" },
@@ -841,7 +840,6 @@ describe("content capability with the Actor of a chat", () => {
       driver: { run: (context) => { actor = context.invoker; return "ok" } },
       invoker: signedIn,
     })
-    // SAFETY: The generated route accepts every Agent Definition that defineAgent() returns.
     const response = await createChannelChatRouteHandler(agent as never)(new Request("https://example.com/_vitehub/agents/editor/chat", {
       body: JSON.stringify({ messages: [{ id: "message-1", parts: [{ text: "Draft a post.", type: "text" }], role: "user" }] }),
       headers,

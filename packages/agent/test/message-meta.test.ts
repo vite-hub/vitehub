@@ -113,12 +113,10 @@ describe("Agent message metadata", () => {
     const validate = vi.fn(() => ({ issues: [{ message: "metadata must be an object" }] }))
     const agent = defineAgent({
       driver: { run: () => "unreachable" },
-      // SAFETY: this deliberately incomplete schema tests runtime validation of untyped definitions.
       messages: { meta: { "~standard": { validate } } as never },
     })
 
     await expect(runAgentInline(agent, runtime(), {
-      // SAFETY: explicit null is outside the typed contract and is the boundary case under test.
       context: { channel: { meta: null } } as never,
     })).rejects.toThrow("Invalid agent channel metadata")
     expect(validate).toHaveBeenCalledWith(null)
@@ -127,7 +125,6 @@ describe("Agent message metadata", () => {
   it("rejects schemas that transform metadata to a non-object", async () => {
     const agent = defineAgent({
       driver: { run: () => "unreachable" },
-      // SAFETY: this deliberately invalid output schema tests the runtime object-output guard.
       messages: { meta: { "~standard": { validate: () => ({ value: "invalid" }) } } as never },
     })
 
@@ -383,7 +380,6 @@ describe("Agent message metadata", () => {
       messages: {
         meta: {
           "~standard": {
-            // SAFETY: this schema's contract requires a Date and the test supplies one before portability.
             validate: (input: unknown) => ({ value: { sentAt: (input as { sentAt: Date }).sentAt.toISOString() } }),
             vendor: "vitehub-test",
             version: 1,
