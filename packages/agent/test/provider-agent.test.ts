@@ -1569,7 +1569,19 @@ describe("Provider Agent Driver", () => {
     }
   })
 
-  describe("isolated Codex runs", () => {
+  it("rejects local isolated Codex on Windows before starting the runtime", async () => {
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32")
+    try {
+      await expect(createProviderAgentAdapter({ provider: "codex", isolated: true }).generate(context("windows-isolation") as never))
+        .rejects.toMatchObject({ code: "AGENT_CODEX_ISOLATION_WINDOWS" })
+      expect(createProviderRuntime).not.toHaveBeenCalled()
+    }
+    finally {
+      platform.mockRestore()
+    }
+  })
+
+  describe.skipIf(process.platform === "win32")("isolated Codex runs", () => {
     const isolatedArgs = [
       ...["plugins", "remote_plugin", "apps", "browser_use", "computer_use", "image_generation"].map(feature => codexConfigArg(`features.${feature}`, "false")),
       codexConfigArg("skills.bundled.enabled", "false"),
@@ -1603,6 +1615,12 @@ describe("Provider Agent Driver", () => {
       expect(settings.homePath).toBe(environment.CODEX_HOME)
       expect(homeMode).toBe(0o700)
       for (const arg of isolatedArgs) expect(String(settings.launchArgs)).toContain(arg)
+    })
+
+    it.each(['--enable "plugins"', "--enable=apps"])("rejects conflicting feature arguments: %s", async (launchArgs) => {
+      await expect(createProviderAgentAdapter({ provider: "codex", isolated: true, providerSettings: { launchArgs } }).generate(context("conflicting-feature") as never))
+        .rejects.toMatchObject({ code: "AGENT_CODEX_ISOLATION_LAUNCH_ARGS" })
+      expect(createProviderRuntime).not.toHaveBeenCalled()
     })
 
     it("keeps the host Home and features without isolated", async () => {

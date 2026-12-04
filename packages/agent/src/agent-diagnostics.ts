@@ -4303,6 +4303,14 @@ const agentDiagnosticHandles = defineDiagnostics({
           : "Interrupted chat recovery no longer owns this record.",
       fix: "Nothing to change when it happens once: another server instance recovers the same chat. If it repeats, check that the Agent State can take and keep locks.",
     },
+    AGENT_CODEX_ISOLATION_LAUNCH_ARGS: {
+      why: "[vitehub] Codex launch arguments conflict with isolated mode.",
+      fix: "Remove feature flags that turn on isolated features, unclosed quotes, trailing backslashes, or the end-of-options marker from the launch arguments.",
+    },
+    AGENT_CODEX_ISOLATION_WINDOWS: {
+      why: "[vitehub] Isolated Codex runs cannot hide the Windows user profile from Codex.",
+      fix: "Run the isolated Codex Driver on Linux or macOS, or use a Sandbox.",
+    },
     AGENT_CONFIGURED_OPTIONS_INVALID: {
       why: "[vitehub] A configured Agent requires only options defaults and a configure callback.",
       fix: "Pass only `options` (an object), `configure` (a function), and an optional `configKey` to `defineAgent({ options, configure })`.",
