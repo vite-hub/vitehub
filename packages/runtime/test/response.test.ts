@@ -230,6 +230,26 @@ describe("durable Response representation", () => {
 })
 
 describe("toResponse with a Response from another Fetch implementation", () => {
+  it("preserves a buffered node-fetch style body without reading it eagerly", async () => {
+    const body = NodeBuffer.from([0, 127, 255])
+    const arrayBuffer = vi.fn(async () => Uint8Array.from(body).buffer)
+    const foreign = { [Symbol.toStringTag]: "Response", status: 200, headers: new Headers(), body, arrayBuffer }
+    const response = toResponse(foreign)
+    expect(arrayBuffer).not.toHaveBeenCalled()
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(Uint8Array.from(body))
+    expect(arrayBuffer).toHaveBeenCalledOnce()
+  })
+
+  it("discards an unread buffered foreign body without reading it", async () => {
+    const body = NodeBuffer.from("done")
+    const arrayBuffer = vi.fn(async () => Uint8Array.from(body).buffer)
+    const foreign = { [Symbol.toStringTag]: "Response", status: 200, headers: new Headers(), body, arrayBuffer }
+    const stream = toResponse(foreign).body
+    expect(stream).toBeInstanceOf(ReadableStream)
+    await stream?.cancel()
+    expect(arrayBuffer).not.toHaveBeenCalled()
+  })
+
   it("copies a node-fetch style Response with a Node stream body into a native Response", async () => {
     const nodeFetchStandIn = { [Symbol.toStringTag]: "Response", status: 201, statusText: "Created", headers: new Headers({ "x-job": "1" }), body: Readable.from([NodeBuffer.from("do"), "ne"]) }
     const response = toResponse(nodeFetchStandIn)

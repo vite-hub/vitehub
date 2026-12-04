@@ -128,10 +128,20 @@ function webBodyFromIterable(body: AsyncIterable<Uint8Array | string>): Readable
   }, { highWaterMark: 0 })
 }
 
-function copyResponseWithNodeStreamBody(response: Response): Response {
+function normalizedForeignBody(response: Response): ReadableStream<Uint8Array> | null {
+  if (response.status === 204 || response.status === 205 || response.status === 304) return null
   const body: unknown = response.body
-  const nullBody = response.status === 204 || response.status === 205 || response.status === 304
-  return new Response(!nullBody && isAsyncIterable(body) ? webBodyFromIterable(body) : null, {
+  if (isAsyncIterable(body)) return webBodyFromIterable(body)
+  if (body == null || typeof response.arrayBuffer !== "function") return null
+  return webBodyFromIterable({
+    async *[Symbol.asyncIterator]() {
+      yield new Uint8Array(await response.arrayBuffer())
+    },
+  })
+}
+
+function copyForeignResponse(response: Response): Response {
+  return new Response(normalizedForeignBody(response), {
     status: response.status,
     statusText: response.statusText,
     headers: response.headers,
@@ -147,7 +157,7 @@ function copyResponseWithNodeStreamBody(response: Response): Response {
  * - Any other `Error` answers 500 with `RUNTIME_HIDDEN_ERROR`, because its message can hold server details.
  */
 export function toResponse(value: unknown): Response {
-  if (isResponse(value)) return hasWebBody(value) ? value : copyResponseWithNodeStreamBody(value)
+  if (isResponse(value)) return hasWebBody(value) ? value : copyForeignResponse(value)
   if (isNativeError(value)) return errorResponse(value)
   if (value === undefined) return new Response(null, { status: 204 })
   if (typeof value === "string" || value instanceof Blob || isArrayBufferValue(value) || ArrayBuffer.isView(value)) {
