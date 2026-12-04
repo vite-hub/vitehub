@@ -7,6 +7,8 @@ import { evalite } from "evalite"
 
 import {
   defineAgent,
+  type AgentCapabilitiesInput,
+  type AgentCapabilitiesList,
   type AgentFinishExtensions,
   type AgentInput,
   type AgentModelInput,
@@ -15,6 +17,7 @@ import {
   type AgentRuntimeConfig,
   type AgentSettings,
   type AgentToolStep,
+  type CodexReasoningEffort,
   type MaybePromise,
   type WorkspaceAgentDefinition,
   type WorkspaceAgentOptions,
@@ -74,9 +77,20 @@ export interface AgentEvalScenario<CALL_OPTIONS = never> {
 }
 
 export interface AgentEvalVariant {
+  /**
+   * Changes the Capabilities of the Agent for this variant. The function receives the Agent's Capabilities and
+   * returns the list to use, for example without the `mcp` Capability or with a `skills()` Capability added.
+   * When the Agent resolves its Capabilities per Invocation, the function receives the resolved list.
+   */
+  capabilities?: (base: AgentCapabilitiesList) => AgentCapabilitiesList
   instructions?: string | string[]
   model?: AgentModelInput
   name: string
+  /**
+   * The reasoning effort of the model. A model-backed Driver sends it as the AI SDK 7 `reasoning` call setting,
+   * and a Codex Driver as `reasoningEffort`. Other provider Drivers do not support it.
+   */
+  reasoningEffort?: CodexReasoningEffort
 }
 
 export interface AgentEvalTestContext<CALL_OPTIONS = never> {
@@ -157,8 +171,12 @@ function isWorkspaceAgentDefinition(value: unknown): value is WorkspaceAgentDefi
     && (value as { __vitehubWorkspaceAgent?: unknown }).__vitehubWorkspaceAgent === true
 }
 
+function changesDriver(variant: AgentEvalVariant): boolean {
+  return variant.instructions !== undefined || variant.model !== undefined || variant.reasoningEffort !== undefined
+}
+
 function isVariantOverride(variant: AgentEvalVariant): boolean {
-  return variant.instructions !== undefined || variant.model !== undefined
+  return changesDriver(variant) || variant.capabilities !== undefined
 }
 
 function providerVariantModel(model: AgentModelInput): string {
@@ -173,17 +191,52 @@ function applyVariantToExplicitDriver(
   variant: AgentEvalVariant,
 ): Record<string, unknown> {
   if (!isRuntimeRecord(driver)) {
-    throw agentDiagnostics.AGENT_R0403({ message: "[vitehub] Agent Evaluation variants with model or instructions require a model-backed Agent Driver." })
+    throw agentDiagnostics.AGENT_R0403({ message: "[vitehub] Agent Evaluation variants with model, instructions, or reasoningEffort require a model-backed Agent Driver." })
   }
-  if ("model" in driver || isProviderHarness(driver.kind)) {
-    const provider = isProviderHarness(driver.kind)
-    return {
-      ...driver,
-      ...(variant.instructions !== undefined ? { instructions: variant.instructions } : {}),
-      ...(variant.model !== undefined ? { model: provider ? providerVariantModel(variant.model) : variant.model } : {}),
-    }
+  const provider = isProviderHarness(driver.kind)
+  if (!("model" in driver) && !provider) {
+    throw agentDiagnostics.AGENT_R0404({ message: "[vitehub] Agent Evaluation variants with model, instructions, or reasoningEffort require a model-backed Agent Driver." })
   }
-  throw agentDiagnostics.AGENT_R0404({ message: "[vitehub] Agent Evaluation variants with model or instructions require a model-backed Agent Driver." })
+  if (variant.reasoningEffort !== undefined && provider && driver.kind !== "codex") {
+    throw agentDiagnostics.AGENT_EVAL_VARIANT_REASONING_UNSUPPORTED({ driver: String(driver.kind), variant: variant.name })
+  }
+  return {
+    ...driver,
+    ...(variant.instructions !== undefined ? { instructions: variant.instructions } : {}),
+    ...(variant.model !== undefined ? { model: provider ? providerVariantModel(variant.model) : variant.model } : {}),
+    ...(variant.reasoningEffort !== undefined
+      ? provider
+        ? { reasoningEffort: variant.reasoningEffort }
+        : { execution: withReasoningCallSetting(driver.execution, variant.reasoningEffort) }
+      : {}),
+  }
+}
+
+function withReasoningCallSetting(execution: unknown, reasoning: string): Record<string, unknown> {
+  const current = isRuntimeRecord(execution) ? execution : {}
+  const callSettings = isRuntimeRecord(current.callSettings) ? current.callSettings : {}
+  return { ...current, callSettings: { ...callSettings, reasoning } }
+}
+
+function applyVariantCapabilities(
+  base: AgentCapabilitiesInput | undefined,
+  change: NonNullable<AgentEvalVariant["capabilities"]>,
+): AgentCapabilitiesInput {
+  if (typeof base === "function") return async context => change(await base(context))
+  return change(base ?? [])
+}
+
+function applyVariantSettings(
+  options: { capabilities?: unknown, driver?: unknown },
+  variant: AgentEvalVariant,
+): Record<string, unknown> {
+  // SAFETY: defineAgent() validated these Capabilities, so they are a list or a resolver of the Agent.
+  const capabilities = options.capabilities as AgentCapabilitiesInput | undefined
+  return {
+    ...options,
+    ...(changesDriver(variant) ? { driver: applyVariantToExplicitDriver(options.driver, variant) } : {}),
+    ...(variant.capabilities ? { capabilities: applyVariantCapabilities(capabilities, variant.capabilities) } : {}),
+  }
 }
 
 function resolveEvalNameFromFile(caller: string): string {
@@ -285,23 +338,16 @@ function applyVariant<TRuntimeConfig extends AgentRuntimeConfig>(
   if (!isVariantOverride(variant)) return agent
   const settings = (agent as { __vitehubAgentSettings?: AgentSettings<TRuntimeConfig> }).__vitehubAgentSettings
   if (settings) {
-    // SAFETY: Variant application preserves the validated Agent and driver contracts while replacing only supported driver settings.
-    return defineAgent<TRuntimeConfig>({
-      ...settings,
-      driver: applyVariantToExplicitDriver(settings.driver, variant) as never,
-    } as never)
+    // SAFETY: Variant application preserves the validated Agent and driver contracts while replacing only supported driver settings and Capabilities.
+    return defineAgent<TRuntimeConfig>(applyVariantSettings(settings, variant) as never)
   }
   if (!isWorkspaceAgentDefinition(agent)) {
-    throw agentDiagnostics.AGENT_R0408({ message: "[vitehub] Agent Evaluation variants with model or instructions require an Agent Definition created with defineAgent(...)." })
+    throw agentDiagnostics.AGENT_R0408({ message: "[vitehub] Agent Evaluation variants with model, instructions, capabilities, or reasoningEffort require an Agent Definition created with defineAgent(...)." })
   }
 
   const options = agent.__vitehubWorkspaceAgentOptions as WorkspaceAgentOptions<TRuntimeConfig>
-  const driver = (options as { driver?: unknown }).driver
-  // SAFETY: These validated Workspace Agent options keep their workspace and runtime contracts; variant application changes only supported driver settings.
-  return defineAgent<TRuntimeConfig>({
-    ...options,
-    driver: applyVariantToExplicitDriver(driver, variant) as never,
-  } as never)
+  // SAFETY: These validated Workspace Agent options keep their workspace and runtime contracts; variant application changes only supported driver settings and Capabilities.
+  return defineAgent<TRuntimeConfig>(applyVariantSettings(options, variant) as never)
 }
 
 function normalizeScenarios<CALL_OPTIONS>(

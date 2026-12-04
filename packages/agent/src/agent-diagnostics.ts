@@ -444,6 +444,7 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_DISPATCH_ITEM_ORDER_INVALID",
   "AGENT_DISPATCH_QUEUE_OWNERSHIP_INVALID",
   "AGENT_DRAIN_MS_INVALID",
+  "AGENT_EVAL_VARIANT_REASONING_UNSUPPORTED",
   "AGENT_EXTENDS_INVALID",
   "AGENT_EXTERNAL_DRIVER_RUNTIME",
   "AGENT_INSTRUCTIONS_EXTEND_INVALID",
@@ -1951,11 +1952,11 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_R0403: {
       ...dynamicError,
-      fix: "Give the Agent a model-backed Driver, such as driver: { model }, or remove model and instructions from the Agent Evaluation variant.",
+      fix: "Give the Agent a model-backed Driver, such as driver: { model }, or remove model, instructions, and reasoningEffort from the Agent Evaluation variant.",
     },
     AGENT_R0404: {
       ...dynamicError,
-      fix: "Give the Agent a model-backed Driver, such as driver: { model }, or remove model and instructions from the Agent Evaluation variant.",
+      fix: "Give the Agent a model-backed Driver, such as driver: { model }, or remove model, instructions, and reasoningEffort from the Agent Evaluation variant.",
     },
     AGENT_R0406: {
       ...dynamicError,
@@ -1967,7 +1968,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_R0408: {
       ...dynamicError,
-      fix: "Create the Agent with defineAgent(), or remove model and instructions from the Agent Evaluation variant.",
+      fix: "Create the Agent with defineAgent(), or remove model, instructions, capabilities, and reasoningEffort from the Agent Evaluation variant.",
     },
     AGENT_R0409: {
       ...dynamicError,
@@ -4453,6 +4454,10 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_EVAL_CHECKLIST_INVALID: {
       why: "[vitehub] checklistJudge() requires at least one check, and each check id must be unique.",
       fix: "Give checklistJudge() at least one check, and give each check a different id.",
+    },
+    AGENT_EVAL_VARIANT_REASONING_UNSUPPORTED: {
+      why: ({ driver, variant }: { driver: string, variant: string }) => `[vitehub] Agent Evaluation variant "${variant}" sets reasoningEffort, but the ${driver} Driver has no reasoning effort setting.`,
+      fix: "Remove `reasoningEffort` from the variant, or run the variant on a model-backed Driver or a Codex Driver.",
     },
     AGENT_EXECUTION_BUDGET_AI_SDK_UNSUPPORTED: {
       why: "[vitehub] Execution budgets require AI SDK wrapLanguageModel support.",
