@@ -1,5 +1,5 @@
 ---
-description: "Fix KV_INVALID_KEY in ViteHub. The key is empty or has a . or .. segment. Use a key with at least one plain segment, such as users:alice."
+description: "Fix KV_INVALID_KEY in ViteHub. The key is empty, has a . or .. segment, or has a NUL character. Use a key with at least one plain segment, such as users:alice."
 seo.title: "KV_INVALID_KEY: Empty keys and dot segments"
 ---
 
@@ -7,11 +7,11 @@ A keyed `kv` call, such as `kv.get()` or `kv.set()`, returns `KV_INVALID_KEY`.
 
 ## Why it happens
 
-The key is empty, such as `''` or `':'`, or has a `.` or `..` segment, such as `'a/../b'`. Both `/` and `:` separate segments. Every store rejects these keys, so KV returns this code before any provider call.
+The key is empty, such as `''` or `':'`, has a `.` or `..` segment, such as `'a/../b'`, or has a NUL character (`\u0000`). Both `/` and `:` separate segments. Every store rejects these keys or stores another key: `fs-lite` and Postgres reject a NUL character, and SQLite cuts the key at it. KV returns this code before any provider call.
 
 ## Fix it
 
-Use a key such as `users:alice`. For request text, use `` `users:id-${encodeURIComponent(text)}` ``. The `id-` prefix keeps the last segment valid even when `text` is empty, `.` or `..`.
+Use a key such as `users:alice`. For request text, use `` `users:id-${encodeURIComponent(text)}` ``. The `id-` prefix keeps the last segment valid even when `text` is empty, `.` or `..`, and `encodeURIComponent()` writes a NUL character as `%00`.
 
 ## Migrate keys before you upgrade
 

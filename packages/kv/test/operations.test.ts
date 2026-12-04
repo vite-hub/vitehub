@@ -72,6 +72,12 @@ describe("kv operations", () => {
     })
   })
 
+  it("returns KV_INVALID_KEY for a key with a NUL character before the store sees it", async () => {
+    const [error] = await kv.set("x\u0000y", "v")
+    expect(error?.code).toBe("KV_INVALID_KEY")
+    expect(await kv.has("x")).toEqual([undefined, false])
+  })
+
   it.each(["get", "has", "set", "delete"] as const)("passes empty keys through the %s runtime operation", async operation => {
     const get = vi.spyOn(kv, "get").mockResolvedValue([undefined, "empty key"])
     const has = vi.spyOn(kv, "has").mockResolvedValue([undefined, true])

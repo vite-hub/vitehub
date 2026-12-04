@@ -17,7 +17,7 @@ export function kvClearOptionsError(options: unknown): ResultError<"KV_INVALID_C
 }
 
 /**
- * `KV_INVALID_KEY` for the first string key that is empty or has a `.` or `..` segment, which every store rejects.
+ * `KV_INVALID_KEY` for the first string key that is empty, has a `.` or `..` segment, or has a NUL character, which a store rejects or cuts.
  * A value that is not a list of keys passes, so the store reports its own batch error.
  */
 export function kvInvalidKeyError(keys: unknown): ResultError<"KV_INVALID_KEY"> | undefined {
@@ -25,7 +25,7 @@ export function kvInvalidKeyError(keys: unknown): ResultError<"KV_INVALID_KEY"> 
   for (const key of keys) {
     if (typeof key !== "string") continue
     const normalized = normalizeKey(key)
-    if (!normalized || normalized.split(":").some(segment => segment === "." || segment === "..")) return kvErrorDiagnostics.KV_INVALID_KEY({ key })
+    if (!normalized || normalized.includes("\u0000") || normalized.split(":").some(segment => segment === "." || segment === "..")) return kvErrorDiagnostics.KV_INVALID_KEY({ key })
   }
 }
 
