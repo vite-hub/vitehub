@@ -110,6 +110,10 @@ export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Pass `maxFiles` as a whole number of 1 or more, such as `blob.handleUpload(event, { maxFiles: 5 })`, or omit it to accept any number of files.",
     },
     // Config errors
+    BLOB_STORES_SHARE_LOCATION: {
+      why: ({ left, location, right }: { left: string, location: string, right: string }) => `The Blob stores "${left}" and "${right}" use the same storage: ${location}. Each store reads, lists, and serves the objects of the other.`,
+      fix: "Give each store of `blob.stores` its own storage: another `base` folder that is not inside the folder of another `fs` store, another R2 `binding` and `bucketName`, another bucket or container, or another Vercel Blob store with its own token. Or remove one of the two stores and use one store for both.",
+    },
     BLOB_UNKNOWN_STORE_OPTION: {
       why: ({ driver, key, path }: { drivers: readonly string[], driver?: string, key: string, path: string }) => driver
         ? `\`${path}.${key}\` is not an option of the \`${driver}\` Blob driver.`
