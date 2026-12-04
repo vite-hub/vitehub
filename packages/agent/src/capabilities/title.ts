@@ -181,7 +181,6 @@ function isObjectLike(value: unknown): value is object {
 }
 
 function hasTitleApplied(value: unknown): boolean {
-  // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
   return isObjectLike(value) && (value as TitleApplied)[titleApplied] === true
 }
 
@@ -307,7 +306,6 @@ async function resolveTemplateVariables(options: TitleOptions, input: TitleTempl
   const variables: Record<string, unknown> = {}
   for (const [name, value] of Object.entries(options.variables || {})) {
     variables[name] = typeof value === "function"
-      // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
       ? await (value as (input: TitleTemplateInput) => MaybePromise<unknown>)(input)
       : value
   }
@@ -420,23 +418,19 @@ async function generateTitleWithDriver(
     throw agentDiagnostics.AGENT_R0495({ message: "[vitehub] title({ driver }) requires a Driver that runs in the app. An \"external\" Driver runs outside it." })
   }
   if (driver.kind === "run") {
-    // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
     return await titleResultText(context, await driver.run(titleRunContext(context, input, prompt) as never))
   }
   const runContext = titleAdapterRunContext(context, input, prompt)
   if (driver.kind === "provider") {
     const { createProviderAgentAdapter } = await driver.runtime()
-    // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
     return await titleResultText(context, await createProviderAgentAdapter(driver).generate(runContext as never))
   }
   const { createAiSdkAdapter } = await import("../ai-sdk.ts")
-  // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
   return await titleResultText(context, await createAiSdkAdapter({
     execution: driver.execution,
     gateway: driver.gateway,
     instructions: options.instructions ?? driver.instructions,
     model: driver.model,
-  // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
   } as never).generate(runContext as never))
 }
 
@@ -552,9 +546,7 @@ async function generateTitle(context: AgentCapabilityRuntimeContext, options: Ti
       const prompt = await raceTimeout(renderTitleTemplate(options, timedTemplateInput))
       const { generateText } = await loadAiSdk()
       const result = await raceTimeout(generateText(options.instructions
-        // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
         ? { abortSignal, instructions: options.instructions, model: model as never, prompt }
-        // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
         : { abortSignal, model: model as never, prompt }))
       recordAuxiliaryUsage(context.context, await resolveAgentUsageRecord(result))
       return cleanGeneratedTitle(result.text, maxLength, fallback)
@@ -576,9 +568,7 @@ function withTitleParallel<T>(
   fallback?: StreamFallback<T>,
   isFailureTerminal: (value: T) => boolean = () => false,
 ): AsyncIterable<T> {
-  // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
   if (typeof (result as ReadableStream<T>).pipeThrough === "function") {
-    // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
     return withTitleReadableStreamParallel(result as ReadableStream<T>, title, renderTitle, getText, isTerminal, fallback, { isFailureTerminal })
   }
   const iterable = (async function* () {
@@ -589,20 +579,16 @@ function withTitleParallel<T>(
     const deferredTitle = typeof title === "function" ? title : undefined
     const eagerTitle = typeof title === "function" ? undefined : title
     const titleNext = eagerTitle
-      // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
       ?.then(value => ({ title: value, type: "title" as const }))
-      // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
       .catch(() => ({ title: undefined, type: "title" as const }))
 
     try {
       while (true) {
         const next = titlePending && titleNext
           ? await Promise.race([
-              // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
               streamNext.then(value => ({ type: "stream" as const, value })),
               titleNext,
             ])
-          // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
           : { type: "stream" as const, value: await streamNext }
 
         if (next.type === "title") {
@@ -654,9 +640,7 @@ function withTitleParallel<T>(
         const resolvedTitle = titleNext
           ? await titleNext
           : await deferredTitle!(text)
-              // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
               .then(value => ({ title: value, type: "title" as const }))
-              // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
               .catch(() => ({ title: undefined, type: "title" as const }))
         if (typeof resolvedTitle.title === "string") {
           yield renderTitle(resolvedTitle.title)
@@ -694,9 +678,7 @@ function withTitleReadableStreamParallel<T>(
   const deferredTitle = typeof title === "function" ? title : undefined
   const eagerTitle = typeof title === "function" ? undefined : title
   const titleNext = eagerTitle
-    // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
     ?.then(value => ({ title: value, type: "title" as const }))
-    // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
     .catch(() => ({ title: undefined, type: "title" as const }))
   const releaseReader = () => {
     if (closed) return
@@ -750,7 +732,6 @@ function withTitleReadableStreamParallel<T>(
             titlePending = false
             if (cancelled) return
             if (typeof resolvedTitle === "string") controller.enqueue(renderTitle(resolvedTitle))
-            // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
             if (fallbackTerminal.emit) controller.enqueue(fallbackTerminal.value as T)
             fallbackTerminal = undefined
             controller.close()
@@ -761,11 +742,9 @@ function withTitleReadableStreamParallel<T>(
           streamNext ??= reader.read()
           const next = streamStarted && titlePending && titleNext
             ? await Promise.race([
-                // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
                 streamNext.then(value => ({ type: "stream" as const, value })),
                 titleNext,
               ])
-            // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
             : { type: "stream" as const, value: await streamNext }
 
           if (cancelled) return
@@ -850,9 +829,7 @@ function withTitleReadableStreamParallel<T>(
             const resolvedTitle = titleNext
               ? await titleNext
               : await deferredTitle!(text)
-                  // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
                   .then(value => ({ title: value, type: "title" as const }))
-                  // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
                   .catch(() => ({ title: undefined, type: "title" as const }))
             titlePending = false
             if (cancelled) return
@@ -882,7 +859,6 @@ function statefulTextDelta(): (value: unknown) => string {
   let explicitTextPhaseSeen = false
   return (value) => {
     if (value && typeof value === "object") {
-      // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
       const chunk = value as Record<string, unknown>
       if ((chunk.type === "text" || chunk.type === "text-delta" || chunk.type === "text-start") && chunk.phase !== undefined) {
         explicitTextPhaseSeen = true
@@ -956,20 +932,15 @@ function isAsyncIterable(value: unknown): value is AsyncIterable<StreamEvent> {
   return !!value
     && typeof value === "object"
     && Symbol.asyncIterator in value
-    // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
     && typeof (value as { [Symbol.asyncIterator]?: unknown })[Symbol.asyncIterator] === "function"
 }
 
 function isStreamTextResult(value: unknown): value is { fullStream?: AsyncIterable<unknown>, stream?: AsyncIterable<unknown>, textStream?: AsyncIterable<string>, toUIMessageStream?: ToUIMessageStream } {
   return !!value && typeof value === "object"
     && (
-      // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
       isAsyncIterable((value as { stream?: unknown }).stream)
-      // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
       || isAsyncIterable((value as { fullStream?: unknown }).fullStream)
-      // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
       || isAsyncIterable((value as { textStream?: unknown }).textStream)
-      // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
       || typeof (value as { toUIMessageStream?: unknown }).toUIMessageStream === "function"
     )
 }
@@ -1104,7 +1075,6 @@ export function title<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
       }
     },
     output(context) {
-      // SAFETY: The invocation runtime supplies the normalized enclosing driver.
       const driver = (context.definitionDriver ?? context.agentDriver) as NormalizedAgentDriver | undefined
       if (!options.execute && !options.driver && (options.model === undefined || typeof options.model === "string")
         && driver?.kind === "provider" && driver.provider !== "codex" && options.reasoningEffort !== undefined) {
@@ -1181,7 +1151,6 @@ export function title<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
           titleClaimed = attempt.deliver
           try {
             publishInspection(context, "Generating")
-            // SAFETY: Title Capability normalization establishes the asserted delivery and stream contract.
             const resolvedTitle = await generateTitle(context, options as TitleOptions, input)
             if (resolvedTitle === skippedTitleGeneration) {
               publishInspection(context, "Skipped")

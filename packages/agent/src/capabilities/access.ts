@@ -347,7 +347,6 @@ function isAccessMetadata(value: unknown): value is AccessCapabilityMetadata {
   if (!isRecord(value) || value.kind !== "access" || !isRecord(value.access)) {
     return false
   }
-  // SAFETY: capability metadata is constructed by access() with this options shape.
   return true
 }
 
@@ -440,7 +439,6 @@ export function access(options: AccessCapabilityOptions): AgentCapabilityDefinit
       const workspaceForScope = hasSourceResolvers ? sourceResolution.workspace : context.workspace
       const scopedWorkspace = finalScope.all
         ? workspaceForScope
-        // SAFETY: Access scope normalization establishes the asserted Workspace facade contract.
         : createScopedWorkspaceFacade(workspaceForScope as ReadonlyWorkspaceFacade<WorkspaceName>, finalScope, workspaceRuntime)
       const modelSafeWorkspace = createModelSafeWorkspaceFacade(scopedWorkspace as ReadonlyWorkspaceFacade<WorkspaceName>, workspaceRuntime)
       grantWorkspaceAccessScope(context.context, finalScope)
@@ -602,7 +600,6 @@ function withProviderWorkspacePaths(scope: ResolvedWorkspaceScope, paths: readon
 }
 
 function workspaceMaterializationPaths(context: AgentCapabilityRuntimeContext): readonly string[] {
-  // SAFETY: Access scope normalization establishes the asserted Workspace facade contract.
   return (context as WorkspaceMaterializationContext).workspaceMaterializationPaths || []
 }
 
@@ -617,7 +614,6 @@ async function resolveSelection<
 ): Promise<AccessWorkspaceScopeSelectionInput<TSourceName> | undefined> {
   if (options.resolve !== undefined) {
     const resolved = typeof options.resolve === "function"
-      // SAFETY: Access scope normalization establishes the asserted Workspace facade contract.
       ? await options.resolve(context as AccessWorkspaceResolverContext<TRuntimeConfig, Name, TInputContext>)
       : options.resolve
     return normalizeSelection(resolved) ? resolved : options.defaultScope
@@ -650,7 +646,6 @@ function hasInlineScopeDefinition(value: Record<string, unknown>): boolean {
 function normalizeSelection(value: unknown): NormalizedWorkspaceScopeSelection | undefined {
   if (typeof value === "string" && value.trim()) return { scope: value }
   if (!value || typeof value !== "object") return undefined
-  // SAFETY: Access scope normalization establishes the asserted Workspace facade contract.
   const candidate = value as { role?: unknown, scope?: unknown }
   if (typeof candidate.scope !== "string" || !candidate.scope.trim()) return undefined
   return {
@@ -923,7 +918,6 @@ function createScopedWorkspaceFacade<Name extends WorkspaceName>(
     async readFile(path, options) {
       const normalized = normalizeScopePath(path)
       if (!isReadablePath(scope, normalized)) throw notFound(normalized)
-      // SAFETY: Access scope normalization establishes the asserted Workspace facade contract.
       return await workspace.fs.readFile(path, options as never)
     },
     async stat(path) {
@@ -990,9 +984,7 @@ function createScopedWorkspaceFacade<Name extends WorkspaceName>(
     sourceRequests: options?.sourceRequests,
     timeout: options?.timeout,
   })
-  // SAFETY: Access scope normalization establishes the asserted Workspace facade contract.
   const tools = createTools() as ReadonlyWorkspaceFacade<Name>["tools"]
-  // SAFETY: Access scope normalization establishes the asserted Workspace facade contract.
   tools.inspect = createTools as ReadonlyWorkspaceFacade<Name>["tools"]["inspect"]
   tools.none = () => ({})
 
@@ -1057,10 +1049,8 @@ async function readSourceRequestDescriptor(
   try {
     const value = JSON.parse(await fs.readFile(path))
     if (!value || typeof value !== "object") return undefined
-    // SAFETY: Access scope normalization establishes the asserted Workspace facade contract.
     const descriptor = value as Partial<WorkspaceSourceRequestDescriptor>
     if (typeof descriptor.method !== "string" || typeof descriptor.url !== "string") return undefined
-    // SAFETY: Access scope normalization establishes the asserted Workspace facade contract.
     return descriptor as WorkspaceSourceRequestDescriptor
   }
   catch {

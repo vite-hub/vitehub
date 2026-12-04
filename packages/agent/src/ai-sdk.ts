@@ -205,10 +205,8 @@ function toToolResultOutput(part: Extract<MessagePart, { type: "tool-result" }>)
   }
   const output = part.output ?? null
   if (typeof output === "string") {
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
     return { type: "text", value: output } as ToolResultPart["output"]
   }
-  // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
   return { type: "json", value: toJsonCompatibleValue(output) } as ToolResultPart["output"]
 }
 
@@ -232,12 +230,10 @@ function toApprovalResponseModelPart(part: Extract<MessagePart, { type: "approva
 
 function toAssistantModelMessagePart(part: MessagePart): AssistantContentPart | undefined {
   if (part.type === "text") {
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
     return { text: part.text, type: "text" as const }
   }
   if (isDataMessagePart(part) && isChatReplyPartType(part.type)) {
     const text = dataPartModelText(part)
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
     return text ? { text, type: "text" as const } : undefined
   }
   if (part.type === "tool-call") {
@@ -245,7 +241,6 @@ function toAssistantModelMessagePart(part: MessagePart): AssistantContentPart | 
       input: part.input ?? {},
       toolCallId: part.id,
       toolName: part.name,
-      // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
       type: "tool-call" as const,
     }
   }
@@ -253,7 +248,6 @@ function toAssistantModelMessagePart(part: MessagePart): AssistantContentPart | 
     return {
       approvalId: part.id,
       toolCallId: part.toolCallId ?? part.id,
-      // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
       type: "tool-approval-request" as const,
     }
   }
@@ -331,7 +325,6 @@ export function toAiSdkModelMessages(messages: Message[]): ModelMessage[] {
       if (message.role === "tool") {
         const content = toToolModelMessageContent(message.parts)
         return hasModelMessageContent(content)
-          // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
           ? [{ content, role: message.role } as ModelMessage]
           : []
       }
@@ -339,7 +332,6 @@ export function toAiSdkModelMessages(messages: Message[]): ModelMessage[] {
         ? toUserModelMessageContent(message.parts)
         : getMessageText(message) || toTextModelMessageContent(message.parts)
       return hasModelMessageContent(content)
-        // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
         ? [{ content, role: message.role } as ModelMessage]
         : []
     })
@@ -428,11 +420,9 @@ function channelCurrentMessageId(context: AgentAdapterRunContext): string | null
   const inputContext = context.input.context
   if (!inputContext || typeof inputContext !== "object") return
   const channel = "channel" in inputContext && inputContext.channel && typeof inputContext.channel === "object"
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
     ? inputContext.channel as Record<string, unknown>
     : undefined
   const message = channel?.message && typeof channel.message === "object"
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
     ? channel.message as Record<string, unknown>
     : undefined
   return typeof message?.id === "string" && message.id ? message.id : null
@@ -617,14 +607,11 @@ function withWorkspaceFallbackToolEvidence<TTools extends AgentToolSet | undefin
 ): TTools {
   if (!capture || !tools || typeof tools !== "object") return tools
 
-  // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
   return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
     if (!tool || typeof tool !== "object" || typeof (tool as { execute?: unknown }).execute !== "function") {
       return [name, tool]
     }
 
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
     const execute = (tool as { execute: (...args: unknown[]) => unknown }).execute
     return [name, copyToolWithOverrides(tool, {
       async execute(input: unknown, ...args: unknown[]) {
@@ -645,7 +632,6 @@ function withWorkspaceFallbackToolEvidence<TTools extends AgentToolSet | undefin
 function streamEventText(event: unknown): string | undefined {
   if (typeof event === "string") return event
   if (typeof event !== "object" || event === null) return undefined
-  // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
   const record = event as { delta?: unknown, text?: unknown, textDelta?: unknown, type?: unknown }
   if (record.type !== "text-delta" && record.type !== "text") return undefined
   const text = record.text ?? record.textDelta ?? record.delta
@@ -653,7 +639,6 @@ function streamEventText(event: unknown): string | undefined {
 }
 
 function recordFrom(value: unknown): Record<string, unknown> | undefined {
-  // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
   return typeof value === "object" && value !== null ? value as Record<string, unknown> : undefined
 }
 
@@ -700,9 +685,7 @@ function streamToolResultOutputs(event: unknown): unknown[] {
 }
 
 function streamEventType(event: unknown): string | undefined {
-  // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
   return typeof event === "object" && event !== null && typeof (event as { type?: unknown }).type === "string"
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
     ? (event as { type: string }).type
     : undefined
 }
@@ -715,7 +698,6 @@ function workspaceFallbackFinishEvent(finishEvent: unknown): unknown {
 
 function finishEventReason(event: unknown): string | undefined {
   if (typeof event !== "object" || event === null) return undefined
-  // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
   const record = event as { finishReason?: unknown, reason?: unknown }
   const reason = record.finishReason ?? record.reason
   return typeof reason === "string" ? reason : undefined
@@ -824,7 +806,6 @@ function withWorkspaceFallbackStreamResult<T extends { fullStream?: AsyncIterabl
         ? wrappedStream
         : withWorkspaceFallbackFullStream(fullStream, model, context, fallback.maxToolResults, capturedEvidence)
       : undefined
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
     return cloneStreamTextResult(result as object, {
       ...(wrappedStream ? { stream: wrappedStream } : {}),
       ...(wrappedFullStream ? { fullStream: wrappedFullStream } : {}),
@@ -837,7 +818,6 @@ function withWorkspaceFallbackStreamResult<T extends { fullStream?: AsyncIterabl
 }
 
 async function resolveValue<T>(value: T | ((context: AgentAdapterMetadataContext) => MaybePromise<T>), context: AgentAdapterMetadataContext): Promise<T> {
-  // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
   return typeof value === "function" ? await (value as (context: AgentAdapterMetadataContext) => MaybePromise<T>)(context) : value
 }
 
@@ -863,19 +843,15 @@ async function composeInstructions(
 
 async function resolveTools(options: AiSdkAdapterOptions, context: AgentAdapterMetadataContext, reportToolStep?: AgentAdapterRunContext["toolStepReporter"]) {
   if (!options.tools) return undefined
-  // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
   const resolved = await resolveValue(options.tools as never, context)
-  // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
   const tools = withAgentToolJsonSchemas(withJsonCompatibleToolOutputs(applyAgentToolPolicies(resolved as AgentToolSet | undefined) || {}))
   const { materialize_sources: materializeSources, ...reportableTools } = tools
   return {
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
     ...withAgentToolStepReporting(reportableTools, reportToolStep as never),
     ...(materializeSources ? { materialize_sources: materializeSources } : {}),
   }
 }
 
-// SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
 const defaultToolInputSchemaJson = {
   additionalProperties: false,
   properties: {},
@@ -911,9 +887,7 @@ function withToolDiagnosticMessages(tools: AgentToolSet | undefined): AgentToolS
 function withDefaultToolInputSchemas<TTools extends Record<string, unknown> | undefined>(tools: TTools, createJsonSchema: (schema: JSONSchema7) => unknown): TTools {
   if (!tools) return tools
   let defaultToolInputSchema: unknown
-  // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
   return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
     const record = tool as { inputSchema?: unknown, type?: unknown } | undefined
     if (!record || typeof record !== "object" || record.type === "provider" || record.type === "provider-defined") {
       return [name, tool]
@@ -924,7 +898,6 @@ function withDefaultToolInputSchemas<TTools extends Record<string, unknown> | un
         return [name, tool]
       }
       return [name, copyToolWithOverrides(record, {
-        // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
         inputSchema: createJsonSchema(inputSchema as JSONSchema7),
       })]
     }
@@ -981,7 +954,6 @@ function withRuntimeContext(settings: Record<string, unknown>, context: AgentAda
   return {
     ...rest,
     runtimeContext: existing && typeof existing === "object"
-      // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
       ? { ...runtimeContext, ...(existing as Record<string, unknown>) }
       : runtimeContext,
   }
@@ -1034,7 +1006,6 @@ function createUsageCapture(executionBudget?: ExecutionBudget) {
   }
 
   const capture = (event: unknown) => {
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
     const record = typeof event === "object" && event !== null ? event as { totalUsage?: unknown, usage?: unknown } : undefined
     const usage = record?.usage ?? record?.totalUsage
     if (usage === undefined) return undefined
@@ -1067,7 +1038,6 @@ function createUsageCapture(executionBudget?: ExecutionBudget) {
       return captured ? Promise.resolve(capturedUsage) : undefined
     },
     get usageSource() {
-      // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
       return captured ? { ...(metadataSource as Record<string, unknown>), usage: capturedUsage } : undefined
     },
   }
@@ -1082,9 +1052,7 @@ async function combinedCapturedUsage(captures: ReturnType<typeof createUsageCapt
     }
     if (!left || typeof left !== "object") return right
     if (!right || typeof right !== "object") return left
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
     const leftRecord = left as Record<string, unknown>
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
     const rightRecord = right as Record<string, unknown>
     return Object.fromEntries([...new Set([...Object.keys(leftRecord), ...Object.keys(rightRecord)])]
       .map(key => [key, add(leftRecord[key], rightRecord[key])]))
@@ -1096,7 +1064,6 @@ function withCapturedUsage(result: unknown, captures: ReturnType<typeof createUs
   const captureList = Array.isArray(captures) ? captures : [captures]
   const usage = captureList.some(capture => capture.captured) ? combinedCapturedUsage(captureList) : undefined
   if (result && typeof result === "object") {
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
     const record = result as Record<string, unknown>
     const resultUsage = record.usage
     const totalUsage = record.totalUsage
@@ -1150,14 +1117,12 @@ async function combinedUsageRecord(
     ...(shared("model") ? { model: shared("model") } : {}),
     ...(shared("provider") ? { provider: shared("provider") } : {}),
     ...(shared("transport") ? { transport: shared("transport") } : {}),
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
     usage: await usage as AgentUsageRecord["usage"],
   }
 }
 
 function readModelString(value: unknown, ...keys: string[]): string | undefined {
   if (!value || typeof value !== "object") return
-  // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
   const record = value as Record<string, unknown>
   for (const key of keys) {
     const item = record[key]
@@ -1172,7 +1137,6 @@ function withResolvedModelMetadata(result: unknown, model: unknown): unknown {
     return result
   }
 
-  // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
   const record = result as Record<string, unknown>
   if (modelId !== undefined && record.modelId === undefined) {
     Object.defineProperty(record, "modelId", {
@@ -1198,16 +1162,13 @@ function arrayFrom(value: unknown): unknown[] {
 
 function withViteHubTelemetry(settings: Record<string, unknown>, context: AgentAdapterRunContext, tools: AgentToolSet | undefined): Record<string, unknown> {
   if (!hasAgentTraceLog(context)) return settings
-  // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
   const existing = (settings.telemetry || settings.experimental_telemetry || {}) as {
     integrations?: unknown
     isEnabled?: boolean
     recordInputs?: boolean
     recordOutputs?: boolean
   }
-  // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
   const globalIntegrations = Array.isArray((globalThis as { AI_SDK_TELEMETRY_INTEGRATIONS?: unknown[] }).AI_SDK_TELEMETRY_INTEGRATIONS)
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
     ? (globalThis as { AI_SDK_TELEMETRY_INTEGRATIONS?: unknown[] }).AI_SDK_TELEMETRY_INTEGRATIONS!
     : []
   const integrations = existing.integrations === undefined ? globalIntegrations : arrayFrom(existing.integrations)
@@ -1238,7 +1199,6 @@ function modelExecutionInstrumentation(
 ): AgentModelExecutionInstrumentation[] {
   const instrumentation = options.execution?.instrumentation
   return [
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
     ...(instrumentation ? [instrumentation as AgentModelExecutionInstrumentation] : []),
     ...(context.modelExecutionInstrumentation || []),
   ]
@@ -1454,7 +1414,6 @@ async function createAgent(
   const { ToolLoopAgent, isStepCount, jsonSchema } = aiSdk
   const execution = options.execution
   const { runtimeConfig: _runtimeConfig, ...runtime } = context.runtime
-  // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
   const metadataContext = {
     ...agentInvocationCallbackContextValues(context.context),
     ...runtime,
@@ -1463,12 +1422,10 @@ async function createAgent(
     invoker: context.invoker,
     workspace: context.workspace,
   } as AgentAdapterMetadataContext
-  // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
   const modelContext = {
     ...metadataContext,
     runtimeConfig: context.runtime.runtimeConfig,
   } as AgentModelResolverContext
-  // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
   const model = await materializeAgentModel(options.gateway
     ? chatgptLanguageModel(options.gateway, String(options.model), { ...modelContext, abortSignal: context.input.abortSignal })
     : await resolveValue(options.model as never, modelContext), modelContext)
@@ -1512,7 +1469,6 @@ async function createAgent(
   const modelTools = { ...resolvedTools, ...providerTools }
   const toolSet = withAgentToolExecutionBudget(emulatorTools ? await emulatorTools.tools(modelTools) : modelTools, context.executionBudgetActive ? context.executionBudget : undefined)
   const inspectedTools = inspectAgentTools(toolSet)
-  // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
   const telemetryModel = model && typeof model === "object" ? model as { modelId?: unknown, provider?: unknown } : undefined
   if (!isAuxiliaryAgentAdapterContext(context)) {
     await updateAgentTelemetryConfiguration(context.context, {
@@ -1542,7 +1498,6 @@ async function createAgent(
     invoker: context.invoker,
     model: observedModel,
     run: context.runtime.run,
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
     ...(Object.keys(toolSet).length ? { tools: toolSet as AgentToolSet } : {}),
   })
   const settings = instrumentedCallSettings ? { ...baseCallSettings, ...instrumentedCallSettings } : baseCallSettings
@@ -1567,7 +1522,6 @@ async function createAgent(
   const prepareCall = modelSettings.prepareCall
   const prepareRepairCall = typeof prepareCall === "function"
     ? async (input: Record<string, unknown>) => ({
-        // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
         ...withoutRepairConversationSettings(await prepareCall(input as never) as Record<string, unknown>),
         ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
       })
@@ -1603,8 +1557,6 @@ async function createAgent(
             ...(prepareRepairCall ? { prepareCall: prepareRepairCall } : {}),
             stopWhen: isStepCount(1),
           } as never)
-          // SAFETY: The one-step repair agent accepts the normalized generation callback contract supplied here.
-          // Tool-call repair is a model retry and must consume the Invocation-wide budget.
           context.executionBudget?.recordRetry()
           const result = await toolRepairAgent.generate({
             abortSignal: context.input.abortSignal,
@@ -1647,11 +1599,9 @@ async function createAgent(
     ? outputMaxAttempts(context.output)
     : 1
   const repairAgent = maxOutputAttempts > 1
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
     ? new ToolLoopAgent({
         ...repairSettings,
         instructions,
-        // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
         model: instrumentedModel as never,
         ...(nativeOutput ? { output: nativeOutput } : {}),
         ...(prepareRepairCall ? { prepareCall: prepareRepairCall } : {}),
@@ -1700,16 +1650,13 @@ async function createAgent(
     agent: new ToolLoopAgent({
       ...commonSettings,
       instructions,
-      // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
       model: instrumentedModel as never,
       ...(nativeOutput ? { output: nativeOutput } : {}),
       experimental_repairToolCall: undefined,
       ...(steering ? { prepareStep: steering.prepareStep(commonSettings.prepareStep) } : {}),
       // SAFETY: Repair selection above normalizes every supported repair callback to the AI SDK contract.
       repairToolCall: repairToolCall as never,
-      // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
       stopWhen: ((settings as Record<string, unknown>).stopWhen ?? isStepCount(stepLimit ?? 20)) as never,
-      // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
       ...(Object.keys(toolSet).length ? { tools: toolSet as never } : {}),
     }),
     model: instrumentedModel,
@@ -1721,13 +1668,11 @@ async function createAgent(
 
 export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
   const staticTools = typeof options.tools === "object" && options.tools
-    // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
     ? withAgentToolStepReporting(withAgentToolJsonSchemas(withJsonCompatibleToolOutputs(applyAgentToolPolicies(options.tools as AgentToolSet) || {})))
     : undefined
   return markMessageChannelInstructionConsumer({
     async generate(context) {
       const execution = options.execution
-      // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
       const callInput = await getCallInput(context, execution?.attachments) as Record<string, unknown>
       const fallback = getFallbackOptions(execution?.workspaceFallback)
       const fallbackCapture = fallback.enabled || Boolean(context.output)
@@ -1739,7 +1684,6 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         throw error
       })
       if (context.workspace && tools && "materialize_sources" in tools) {
-        // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
         await reportWorkspaceMaterialization(tools as AgentToolSet, context.toolStepReporter)
       }
       const usageCapture = createUsageCapture(context.executionBudget)
@@ -1811,7 +1755,6 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
           return await synthesizedOutput(synthesized, original)
         }
         catch (error) {
-          // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
           const repairResult = await repairOutput({
             error: error instanceof Error ? error : agentDiagnostics.AGENT_R0012({ message: String(error) }),
             evidence: fallbackCapture?.evidence(),
@@ -1821,7 +1764,6 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         }
       }
       try {
-        // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
         generated = await agent.generate(originalCallInput as never) as GenerateTextResult<ToolSet, never, never>
         originalGenerated = generated
       }
@@ -1829,12 +1771,10 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         if (approvalPending) return await normalizeNativeAgentOutputError(context.output, error)
         const failure = await nativeAgentOutputValidationFailure(context.output, error)
         const synthesized = failure && fallback.enabled && !failure.text.trim()
-          // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
           ? await synthesizeWorkspaceFallbackFromEvidence(model as never, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture)
           : undefined
         if (synthesized) return await validatedSynthesizedOutput(synthesized)
         const repairedOutput = failure && repairOutput
-          // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
           ? await repairOutput({ ...failure, evidence: fallbackCapture?.evidence() }, repairCallInput) as GenerateTextResult<ToolSet, never, never>
           : undefined
         generated = repairedOutput ?? await normalizeNativeAgentOutputError(context.output, error)
@@ -1844,9 +1784,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         steering?.close()
       }
       if (!repaired && fallback.enabled && !hasPendingToolApproval(generated) && (generated.finishReason === "tool-calls" || !generated.text.trim() && hasToolResults(generated))) {
-        // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
         const synthesized = await synthesizeWorkspaceFallback(model as never, context, generated, fallback.maxToolResults, fallbackUsageCapture)
-          // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
           ?? await synthesizeWorkspaceFallbackFromEvidence(model as never, context, fallbackCapture?.evidence() ?? [], fallbackUsageCapture)
         if (synthesized) return await validatedSynthesizedOutput(synthesized, generated)
       }
@@ -1855,7 +1793,6 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
           await validateAgentOutput(context.output, generated)
         }
         catch (error) {
-          // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
           generated = await repairOutput({
             error: error instanceof Error ? error : agentDiagnostics.AGENT_R0013({ message: String(error) }),
             evidence: fallbackCapture?.evidence(),
@@ -1873,7 +1810,6 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
             })),
           ], combinedCapturedUsage([usageCapture, ...auxiliaryUsageCaptures]))
         : undefined
-      // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
       const result = withResolvedModelMetadata(withCapturedUsage(generated, [usageCapture, ...auxiliaryUsageCaptures]), model) as GenerateTextResult<ToolSet, never, never>
       if (usageRecord) {
         Object.defineProperty(result, "usageRecord", {
@@ -1886,9 +1822,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
     },
     async metadata(context) {
       const instructions = await resolveInstructions(options, context)
-      // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
       const tools = options.tools ? await resolveValue(options.tools as never, context) : undefined
-      // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
       const metadataTools = tools as AgentToolSet | undefined
       return {
         instructions: instructions ? [instructions] : [],
@@ -1897,7 +1831,6 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
           description: tool.description,
           icon: tool.icon ?? (name === "shell" ? "i-lucide-terminal" : "i-lucide-wrench"),
           name,
-          // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
           status: "available" as const,
         })),
       }
@@ -1911,7 +1844,6 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       const fallbackCapture = fallback.enabled
         ? createWorkspaceFallbackEvidenceCapture(fallback.maxToolResults)
         : undefined
-      // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
       const callInput = await getCallInput(context, execution?.attachments) as Record<string, unknown>
       const steering = openAgentSteering(context)
       const { agent, model } = await createAgent(options, context, fallbackCapture, steering).catch((error: unknown) => {
@@ -1922,7 +1854,6 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         await usageCapture.onStepEnd(event)
         fallbackCapture?.collect(event)
       }
-      // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
       const streamed = await agent.stream({
         ...callInput,
         onEnd: usageCapture.onEnd,
@@ -1934,9 +1865,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       }) as StreamTextResult<ToolSet, never, never>
       // The model loop is over once the stream settles its finish reason, with or without an error.
       if (steering) void Promise.resolve(streamed.finishReason).then(steering.close, steering.close)
-      // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
       const result = withResolvedModelMetadata(withCapturedUsage(streamed, usageCapture), model) as StreamTextResult<ToolSet, never, never>
-      // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
       return withWorkspaceFallbackStreamResult(result, model as never, context, fallback, fallbackCapture?.evidence)
     },
   })
