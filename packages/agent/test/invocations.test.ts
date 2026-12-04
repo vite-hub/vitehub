@@ -6866,26 +6866,28 @@ describe("Agent Invocations", () => {
       await expect(store.claim("invocation-1", "second", 30_000, { replaceClaimToken: firstClaimToken })).resolves.toBe(true)
       await expect(store.getClaimToken("invocation-1")).resolves.not.toBe(firstClaimToken)
       await store.release("invocation-1", "second")
-      await expect(store.claim("invocation-1", "first", 30_000)).resolves.toBe(true)
+      await expect(store.claim("invocation-1", "first", 30_000)).resolves.toBe(false)
+      await expect(store.claim("invocation-1", "second", 30_000)).resolves.toBe(true)
       const localNow = Date.now()
       const clock = vi.spyOn(Date, "now").mockReturnValue(localNow + 60_000)
-      await expect(store.claim("invocation-1", "second", 30_000)).resolves.toBe(false)
+      await expect(store.claim("invocation-1", "third", 30_000)).resolves.toBe(false)
       clock.mockRestore()
       await client.execute({
         args: ["invocation-1"],
         sql: "UPDATE vitehub_agent_invocations_claims SET expires_at = 0 WHERE id = ?",
       })
-      await expect(store.claim("invocation-1", "second", 30_000)).resolves.toBe(true)
+      await expect(store.claim("invocation-1", "third", 30_000)).resolves.toBe(true)
       await expect(store.update("invocation-1", {
         status: "failed",
         timestamp: new Date().toISOString(),
-      }, "first")).resolves.toBeUndefined()
+      }, "second")).resolves.toBeUndefined()
       await expect(store.update("invocation-1", {
         status: "running",
         timestamp: new Date().toISOString(),
-      }, "second")).resolves.toMatchObject({ status: "running" })
-      await store.release("invocation-1", "second")
-      await expect(store.claim("invocation-1", "third", 30_000)).resolves.toBe(true)
+      }, "third")).resolves.toMatchObject({ status: "running" })
+      await store.release("invocation-1", "third")
+      await expect(store.claim("invocation-1", "second", 30_000)).resolves.toBe(false)
+      await expect(store.claim("invocation-1", "fourth", 30_000)).resolves.toBe(true)
     }
     finally {
       client.close()
