@@ -848,6 +848,7 @@ describe("Auth tables in the app Database", () => {
       dialect: "sqlite",
       name: "auth",
       plugin: "@vite-hub/auth/vite",
+      relations: "authSqliteRelations",
     }])
     const { discoverDatabaseDefinitions } = await import("@vite-hub/database/config")
     expect(discoverDatabaseDefinitions(root, { contributions: { tables } }).map(definition => definition.name)).toEqual(["default"])
@@ -858,7 +859,7 @@ describe("Auth tables in the app Database", () => {
     await writeAuthDatabase(root, "authDatabase('accounts')")
     await mkdir(join(root, "server", "databases", "accounts"), { recursive: true })
     await writeFile(join(root, "server", "databases", "accounts", "index.ts"), "import { defineDatabase } from '@vite-hub/database'\nexport default defineDatabase({ name: 'accounts', dialect: 'postgresql', schema: {} })\n")
-    expect((await contributions(root)).tables).toMatchObject([{ database: "accounts", definition: { export: "authPostgresSchema" }, dialect: "postgresql" }])
+    expect((await contributions(root)).tables).toMatchObject([{ database: "accounts", definition: { export: "authPostgresSchema" }, dialect: "postgresql", relations: "authPostgresRelations" }])
   })
 
   it("uses the dialect of a sibling plugin's Database Definition", async () => {
@@ -890,6 +891,18 @@ describe("Auth tables in the app Database", () => {
     expect(() => resolveDBViteConfig(undefined, root, { contributions: collected })).not.toThrow()
   })
 
+  it("names the join relations of additional fields as Better Auth's adapter reads them", async () => {
+    const root = await createTempProject()
+    await writeAuthDatabase(root, "authDatabase(), user: { additionalFields: { currentSessionId: { type: 'string', unique: true, references: { model: 'session', field: 'id' } } } }, session: { additionalFields: { approverId: { type: 'string', unique: true, references: { model: 'user', field: 'id' } } } }, verification: { additionalFields: { 'reviewer-id': { type: 'string', references: { model: 'user', field: 'id' } } } }")
+    const { tables } = await contributions(root)
+    const source = await readFile(tables[0]!.definition.module, "utf8")
+    expect(source).toContain("    user: r.one.user({ from: r.session.id, to: r.user.currentSessionId }),")
+    expect(source).not.toContain("    user: r.one.user({ from: r.session.userId, to: r.user.id }),")
+    expect(source).toContain("    user: r.one.user({ from: r.verification[\"reviewer-id\"], to: r.user.id }),")
+    expect(source).not.toContain("to: r.session.userId")
+    expect(source).not.toContain("to: r.session.approverId")
+  })
+
   it("adds the tables and columns of the Definition's plugins and additional fields", async () => {
     const root = await createTempProject()
     const file = join(root, "server", "auth.ts")
@@ -917,6 +930,10 @@ describe("Auth tables in the app Database", () => {
     expect(source).toMatch(/^export \* from ".+\/schema\.[jt]s"$/m)
     expect(source).toContain("\"plugins\":[\"apiKey\",\"stripe\",\"twoFactor\"]")
     expect(source).toContain("\"login\":{\"type\":\"string\"}")
+    expect(source).toContain("export const authSqliteRelations = defineRelationsPart(authSqliteSchema, r => ({")
+    expect(source).toContain("    sessions: r.many.session({ from: r.user.id, to: r.session.userId }),")
+    expect(source).toContain("    user: r.one.user({ from: r.twoFactor.userId, to: r.user.id }),")
+    expect(source).toContain("    oauthClients: r.many.oauthClient({ from: r.oauthClientResource.clientId, to: r.oauthClient.clientId }),")
 
     await writeAuthDatabase(root, "authDatabase()")
     expect((await contributions(root)).tables).toMatchObject([{ definition: { module } }])
