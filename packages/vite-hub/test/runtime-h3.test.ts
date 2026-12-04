@@ -70,7 +70,6 @@ describe("H3 Runtime Context", () => {
   })
 
   it("rejects an event without a request", () => {
-    // SAFETY: The test passes a host object without Standard Context properties on purpose.
     expect(() => getRuntimeContext({ context: {} } as never)).toThrow(expect.objectContaining({ name: "RUNTIME_R0015" }))
   })
 
@@ -98,7 +97,6 @@ describe("H3 Runtime Context", () => {
       get url() { return url }
     }
     Object.setPrototypeOf(HostRequest.prototype, Request.prototype)
-    // SAFETY: HostRequest mirrors srvx's Node request, which hosts pass as a Request.
     const request = new HostRequest() as unknown as Request
     const context = getRuntimeContext(h3Event({}, request))
     expect(context.request).toBe(request)

@@ -38,13 +38,17 @@ export function findAuthDefinitionFile(project: DefinitionProject): string | und
   ]).find(hasDefinitionFiles)
 }
 
+export function findAuthActivationFile(project: DefinitionProject): string | undefined {
+  return findAuthDefinitionFile(project) ?? ownerModules.authVite?.discoverAuthExtensions(project.projectRoot, project)[0]
+}
+
 /** The first Definition file or folder of each feature whose key is unset, relative to the project root. */
 function discoverDefinitionFeatures(options: DefinitionFeatureOptions, project: DefinitionProject): Map<DefinitionFeature, string> {
   const serverDirs = project.serverDirs ?? ["server"]
   const found = new Map<DefinitionFeature, string>()
   for (const id of definitionFeatureIds) {
     if (options[id] !== undefined) continue
-    const file = id === "auth" ? findAuthDefinitionFile(project) : serverDirs.flatMap(directory => (features[id].enabledByDiscovery ?? []).map(name => resolve(project.projectRoot, directory, name)))
+    const file = id === "auth" ? findAuthActivationFile(project) : serverDirs.flatMap(directory => (features[id].enabledByDiscovery ?? []).map(name => resolve(project.projectRoot, directory, name)))
       .find(id === "database" ? hasServerDatabaseDefinitions : hasDefinitionFiles)
     if (file) found.set(id, relative(project.projectRoot, file))
   }

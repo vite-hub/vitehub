@@ -92,7 +92,6 @@ describe("requireAuth() with the API Key plugin", () => {
       method: "POST",
     }))
     const { user } = await signUp.json() as { user: { id: string } }
-    // SAFETY: the API Key plugin adds createApiKey() to the Better Auth API of this Definition.
     const auth = getAuthForDefinition(definition) as unknown as { api: { createApiKey: (input: { body: { userId: string } }) => Promise<{ key: string }> } }
     const { key } = await auth.api.createApiKey({ body: { userId: user.id } })
 

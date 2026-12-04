@@ -1,6 +1,6 @@
 # Props contract audit
 
-One row for each component family of `api.json`: the API today, the API after its plan unit applies `CONTRACT.md`, and what breaks. The unit column names the plan unit that owns the change. Each break is also a row in `migrations.ts`, so `vitehub migrate` can rewrite it. `test/contract.test.ts` fails when a component of `api.json` is missing from this file.
+One row for each component family of `api.json`: the API today, the API after its plan unit applies `CONTRACT.md`, and what breaks. The unit column names the plan unit that owns the change. Each break is also a row in `migrations.ts`, so the migration page lists it. `test/contract.test.ts` fails when a component of `api.json` is missing from this file.
 
 The registry ships the base items (button, icon, input, field, tooltip, skeleton, empty, alert, badge, card, kbd, sidebar) separately. The report covers package exports, including the registry-backed Status family and CopyButton. PromptInput is still a pilot for the contract.
 
@@ -56,7 +56,7 @@ The registry ships the base items (button, icon, input, field, tooltip, skeleton
 | `CommentFilters`, `CommentList`, `CommentToolbar` | `comments: CommentsState`; `CommentList`: `navigate`, emits `select`; `CommentToolbar`: `people`; `CommentFilters` renders `data-state` | Same props; `data-active` in place of `data-state`; `select: [{ thread }]`; exported types | none in props; `data-state` to `data-active` | U7 |
 | `CommentLayer` | `client`, `subject`, `user`, `comments`, `placement`, `hotkey`, `queueFiles`, `readOnly`, `size`, `upload`, `attachmentUrl`, `can`, `navigate`, `subjectUrl`, `people` | Same props; exported `CommentLayerProps`, `CommentLayerSlots` | none | U7 |
 | `CommentPanel`, `CommentThread`, `CommentReply`, `CommentPin` | `CommentPanel`: `thread`, `status` with `update:*`, `variant: "docked" \| "floating"`, `client`; `CommentThread`: `attachments`, `dismissible` (default `true`), `onReply`, `onResolve`, `onReopen`, `onEdit`, `onDelete` function props; `CommentReply`: `onEdit`, `onDelete`; `CommentPin`: `status`, `author`, `n` | `CommentPanel`: `v-model:thread`, `v-model:status` with defaults, `placement: "docked" \| "floating"`; `CommentThread`: `persistent` (default `false`), files part in place of `attachments`, keeps its action callbacks; `CommentReply` keeps `onEdit` and `onDelete`. The components await completion, keep drafts, and show errors on rejection; `CommentPin`: `number` | `CommentPanel` `variant` to `placement`, `dismissible` to `persistent`, `CommentThread` `attachments` to the files part, `CommentPin` `n` to `number` | U7 |
-| `CommentSelectionBar`, `CommentSend` | `CommentSelectionBar`: `side`, `suggest`; emits `comment`, `suggest`; `CommentSend`: `client`, renders `data-state` and `data-variant` | Same props; `CommentSend` reflects `data-status`; exported types | none in props; `data-state` to `data-status` | U7 |
+| `CommentSelectionBar` | `side`, `suggest`; emits `comment`, `suggest` | Same props; exported types | none in props | U7 |
 
 ## U8: agents, traces, workspace
 

@@ -405,6 +405,11 @@ export interface AuthSchemaOptions {
   plugins?: readonly AuthSchemaPlugin[]
   /** The `additionalFields` of each core model, by the key that Better Auth's adapter reads. */
   additionalFields?: Partial<Record<AuthCoreModel, Readonly<Record<string, AuthTableField>>>>
+  /**
+   * `advanced.database.generateId` of the Definition, when it is `"uuid"`. On Postgres, each `id` and each column that
+   * references one is `uuid`, and the database makes the ID. SQLite has no uuid type, so its columns stay text.
+   */
+  generateId?: "uuid"
 }
 
 function sameField(left: AuthTableField, right: AuthTableField): boolean {

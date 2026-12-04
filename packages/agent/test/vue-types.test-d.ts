@@ -23,7 +23,6 @@ describe("Agent Vue client types", () => {
     expectTypeOf(agent).toEqualTypeOf<AgentClient>()
     expectTypeOf(agent.name).toEqualTypeOf<string>()
 
-    // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
     const transport = {} as ChatTransport<UIMessage>
     const init = { api: "/api/support", resume: true, transport } satisfies AgentChatInit
     const chat = useChat(agent, init)
@@ -46,7 +45,6 @@ describe("Agent Vue client types", () => {
   })
 
   it("exposes typed invocation list and detail resources", () => {
-    // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
     const request = asUnknownBoundary(null) as AgentInvocationRequester
     const list = useAgentInvocations({ immediate: false, request })
     const detail = useAgentInvocation("inv-1", { immediate: false, request })

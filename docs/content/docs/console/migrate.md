@@ -9,26 +9,23 @@ icon: i-lucide-arrow-right-left
 
 A build that sets a removed `console` option fails with `VITE_HUB_B0020`, and the message names the fix.
 
-## Run the codemods
+## Change the config and code
 
 ::copy-prompt
-Wait before upgrading or applying if the app used `console.mcpClient`: keep its client, key and KV records until I confirm all old OAuth connections are disconnected, then dry-run and apply `pnpm vitehub migrate` and handle its report. Follow https://vitehub.dev/docs/console/migrate#run-the-codemods
+Wait before upgrading if the app used `console.mcpClient`: keep its client, key and KV records until I confirm all old OAuth connections are disconnected. Then make the config and code changes and follow the sections after them in https://vitehub.dev/docs/console/migrate#change-the-config-and-code
 ::
 
-If your app used `console.mcpClient`, [revoke its old OAuth grants](#move-from-the-app-mcp-client) before you run these codemods.
+If your app used `console.mcpClient`, [revoke its old OAuth grants](#move-from-the-app-mcp-client) before you upgrade.
 
-`vitehub migrate` makes the config and code changes on this page that it can make safely:
+Make these config and code changes by hand:
 
-```bash [Terminal]
-pnpm vitehub migrate --dry-run
-pnpm vitehub migrate
-```
+- Remove `console.pill`, `mcpClient`, `embed`, `mcp`, `origins`, `signInPage` and `auth: 'token'`. When no option stays, write `console: true` (`console: {}` in a Nuxt environment override).
+- Move `console.databaseUrl`, `observations` and `retention` to `agent: { invocations }`. In Nuxt apps with layers, check the merged options first.
+- Remove the `via === 'page'` branch of `console.authorize` and the `ConsolePageAuthorizeContext` import.
+- Replace each import of `vite-hub/console/mcp-client`.
+- Change `console.auth: 'app'` and Console Auth, and remove each env or Wrangler line that sets `VITEHUB_CONSOLE_MCP_KEY`.
 
-- `vitehub-options` removes `console.pill`, `mcpClient`, `embed`, `mcp`, `origins`, `signInPage` and `auth: 'token'`. When no option stays, it writes `console: true` (`console: {}` in a Nuxt environment override). It moves `console.databaseUrl`, `observations` and `retention` to `agent: { invocations }` only when it can preserve the effective journal. In Nuxt apps with layers, check the merged options and move these settings by hand.
-- `console-out-of-app` removes the `via === 'page'` branch of `console.authorize` and the `ConsolePageAuthorizeContext` import.
-- `runtime-contracts` reports imports of `vite-hub/console/mcp-client`.
-
-The report lists what you must change by hand, such as `console.auth: 'app'`, Console Auth, and each env or Wrangler line that sets `VITEHUB_CONSOLE_MCP_KEY`. The codemods do not change a database. Run the SQL in [Remove the Site access data](#remove-the-site-access-data) and [Drop the usage tables](#drop-the-usage-tables) yourself. See [Upgrade ViteHub](/docs/codemods/upgrade-vitehub).
+Your database does not change by itself. Run the SQL in [Remove the Site access data](#remove-the-site-access-data) and [Drop the usage tables](#drop-the-usage-tables) yourself.
 
 ## Move from auth: "app" or Console Auth
 
@@ -187,7 +184,7 @@ Write `drop-console-usage.sql` for the Agent journal of this app, and show me th
 
 The Console kept an index of Agent usage next to the Agent Invocation journal. [The usage-index removal (#5409)](https://github.com/vite-hub/vitehub/pull/5409) switches those builds to reading usage directly from the journal. The old triggers still run on journal changes until you drop them.
 
-Run this SQL only after every running instance that uses the journal runs a build containing the usage-index removal. Upgrading to a build that contains only the Console migration codemods is not enough. A build that still uses the index can fail or recreate the tables after the drop.
+Run this SQL only after every running instance that uses the journal runs a build containing the usage-index removal. Upgrading the config alone is not enough. A build that still uses the index can fail or recreate the tables after the drop.
 
 ```sql [drop-console-usage.sql]
 DROP TRIGGER IF EXISTS "vitehub_console_usage_v2_insert";
@@ -221,7 +218,7 @@ Remove `console.mcpClient` and `VITEHUB_CONSOLE_MCP_KEY` from this app after I d
 
 `console.mcpClient` is removed, and so are `vite-hub/console/mcp-client`, `VITEHUB_CONSOLE_MCP_KEY` and the `/_vitehub/mcp-client/callback` page. The [MCP client section](/docs/console/mcp-client) now runs on the ViteHub Console server and keeps its connections there.
 
-Upgrading does not revoke the app's old OAuth grants. Before you upgrade or run the codemods, open the old app MCP client and select **Disconnect** for each OAuth connection. Keep `VITEHUB_CONSOLE_MCP_KEY` and the old KV records in place until you finish. The old client asks the OAuth provider to revoke the saved tokens if the provider supports it.
+Upgrading does not revoke the app's old OAuth grants. Before you upgrade, open the old app MCP client and select **Disconnect** for each OAuth connection. Keep `VITEHUB_CONSOLE_MCP_KEY` and the old KV records in place until you finish. The old client asks the OAuth provider to revoke the saved tokens if the provider supports it.
 
 If you already upgraded or **Disconnect** could not revoke the tokens, follow the OAuth provider's revocation instructions, if available. The ViteHub Console cannot list or revoke the app's old connections.
 

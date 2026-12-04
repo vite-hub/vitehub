@@ -8,7 +8,7 @@ const spec: RuleSpec = {
   "files": [
     {
       "path": "server/api/upload.post.ts",
-      "code": "import { defineEventHandler } from 'h3'\nimport { requireRateLimit } from 'vite-hub/rate-limit'\n\n// 2 requests a minute for each client.\n// The third gets a 429 error.\nexport default defineEventHandler(async (event) => {\n  await requireRateLimit(event, 'image-upload', {\n    limit: 2,\n    window: '1m',\n  })\n  return { ok: true }\n})"
+      "code": "import { defineEventHandler } from 'nitro/h3'\nimport { requireRateLimit } from 'vite-hub/rate-limit'\n\n// 2 requests a minute for each client.\n// The third gets a 429 error.\nexport default defineEventHandler(async (event) => {\n  await requireRateLimit(event, 'image-upload', {\n    limit: 2,\n    window: '1m',\n  })\n  return { ok: true }\n})"
     }
   ],
   "config": {

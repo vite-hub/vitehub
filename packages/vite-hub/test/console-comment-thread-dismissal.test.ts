@@ -15,6 +15,7 @@ import OperationView from "../src/console/runtime/components/console-operation-v
 import Panel from "../src/console/runtime/components/console-comment-thread.vue"
 import { consoleCommentsTransport } from "../src/console/runtime/client/comment-thread"
 import { ConsoleRequestError } from "../src/console/runtime/client/request"
+import { ButtonStub } from "./console-button"
 
 const Slideover = defineComponent({
   props: { open: Boolean, content: Object },
@@ -62,7 +63,7 @@ async function panel(request?: typeof mocks.request, operationView = false) {
   const wrapper = mount(defineComponent({ setup: () => () => h(RouterView) }), {
     attachTo: document.body,
     global: { plugins: [router], components: {
-      USlideover: Slideover, UButton: Button,
+      USlideover: Slideover, UButton: Button, Button: ButtonStub,
       UDashboardPanel: defineComponent({ setup: (_props, { slots }) => () => [slots.header?.(), slots.body?.()] }),
       UInput: defineComponent({ render: () => null }),
       UModal: defineComponent({ setup: (_props, { slots }) => () => slots.default?.() }),
@@ -279,7 +280,7 @@ it("keeps the thread visible when an attachment is denied and retries the author
     expect(wrapper.get("[role=alert]").text()).toContain("attachments")
     expect(create).not.toHaveBeenCalled()
     denied = false
-    await wrapper.get("button[label=Retry]").trigger("click")
+    await wrapper.findAll("[data-slot=button]").find(button => button.text() === "Retry")!.trigger("click")
     await flushPromises()
     expect(wrapper.find("[role=alert]").exists()).toBe(false)
     expect(wrapper.get("button[aria-label='Preview shot.png'] img").attributes("src")).toBe("blob:image")

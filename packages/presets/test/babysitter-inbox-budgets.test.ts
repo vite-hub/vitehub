@@ -562,6 +562,46 @@ test('lists a daily budget park with the time it resumes', async t => {
   assert.deepEqual(budgetParks(await inbox.summary()), [{ repository, number: 7, budget: 'daily-pass-budget', reason: 'Daily pass budget spent.', resumeAt: '2026-10-20T00:00:00.000Z' }])
 })
 
+test('does not charge a model pass against stale budget admission', async t => {
+  const inbox = new PullRequestInbox({ path: ':memory:', repositories: [repository], budgets: { dailyPasses: 1 }, priorityLabels: ['urgent'] })
+  t.onTestFinished(() => inbox.close())
+  await inbox.seed(repository, { ...pr(), labels: ['urgent'] })
+  const [claim] = await inbox.claim(1)
+  assert.ok(claim)
+  assert.equal(inbox.isPriority(claim.snapshot.pr), true)
+  await inbox.ingest('unlabel', 'pull_request', { repository: { full_name: repository }, action: 'unlabeled', pull_request: { ...pr(), labels: [] } })
+  assert.equal(await inbox.recordModelPass(claim, undefined, claim.snapshot), 'changed')
+  const current = await inbox.get(repository, 7)
+  assert.ok(current)
+  assert.equal(inbox.isPriority(current.pr), false)
+  assert.equal(current.dailyPassBudget, undefined)
+  assert.equal(typeof await inbox.recordModelPass(claim, undefined, current), 'number')
+})
+
+test('tracks external metadata edits separately from the verified App edits', async t => {
+  const inbox = new PullRequestInbox({ path: ':memory:', repositories: [repository], activityAuthors: ['repair[bot]'] })
+  t.onTestFinished(() => inbox.close())
+  await inbox.seed(repository, { ...pr(), body: 'Original', title: 'Title' })
+  const edit = (body: string, from: string, sender: { login: string, type: string }, title = 'Title') => inbox.ingest(body, 'pull_request', {
+    repository: { full_name: repository }, action: 'edited', sender, changes: { body: { from } }, pull_request: { ...pr(), body, title },
+  })
+  const bot = { login: 'repair[bot]', type: 'Bot' }
+  await edit('First', 'Original', bot)
+  const first = await inbox.get(repository, 7)
+  assert.ok(first)
+  assert.equal(first.metadataEdits?.body?.generation, first.generation)
+  assert.ok(first.metadataEdits?.body?.externalGeneration !== first.generation)
+  await edit('Second', 'First', { login: 'maintainer', type: 'User' })
+  const second = await inbox.get(repository, 7)
+  assert.ok(second)
+  assert.equal(second.metadataEdits?.body?.externalGeneration, second.generation)
+  await edit('Third', 'Second', bot, 'External title')
+  const third = await inbox.get(repository, 7)
+  assert.ok(third)
+  assert.equal(third.metadataEdits?.body?.externalGeneration, second.generation)
+  assert.equal(third.metadataEdits?.title?.externalGeneration, third.generation)
+})
+
 test('gives back a pass and its exemption that the provider failed', async t => {
   let now = Date.parse('2026-10-20T00:00:00Z')
   const inbox = new PullRequestInbox({ path: ':memory:', repositories: [repository], budgets: { dailyPasses: 2 }, clock: () => now })

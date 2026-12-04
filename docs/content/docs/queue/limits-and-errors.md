@@ -27,7 +27,7 @@ export default defineQueue<{ email: string }>({
 ```
 
 ```ts [server/api/signup.post.ts]
-import { defineEventHandler, readValidatedBody } from 'h3'
+import { defineEventHandler, readValidatedBody } from 'nitro/h3'
 import * as v from 'valibot'
 import { sendQueue } from 'vite-hub/queue'
 
@@ -60,7 +60,7 @@ Config errors throw instead, such as an unknown queue name or a missing Cloudfla
 
 ### Errors in a Queue handler
 
-When a handler throws, ViteHub logs the error and the provider retries, except for Queue errors that a retry cannot fix. Cloudflare acknowledges those. Vercel acknowledges them when `callbackOptions.retry` returns `undefined`. The local provider keeps them as dead jobs. `QUEUE_JOB_TIMEOUT`, `QUEUE_PROVIDER_FAILED`, and `QUEUE_PROVIDER_INVALID_RESPONSE` retry; every other Queue code is acknowledged. On Cloudflare or Vercel, `onError` or `callbackOptions.retry` can pick another action. The local provider does not call them. See [Local delivery](#local-delivery).
+When a handler throws, ViteHub logs the error and the provider retries, except for Queue errors that a retry cannot fix. Cloudflare acknowledges those. Vercel acknowledges them when `callbackOptions.retry` returns `undefined`. The local provider keeps them as dead jobs. `QUEUE_CLAIM_LOST`, `QUEUE_JOB_TIMEOUT`, `QUEUE_PROVIDER_FAILED`, and `QUEUE_PROVIDER_INVALID_RESPONSE` retry; every other Queue code is acknowledged. On Cloudflare or Vercel, `onError` or `callbackOptions.retry` can pick another action. The local provider does not call them. See [Local delivery](#local-delivery).
 
 Throw `ViteHubError` from `vite-hub/runtime` to give a failure a stable code. The code does not change the retry policy.
 
@@ -175,7 +175,7 @@ In `vitehub()`, set `queue: true` for the default driver, `queue: { driver: 'clo
 
 ### QUEUE_INVALID_DEFINITION
 
-`defineQueue()` did not receive one object with a `handler` function, or the object has an option that Queue does not know. The former `defineQueue(handler, options)` form fails with this code too. Run `npx @vite-hub/codemods define-forms` to move it to `defineQueue({ handler, ...options })`.
+`defineQueue()` did not receive one object with a `handler` function, or the object has an option that Queue does not know. The former `defineQueue(handler, options)` form fails with this code too. Move it to `defineQueue({ handler, ...options })`.
 
 ### QUEUE_INVALID_NAME
 
@@ -207,9 +207,9 @@ The local driver is the Node host's driver when the app has no Postgres Database
 
 - `sendQueue()` writes the job to a file in `.vitehub/data/queue` and returns. The server then runs the queue.
 - A failed job runs again after the `retries` delay of its Queue Definition: 10, 20, then 40 seconds by default. After `retries.limit` retries (3 by default, so 4 attempts), or a Queue error that a retry cannot fix, it becomes a dead job. A dead job stays in its file with the last error. The provider keeps the 100 newest dead jobs per queue and deletes older ones. `vitehub queue list` counts them and shows the limit as `deadLimit`. `vitehub queue jobs retry <message-id>` runs a dead job again, `vitehub queue jobs retry --queue <name> --state dead` retries eligible dead jobs in one queue, and `vitehub queue jobs clear --state dead` removes them.
-- The attempt count is saved before the handler runs. If the process stops during a handler, the job runs again after restart with the next attempt number. If it stopped during the last attempt, the job becomes dead, so a handler that crashes the process cannot run on every restart.
+- The attempt count is saved before the handler runs. If the process stops during a handler, the job runs again after restart with the next attempt number. If it stopped during the last attempt, the job becomes dead, so a handler that crashes the process cannot run on every restart. A job runs at most `retries.limit + 1` times, also when the process stops. A retry of a dead job starts a new count.
 - Delivery is at least once. A successful handler can run again after a restart if the process stops before it saves completion, or if deleting the job and saving its state both fail. Make side effects safe to repeat.
-- `delay` survives a restart. `idempotencyKey` returns the message ID of a pending or running job with the same key, also for two sends at once. A dead job frees its key, so a new send with it runs.
+- `delay` survives a restart. `idempotencyKey` returns the message ID of a pending or running job with the same key, also for two sends at once. A dead job frees its key, so a new send with it runs. While that new job is pending or running, a retry of the dead job fails with [`QUEUE_JOB_DUPLICATE`](/docs/queue/diagnostics/queue_job_duplicate).
 - `sendBatch()` stores all jobs or none. If one file fails, it returns `QUEUE_PROVIDER_FAILED` and removes the batch's other files, so a retry does not store jobs twice.
 - `concurrency` limits how many jobs of one queue run at once. The default is 1. The local provider does not call `onError` or `callbackOptions`.
 - Jobs survive a restart on the same host and disk. A temporary container filesystem loses them, and other hosts cannot see them. In Docker, mount `.vitehub/data` as a volume.
@@ -223,7 +223,8 @@ The postgres provider keeps jobs in the `vitehub_queue_jobs` table of a Postgres
 
 - The first server to start creates the table and its indexes under a transaction lock, so servers that start at once do not race.
 - A worker claims due jobs with `FOR UPDATE SKIP LOCKED`, so instances cannot take a job while its claim is held. A send wakes all workers at once with `NOTIFY`. Without one, a worker checks for due jobs every second.
-- A claim holds a job for 30 seconds, and a running handler renews it. If a claim is not renewed for 30 seconds, for example because the process stops, the event loop blocks, or renewals fail, another instance can run the job with the next attempt number while the previous handler may still be running.
+- A claim holds a job for 30 seconds. The worker tries to renew it every 10 seconds. If the claim expires, another worker can run the next attempt while the previous handler is still running. The previous worker can no longer delete, retry, or mark the job dead. The job still has at most `retries.limit + 1` attempts. When a renewal finds that the claim is lost, the previous worker skips the handler if it has not started. If the handler is still running, the worker aborts `job.signal` with [`QUEUE_CLAIM_LOST`](/docs/queue/diagnostics/queue_claim_lost) and fails the attempt. This drops staged writes such as Workspace writes.
+- Before a renewal detects the loss, a handler can still start on a job that another worker marked dead. If the attempt succeeds before the worker detects the loss, its staged writes can still commit. Pass `job.signal` to your calls, and make side effects safe to repeat.
 - `concurrency` applies per process. With three instances and the default of 1, three jobs of one queue can run at once.
 - `QUEUE_WORKERS=false` on a server process stops it from running jobs. It still sends them, and the other processes run them. The startup log and `vitehub queue list` show `workers: false`.
 - When Nitro closes, for example on `SIGTERM`, workers stop taking jobs and wait up to 10 seconds for running jobs. A job that does not end in time runs again on another instance when its claim ends.

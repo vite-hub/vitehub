@@ -214,3 +214,53 @@ describe("Schedule Console runtime records", () => {
     expect(scheduleConsoleSection).toMatchObject({ runtime: { export: "readScheduleConsoleRecords", module: expect.stringMatching(/[\\/]schedule[\\/](?:src|dist)[\\/]runtime[\\/]console\.(?:ts|js)$/) } })
   })
 })
+
+describe("Schedule operations during Process Runtime installation", () => {
+  it("holds a Console read until the runtime installs and does not hold other work", async () => {
+    let releaseList!: () => void
+    const store = createMemoryScheduleRunStore()
+    const getRun = store.getRun.bind(store)
+    const gate = new Promise<void>((resolve) => { releaseList = resolve })
+    store.getRun = async (id) => {
+      await gate
+      return getRun(id)
+    }
+    const installation = installProcessScheduleRuntime({
+      catchUpMs: 120_000,
+      registry: { brief: async () => defineSchedule({ cron: "* * * * *", handler: () => {} }) },
+      scheduleRunStore: store,
+    })
+
+    let read = false
+    const records = readScheduleConsoleRecords().then((value) => { read = true; return value })
+    await new Promise(resolve => setTimeout(resolve, 10))
+    expect(read).toBe(false)
+
+    releaseList()
+    const controller = await installation
+    expect(await records).toHaveLength(1)
+    await controller.close()
+  })
+
+  it("fails a Console read with the installation error", async () => {
+    const failure = new Error("store unavailable")
+    const installation = installProcessScheduleRuntime({
+      registry: { brief: async () => { throw failure } },
+      scheduleRunStore: createMemoryScheduleRunStore(),
+    })
+    await installation.catch(() => {})
+    await expect(readScheduleConsoleRecords()).rejects.toBe(failure)
+  })
+
+  it("logs how long the installation took", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    try {
+      const controller = await installProcessScheduleRuntime({ registry: {}, scheduleRunStore: createMemoryScheduleRunStore() })
+      expect(info).toHaveBeenCalledWith(expect.stringMatching(/^\[vitehub:schedule\] runtime installed in \d+ ms$/))
+      await controller.close()
+    }
+    finally {
+      info.mockRestore()
+    }
+  })
+})

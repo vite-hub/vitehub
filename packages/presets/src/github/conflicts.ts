@@ -4,6 +4,7 @@ import { parseAllDocuments } from "yaml";
 import { isRuntimeRecord } from "../internal/runtime-type.ts";
 import { regenerateGitHubPnpmLockfile } from "./install.ts";
 import type { GitHubInstallSlots } from "./install.ts";
+import { isRecord } from "@vite-hub/internal/object";
 
 /** The mechanical rule the host used for one conflicted file. */
 export type GitHubConflictRule = "package-json" | "pnpm-lockfile" | "markdown-union";
@@ -241,7 +242,7 @@ function mergePackageJson(base: string, ours: string, theirs: string): string | 
   const parsed = texts.map(text => { try { return JSON.parse(text) as Json; } catch { return undefined; } });
   const styles = texts.map(jsonStyle);
   // Only files that serialize back byte for byte merge, so the result rewrites nothing else.
-  if (parsed.some((value, index) => !isObject(value) || !styles[index] || serialize(value, styles[index]) !== texts[index])) return undefined;
+  if (parsed.some((value, index) => !isRecord(value) || !styles[index] || serialize(value, styles[index]) !== texts[index])) return undefined;
   const merged = mergeValue(parsed[0]!, parsed[1]!, parsed[2]!, false);
   if (merged === conflict || merged === absent) return undefined;
   return serialize(merged, styles[1]!);
@@ -251,7 +252,7 @@ function mergeValue(base: Json | typeof absent, ours: Json | typeof absent, thei
   if (same(ours, theirs)) return ours;
   if (same(base, ours)) return theirs;
   if (same(base, theirs)) return ours;
-  if (atomic || !isObject(base) || !isObject(ours) || !isObject(theirs)) return conflict;
+  if (atomic || !isRecord(base) || !isRecord(ours) || !isRecord(theirs)) return conflict;
   // A reordered object is a change to the object as a whole.
   const order = (value: { [key: string]: Json }) => Object.keys(value).filter(key => Object.hasOwn(base, key) && Object.hasOwn(ours, key) && Object.hasOwn(theirs, key)).join("\0");
   if (order(ours) !== order(base) && order(theirs) !== order(base)) return conflict;
@@ -278,8 +279,6 @@ function keyOrder(primary: { [key: string]: Json }, other: { [key: string]: Json
 
 const read = (value: { [key: string]: Json }, key: string): Json | typeof absent => Object.hasOwn(value, key) ? value[key]! : absent;
 const same = (left: Json | typeof absent, right: Json | typeof absent) => left === absent || right === absent ? left === right : JSON.stringify(left) === JSON.stringify(right);
-const isObject = (value: unknown): value is { [key: string]: Json } => typeof value === "object" && value !== null && !Array.isArray(value);
-
 function jsonStyle(text: string): { indent: string; newline: boolean } | undefined {
   const indent = /^\{\r?\n([ \t]+)"/.exec(text)?.[1];
   if (indent === undefined) return text.trim() === "{}" ? { indent: "  ", newline: text.endsWith("\n") } : undefined;

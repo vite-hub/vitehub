@@ -168,7 +168,7 @@ export default defineWorkflow<{ callId: string }>({
 ```
 
 ```ts [server/api/webhooks/transcript.post.ts] fragment
-import { createError, defineEventHandler, readBody } from 'h3'
+import { createError, defineEventHandler, readBody } from 'nitro/h3'
 import { resumeWorkflow } from 'vite-hub/workflow'
 
 export default defineEventHandler(async (event) => {

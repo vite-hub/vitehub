@@ -3,6 +3,7 @@ import { onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import type { AuthConsoleActivity } from "@vite-hub/auth/console";
 import { readAuthConsole } from "../client/auth-management";
 import ConsoleAuthEventList from "./console-auth-event-list.vue";
+import Icon from "./console-icon.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleSection from "./console-section.vue";
 
@@ -44,12 +45,14 @@ onBeforeUnmount(() => controller?.abort());
 <template>
   <ConsoleSection :level="3" title="Recent activity" class="p-4">
     <template #actions>
-      <UButton
+      <RouterLink
+        data-slot="button"
+        data-variant="ghost"
+        data-size="xs"
         :to="{ name: 'vitehub-console-auth', params: { page: 'activity' }, query: { userId } }"
-        variant="ghost"
-        size="xs"
-        >View all</UButton
       >
+        View all
+      </RouterLink>
     </template>
     <ConsoleState v-if="error" :error="error" title="Could not load activity" :retry="refresh" />
     <p v-else-if="loading" role="status" class="text-muted">Loading activity…</p>

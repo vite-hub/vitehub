@@ -146,7 +146,7 @@ export default defineConfig({
 Read `email.canSend` in server code to check if Email is configured to send. It is `false` with the `log` driver, without `email`, and while a required driver option, such as the API key, is not set on the host. This check does not contact the provider. Use it to skip email verification, or to show a link on the page:
 
 ```ts [server/api/invite.post.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { email } from 'vite-hub/email'
 
 export default defineEventHandler(async () => {

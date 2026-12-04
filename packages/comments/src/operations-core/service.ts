@@ -93,8 +93,6 @@ export interface CommentsRuntime {
   rateLimit?: SharedRateLimit
   /** Work that runs after the answer, such as `onMention`. `flush()` of the server API waits for it. */
   background?: (task: Promise<unknown>) => void
-  /** Runs after someone opens a thread again. With Send, it puts back the sends that carried the thread. */
-  reopened?: (thread: CommentThread) => Promise<unknown>
   /** Tells the open pages of a thread that it changed, such as through a Realtime notice to its page room. */
   changed?: (thread: CommentThread) => Promise<void>
 }
@@ -202,7 +200,9 @@ function peopleOf(runtime: CommentsRuntime, reader: CommentsUser | null, gate?: 
 
 /** People that `@` suggests to `user`, without the ones that may not be mentioned in the thread. */
 export async function suggest(runtime: CommentsRuntime, input: { query: string, limit: number, user: CommentsUser | null, thread?: CommentThread, subject?: CommentSubject, gate?: CommentsPolicyGate, console?: boolean }): Promise<CommentUser[]> {
-  const found = await peopleOf(runtime, input.user, input.gate, input.console).search(input.query, input.limit * 2)
+  const subject = input.subject ?? input.thread?.subject
+  const context = { user: input.user, ...(input.thread ? { thread: input.thread } : {}), ...(subject ? { subject } : {}) }
+  const found = await peopleOf(runtime, input.user, input.gate, input.console).search(input.query, input.limit * 2, context)
   // Accents and case do not count, as in the menu, so an app's `search` that finds "José" for "jose" keeps him.
   const needle = foldName(input.query.trim())
   const people: CommentUser[] = []
@@ -322,15 +322,22 @@ function newId(prefix: string): string {
 }
 
 /**
- * Runs `onComment` before the answer and `onMention` after it, for one saved message. A failure is logged and never
- * fails the comment.
+ * Runs `onComment` before the answer and `onMention` after it, for one saved message. Work that `onComment` gives to
+ * `waitUntil` also runs after the answer. A failure is logged and never fails the comment.
  */
 async function announce(runtime: CommentsRuntime, thread: CommentThread, message: CommentMessage | undefined, mentions: CommentUser[], fresh: CommentUser[], options: { comment: boolean, request?: Request, waitUntil?: (task: Promise<unknown>) => void }): Promise<void> {
   if (!message) return
   const { onComment, onMention } = runtime.definition
+  const keep = (promise: Promise<unknown>) => {
+    options.waitUntil?.(promise)
+    runtime.background?.(promise)
+  }
+  const failedLater = (hook: "onComment" | "onMention") => (error: unknown) => {
+    logFailure({ field: "comments", fields: { hook, thread: thread.id }, message: `Comments ${hook} failed`, error, waitUntil: keep }, () => globalThis.console.error(`[vitehub] Comments ${hook} failed:`, error))
+  }
   if (options.comment && onComment) {
     try {
-      await onComment({ mentions, message, thread })
+      await onComment({ mentions, message, thread, waitUntil: promise => keep(promise.catch(failedLater("onComment"))) })
     }
     catch (error) {
       logFailure({ field: "comments", fields: { hook: "onComment", thread: thread.id }, message: "Comments onComment failed", error, ...(options.request ? { request: options.request } : {}) }, () => globalThis.console.error("[vitehub] Comments onComment failed:", error))
@@ -338,20 +345,7 @@ async function announce(runtime: CommentsRuntime, thread: CommentThread, message
   }
   if (!onMention || !fresh.length) return
   const link = subjectDefinition(runtime, thread.subject.kind)?.link?.(thread)
-  const keep = (promise: Promise<unknown>) => {
-    options.waitUntil?.(promise)
-    runtime.background?.(promise)
-  }
-  const task = (async () => {
-    try {
-      await onMention({ message, thread, users: fresh, ...(link ? { link } : {}) })
-    }
-    catch (error) {
-      logFailure({ field: "comments", fields: { hook: "onMention", thread: thread.id }, message: "Comments onMention failed", error, waitUntil: keep }, () => globalThis.console.error("[vitehub] Comments onMention failed:", error))
-    }
-  })()
-  options.waitUntil?.(task)
-  runtime.background?.(task)
+  keep((async () => onMention({ message, thread, users: fresh, ...(link ? { link } : {}) }))().catch(failedLater("onMention")))
 }
 
 export interface CreateThreadInput {

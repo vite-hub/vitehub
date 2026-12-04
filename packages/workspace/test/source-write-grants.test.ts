@@ -109,7 +109,6 @@ describe("Source write grants", () => {
     const guarded = view.requireWriteGrant(write)
     const issued = await view.assertWritable("notes/a.md")
     const GrantClass = issued.constructor as new (path: string) => WorkspaceSourceWriteGrant
-    // SAFETY: These values simulate JavaScript callers that bypass the TypeScript contract.
     const forged = [
       { path: "docs/guide.md" },
       Object.freeze({ path: "notes/a.md" }),

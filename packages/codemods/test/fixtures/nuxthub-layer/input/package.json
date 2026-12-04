@@ -1,0 +1,12 @@
+{
+  "name": "nuxthub-layer",
+  "private": true,
+  "type": "module",
+  "main": "./nuxt.config.ts",
+  "dependencies": {
+    "drizzle-orm": "1.0.0-rc.6"
+  },
+  "peerDependencies": {
+    "@nuxthub/core": "0.10.13"
+  }
+}

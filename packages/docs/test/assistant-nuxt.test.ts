@@ -10,7 +10,6 @@ function fakeNuxt(options: { modules: unknown[], dev?: boolean, preset?: string,
     options: { modules: options.modules, dev: options.dev ?? false, nitro: { preset: options.preset }, ...(options.vitehub ? { vitehub: options.vitehub } : {}) },
     hook: (name: string, hook: Hook) => { hooks.set(name, hook) },
   }
-  // SAFETY: setupDocsAssistant reads only `options.modules`, `options.dev`, `options.nitro`, `options.vitehub`, and `hook`.
   setupDocsAssistant(nuxt as never, { assistant: { agent: "docs" } })
   return async () => await hooks.get("modules:done")?.()
 }
@@ -18,7 +17,6 @@ function fakeNuxt(options: { modules: unknown[], dev?: boolean, preset?: string,
 describe("setupDocsAssistant", () => {
   it("does nothing when the assistant is off", () => {
     const hooks: string[] = []
-    // SAFETY: only `hook` is read when the assistant is off.
     setupDocsAssistant({ hook: (name: string) => hooks.push(name) } as never, { assistant: false })
     expect(hooks).toEqual([])
   })

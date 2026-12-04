@@ -1,4 +1,4 @@
-import { defineEventHandler, getValidatedRouterParams, HTTPError, readValidatedBody } from "h3"
+import { defineEventHandler, getValidatedRouterParams, HTTPError, readValidatedBody } from "nitro/h3"
 import { z } from "zod"
 import content from "../../../content"
 

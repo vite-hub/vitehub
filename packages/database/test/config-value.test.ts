@@ -28,7 +28,6 @@ describe("database config values", () => {
       "VITEHUB_PRIMARY_DATABASE_URL",
       "VITEHUB_FALLBACK_DATABASE_URL",
     ], "file:.vitehub/data/database/sqlite.db"))!
-    // SAFETY: the expression reads only `process.env`, and the test passes a stand-in.
     const read = (env: Record<string, string>) => new Function("process", `return ${expression}`)({ env }) as string
 
     expect(read({ VITEHUB_PRIMARY_DATABASE_URL: "libsql://primary" })).toBe("libsql://primary")

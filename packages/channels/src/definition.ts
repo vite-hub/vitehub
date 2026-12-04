@@ -4,19 +4,16 @@ import type { Duration } from "@vite-hub/runtime"
 import type { ChannelAdapter, ChannelDefinition, ChannelDefinitionOptions } from "./types.ts"
 import { channelDefinitionBrand } from "./brand.ts"
 import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
-
-function isObject(value: unknown): value is Record<PropertyKey, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-}
+import { isRecord } from "@vite-hub/internal/object"
 
 /** Whether `value` came from `defineChannel()`. */
 export function isChannelDefinition(value: unknown): value is ChannelDefinition {
-  return isObject(value) && value[channelDefinitionBrand] === true
+  return isRecord(value) && Reflect.get(value, channelDefinitionBrand) === true
 }
 
 /** Whether the adapter receives webhooks from an HTTP sender, such as `webhook()` or `stripe()`. */
 export function isWebhookChannelAdapter(adapter: unknown): adapter is ChannelAdapter & { webhook: Record<string, unknown> } {
-  return isObject(adapter) && isObject(adapter.webhook)
+  return isRecord(adapter) && isRecord(adapter.webhook)
 }
 
 const verifyHint = "Use `webhook({ signature, secret })`, such as `webhook({ signature: 'bearer', secret: 'HOOKS_SECRET' })`. To accept requests that anyone can send, use `webhook({ secret: false })`."
@@ -35,7 +32,7 @@ function signatureProblem(signature: unknown): [problem: string, fix: string] | 
       ? [`uses \`signature: '${signature}'\`, which is now \`'${renamed}'\``, `Set \`signature: '${renamed}'\`.`]
       : [`has an unknown \`signature\``, "Set `signature` to `'bearer'`, `'token'`, `'github'`, `'stripe'`, `{ type: 'hmac-sha256' }`, `{ type: 'stripe', tolerance }`, or `{ verify }`."]
   }
-  if (!isObject(signature)) return [`has an unknown \`signature\``, "Set `signature` to `'bearer'`, `'token'`, `'github'`, `'stripe'`, `{ type: 'hmac-sha256' }`, `{ type: 'stripe', tolerance }`, or `{ verify }`."]
+  if (!isRecord(signature)) return [`has an unknown \`signature\``, "Set `signature` to `'bearer'`, `'token'`, `'github'`, `'stripe'`, `{ type: 'hmac-sha256' }`, `{ type: 'stripe', tolerance }`, or `{ verify }`."]
   if (typeof signature.verify === "function") return
   if ("preset" in signature) {
     const type = signature.preset === "stripe-sha256" ? "stripe" : String(signature.preset)
@@ -76,11 +73,11 @@ function validateWebhookVerification(kind: string, webhook: Record<string, unkno
 }
 
 export function validateChannelDefinition(value: unknown): asserts value is ChannelDefinitionOptions {
-  if (!isObject(value)) {
+  if (!isRecord(value)) {
     throw channelsErrorDiagnostics.CHANNELS_C0001({ message: "`defineChannel()` expects an object with an `adapter`." })
   }
   const adapter = value.adapter
-  if (!isObject(adapter) || typeof adapter.kind !== "string" || !adapter.kind.trim()) {
+  if (!isRecord(adapter) || typeof adapter.kind !== "string" || !adapter.kind.trim()) {
     throw channelsErrorDiagnostics.CHANNELS_C0007({ message: "`defineChannel()` needs an `adapter` with a non-empty `kind`, such as `stripe()`, `webhook()`, or `slack()` from `vite-hub/channels/adapters`, or `{ kind, send }`." })
   }
   if (adapter.send !== undefined && typeof adapter.send !== "function") {
@@ -88,7 +85,7 @@ export function validateChannelDefinition(value: unknown): asserts value is Chan
   }
   if (isWebhookChannelAdapter(adapter)) validateWebhookVerification(adapter.kind, adapter.webhook)
   if (value.on === undefined) return
-  if (!isObject(value.on)) {
+  if (!isRecord(value.on)) {
     throw channelsErrorDiagnostics.CHANNELS_C0009({ message: "`defineChannel({ on })` expects an object of targets by event name." })
   }
   for (const [name, target] of Object.entries(value.on)) {
@@ -101,7 +98,7 @@ export function validateChannelDefinition(value: unknown): asserts value is Chan
       }
       continue
     }
-    if (!isObject(target) || typeof target.invoke !== "function") {
+    if (!isRecord(target) || typeof target.invoke !== "function") {
       throw channelsErrorDiagnostics.CHANNELS_C0009({ message: `The \`on\` target "${name}" must be a function or a trigger from \`defineChannelTrigger()\`.` })
     }
   }

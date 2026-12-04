@@ -34,7 +34,6 @@ describe("standalone primitive operation transport", () => {
         forms: hubForms(),
       }
       const enabled = (name: string) => selection === "all" || selection === "mounted" || selection === name
-      // SAFETY: The workspace resolves two Vite peer type instances; these are real Vite plugins exercised below.
       const selected = [nitro({ baseURL }), ...Object.entries(plugins).filter(([name]) => enabled(name)).map(([, plugin]) => plugin)] as unknown as PluginOption[]
       server = await createServer({
         configFile: false, root,

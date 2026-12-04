@@ -56,7 +56,6 @@ const kvConsoleSections = new RegExp(String.raw`installConsoleSections\("${tmp.r
 
 /** A replayed config hook that resolves feature options, as the `vitehub()` deployment hook does. */
 function resolvedFeatures(features: Record<string, unknown>): UserConfig {
-  // SAFETY: Owner plugins read this private key, and Vite keeps unknown keys on a config.
   return { [VITEHUB_FEATURES]: features } as UserConfig
 }
 
@@ -182,6 +181,7 @@ function createNuxt(dev = false, plugins: PluginOption[] = []) {
   const doctorExtensionHooks: Array<(entries: string[]) => void> = []
   const iconHooks: Array<(icons: Set<string>) => void> = []
   const modulesDoneHooks: Array<() => void> = []
+  const readyHooks: Array<() => void> = []
   const buildBeforeHooks: Array<() => void> = []
   const importsContextHooks: Array<(context: NuxtVueImportContext) => Promise<void>> = []
   type TypeReference = { path: string } | { types: string }
@@ -202,7 +202,7 @@ function createNuxt(dev = false, plugins: PluginOption[] = []) {
   }
   const nuxt = {
     callHook: vi.fn(async (_name: "restart") => {}),
-    hook(name: "pages:routerOptions" | "nitro:init" | "components:extend" | "app:templatesGenerated" | "build:before" | "builder:watch" | "close" | "doctor:extendExtensions" | "icon:clientBundleIcons" | "listen" | "modules:done" | "nitro:build:before" | "imports:context" | "nitro:config" | "prepare:types" | "vite:serverCreated", callback: (typeof routerOptionsHooks)[number] | (typeof importsContextHooks)[number] | (typeof prepareTypesHooks)[number] | (typeof nitroInitHooks)[number] | (() => void) | (() => Promise<void>) | ((config: Record<string, unknown>) => Promise<void>) | ((entries: string[]) => void) | ((server: unknown, listener: { url: string }) => void) | ((icons: Set<string>) => void)) {
+    hook(name: "pages:routerOptions" | "nitro:init" | "components:extend" | "app:templatesGenerated" | "build:before" | "builder:watch" | "close" | "doctor:extendExtensions" | "icon:clientBundleIcons" | "listen" | "modules:done" | "nitro:build:before" | "imports:context" | "nitro:config" | "prepare:types" | "ready" | "vite:serverCreated", callback: (typeof routerOptionsHooks)[number] | (typeof importsContextHooks)[number] | (typeof prepareTypesHooks)[number] | (typeof nitroInitHooks)[number] | (() => void) | (() => Promise<void>) | ((config: Record<string, unknown>) => Promise<void>) | ((entries: string[]) => void) | ((server: unknown, listener: { url: string }) => void) | ((icons: Set<string>) => void)) {
       if (name === "pages:routerOptions") routerOptionsHooks.push(callback as (typeof routerOptionsHooks)[number])
       else if (name === "nitro:init") nitroInitHooks.push(callback as (typeof nitroInitHooks)[number])
       else if (name === "icon:clientBundleIcons") iconHooks.push(callback as (icons: Set<string>) => void)
@@ -218,6 +218,7 @@ function createNuxt(dev = false, plugins: PluginOption[] = []) {
       else if (name === "vite:serverCreated") viteServerCreatedHooks.push(callback as (typeof viteServerCreatedHooks)[number])
       else if (name === "close") closeHooks.push(callback as () => Promise<void>)
       else if (name === "prepare:types") prepareTypesHooks.push(callback as (typeof prepareTypesHooks)[number])
+      else if (name === "ready") readyHooks.push(callback as () => void)
       else if (name === "imports:context") importsContextHooks.push(callback as (typeof importsContextHooks)[number])
     },
     options: {
@@ -291,7 +292,9 @@ function createNuxt(dev = false, plugins: PluginOption[] = []) {
       for (const hook of doctorExtensionHooks) hook(entries)
       return entries
     },
-    runPrepareTypesHook() {
+    runPrepareTypesHook(nitroHook?: (context: PrepareTypesContext) => void) {
+      if (nitroHook) prepareTypesHooks.push(nitroHook)
+      for (const hook of readyHooks.splice(0)) hook()
       const context: PrepareTypesContext = { references: [], sharedReferences: [], serverReferences: [], tsConfig: {}, sharedTsConfig: {} }
       for (const hook of prepareTypesHooks) hook(context)
       return context
@@ -304,12 +307,10 @@ async function generatedConsoleSections(development = true): Promise<string[]> {
   const generated = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app${development ? "-dev" : ""}.mjs`, "utf8")
   const sections = /installConsoleSections\("[^"]*", (\[[^\]]*\])/.exec(generated)?.[1]
   if (!sections) throw new TypeError("Expected the generated Console app module to install sections.")
-  // SAFETY: The generated app module writes the section ids as a JSON string array.
   return JSON.parse(sections) as string[]
 }
 
 function nitroOptions(nuxt: ReturnType<typeof createNuxt>["nuxt"]): Record<string, unknown> {
-  // SAFETY: createNuxt initializes the Nitro options exercised by these fixtures.
   return (nuxt.options as typeof nuxt.options & { nitro: Record<string, unknown> }).nitro
 }
 
@@ -332,7 +333,6 @@ function nitroPlugins(nuxt: ReturnType<typeof createNuxt>["nuxt"]): string[] {
 function nitroHandlerRoutes(config: Record<string, unknown>): Array<string | undefined> {
   const handlers = config.handlers
   if (!Array.isArray(handlers)) return []
-  // SAFETY: These fixtures install Nitro handlers with the route shape asserted below.
   return (handlers as Array<{ route?: string }>).map(handler => handler.route)
 }
 
@@ -387,13 +387,12 @@ describe("ViteHub Nuxt integration", () => {
   it.each([
     ["the vitehub key", { vitehub: { preset: "cloudflare" } }, {}],
     ["inline options", {}, { preset: "cloudflare" }],
-  ])("fails on the renamed preset option in %s", async (_, config, inline) => {
+  ])("fails on the unknown preset option in %s", async (_, config, inline) => {
     const application = createNuxt(false)
     Object.assign(application.nuxt.options, config)
-    // SAFETY: an old nuxt.config.ts still sets `preset`, which ViteHubNuxtOptions no longer declares.
     await expect(viteHubNuxtModule(inline as Parameters<typeof viteHubNuxtModule>[0], application.nuxt)).rejects.toMatchObject({
-      code: "VITE_HUB_B0024",
-      message: expect.stringContaining("`preset` in the `vitehub` options of nuxt.config.ts is no longer a ViteHub option."),
+      code: "VITE_HUB_UNKNOWN_OPTION",
+      message: expect.stringContaining("`preset` in the `vitehub` options of nuxt.config.ts is not a ViteHub option."),
     })
     expect(mocks.vitehub).not.toHaveBeenCalled()
   })
@@ -431,9 +430,7 @@ describe("ViteHub Nuxt integration", () => {
         {
           name: "vite-hub/deployment-host",
           config(config: { nitro?: Record<string, unknown> }) {
-            // SAFETY: The Cloudflare deployment plugin owns this Nitro namespace.
             const cloudflare = config.nitro?.cloudflare as Record<string, unknown> | undefined
-            // SAFETY: Cloudflare Nitro configuration owns the nested Wrangler namespace.
             const wrangler = cloudflare?.wrangler as Record<string, unknown> | undefined
             config.nitro = {
               ...config.nitro,
@@ -446,7 +443,6 @@ describe("ViteHub Nuxt integration", () => {
               },
               preset: "cloudflare_module",
             }
-            // SAFETY: The hook fixture receives a mutable Nitro plugin configuration object.
             ;(config as Record<string, unknown>).queue = {
               namePrefix: "vitehub-nuxt-",
             }
@@ -504,7 +500,6 @@ describe("ViteHub Nuxt integration", () => {
         api: {
           resolveProjectRoot: vi.fn((root: string) => {
             const envOptions = (
-              // SAFETY: The vitehub mock records calls with the public options contract.
               mocks.vitehub.mock.calls.at(-1)?.[0] as
                 | {
                     env?: { projectRoot?: string }
@@ -1327,6 +1322,16 @@ describe("ViteHub Nuxt integration", () => {
     expect(transform).toHaveBeenCalledWith('"use workflow"', "/server/workflows/native.ts", { moduleType: "ts", ssr: true })
     await Reflect.apply(hook.handler, {}, ['"use workflow"', "/server/workflows/native.ts"])
     expect(transform).toHaveBeenLastCalledWith('"use workflow"', "/server/workflows/native.ts", { moduleType: "js", ssr: true })
+  })
+
+  it("leaves configResolved to the Vite config that the CLI resolves next", async () => {
+    const configResolved = vi.fn()
+    mocks.vitehub.mockReturnValue([{ name: "@vite-hub/workflow/vite", configResolved }])
+    const { nuxt, runNitroConfigHook } = createNuxt()
+    nuxt.options.vitehubCliDiscovery = true
+    await viteHubNuxtModule({ workflow: true, host: "node" }, nuxt)
+    await runNitroConfigHook({})
+    expect(configResolved).not.toHaveBeenCalled()
   })
 
   it("forwards the i18n server transform in Nitro-only replay", async () => {
@@ -2337,6 +2342,21 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await application.runCloseHook()
   })
 
+  it("reports an orphan Auth extension in a Nuxt layer", async () => {
+    const layer = await mkdtemp(resolve(tmp, "auth-extension-layer-"))
+    const serverDir = resolve(layer, "backend")
+    await mkdir(serverDir)
+    await writeFile(resolve(serverDir, "auth.extend.ts"), "export default extendAuth({})\n")
+    try {
+      const { nuxt } = createNuxt(false)
+      Object.assign(nuxt.options, { _layers: [{ config: { rootDir: layer, serverDir }, cwd: layer }] })
+      await expect(viteHubNuxtModule({}, nuxt)).rejects.toMatchObject({ code: "AUTH_EXTENSION_WITHOUT_DEFINITION" })
+    }
+    finally {
+      await rm(layer, { force: true, recursive: true })
+    }
+  })
+
   it("names the default D1 from the package of the Vite root like the Worker", async () => {
     await mkdir(`${tmp}/vitehub-nuxt/frontend`, { recursive: true })
     await writeFile(`${tmp}/vitehub-nuxt/frontend/package.json`, JSON.stringify({ name: "frontend-name" }))
@@ -2598,7 +2618,6 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     Object.assign(production.nuxt.options, { app: { baseURL } })
     await viteHubNuxtModule({ console: productionConsole, host: "vercel" }, production.nuxt)
 
-    // SAFETY: The Console adds Nitro handler records; the assertions read their paths.
     const { handlers, publicAssets = [] } = nitroOptions(production.nuxt) as { handlers: Array<{ route: string }>, publicAssets?: Array<{ baseURL?: string }> }
     const paths = [...handlers.map(handler => handler.route), ...publicAssets.map(asset => asset.baseURL)]
     expect(paths.filter(path => path?.includes("//"))).toEqual([])
@@ -3289,6 +3308,28 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     else await expect(result).resolves.toBeUndefined()
   })
 
+  it.each([undefined, "fs-lite"] as const)("validates KV-backed Rate Limits in CLI build discovery with KV driver %s", async (driver) => {
+    const kv = hubKV(driver ? { driver } : undefined, { hosting: "node" })
+    mocks.vitehub.mockReturnValue([hubRateLimit({ driver: "kv" }), kv])
+    const root = await mkdtemp(resolve(tmp, "cli-postgres-rate-limit-"))
+    const serverDir = resolve(root, "server")
+    const directory = resolve(serverDir, "databases")
+    await mkdir(directory, { recursive: true })
+    await writeFile(resolve(directory, "default.ts"), `import { defineDatabase } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@vite-hub/database")))}\nexport default defineDatabase({ dialect: "postgresql", schema: {} })`)
+
+    const { nuxt, runNitroConfigHook } = createNuxt()
+    Object.assign(nuxt.options, { rootDir: root, serverDir, buildDir: resolve(root, ".nuxt"), vitehubCliDiscovery: true })
+    await viteHubNuxtModule({ console: false, database: true, env: false, host: "node", kv: true, rateLimit: { driver: "kv" } }, nuxt)
+    await runNitroConfigHook(nitroOptions(nuxt))
+    const config = { ...nuxt.options.vite, configFile: false as const, root, vitehubCliDiscovery: true }
+    const resolved = resolveConfig(config, "build", "production")
+    if (driver === "fs-lite") await expect(resolved).rejects.toMatchObject({ code: "RATE_LIMIT_KV_STORE_UNSUPPORTED" })
+    else {
+      await resolved
+      expect(kv.api.getConfig().kv).toMatchObject({ store: { driver: "database" } })
+    }
+  })
+
   it("installs only discovered Rate Limit policies for a Rate-Limit-only Console", async () => {
     const definition = `${tmp}/vitehub-nuxt/packages/policies/rules/upload.ts`
     await mkdir(resolve(definition, ".."), { recursive: true })
@@ -3555,7 +3596,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       ]))
       // Resolve generated imports, including the app's actor module and the discovered Connection.
       const output = await build({
-        // SAFETY: Nitro aliases map virtual module names to generated module paths.
         alias: config.alias as Record<string, string>,
         bundle: true,
         entryPoints: [registry, handler],
@@ -3980,11 +4020,8 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       [existingQueuePlugin, existingOwnerPlugin, existingPlugin, { name: "vite-hub/deployment-output" }],
     ])
     mocks.outputHook.mockImplementationOnce((config: { nitro?: Record<string, unknown> }) => {
-      // SAFETY: This focused fixture adds envReady to the mutable config object.
       if (!(config as Record<string, unknown>).envReady) return
-      // SAFETY: This fixture constructs Nitro's Cloudflare configuration as a key-value object.
       const cloudflare = config.nitro?.cloudflare as Record<string, unknown> | undefined
-      // SAFETY: This fixture constructs Cloudflare's Wrangler configuration as a key-value object.
       const wrangler = cloudflare?.wrangler as Record<string, unknown> | undefined
       config.nitro = {
         ...config.nitro,
@@ -4002,7 +4039,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
 
     expect(
       (
-        // SAFETY: The output plugin records its generated root on the mutable Vite configuration.
         nuxt.options.vite as typeof nuxt.options.vite & {
           [VITEHUB_GENERATED_ROOT]?: string
         }
@@ -4010,13 +4046,11 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     ).toBe(`${tmp}/vitehub-nuxt/.nuxt/vitehub`)
     expect(
       (
-        // SAFETY: The output plugin records its server directories on the mutable Vite configuration.
         nuxt.options.vite as typeof nuxt.options.vite & {
           [VITEHUB_SERVER_DIRS]?: string[]
         }
       )[VITEHUB_SERVER_DIRS],
     ).toEqual([`${tmp}/vitehub-nuxt/custom-server`])
-    // SAFETY: Nuxt normalizes configured Vite plugins to an array before module setup completes.
     expect((nuxt.options.vite.plugins as unknown[]).flat(Infinity)).toEqual([
       expect.objectContaining({ name: "vite-hub/deployment-host" }),
       expect.objectContaining({ name: "@vite-hub/agent/vite" }),
@@ -4255,7 +4289,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await viteHubNuxtModule({ host: "cloudflare" }, nuxt)
 
     expect(mocks.useEnvPlugin).toHaveBeenCalledWith(existingEnvPlugin)
-    // SAFETY: Nuxt stores Vite plugin options as the nested array shape flattened here.
     expect((nuxt.options.vite.plugins as unknown[]).flat(Infinity)).toContain(existingEnvPlugin)
   })
 
@@ -4266,7 +4299,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
 
     await viteHubNuxtModule({ host: "node" }, nuxt)
 
-    // SAFETY: Nuxt plugin setup always assigns an array of Vite plugin options.
     const configuredPlugins = nuxt.options.vite.plugins as unknown[]
     expect(configuredPlugins).toContain(promisedPlugin)
     expect(configuredPlugins.flat(Infinity)).toContain(nestedPromisedPlugin)
@@ -4387,6 +4419,8 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     )
   })
 
+  const serverImportTypes = { path: expect.stringMatching(/\.nuxt\/types\/server-imports\.d\.ts$/) }
+
   it("adds scoped Workers types to the app and full Workers types to Nitro", async () => {
     const { nuxt, runPrepareTypesHook } = createNuxt()
 
@@ -4398,7 +4432,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const appConfig = { compilerOptions: { paths: { "cloudflare:workers": [appTypes] } } }
     expect(runPrepareTypesHook()).toEqual({
       references: [{ path: appTypes }],
-      sharedReferences: [{ path: appTypes }],
+      sharedReferences: [{ path: appTypes }, serverImportTypes],
       serverReferences: [{ path: expect.stringMatching(/cloudflare-types\.d\.ts$/) }],
       tsConfig: appConfig,
       sharedTsConfig: appConfig,
@@ -4417,19 +4451,53 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       await viteHubNuxtModule({ host: "cloudflare" }, nuxt)
 
       const workers = { path: expect.stringMatching(/cloudflare-workers\.d\.ts$/) }
-      expect(runPrepareTypesHook()).toEqual({ references: [workers], sharedReferences: [workers], serverReferences: [workers], tsConfig: {}, sharedTsConfig: {} })
+      expect(runPrepareTypesHook()).toEqual({ references: [workers], sharedReferences: [workers, serverImportTypes], serverReferences: [workers], tsConfig: {}, sharedTsConfig: {} })
     }
     finally {
       vi.mocked(isPackageInstalled).mockImplementation(installed)
     }
   })
 
-  it("adds no Workers types on another host", async () => {
+  it("adds no Workers types on another host, and gives the shared project the Nitro auto-import declarations", async () => {
     const { nuxt, runPrepareTypesHook } = createNuxt()
 
     await viteHubNuxtModule({ host: "node" }, nuxt)
 
-    expect(runPrepareTypesHook()).toEqual({ references: [], sharedReferences: [], serverReferences: [], tsConfig: {}, sharedTsConfig: {} })
+    expect(runPrepareTypesHook()).toEqual({ references: [], sharedReferences: [serverImportTypes], serverReferences: [], tsConfig: {}, sharedTsConfig: {} })
+  })
+
+  it("loads shared Nitro declarations from the custom types directory", async () => {
+    const { nuxt, runPrepareTypesHook } = createNuxt()
+    const typesDir = resolve(nuxt.options.rootDir, ".nuxt-types")
+    Object.assign(nuxt.options, { typesDir })
+
+    await viteHubNuxtModule({ host: "node" }, nuxt)
+
+    expect(runPrepareTypesHook().sharedReferences).toEqual([{ path: resolve(typesDir, "types/server-imports.d.ts") }])
+  })
+
+  it("copies Nitro auto-import aliases after Nitro prepares types and keeps shared overrides", async () => {
+    const { nuxt, runPrepareTypesHook } = createNuxt()
+    const source = "#internal/server-imports/module-helpers"
+    const overridden = "#internal/server-imports/overridden-helpers"
+    const paths = {
+      [source]: ["../external/node_modules/module-helpers/index.d.ts"],
+      [overridden]: ["../external/node_modules/overridden-helpers/index.d.ts"],
+      "#imports/server": ["./types/server-imports"],
+      "#app": ["../app"],
+    }
+
+    await viteHubNuxtModule({ host: "node" }, nuxt)
+
+    const { sharedTsConfig } = runPrepareTypesHook(({ tsConfig, sharedTsConfig }) => {
+      tsConfig.compilerOptions = { paths }
+      sharedTsConfig.compilerOptions = { paths: { [overridden]: ["../shared/overridden"] } }
+    })
+    expect(sharedTsConfig.compilerOptions?.paths).toEqual({
+      [source]: paths[source],
+      [overridden]: ["../shared/overridden"],
+      "#imports/server": paths["#imports/server"],
+    })
   })
 
   it.each([
@@ -4460,15 +4528,12 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await runNitroConfigHook(nitroConfig)
 
     const emailTemplates = `${tmp}/vitehub-nuxt/.vitehub/email/templates`
-    // SAFETY: The module initializes Nuxt aliases to a string map.
     expect((nuxt.options.alias as Record<string, string>)["#vitehub/emails"]).toBe(emailTemplates)
     expect(
-      // SAFETY: The module initializes Nitro aliases before the configuration hook completes.
       (nuxt.options as typeof nuxt.options & { nitro: { alias: Record<string, string> } }).nitro.alias[
         "#vitehub/emails"
       ],
     ).toBe(emailTemplates)
-    // SAFETY: The Nitro hook initializes aliases as a string map.
     expect((nitroConfig.alias as Record<string, string>)["#vitehub/emails"]).toBe(emailTemplates)
   })
 
@@ -4508,18 +4573,14 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       vue,
     })
     const emailTemplates = `${tmp}/vitehub-nuxt/.vitehub/email/templates`
-    // SAFETY: Nuxt aliases are normalized to a string map by the module setup path.
     expect((nuxt.options.alias as Record<string, string>)["#vitehub/emails/monthly-recap"]).toBe(
       `${emailTemplates}/monthly-recap.mjs`,
     )
-    // SAFETY: Nuxt aliases are normalized to a string map by the module setup path.
     expect((nuxt.options.alias as Record<string, string>)["#vitehub/emails/monthly-recap/detail"]).toBe(
       `${emailTemplates}/monthly-recap~2Fdetail.mjs`,
     )
-    // SAFETY: Nuxt aliases are normalized to a string map by the module setup path.
     expect((nuxt.options.alias as Record<string, string>)["#vitehub/emails"]).toBe(emailTemplates)
     expect(
-      // SAFETY: The module initializes Nitro aliases before the configuration hook completes.
       (nuxt.options as typeof nuxt.options & { nitro: { alias: Record<string, string> } }).nitro.alias[
         "#vitehub/emails"
       ],
@@ -4543,7 +4604,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await runNitroConfigHook(nitroConfig)
 
     expect(nuxt.options.alias).not.toHaveProperty("#vitehub/emails/monthly")
-    // SAFETY: The email integration installs Rollup plugin objects into this owned namespace.
     const rollupConfig = nitroConfig.rollupConfig as {
       plugins: Array<{ name: string; resolveId: (id: string) => string | undefined }>
     }
@@ -4573,9 +4633,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       vue: expect.any(Object),
     })
     const emailTemplates = `${tmp}/vitehub-nuxt/.vitehub/email/templates`
-    // SAFETY: Nuxt aliases are normalized to a string map by the module setup path.
     expect((nuxt.options.alias as Record<string, string>)["#vitehub/emails"]).toBe(emailTemplates)
-    // SAFETY: The Nitro hook initializes aliases as a string map.
     expect((nitroConfig.alias as Record<string, string>)["#vitehub/emails"]).toBe(emailTemplates)
   })
 
@@ -4600,9 +4658,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       vue: expect.any(Object),
     })
     const emailTemplates = `${tmp}/vitehub-nuxt/.vitehub/email/templates`
-    // SAFETY: Nuxt aliases are normalized to a string map by the module setup path.
     expect((nuxt.options.alias as Record<string, string>)["#vitehub/emails"]).toBe(emailTemplates)
-    // SAFETY: The Nitro hook initializes aliases as a string map.
     expect((nitroConfig.alias as Record<string, string>)["#vitehub/emails"]).toBe(emailTemplates)
   })
 
@@ -4611,7 +4667,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
 
     await viteHubNuxtModule({ env: { projectRoot: "apps/api" }, host: "node" }, nuxt)
 
-    // SAFETY: The module initializes Nuxt's TypeScript options before setup completes.
     const tsConfig = {
       exclude: ["../apps/api/.vitehub/data/**/*.d.ts"],
       include: ["../.vitehub/types.d.ts", "../apps/api/.vitehub/**/*.d.ts"],
@@ -4627,7 +4682,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const githubToken = { source: "GITHUB_TOKEN" }
 
     await viteHubNuxtModule(
-      // SAFETY: The test exercises runtime support for an Env option not present in the Nuxt schema yet.
       {
         env: {
           projectRoot: "apps/api",
@@ -4641,7 +4695,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     expect(mocks.vitehub).toHaveBeenCalledWith({
       env: { projectRoot: "apps/api", server: { githubToken } },
       host: "node",
-    })
+    }, true, {})
     expect(nuxt.options.vite).not.toHaveProperty("env")
     expect(nuxt.options.alias).toMatchObject({
       "#vitehub/env/server": `${tmp}/vitehub-nuxt/apps/api/.vitehub/env/server.mjs`,
@@ -4656,7 +4710,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it("refreshes Console Env inventory after Nuxt Vite config replay", async () => {
-    // SAFETY: Env exports the standard Vite plugin hooks; the owner and framework use separate Vite type instances.
     const envPlugin = hubEnv() as unknown as Plugin
     const contribution: Plugin = {
       name: "vite-hub/env-inventory-contribution",
@@ -4696,12 +4749,30 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     ])
     const { nuxt } = createNuxt()
 
-    // SAFETY: The test exercises runtime support for an Env option not present in the Nuxt schema yet.
     await viteHubNuxtModule({ env: { server: { githubToken } }, host: "node" } as never, nuxt)
 
     expect(resolveDeclarations).toHaveBeenCalledWith(nuxt.options.vite)
-    expect(prepareEnvTypes).toHaveBeenCalledWith({ server: { githubToken } }, `${tmp}/vitehub-nuxt`)
+    expect(prepareEnvTypes).toHaveBeenCalledWith({ server: { githubToken } }, `${tmp}/vitehub-nuxt`, "app")
     expect(steps).toEqual(["env", "types"])
+  })
+
+  it("prepares Env files for CLI discovery only after replay", async () => {
+    const prepareEnvTypes = vi.fn()
+    const githubToken = { source: "GITHUB_TOKEN" }
+    mocks.vitehub.mockReturnValue([
+      {
+        api: { prepareTypes: prepareEnvTypes, resolveDeclarations: () => ({ server: { githubToken } }), resolveProjectRoot: (root: string) => root },
+        name: "@vite-hub/env/vite",
+      },
+    ])
+    const { nuxt, runNitroConfigHook } = createNuxt(true)
+    nuxt.options.vitehubCliDiscovery = true
+
+    await viteHubNuxtModule({ env: { server: { githubToken } }, host: "node" } as never, nuxt)
+
+    expect(prepareEnvTypes).not.toHaveBeenCalled()
+    await runNitroConfigHook({})
+    expect(prepareEnvTypes).toHaveBeenCalledExactlyOnceWith({ server: { githubToken } }, `${tmp}/vitehub-nuxt`, "cli")
   })
 
   it("removes disabled Email types before collecting generated declarations", async () => {
@@ -4724,7 +4795,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     ])
     const { nuxt } = createNuxt()
 
-    // SAFETY: This focused lifecycle test invokes the Nuxt module through its test harness signature.
     await viteHubNuxtModule({ host: "node" } as never, nuxt)
 
     expect(cleanupEmailTypes).toHaveBeenCalledWith(`${tmp}/vitehub-nuxt`)
@@ -4877,7 +4947,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     })
     expect(defaultPrepareSources).not.toHaveBeenCalled()
     expect(setPrepareSources).toHaveBeenCalledWith(selectedPrepareSources)
-    // SAFETY: The Nuxt replay path has normalized this fixture's plugin list before this assertion.
     const configuredPlugins = nuxt.options.vite.plugins as Plugin[]
     expect(configuredPlugins.indexOf(selectedSource)).toBeLessThan(
       configuredPlugins.findIndex(plugin => plugin.name === "vite-hub/types"),
@@ -4925,7 +4994,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const nitroConfig: Record<string, unknown> = {}
     await runNitroConfigHook(nitroConfig)
 
-    // SAFETY: The module hook populates Nitro's modules array before this assertion.
     const modules = nitroConfig.modules as Array<{
       name?: string
       setup?: (nitro: {
@@ -4968,7 +5036,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
 
     await viteHubNuxtModule({ env: false, host: "node" }, nuxt)
 
-    // SAFETY: Nuxt aliases are normalized to a string map by the module setup path.
     const alias = nuxt.options.alias as Record<string, string>
     expect(alias).not.toHaveProperty("#vitehub/env/server")
   })
@@ -4985,7 +5052,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       nuxt,
     )
 
-    // SAFETY: The module initializes Nuxt's TypeScript options before setup completes.
     expect((nuxt.options as typeof nuxt.options & { typescript: Record<string, unknown> }).typescript).toMatchObject({
       tsConfig: {
         exclude: ["../apps/api/.vitehub/data/**/*.d.ts", "../packages/config/.vitehub/data/**/*.d.ts"],
@@ -5002,7 +5068,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
 
     await viteHubNuxtModule({ env: { projectRoot: "packages/config" }, host: "node" }, nuxt)
 
-    // SAFETY: The module initializes Nuxt's TypeScript options before setup completes.
     expect((nuxt.options as typeof nuxt.options & { typescript: Record<string, unknown> }).typescript).toMatchObject({
       tsConfig: {
         exclude: ["../app/packages/config/.vitehub/data/**/*.d.ts"],
@@ -5019,7 +5084,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
 
     await viteHubNuxtModule({ database: { projectRoot: "packages/db" }, host: "node" }, nuxt)
 
-    // SAFETY: The module initializes Nuxt's TypeScript options before setup completes.
     expect((nuxt.options as typeof nuxt.options & { typescript: Record<string, unknown> }).typescript).toMatchObject({
       tsConfig: {
         exclude: ["../packages/db/.vitehub/data/**/*.d.ts"],
@@ -5036,7 +5100,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
 
     await viteHubNuxtModule({ database: true, host: "node" }, nuxt)
 
-    // SAFETY: The module initializes Nuxt's TypeScript options before setup completes.
     const { tsConfig } = (nuxt.options as typeof nuxt.options & { typescript: { tsConfig: { exclude?: string[], include?: string[] } } }).typescript
     expect([...tsConfig.exclude ?? [], ...tsConfig.include ?? []].join("\n")).not.toContain("packages/db")
   })
@@ -5054,7 +5117,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const nitroConfig = {}
     await runNitroConfigHook(nitroConfig)
 
-    // SAFETY: Nuxt normalizes configured Vite plugins to an array before module setup completes.
     expect((nuxt.options.vite.plugins as unknown[]).flat(Infinity)).toContainEqual(
       expect.objectContaining({ name: "@vite-hub/database/vite" }),
     )
@@ -5074,7 +5136,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
 
     await viteHubNuxtModule({ auth: true, host: "cloudflare" }, nuxt)
 
-    // SAFETY: The Auth integration initializes Nitro runtime configuration.
     const options = nuxt.options as typeof nuxt.options & {
       nitro: { alias: Record<string, string>; plugins: string[] }
     }
@@ -5234,6 +5295,19 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await expect(viteHubNuxtModule(inline, nuxt)).rejects.toMatchObject({
       code: "VITE_HUB_INVALID_OPTION",
       message: expect.stringContaining("must be `false` or an object of options"),
+    })
+  })
+
+  it.each([
+    ["observability.logs", { observability: { logs: false } }],
+    ["logs.evlog", { logs: { evlog: { enabled: false } } }],
+    ["cloudflare.secretsFile", { cloudflare: { vars: true, secretsFile: ".env" } }],
+  ])("rejects the nested option `%s` in Nuxt config", async (key, vitehub) => {
+    const { nuxt } = createNuxt()
+    Object.assign(nuxt.options, { vitehub })
+    await expect(viteHubNuxtModule({ host: "node" }, nuxt)).rejects.toMatchObject({
+      code: "VITE_HUB_UNKNOWN_OPTION",
+      message: expect.stringContaining(`\`${key}\` in the \`vitehub\` options of nuxt.config.ts is not a ViteHub option.`),
     })
   })
 
@@ -5450,7 +5524,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       const copy = await mkdtemp(resolve(import.meta.dirname, ".web-container-plugin-"))
       try {
         await writeFile(resolve(copy, "plugin.mjs"), await readFile(src, "utf8"))
-        // SAFETY: the generated plugin is the object that `defineNuxtPlugin()` got, which the fake returns as is.
         const { default: plugin } = await import(pathToFileURL(resolve(copy, "plugin.mjs")).href) as { default: { setup: () => void } }
         plugin.setup()
       }
@@ -5519,7 +5592,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       const copy = await mkdtemp(resolve(import.meta.dirname, ".device-plugin-"))
       try {
         await writeFile(resolve(copy, "plugin.mjs"), await readFile(src, "utf8"))
-        // SAFETY: the generated plugin is the object that `defineNuxtPlugin()` got, which the fake returns as is.
         const { default: plugin } = await import(pathToFileURL(resolve(copy, "plugin.mjs")).href) as { default: { name: string, dependsOn?: string[], setup: (app: unknown) => Promise<void> } }
         const app = { ...nuxtApp, hooks: { hookOnce: (name: string, hook: () => unknown) => void (name === "app:suspense:resolve" && (resolveHook.current = hook)) } }
         await plugin.setup(app)
@@ -5707,7 +5779,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     let stop: (() => void) | undefined
     try {
       await writeFile(resolve(copy, "plugin.mjs"), await readFile(resolve(root, ".vitehub/sync/nuxt-sign-out.mjs"), "utf8"))
-      // SAFETY: the generated plugin is the object that `defineNuxtPlugin()` got, which the fake returns as is.
       const { default: plugin } = await import(pathToFileURL(resolve(copy, "plugin.mjs")).href) as { default: { dependsOn?: string[], setup: () => void } }
       plugin.setup()
       expect(plugin.dependsOn).toEqual(["vitehub:auth"])
@@ -5760,7 +5831,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
 
     await viteHubNuxtModule({ auth: true, host: "cloudflare" }, nuxt)
 
-    // SAFETY: Nuxt aliases are normalized to a string map by the module setup path.
     expect((nuxt.options.alias as Record<string, string>)["#vitehub/env/server"]).toBe(
       resolve(".vitehub/env/server.mjs"),
     )
@@ -5797,7 +5867,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
         config: (config: { nitro?: Record<string, unknown> }) => ({
           nitro: {
             ...config.nitro,
-            // SAFETY: This fixture owns Nitro's modules array and appends to that string list.
             modules: [...((config.nitro?.modules as string[] | undefined) ?? []), "second"],
           },
         }),
@@ -6065,7 +6134,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     expect(mocks.vitehub).toHaveBeenCalledWith({
       agent: true,
       host: "cloudflare",
-    })
+    }, true, {})
   })
 
   it.each([undefined, "custom-output"])(
@@ -6078,7 +6147,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
         ...(outputDir ? { output: { dir: outputDir } } : {}),
       };
       await viteHubNuxtModule({ host: "cloudflare" }, nuxt);
-      // SAFETY: The module installs flattened Vite plugins into this array.
       const plugins = nuxt.options.vite.plugins as unknown[]
       const entries = await collectViteHubProviderOutputEntries(plugins);
       expect(entries).toEqual(

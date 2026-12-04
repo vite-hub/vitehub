@@ -1,4 +1,4 @@
-import { defineEventHandler } from "h3"
+import { defineEventHandler } from "nitro/h3"
 import { requireRateLimit } from "vite-hub/rate-limit"
 
 // Reload the preview: the fourth request in a minute gets a 429 response.

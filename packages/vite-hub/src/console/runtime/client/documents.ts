@@ -279,8 +279,8 @@ export interface ConsoleDocumentsClient {
   search(query: string, options?: { limit?: number, signal?: AbortSignal }): Promise<ConsoleDocumentSearchResult[]>
   /** A short token for the side browser: the page renders the posted documents in place of their drafts. */
   preview(collection: string, id: string): Promise<ConsoleDocumentPreview>
-  /** Opens the page of the document with its saved draft on the app origin, in a new browser tab. */
-  openPreview(collection: string, id: string): Promise<void>
+  /** Opens the page of the document with its saved draft on the app origin, in a new browser tab, or in this tab with `sameTab`. */
+  openPreview(collection: string, id: string, options?: { sameTab?: boolean }): Promise<void>
   /** Publishes exactly these drafts. A draft saved after review fails with a conflict and nothing is published. */
   publish(collection: string, expect: readonly ConsoleDocumentPublishExpectation[]): Promise<ConsoleDocumentPublished>
   /** Reads the stored file on the draft, or at an earlier revision, without validating it. */
@@ -329,7 +329,7 @@ export function createConsoleDocumentsClient(base: string, section: string, loca
       (await call("search", options.limit ? { limit: options.limit, query } : { query }, options.signal)).items,
     get: (collection: string, id: string, ref?: "draft" | "published") => call("get", ref === "published" ? { collection, id, ref } : { collection, id }),
     preview: (collection: string, id: string) => call("preview", { collection, id }),
-    openPreview: (collection: string, id: string) => openSiteAction("preview", { collection, id, section }),
+    openPreview: (collection: string, id: string, options?: { sameTab?: boolean }) => openSiteAction("preview", { collection, id, section }, options),
     raw: (collection: string, id: string, revision?: string) => call("raw", revision ? { collection, id, revision } : { collection, id }),
     save: (collection: string, id: string, input: { body: string, data: Record<string, unknown>, ifDigest: string | null, ifPublishedDigest?: string | null, live?: boolean, session?: string, sourceDigest?: string }) =>
       call("save", { collection, id, ...input }),

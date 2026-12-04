@@ -70,7 +70,6 @@ function parseDistributionManifest(text: string): DistributionManifest {
   if (Object(bin) !== bin || Object(dependencies) !== dependencies || Object(exports) !== exports || Object(peerDependencies) !== peerDependencies) {
     throw new TypeError("Expected package manifest maps.");
   }
-  // SAFETY: The checked package.json fields are the string maps exercised by these distribution tests.
   return { bin, dependencies, exports, peerDependencies } as DistributionManifest;
 }
 
@@ -120,7 +119,6 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/docs/runnable",
   // Pages read these as text with `?raw`. A `vite-hub` CSS facade would give its own `@import` line, not the rules.
   "@vite-hub/ui/comment-marks.css",
-  "@vite-hub/ui/comment-send.css",
   "@vite-hub/ui/diffs",
   "@vite-hub/ui/file-tree",
   "@vite-hub/ui/highlight",
@@ -221,7 +219,7 @@ function ownerOnlyReason(packageName: string, subpath: string): string | undefin
 
   if (subpath === "./package.json") return "package metadata";
   if (specifier === "@vite-hub/channels/adapters") return "subset composed into the Agent adapter facade";
-  if (packageName === "@vite-hub/cli" || packageName === "@vite-hub/codemods") return "framework tooling";
+  if (packageName === "@vite-hub/cli") return "framework tooling";
   if (/^(?:cli|nitro|nuxt|test|tsconfig|virtual|vite|task\/vite)(?:\/|$)/.test(path))
     return "integration or test tooling";
   if (/(?:^|\/)_?internal(?:\/|$)/.test(path)) return "internal implementation";
@@ -311,7 +309,7 @@ describe("framework package contract", () => {
       .toEqual(["@vite-hub/agent/internal/default-invocations-libsql"]);
     // The page pill ships as a browser script, `./page/pill.js`, which bundles this forwarder instead of exporting it.
     expect(sourceForwarderTargets(readFileSync(`${packageRoot}/src/page/pill.ts`, "utf8")))
-      .toEqual(["@vite-hub/internal/runtime/page-pill", "@vite-hub/internal/runtime/page-tools-shared"]);
+      .toEqual(["@vite-hub/internal/runtime/page-pill", "@vite-hub/internal/runtime/page-account", "@vite-hub/internal/runtime/page-tools-shared"]);
     expect(manifest.exports["./page/pill.js"]).toEqual({ default: "./dist/page/pill.iife.js" });
     // Generated code imports these forwarders by path, so an app reaches the owner without installing it.
     const generatedForwarders = ["src/_internal/auth/internal/server.ts", "src/_internal/auth/runtime/server.ts", "src/_internal/runtime/internal/h3.ts", "src/comments/realtime.ts", "src/comments/runtime/auth.ts", "src/connections/agent.ts", "src/internal/agent-invocations-libsql.ts"];
@@ -477,7 +475,7 @@ describe("framework package contract", () => {
     expect(consolePage).toContain(':loading="refreshing"');
     expect(consolePage).toContain("<template #loading />");
     expect(consolePage).toContain('status === "completed" || status === "failed" || status === "cancelled"');
-    expect(consolePage).toContain('label="Load older sessions"');
+    expect(consolePage).toContain('<span data-slot="label">Load older sessions</span>');
     expect(consolePage).not.toContain('@end-reached="list.loadMore()"');
     expect(consolePage).toContain(':loading="list.isLoading.value || list.isLoadingMore.value"');
     expect(consolePage).toContain("immediate: pageVisible.value && !isUsageRoute.value");
@@ -523,7 +521,7 @@ describe("framework package contract", () => {
     );
     expect(consoleSessionLoading).toContain(":role=\"props.error ? 'alert' : 'status'\"");
     expect(consoleSessionLoading).toContain("surface === 'inspector'");
-    expect(consoleSessionLoading).toContain('icon="i-lucide-panel-right-close"');
+    expect(consoleSessionLoading).toContain('name="i-lucide-panel-right-close"');
     expect(consoleSessionLoading).toContain(':disabled="!props.maximizable"');
     expect(consoleSessionLoading).toContain('class="session-inspector__header"');
     expect(consoleSessionLoading).toContain("emit('toggleMaximized')");
@@ -533,7 +531,7 @@ describe("framework package contract", () => {
     );
     // The AgentSession panel is the only panel, so its inspector surfaces do not maximize.
     expect(consoleAgentSession).toContain(':maximizable="false"');
-    expect(consoleSessionNavbar).toContain('data-slot="session-details-toggle"');
+    expect(consoleSessionNavbar).toContain('data-part="session-details-toggle"');
     expect(consoleSessionNavbar).toContain(':disabled="!hasSelection"');
     expect(consoleSessionNavbar).toContain('icon: "i-lucide-github"');
     expect(consoleSessionNavbar).toContain('label: "Open on GitHub"');
@@ -567,7 +565,7 @@ describe("framework package contract", () => {
     expect(sessionInspector).toContain('if (tab.value === "workspace") void loadWorkspace();');
     expect(sessionInspector).toContain("workspaceLoading.value = false;");
     expect(sessionInspector).toContain("workspaceRequest = undefined;");
-    expect(sessionInspector).toMatch(/<UButton\s+v-if="props.workspaceBase"/);
+    expect(sessionInspector).toMatch(/<Button\s+v-if="props.workspaceBase"/);
     expect(sessionInspector).toMatch(
       /const invocationId = props\.invocation\.id;[\s\S]*?if \(!workspace\.value\) await loadWorkspace\(\);[\s\S]*?if \(props\.invocation\.id !== invocationId\) return;/,
     );
@@ -583,7 +581,7 @@ describe("framework package contract", () => {
     expect(sessionInspector).toContain('<TabsList class="session-inspector__tablist">');
     expect(sessionInspector).toContain('import { Tabs, TabsList, TabsTab } from "@ui-sdk/vue/tabs";');
     expect(sessionInspector).toMatch(
-      /<TabsTab[\s\S]*?<\/TabsTab>[\s\S]*?<UButton[\s\S]*?:aria-label="`Close \$\{item\.label\}`"/,
+      /<TabsTab[\s\S]*?<\/TabsTab>[\s\S]*?<Button[\s\S]*?:aria-label="`Close \$\{item\.label\}`"/,
     );
     expect(sessionInspector).not.toContain('<template #leading="{ item }">');
     expect(sessionInspector).not.toContain("scrollIntoView");
@@ -664,7 +662,7 @@ describe("framework package contract", () => {
     );
     expect(consolePage).toContain("encodeAgentRouteParam(agentName)");
     expect(consolePage).toContain("decodeAgentRouteParam(route.params.agent)");
-    expect(consoleSessionNavbar).toContain('data-slot="mobile-session-navigation"');
+    expect(consoleSessionNavbar).toContain('data-part="mobile-session-navigation"');
     expect(consolePage).toContain('window.matchMedia("(min-width: 981px)")');
     expect(consolePage).toContain("root: 'md:flex'");
     expect(consolePage).toContain("content: 'md:hidden w-[calc(100vw-0.75rem)] max-w-none'");
@@ -818,9 +816,10 @@ describe("framework package contract", () => {
         expect(existsSync(handler), handler).toBe(true);
       }
       expect(Reflect.get(Object(nitro), "publicAssets")).toBeUndefined();
-      // The ViteHub Console serves the Console segment of the pill and the account menu from these built files.
+      // The ViteHub Console serves the Console segment of the pill, the account menu, and the Content tool from these built files.
       expect(existsSync(`${packageRoot}/dist/console/runtime/page-tool/page-tool.js`)).toBe(true);
       expect(existsSync(`${packageRoot}/dist/console/runtime/page-tool/account.js`)).toBe(true);
+      expect(existsSync(`${packageRoot}/dist/console/runtime/page-tool/content-tool.js`)).toBe(true);
       expect(existsSync(`${packageRoot}/dist/console/runtime/public`)).toBe(false);
     } finally {
       await rm(root, { recursive: true, force: true });

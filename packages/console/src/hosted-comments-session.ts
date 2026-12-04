@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, lte } from "drizzle-orm"
+import { and, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm"
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
@@ -117,7 +117,22 @@ export async function hostedCommentsSession(db: ConsoleDatabase, input: { projec
   return session
 }
 
+/** The session of a bearer token of any project, or `undefined` when it is unknown or expired. */
+export async function hostedCommentsTokenSession(db: ConsoleDatabase, input: { token: string, now: number }): Promise<HostedCommentsSessionRow | undefined> {
+  const [session] = await db.select().from(consoleCommentSessions).where(and(
+    eq(consoleCommentSessions.tokenHash, await sha256(input.token)),
+    gt(consoleCommentSessions.expiresAt, input.now),
+  )).limit(1)
+  return session
+}
+
 /** End a session, such as when its person lost access. */
 export async function endHostedCommentsSession(db: ConsoleDatabase, id: string): Promise<void> {
   await db.delete(consoleCommentSessions).where(eq(consoleCommentSessions.id, id))
+}
+
+/** End all selected sessions in one statement, with one parameter for the IDs. */
+export async function endHostedCommentsSessions(db: ConsoleDatabase, ids: readonly string[]): Promise<void> {
+  if (!ids.length) return
+  await db.delete(consoleCommentSessions).where(inArray(consoleCommentSessions.id, sql`(select value from json_each(${JSON.stringify(ids)}))`))
 }

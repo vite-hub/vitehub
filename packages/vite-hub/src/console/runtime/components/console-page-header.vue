@@ -42,7 +42,7 @@ withDefaults(defineProps<{
       <span class="contents" :class="{ 'max-sm:hidden': toggle }">
         <ConsoleSidebarTrigger />
       </span>
-      <UButton v-if="back" :to="back.to" variant="ghost" icon="i-lucide-arrow-left" :aria-label="`Back to ${back.label}`" />
+      <RouterLink v-if="back" data-slot="button" :aria-label="`Back to ${back.label}`" data-variant="ghost" data-size="sm" data-square :to="back.to"><Icon name="i-lucide-arrow-left" data-slot="leadingIcon" /></RouterLink>
       <button
         v-if="toggle"
         type="button"
@@ -159,7 +159,7 @@ withDefaults(defineProps<{
     display: none;
   }
 
-  .vitehub-page-header [data-slot="right"] [data-compact]:has(> [data-slot="leadingIcon"]) {
+  .vitehub-page-header [data-slot="right"] [data-compact]:has(> :is([data-slot="leadingIcon"], [data-slot="spinner"])) {
     justify-content: center;
     padding-inline: 0.375rem;
   }

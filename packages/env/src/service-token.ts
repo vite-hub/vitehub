@@ -45,7 +45,7 @@ function readTokens(value: unknown): string[] {
  * `ENV_SERVICE_TOKEN_UNSET`.
  *
  * ```ts [server/api/health.get.ts]
- * import { defineEventHandler } from "h3"
+ * import { defineEventHandler } from "nitro/h3"
  * import { checkServiceToken } from "vite-hub/env"
  *
  * export default defineEventHandler((event) => {
@@ -70,7 +70,7 @@ export function checkServiceToken(event: ServiceTokenEvent, name: string): Resul
  * variable has no token. Use it for routes that scripts, runners, and webhooks call.
  *
  * ```ts [server/api/ingest.post.ts]
- * import { defineEventHandler } from "h3"
+ * import { defineEventHandler } from "nitro/h3"
  * import { requireServiceToken } from "vite-hub/env"
  *
  * export default defineEventHandler((event) => {

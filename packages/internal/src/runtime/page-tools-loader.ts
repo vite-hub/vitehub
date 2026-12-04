@@ -2,12 +2,14 @@ import { appearEffect, createSpring, installMotion, pressEffect, springs, writeM
 
 import { mountViteHubPageAccount, viteHubPageExitMenu } from "./page-account.ts"
 import { invariant } from "../invariant.ts"
-import { closeViteHubPagePill, dragViteHubPageDock, mountViteHubPagePill, storedViteHubPageDock, viteHubPageHexagonSize, viteHubPagePillStyles, viteHubPageSvgIcon, viteHubPillMotion } from "./page-pill.ts"
+import { closeViteHubPagePill, dragViteHubPageDock, mountViteHubPagePill, storedViteHubPageDock, viteHubPageHexagonSize, viteHubPageMarkPath, viteHubPagePillStyles, viteHubPageSvgIcon, viteHubPillMotion } from "./page-pill.ts"
 import { createViteHubPageWindow, dockViteHubPageWindows, hideViteHubPageWindows, viteHubPageWindowShown, watchViteHubPageWindows } from "./page-tools-window.ts"
 import { keepViteHubPageToolAboveTopLayer } from "./page-top-layer.ts"
+import type { ViteHubPageMenuItem } from "./page-account.ts"
 import type { ViteHubPageToolsDock, ViteHubPageWindow, ViteHubPageWindowOptions } from "./page-tools-window.ts"
 
 export { viteHubPageToolsEdgeAt } from "./page-pill.ts"
+export type { ViteHubPageMenuItem } from "./page-account.ts"
 /**
  * The browser side of the page tools. The page gets one script, the loader. It asks `<base>/_vitehub/page/tools`
  * which tools this visitor may use, draws the pill, then imports the script of each tool and calls its default export.
@@ -16,7 +18,7 @@ export { viteHubPageToolsEdgeAt } from "./page-pill.ts"
  * This file runs only in the browser. The package's Node program does not include it, because the DOM types conflict
  * with the Node stream types: `tsconfig.browser.json` checks it.
  */
-import { readViteHubPageSession, viteHubPageSessionUrl, viteHubPageToolsQuery, viteHubPageToolsWanted, viteHubPillAttribute, viteHubPillButtonStyles } from "./page-tools-shared.ts"
+import { readViteHubPageSession, viteHubPageSessionHandoffKey, viteHubPageSessionUrl, viteHubPageToolsHintCookie, viteHubPageToolsMarker, viteHubPageToolsQuery, viteHubPageToolsWanted, viteHubPillAttribute, viteHubPillButtonStyles } from "./page-tools-shared.ts"
 
 import type { ViteHubPageSession, ViteHubPageToolInfo } from "./page-tools-shared.ts"
 
@@ -50,6 +52,12 @@ export interface ViteHubPageToolContext {
    */
   createTab(): HTMLElement
   openTool(id: string, path?: string): Promise<boolean>
+  /**
+   * Sets the items of this tool in the pill's menu, the "More" button at the end of the bar. Each call replaces the
+   * tool's items. Put the actions there that a person needs seldom, so the bar keeps only the tool's main action. A tool
+   * that only adds items and draws nothing in `bar` has no segment.
+   */
+  menu(items: readonly ViteHubPageMenuItem[]): void
   onOpen(handler: (path?: string) => void): void
   beforeExit(check: () => boolean): void
   /**
@@ -88,7 +96,7 @@ const offMarkStyles = `:host([off]){--vitehub-hex-h:14px;filter:drop-shadow(0 1p
 :host([off][closing]) button{opacity:1}
 :host([off][dragging]) button{opacity:1;cursor:grabbing}
 :host([off]) button::before{content:"";position:absolute;inset:-6px}
-svg{display:block;width:100%;height:100%;overflow:visible;fill:rgb(17 17 17/92%);stroke:rgb(255 255 255/18%);stroke-width:1px;vector-effect:non-scaling-stroke;transition:fill 150ms ease-out}
+svg{display:block;width:100%;height:100%;overflow:visible;fill:rgb(17 17 17/92%);stroke:oklch(0.95 0 0);stroke-width:1px;vector-effect:non-scaling-stroke;transition:fill 150ms ease-out}
 :host([off]) button:focus-visible{opacity:1}
 :host([off][dragging]) svg{scale:none}
 @media(hover:hover){:host([off]) button:hover{opacity:1;background:none}button:hover svg{fill:rgb(38 38 38/94%)}}
@@ -102,15 +110,52 @@ const collapsedKey = "vitehub-tools-collapsed"
 /** The key in `localStorage` that keeps the edge and the place where the pill docks. */
 const dockKey = "vitehub-tools-dock"
 
-/** The slot of the account item in the pill. Tool ids name the other slots. */
+/** The slot of the menu in the pill, with the account of the person. Tool ids name the other slots. */
 const accountSlot = "vitehub-account"
-
-/** The ViteHub mark, a hexagon with soft corners, in a 20 by 18 box. */
-const markPath = "M19.734 8.156 15.576.844A1.66 1.66 0 0 0 14.135 0H5.819C5.226 0 4.677.32 4.38.844L.222 8.156a1.71 1.71 0 0 0 0 1.688l4.158 7.312c.297.523.846.844 1.439.844h8.316c.593 0 1.142-.32 1.438-.844l4.158-7.312c.3-.523.3-1.165.003-1.688Z"
 
 function storedOff(key: string): boolean {
   try { return localStorage.getItem(key) === "1" }
   catch { return false }
+}
+
+function startedScripts(key: string): string[] {
+  try {
+    const scripts: unknown = JSON.parse(localStorage.getItem(key) ?? "[]")
+    return Array.isArray(scripts) ? scripts.filter(script => typeof script === "string") : []
+  }
+  catch {
+    return []
+  }
+}
+
+/**
+ * Fetches a script without evaluating it, so that the import after the session answer finds it in the module map. The
+ * link takes the nonce of the page tools script, for a Content Security Policy with nonces.
+ */
+function preloadScript(script: string): void {
+  const link = document.createElement("link")
+  link.rel = "modulepreload"
+  link.href = script
+  const nonce = document.querySelector<HTMLScriptElement>(`script[${viteHubPageToolsMarker}]`)?.nonce
+  if (nonce) link.nonce = nonce
+  document.head.append(link)
+}
+
+function takeHandedSession(route: string, page: URL, activation: string | null): ViteHubPageSession | undefined {
+  const key = Symbol.for(viteHubPageSessionHandoffKey)
+  const handoff: unknown = Reflect.get(globalThis, key)
+  Reflect.deleteProperty(globalThis, key)
+  if (handoff === null || typeof handoff !== "object") return undefined
+  const target = new URL(route, page)
+  if (target.origin !== page.origin || target.search || Reflect.get(handoff, "route") !== target.pathname || Reflect.get(handoff, "page") !== page.pathname) return undefined
+  if (Reflect.get(handoff, "open") !== (activation || undefined)) return undefined
+  const session = readViteHubPageSession(Reflect.get(handoff, "session"))
+  return session.tools.length > 0 ? session : undefined
+}
+
+function rememberStartedScripts(key: string, tools: readonly ViteHubPageToolInfo[]): void {
+  try { localStorage.setItem(key, JSON.stringify(tools.filter(tool => !tool.lazy).map(tool => tool.script))) }
+  catch {}
 }
 
 function rememberOff(key: string, off: boolean): void {
@@ -291,7 +336,7 @@ function mountOffMark(pill: PageToolsPill, stopped: AbortSignal, turnOn: () => v
   button.title = `Turn on ${pill.label}`
   button.dataset.motionPress = ""
   button.setAttribute("aria-label", button.title)
-  button.append(viteHubPageSvgIcon("0 0 20 18", markPath, {}))
+  button.append(viteHubPageSvgIcon("0 0 20 18", viteHubPageMarkPath, {}))
   shadow.append(style, button)
   document.documentElement.append(mark)
   keepViteHubPageToolAboveTopLayer(mark, watching.signal)
@@ -387,15 +432,25 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
     crowded = pageControlAtPillPlace()
   }
   const load = options.load ?? ((script: string) => import(/* @vite-ignore */ script))
+  const scriptsKey = `vitehub-tools-scripts:${sessionRoute}`
   let session: ViteHubPageSession
   try {
+    const handed = given ? undefined : takeHandedSession(sessionRoute, initialUrl, activation)
     if (given) session = await given()
+    else if (handed) {
+      session = handed
+      document.cookie = viteHubPageToolsHintCookie(true)
+      rememberStartedScripts(scriptsKey, session.tools)
+    }
     else {
+      if (!storedOff(controls.off)) for (const script of startedScripts(scriptsKey)) preloadScript(script)
       const sessionUrl = new URL(sessionRoute, location.href)
       sessionUrl.searchParams.set("page", location.pathname)
+      if (activation) sessionUrl.searchParams.set("open", activation)
       const response = await fetch(sessionUrl.origin === location.origin ? `${sessionUrl.pathname}${sessionUrl.search}` : sessionUrl.href, { credentials: "same-origin", headers: { accept: "application/json" } })
       if (!response.ok) return []
       session = readViteHubPageSession(await response.json())
+      rememberStartedScripts(scriptsKey, session.tools)
     }
   }
   catch {
@@ -451,9 +506,9 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
   const pill = mountViteHubPagePill({
     name: controls.name,
     label: controls.label,
-    mark: viteHubPageSvgIcon("0 0 20 18", markPath, { fill: "currentColor" }),
-    // The account item ends the bar, before the exit button.
-    slots: [...session.tools.map(tool => tool.id), ...session.account ? [accountSlot] : []],
+    mark: viteHubPageSvgIcon("0 0 20 18", viteHubPageMarkPath, { fill: "currentColor" }),
+    // The menu ends the bar, before the exit button.
+    slots: [...session.tools.map(tool => tool.id), accountSlot],
     storage: { collapsed: controls.collapsed, dock: controls.dock },
     ...(controls.initialDock ? { initial: { dock: controls.initialDock } } : {}),
     exit: {
@@ -468,22 +523,16 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
   })
   // A tab of a tool comes out from under the bar with the appear effect, so the page tools add it to the press of the pill.
   pillController.signal.addEventListener("abort", installMotion(pill, { effects: [pressEffect, appearEffect] }), { once: true })
-  if (session.account) {
-    const bar = document.createElement("vitehub-account")
-    bar.slot = accountSlot
-    pill.append(bar)
-    mountViteHubPageAccount({
-      account: session.account,
-      bar,
-      mark: markPath,
-      // The Console segment draws nothing on an origin that the Console cannot open, so the menu leaves its item out too.
-      openConsole: () => {
-        const segment = pill.querySelector<HTMLElement>(`vitehub-tool[slot="console"]`)
-        return segment && !segment.hidden ? () => void openTool("console") : undefined
-      },
-      signal: pillController.signal,
-    })
-  }
+  const menuItems = new Map<string, readonly ViteHubPageMenuItem[]>()
+  const menuBar = document.createElement("vitehub-account")
+  menuBar.slot = accountSlot
+  pill.append(menuBar)
+  const menu = mountViteHubPageAccount({
+    ...(session.account ? { account: session.account } : {}),
+    bar: menuBar,
+    items: () => session.tools.map(tool => menuItems.get(tool.id) ?? []),
+    signal: pillController.signal,
+  })
   const windows = new Map<string, ViteHubPageWindow>()
   const windowKey = (id: string) => `vitehub-open:${options.pill?.name ?? sessionRoute}:${id}`
   const remember = (id: string, value: boolean) => { try { sessionStorage.setItem(windowKey(id), String(value)) } catch {} }
@@ -530,6 +579,9 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
         const attempt = new AbortController()
         const stop = () => attempt.abort()
         signal.addEventListener("abort", stop, { once: true })
+        attempt.signal.addEventListener("abort", () => {
+          if (menuItems.delete(tool.id)) menu.update()
+        }, { once: true })
         try {
           bar.setAttribute("aria-busy", "true")
           const start = startOf(await preload())
@@ -568,6 +620,11 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
               windows.set(tool.id, retained)
               return retained
             }, openTool,
+            menu: (items) => {
+              if (attempt.signal.aborted) return
+              menuItems.set(tool.id, items)
+              menu.update()
+            },
             createTab: () => {
               const tab = document.createElement("vitehub-tab")
               tab.slot = "tab"

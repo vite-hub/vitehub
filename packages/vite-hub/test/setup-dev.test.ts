@@ -61,7 +61,6 @@ async function start(allowedHosts: readonly string[] | true = [], listenHost = "
   const plugin = setupDevPlugin({ run })
   const hook = plugin.configureServer
   if (typeof hook !== "function") throw new TypeError("Expected a configureServer hook.")
-  // SAFETY: The plugin reads only `config.root`, `config.server`, `middlewares`, `resolvedUrls`, and `close`.
   await hook.call(undefined as never, fake as unknown as ViteDevServer)
   const http: Server = createServer((req, res) => {
     if (req.url === `${base}/_vitehub/rpc`) {

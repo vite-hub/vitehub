@@ -1,10 +1,8 @@
 #!/usr/bin/env node
 import { runViteHubCliEntrypoint } from "@vite-hub/cli"
-import { createMigrateCliNamespace } from "./migrate-cli.ts"
 import { createSandboxCliNamespace } from "./sandbox-cli.ts"
 import { loadViteHubCliConfig } from "./internal/cli-config.ts"
 import { importOptionalOwner, requireOptionalOwner } from "./internal/optional-owners.ts"
-import { secretCliFeatures } from "@vite-hub/env/cli"
 
 import type { ViteHubCliCommandNamespace } from "@vite-hub/internal/cli"
 
@@ -62,9 +60,10 @@ const contentRuntimeFeatures = contentCli?.createContentCliContributor().namespa
   features: namespace.features.filter(feature => feature.name === "check"),
 })) ?? []
 
+const secretCli = process.argv[2] === "secret" ? await import("@vite-hub/env/cli") : undefined
 const secretRuntimeNamespace: ViteHubCliCommandNamespace = {
   description: "Generate and derive app secrets without loading project configuration.",
-  features: secretCliFeatures,
+  features: secretCli?.secretCliFeatures ?? [],
   name: "secret",
 }
 
@@ -86,5 +85,5 @@ runViteHubCliEntrypoint({
   // `connections` and `kv` commands only call the running app. Loading the project runs every ViteHub plugin, and the
   // server files that they generate make the running dev server rebuild while the command waits for its answer.
   runtimeFeatures: [agentRuntimeFeatures, ...connectionsCli?.createConnectionsCliContributor().namespaces ?? [], ...kvCli?.createKVCliContributor().namespaces ?? [], ...contentRuntimeFeatures],
-  runtimeNamespaces: [...bundleCli?.bundleCliContributor.namespaces ?? [], ...choicesCli ? [choicesCli.createChoicesCliNamespace()] : [], createMigrateCliNamespace(), createSandboxCliNamespace(), secretRuntimeNamespace],
+  runtimeNamespaces: [...bundleCli?.bundleCliContributor.namespaces ?? [], ...choicesCli ? [choicesCli.createChoicesCliNamespace()] : [], createSandboxCliNamespace(), secretRuntimeNamespace],
 })

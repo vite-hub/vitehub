@@ -25,7 +25,6 @@ function queueEntry(text: string): QueueEntry {
   return {
     enqueuedAt: Date.now(),
     expiresAt: Date.now() + 60_000,
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     message: {
       author: { fullName: "User", isBot: false, isMe: false, userId: "u", userName: "user" },
       formatted: { children: [], type: "root" },

@@ -105,7 +105,7 @@ function webhookJson(options: VerifyWebhookOptions, headers: Headers, text: stri
  * comma-separated list while you rotate. It compares in constant time and runs on every host.
  *
  * ```ts [server/api/stripe/webhook.post.ts]
- * import { defineEventHandler, HTTPError } from "h3"
+ * import { defineEventHandler, HTTPError } from "nitro/h3"
  * import * as v from "valibot"
  * import { verifyWebhook } from "vite-hub/env"
  *

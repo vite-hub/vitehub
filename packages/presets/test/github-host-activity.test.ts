@@ -30,10 +30,8 @@ it("serializes separate activity channels created from the same GitHub host", as
     activity: { agentName: "shared-reviewer", links: [], runId: "shared-run", status, tasks: [], summary: "Shared status" },
     channel, memo: vi.fn(), run: { runId: "shared-run" }, runtime: "unknown", target: { repository: "acme/shared-host", issue: 42 }, waitUntil: vi.fn(),
   })
-  // SAFETY: The fixture supplies the activity callback fields consumed by GitHub.
   const first = channels[0]!.activity!.update(context(channels[0]!, "waiting") as never)
   await started
-  // SAFETY: The fixture supplies the activity callback fields consumed by GitHub.
   const second = channels[1]!.activity!.update(context(channels[1]!, "running") as never)
   try { await new Promise(resolve => setTimeout(resolve, 50)) }
   finally { release(); await Promise.all([first, second]); vi.unstubAllGlobals() }

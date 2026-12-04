@@ -117,7 +117,6 @@ function slackSignature(secret: string, timestamp: string, body: string): string
 type SlackBlock = { type: string, block_id?: string, element?: { type: string, action_id: string } }
 
 function chatWith(handler: (event: ModalSubmitEvent) => Promise<ModalResponse | undefined>): ChatInstance {
-  // SAFETY: the Slack adapter calls only `processModalSubmit()` for a view submission.
   return { processModalSubmit: (event: ModalSubmitEvent) => handler(event) } as unknown as ChatInstance
 }
 

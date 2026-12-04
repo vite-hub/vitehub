@@ -266,6 +266,11 @@ describe("signed requests of the fs driver", () => {
     vi.stubEnv("NUXT_APP_SECRET", "")
     const [missing] = await blob.sign("notes.txt", { expiresIn: 60, method: "GET" })
     expect(missing).toMatchObject({ code: "BLOB_OPERATION_FAILED", cause: { code: "BLOB_R0040" } })
+    expect(missing?.cause).toHaveProperty("message", "The links of `fs` stores need VITEHUB_SECRET in the runtime environment.")
+    vi.stubEnv("NUXT_APP_SECRET", secret)
+    const [nuxtOnly] = await blob.sign("notes.txt", { expiresIn: 60, method: "GET" })
+    expect(nuxtOnly?.cause).toHaveProperty("message", "The links of `fs` stores need VITEHUB_SECRET in the runtime environment. NUXT_APP_SECRET is set, but ViteHub does not read it.")
+    vi.stubEnv("NUXT_APP_SECRET", "")
     vi.stubEnv("VITEHUB_SECRET", "short")
     const [short] = await blob.sign("notes.txt", { expiresIn: 60, method: "GET" })
     expect(short).toMatchObject({ cause: { code: "BLOB_R0040" } })
@@ -273,7 +278,6 @@ describe("signed requests of the fs driver", () => {
     vi.stubEnv("VITEHUB_SECRET", secret)
     const [createOnly] = await blob.sign("notes.txt", { createOnly: true, expiresIn: 60, method: "PUT" })
     expect(createOnly).toMatchObject({ code: "BLOB_OPERATION_FAILED", cause: { code: "BLOB_R0025" } })
-    // SAFETY: A JavaScript caller can pass a size that the type rejects.
     await expect(blob.sign("notes.txt", { expiresIn: 60, maxSize: "8 megabytes" as BlobSize, method: "PUT" })).rejects.toMatchObject({ code: "BLOB_R0039" })
     for (const contentLength of [-1, 1.5, Number.NaN, "4" as unknown as number, 4n as unknown as number]) {
       await expect(blob.sign("notes.txt", { contentLength, expiresIn: 60, method: "PUT" })).rejects.toMatchObject({ code: "BLOB_SIGN_CONTENT_LENGTH_INVALID" })

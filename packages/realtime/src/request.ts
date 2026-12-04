@@ -179,15 +179,15 @@ export async function requestRealtimeRoom(definition: string, documentId: string
 
 export interface RealtimeRoomNotifyOptions {
   /**
-   * The person whose room this is, for a Definition with `scope: "user"`: their Auth user id, or `null` for the shared
-   * anonymous scope. Required there; ignored elsewhere.
+   * The Auth user id, `null` for the anonymous room, or a list of these targets. A list sends one notice to each
+   * distinct target of a Definition with `scope: "user"` and does not send to a shared Definition.
    */
-  user?: string | null
+  user?: string | null | readonly (string | null)[]
   /** On Cloudflare, the `$DurableObject` binding that holds the rooms. Defaults to the binding of the running Worker. */
   durableObjects?: RealtimeDurableObjectNamespace
 }
 
-export type LocalNotify = (definitionName: string, documentId: string, body: unknown, user: string | null | undefined) => Promise<void>
+export type LocalNotify = (definitionName: string, documentId: string, body: unknown, user: RealtimeRoomNotifyOptions["user"]) => Promise<void>
 
 const localNotifyKey: unique symbol = Symbol.for("vitehub.realtime.local-notify")
 // SAFETY: This module owns the process slot shared by separately bundled handlers and callers.
@@ -203,8 +203,8 @@ export function localNotifiers(): Set<WeakRef<LocalNotify>> {
  * with `room.onNotice()` from `@vite-hub/realtime/client`. Use it to tell open pages that the server changed their data,
  * so they load it again. A room with no browser drops the notice. On Cloudflare the notice goes through the Durable
  * Object that holds the rooms. On Node it reaches the rooms of this process, and with Redis or Postgres also the rooms
- * of the other instances. A Definition with `scope: "user"` keeps a room per person: pass `{ user }`, or no room gets
- * the notice. The body must fit in JSON. It never throws.
+ * of the other instances. A Definition with `scope: "user"` keeps a room per person: pass `{ user }` with one target
+ * or a list of targets, or no room gets the notice. The body must fit in JSON. It never throws.
  */
 export async function notifyRealtimeRoom(definition: string, documentId: string, body: unknown, options: RealtimeRoomNotifyOptions = {}): Promise<void> {
   const binding = options.durableObjects ?? workerDurableObjects()

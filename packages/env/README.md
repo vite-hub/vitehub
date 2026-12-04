@@ -130,7 +130,7 @@ Pass `uses` and a `db` to make a share link that opens once, or N times, and the
 
 ```ts
 // server/api/share/[token].get.ts
-import { defineEventHandler, getRouterParam, HTTPError } from "h3";
+import { defineEventHandler, getRouterParam, HTTPError } from "nitro/h3";
 import { unseal } from "vite-hub/env";
 import { db } from "vite-hub/database";
 
@@ -150,7 +150,7 @@ The token holds the encrypted value. The `vitehub_env_seal_uses` table holds onl
 
 ```ts
 // server/api/runs.post.ts
-import { defineEventHandler } from "h3";
+import { defineEventHandler } from "nitro/h3";
 import { requireServiceToken } from "vite-hub/env";
 
 export default defineEventHandler((event) => {
@@ -167,7 +167,7 @@ It compares in constant time. A wrong or missing token throws a `401` HTTP error
 
 ```ts
 // server/api/stripe/webhook.post.ts
-import { defineEventHandler, HTTPError } from "h3";
+import { defineEventHandler, HTTPError } from "nitro/h3";
 import * as v from "valibot";
 import { verifyWebhook } from "vite-hub/env";
 

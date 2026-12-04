@@ -14,7 +14,6 @@ describe("libSQL runtime credentials", () => {
     const createClient = vi.fn((options: { authToken?: string, url: string }) => {
       const client = { ...options, close: vi.fn() }
       clients.push(client)
-      // SAFETY: The adapter only closes this client; the fake `drizzle` below never queries it.
       return client as unknown as Client
     })
     const drizzle = vi.fn(() => ({ run: vi.fn() }))

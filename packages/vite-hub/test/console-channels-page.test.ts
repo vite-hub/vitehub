@@ -38,6 +38,7 @@ vi.mock("../src/console/runtime/components/console-page-header.vue", async () =>
 })
 
 import ConsoleChannels from "../src/console/runtime/components/console-channels.vue"
+import { buttonLabel } from "./console-button"
 
 const data = Buffer.from("abc").toString("base64")
 const retention = { durable: false, maxMessages: 100, mode: "provider-window", transcripts: false, ttlMs: 604_800_000, warning: "Transcripts are not durable." }
@@ -68,7 +69,6 @@ const answers: Record<string, unknown> = {
   },
 }
 
-// SAFETY: This test runs in happy-dom, whose window is the global scope.
 const page = () => globalThis as unknown as Pick<Window, "document" | "history">
 
 const unmounts: Array<() => void> = []
@@ -80,10 +80,7 @@ function deferred<T>() {
 }
 
 const passthrough = defineComponent({ setup: (_props, { slots }) => () => h("div", [slots.default?.(), slots.right?.(), slots.body?.()]) })
-const button = defineComponent({
-  props: { href: String, label: String, onClick: Function, target: String },
-  setup: props => () => h("button", { "data-button": props.label, "data-href": props.href, "data-target": props.target, onClick: props.onClick as never }, props.label),
-})
+const findButton = (host: HTMLElement, label: string) => [...host.querySelectorAll("[data-slot=button]")].find(button => buttonLabel(button) === label) ?? null
 const badge = defineComponent({ props: { label: String }, setup: props => () => h("span", { "data-badge": "" }, props.label) })
 
 async function mountPage(query: Record<string, string> = { agent: "support", channel: "telegram", thread: "telegram:1" }, ready = "[data-slot=message], li") {
@@ -98,7 +95,6 @@ async function mountPage(query: Record<string, string> = { agent: "support", cha
   const app = createApp(() => h(ConsoleChannels, { agentsBase: "/api/a", channelsBase: "/api/c/channels", definitionsBase: "/api/d", kvBase: "/api/k", searchBase: "/api/s", sectionsBase: "/api/sec" }))
   app.use(router)
   for (const name of ["ConsoleFrame", "ConsoleSearch", "ConsolePageHeader", "UDashboardPanel", "UAlert", "UEmpty", "USkeleton", "UTooltip", "UIcon", "UInput"]) app.component(name, passthrough)
-  app.component("UButton", button)
   app.component("UBadge", badge)
   app.mount(host)
   unmounts.push(() => app.unmount())
@@ -138,18 +134,18 @@ describe("Channels page", () => {
     expect(link.textContent).toContain("Chat page")
     expect(link.closest("button")).toBeNull()
     expect(nav.querySelectorAll("a")).toHaveLength(1)
-    const open = host.querySelector("[data-button='Open chat']")
-    expect(open?.getAttribute("data-href")).toBe(`${mount}${route}`)
-    expect(open?.getAttribute("data-target")).toBe("_blank")
+    const open = findButton(host, "Open chat")
+    expect(open?.getAttribute("href")).toBe(`${mount}${route}`)
+    expect(open?.getAttribute("target")).toBe("_blank")
     expect(host.querySelector("iframe")?.getAttribute("src")).toBe(`${mount}${route}`)
 
     await router.push({ path: "/channels", query: { agent: "support", channel: "discord" } })
     await vi.waitFor(() => expect(host.querySelector("iframe")).toBeNull())
-    expect(host.querySelector("[data-button='Open chat']")).toBeNull()
+    expect(findButton(host, "Open chat")).toBeNull()
     await router.push({ path: "/channels", query: { agent: "support", channel: "telegram" } })
     await vi.waitFor(() => expect(host.querySelector("[aria-current='true']")?.textContent).toContain("telegram"))
     expect(host.querySelector("iframe")).toBeNull()
-    expect(host.querySelector("[data-button='Open chat']")).toBeNull()
+    expect(findButton(host, "Open chat")).toBeNull()
   })
 
   it("lists a Channel that runs without an Agent and asks for it by its name alone", async () => {
@@ -188,7 +184,6 @@ describe("Channels page", () => {
     // The chat page posts a message at the end of each reply. Only a message from its own frame reloads the threads.
     const frame = host.querySelector("iframe")!
     // happy-dom does not load iframe pages, so the frame gets a stand-in window.
-    // SAFETY: The Console compares the message source with the frame window by identity only.
     const chat = {} as unknown as Window
     Object.defineProperty(frame, "contentWindow", { value: chat })
     const window = page() as unknown as Window
@@ -292,8 +287,8 @@ describe("Channels page", () => {
     const blobs: Blob[] = []
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: (blob: Blob) => { blobs.push(blob); return "blob:test" }, revokeObjectURL: () => {} }))
     const { host } = await mountPage()
-    await vi.waitFor(() => expect(host.querySelector("[data-button=JSON]")).not.toBeNull())
-    ;(host.querySelector("[data-button=JSON]") as unknown as HTMLElement).click()
+    await vi.waitFor(() => expect(findButton(host, "JSON")).not.toBeNull())
+    ;(findButton(host, "JSON") as unknown as HTMLElement).click()
     await vi.waitFor(() => expect(blobs).toHaveLength(1))
     const archive = JSON.parse(await blobs[0]!.text())
     expect(archive.messages[0].attachments[0]).toEqual({ data, name: "a.png" })

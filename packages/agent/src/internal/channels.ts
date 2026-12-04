@@ -88,7 +88,6 @@ export function bindMessageChannelInstructions(
 
 /** The built-in guidance of a Channel, then the instructions that the app set with `instructions`. */
 function channelInstructions(channel: object): string | undefined {
-  // SAFETY: The internal owner establishes the exact asserted Agent runtime contract.
   const value = channel as { [messageChannelInstructions]?: string, instructions?: unknown }
   const own = typeof value.instructions === "string" ? value.instructions.trim() : ""
   return [value[messageChannelInstructions], own].filter(Boolean).join("\n\n") || undefined
@@ -117,7 +116,6 @@ export function markMessageChannelInstructionConsumer<TConsumer extends object>(
 
 export function consumesMessageChannelInstructions(consumer: unknown): boolean {
   return isRuntimeObject(consumer)
-    // SAFETY: The internal owner establishes the exact asserted Agent runtime contract.
     && (consumer as { [messageChannelInstructionConsumer]?: unknown })[messageChannelInstructionConsumer] === true
 }
 

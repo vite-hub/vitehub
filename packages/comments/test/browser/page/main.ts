@@ -1,5 +1,8 @@
 // Mounts the real overlay the way the page tools loader does. The test server answers the Comments API.
+import { mountViteHubPageAccount } from "../../../../internal/src/runtime/page-account.ts"
 import start from "../../../src/overlay/index.ts"
+
+import type { ViteHubPageMenuItem } from "../../../../internal/src/runtime/page-account.ts"
 
 document.querySelector(".menu-button")!.addEventListener("click", () => document.querySelector<HTMLDialogElement>("#menu")!.show())
 
@@ -13,6 +16,11 @@ bar.slot = "comments"
 // The real pill lays out each segment it holds with `::slotted(*)`: a row, centered.
 bar.style.cssText = "display:flex;align-items:center;gap:2px"
 pill.append(bar)
+const menuBar = document.createElement("vitehub-account")
+menuBar.slot = "vitehub-account"
+pill.append(menuBar)
+let menuItems: readonly ViteHubPageMenuItem[] = []
+const menu = mountViteHubPageAccount({ bar: menuBar, items: () => [menuItems], signal: new AbortController().signal })
 document.documentElement.append(pill)
 start({
   tool: { id: "comments", label: "Comments", icon: "i-lucide-message-square-text", script: "/overlay.js" },
@@ -21,6 +29,10 @@ start({
   open: false,
   exit() {},
   onOpen() {},
+  menu(items: readonly ViteHubPageMenuItem[]) {
+    menuItems = items
+    menu.update()
+  },
   beforeExit() {},
   openTool: async () => false,
   createWindow() {

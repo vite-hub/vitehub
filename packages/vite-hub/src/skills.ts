@@ -335,7 +335,7 @@ const schemaV2 = "https://schemas.agentskills.io/discovery/0.2.0/schema.json"
  * `HEAD` gets `405`.
  *
  * ```ts [server/middleware/skills.ts]
- * import { defineHandler } from "h3"
+ * import { defineHandler } from "nitro/h3"
  * import { serveSkills } from "vite-hub/skills"
  * import { skills } from "../skills"
  *

@@ -138,7 +138,7 @@ describe("hubBlob", () => {
       const sibling = createProviderDeploymentOutputGenerationState()
       const catalog = useProviderOutputCatalog(resolvedConfig)
       sibling.capture(context, catalog)
-      // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- SAFETY: hubBlob owns this callable Vite lifecycle hook in the focused test.
+      // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
       ;(plugin.buildStart as unknown as (this: unknown) => void).call(context)
 
       const generation = sibling.get(context)
@@ -158,7 +158,7 @@ describe("hubBlob", () => {
       const resolvedConfig = { build: { outDir: "dist" }, command: "build", nitro: { preset: "vercel" }, plugins: [{ name: "nitro:main" }], root }
       await (plugin.configResolved as (config: unknown) => void | Promise<void>)(resolvedConfig as never)
       const context = { environment: {} }
-      // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- SAFETY: hubBlob owns this callable Vite lifecycle hook in the focused test.
+      // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
       ;(plugin.buildStart as unknown as (this: unknown) => void).call(context)
 
       expect(getProviderRuntimeModule(useProviderOutputCatalog(resolvedConfig), "blob", "vercel")).toBeUndefined()
@@ -498,7 +498,8 @@ describe("hubBlob", () => {
   it.each(["vercel", "netlify-blobs"] as const)("preserves generated default and named %s stores when Nitro installs its plugin", async (driver) => {
     const root = await temporaryDirectory("vitehub-blob-nitro-replay-")
     try {
-      const store = (name: string) => driver === "netlify-blobs" ? { driver, name } : { driver }
+      vi.stubEnv("ASSETS_BLOB_TOKEN", "assets-token")
+      const store = (name: string) => driver === "netlify-blobs" ? { driver, name } : { driver, ...(name === "assets" ? { token: "assets-token" } : {}) }
       const plugin = hubBlob({ stores: { default: store("default"), assets: store("assets") } })
       await (plugin.configResolved as (config: unknown) => void | Promise<void>)({
         build: { outDir: "dist" },
@@ -533,6 +534,7 @@ describe("hubBlob", () => {
       expect(stdout.trim()).toBe("preserved")
     }
     finally {
+      vi.unstubAllEnvs()
       await rm(root, { force: true, recursive: true })
     }
   })
@@ -625,8 +627,7 @@ describe("hubBlob", () => {
     const plugin = hubBlob({
       stores: {
         default: { binding: "ASSETS", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
-        assets: { binding: "ASSETS", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
-        assetsAlias: { binding: "ASSETS", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
+        media: { binding: "MEDIA", bucketName: "media", driver: "cloudflare" },
       },
     })
     const config = (typeof plugin.config === "function" ? plugin.config : plugin.config!.handler) as unknown as (config: Record<string, unknown>, env: { command: "build" | "serve" }) => unknown
@@ -636,6 +637,7 @@ describe("hubBlob", () => {
     config(userConfig, { command: "build" })
     expect(userConfig).toHaveProperty("nitro.cloudflare.wrangler.r2_buckets", [
       { binding: "ASSETS", bucket_name: "assets", jurisdiction: "eu" },
+      { binding: "MEDIA", bucket_name: "media" },
     ])
     expect(userConfig).toHaveProperty("nitro.handlers", [{
       handler: resolve(root, ".vitehub/nitro/blob/middleware.ts"),
@@ -647,8 +649,7 @@ describe("hubBlob", () => {
       [VITEHUB_FEATURES]: { blob: {
         stores: {
           default: { binding: "ASSETS", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
-          assets: { binding: "ASSETS", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
-          assetsAlias: { binding: "ASSETS", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
+          media: { binding: "MEDIA", bucketName: "media", driver: "cloudflare" },
         },
       } },
       build: { outDir: "dist" },
@@ -670,6 +671,7 @@ describe("hubBlob", () => {
 
     expect(resolved).toHaveProperty("nitro.cloudflare.wrangler.r2_buckets", [
       { binding: "ASSETS", bucket_name: "assets", jurisdiction: "eu", preview_bucket_name: "assets-preview" },
+      { binding: "MEDIA", bucket_name: "media" },
     ])
     expect(resolved).toHaveProperty("nitro.cloudflare.wrangler.routes", ["example.com/*"])
     expect(resolved).toHaveProperty("nitro.cloudflare.wrangler.compatibility_flags", ["custom", "nodejs_compat"])
@@ -1736,7 +1738,6 @@ describe("hubBlob in vite dev", () => {
         configFile: false,
         logLevel: "silent",
         plugins: [
-          // SAFETY: These private keys carry what the `vitehub()` deployment hook resolves for the owner plugin.
           { name: "app-blob-config", config: () => ({ [VITEHUB_FEATURES]: { blob: { remote } }, [VITEHUB_DEPLOYMENT_HOST]: preset }) as UserConfig },
           plugin,
         ],

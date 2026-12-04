@@ -177,7 +177,7 @@ export const sourceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SOURCE_B0009: {
       ...dynamicError,
-      fix: "Write `export default defineContent({ ... })` in server/content.ts. Run `npx @vite-hub/codemods define-forms` to move the export and the imports of it.",
+      fix: "Write `export default defineContent({ ... })` in server/content.ts.",
     },
     SOURCE_B0010: {
       why: ({ route, other }: { route: string, other: string }) => `[vitehub] defineContent({ seo: { mcp } }) serves its MCP server at ${JSON.stringify(route)}, and ${other} answers there too.`,

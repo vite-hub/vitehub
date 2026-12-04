@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { isPlainObject, isPlainRecord, isRecord, isRecordOrFunction } from "../src/object.ts"
+import { isObject, isPlainObject, isPlainRecord, isRecord, isRecordOrFunction } from "../src/object.ts"
 
 class Point {
   x = 1
@@ -25,5 +25,11 @@ describe("object guards", () => {
     expect(isPlainObject(value)).toBe(record)
     expect(isRecordOrFunction(value)).toBe(recordOrFunction)
     expect(isPlainRecord(value)).toBe(plainRecord)
+  })
+})
+
+describe("isObject", () => {
+  it.each([[{}, true], [[], true], [new Date(0), true], [() => {}, false], [null, false], ["a", false]])("%s", (value, expected) => {
+    expect(isObject(value)).toBe(expected)
   })
 })
