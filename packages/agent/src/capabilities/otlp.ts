@@ -1,5 +1,5 @@
 import { defineCapability } from "../capability-runtime.ts"
-import { asUnknownBoundary, isRuntimeRecord } from "../internal/runtime-type.ts"
+import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { otlpHttpJson } from "../telemetry.ts"
 
 import type {
@@ -19,7 +19,7 @@ export interface OtlpCapabilityOptions<TRuntimeConfig extends AgentRuntimeConfig
 export function otlp<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig>(
   options: OtlpCapabilityOptions<TRuntimeConfig>,
 ): AgentCapabilityDefinition<TRuntimeConfig> {
-  const input = asUnknownBoundary(options)
+  const input: unknown = options
   if (!isRuntimeRecord(input) || typeof input.endpoint !== "string" || !input.endpoint.trim()) {
     throw agentDiagnostics.AGENT_R0150({ message: "[vitehub] otlp({ endpoint }) requires a non-empty OTLP base endpoint." })
   }
