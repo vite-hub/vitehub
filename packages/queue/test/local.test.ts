@@ -511,6 +511,8 @@ describe("local queue inspection", () => {
     expect((await engine.jobsPage({ limit: 3, queue: "welcome", state: "pending" })).jobs).toHaveLength(3)
     expect((await engine.jobsPage({ queue: "other" })).jobs.map(job => job.id)).toEqual(["later"])
     await expect(engine.jobsPage({ cursor: "not-a-cursor" })).rejects.toMatchObject({ code: "QUEUE_JOBS_CURSOR_INVALID" })
+    const invalidPosition = Buffer.from(JSON.stringify({ at: "not-a-timestamp", id: "some-key" })).toString("base64url")
+    await expect(engine.jobsPage({ cursor: invalidPosition })).rejects.toMatchObject({ code: "QUEUE_JOBS_CURSOR_INVALID" })
   })
 
   it("shows a job as running until its dead state is in the job file", async () => {

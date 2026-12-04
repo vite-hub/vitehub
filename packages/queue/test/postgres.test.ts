@@ -421,6 +421,8 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     expect((await producer.jobsPage({ limit: 4, state: "pending" })).jobs).toHaveLength(4)
     await expect(producer.jobsPage({ cursor: "not-a-cursor" })).rejects.toMatchObject({ code: "QUEUE_JOBS_CURSOR_INVALID" })
     await expect(producer.jobsPage({ cursor: Buffer.from(JSON.stringify({ at: "x", id: "y" })).toString("base64url") })).rejects.toMatchObject({ code: "QUEUE_JOBS_CURSOR_INVALID" })
+    const invalidPosition = Buffer.from(JSON.stringify({ at: "2030-02-31T00:00:00+00:00", id: "00000000-0000-4000-8000-000000000001" })).toString("base64url")
+    await expect(producer.jobsPage({ cursor: invalidPosition })).rejects.toMatchObject({ code: "QUEUE_JOBS_CURSOR_INVALID" })
   })
 
   it("orders pages by time, not by the text of the time", async () => {

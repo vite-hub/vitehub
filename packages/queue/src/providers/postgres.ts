@@ -99,6 +99,14 @@ interface JobRow {
 
 const identifier = /^[a-z_][a-z\d_]{0,62}$/
 const uuidPattern = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i
+const cursorTimestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-](?:0\d|1[0-5]):[0-5]\d)$/
+
+function isCursorTimestamp(timestamp: string): boolean {
+  if (!cursorTimestampPattern.test(timestamp) || timestamp.startsWith("0000-")) return false
+  const wallTime = timestamp.slice(0, 19)
+  const date = new Date(`${wallTime}Z`)
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 19) === wallTime
+}
 
 /** Returns `true` for a postgres.js client, such as the `$client` of a Postgres Database. */
 export function isPostgresQueueSql(value: unknown): value is PostgresQueueSql {
@@ -488,7 +496,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     },
     async jobsPage(filter: QueueJobsFilter = {}) {
       const after = filter.cursor === undefined ? undefined : decodeQueueJobsCursor(filter.cursor)
-      if (after && (Number.isNaN(Date.parse(after.at)) || !uuidPattern.test(after.id))) throw queueErrorDiagnostics.QUEUE_JOBS_CURSOR_INVALID()
+      if (after && (!isCursorTimestamp(after.at) || !uuidPattern.test(after.id))) throw queueErrorDiagnostics.QUEUE_JOBS_CURSOR_INVALID()
       const limit = queueJobsLimit(filter.limit)
       await ensureTable()
       const state = filter.state === "running"

@@ -247,7 +247,11 @@ describe("queue job operations", () => {
     expect(new Set([...first.jobs, ...second.jobs, ...last.jobs].map(job => job.id)).size).toBe(5)
     expect(first.cursor).toEqual(expect.any(String))
     expect(last.cursor).toBeUndefined()
+    const cli = operation("queue.jobs-list").cli
+    expect(cli && cli.format?.(first as never)).toContain(`Keep any --queue and --state filters unchanged.\nNext page: --cursor ${first.cursor}\n`)
     await expect(run("queue.jobs-list", { cursor: "nope" })).rejects.toMatchObject({ code: "QUEUE_JOBS_CURSOR_INVALID", status: 400 })
+    const emptyCursor = await parseOperationInput(operation("queue.jobs-list"), { cursor: "" })
+    await expect(run("queue.jobs-list", emptyCursor)).rejects.toMatchObject({ code: "QUEUE_JOBS_CURSOR_INVALID", status: 400 })
     await expect(parseOperationInput(operation("queue.jobs-list"), { limit: 1001 })).rejects.toMatchObject({ status: 400 })
   })
 

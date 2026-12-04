@@ -505,12 +505,14 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       return (await this.jobsPage(filter)).jobs
     },
     async jobsPage(filter = {}) {
-      await this.start()
       const after = filter.cursor === undefined ? undefined : decodeQueueJobsCursor(filter.cursor)
+      const afterTime = after === undefined ? 0 : Number(after.at)
+      if (after && (!Number.isFinite(afterTime) || String(afterTime) !== after.at)) throw queueErrorDiagnostics.QUEUE_JOBS_CURSOR_INVALID()
+      await this.start()
       const limit = queueJobsLimit(filter.limit)
-      const newer = (job: StoredJob) => after === undefined || job.enqueuedAt < Number(after.at) || (job.enqueuedAt === Number(after.at) && job.key < after.id)
+      const isAfterCursor = (job: StoredJob) => after === undefined || job.enqueuedAt < afterTime || (job.enqueuedAt === afterTime && job.key < after.id)
       const matches = [...jobs.values()]
-        .filter(job => job.state !== "done" && !writingKeys.has(job.key) && newer(job) && (filter.queue === undefined || job.queue === filter.queue))
+        .filter(job => job.state !== "done" && !writingKeys.has(job.key) && isAfterCursor(job) && (filter.queue === undefined || job.queue === filter.queue))
         .sort((a, b) => b.enqueuedAt - a.enqueuedAt || (a.key < b.key ? 1 : -1))
         .map(job => ({ job, summary: toJobSummary(job, attemptInFlight(job)) }))
         .filter(({ summary }) => filter.state === undefined || summary.state === filter.state)
