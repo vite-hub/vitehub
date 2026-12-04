@@ -318,13 +318,14 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       return
     }
     let handling = true
+    const claim = new AbortController()
     const renew = setInterval(() => {
       void sql`update ${t} set locked_until = now() + make_interval(secs => ${lockSeconds}), updated_at = now()
         where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`.then((result) => {
         if (!result.count && handling) {
           clearInterval(renew)
           renewals.delete(renew)
-          console.warn(`[vitehub:queue] The postgres provider lost the claim of a "${row.queue}" job ${row.message_id}. Another delivery may be running.`)
+          claim.abort(queueErrorDiagnostics.QUEUE_CLAIM_LOST({ queue: row.queue }))
         }
       }).catch((error: unknown) => {
         console.error(`[vitehub:queue] The postgres provider cannot renew the claim of a "${row.queue}" job.`, error)
@@ -336,7 +337,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     try {
       const definition = await options.load(row.queue)
       if (!definition) throw options.missing(row.queue)
-      await runQueueJob(definition, { attempts: row.attempts, id: row.message_id, payload: row.no_payload ? undefined : row.payload }, row.queue)
+      await runQueueJob(definition, { attempts: row.attempts, id: row.message_id, payload: row.no_payload ? undefined : row.payload }, row.queue, claim.signal)
     }
     catch (error) {
       failure = { error }

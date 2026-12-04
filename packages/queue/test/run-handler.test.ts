@@ -22,6 +22,20 @@ it("rejects a late result before the timer callback runs", async () => {
   }
 })
 
+it("aborts the job signal with the claim's reason and fails the attempt", async () => {
+  const claim = new AbortController()
+  const lost = new Error("claim lost")
+  let signal: AbortSignal | undefined
+  await expect(runQueueJob({
+    handler: (job) => {
+      signal = job.signal
+      claim.abort(lost)
+      return new Promise(() => {})
+    },
+  }, job, "test", claim.signal)).rejects.toBe(lost)
+  expect(signal?.reason).toBe(lost)
+})
+
 it("does not keep Node alive while waiting for a job", async () => {
   const schedule = vi.spyOn(globalThis, "setTimeout")
   try {

@@ -13,11 +13,12 @@ const maxTimerDelay = 2_147_483_647
  * Runs one attempt of a Queue handler inside the run scopes and checks its HTTP response there, so a failed status or a
  * timeout drops the writes that the attempt staged, such as Workspace writes. When the Definition's `timeout` passes,
  * `job.signal` aborts and the attempt fails with `QUEUE_JOB_TIMEOUT`, so the provider frees the slot and retries the
- * job. A handler that ignores the signal keeps running in the background.
+ * job. When `claim` aborts, because the provider lost the job's claim to another worker, `job.signal` aborts with its
+ * reason and the attempt fails the same way. A handler that ignores the signal keeps running in the background.
  */
-export async function runQueueJob(definition: QueueDefinition, job: Omit<QueueJob, "signal">, queue: string): Promise<void> {
+export async function runQueueJob(definition: QueueDefinition, job: Omit<QueueJob, "signal">, queue: string, claim?: AbortSignal): Promise<void> {
   await runInRunScopes(async () => {
-    checkQueueHandlerResponse(await runWithTimeout(definition, job, queue))
+    checkQueueHandlerResponse(await runWithTimeout(definition, job, queue, claim))
   })
 }
 
@@ -26,7 +27,7 @@ export function runQueueHandler(definition: QueueDefinition, job: Omit<QueueJob,
   return runInRunScopes(() => runWithTimeout(definition, job, queue))
 }
 
-async function runWithTimeout(definition: QueueDefinition, job: Omit<QueueJob, "signal">, queue: string): Promise<unknown> {
+async function runWithTimeout(definition: QueueDefinition, job: Omit<QueueJob, "signal">, queue: string, claim?: AbortSignal): Promise<unknown> {
   const timeout = definition.timeout ?? defaultQueueTimeout
   const deadline = performance.now() + Math.ceil(parseDuration(timeout, "timeout"))
   const controller = new AbortController()
@@ -46,6 +47,12 @@ async function runWithTimeout(definition: QueueDefinition, job: Omit<QueueJob, "
     }
     arm()
   })
+  const lost = new Promise<never>((_resolve, reject) => {
+    claim?.addEventListener("abort", () => {
+      controller.abort(claim.reason)
+      reject(claim.reason)
+    }, { once: true })
+  })
   const run = (async () => {
     const result = await definition.handler({ ...job, signal: controller.signal })
     if (controller.signal.aborted) throw controller.signal.reason
@@ -53,7 +60,7 @@ async function runWithTimeout(definition: QueueDefinition, job: Omit<QueueJob, "
     return result
   })()
   try {
-    return await Promise.race([run, expired])
+    return await Promise.race([run, expired, lost])
   }
   finally {
     clearTimeout(timer)
