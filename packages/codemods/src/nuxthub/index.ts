@@ -4,7 +4,7 @@ import { readNuxtConfig } from "../shared/nuxt-config.ts"
 import { nuxtServerLayout } from "../shared/nuxt-server-layout.ts"
 import { allowsNuxt5 } from "../shared/nuxt-version.ts"
 import { editPackageJson } from "../shared/package-json.ts"
-import { editConfig, moduleName, readDatabaseOptions, readHub } from "./config.ts"
+import { appFeatures, editConfig, moduleName, readDatabaseOptions, readHub } from "./config.ts"
 import { findLayerSchemas, movePostgresMigrations, moveSchema } from "./database.ts"
 import { findRedisKVSource } from "./kv-env.ts"
 import { rewriteSources } from "./sources.ts"
@@ -38,7 +38,7 @@ function dataFollowUps(run: string, input: { database?: DatabasePlan, migrations
     const postgres = input.database.dialect === "postgresql"
     if (postgres) {
       followUps.push(
-        { message: "Before starting the ViteHub app, set vitehub: { database: { migrateOnStart: false } }. Keep startup migrations off until the dry run shows only new migrations." },
+        { message: "Before starting the ViteHub app, set vitehub: { database: { migrateOnStart: false } }. In each Nuxt environment override that sets vitehub.database to true, replace true with { migrateOnStart: false } as well. Keep startup migrations off until the dry run shows only new migrations." },
         { message: "Back up the existing database and stop the app. For local PGlite, use pgDump with NuxtHub's PGlite version on .data/db/pglite, include _hub_migrations, and restore into a fresh database at .vitehub/data/database/pglite. See https://pglite.dev/docs/upgrade." },
         ...(input.migrations?.followUps ?? []),
         { message: "Keep NuxtHub's migration files. The codemod only scans server/db/migrations/. Check hub.db.migrationsDirs, Nuxt layers, and hub:db:migrations:dirs hooks for additional history. Bring over the existing Postgres SQL with the names that _hub_migrations lists and preserve the Drizzle journal and snapshots in meta/. Reconcile these files in the migrations folder of your Database Definition without overwriting existing history. Move any leading -- nuxthub:no-transaction marker to the first line as -- vitehub:no-transaction. Do not write a baseline." },
@@ -76,7 +76,7 @@ function dataFollowUps(run: string, input: { database?: DatabasePlan, migrations
 async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<CodemodResult> {
   const config = await readNuxtConfig(cwd)
   const plan = readHub(config, await findRedisKVSource(cwd, config.fileName, config.code))
-  const { features } = plan
+  const features = appFeatures(plan)
   const wranglerFile = findWranglerFile(cwd)
   const configResult = editConfig(config, plan, wranglerFile, await readCloudflareResourceOptions(cwd, wranglerFile, plan.bindings))
   const cloudflare = configResult.host === "cloudflare"
