@@ -34,7 +34,6 @@ it("reports a missing Postgres driver of `vitehub database migrate` with its cod
     await writeFile(join(root, "node_modules/pg/package.json"), JSON.stringify({ main: "index.js", name: "pg" }))
     await writeFile(join(root, "node_modules/pg/index.js"), "throw new Error('pg is not installed')\n")
     await mkdir(join(root, "migrations"))
-    // SAFETY: The migration plan reads only these fields of a resolved Database config.
     const database = { connection: { url: "postgres://127.0.0.1:1/app" }, dialect: "postgresql", driver: "node-postgres", migrationsDir: join(root, "migrations"), name: "default" } as ResolvedDrizzleDatabaseConfig
     const error = await migratePostgresDatabases([database], { allowDataLoss: false, env: {}, projectRoot: root }, () => {})
     expect(error).toMatchObject({

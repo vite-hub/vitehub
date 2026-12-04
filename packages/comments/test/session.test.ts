@@ -13,7 +13,6 @@ const ada = { id: "console-ada", name: "Ada", roles: ["console", "comments-write
 const request = () => {
   const req = new Request("https://docs.example.com/guide")
   installRequestStandardContext(req)
-  // SAFETY: The installer adds the Standard Context required by CommentsRequestEvent.
   return req as Request & CommentsRequestEvent
 }
 
@@ -67,7 +66,6 @@ describe("the page of a Comments request", () => {
     const nitroApp = { fetch: async (_request: Request) => {
       const inProcess = new Request("http://localhost/_vitehub/comments/session")
       installRequestStandardContext(inProcess)
-      // SAFETY: The installer adds the Standard Context required by CommentsRequestEvent.
       const event = inProcess as Request & CommentsRequestEvent
       await resolveCommentsPage(comments, event, event, "/pricing")
       return new Response()

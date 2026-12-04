@@ -92,7 +92,6 @@ it.each(["cloudflare", "vercel"] as const)("rejects a caller message id through 
     ? createCloudflareQueueClient({ driver: provider, binding: { send, sendBatch: vi.fn(async () => {}) } })
     : await createVercelQueueClient({ driver: provider, topic: "audit", client: { send, handleCallback: vi.fn() } })
 
-  // SAFETY: A JavaScript caller can still pass the removed `id` option.
   const [error, result] = await client.send("event", { id: "own-id" } as QueueEnqueueOptions)
   expect(result).toBeUndefined()
   expect(error).toMatchObject({
@@ -163,7 +162,6 @@ it("reports a deferred send with a transaction to onDispatchError and sends noth
   setQueueRuntimeRegistry({ audit: async () => defineQueue({ handler: () => {}, onDispatchError }) })
   vi.spyOn(console, "error").mockImplementation(() => {})
 
-  // SAFETY: `deferQueue()` has no `transaction` option. A JavaScript caller can still pass it.
   Reflect.apply(dynamicQueue.defer, dynamicQueue, ["audit", "event", { transaction }])
   await vi.waitFor(() => expect(onDispatchError).toHaveBeenCalledWith(expect.objectContaining({ code: "QUEUE_UNSUPPORTED_OPTION" }), { name: "audit" }))
   expect(send).not.toHaveBeenCalled()

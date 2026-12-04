@@ -6,12 +6,9 @@ import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 import { loadOperationContributions } from "@vite-hub/internal/operations-vite"
 import { callOperation, collectOperationContributions, createOperationRegistry, operationCall, operationCliOptions, operationCliPath, operationInputJsonSchema, parseOperationInput } from "@vite-hub/internal/operations"
-import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 import { resolve } from "pathe"
 
 import { cliErrorDiagnostics } from "./error-diagnostics.ts"
-import { consoleClient } from "./setup/console-apps.ts"
-import { selectConsole } from "./setup/console-auth.ts"
 
 import type { ViteHubCliCommandNamespace, ViteHubCliConsoleRoute, ViteHubCliContext, ViteHubCliFeature } from "@vite-hub/internal/cli"
 import type { AnyOperation, OperationFailure } from "@vite-hub/internal/operations"
@@ -37,20 +34,22 @@ interface Flag {
  * Vite loads it with the resolution of the app, so relative imports without an extension, the aliases, and the tsconfig
  * paths of the Vite config work. A module that fails to load is reported on stderr.
  */
-export async function loadCliOperations(plugins: readonly unknown[], resolution: OperationModuleResolution, stderr: ViteHubCliContext["stderr"]): Promise<AnyOperation[]> {
+export async function loadCliOperations(plugins: readonly unknown[], resolution: OperationModuleResolution, stderr: ViteHubCliContext["stderr"]) {
   const contributions = await collectOperationContributions(await flattenPluginOptions(plugins))
   const loaded = await loadOperationContributions(contributions, resolution)
   const sources: Array<{ operations: AnyOperation[], plugin: string }> = []
+  let complete = true
   for (const [index, contribution] of contributions.entries()) {
     const result = loaded[index]!
     if (result.status === "fulfilled") {
       sources.push({ operations: result.value, plugin: contribution.plugin })
       continue
     }
+    complete = false
     const reason = result.reason instanceof Error ? result.reason.message : String(result.reason)
-    stderr.write(`${formatRuntimeDiagnosticError(cliErrorDiagnostics.CLI_OPERATIONS_LOAD_FAILED({ export: contribution.export, module: contribution.module, plugin: contribution.plugin, reason }))}\n`)
+    stderr.write(`${(await import("@vite-hub/runtime")).formatRuntimeDiagnosticError(cliErrorDiagnostics.CLI_OPERATIONS_LOAD_FAILED({ export: contribution.export, module: contribution.module, plugin: contribution.plugin, reason }))}\n`)
   }
-  return createOperationRegistry(sources).list()
+  return { complete, operations: createOperationRegistry(sources).list() }
 }
 
 function kebab(key: string): string {
@@ -348,6 +347,7 @@ export async function throughConsole(url: string, context: Pick<ViteHubCliContex
     context.stderr.write("Warning: Console discovery failed. The CLI will call the app directly if time remains.\n")
   }
   try {
+    const [{ selectConsole }, { consoleClient }] = await Promise.all([import("./setup/console-auth.ts"), import("./setup/console-apps.ts")])
     const { credential } = await selectConsole(context, undefined, signal)
     if (!credential) return
     const { body } = await consoleClient(context, credential, signal).request("/api/projects")

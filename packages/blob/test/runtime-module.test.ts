@@ -569,7 +569,6 @@ describe("Blob Nitro runtime module", () => {
       server.once("error", reject)
       server.listen(0, "127.0.0.1", resolve)
     })
-    // SAFETY: This server listens on a TCP host and port, so Node returns AddressInfo rather than a pipe name.
     const address = server.address() as AddressInfo | null
     if (!address) throw new Error("Missing MinIO test server address.")
     const endpoint = `http://127.0.0.1:${address.port}`

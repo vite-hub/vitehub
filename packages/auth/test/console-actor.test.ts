@@ -127,7 +127,6 @@ describe("Auth changes for a signed Console person", () => {
 
   it("says why when the app keeps sessions only in cookies", async () => {
     const context = { adapter: {}, options: {}, internalAdapter: { listSessions: async () => [] } };
-    // SAFETY: A Better Auth instance without a database: the Auth Console reads only these members before it refuses.
     const api = createAuthConsole({ api: {}, $context: Promise.resolve(context) } as unknown as Parameters<typeof createAuthConsole>[0], {}, undefined, { actor: { email: "operator@example.com" } });
     const [error] = await api.execute({ action: "ban", userId: "user-2" }, signedCall());
     expect(error).toMatchObject({ code: "AUTH_CONSOLE_UNAVAILABLE" });

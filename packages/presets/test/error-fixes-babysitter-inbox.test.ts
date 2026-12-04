@@ -38,7 +38,6 @@ const codes = [
 
 it("gives each Babysitter pass and inbox code a fix and its own docs page", () => {
   for (const code of codes) {
-    // SAFETY: Each code reads only the params that its `why` names; the loop checks the static fields.
     const error = (presetsErrorDiagnostics[code] as (params: { message: string }) => Error & { fix?: string, docs?: string })({ message: "m" })
     expect(error.fix, code).toMatch(/\S/)
     expect(error.docs, code).toBe(`https://vitehub.dev/docs/presets/diagnostics/${code.toLowerCase()}`)
@@ -46,7 +45,6 @@ it("gives each Babysitter pass and inbox code a fix and its own docs page", () =
 })
 
 it("reports feedback that is not in the pull request with a code and a fix", () => {
-  // SAFETY: readBabysitterFeedback() reads only the feedback collections of the snapshot.
   const snapshot = { comments: {}, reviews: {}, reviewComments: {}, threads: [] } as never
   expect(() => readBabysitterFeedback(snapshot, { kind: "comment", id: "IC_missing" })).toThrow(expect.objectContaining({
     code: "PRESETS_FEEDBACK_NOT_FOUND",

@@ -59,7 +59,6 @@ function createNuxt(options: Record<string, unknown>) {
       options,
       hook(name: string, callback: (value: Record<string, unknown>) => Promise<void> | void) {
         if (name === "builder:watch") {
-          // SAFETY: Nuxt supplies the native builder:watch event and file path to this callback.
           watchHooks.push(callback as unknown as (event: string, path: string) => Promise<void> | void)
           return
         }
@@ -1138,7 +1137,6 @@ describe("Database Nuxt integration", () => {
     try {
       await writeFile(join(rootDir, "package.json"), '{"private":true,"type":"module"}')
       const { nuxt } = createNuxt({ dev: false, rootDir, vite: {} })
-      // SAFETY: An app config without types, such as a JavaScript config or `as never`, passes any driver.
       const options = { databaseId: "id", databaseName: "anki", driver } as unknown as Parameters<typeof hubDatabase>[0]
       await expect(hubDatabase(options)(undefined, nuxt)).rejects.toMatchObject({
         code: "DATABASE_UNKNOWN_DRIVER",
@@ -2068,7 +2066,6 @@ describe("Database Nuxt integration", () => {
           },
         }],
       })
-      // SAFETY: The fixture exports the numeric chunks from the public aliased import above.
       const { chunks } = await import(pathToFileURL(output).href) as { chunks: number[][] }
       expect(chunks.map(chunk => chunk.length)).toEqual([49, 49, 49, 49, 9])
       expect(chunks.flat()).toEqual(Array.from({ length: 205 }, (_, id) => id))
