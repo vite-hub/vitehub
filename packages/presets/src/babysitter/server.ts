@@ -2142,6 +2142,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         let modelWorkParked = false;
         let modelDispatched = false;
         let providerLimited = false;
+        let foldInto: number | undefined;
+        const titleNeedsRepair = (title: unknown) => merge.mode === "direct" && merge.conventionalTitles === true
+          && foldInto === undefined && !isConventionalTitle(title);
         const parkBlockedModelWork = async () => {
           const currentAdmission = await options.admission?.();
           const retryAt = currentAdmission && !currentAdmission.accepting
@@ -2199,6 +2202,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         const parkSpentReviewPushBudget = async () => {
           if (modelDispatched || pushedHead || reviewPushBudget === false || !reviewPushBudgetSpent(inboxClaim.snapshot, waitPolicy)) return false;
           const work = reviewPushBudgetWork(inboxClaim.snapshot, waitPolicy, await assessedFeedback(inboxClaim.snapshot));
+          if (titleNeedsRepair(inboxClaim.snapshot.pr?.title)) work.push("pull-request-title");
           if (work.length) {
             schedulerEvent("babysitter.review_push_budget.pass", { ...owner, head_sha: inboxClaim.snapshot.pr?.head?.sha, work });
             return false;
@@ -2339,13 +2343,13 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           }
           const retargeted = await retargetMergedStackBase(inboxClaim, passSignal);
           const stackParent = retargeted && "parent" in retargeted ? retargeted.parent : undefined;
+          foldInto = foldStacks && retargeted && "ownsBase" in retargeted && retargeted.ownsBase ? retargeted.parent : undefined;
           const parkOnStackParent = async (parent: number, text: string) => {
             await pullRequestInbox.finish(inboxClaim, { text,
               wait: await externalWait(inboxClaim.snapshot, { kind: "pull-request", repository, number: parent }, "stack-parent") });
             schedulerEvent("babysitter.stack.waiting", { ...owner, parent });
           };
-          if (foldStacks && retargeted && "ownsBase" in retargeted && retargeted.ownsBase
-            && await mergeReadyPullRequest(inboxClaim, owner, passSignal, retargeted.parent) !== "not-ready") return;
+          if (foldInto !== undefined && await mergeReadyPullRequest(inboxClaim, owner, passSignal, foldInto) !== "not-ready") return;
           if (stackParent !== undefined && !repairStackChildren) {
             await parkOnStackParent(stackParent, `Waiting for open parent PR #${stackParent} before repairing its child.`);
             return;
@@ -2368,7 +2372,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               pushWindowRetry = reviewedRetryAt !== undefined;
             }
             if (reviewedRetryAt !== undefined && isRuntimeRecord(assessment)
-              && (merge.conventionalTitles !== true || isConventionalTitle(inboxClaim.snapshot.pr?.title))
+              && !titleNeedsRepair(inboxClaim.snapshot.pr?.title)
               && assessment.version === 2
               && assessment.head === inboxClaim.snapshot.pr?.head?.sha
               && matchesMergeReviewEvidence(assessment.evidenceKey, inboxClaim.snapshot, waitPolicy)
@@ -3113,7 +3117,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               const conflictContext = preparedConflicts?.resolved.length ? `\n\n<host-resolved-conflicts>\nThe host resolved and staged these merge conflicts mechanically. Review them instead of redoing them:\n${preparedConflicts.resolved.slice(0, 50).map(({ path, rule }) => `- ${path} (${rule})`).join("\n")}\n${preparedConflicts.remaining.length ? `Still conflicted: ${preparedConflicts.remaining.slice(0, 50).join(", ")}.` : "No conflicted file remains; review the merge, validate it and pass these paths to commitRepair."}\n</host-resolved-conflicts>` : "";
               const inheritedIds = await inheritedBaseFailures(inboxClaim.snapshot, passSignal);
               const attributionContext = inheritedIds.length ? `\n\n<live-base-attribution>\nThe host verified matching CI failures on the live base tip for these current-head check IDs: ${inheritedIds.join(", ")}.\n</live-base-attribution>` : "";
-              const titleContext = merge.mode === "direct" && merge.conventionalTitles && !isConventionalTitle(pullRequest.title) ? `\n\n<pull-request-title>\nThis PR merges only when its title is a conventional commit: \`type(scope): summary\` with build, chore, ci, docs, feat, fix, perf, refactor, revert, style or test, lowercase after the colon, and \`!\` before the colon for a breaking change. The current title is not one. Rename it with updatePullRequest before you set reviewedHead. Take the type and scope from the diff and keep the meaning of the summary.\n</pull-request-title>` : "";
+              const titleContext = titleNeedsRepair(pullRequest.title) ? `\n\n<pull-request-title>\nThis PR merges only when its title is a conventional commit: \`type(scope): summary\` with build, chore, ci, docs, feat, fix, perf, refactor, revert, style or test, lowercase after the colon, and \`!\` before the colon for a breaking change. The current title is not one. Rename it with updatePullRequest before you set reviewedHead. Take the type and scope from the diff and keep the meaning of the summary.\n</pull-request-title>` : "";
               const userMessage = `${prompt}${mainRepairContext}${resumeContext}\n\n${snapshotContext}${installContext}${conflictContext}${pushContext}${severityContext}${convergenceContext}${attributionContext}${titleContext}`;
               assertPromptFits(userMessage);
               schedulerEvent("babysitter.context.prepared", {

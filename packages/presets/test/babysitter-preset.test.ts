@@ -1192,6 +1192,30 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
+  it("sends a same-head title edit to a rename pass after the review push budget is spent", async () => {
+    let ready = false;
+    const preset = { title: "fix(app): repair the exported value", merge: { strategy: "direct", conventionalTitles: true, ready: () => ready },
+      options: { reviewPushBudget: 1, deferWhilePending: false } };
+    const f = await fixture(false, false, preset);
+    f.choose("pushRepair");
+    try {
+      await f.reconcile();
+      expect(f.push).toHaveBeenCalledOnce();
+      f.choose(undefined);
+      const head = f.pr().head.sha;
+      expect((await f.runtime.inbox.get("acme/app", 12))?.reviewPushBudget).toEqual({ count: 1, heads: [head] });
+      await f.runtime.inbox.ingest("head-pushed", "pull_request", { repository: { full_name: "acme/app" }, action: "synchronize", pull_request: f.pr() });
+      await f.reconcile();
+      expect(f.passes).toHaveLength(1);
+      ready = true;
+      preset.title = "Fix value now";
+      await f.runtime.inbox.ingest("title-edited", "pull_request", { repository: { full_name: "acme/app" }, action: "edited", pull_request: f.pr() });
+      await f.reconcile();
+      expect(f.passes).toHaveLength(2);
+      expect(f.passes[1]?.prompt).toContain("<pull-request-title>");
+    } finally { await f.runtime.inbox.close(); }
+  });
+
   it("squash-merges a conventional title as the commit title", async () => {
     const f = await fixture(false, false, { merge: { strategy: "direct", conventionalTitles: true }, title: "fix(app): repair the exported value" });
     try {
@@ -3220,11 +3244,12 @@ describe("Babysitter preset runtime", () => {
       expect(parked.passes).toHaveLength(0);
       expect((await parked.runtime.inbox.get("acme/app", 12))?.wait?.reason).toBe("stack-parent");
     } finally { await parked.runtime.inbox.close(); }
-    const f = await fixture(false, false, { merge: "direct", base: "feat/parent", parents, options: { repairStackChildren: true },
+    const f = await fixture(false, false, { merge: { strategy: "direct", conventionalTitles: true, ready: () => false }, base: "feat/parent", parents, options: { repairStackChildren: true },
       result: { disposition: "park", text: "Reviewed", reviewedHead: "a".repeat(40) } });
     try {
       await f.reconcile();
       expect(f.passes).toHaveLength(1);
+      expect(f.passes[0]?.prompt).not.toContain("<pull-request-title>");
       expect(f.command.mock.calls.some(([args]) => args.join(" ").includes("-X PUT") && args.join(" ").includes("/merge"))).toBe(false);
       const waiting = await f.runtime.inbox.get("acme/app", 12);
       const now = vi.spyOn(Date, "now").mockReturnValue(waiting!.wait!.retryAt! + 1);
