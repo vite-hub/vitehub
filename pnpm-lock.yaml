@@ -1033,9 +1033,6 @@ importers:
       ai:
         specifier: 7.0.179
         version: 7.0.179(zod@4.6.7)
-      h3:
-        specifier: 2.0.8
-        version: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
       nuxt:
         specifier: npm:nuxt-nightly@5.0.0-2611222336-0ed8910
         version: nuxt-nightly@5.0.0-2611222336-0ed8910(e9482012e27803580c76dea3b54a52c4)

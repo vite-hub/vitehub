@@ -15,7 +15,7 @@ Records are JSON files in the same store, so they work on every driver, even Ver
 `blob.media.put()` stores the file, reads its dimensions from the header, hashes it, and writes its record.
 
 ```ts [server/api/media.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { blob } from 'vite-hub/blob'
 
 export default defineEventHandler(async (event) => {

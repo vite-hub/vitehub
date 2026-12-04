@@ -8,7 +8,7 @@ const spec: ChatSpec = {
   "files": [
     {
       "path": "server/api/answer.get.ts",
-      "code": "import { generateText } from 'ai'\nimport { defineEventHandler } from 'nitro/h3'\nimport { openrouter } from 'vite-hub/gateways'\nimport { languageModel } from 'vite-hub/gateways/ai-sdk'\n\n// Reads OPENROUTER_API_KEY when it sends the request\nconst model = languageModel(openrouter(), 'google/gemini-3.8-flash')\n\nexport default defineEventHandler(async () => {\n  const { text } = await generateText({ model, prompt: 'What is a Server Primitive?' })\n  return { text }\n})"
+      "code": "import { generateText } from 'ai'\nimport { defineEventHandler } from 'vite-hub/server'\nimport { openrouter } from 'vite-hub/gateways'\nimport { languageModel } from 'vite-hub/gateways/ai-sdk'\n\n// Reads OPENROUTER_API_KEY when it sends the request\nconst model = languageModel(openrouter(), 'google/gemini-3.8-flash')\n\nexport default defineEventHandler(async () => {\n  const { text } = await generateText({ model, prompt: 'What is a Server Primitive?' })\n  return { text }\n})"
     }
   ],
   "code": [

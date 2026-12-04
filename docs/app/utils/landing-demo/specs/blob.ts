@@ -8,7 +8,7 @@ const spec: CodeResultSpec = {
   "files": [
     {
       "path": "server/api/avatars.post.ts",
-      "code": "import { defineEventHandler } from 'nitro/h3'\nimport { blob } from 'vite-hub/blob'\n\n// Check who may upload before this call\nexport default defineEventHandler(async (event) => {\n  const [error, files] = await blob.handleUpload(\n    event,\n    {\n      formKey: 'files',\n      ensure: { maxSize: '8MB', types: ['image'] },\n      put: { prefix: 'avatars', addRandomSuffix: true },\n    },\n  )\n  if (error) throw error\n  return files\n})"
+      "code": "import { defineEventHandler } from 'vite-hub/server'\nimport { blob } from 'vite-hub/blob'\n\n// Check who may upload before this call\nexport default defineEventHandler(async (event) => {\n  const [error, files] = await blob.handleUpload(\n    event,\n    {\n      formKey: 'files',\n      ensure: { maxSize: '8MB', types: ['image'] },\n      put: { prefix: 'avatars', addRandomSuffix: true },\n    },\n  )\n  if (error) throw error\n  return files\n})"
     }
   ],
   "config": {

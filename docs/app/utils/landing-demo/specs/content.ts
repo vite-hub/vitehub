@@ -8,11 +8,11 @@ const spec: CodeResultSpec = {
   "files": [
     {
       "path": "server/api/intro.get.ts",
-      "code": "import { defineEventHandler } from 'nitro/h3'\nimport content from '../content'\n\n// One page, and a menu of every page\nexport default defineEventHandler(async () => {\n  return {\n    page: await content.get('/intro'),\n    menu: await content.navigation(['docs']),\n  }\n})"
+      "code": "import { defineEventHandler } from 'vite-hub/server'\nimport content from '../content'\n\n// One page, and a menu of every page\nexport default defineEventHandler(async () => {\n  return {\n    page: await content.get('/intro'),\n    menu: await content.navigation(['docs']),\n  }\n})"
     },
     {
       "path": "server/api/search.get.ts",
-      "code": "import { defineEventHandler, getQuery } from 'nitro/h3'\nimport content from '../content'\n\n// Search every page: /api/search?q=hello\nexport default defineEventHandler(async (event) => {\n  const { q } = getQuery(event)\n  return content.search(['docs'], String(q ?? ''))\n})"
+      "code": "import { defineEventHandler, getQuery } from 'vite-hub/server'\nimport content from '../content'\n\n// Search every page: /api/search?q=hello\nexport default defineEventHandler(async (event) => {\n  const { q } = getQuery(event)\n  return content.search(['docs'], String(q ?? ''))\n})"
     }
   ],
   "code": [

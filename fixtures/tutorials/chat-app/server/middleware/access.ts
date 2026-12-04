@@ -1,4 +1,4 @@
-import { defineEventHandler, HTTPError, setHeader } from "h3";
+import { defineEventHandler, HTTPError, setHeader } from "vite-hub/server";
 import { checkOrigin, requireOwner } from "../utils/session";
 
 export default defineEventHandler(async (event) => {

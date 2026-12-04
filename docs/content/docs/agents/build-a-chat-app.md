@@ -43,7 +43,7 @@ The preview packages depend on other ViteHub packages by URL, so pnpm must allow
 Run these commands to replace the ViteHub version from Installation and add the Agent, chat components, and their dependencies. The app and ViteHub use the same versions of `ai` and `zod`.
 
 ```sh [commands/install]
-pnpm add https://pkg.pr.new/vite-hub@7a2a4cb https://pkg.pr.new/@vite-hub/agent@7a2a4cb https://pkg.pr.new/@vite-hub/ui@7a2a4cb @nuxt/ui@4.13.0 @ai-sdk/vue@4.0.179 ai@7.0.179 zod@4.6.7 h3@2.0.8 tailwindcss@4.3.5 @iconify-json/lucide@1.2.158 @iconify-json/ph@1.2.2
+pnpm add https://pkg.pr.new/vite-hub@7a2a4cb https://pkg.pr.new/@vite-hub/agent@7a2a4cb https://pkg.pr.new/@vite-hub/ui@7a2a4cb @nuxt/ui@4.13.0 @ai-sdk/vue@4.0.179 ai@7.0.179 zod@4.6.7 tailwindcss@4.3.5 @iconify-json/lucide@1.2.158 @iconify-json/ph@1.2.2
 pnpm add -D typescript@6.0.3 vue-tsc@3.3.14 @types/node@24.19.2
 ```
 
@@ -251,7 +251,7 @@ Every write request, including sign-in and sign-out, must send the configured Or
 
 ```ts [server/utils/session.ts]
 import { createHash, timingSafeEqual } from "node:crypto";
-import { getHeader, HTTPError, type H3Event, useSession } from "h3";
+import { getHeader, HTTPError, type H3Event, useSession } from "vite-hub/server";
 
 export function appOrigin() {
   return process.env.CHAT_ORIGIN || "http://127.0.0.1:4318";
@@ -298,7 +298,7 @@ export function validPassword(value: string) {
 The middleware blocks ViteHub's generated endpoints. Only the app's `/api/chat` route runs the Agent, so no second route can skip its history, owner, and limit checks.
 
 ```ts [server/middleware/access.ts]
-import { defineEventHandler, HTTPError, setHeader } from "h3";
+import { defineEventHandler, HTTPError, setHeader } from "vite-hub/server";
 import { checkOrigin, requireOwner } from "../utils/session";
 
 export default defineEventHandler(async (event) => {
@@ -317,7 +317,7 @@ export default defineEventHandler(async (event) => {
 The session route handles status, sign-in, and sign-out, with 10 sign-in attempts per minute per process. A public service needs shared limits in the reverse proxy.
 
 ```ts [server/api/session.ts]
-import { defineEventHandler, HTTPError, readValidatedBody } from "h3";
+import { defineEventHandler, HTTPError, readValidatedBody } from "vite-hub/server";
 import { z } from "zod";
 import { ownerSession, validPassword } from "../utils/session";
 
@@ -411,7 +411,7 @@ Checkpoint: `CHAT_MODE=offline` selects the offline Agent. Keep `AI_GATEWAY_API_
 The list route returns the owner's chats, up to 100. The detail route reads or deletes one owned chat, but not while it writes a reply.
 
 ```ts [server/api/chats/index.ts]
-import { defineEventHandler, HTTPError } from "h3";
+import { defineEventHandler, HTTPError } from "vite-hub/server";
 import { requireOwner } from "../../utils/session";
 import { chatStore } from "../../utils/store";
 
@@ -428,7 +428,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/chats/[id].ts]
-import { defineEventHandler, getRouterParam, HTTPError } from "h3";
+import { defineEventHandler, getRouterParam, HTTPError } from "vite-hub/server";
 import { requireOwner } from "../../utils/session";
 import { activeChats, chatStore } from "../../utils/store";
 
@@ -454,7 +454,7 @@ The app calls `streamAgent`, which returns typed Agent events by default. It for
 
 ```ts [server/api/chat.post.ts]
 import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
-import { defineEventHandler, HTTPError, readValidatedBody } from "h3";
+import { defineEventHandler, HTTPError, readValidatedBody } from "vite-hub/server";
 import { createMessage, streamAgent } from "vite-hub/agent";
 import { getRuntimeContext } from "vite-hub/runtime";
 import { z } from "zod";

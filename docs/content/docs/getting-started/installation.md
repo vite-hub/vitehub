@@ -38,18 +38,18 @@ Use these steps to add ViteHub to an app that you already have, or to see each s
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
-In your Nuxt 4.7 or Nuxt 5 app, install ViteHub, H3, and Valibot for request validation. The tutorials import H3 helpers explicitly.
+In your Nuxt 4.7 or Nuxt 5 app, install ViteHub and Valibot for request validation. The tutorials import H3 helpers from `vite-hub/server`.
 
 For Nuxt 4.7, use ViteHub 0.5.1 or newer. ViteHub 0.5.0 stops on Nuxt 4.7.
 
 ```bash pm [commands/install-nuxt-47]
-pnpm add 'vite-hub@>=0.5.1 <1' h3@^2.0.8 valibot
+pnpm add 'vite-hub@>=0.5.1 <1' valibot
 ```
 
 For Nuxt 5, install ViteHub from npm without a minimum version:
 
 ```bash pm [commands/install-nuxt]
-pnpm add vite-hub h3@^2.0.8 valibot
+pnpm add vite-hub valibot
 ```
 
 Add `vite-hub/nuxt` to `nuxt.config.ts` and put its options under `vitehub`. Keep your other options.
@@ -91,10 +91,10 @@ Create `package.json`. In an existing app, set `"type": "module"` and add the sc
 }
 ```
 
-Install ViteHub with its Nitro and H3 versions, Valibot for request validation in the route examples, plus Vite and TypeScript. `nitro` is a peer of `vite-hub`, so ViteHub runs on your app's Nitro. It supports `3.0.261102-rc` and `^3.0.261103-rc`.
+Install ViteHub with its Nitro version, Valibot for request validation in the route examples, plus Vite and TypeScript. `nitro` is a peer of `vite-hub`, so ViteHub runs on your app's Nitro. It supports `3.0.261102-rc` and `^3.0.261103-rc`.
 
 ```bash pm [commands/install-vite]
-pnpm add vite-hub nitro@3.0.261103-rc h3@2.0.8 valibot
+pnpm add vite-hub nitro@3.0.261103-rc valibot
 pnpm add -D vite@^8 typescript@^6 @types/node@^24
 ```
 
@@ -146,7 +146,7 @@ Add `"postinstall": "vitehub types prepare"` to `scripts` to run this after each
 An app that already has `nitro()` in `vite.config.ts` keeps it. Install `vite-hub`, then add `vitehub()` before `nitro()`, so ViteHub uses your Nitro plugin. Keep your other plugins.
 
 ```bash pm [commands/install-nitro]
-pnpm add vite-hub h3@^2.0.8 valibot
+pnpm add vite-hub valibot
 ```
 
 ```ts [vite.config.ts]

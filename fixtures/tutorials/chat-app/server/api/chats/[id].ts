@@ -1,4 +1,4 @@
-import { defineEventHandler, getRouterParam, HTTPError } from "h3";
+import { defineEventHandler, getRouterParam, HTTPError } from "vite-hub/server";
 import { requireOwner } from "../../utils/session";
 import { activeChats, chatStore } from "../../utils/store";
 

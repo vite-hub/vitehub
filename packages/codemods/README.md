@@ -195,7 +195,7 @@ On Nuxt 5, `vite-hub/nuxt` auto-imports its server helpers only when the app set
 The diff below starts with an explicit H3 import from `nitro/h3`. The codemod does not change your existing H3 imports or install Nitro. To use the import shown here, follow the [Nuxt setup](https://vitehub.dev/docs/getting-started/installation) for your version.
 
 ```diff [server/api/welcome.post.ts]
- import { defineEventHandler, readBody } from "nitro/h3"
+ import { defineEventHandler, readBody } from "vite-hub/server"
 +import { kv } from "vite-hub/kv"
 +import { sendQueue } from "vite-hub/queue"
 

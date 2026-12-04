@@ -1,5 +1,5 @@
 import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
-import { defineEventHandler, HTTPError, readValidatedBody } from "h3";
+import { defineEventHandler, HTTPError, readValidatedBody } from "vite-hub/server";
 import { createMessage, streamAgent } from "vite-hub/agent";
 import { getRuntimeContext } from "vite-hub/runtime";
 import { z } from "zod";

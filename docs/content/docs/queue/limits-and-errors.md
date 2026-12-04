@@ -27,7 +27,7 @@ export default defineQueue<{ email: string }>({
 ```
 
 ```ts [server/api/signup.post.ts]
-import { defineEventHandler, readValidatedBody } from 'nitro/h3'
+import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
 import * as v from 'valibot'
 import { sendQueue } from 'vite-hub/queue'
 
