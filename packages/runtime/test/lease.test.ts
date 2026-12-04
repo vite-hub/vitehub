@@ -139,6 +139,18 @@ describe.each(targets)("$name lease store", (target) => {
     expect(ok(await store.get("leader"))?.id).toBe(lease.id)
   })
 
+  it("keeps the later end when a renew asks for a shorter TTL", async () => {
+    const store = await target.store()
+    const lease = ok(await store.acquire("leader", { ttl: 30 }))!
+    const first = lease.expiresAt.getTime()
+
+    expect(ok(await lease.renew({ ttl: 0.2 }))).toBe(true)
+    expect(lease.expiresAt.getTime()).toBe(first)
+    await sleep(400)
+    expect(ok(await store.get("leader"))).toMatchObject({ id: lease.id, expiresAt: new Date(first) })
+    expect(ok(await store.acquire("leader", { ttl: 30 }))).toBeNull()
+  })
+
   it("gives one key to exactly one of many concurrent callers", async () => {
     const stores = target.stores ? await target.stores(8) : [await target.store()]
     const attempts = await Promise.all(Array.from({ length: 64 }, (_, index) =>
