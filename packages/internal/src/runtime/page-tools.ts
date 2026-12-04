@@ -92,16 +92,17 @@ export function registerViteHubPageAccount(nitroApp: unknown, read: ViteHubPageA
   accounts.set(nitroApp, read)
 }
 
-/** The account of a visitor, or `undefined` without a reader, without a session, or when the reader fails. */
-async function readAccount(nitroApp: object, request: Request): Promise<ViteHubPageAccount | undefined> {
+/** The account of a visitor, none without a reader or a session, and `failed` when the reader throws. */
+async function readAccount(nitroApp: object, request: Request): Promise<{ account?: ViteHubPageAccount, failed?: true }> {
   const read = state().accounts?.get(nitroApp)
-  if (!read) return undefined
+  if (!read) return {}
   try {
-    return readViteHubPageAccount(await read({ request }))
+    const account = readViteHubPageAccount(await read({ request }))
+    return account ? { account } : {}
   }
   catch (error) {
     console.error("[vitehub] The page tools could not read the signed-in person. The pill shows no account for this request.", error)
-    return undefined
+    return { failed: true }
   }
 }
 
@@ -209,9 +210,12 @@ function loaderTag(base: string, nonce?: string): string {
   return `<script type="module" src="${base}${viteHubPageToolsLoader}"${nonce ? ` nonce="${nonce}"` : ""} ${viteHubPageToolsMarker}></script>`
 }
 
-function sessionResponse(value: ViteHubPageSession | { error: { code: string, why: string } }, init: { status?: number, cookie?: string } = {}): Response {
+const sessionCompleteHeader = "x-vitehub-page-session"
+
+function sessionResponse(value: ViteHubPageSession | { error: { code: string, why: string } }, init: { status?: number, cookie?: string, complete?: boolean } = {}): Response {
   const headers = new Headers({ "cache-control": "private, no-store", "content-type": "application/json; charset=utf-8" })
   if (init.cookie) headers.append("set-cookie", init.cookie)
+  if (init.complete) headers.set(sessionCompleteHeader, "complete")
   return new Response(JSON.stringify(value), { headers, status: init.status ?? 200 })
 }
 
@@ -221,7 +225,8 @@ function sessionResponse(value: ViteHubPageSession | { error: { code: string, wh
  * each tool `script` path gets it. When at least one tool is allowed, the answer also has the `account` of a signed-in
  * visitor, from the reader of `registerViteHubPageAccount()`. An anonymous visitor never gets one. It sets the hint cookie to `1` when at least one tool is allowed, and to `0` when
  * none is, so a signed-in person without access does not ask again on each page. A tool whose check throws is not
- * allowed. Requests from other sites get 403 and run no check. An origin that the app does not serve its page tools on
+ * allowed. The answer has `x-vitehub-page-session: complete` when every check and the account reader answered without
+ * throwing, so a denied tool or a missing account is the decision for this visitor and not a failure. Requests from other sites get 403 and run no check. An origin that the app does not serve its page tools on
  * gets 404.
  */
 export async function respondViteHubPageSession(nitroApp: object, request: Request): Promise<Response> {
@@ -242,7 +247,7 @@ export async function respondViteHubPageSession(nitroApp: object, request: Reque
     }
     catch (error) {
       console.error(`[vitehub] The visitor check of the page tool "${tool.id}" failed. The tool stays off for this request.`, error)
-      return false
+      return null
     }
   }))
   const pathname = new URL(request.url).pathname
@@ -252,8 +257,8 @@ export async function respondViteHubPageSession(nitroApp: object, request: Reque
     .flatMap(({ allowed: _allowed, grants: _grants, ...tool }, index) => checks[index] === true || checks[index] === "lazy"
       ? [{ ...tool, ...(checks[index] === "lazy" ? { lazy: true } : {}), script: withViteHubBase(base, tool.script) }]
       : [])
-  const account = tools.length > 0 ? await readAccount(nitroApp, request) : undefined
-  return sessionResponse(account ? { tools, account } : { tools }, { cookie: viteHubPageToolsHintCookie(tools.length > 0) })
+  const { account, failed } = tools.length > 0 ? await readAccount(nitroApp, request) : {}
+  return sessionResponse(account ? { tools, account } : { tools }, { cookie: viteHubPageToolsHintCookie(tools.length > 0), complete: !failed && !checks.includes(null) })
 }
 
 /**
@@ -367,12 +372,7 @@ function sessionRequestFor(request: Request, base: string): Request | undefined 
   return inner
 }
 
-function wholeSession(nitroApp: object, session: ViteHubPageSession): boolean {
-  const registered = state().tools.get(nitroApp)?.size ?? 0
-  return registered > 0 && session.tools.length === registered && (!state().accounts?.get(nitroApp) || session.account !== undefined)
-}
-
-function startHandoff(nitroApp: object, send: (request: Request) => Promise<unknown>, request: Request, base: string): PendingHandoff | undefined {
+function startHandoff(send: (request: Request) => Promise<unknown>, request: Request, base: string): PendingHandoff | undefined {
   const inner = sessionRequestFor(request, base)
   if (!inner) return undefined
   const pending: PendingHandoff = {}
@@ -381,10 +381,10 @@ function startHandoff(nitroApp: object, send: (request: Request) => Promise<unkn
   void (async () => {
     try {
       const response = await send(inner)
-      if (!(response instanceof Response) || response.status !== 200) return
+      if (!(response instanceof Response) || response.status !== 200 || response.headers.get(sessionCompleteHeader) !== "complete") return
       const session = readViteHubPageSession(await response.json())
       const open = new URL(inner.url).searchParams.get("open")
-      if (wholeSession(nitroApp, session)) pending.current = { route, page, ...(open ? { open } : {}), session }
+      if (session.tools.length > 0) pending.current = { route, page, ...(open ? { open } : {}), session }
     }
     catch {}
   })()
@@ -509,7 +509,8 @@ export interface ViteHubPageToolsInstallOptions {
  * the request inward, such as the `security` policy of `vite-hub` on Node.js.
  *
  * With `sessionHandoff` enabled, it asks the session route beside the render for a navigation with credentials and puts a
- * whole answer (every tool allowed, the account when the app reads one) in the page. A page that a shared cache may
+ * complete answer with at least one tool in the page: every visitor check and the account reader answered without
+ * throwing, so the tools and the account that it leaves out are the decision for this visitor. A page that a shared cache may
  * store gets none: its headers say so (`public`, `s-maxage`, `Surrogate-Control`, any `*CDN-Cache-Control`), or the
  * route rules that Nitro set on `request.context` have `isr`, `swr`, `cache` or `prerender`, which some presets turn
  * into CDN headers after this point. A request without Nitro's `context.nitro`, such as a copy that another wrapper
@@ -547,7 +548,7 @@ export function installViteHubPageTools(nitroApp: unknown, options: ViteHubPageT
       const conditional = request instanceof Request && hasPageConditions(request)
       const handing = state().sessionHandoffs?.has(nitroApp) === true && request instanceof Request && mayHandOffSession(request)
       const early = conditional || handing ? pageAddition(nitroApp, request, base) : undefined
-      const pending = handing && early === "loader" ? startHandoff(nitroApp, async (inner: Request): Promise<unknown> => {
+      const pending = handing && early === "loader" ? startHandoff(async (inner: Request): Promise<unknown> => {
         state().apps.set(inner, nitroApp)
         return await Reflect.apply(fetch, nitroApp, [inner])
       }, request, base) : undefined

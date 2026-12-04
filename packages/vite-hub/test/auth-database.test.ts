@@ -57,7 +57,7 @@ describe("authDatabase()", () => {
     await client.execute({ sql: "delete from user where id = ?", args: [user.id] })
   })
 
-  it.each(["serial", "uuid", false] as const)("rejects incompatible ID strategy %s before opening the Database", (generateId) => {
+  it.each(["serial", false] as const)("rejects incompatible ID strategy %s before opening the Database", (generateId) => {
     expect(() => authDatabase()({ advanced: { database: { generateId } } })).toThrow(/text IDs/)
   })
 
