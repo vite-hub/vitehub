@@ -158,7 +158,7 @@ async function play(store: Store, lazy: boolean, limit: number, commands: Comman
     }
     const holders = await store.holders()
     expect(holders.length).toBeLessThanOrEqual(limit)
-    if (!lazy) expect(holders).toEqual([...model.slots].sort())
+    expect(holders).toEqual([...model.slots].sort())
     for (const [holder, state] of model.pc) if (state === "body" && model.row.get(holder) === "live") expect(holders).toContain(holder)
     expect([...model.pc].filter(([, state]) => state === "body").length).toBeLessThanOrEqual(limit)
   }
@@ -176,7 +176,19 @@ describe("workflow concurrency slots against WorkflowSlots.tla", () => {
         fc.asyncProperty(fc.integer({ min: 1, max: 2 }), fc.array(command, { maxLength: 40 }), async (limit, commands) => {
           await play(create(), lazy, limit, commands)
         }),
-        propertyRuns(),
+        {
+          ...propertyRuns(),
+          examples: [[2, [
+            { kind: "createRow", run: 0 },
+            { kind: "begin", run: 0 },
+            { kind: "acquire", run: 0 },
+            { kind: "fail", run: 0 },
+            { kind: "finish", run: 0 },
+            { kind: "createRow", run: 1 },
+            { kind: "begin", run: 1 },
+            { kind: "acquire", run: 1 },
+          ]]],
+        },
       )
     })
 

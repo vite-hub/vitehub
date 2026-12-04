@@ -20655,6 +20655,8 @@ describe("server helpers", () => {
     vi.useFakeTimers()
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
     const adapter = createTestChatAdapter()
+    const iteratorStalled = deferred<void>()
+    const waitUntilTasks: Promise<unknown>[] = []
     const iteratorReturn = vi.fn(async () => ({ done: true as const, value: undefined }))
     let first = true
     const iteratorNext = vi.fn(async () => {
@@ -20662,6 +20664,7 @@ describe("server helpers", () => {
         first = false
         return { done: false as const, value: "partial" }
       }
+      iteratorStalled.resolve()
       return await new Promise<IteratorResult<string>>(() => undefined)
     })
     const reply = {
@@ -20697,17 +20700,20 @@ describe("server helpers", () => {
     try {
       const responseError = handler(chatWebhookRequest(91_025), "telegram", {
         cloudflare: { env: {} },
-        waitUntil: () => undefined,
+        waitUntil: task => waitUntilTasks.push(task),
       }).catch((error) => error)
-      await vi.waitFor(() => expect(iteratorNext).toHaveBeenCalledTimes(2), { interval: 0 })
-      await vi.advanceTimersByTimeAsync(28_000)
+      await iteratorStalled.promise
+      expect(iteratorNext).toHaveBeenCalledTimes(2)
+      vi.advanceTimersByTime(28_000)
 
       await expect(responseError).resolves.toMatchObject({
         message: "Chat invocation timed out after 28000ms.",
       })
+      await Promise.all(waitUntilTasks)
       expect(iteratorReturn).toHaveBeenCalledOnce()
       expect(adapter.postMessage).toHaveBeenCalledTimes(2)
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", timeoutFallbackText)
+      expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", timeoutFallbackText)
+      expect(iteratorReturn.mock.invocationCallOrder[0]).toBeLessThan(adapter.postMessage.mock.invocationCallOrder[1]!)
     } finally {
       consoleError.mockRestore()
       vi.useRealTimers()
