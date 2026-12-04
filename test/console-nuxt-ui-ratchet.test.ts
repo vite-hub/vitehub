@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { join, relative, resolve } from "node:path"
 
 import { expect, it } from "vitest"
@@ -8,8 +8,6 @@ import { parse } from "vue/compiler-sfc"
 const repoRoot = resolve(import.meta.dirname, "..")
 const consoleSources = [join(repoRoot, "packages/vite-hub/src/console/runtime")]
 const baselineFile = join(import.meta.dirname, "fixtures/console-nuxt-ui-ratchet.json")
-const update = process.env.VITEHUB_UPDATE_CONSOLE_NUXT_UI_BASELINE === "1"
-const updateCommand = "VITEHUB_UPDATE_CONSOLE_NUXT_UI_BASELINE=1 vp test --config vitest.config.ts test/console-nuxt-ui-ratchet.test.ts"
 
 function countNuxtUITags(sfc: string, filename: string): number {
   const { descriptor, errors } = parse(sfc, { filename })
@@ -40,9 +38,6 @@ function countConsoleFiles(): Record<string, number> {
 
 const current = countConsoleFiles()
 const baseline: Record<string, number> = JSON.parse(readFileSync(baselineFile, "utf8"))
-const changes = [...new Set([...Object.keys(current), ...Object.keys(baseline)])]
-  .map(file => ({ file, baseline: baseline[file] ?? 0, current: current[file] ?? 0 }))
-const increases = changes.filter(change => change.current > change.baseline)
 
 it("counts Vue component elements in the template only", () => {
   expect(countNuxtUITags([
@@ -56,21 +51,11 @@ it("counts Vue component elements in the template only", () => {
   ].join("\n"), "example.vue")).toBe(3)
 })
 
-it("adds no Nuxt UI tags to Console files", () => {
-  expect(increases, [
-    "These Console files have more Nuxt UI tags (<U*>) than test/fixtures/console-nuxt-ui-ratchet.json allows.",
-    "The Console is moving off Nuxt UI (vite-hub/vitehub#5258).",
-    "Build new Console UI with ui-sdk components (@ui-sdk/vue) and @vite-hub/kit parts instead of <U*> components.",
-  ].join(" ")).toEqual([])
-})
-
-it("keeps the baseline at the current Nuxt UI tag count", () => {
-  if (update) {
-    if (!increases.length) writeFileSync(baselineFile, `${JSON.stringify(current, null, 2)}\n`)
-    return
-  }
-  expect(changes.filter(change => change.current < change.baseline), [
-    "These Console files have fewer Nuxt UI tags (<U*>) than test/fixtures/console-nuxt-ui-ratchet.json lists. Good.",
-    `Lower the baseline so that the count cannot go back up: ${updateCommand}`,
-  ].join(" ")).toEqual([])
+it("keeps the Console free of Nuxt UI tags", () => {
+  expect(baseline, "test/fixtures/console-nuxt-ui-ratchet.json must stay empty: the Console has no Nuxt UI tags.").toEqual({})
+  expect(current, [
+    "These Console files have Nuxt UI tags (<U*>).",
+    "The Console moved off Nuxt UI (vite-hub/vitehub#5258).",
+    "Build Console UI with ui-sdk components (@ui-sdk/vue) and @vite-hub/kit parts instead of <U*> components.",
+  ].join(" ")).toEqual({})
 })
