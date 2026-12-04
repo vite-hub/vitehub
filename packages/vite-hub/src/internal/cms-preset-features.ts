@@ -1,6 +1,6 @@
 import { relative, resolve } from "node:path"
 
-import { resolveViteHubProjectRoot, VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, type resolveNuxtAuthDiscovery } from "@vite-hub/internal/build/vite"
+import { resolveNuxtAuthDiscovery, resolveNuxtServerDirs, resolveViteHubProjectRoot, VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { flattenPluginOptions as resolvePluginOptions } from "@vite-hub/internal/contributions"
 import { hasServerDatabaseDefinitions } from "@vite-hub/internal/definition-catalog"
 import { parseAst } from "vite"
@@ -31,6 +31,15 @@ interface DiscoveryProject {
   viteRoot?: string
   serverDirs?: string[]
   layerAliases?: Readonly<Record<string, string>>
+}
+
+export function resolveNuxtCmsDiscoveryProject(options: Parameters<typeof resolveNuxtAuthDiscovery>[0], viteRoot?: string): DiscoveryProject {
+  return {
+    projectRoot: resolveViteHubProjectRoot(options.rootDir || process.cwd()),
+    viteRoot,
+    serverDirs: resolveNuxtServerDirs(options),
+    layerAliases: resolveNuxtAuthDiscovery(options).layerAliases,
+  }
 }
 
 // An app without the CMS or Comments package cannot select their presets.
