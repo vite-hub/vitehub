@@ -15,7 +15,7 @@ interface PostgresQueueDatabase {
 }
 
 /** The Databases of the app, as `@vite-hub/database/runtime/registry` exports them. */
-export type PostgresQueueDatabases = Readonly<Record<string, { db: PostgresQueueDatabase } | undefined>>
+export type PostgresQueueDatabases = Readonly<Record<string, { db: object } | undefined>>
 
 /** Loads the Databases of the app. The generated server passes it when the jobs use the connection of a Database. */
 export type PostgresQueueDatabasesLoader = () => Promise<PostgresQueueDatabases>
@@ -84,10 +84,10 @@ export async function resolvePostgresQueueConnection(
     return { connection: { url }, key: url }
   }
   if (config.database && databases) {
-    const entry = (await databases())[config.database]
-    const client = entry?.db.$client
+    const database: PostgresQueueDatabase | undefined = (await databases())[config.database]?.db
+    const client = database?.$client
     if (isPostgresQueueSql(client)) return { connection: { client }, key: client }
-    const readUrl = entry?.db[databaseConnectionUrl]
+    const readUrl = database?.[databaseConnectionUrl]
     const databaseUrl: unknown = typeof readUrl === "function" ? readUrl() : undefined
     if (typeof databaseUrl === "string") return { connection: { url: databaseUrl }, key: databaseUrl }
   }
