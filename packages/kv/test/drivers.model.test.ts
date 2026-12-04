@@ -513,9 +513,9 @@ describe("KV keys with edge shapes", () => {
   it.each(eachTarget(() => true))("%s stores keys that end in dots, with the same file name for older keys", (_name, target) => roundTrip(target, ["a..", "...", "a:b..", "a.", "a%2E", "a%2E."]))
   it.each(eachTarget(() => true))("%s stores a key of 251 bytes", (_name, target) => roundTrip(target, [longKey(251)]))
   it.each(eachTarget(target => !fsBacked(target)))("%s stores keys of 252 to 600 bytes", (_name, target) => roundTrip(target, [252, 300, 512, 600].map(longKey)))
-  it.fails.each(eachTarget(fsBacked))("%s stores keys of 252 to 512 bytes, open gap: the file name is too long", (_name, target) => roundTrip(target, [252, 300, 512].map(longKey)))
+  it.fails.each(eachTarget(fsBacked))("%s stores keys of 252 to 512 bytes, open gap #6266: the file name is too long", (_name, target) => roundTrip(target, [252, 300, 512].map(longKey)))
   it.each(eachTarget(target => !isPglite(target)))("%s lists a key that starts with a BOM", (_name, target) => roundTrip(target, ["\uFEFFa"]))
-  it.fails.each(eachTarget(isPglite))("%s lists a key that starts with a BOM, open gap: the listing drops the BOM", (_name, target) => roundTrip(target, ["\uFEFFa"]))
+  it.fails.each(eachTarget(isPglite))("%s lists a key that starts with a BOM, open gap #6267: the listing drops the BOM", (_name, target) => roundTrip(target, ["\uFEFFa"]))
 })
 
 describe("KV lock", () => {
