@@ -9,6 +9,7 @@ import * as Y from "yjs"
 import type { RealtimeBus, RealtimeBusMessage, RealtimeBusMessageType, RealtimeRoomRecord } from "../src/bus-protocol.ts"
 import type { RealtimeDocumentDefinition } from "../src/types.ts"
 import { propertyRuns } from "../../internal/test-utils/property.ts"
+import { createRealtimeAwarenessOwners } from "../src/awareness.ts"
 import { createPostgresRealtimeBus } from "../src/bus.ts"
 import { decodeRealtimeBusMessage, encodeRealtimeBusMessage, realtimeBusMessageTypes } from "../src/bus-protocol.ts"
 import { encodeSyncStep1, encodeSyncUpdate, realtimeRoomKey } from "../src/internal/server.ts"
@@ -83,7 +84,7 @@ interface FakeListener {
   pending: string[]
 }
 
-function createFakePostgres(scheduler: fc.Scheduler) {
+function createFakePostgres(scheduler: Pick<fc.Scheduler, "schedule">) {
   const rows = new Map<string, Uint8Array>()
   const listeners = new Set<FakeListener>()
   let nextId = 0
@@ -147,7 +148,45 @@ const deliveryCommands: fc.Arbitrary<DeliveryCommand[]> = fc.array(fc.oneof(
 const textEncoder = new TextEncoder()
 const textDecoder = new TextDecoder()
 
+function createStepper() {
+  const waiting: Array<{ label: string, resume(): void }> = []
+  let free = true
+  return {
+    hold() {
+      free = false
+    },
+    schedule<T>(value: Promise<T>, label = ""): Promise<T> {
+      if (free) return value
+      return new Promise<void>(resume => waiting.push({ label, resume })).then(() => value)
+    },
+    async step(until: (label: string) => boolean = () => false) {
+      await settle()
+      while (waiting.length && !until(waiting[0]!.label)) {
+        waiting.shift()!.resume()
+        await settle()
+      }
+    },
+  }
+}
+
 describe("Realtime Postgres bus delivery", () => {
+  it("drops a large message that a bus was still reading when it closed", async () => {
+    const stepper = createStepper()
+    const client = createFakePostgres(stepper)
+    const [sender, receiver] = await Promise.all([0, 1].map(() => createPostgresRealtimeBus({ client, namespace: "model" })))
+    const received: RealtimeBusMessage[] = []
+    await receiver!.subscribe(message => void received.push(message))
+    stepper.hold()
+    const sent = sender!.publish({ type: "frame", room: "room", epoch: "", data: textEncoder.encode("x".repeat(9_000)) })
+    await stepper.step(label => label.startsWith("select payload"))
+    await receiver!.close()
+    await stepper.step()
+    await sent
+    expect(received).toEqual([])
+    await sender!.close()
+  })
+
+
   it("delivers each message of another instance once and in publish order, and nothing after close", async () => {
     await fc.assert(fc.asyncProperty(fc.scheduler(), deliveryCommands, async (scheduler, commands) => {
       const client = createFakePostgres(scheduler)
@@ -379,7 +418,7 @@ function receiveFrame(client: ModelClient, connection: Connection, data: Uint8Ar
   }
 }
 
-async function connect(handler: ReturnType<typeof createRealtimeHandler>, channels: Channels, client: ModelClient, instance: number): Promise<Connection> {
+async function connect(handler: ReturnType<typeof createRealtimeHandler>, channels: Channels, client: ModelClient, instance: number, retry?: () => void): Promise<Connection> {
   const response = await handler.fetch(new Request(`https://example.com/_vitehub/realtime/docs/page?clientId=${client.doc.clientID}`, { headers: { upgrade: "websocket" } })) as Response & { crossws?: Hooks }
   const hooks = response.crossws
   const refusal = await hooks?.upgrade?.(new Request("https://example.com", { headers: { upgrade: "websocket" } }))
@@ -395,9 +434,16 @@ async function connect(handler: ReturnType<typeof createRealtimeHandler>, channe
     close(code: number, reason: string) {
       if (connection.closed) return
       connection.closed = { code, reason }
-      connection.serverClosed = true
       leave()
       hooks.close(peer)
+      if (code !== 1013 || !retry) {
+        connection.serverClosed = true
+        return
+      }
+      forgetOthers(client)
+      setTimeout(() => {
+        if (client.connection === connection) retry()
+      }, 100)
     },
     publish(channel: string, data: Uint8Array) {
       for (const other of channels.get(channel) ?? []) {
@@ -426,13 +472,18 @@ async function connect(handler: ReturnType<typeof createRealtimeHandler>, channe
   return connection
 }
 
+function forgetOthers(client: ModelClient) {
+  const others = [...client.awareness.getStates().keys()].filter(other => other !== client.doc.clientID)
+  awarenessProtocol.removeAwarenessStates(client.awareness, others, "connection")
+}
+
 function disconnect(client: ModelClient) {
   const connection = client.connection
+  client.connection = undefined
   if (!connection || connection.closed) return
   connection.closed = { code: 1000, reason: "client closed" }
   connection.hooks.close(connection.peer)
-  const others = [...client.awareness.getStates().keys()].filter(other => other !== client.doc.clientID)
-  awarenessProtocol.removeAwarenessStates(client.awareness, others, "connection")
+  forgetOthers(client)
 }
 
 function live(client: ModelClient): boolean {
@@ -504,15 +555,21 @@ async function runServerModel(scheduler: fc.Scheduler, delivery: Delivery, comma
   const clients = Array.from({ length: clientSlots }, (_, id) => createModelClient(id))
   const accepted = new Set<string>()
   const connections: Connection[] = []
+  const failures: unknown[] = []
+  const open = async (client: ModelClient, instance: number) => {
+    const server = servers[instance]!
+    connections.push(await connect(server.handler, server.channels, client, instance, () => {
+      open(client, instance).catch((error: unknown) => failures.push(error))
+    }))
+    for (const edit of client.unsent.splice(0)) accepted.add(edit)
+  }
   try {
     for (const command of commands) {
       switch (command.kind) {
         case "connect": {
           const client = clients[command.client]!
           if (live(client)) break
-          const server = servers[command.instance]!
-          connections.push(await connect(server.handler, server.channels, client, command.instance))
-          for (const edit of client.unsent.splice(0)) accepted.add(edit)
+          await open(client, command.instance)
           break
         }
         case "disconnect":
@@ -543,8 +600,9 @@ async function runServerModel(scheduler: fc.Scheduler, delivery: Delivery, comma
     for (const bus of buses) {
       if (!bus.isUp()) bus.toggle()
     }
-    const online = clients.filter(live)
     const check = (settled: boolean) => {
+      const online = clients.filter(live)
+      expect(failures).toEqual([])
       expect(network.errors).toEqual([])
       expect(connections.filter(connection => connection.serverClosed).map(connection => connection.closed)).toEqual([])
       expectConverged(online, accepted)
@@ -558,7 +616,7 @@ async function runServerModel(scheduler: fc.Scheduler, delivery: Delivery, comma
     if (!outages) check(false)
     await drain(scheduler, 60_000)
     check(true)
-    for (const client of online) disconnect(client)
+    for (const client of clients) disconnect(client)
     for (const client of clients) client.awareness.destroy()
     await drain(scheduler, 35_000)
     expect(vi.getTimerCount(), "timers left after every client left").toBeLessThanOrEqual(instances)
@@ -601,6 +659,15 @@ describe("Realtime rooms across instances against one model", () => {
   }, soakTimeout)
 })
 
+function awarenessEntry(client: number, clock: number, state: unknown): Uint8Array {
+  const encoder = encoding.createEncoder()
+  encoding.writeVarUint(encoder, 1)
+  encoding.writeVarUint(encoder, client)
+  encoding.writeVarUint(encoder, clock)
+  encoding.writeVarString(encoder, JSON.stringify(state))
+  return encoding.toUint8Array(encoder)
+}
+
 async function flush(ms: number): Promise<void> {
   for (let elapsed = 0; elapsed < ms; elapsed += 100) {
     await settle()
@@ -610,7 +677,7 @@ async function flush(ms: number): Promise<void> {
 }
 
 describe("Realtime presence counterexamples", () => {
-  it.fails("shows a client that moved to another instance at once, even when its old claim reaches that instance late", async () => {
+  it.fails("#6252 shows a client that moved to another instance at once, even when its old claim reaches that instance late", async () => {
     const network = createMemoryBusNetwork()
     const memory = createMemoryAdapter({ page: { body: "Start" } })
     const [busA, busB] = [network.bus(), network.bus()]
@@ -658,5 +725,64 @@ describe("Realtime presence counterexamples", () => {
     expect(local.getStates().get(other.doc.clientID)).toMatchObject({ n: 1 })
     local.destroy()
     otherState.awareness.destroy()
+  })
+})
+
+describe("Realtime awareness owners across instances", () => {
+  it.fails("lets the instance that now holds a client show it after the old instance's claim and removal arrive late", () => {
+    const owners = createRealtimeAwarenessOwners()
+    const room = new awarenessProtocol.Awareness(new Y.Doc())
+    room.setLocalState(null)
+    const before = {}
+    const after = {}
+    owners.apply(room, before, awarenessEntry(1, 2, { n: 1 }), undefined, true)
+    owners.claim(room, after, 1, undefined, true)
+    owners.claim(room, before, 1, undefined, true)
+    owners.apply(room, before, awarenessEntry(1, 2, null), undefined, true)
+    owners.apply(room, after, awarenessEntry(1, 3, { n: 2 }), undefined, true)
+    owners.apply(room, after, awarenessEntry(1, 4, { n: 3 }), undefined, true)
+    expect(room.getStates().get(1)).toEqual({ n: 3 })
+    room.destroy()
+    room.doc.destroy()
+  })
+})
+
+describe("Realtime rooms that close while a browser connects", () => {
+  it("sends later edits from other instances to a browser that opens a room while the room closes", async () => {
+    const closed: number[] = []
+    for (let ticks = 0; ticks < 80; ticks++) {
+      const network = createMemoryBusNetwork()
+      const memory = createMemoryAdapter({ page: { body: "Start" } })
+      const [a, b] = [network.bus(), network.bus()].map(bus => createTestServer(definition(memory.adapter), { handler: { bus: () => bus } }))
+      const watcher = await b!.connect("page")
+      const doc = new Y.Doc()
+      const first = await a!.connect("page", { doc })
+      await flush(200)
+      let open!: () => void
+      const gate = new Promise<void>(resolve => open = resolve)
+      const save = memory.adapter.save.getMockImplementation()!
+      memory.adapter.save.mockImplementationOnce(async (...args) => {
+        await gate
+        return save(...args)
+      })
+      appendParagraph(doc, "first")
+      await flush(200)
+      first.close()
+      open()
+      for (let tick = 0; tick < ticks; tick++) await Promise.resolve()
+      const connecting = a!.connect("page", { doc })
+      const again = await connecting
+      if (again.closed) closed.push(again.closed.code)
+      const current = again.closed ? await a!.connect("page", { doc }) : again
+      await flush(200)
+      appendParagraph(watcher.doc, `later ${ticks}`)
+      await flush(200)
+      expect(paragraphs(doc)).toEqual(["Start", "first", `later ${ticks}`])
+      current.close()
+      watcher.close()
+      vi.clearAllTimers()
+    }
+    expect(closed.length).toBeGreaterThan(0)
+    expect(new Set(closed)).toEqual(new Set([1013]))
   })
 })
