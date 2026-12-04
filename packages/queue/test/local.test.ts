@@ -487,6 +487,32 @@ describe("local queue inspection", () => {
     await vi.waitFor(() => expect(ran).toContain("old"))
   })
 
+  it("pages stored jobs with a cursor, keeps jobs of one batch in one order, and ends without a cursor", async () => {
+    const engine = engineFor({ welcome: { handler: async () => undefined }, other: { handler: async () => undefined } })
+    const ids = Array.from({ length: 7 }, (_, index) => `batch-${index}`)
+    await engine.enqueue("welcome", ids.map(id => ({ delaySeconds: 3600, id, payload: id })))
+    await engine.enqueue("other", [{ delaySeconds: 3600, id: "later", payload: "later" }])
+
+    const seen: string[] = []
+    let cursor: string | undefined
+    let pages = 0
+    do {
+      const page = await engine.jobsPage({ cursor, limit: 3 })
+      expect(page.jobs.length).toBeLessThanOrEqual(3)
+      seen.push(...page.jobs.map(job => job.id))
+      cursor = page.cursor
+      pages += 1
+    } while (cursor)
+
+    expect(pages).toBe(3)
+    expect(seen).toHaveLength(8)
+    expect(seen.toSorted()).toEqual([...ids, "later"].toSorted())
+    expect((await engine.jobsPage({ limit: 8 })).cursor).toBeUndefined()
+    expect((await engine.jobsPage({ limit: 3, queue: "welcome", state: "pending" })).jobs).toHaveLength(3)
+    expect((await engine.jobsPage({ queue: "other" })).jobs.map(job => job.id)).toEqual(["later"])
+    await expect(engine.jobsPage({ cursor: "not-a-cursor" })).rejects.toMatchObject({ code: "QUEUE_JOBS_CURSOR_INVALID" })
+  })
+
   it("shows a job as running until its dead state is in the job file", async () => {
     let fail = true
     const engine = engineFor({ welcome: { handler: async () => { if (fail) throw new Error("SMTP down") } } })

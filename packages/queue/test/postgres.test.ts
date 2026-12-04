@@ -395,6 +395,46 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     expect(other?.messageId).not.toBe(first?.messageId)
   })
 
+  it("pages jobs with a cursor, keeps jobs created at the same time once, and ends without a cursor", async () => {
+    const producer = engine({ table: table() })
+    const client = createPostgresQueueClient(producer, "jobs")
+    const [, first] = await client.sendBatch(Array.from({ length: 7 }, (_, index) => ({ body: { n: index } })), { delay: "1m" })
+    const [, second] = await client.sendBatch([{ body: { n: 7 } }, { body: { n: 8 } }], { delay: "1m" })
+    const sent = [...first!, ...second!].map(result => result.messageId!)
+
+    const seen: string[] = []
+    let cursor: string | undefined
+    let pages = 0
+    do {
+      const page = await producer.jobsPage({ cursor, limit: 4 })
+      expect(page.jobs.length).toBeLessThanOrEqual(4)
+      seen.push(...page.jobs.map(job => job.id))
+      cursor = page.cursor
+      pages += 1
+    } while (cursor)
+
+    expect(pages).toBe(3)
+    expect(seen).toHaveLength(9)
+    expect(seen.toSorted()).toEqual(sent.toSorted())
+    expect(new Set(seen).size).toBe(9)
+    expect((await producer.jobsPage({ limit: 9 })).cursor).toBeUndefined()
+    expect((await producer.jobsPage({ limit: 4, state: "pending" })).jobs).toHaveLength(4)
+    await expect(producer.jobsPage({ cursor: "not-a-cursor" })).rejects.toMatchObject({ code: "QUEUE_JOBS_CURSOR_INVALID" })
+    await expect(producer.jobsPage({ cursor: Buffer.from(JSON.stringify({ at: "x", id: "y" })).toString("base64url") })).rejects.toMatchObject({ code: "QUEUE_JOBS_CURSOR_INVALID" })
+  })
+
+  it("orders pages by time, not by the text of the time", async () => {
+    const name = table()
+    const producer = engine({ table: name })
+    const [, sent] = await createPostgresQueueClient(producer, "jobs").sendBatch([{ body: 1 }, { body: 2 }], { delay: "1m" })
+    await sql!`update ${sql!(name)} set created_at = '2030-01-01 00:00:00.5+00' where message_id = ${sent![0]!.messageId!}`
+    await sql!`update ${sql!(name)} set created_at = '2030-01-01 00:00:00.49+00' where message_id = ${sent![1]!.messageId!}`
+
+    const page = await producer.jobsPage({ limit: 1 })
+    expect(page.jobs.map(job => job.id)).toEqual([sent![0]!.messageId])
+    expect((await producer.jobsPage({ cursor: page.cursor, limit: 1 })).jobs.map(job => job.id)).toEqual([sent![1]!.messageId])
+  })
+
   it("stores no job of a batch that breaks a rule", async () => {
     const producer = engine({ table: table() })
     const [error] = await createPostgresQueueClient(producer, "jobs").sendBatch([{ body: 1 }, { body: 2, delay: "-1s" as never }])

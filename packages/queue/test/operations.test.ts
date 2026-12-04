@@ -235,6 +235,22 @@ describe("queue job operations", () => {
     expect(format({ retried: 1, skipped: [ids[0]] })).toBe(`Retried 1 dead job.\nSkipped 1 dead job whose idempotency key a newer job holds:\n${ids[0]}\n`)
   })
 
+  it("pages `queue.jobs-list` with `cursor` and `limit`, and returns the next cursor until the last page", async () => {
+    await installDev(() => undefined)
+    for (const id of ["a", "b", "c", "d", "e"]) await run("queue.send", { delay: "1h", payload: id, queue: "welcome" })
+
+    const first = await run("queue.jobs-list", { limit: 2 }) as { cursor?: string, jobs: { id: string }[] }
+    const second = await run("queue.jobs-list", { cursor: first.cursor, limit: 2 }) as { cursor?: string, jobs: { id: string }[] }
+    const last = await run("queue.jobs-list", { cursor: second.cursor, limit: 2 }) as { cursor?: string, jobs: { id: string }[] }
+
+    expect([first.jobs.length, second.jobs.length, last.jobs.length]).toEqual([2, 2, 1])
+    expect(new Set([...first.jobs, ...second.jobs, ...last.jobs].map(job => job.id)).size).toBe(5)
+    expect(first.cursor).toEqual(expect.any(String))
+    expect(last.cursor).toBeUndefined()
+    await expect(run("queue.jobs-list", { cursor: "nope" })).rejects.toMatchObject({ code: "QUEUE_JOBS_CURSOR_INVALID", status: 400 })
+    await expect(parseOperationInput(operation("queue.jobs-list"), { limit: 1001 })).rejects.toMatchObject({ status: 400 })
+  })
+
   it.each([{}, { queue: "welcome" }, { state: "dead" }, { id: "job-1", queue: "welcome" }, { id: "job-1", state: "dead" }, { queue: "welcome", state: "pending" }])("rejects the retry input %j", async (input) => {
     await expect(parseOperationInput(operation("queue.jobs-retry"), input)).rejects.toMatchObject({ status: 400 })
   })

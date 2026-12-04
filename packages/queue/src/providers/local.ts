@@ -7,6 +7,7 @@ import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { cloudflareUnsupportedEnqueueOptions, localUnsupportedEnqueueOptions, postgresUnsupportedEnqueueOptions, queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError, vercelUnsupportedEnqueueOptions } from "../errors.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
+import { decodeQueueJobsCursor, encodeQueueJobsCursor, queueJobsLimit } from "../internal/jobs-cursor.ts"
 import { queueRetryPolicy } from "../internal/retries.ts"
 import { runQueueJob } from "../internal/run-handler.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
@@ -500,12 +501,25 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
         ...await readPayload(job),
       }
     },
-    async jobs() {
+    async jobs(filter) {
+      return (await this.jobsPage(filter)).jobs
+    },
+    async jobsPage(filter = {}) {
       await this.start()
-      return [...jobs.values()]
-        .filter(job => job.state !== "done" && !writingKeys.has(job.key))
-        .sort((a, b) => b.enqueuedAt - a.enqueuedAt)
-        .map(job => toJobSummary(job, attemptInFlight(job)))
+      const after = filter.cursor === undefined ? undefined : decodeQueueJobsCursor(filter.cursor)
+      const limit = queueJobsLimit(filter.limit)
+      const newer = (job: StoredJob) => after === undefined || job.enqueuedAt < Number(after.at) || (job.enqueuedAt === Number(after.at) && job.key < after.id)
+      const matches = [...jobs.values()]
+        .filter(job => job.state !== "done" && !writingKeys.has(job.key) && newer(job) && (filter.queue === undefined || job.queue === filter.queue))
+        .sort((a, b) => b.enqueuedAt - a.enqueuedAt || (a.key < b.key ? 1 : -1))
+        .map(job => ({ job, summary: toJobSummary(job, attemptInFlight(job)) }))
+        .filter(({ summary }) => filter.state === undefined || summary.state === filter.state)
+      const page = matches.slice(0, limit)
+      const last = page.at(-1)
+      return {
+        ...(matches.length > limit && last ? { cursor: encodeQueueJobsCursor({ at: String(last.job.enqueuedAt), id: last.job.key }) } : {}),
+        jobs: page.map(({ summary }) => summary),
+      }
     },
     async retry(id) {
       await this.start()

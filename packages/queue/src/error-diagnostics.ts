@@ -78,6 +78,10 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "A newer pending or running job has the idempotency key of this dead job, so the dead job cannot run again.",
       fix: "Wait for the newer job to end, or remove the dead job with `vitehub queue jobs clear --state dead`.",
     },
+    QUEUE_JOBS_CURSOR_INVALID: {
+      why: "The cursor is not one that `vitehub queue jobs list` returned.",
+      fix: "Pass the `cursor` of the previous page, unchanged, or leave it out to read the newest jobs.",
+    },
     QUEUE_JOB_NOT_FOUND: {
       why: "No stored job has this message ID. The local and postgres drivers delete a job when its handler succeeds.",
       fix: "Run `vitehub queue jobs list` for the IDs of the pending, running, and dead jobs.",

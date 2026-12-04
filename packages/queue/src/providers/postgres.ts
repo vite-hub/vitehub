@@ -9,6 +9,7 @@ import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { isQueueError, postgresUnsupportedEnqueueOptions, queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
+import { decodeQueueJobsCursor, encodeQueueJobsCursor, queueJobsLimit } from "../internal/jobs-cursor.ts"
 import { postgresTransactionQuery } from "../internal/postgres-transaction.ts"
 import { queueRetryPolicy } from "../internal/retries.ts"
 import { runQueueJob } from "../internal/run-handler.ts"
@@ -29,8 +30,6 @@ export const postgresQueuePollIntervalMs = 1000
 
 /** Milliseconds that `close()` waits for running jobs. */
 export const postgresQueueDrainTimeoutMs = 10_000
-
-const listLimit = 1000
 
 type DeliveryError = QueueDeliveryErrorDetails
 
@@ -99,6 +98,7 @@ interface JobRow {
 }
 
 const identifier = /^[a-z_][a-z\d_]{0,62}$/
+const uuidPattern = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i
 
 /** Returns `true` for a postgres.js client, such as the `$client` of a Postgres Database. */
 export function isPostgresQueueSql(value: unknown): value is PostgresQueueSql {
@@ -483,7 +483,13 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
         ...(row.no_payload ? {} : { payload: row.payload }),
       }
     },
-    async jobs(filter: QueueJobsFilter = {}) {
+    async jobs(filter) {
+      return (await this.jobsPage(filter)).jobs
+    },
+    async jobsPage(filter: QueueJobsFilter = {}) {
+      const after = filter.cursor === undefined ? undefined : decodeQueueJobsCursor(filter.cursor)
+      if (after && (Number.isNaN(Date.parse(after.at)) || !uuidPattern.test(after.id))) throw queueErrorDiagnostics.QUEUE_JOBS_CURSOR_INVALID()
+      const limit = queueJobsLimit(filter.limit)
       await ensureTable()
       const state = filter.state === "running"
         ? sql` and status = 'running' and locked_until >= now()`
@@ -491,9 +497,14 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
           ? sql` and (status = 'pending' or (status = 'running' and locked_until < now()))`
           : filter.state === "dead" ? sql` and status = 'dead'` : sql``
       const rows = await sql<JobRow[]>`select ${columns} from ${t}
-        where true${filter.queue === undefined ? sql`` : sql` and queue = ${filter.queue}`}${state}
-        order by created_at desc limit ${listLimit}`
-      return rows.map(toJobSummary)
+        where true${filter.queue === undefined ? sql`` : sql` and queue = ${filter.queue}`}${state}${after ? sql` and (created_at, id) < (${after.at}::text::timestamptz, ${after.id}::uuid)` : sql``}
+        order by ${t}.created_at desc, ${t}.id desc limit ${limit + 1}`
+      const page = rows.slice(0, limit)
+      const last = page.at(-1)
+      return {
+        ...(rows.length > limit && last ? { cursor: encodeQueueJobsCursor({ at: last.created_at, id: last.id }) } : {}),
+        jobs: page.map(toJobSummary),
+      }
     },
     provider: "postgres",
     async retry(id) {
