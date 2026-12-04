@@ -112,7 +112,7 @@ export default defineHandler(event => signOut(event, { redirectTo: '/login' }))
 
 ### Client plugins
 
-To use Better Auth client plugins, such as `adminClient()`, export their options from `app/auth.client.ts` in a Nuxt app, or from `auth.client.ts` in the Vite root. The default client, `useUserSession()`, `useAuthClient()`, and the Nuxt page guard then use one client with these plugins.
+To use Better Auth client plugins, such as `adminClient()`, export their options from `app/auth.client.ts` in a Nuxt app, or from `auth.client.ts` in the Vite root. The default client, `useUserSession()`, `useAuthClient()`, and the Nuxt page guard then use one client with these plugins. Auth loads one file. When the Nuxt app has none, one layer can supply `app/auth.client.ts`. A layer file that Auth would not load fails the build with `AUTH_LAYER_CLIENT_IGNORED`.
 
 ```ts [app/auth.client.ts]
 import { adminClient } from 'better-auth/client/plugins'

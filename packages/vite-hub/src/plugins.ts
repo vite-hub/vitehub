@@ -1625,7 +1625,7 @@ function doctorPlugin(): Plugin {
  * turns KV on for the head commits of the Sources. See `withCmsPresetPlugins()`.
  */
 /** Builds the ViteHub plugin list for one resolved feature configuration. */
-function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boolean): PluginOption[] {
+function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boolean, layerAliases?: Readonly<Record<string, string>>): PluginOption[] {
   if (!options || typeof options !== "object") throw viteHubErrorDiagnostics.VITE_HUB_R0085({ message: "vitehub() requires an options object." })
   assertNoProviderKey(options)
   const host = resolveBuildHost(options.host)
@@ -1842,7 +1842,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
         ? (root, serverDirs) => requireOptionalOwner(ownerModules.authVite, "auth").resolveAuthViteConfig(
             undefined,
             root,
-            { serverDirs },
+            { serverDirs, layerAliases },
           )
         : undefined,
       resolveBlobStores: (blob) => {
@@ -1886,6 +1886,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       {
         databaseDisabled: options.database === false,
         importBase: "vite-hub/auth",
+        layerAliases,
       },
     ))
   }
@@ -2085,7 +2086,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       ? ({ projectRoot, serverDirs }) => Boolean(requireOptionalOwner(ownerModules.authVite, "auth").resolveAuthViteConfig(
           undefined,
           projectRoot,
-          { serverDirs },
+          { serverDirs, layerAliases },
         ))
       : false,
     contentImportBase: "vite-hub/content",
@@ -2197,10 +2198,10 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
  * The ViteHub plugins without Nitro. `vitehub()` adds Nitro's Vite plugin to them. `vite-hub/nuxt` uses them as they
  * are, because Nuxt runs its own Nitro, so it never loads `nitro/vite`.
  */
-export function viteHubPlugins(options: ViteHubOptions, reportVersionError = true): PluginOption[] {
+export function viteHubPlugins(options: ViteHubOptions, reportVersionError = true, layerAliases?: Readonly<Record<string, string>>): PluginOption[] {
   assertViteHubOptions(options, "`vitehub()`")
   // Wrap each plugin list before the CMS preset variants switch between them, so every selected variant prints.
-  const create = (resolved: ViteHubOptions) => withCmsPresetPlugins(withComments(resolved), variant => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError)))
+  const create = (resolved: ViteHubOptions) => withCmsPresetPlugins(withComments(resolved), variant => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError, layerAliases)))
   // A framework integration that knows the project root, such as Nuxt, resolves the Definition features itself.
   if (featureOptionsResolved(options)) return create(options)
   const project = { projectRoot: resolveViteHubProjectRoot(process.cwd()), viteRoot: process.cwd() }
