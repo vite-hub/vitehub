@@ -2,9 +2,10 @@
 
 Some code in ViteHub works around a bug or a gap in another project. Each workaround has one row here. A row names the file, the function or symbol that holds the workaround, the upstream link, and the condition that lets us remove it.
 
-- When an upstream fix is released, remove the workaround in its own small pull request. Delete its row in the same pull request.
+- Remove a workaround only when the lowest version that ViteHub supports has the fix. The supported range is in the `dependencies` or `peerDependencies` of the package that owns the code. A fix that is released but not in the lowest supported version does not allow removal. Raise the range and remove the workaround in the same small pull request, then delete the row.
 - When you add a workaround, add a row in the same pull request. Comments in code are deleted by the `vitehub/no-comments` rule, so this file is the only place that says when a workaround can go.
 - A row names a symbol, not a line number. Line numbers change.
+- Before you remove code, read what it does. An upstream fix can leave the code needed. The third section lists such code.
 
 The tables list the state on 2026-12-04.
 
@@ -87,53 +88,50 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | --- | --- | --- | --- |
 | `packages/vite-hub/src/internal/optional-owners.ts` | `resolvesPackage` (the `import.meta.resolve(packageName)` fallback) | [drizzle-orm#6695](https://github.com/drizzle-team/drizzle-orm/issues/6695) | `drizzle-orm/package.json` resolves to the manifest. |
 
-## Upstream closed, remove after the fix is released
+## Upstream closed, remove after the fix is in the lowest supported version
 
-The upstream work is finished or replaced. Remove the workaround when a release with the fix is the minimum that ViteHub supports. A row that says "released" can go now.
+The upstream work is finished or replaced. Check the lowest supported version of the dependency, as the rules above say.
 
 ### nitrojs/nitro
 
-All four fixes are merged. The latest Nitro release is `v3.0.261103-rc` (2026-11-03). It is older than every merge here, so none of these fixes is released yet. The repository requires `^3.0.261103-rc`.
+The latest Nitro release is `v3.0.261103-rc` (2026-11-03). It is older than every merge here, so none of these fixes is released. The repository requires `^3.0.261103-rc`, and `nitro-compat` allows `3.0.261102-rc`.
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
-| `packages/agent/src/vite.ts` | `generatedNetlifyRuntimeHelpers` (`waitUntilFromContext`) | [nitro#5143](https://github.com/nitrojs/nitro/issues/5143), fixed by [nitro#5144](https://github.com/nitrojs/nitro/pull/5144) (merged 2026-11-25) | A Nitro release has #5144. Then the Netlify presets pass `context.waitUntil` and the generated function does not read it from the Netlify context. |
-| `packages/database/src/internal/wrangler-output.ts` | `d1EntrySpec` (`identity: "binding"`, the merge by binding name) | [nitro#5145](https://github.com/nitrojs/nitro/issues/5145), fixed by [nitro#5146](https://github.com/nitrojs/nitro/pull/5146) (merged 2026-12-04) | A Nitro release has #5146. The placeholder and migrations rules stay. |
-| `packages/docs/src/runnable/steps.ts` | `startFiles` (used by `restartsDevServer`) | [nitro#5038](https://github.com/nitrojs/nitro/issues/5038), fixed by [nitro#5037](https://github.com/nitrojs/nitro/pull/5037) (merged 2026-11-06) | A Nitro release has #5037. Then a Vite restart finds a new `index.html`. |
+| `packages/database/src/internal/wrangler-output.ts` | `d1EntrySpec` (`identity: "binding"`, the merge by binding name) | [nitro#5145](https://github.com/nitrojs/nitro/issues/5145), fixed by [nitro#5146](https://github.com/nitrojs/nitro/pull/5146) (merged 2026-12-04) | The lowest supported Nitro has #5146. Remove only the merge by binding name. The placeholder and migrations rules stay. |
+| `packages/docs/src/runnable/steps.ts` | `startFiles` (used by `restartsDevServer` and `DocsLearn.vue`) | [nitro#5038](https://github.com/nitrojs/nitro/issues/5038), fixed by [nitro#5037](https://github.com/nitrojs/nitro/pull/5037) (merged 2026-11-06) | The lowest supported Nitro has #5037. The fix only makes a Vite restart in the same process find a new `index.html`. It does not restart Vite. Keep a restart when a step adds or removes `index.html`, and change it from a full process restart to an in-process Vite restart. Do not delete `restartsDevServer` without that restart. |
 
 ### crouchcd/pkce-challenge
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
-| `packages/agent/src/vite.ts` | `resolveWorkerPackageAliases` | [pkce-challenge#50](https://github.com/crouchcd/pkce-challenge/pull/50) (merged 2026-07-30) | `@ai-sdk/mcp` allows `pkce-challenge` 6.x. The fix is released in `pkce-challenge` 6.0.1, but `@ai-sdk/mcp` 2.0.110 still depends on `^5.0.1`. |
+| `packages/agent/src/vite.ts` | `resolveWorkerPackageAliases` | [pkce-challenge#50](https://github.com/crouchcd/pkce-challenge/pull/50) (merged 2026-07-30) | The lowest supported `@ai-sdk/mcp` depends on `pkce-challenge` 6.0.1 or newer, which has a `workerd` export. `pkce-challenge` 6.0.1 is released, but `@ai-sdk/mcp` 2.0.110 still depends on `^5.0.1`, and ViteHub allows `@ai-sdk/mcp` `^2.0.103`. |
 
 ### nuxt/ui
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
-| `packages/docs/runtime/app/composables/docs-theme.ts` | `withDocsTheme` | [ui#7050](https://github.com/nuxt/ui/pull/7050) (merged 2026-09-29) | ViteHub moves to Nuxt UI v5, where `<UTheme>` merges `ui`. The latest Nuxt UI release is v4.13.1, so v5 is not released. |
+| `packages/docs/runtime/app/composables/docs-theme.ts` | `withDocsTheme` | [ui#7050](https://github.com/nuxt/ui/pull/7050) (merged 2026-09-29) | The lowest supported `@nuxt/ui` is v5, where `<UTheme>` merges `ui`. The latest release is v4.13.1, and the docs package allows `^4.11.0`. |
 
 ### onmax/comark-ui
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
-| `packages/docs/src/markdown.ts` | `docsBlocks` (the `diagrams: false` default) | [comark-ui#446](https://github.com/onmax/comark-ui/issues/446), fixed by [comark-ui#447](https://github.com/onmax/comark-ui/pull/447) (merged 2026-11-17) | Released. comark-ui 0.14.3 and newer leave diagram fences as code unless the app turns drawing on, and the repository requires `^0.14.3`. The Kroki override can go now. |
-
-### rolldown/rolldown
-
-| File | Symbol | Upstream | Remove when |
-| --- | --- | --- | --- |
-| `packages/vite-hub/src/hook-errors.ts` | `report` (the note that Rolldown drops `url`) | [rolldown#11739](https://github.com/rolldown/rolldown/issues/11739), fixed by [rolldown#11744](https://github.com/rolldown/rolldown/pull/11744) (merged 2026-11-17) | Released in rolldown 1.3.3 (2026-11-18). Remove the `url` handling when the Rolldown that ViteHub supports is 1.3.3 or newer. |
+| `packages/docs/src/markdown.ts` | `docsBlocks` (the `diagrams: false` default) | [comark-ui#446](https://github.com/onmax/comark-ui/issues/446), fixed by [comark-ui#447](https://github.com/onmax/comark-ui/pull/447) (merged 2026-11-17) | The lowest supported comark-ui has #447. Version 0.14.3 is the first 0.14 release and is newer than the merge, and the docs package requires `^0.14.3`, so the Kroki override can go now. comark-ui then passes `{ draw: false }` when `diagrams` is not set. |
 
 ### nuxt-modules/mcp-toolkit
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
-| `packages/vite-hub/src/nuxt.ts` | `viteHubNuxtModule` (the `nitro:config` hook that deletes `alias.h3`) | [mcp-toolkit#416](https://github.com/nuxt-modules/mcp-toolkit/pull/416) was closed as a duplicate, not merged. [mcp-toolkit#418](https://github.com/nuxt-modules/mcp-toolkit/pull/418) fixed the same bug (merged 2026-11-19). | Released in `@nuxtjs/mcp-toolkit` 0.24.4 (2026-11-25). Remove when ViteHub supports only 0.24.4 or newer. |
+| `packages/vite-hub/src/nuxt.ts` | `viteHubNuxtModule` (the `nitro:config` hook that deletes `alias.h3`) | [mcp-toolkit#416](https://github.com/nuxt-modules/mcp-toolkit/pull/416) was closed as a duplicate, not merged. [mcp-toolkit#418](https://github.com/nuxt-modules/mcp-toolkit/pull/418) fixed the same bug (merged 2026-11-19). | The lowest supported `@nuxtjs/mcp-toolkit` is 0.24.4 (2026-11-25) or newer. ViteHub declares no range for this module, so older versions can still be installed. Set a range first, or keep the hook. |
 
-### cloudflare/workers-sdk
+## Kept on purpose
 
-| File | Symbol | Upstream | Remove when |
+An upstream change exists, but it does not replace this code. Do not remove the code for it. Delete the row only when the code goes for another reason.
+
+| File | Symbol | Upstream | Why the code stays |
 | --- | --- | --- | --- |
-| `packages/internal/src/provider-failure.ts` | `kvCodes` (code `10014` as `conflict`) | [workers-sdk#14284](https://github.com/cloudflare/workers-sdk/issues/14284) | Nothing replaced it. The issue was closed as a duplicate, and its fix pull request [workers-sdk#14286](https://github.com/cloudflare/workers-sdk/pull/14286) was closed without a merge. The mapping is correct for the Cloudflare API, so keep the code and delete this row. |
-| `packages/internal/test/provider-failure.test.ts` | `classifies a Cloudflare KV duplicate title as a conflict` | [workers-sdk#14284](https://github.com/cloudflare/workers-sdk/issues/14284) | The test keeps the error shape from that issue. Keep the test and delete this row with the row above. |
+| `packages/agent/src/vite.ts` | `generatedNetlifyRuntimeHelpers` (`waitUntilFromContext`) | [nitro#5143](https://github.com/nitrojs/nitro/issues/5143), fixed by [nitro#5144](https://github.com/nitrojs/nitro/pull/5144) (merged 2026-11-25) | #5144 sets `req.waitUntil` in Nitro's own Netlify entries. `writeNetlifyAgentProviderOutput` bundles a separate entry, `viteHubAgentNetlifyFunction(request, context)`, that does not use them. It reads `context.waitUntil` itself. Keep that read unless the function moves to an entry that sets `request.waitUntil`. |
+| `packages/vite-hub/src/hook-errors.ts` | `report` | [rolldown#11739](https://github.com/rolldown/rolldown/issues/11739), fixed by [rolldown#11744](https://github.com/rolldown/rolldown/pull/11744) (merged 2026-11-17) | The code has no handling of `url`. It prints a ViteHub diagnostic with its `fix`, which no bundler prints. #11744 makes Rolldown print the `url` of a plugin error, not `fix` or `docs`. The row records only that Rolldown dropped `url`. |
+| `packages/internal/src/provider-failure.ts` | `kvCodes` (code `10014` as `conflict`) | [workers-sdk#14284](https://github.com/cloudflare/workers-sdk/issues/14284) | The issue was closed as a duplicate, and its fix pull request [workers-sdk#14286](https://github.com/cloudflare/workers-sdk/pull/14286) was closed without a merge. Code `10014` is a Cloudflare API error code, so the mapping is correct. |
+| `packages/internal/test/provider-failure.test.ts` | `classifies a Cloudflare KV duplicate title as a conflict` | [workers-sdk#14284](https://github.com/cloudflare/workers-sdk/issues/14284) | The test keeps the error shape from that issue. It stays with the mapping above. |

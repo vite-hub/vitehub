@@ -243,7 +243,7 @@ A run takes about two minutes and uses port 4813 (`--port` changes it). `compare
 
 ## Upstream workarounds
 
-When code works around a bug in another project, add a row to [UPSTREAM.md](UPSTREAM.md) in the same pull request. When the upstream fix is released, remove the workaround in its own small pull request and delete the row.
+When code works around a bug in another project, add a row to [UPSTREAM.md](UPSTREAM.md) in the same pull request. Remove the workaround in its own small pull request, and delete the row, only when the lowest version that ViteHub supports has the upstream fix. A fix that is released but not in that version does not allow removal. Read what the code does first, because an upstream fix can leave it needed.
 
 ## Downstream patch loop
 
