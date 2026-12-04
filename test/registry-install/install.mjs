@@ -215,20 +215,46 @@ async function exec(command, args, cwd, env = {}) {
   }
 }
 
+// pnpm pack writes each workspace dependency as this checkout's exact version. A release branch has a version that is
+// not on npm yet, so the apps install every workspace package that the items reach from this checkout, not from npm.
+function workspaceClosure(names) {
+  const manifests = new Map();
+  for (const part of readdirSync(join(root, "packages"))) {
+    const file = join(root, "packages", part, "package.json");
+    if (!existsSync(file)) continue;
+    const manifest = JSON.parse(readFileSync(file, "utf8"));
+    manifests.set(manifest.name, { part, manifest });
+  }
+  const closure = new Map();
+  const queue = [...names];
+  while (queue.length > 0) {
+    const name = queue.shift();
+    if (closure.has(name)) continue;
+    const { part, manifest } = manifests.get(name);
+    closure.set(name, part);
+    // npm installs peers that are not optional, so their exact versions must resolve too.
+    const peers = Object.entries(manifest.peerDependencies ?? {}).filter(([peer]) => !manifest.peerDependenciesMeta?.[peer]?.optional);
+    for (const [dependency, range] of [...Object.entries(manifest.dependencies ?? {}), ...peers]) {
+      if (range.startsWith("workspace:") && manifests.has(dependency)) queue.push(dependency);
+    }
+  }
+  return closure;
+}
+
 async function packPreviewPackages(directory) {
-  const packages = { ui: "diffs", comments: "client" };
+  const entries = { "@vite-hub/ui": "diffs", "@vite-hub/comments": "client" };
+  for (const [name, entry] of Object.entries(entries)) {
+    assert.ok(existsSync(join(root, "packages", name.slice("@vite-hub/".length), `dist/${entry}.js`)), `build ${name} first: the items install it from this checkout`);
+  }
   const tarballs = new Map();
-  for (const [part, entry] of Object.entries(packages)) {
-    const name = `@vite-hub/${part}`;
-    const source = join(root, "packages", part);
+  await Promise.all([...workspaceClosure(Object.keys(entries))].map(async ([name, part]) => {
     const destination = join(directory, part);
-    assert.ok(existsSync(join(source, `dist/${entry}.js`)), `build ${name} first: the items install it from this checkout`);
     await mkdir(destination, { recursive: true });
-    await exec("pnpm", ["pack", "--pack-destination", destination], source);
+    await exec("pnpm", ["pack", "--pack-destination", destination], join(root, "packages", part));
     const file = readdirSync(destination).find((entry) => entry.endsWith(".tgz"));
     assert.ok(file, `pnpm pack wrote a tarball for ${name}`);
     tarballs.set(name, { url: `/packs/${part}.tgz`, file: join(destination, file) });
-  }
+  }));
   return tarballs;
 }
 
@@ -488,6 +514,7 @@ import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "./components/vite
 
 describe("@vitehub registry install", { concurrency: false }, () => {
   let registry;
+  let tarballs = new Map();
   let base;
   let browser;
   const keep = Boolean(process.env.REGISTRY_INSTALL_DIR);
@@ -499,7 +526,8 @@ describe("@vitehub registry install", { concurrency: false }, () => {
     else {
       const pack = join(base, "pack");
       await rm(pack, { force: true, recursive: true });
-      registry = await serveRegistry(await packPreviewPackages(pack));
+      tarballs = await packPreviewPackages(pack);
+      registry = await serveRegistry(tarballs);
       browser = await chromium.launch();
     }
   });
@@ -521,6 +549,13 @@ describe("@vitehub registry install", { concurrency: false }, () => {
       for (const [path, content] of Object.entries(app.files(url))) {
         await mkdir(dirname(join(cwd, path)), { recursive: true });
         await writeFile(join(cwd, path), content);
+      }
+      if (tarballs.size > 0) {
+        // The same URL as the item dependency that the registry serves, so npm accepts the override for a direct dependency.
+        const manifest = JSON.parse(await readFile(join(cwd, "package.json"), "utf8"));
+        const origin = `http://127.0.0.1:${registry.address().port}`;
+        manifest.overrides = { ...manifest.overrides, ...Object.fromEntries([...tarballs].map(([name, { url }]) => [name, origin + url])) };
+        await writeFile(join(cwd, "package.json"), JSON.stringify(manifest, null, 2));
       }
       await exec("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error"], cwd);
       for (const args of app.init(url)) await exec("npx", ["--yes", shadcn, ...args], cwd);
