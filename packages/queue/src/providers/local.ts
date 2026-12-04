@@ -205,6 +205,8 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
 
   const file = (job: Pick<StoredJob, "key">) => join(base, `${job.key}.json`)
   const attemptInFlight = (job: Pick<StoredJob, "key">) => runningKeys.has(job.key) || expiringKeys.has(job.key)
+  const keyHeld = (job: StoredJob) => job.idempotencyKey !== undefined && [...jobs.values()].some(other => other.key !== job.key
+    && other.queue === job.queue && other.idempotencyKey === job.idempotencyKey && (other.state === "pending" || attemptInFlight(other)))
 
   function mutate<T>(run: () => Promise<T>): Promise<T> {
     const result = mutationTail.then(run)
@@ -511,6 +513,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
         const job = findJob(id)
         if (!job) return "missing"
         if (attemptInFlight(job)) return "running"
+        if (job.state === "dead" && keyHeld(job)) return "duplicate"
         writingKeys.add(job.key)
         let retry: StoredJob
         try {
