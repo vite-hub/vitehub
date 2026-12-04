@@ -141,7 +141,7 @@ A warning, printed once per database when it opens. The Database Definition has 
 
 ### DATABASE_PGLITE_NOT_INSTALLED
 
-A Postgres Database runs on PGlite in development, and the app cannot load `@electric-sql/pglite`. It runs on PGlite when the Definition sets `driver: "pglite"`, or when it has no `connection.url` and no PG* variables. Install PGlite with `pnpm add -D @electric-sql/pglite`, or set `connection.url` to a Postgres server. See [Run Postgres locally with PGlite](/docs/database/postgres#run-postgres-locally-with-pglite).
+A Postgres Database runs on PGlite in development, and the app cannot load `@electric-sql/pglite`. It runs on PGlite when the Definition sets `driver: "pglite"`, or when `driver` is unset and there is no Hyperdrive binding, `connection.url`, or PG* variable. Install PGlite with `pnpm add -D @electric-sql/pglite`, or remove `driver: "pglite"` and set `connection.url` to a Postgres server. See [Run Postgres locally with PGlite](/docs/database/postgres#run-postgres-locally-with-pglite).
 
 ### DATABASE_NOT_FOUND
 
@@ -313,7 +313,7 @@ ViteHub reads the `cloudflare` object from the source to write the D1 binding. W
 
 ### DATABASE_PGLITE_IN_BUILD
 
-A production build includes a Postgres Definition with `driver: "pglite"`. PGlite keeps its data in a local folder that one process opens, so production output does not include it. Remove `driver: "pglite"` and set `connection.url`, for example to `process.env.DATABASE_URL`. In development, a Postgres Database without a URL still runs on PGlite.
+A production build includes a Postgres Definition with `driver: "pglite"`. PGlite keeps its data in a local folder that one process opens, so production output does not include it. Remove `driver: "pglite"` and set `connection.url`, for example to `process.env.DATABASE_URL`. In development, an unset `driver` still allows the PGlite fallback when there is no Hyperdrive binding, URL, or PG* variable.
 
 ### DATABASE_PROVISION_FAILED
 
