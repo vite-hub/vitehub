@@ -1,1 +1,1 @@
-export { deserializeResponse, isResponse, isSerializedResponse, serializeResponse, toResponse } from "../response.ts"
+export { deserializeResponse, isRequest, isResponse, isSerializedResponse, serializeResponse, toResponse } from "../response.ts"

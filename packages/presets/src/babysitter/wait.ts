@@ -322,7 +322,7 @@ export function shouldKeepWaiting(s: Snapshot, requiredChecks: GitHubRequiredChe
 }
 
 /** Why a parked PR needs a model pass or a direct merge. Empty means it keeps waiting. */
-export function wakeReasons(s: Snapshot, requiredChecks: GitHubRequiredCheckState, policy: BabysitterWaitPolicy): string[] {
+export function wakeReasons(s: Snapshot, requiredChecks: GitHubRequiredCheckState, policy: BabysitterWaitPolicy, repairOwnPush = false): string[] {
   const wait = s.wait;
   if (!wait) return ["no-wait"];
   if (s.pr?.state !== "open") return ["not-open"];
@@ -330,6 +330,7 @@ export function wakeReasons(s: Snapshot, requiredChecks: GitHubRequiredCheckStat
   if (wait.headSha !== s.pr.head?.sha) return [];
   const known = new Set(wait.knownFailures ?? []);
   if (wait.defer === "checks") {
+    if (repairOwnPush) return ["new-failure"];
     // A deferred pass waits for running checks, so one pass handles CI and review results together.
     // A conflict needs repair now. A fast failure waits for the checks that still run: a pass that
     // started on it missed their findings and needed another pass. The deferral recorded no
