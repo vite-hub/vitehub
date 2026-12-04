@@ -316,6 +316,43 @@ describe("runMcpEval", () => {
     expect(summary).toContain("Fix: ")
   })
 
+  it("scans the server name and missing instructions from the initialize result", async () => {
+    const tool = "search_knowledge_base_for_archived_release_notes"
+    const handle = createMcpHandler({
+      name: "documentation",
+      route: "/mcp",
+      tools: {
+        [tool]: defineMcpTool({ description: "Search archived release notes.", handler: () => "notes" }),
+      },
+    })
+    let initialize: unknown
+    let tools: unknown
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(input, init)
+      const message = request.method === "POST" ? await request.clone().json() : undefined
+      const response = await serve(request, undefined, handle)
+      if (message?.method === "initialize") {
+        const reply = await response.json()
+        delete reply.result.instructions
+        initialize = reply.result
+        return Response.json(reply, { headers: response.headers })
+      }
+      if (message?.method === "tools/list") tools = (await response.clone().json()).result.tools
+      return response
+    })
+
+    const server = { url: "https://docs.example.com/mcp" }
+    const report = await runMcpEval({ server, cases: [], models: {}, argv: ["--dry-run", "--out", out] })
+    expect(report.exitCode).toBe(0)
+    const expected = mcpReport(normalizeToolList({ initialize, tools }))
+
+    expect(expected.diagnostics).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: "MCP0007", tool }),
+      expect.objectContaining({ code: "MCP0009" }),
+    ]))
+    expect(report.findings.map(({ code, tool }) => [code, tool])).toEqual(expected.diagnostics.toSorted((a, b) => ["info", "warn", "error"].indexOf(b.severity) - ["info", "warn", "error"].indexOf(a.severity)).map(diagnostic => [diagnostic.code, diagnostic.tool]))
+  })
+
   it("writes size.json with the characters the model reads, and compares a dry run with it", async () => {
     const model = docsModel()
     await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: { mock: model }, argv: ["--out", out, "--case", "queue-retries", "--samples", "1"] })

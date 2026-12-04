@@ -1,15 +1,16 @@
 /*
- * The is-mcp-ok view of a raw `tools/list`. It owns the client findings and the Claude token counts that the eval
- * reports, so the numbers match `npx is-mcp-ok` on the same list.
+ * The is-mcp-ok view of a raw `tools/list` and the server handshake. It supplies the client findings and Claude
+ * token estimates reported by the eval.
  *
  * It reads the list as the server sent it, not the schemas that `@ai-sdk/mcp` rewrites, because Claude reads the raw
  * list. It does not run a check by itself: the runner calls it, and a finding never changes an exit code.
  */
 import { mcpReport, normalizeToolList } from "is-mcp-ok"
 
+import type { InitializeResult } from "@ai-sdk/mcp"
 import type { McpEvalFinding, McpEvalToolList } from "../eval.ts"
 
-/** The Claude tokens of what a client reads before any call, as `is-mcp-ok` counts them. */
+/** Estimated Claude tokens for the raw tool list and instructions, as reported by `is-mcp-ok`. */
 export interface McpEvalTokens {
   /** The tools and the server instructions. */
   total: number
@@ -19,8 +20,8 @@ export interface McpEvalTokens {
 
 const severityRank = { error: 2, warn: 1, info: 0 }
 
-export function mcpOkReport(toolList: McpEvalToolList, instructions: string | undefined): { findings: McpEvalFinding[], tokens: McpEvalTokens } {
-  const list = normalizeToolList({ ...(instructions === undefined ? {} : { initialize: { instructions } }), tools: toolList.tools })
+export function mcpOkReport(toolList: McpEvalToolList, initialize: InitializeResult): { findings: McpEvalFinding[], tokens: McpEvalTokens } {
+  const list = normalizeToolList({ initialize, tools: toolList.tools })
   const report = mcpReport(list)
   const findings = report.diagnostics
     .toSorted((a, b) => severityRank[b.severity] - severityRank[a.severity])

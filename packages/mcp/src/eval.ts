@@ -598,8 +598,9 @@ async function executeEval<MODELS extends Record<string, LanguageModel>>(
     const toolList = await listAllTools(client)
     const surface = surfaceHash(toolList.tools, client.instructions)
     report.surface = surface
-    const mcpOk = mcpOkReport(toolList, client.instructions)
-    report.findings = [...options.check ? await options.check(toolList) : [], ...mcpOk.findings]
+    const findings = options.check ? await options.check(toolList) : []
+    const mcpOk = mcpOkReport(toolList, client.initializeResult)
+    report.findings = [...findings, ...mcpOk.findings]
     report.problems.push(...validateCasesAgainstTools(cases, toolList.tools))
     out.set({ surface, tools: toolList.tools.length, cases: cases.length })
     for (const finding of report.findings) out.warn({ code: "tool-list", message: formatFinding(finding) })
