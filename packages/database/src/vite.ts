@@ -313,7 +313,6 @@ async function collectSourceDependencies(file: string, require: NodeRequire, fil
   file = normalize(file)
   if (files.has(file)) return
   files.add(file)
-  if (file.split("/").includes("node_modules")) return
   let source: string
   try { source = await readFile(file, "utf8") } catch { return }
   const imports = source.matchAll(/(?:from\s*["']|import\s*\(\s*["']|import\s*["']|export\s+[^;]*?from\s*["'])([^"']+)["']/g)
@@ -395,7 +394,9 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       }
     }))
     contributionDependencyFiles = new Set()
-    for (const file of contributionFiles) await collectSourceDependencies(file, require, contributionDependencyFiles)
+    if (Reflect.get(config, "vitehubCliDiscovery") !== true) {
+      for (const file of contributionFiles) await collectSourceDependencies(file, require, contributionDependencyFiles)
+    }
     contributionDirectories = new Set()
     for (const file of contributionFiles) {
       // Keep the fallback directory check local to the contribution entry.

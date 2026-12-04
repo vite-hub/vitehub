@@ -472,6 +472,47 @@ describe("contributed tables in generated artifacts", () => {
 })
 
 describe("contributed tables at runtime", () => {
+  it.each([false, true])("refreshes a linked workspace schema only outside CLI discovery (discovery: %s)", async (discovery) => {
+    const rootDir = await createProject()
+    const workspace = join(rootDir, "packages/audit-tables")
+    await writeProjectFile(rootDir, "packages/audit-tables/package.json", JSON.stringify({ exports: "./index.ts", type: "module" }))
+    await writeProjectFile(rootDir, "packages/audit-tables/index.ts", "export * from './tables.ts'\n")
+    const tablesSource = [
+      "import { sqliteTable, text } from 'drizzle-orm/sqlite-core'",
+      "export const audits = sqliteTable('audits', { id: text('id') })",
+      "",
+    ].join("\n")
+    const tables = await writeProjectFile(rootDir, "packages/audit-tables/tables.ts", tablesSource)
+    await symlink(workspace, join(rootDir, "node_modules/audit-tables"), "dir")
+    const entry = await writeProjectFile(rootDir, "node_modules/audit-adapter/schema.ts", "import * as schema from 'audit-tables'\nexport default schema\n")
+    const contributor = { name: "audit-adapter/vite", vitehub: { databases: [{ definition: { module: entry }, name: "audit" }] } }
+    const plugin = hubDatabase()
+    const server = await createViteServer({
+      configFile: false,
+      logLevel: "silent",
+      plugins: [plugin, contributor],
+      root: rootDir,
+      server: { middlewareMode: true, watch: null },
+      ...(discovery ? { vitehubCliDiscovery: true } : {}),
+    })
+    try {
+      const schema = plugin.api.getConfig()!.generatedSchemaFilesByDatabase.default!
+      await expect.poll(() => readFile(schema, "utf8"), { timeout: 10_000 }).toContain(" as audits }")
+      expect(server.moduleGraph.getModuleById(entry)).toBeUndefined()
+      await writeFile(tables, `${tablesSource}export const auditEvents = sqliteTable('audit_events', { id: text('id') })\n`)
+
+      const hotUpdate = plugin.handleHotUpdate
+      if (typeof hotUpdate !== "function") throw new Error("Expected a handleHotUpdate hook handler.")
+      await Reflect.apply(hotUpdate, undefined, [{ file: tables, modules: [], server }])
+
+      const generated = await readFile(schema, "utf8")
+      expect(generated.includes(" as auditEvents }")).toBe(!discovery)
+    }
+    finally {
+      await server.close()
+    }
+  }, 30_000)
+
   it("adds contributed tables to `useDatabase().schema` and the Drizzle relational API", async () => {
     const rootDir = await mkdtemp(join(import.meta.dirname, ".contributed-tables-runtime-"))
     tempDirs.push(rootDir)
