@@ -521,6 +521,8 @@ export async function runMcpEval<MODELS extends Record<string, LanguageModel>>(o
   const script = process.argv[1]
   const command = script ? `node ${shownPath(script)}` : "mcp-eval"
   const output = createOut<McpEvalOutput>({ tool: command, schema: "vitehub.mcp-eval/v1", argv, summary: verdictWords })
+  if (process.env.GITHUB_ACTIONS === "true" && output.profile.format === "text") output.profile.annotations = "github"
+  else delete output.profile.annotations
   const diagnostic = (severity: "error" | "warn", input: string | DiagnosticInput) => {
     const record = typeof input === "string" ? { message: input } : input
     output.diagnostic({ ...record, severity })
