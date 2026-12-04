@@ -84,7 +84,6 @@ async function requestWhenReady(url: string, body: string) {
 
 describe("tutorial fixtures", () => {
   it("memoizes values by key for one invocation", async () => {
-    // SAFETY: The tutorial module owns this tested export and the fixture verifies its public callable shape below.
     const { createMemo } = await import(resolve(tutorialsRoot, "agents/src/memo.ts")) as {
       createMemo: () => <T>(key: string, create: () => T) => T
     }

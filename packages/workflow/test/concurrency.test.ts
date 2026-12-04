@@ -42,7 +42,6 @@ describe("defineWorkflow({ concurrency })", () => {
   })
 
   it.each([0, -1, 1.5, Number.NaN, "3"])("rejects %s with a coded error", (value) => {
-    // SAFETY: The test crosses the public type boundary to check the runtime validation.
     expect(() => defineWorkflow({ concurrency: value as number, handler: async () => null })).toThrow(expect.objectContaining({
       code: "WORKFLOW_CONCURRENCY_INVALID",
       fix: expect.stringContaining("concurrency: 3"),

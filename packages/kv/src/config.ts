@@ -53,7 +53,7 @@ export function cloudflareKVLocalBase(binding: string): string {
 }
 
 function readRemote(config: KVStoreConfig | InferredKVStoreConfig, store: string): boolean | undefined {
-  const remote: unknown = Reflect.get(config, "remote")
+  const remote: unknown = config.remote
   if (remote === undefined || typeof remote === "boolean") return remote
   throw kvErrorDiagnostics.KV_INVALID_REMOTE({ store })
 }
@@ -152,7 +152,7 @@ const kvDriverOptions: Record<KVStoreConfig["driver"], readonly string[]> = {
 
 function assertKnownKVStoreKeys(store: object, driver: KVStoreConfig["driver"] | undefined, path: string): void {
   const known = new Set(["driver", "remote", ...driver ? kvDriverOptions[driver] : []])
-  const key = Object.keys(store).find(name => !known.has(name) && Reflect.get(store, name) !== undefined)
+  const key = Object.entries(store).find(([name, value]) => !known.has(name) && value !== undefined)?.[0]
   if (key === undefined) return
   const drivers = (Object.keys(kvDriverOptions) as KVStoreConfig["driver"][]).filter(name => kvDriverOptions[name].includes(key))
   throw kvErrorDiagnostics.KV_UNKNOWN_STORE_OPTION({ drivers, driver, key, path })
@@ -183,8 +183,7 @@ export function normalizeKVOptions(
   const hosting = normalizeHosting(input.hosting)
   const explicit = options as KVStoreConfig | InferredKVStoreConfig | undefined
   const hasOwnStores = options !== undefined && Object.hasOwn(options, "stores")
-  // SAFETY: Reflect.get preserves the effective value exposed by a Proxy or accessor; ownness is checked separately above.
-  const stores = hasOwnStores ? Reflect.get(options, "stores", options) : undefined
+  const stores: unknown = hasOwnStores && "stores" in options ? options.stores : undefined
   if (hasOwnStores && !isPlainObject(stores)) {
     throw kvErrorDiagnostics.KV_INVALID_CONFIG({ path: "kv.stores" })
   }

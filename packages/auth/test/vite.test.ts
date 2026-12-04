@@ -590,7 +590,6 @@ describe("hubAuth", () => {
     }
 
     const resolved = await resolveConfig(inlineConfig, "build")
-    // SAFETY: Vite keeps the open `nitro` key of the inline config on its resolved config.
     const nitro = (resolved as typeof resolved & { nitro: { cloudflare: { wrangler: { secrets: { required: string[] } } }, handlers: unknown[], plugins: string[] } }).nitro
 
     expect(nitro.cloudflare.wrangler.secrets.required).toEqual(["VITEHUB_TOKEN"])

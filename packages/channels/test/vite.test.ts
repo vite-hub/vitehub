@@ -60,7 +60,6 @@ describe("hubChannels", () => {
       [VITEHUB_NITRO_CONFIG_CONTEXT]: true,
     }
     const resolved = await resolveConfig(inlineConfig, "build")
-    // SAFETY: Vite keeps the open `nitro` key of the inline config on its resolved config.
     const nitro = (resolved as typeof resolved & { nitro: { alias: Record<string, string>, cloudflare: { wrangler: { secrets: { required: string[] } } }, plugins: string[] } }).nitro
     const registryFile = nitro.alias["#vitehub/channels/registry"]!
 

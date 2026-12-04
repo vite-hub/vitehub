@@ -209,7 +209,6 @@ describe("KV Vite output", () => {
     })
 
     const output = await readOutput(join(rootDir, "dist"))
-    // SAFETY: the fixture entry exports the tested async worker as its default export.
     const worker = await import(pathToFileURL(join(rootDir, "dist", "worker.js")).href) as {
       default: () => Promise<unknown>
     }
@@ -272,7 +271,6 @@ describe("KV Vite output", () => {
       },
     }
     try {
-      // SAFETY: the fixture entry exports the tested async worker as its default export.
       const worker = await import(pathToFileURL(join(rootDir, "dist", "worker.js")).href) as { default: () => Promise<unknown> }
       await expect(worker.default()).resolves.toEqual({ value: 42 })
     }
@@ -432,7 +430,6 @@ describe("KV Vite output", () => {
     expect(output).toContain("KV_UNSUPPORTED_OPERATION")
     expect(output).toContain("KV_INVALID_LIMIT")
     expect(output).toContain("KV_CUSTOM")
-    // SAFETY: The fixture entry exports the atomic operations of the generated Cloudflare runtime.
     const worker = await import(pathToFileURL(join(rootDir, "dist", "worker.js")).href) as { atomic: () => Promise<unknown[]> }
     const unsupported = (operation: string) => [expect.objectContaining({ code: "KV_UNSUPPORTED_OPERATION", message: expect.stringContaining(`kv.${operation}() needs`) }), undefined]
     expect(await worker.atomic()).toEqual([unsupported("getAndDelete"), unsupported("increment"), unsupported("setIfAbsent"), unsupported("lock")])
@@ -463,7 +460,6 @@ describe("KV Vite output", () => {
       root: rootDir,
     })
 
-    // SAFETY: The fixture re-exports this public API from the generated runtime.
     const worker = await import(pathToFileURL(join(rootDir, "dist", "worker.js")).href) as {
       getKVStoreDriver: (name?: string) => Promise<string>
     }
@@ -508,7 +504,6 @@ describe("KV Vite output", () => {
       root: rootDir,
     })
 
-    // SAFETY: The fixture exports the generated KV runtime operation used by this regression.
     const worker = await import(pathToFileURL(join(rootDir, "dist", "worker.js")).href) as {
       run: () => Promise<unknown>
     }
@@ -549,7 +544,6 @@ describe("KV Vite output", () => {
       root: rootDir,
     })
 
-    // SAFETY: The fixture exports the generated KV runtime handles used by this regression.
     const worker = await import(pathToFileURL(join(rootDir, "dist", "worker.js")).href) as {
       badMode: (mode: unknown) => unknown
       reader: object
@@ -588,7 +582,6 @@ describe("KV Vite output", () => {
     })
 
     const output = await readOutput(join(rootDir, "dist"))
-    // SAFETY: The fixture entry exports the real operations runtime's listKVDevStores function.
     const worker = await import(pathToFileURL(join(rootDir, "dist", "worker.js")).href) as {
       listKVDevStores: () => Array<{ driver: string, name: string }>
     }
@@ -940,7 +933,6 @@ describe("KV Vite output", () => {
       plugins: [hubKV({ driver: "fs-lite" })],
       root: rootDir,
     }
-    // SAFETY: Vite preserves provider-owned Nitro configuration as an open custom field.
     await build(nitroConfig as Parameters<typeof build>[0])
 
     const wrangler = JSON.parse(await readFile(join(cloudflareOutputRoot, "wrangler.json"), "utf8"))
@@ -982,7 +974,6 @@ describe("KV source type visibility", () => {
       await execFileAsync(process.execPath, [join(repoRoot, "test/package-typecheck.mjs"), "--noEmit", "-p", join(rootDir, "tsconfig.json")])
     }
     catch (error) {
-      // SAFETY: execFileAsync rejects with the child process stdout and stderr fields used for diagnostics here.
       const output = (error as { stderr?: string, stdout?: string }).stdout || (error as { stderr?: string, stdout?: string }).stderr
       throw new Error(output)
     }

@@ -498,7 +498,6 @@ describe("contributed tables at runtime", () => {
     const contributor = { name: "history-owner/vite", vitehub: { databases: [{ definition: { export: "historySchema", module: tables }, name: "history" }] } }
     const server = await createViteServer({ configFile: false, logLevel: "silent", plugins: [hubDatabase(), contributor], root: rootDir, server: { middlewareMode: true, watch: null } })
     try {
-      // SAFETY: This fixture writes the queried module before Vite loads it.
       const module = await server.ssrLoadModule(queryFile) as { query: () => Promise<{ keys: string[], refs: unknown[] }> }
       await expect(module.query()).resolves.toEqual({
         keys: ["historyRefs", "historyRevisions", "notes"],
@@ -657,9 +656,7 @@ describe("contributed tables at build time", () => {
     await generate(rootDir)
     const plugin = hubDatabase()
     const contributor = { name: "history-owner/vite", vitehub: { databases: [historyContribution] } }
-    // SAFETY: hubDatabase returns a Vite plugin whose configResolved and buildStart properties are hook handlers.
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ build: { outDir: "dist" }, command: "build", plugins: [contributor], resolve: { alias: [] }, root: rootDir })
-    // SAFETY: As above.
     await expect(Reflect.apply(plugin.buildStart as () => Promise<void>, { environment: {} }, [])).rejects.toMatchObject({ code: "DATABASE_CONTRIBUTED_TABLES_NOT_GENERATED" })
   })
 })

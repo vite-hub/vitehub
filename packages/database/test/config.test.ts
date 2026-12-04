@@ -744,7 +744,6 @@ describe("resolveDBViteConfig", () => {
     const rootDir = await createTempProject()
     await writeDefinition(rootDir, "server/databases/default.ts")
 
-    // SAFETY: An app config without types passes the former driver name.
     expect(() => resolveDBViteConfig({ driver: "d1" } as unknown as Parameters<typeof resolveDBViteConfig>[0], rootDir))
       .toThrow(expect.objectContaining({ code: "DATABASE_UNKNOWN_DRIVER", fix: expect.stringContaining("driver: \"cloudflare\"") }))
   })

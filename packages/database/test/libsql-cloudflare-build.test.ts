@@ -33,7 +33,6 @@ async function createProject(definition: string) {
 
 async function resolveLibsql(root: string, preset: string, command: "build" | "serve" = "build") {
   const plugin = hubDatabase()
-  // SAFETY: hubDatabase exposes configResolved, resolveId.handler, and load.handler as callable Vite hooks.
   await (plugin.configResolved as (config: unknown) => Promise<void>)({ build: { outDir: "dist" }, command, nitro: { preset }, plugins: [{ name: "nitro:main" }], root })
   const resolveId = (plugin.resolveId as { handler: (id: string) => string | undefined }).handler
   if (command === "serve") {

@@ -58,7 +58,6 @@ async function setup() {
   const client = createClient({ url: ":memory:" })
   clients.push(client)
   await client.execute("PRAGMA foreign_keys = ON")
-  // SAFETY: the libSQL Drizzle database is the async SQLite Database that the Console uses.
   const queries = vi.fn<(statement: string) => void>()
   const db = drizzle({ client, logger: { logQuery: queries } }) as unknown as ConsoleDatabase
   await migrate(drizzle({ client }), { migrationsFolder: fileURLToPath(new URL("../server/databases/default/migrations/", import.meta.url)) })
@@ -162,7 +161,6 @@ async function joins(db: ConsoleDatabase, room: string, token: string | undefine
 }
 
 function dataOf<T>(result: { body: { data?: unknown } }): T {
-  // SAFETY: each test reads the fields that the Comments API answers for its route.
   return result.body.data as T
 }
 
