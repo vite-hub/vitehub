@@ -1,3 +1,4 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { requestLog } from "@vite-hub/internal/runtime/request-log"
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { getStandardContext } from "@vite-hub/runtime"
@@ -47,10 +48,6 @@ function cut(value: string, max: number): string {
 
 function text(value: unknown, max: number): string | undefined {
   return typeof value === "string" ? cut(value, max) : undefined
-}
-
-function isRecord(value: unknown): value is object {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
 }
 
 function parseFields(value: unknown): { fields: Record<string, BrowserReportField>, dropped: number } {

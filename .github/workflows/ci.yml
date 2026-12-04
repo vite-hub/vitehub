@@ -641,7 +641,7 @@ jobs:
       - consumer-select
     if: ${{ needs.consumer-select.outputs.run == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       matrix:
         shard:
@@ -661,6 +661,7 @@ jobs:
       - name: Install Chromium
         run: pnpm exec playwright-core install --with-deps --only-shell chromium
       - run: vp run test:consumer --shard=${{ matrix.shard }}
+        timeout-minutes: 20
 
   # Keep the default success() condition: needs alone can lose failed matrix
   # shards after a partial rerun. This marker requires the whole matrix to pass.

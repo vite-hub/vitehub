@@ -1,5 +1,6 @@
 import { vitehubTheme } from "@vite-hub/ui/theme"
 import { defu } from "defu"
+import { isRecord } from "@vite-hub/internal/object"
 
 export { docsThemeScope, type DocsThemeScope } from "../runtime/app/utils/docs-theme.ts"
 
@@ -261,6 +262,3 @@ export function docsThemeAdditions(theme: DocsThemeUi): DocsThemeUi {
   return isRecord(prose.codeIcon) ? { prose: { codeIcon: prose.codeIcon } } : {}
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}

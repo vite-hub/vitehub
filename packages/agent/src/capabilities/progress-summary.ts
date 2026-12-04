@@ -280,7 +280,6 @@ async function generateWithDriver(
     instructions,
     model: driver.model,
   } as never)
-  // SAFETY: The adapter run context is normalized from the active Agent Invocation.
   return await resultText(await adapter.generate(runContext as never))
 }
 

@@ -12,7 +12,7 @@ import { parseDuration } from "@vite-hub/runtime"
 import type { Result } from "@vite-hub/runtime"
 import type { QueueRetryPolicy } from "../internal/retries.ts"
 
-import type { CloudflareQueueBatchErrorAction, CloudflareQueueBatchHandlerOptions, CloudflareQueueBinding, CloudflareQueueClient, CloudflareQueueMessage, CloudflareQueueMessageBatch, CloudflareQueueDriverOptions, QueueEnqueueOptions } from "../types.ts"
+import type { CloudflareQueueBatchErrorAction, CloudflareQueueBatchHandlerOptions, CloudflareQueueClient, CloudflareQueueMessage, CloudflareQueueMessageBatch, CloudflareQueueDriverOptions, QueueEnqueueOptions } from "../types.ts"
 
 interface CloudflareSendOptions {
   contentType?: QueueEnqueueOptions["contentType"]
@@ -20,47 +20,6 @@ interface CloudflareSendOptions {
 }
 
 const cloudflareBindingName = /^[A-Z_]\w{0,127}$/i
-
-function isCloudflareQueueBinding(binding: unknown): binding is CloudflareQueueBinding {
-  if (binding === null || typeof binding !== "object" || Array.isArray(binding)) return false
-
-  const hasCallableMethod = (name: "send" | "sendBatch") => {
-    let owner: object | null = binding
-    while (owner && owner !== Object.prototype) {
-      let descriptor: PropertyDescriptor | undefined
-      try {
-        descriptor = Object.getOwnPropertyDescriptor(owner, name)
-      }
-      catch {
-        return false
-      }
-      if (descriptor) {
-        if (owner !== binding) {
-          const constructor = Object.getOwnPropertyDescriptor(owner, "constructor")
-          if (!constructor || !("value" in constructor) || typeof constructor.value !== "function" || constructor.value.prototype !== owner) {
-            return false
-          }
-        }
-        if ("value" in descriptor) return typeof descriptor.value === "function"
-        try {
-          return typeof Reflect.get(binding, name) === "function"
-        }
-        catch {
-          return false
-        }
-      }
-      try {
-        owner = Object.getPrototypeOf(owner)
-      }
-      catch {
-        return false
-      }
-    }
-    return false
-  }
-
-  return hasCallableMethod("send") && hasCallableMethod("sendBatch")
-}
 
 function toSendOptions(options: QueueEnqueueOptions = {}): Result<CloudflareSendOptions, "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"> {
   const error = queueUnsupportedOptionsError(options, "cloudflare")
@@ -151,11 +110,11 @@ export function createCloudflareQueueClient(provider: CloudflareQueueDriverOptio
     throw queueErrorDiagnostics.QUEUE_BINDING_NOT_FOUND({ binding })
   }
 
-  if (!isCloudflareQueueBinding(provider.binding)) {
+  const binding = provider.binding
+  if (typeof binding?.send !== "function" || typeof binding.sendBatch !== "function") {
     throw queueErrorDiagnostics.QUEUE_INVALID_BINDING()
   }
 
-  const binding = provider.binding
   return {
     provider: "cloudflare",
     native: binding,

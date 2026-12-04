@@ -3,6 +3,7 @@ import { gatewayDiagnostics } from "./diagnostics.ts"
 import type { AskAnswers, AskChoiceCriteria, AskChoiceQuestion, AskEntry, AskQuestion, AskQuestions } from "./ask.ts"
 import type { AiGatewayAskError, AiGatewayAskResult, AiGatewayUsage } from "./types.ts"
 import type { IfQuestion, Question as JevQuestion, Questions as JevQuestions, SwitchQuestion } from "advocaat"
+import { isObject } from "@vite-hub/internal/object"
 
 type Advocaat = typeof import("advocaat")
 type AdvocaatQuestion = JevQuestion | IfQuestion | SwitchQuestion
@@ -35,10 +36,6 @@ async function loadAdvocaat(): Promise<Advocaat> {
       cause: error,
     })
   }
-}
-
-function isObject(value: unknown): value is Record<PropertyKey, unknown> {
-  return typeof value === "object" && value !== null
 }
 
 /**

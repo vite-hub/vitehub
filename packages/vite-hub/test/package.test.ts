@@ -70,7 +70,6 @@ function parseDistributionManifest(text: string): DistributionManifest {
   if (Object(bin) !== bin || Object(dependencies) !== dependencies || Object(exports) !== exports || Object(peerDependencies) !== peerDependencies) {
     throw new TypeError("Expected package manifest maps.");
   }
-  // SAFETY: The checked package.json fields are the string maps exercised by these distribution tests.
   return { bin, dependencies, exports, peerDependencies } as DistributionManifest;
 }
 

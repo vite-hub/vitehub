@@ -44,7 +44,6 @@ export function markDiscoveredAgentName(agent: unknown, name: string, workspace?
 
 export function readDiscoveredAgentName(agent: unknown): string | undefined {
   if (typeof agent !== "object" || agent === null) return
-  // SAFETY: linkedDefinitions returns objects before reading this framework-owned key.
   const names = linkedDefinitions(agent).map((definition) => (definition as DiscoveredAgent)[discoveredAgentName])
   if (names.includes(null)) return
   return names.find((name): name is string => typeof name === "string" && name.length > 0)
@@ -63,7 +62,6 @@ export function withDiscoveredAgentName<Agent>(agent: Agent, name: string, works
 export function readDiscoveredAgentIdentity(agent: unknown): AgentHostIdentity | undefined {
   const name = readDiscoveredAgentName(agent)
   if (!name) return
-  // SAFETY: linkedDefinitions returns objects before reading this framework-owned key.
   const workspace = linkedDefinitions(agent).map(definition => (definition as DiscoveredAgent)[discoveredAgentWorkspace])
     .find((value): value is string => typeof value === "string" && value.length > 0)
   return workspace ? { name, workspace } : { name }

@@ -14,7 +14,7 @@ export {
   createTelegramPollingRouteHandler,
   drainInlineChatInvocations,
 } from "./server/route-handlers.ts"
-export type { DrainInlineChatInvocationsOptions, DrainInlineChatInvocationsResult } from "./server/routes.ts"
+export type { DrainInlineChatInvocationsOptions, DrainInlineChatInvocationsResult } from "./server/interrupted-chat.ts"
 export { drainDeferredWebhookAdmissions } from "./server/webhook-inbox.ts"
 export type { DrainDeferredWebhookAdmissionsOptions, DrainDeferredWebhookAdmissionsResult } from "./server/webhook-inbox.ts"
 export { webhookQueueShutdown } from "./internal/webhook-queue.ts"
@@ -91,9 +91,8 @@ export type {
   AgentChannelChatRouteStandardSchemaResultSuccess,
   AgentChannelChatRouteStandardSchemaV1,
   AgentChannelChatRouteTrustedInputField,
-  AgentDiscordGatewayRouteOptions,
-  AgentTelegramPollingRouteOptions,
-} from "./server/routes.ts"
+} from "./server/chat-http-route.ts"
+export type { AgentDiscordGatewayRouteOptions, AgentTelegramPollingRouteOptions } from "./server/routes.ts"
 export type { AgentChannelWebhookRouteOptions } from "./server/route-runtime.ts"
 
 export { createAgentConsoleDelivery } from './server/console-delivery.ts'

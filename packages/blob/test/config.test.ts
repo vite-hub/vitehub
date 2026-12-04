@@ -1039,14 +1039,11 @@ describe("renamed Blob drivers", () => {
       fix: expect.stringContaining(`blob: { driver: "${renamed}" }`),
       why: expect.stringContaining(`renamed this driver to "${renamed}"`),
     })
-    // SAFETY: An app config without types passes the former driver name.
     expect(() => normalizeBlobOptions({ driver } as never, { env: {} })).toThrow(expected)
-    // SAFETY: An app config without types passes the former driver name.
     expect(() => normalizeBlobOptions({ stores: { default: { driver } } } as never, { env: {} })).toThrow(expected)
   })
 
   it("keeps the driver list for a name that was never a driver", () => {
-    // SAFETY: An app config without types passes an unknown driver name.
     expect(() => normalizeBlobOptions({ driver: "toString" } as never, { env: {} })).toThrow(expect.objectContaining({
       code: "BLOB_C0001",
       fix: expect.stringContaining("Check the spelling"),

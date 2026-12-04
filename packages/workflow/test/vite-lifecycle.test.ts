@@ -90,7 +90,6 @@ import { hubWorkflow } from "../src/vite.ts"
 
 function functionHook(hook: unknown, name: string): (...args: unknown[]) => unknown {
   if (typeof hook !== "function") throw new TypeError(`Expected ${name} hook`)
-  // SAFETY: The runtime check above proves this Vite hook is callable.
   return hook as (...args: unknown[]) => unknown
 }
 

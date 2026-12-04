@@ -4,10 +4,33 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { RuleTester } from "vite-plus/lint/plugins-dev"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
-import { readBaseline } from "../scripts/lint/comments.mjs"
-import plugin, { ratchetBaselineDir } from "../scripts/lint/ratchets.mjs"
+import plugin from "../scripts/lint/ratchets.mjs"
+
+const { longFile, ceiling, guardFile, guards, mockFile, mocks } = vi.hoisted(() => ({
+  longFile: "packages/example/src/long.ts",
+  ceiling: 1100,
+  guardFile: "packages/example/src/guards.ts",
+  guards: 2,
+  mockFile: "packages/example/test/mocks.test.ts",
+  mocks: 2,
+}))
+
+vi.mock(import("../scripts/lint/comments.mjs"), async (importOriginal) => {
+  const { basename } = await import("node:path")
+  return {
+    ...await importOriginal(),
+    readBaseline: (dir: string) => {
+      switch (basename(dir)) {
+        case "max-file-lines": return { [longFile]: ceiling }
+        case "max-vi-mocks": return { [mockFile]: mocks }
+        case "no-local-guards": return { [guardFile]: guards }
+        default: return {}
+      }
+    },
+  }
+})
 
 RuleTester.describe = describe
 RuleTester.it = it
@@ -19,13 +42,12 @@ const tests = resolve(repoRoot, "packages/example/test/index.test.ts")
 const sourceTest = resolve(repoRoot, "packages/example/src/index.test.ts")
 const script = resolve(repoRoot, "scripts/example.mjs")
 const lines = (count: number) => Array.from({ length: count }, (_, index) => `const value${index} = 1\n`).join("")
-function baselined(rule: string): [string, number] {
-  const [entry] = Object.entries(readBaseline(join(ratchetBaselineDir, rule)))
-  if (!entry) throw new Error(`scripts/lint/ratchet-baseline/${rule} lists no file`)
-  return [resolve(repoRoot, entry[0]), Number(entry[1])]
-}
-const [baselinedLong, ceiling] = baselined("max-file-lines")
-const [baselinedGuards, guards] = baselined("no-local-guards")
+const baselinedLong = resolve(repoRoot, longFile)
+const baselinedGuards = resolve(repoRoot, guardFile)
+const baselinedMocks = resolve(repoRoot, mockFile)
+const viMocks = (count: number) => Array.from({ length: count }, (_, index) => `vi.mock("./module${index}")`).join("\n")
+const vitestMock = `import { vitest } from "vitest"
+vitest.mock("./other-module")`
 const guardDefinitions = (count: number) => Array.from({ length: count }, (_, index) => `function scope${index}() { function isRecord() {} }`).join("\n")
 
 new RuleTester().run("vitehub-ratchet/max-file-lines", plugin.rules["max-file-lines"], {
@@ -107,5 +129,20 @@ new RuleTester().run("vitehub-ratchet/no-realm-probes", plugin.rules["no-realm-p
     { filename: source, code: "const { [Symbol.toStringTag]: tag } = value", errors: [{ messageId: "probe" }] },
     { filename: source, code: "const tag = Reflect.get(value, Symbol.toStringTag)", errors: [{ messageId: "probe" }] },
     { filename: windowsSource, code: "const tagged = Symbol.toStringTag in value", errors: [{ messageId: "probe" }] },
+  ],
+})
+
+new RuleTester().run("vitehub-ratchet/max-vi-mocks", plugin.rules["max-vi-mocks"], {
+  valid: [
+    { filename: tests, code: "vi.fn()\nvi.spyOn(console, \"log\")\nmock(\"./module\")" },
+    { filename: source, code: viMocks(1) },
+    { filename: resolve(repoRoot, "packages/example/test/fixtures/app/server.ts"), code: viMocks(1) },
+    { filename: baselinedMocks, code: viMocks(mocks) },
+  ],
+  invalid: [
+    { filename: tests, code: viMocks(1), errors: [{ messageId: "mock" }] },
+    { filename: tests, code: vitestMock, errors: [{ messageId: "mock" }] },
+    { filename: sourceTest, code: viMocks(1), errors: [{ messageId: "mock" }] },
+    { filename: baselinedMocks, code: `${viMocks(mocks)}\n${vitestMock}`, errors: Array.from({ length: mocks + 1 }, () => ({ messageId: "ratchet", data: { count: String(mocks + 1), allowed: String(mocks) } })) },
   ],
 })

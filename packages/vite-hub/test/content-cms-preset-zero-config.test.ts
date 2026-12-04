@@ -46,7 +46,6 @@ describe("Content cms preset with only server/content.ts and vitehub({ host })",
 
     const dev = await createServer({ ...serverBuild(root, zeroConfig()), server: { middlewareMode: true, watch: null } })
     try {
-      // SAFETY: The fixture module exports run() with the RunResult shape.
       const module = await dev.ssrLoadModule(join(root, "src/server.ts")) as { run: (id: string) => Promise<RunResult> }
       await expect(module.run("hello")).resolves.toEqual({
         after: { body: "# hello\n", data: { title: "Post hello" } },
@@ -61,7 +60,6 @@ describe("Content cms preset with only server/content.ts and vitehub({ host })",
 
     await build(serverBuild(root, zeroConfig()))
     const output = (await readdir(join(root, "dist"))).find(file => /^server\.m?js$/.test(file))!
-    // SAFETY: The built entry exports run() with the RunResult shape.
     const built = await import(pathToFileURL(join(root, "dist", output)).href) as { run: (id: string) => Promise<RunResult> }
     const result = await built.run("second")
     expect(result.after).toEqual({ body: "# second\n", data: { title: "Post second" } })

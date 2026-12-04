@@ -21,7 +21,6 @@ it("names the binding option when the Browser binding is not a Cloudflare bindin
 })
 
 it("names the engine option when the Browser engine is unknown", () => {
-  // SAFETY: JavaScript config can pass an engine that the type does not allow.
   expect(() => hubBrowser({ engine: "webkit" as "chromium" })).toThrow(expect.objectContaining({
     code: "BROWSER_B0002",
     fix: expect.stringContaining("`browser: { engine }`"),

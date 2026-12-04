@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { Minimatch } from "minimatch"
 
 import { argumentExpression, dynamic, findCalls, findProperty, objectProperties, scanModule, staticValue, walk } from "./scan-module.ts"
+import { isRecord } from "../object.ts"
 
 export function flatAgentProjectSourceRoot(handler: string, serverDir: string | undefined, projectRoot: string | undefined): string | undefined {
   if (!serverDir || !projectRoot) return
@@ -37,10 +38,6 @@ interface LiteralLocalSource {
 function stringList(value: unknown): string[] | undefined {
   if (typeof value === "string") return [value]
   if (Array.isArray(value) && value.every(item => typeof item === "string")) return value
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function literalLocalSource(input: unknown, kind?: "file" | "glob"): LiteralLocalSource | undefined {

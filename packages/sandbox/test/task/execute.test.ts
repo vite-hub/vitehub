@@ -105,7 +105,6 @@ it("extracts output from a large provider stream", () => {
 })
 
 it("enforces max output bytes for marker-delivered stream output", async () => {
-  // SAFETY: Output that arrives on a stream is checked before any Sandbox call.
   const sandbox = { provider: "vercel" } as unknown as TaskSandbox
   const output = JSON.stringify({ ok: true, result: "too large" })
   const bytes = new TextEncoder().encode(output).byteLength

@@ -1,3 +1,6 @@
+import { RateLimitedError } from "@vite-hub/forge";
+import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
+
 /** Inbox metadata that keeps quota breakers durable across restarts. */
 export interface QuotaStore {
   metaNumber(key: string): Promise<number | undefined>;
@@ -9,7 +12,7 @@ export const providerStrikesKey = "provider-quota-strikes";
 export const forgeBlockedKey = "forge-quota-blocked-until";
 
 /** The longest provider or forge cooldown. */
-export const maxQuotaCooldownMs = 60 * 60_000;
+export const maxQuotaCooldownMs: number = 60 * 60_000;
 /** A success removes a strike only this long after the last cooldown ended. */
 const strikeRecoveryMs = 30 * 60_000;
 
@@ -56,6 +59,22 @@ export function createProviderQuota(store: QuotaStore, cooldownMs: number, now: 
       return Math.min(cap, Math.max(Math.min(2, ownerLimit), Math.floor(ownerLimit / 2 ** strikeCount)));
     },
   };
+}
+
+export function isProviderRateLimit(error: unknown): boolean {
+  if (error instanceof Error && error.name === "AbortError") return false;
+  if (error instanceof RateLimitedError) return true;
+  return [error, error instanceof Error ? error.cause : undefined].some((candidate) =>
+    isRuntimeRecord(candidate) && candidate.code === "AGENT_R0726"
+      && hasRuntimeType(candidate.message, "string")
+      && /\b429\b|too many requests|rate limit|\busage limit\b/i.test(candidate.message));
+}
+
+export function isProviderFailure(error: unknown): boolean {
+  if (error instanceof Error && error.name === "AbortError") return false;
+  return isProviderRateLimit(error) || [error, error instanceof Error ? error.cause : undefined].some(candidate =>
+    isRuntimeRecord(candidate) && hasRuntimeType(candidate.message, "string")
+      && /stream disconnected before completion|stream closed before response\.completed/i.test(candidate.message));
 }
 
 /** A GitHub rate limit stops every forge request for a while. */

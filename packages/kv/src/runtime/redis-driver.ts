@@ -101,11 +101,7 @@ export default function createRedisKVDriver(options: ResolvedRedisKVStoreConfig)
         : await client.set(prefixed(key), value, "PX", ttlMilliseconds(ttl), "NX")
       return result === "OK"
     },
-    // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- This implements the caller-typed driver read, like getItem().
-    async getAndDeleteItem<T = unknown>(key: string): Promise<T | null> {
-      // SAFETY: The KV runtime decodes the stored text into the caller's type, as it does for getItem().
-      return await client.getdel(prefixed(key)) as T | null
-    },
+    getAndDeleteItem: async key => await client.getdel(prefixed(key)),
     incrementItem: async (key, ttl) => redisIncrementResult(await client.eval(redisIncrementScript, 1, prefixed(key), redisTTLSeconds(ttl))),
     deleteIfEqualsItem: async (key, expected) => Number(await client.eval(redisDeleteIfEqualsScript, 1, prefixed(key), expected)) === 1,
     listKeys,

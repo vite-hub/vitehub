@@ -1,0 +1,8 @@
+{
+  "packages/workflow/test/nitro.test.ts": 1,
+  "packages/workflow/test/openworkflow-server-worker.test.ts": 2,
+  "packages/workflow/test/runtime.test.ts": 4,
+  "packages/workflow/test/schedule-build.test.ts": 1,
+  "packages/workflow/test/vite-lifecycle.test.ts": 9,
+  "packages/workflow/test/vite-output.test.ts": 1
+}

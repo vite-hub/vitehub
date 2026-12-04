@@ -58,6 +58,7 @@ export default defineConfig({
       "src/secret.ts",
       "src/site-token.ts",
       "src/sitemap.ts",
+      "src/source-files.ts",
       "src/standard-schema.ts",
       "src/systemd.ts",
       "src/valibot.ts",

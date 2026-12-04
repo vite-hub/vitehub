@@ -1,5 +1,6 @@
 import type { AgentInput } from "./types.ts"
-import type { AgentChannelChatRouteHandler, AgentChannelChatRouteRequestOptions, AgentChannelWebhookRouteHandler } from "./server/routes.ts"
+import type { AgentChannelChatRouteHandler, AgentChannelChatRouteRequestOptions } from "./server/chat-http-route.ts"
+import type { AgentChannelWebhookRouteHandler } from "./server/routes.ts"
 import type { AgentChannelWebhookRouteOptions } from "./server/route-runtime.ts"
 
 /**

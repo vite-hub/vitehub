@@ -2,6 +2,7 @@ import { gatewayDiagnostics } from "./diagnostics.ts"
 import { aiGatewayKeyLabel, selectAiGatewayKey } from "./key-pool.ts"
 
 import type { AiGatewayApiKey, AiGatewayContext, AiGatewayDefinition, AiGatewayRoute, AiGatewaySecret, AiGatewayValue } from "./types.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 const gatewayKeys = new Set(["apiKey", "apiKeyEnv", "auth", "baseURL", "headers", "name"])
 const headerName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
@@ -64,10 +65,6 @@ export interface AiGatewayOptionalCredentials {
 }
 
 const routes: readonly AiGatewayRoute[] = ["codex", "claude-code", "gemini", "openai-compatible"]
-
-export function isRecord(value: unknown): value is Record<PropertyKey, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 function isResolver(value: unknown): boolean {
   return typeof value === "function" || (isRecord(value) && typeof value.resolve === "function")

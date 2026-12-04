@@ -58,7 +58,6 @@ function contributor(workspaces: NonNullable<WorkspaceContributingPlugin["vitehu
 function hook<T extends (...args: never[]) => unknown>(value: unknown): T {
   const handler = value && typeof value === "object" && "handler" in value ? value.handler : value
   if (typeof handler !== "function") throw new TypeError("Expected a Vite hook.")
-  // SAFETY: Each test passes the argument subset that the selected Workspace hook reads.
   return handler as T
 }
 
@@ -110,7 +109,6 @@ describe("collectWorkspaceContributions", () => {
     [{ name: "content" }, "needs `definition: { module, export? }`"],
     [{ definition: { export: "", module: "pkg/content" }, name: "content" }, "`definition.export` of Workspace \"content\" must be a non-empty string"],
   ])("rejects an invalid contribution %#", async (contribution, message) => {
-    // SAFETY: Each case passes invalid input that the collector must reject at runtime.
     const invalid = contribution as unknown as CollectedWorkspaceContribution
     await expect(collectWorkspaceContributions([contributor([invalid])], context)).rejects.toMatchObject({
       code: "WORKSPACE_B0004",

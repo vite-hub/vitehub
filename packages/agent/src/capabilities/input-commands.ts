@@ -447,7 +447,6 @@ async function runInputCommandInputHook(
   const hook = command.hooks?.["agent:input"]
   if (!hook) return
   const input = context.input.get()
-  // SAFETY: Input command parsing establishes the asserted command contract.
   await hook({
     ...context,
     args: invocation.args,
@@ -468,7 +467,6 @@ function scheduleInputCommandFinishHook(
   if (!hook) return
   context.delivery.finishEffect(async (context) => {
     const effects: AgentChannelDeliveryEffectIntent[] = []
-    // SAFETY: Input command parsing establishes the asserted command contract.
     await hook({
       ...context.event,
       args: invocation.args,
@@ -764,7 +762,6 @@ export function inputCommands(options: InputCommandsOptions): AgentCapabilityDef
         if (++runs > maxRuns) throw agentDiagnostics.AGENT_R0103({ message: "[vitehub] inputCommands exceeded the maximum command expansion depth." })
 
         const command = commands[invocation.name]!
-        // SAFETY: Input command parsing establishes the asserted command contract.
         if (!commandAllowsCurrentChannel(command, context as AgentCapabilityRuntimeContext)) {
           cursor = invocation.end
           continue
@@ -783,14 +780,12 @@ export function inputCommands(options: InputCommandsOptions): AgentCapabilityDef
         const result = await inputCommandCall(command)({
           args: invocation.args,
           command,
-          // SAFETY: Input command parsing establishes the asserted command contract.
           context: await inputCommandRuntimeContext(context as AgentCapabilityRuntimeContext),
           input,
           message: target.message,
           name: invocation.name,
           text: invocation.text,
         })
-        // SAFETY: Input command parsing establishes the asserted command contract.
         scheduleInputCommandFinishHook(command, context as AgentCapabilityRuntimeContext, invocation)
         if (result instanceof Response) return result
 
@@ -833,7 +828,6 @@ export function inputCommands(options: InputCommandsOptions): AgentCapabilityDef
           context.input.set(input)
           target = getInputCommandTarget(input)
           if (!target) return
-          // SAFETY: Input command parsing establishes the asserted command contract.
           await runInputCommandInputHook(command, context as AgentCapabilityRuntimeContext, invocation)
           cursor = replacement === invocation.text ? invocation.end : range.start
           continue
@@ -848,13 +842,11 @@ export function inputCommands(options: InputCommandsOptions): AgentCapabilityDef
           text = target.text
           if (text !== previousText) {
             updateInvocationCounts(previousText, text)
-            // SAFETY: Input command parsing establishes the asserted command contract.
             await runInputCommandInputHook(command, context as AgentCapabilityRuntimeContext, invocation)
             cursor = 0
             continue
           }
           if (changesText) {
-            // SAFETY: Input command parsing establishes the asserted command contract.
             await runInputCommandInputHook(command, context as AgentCapabilityRuntimeContext, invocation)
             cursor = invocation.end
             continue
@@ -877,7 +869,6 @@ export function inputCommands(options: InputCommandsOptions): AgentCapabilityDef
             cacheInvocationCounts(target.text, { byName, total: previousCounts.total - 1 })
           }
           text = target.text
-          // SAFETY: Input command parsing establishes the asserted command contract.
           await runInputCommandInputHook(command, context as AgentCapabilityRuntimeContext, invocation)
           input = context.input.get()
           target = getInputCommandTarget(input)
@@ -897,12 +888,10 @@ export function inputCommands(options: InputCommandsOptions): AgentCapabilityDef
         }
 
         if (text !== previousText) {
-          // SAFETY: Input command parsing establishes the asserted command contract.
           await runInputCommandInputHook(command, context as AgentCapabilityRuntimeContext, invocation)
           cursor = 0
           continue
         }
-        // SAFETY: Input command parsing establishes the asserted command contract.
         await runInputCommandInputHook(command, context as AgentCapabilityRuntimeContext, invocation)
         cursor = invocation.end
       }

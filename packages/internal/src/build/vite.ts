@@ -249,6 +249,25 @@ export const VITEHUB_APP_BASE_URL = "__vitehubAppBaseURL" as const
  * Later entries are Nuxt layers in Nuxt priority order.
  */
 export const VITEHUB_SERVER_DIRS = "__vitehubServerDirs" as const
+export const VITEHUB_NUXT_AUTH_DISCOVERY = "__vitehubNuxtAuthDiscovery" as const
+
+export interface NuxtAuthDiscovery {
+  appDir: string | undefined
+  layerAppDirs: string[]
+  layerAliases: Readonly<Record<string, string>>
+}
+
+export function resolveNuxtAuthDiscovery(options: NuxtServerDirOptions & { alias?: Record<string, string> }): NuxtAuthDiscovery {
+  const appDir = options.srcDir
+  const appRoot = options.rootDir && resolve(options.rootDir)
+  const layerAppDirs = (options._layers ?? []).flatMap((layer) => {
+    const root = layer.config?.rootDir ?? layer.cwd
+    const source = layer.config?.srcDir ?? layer.cwd ?? root
+    return source && (!root || resolve(root) !== appRoot) ? [resolve(source)] : []
+  })
+  const layerAliases = Object.fromEntries(Object.entries(options.alias ?? {}).filter(([name]) => name.startsWith("#layers/")))
+  return { appDir, layerAppDirs, layerAliases }
+}
 /**
  * Server Env declarations that ViteHub features add before `hubEnv()` builds the registry, such as the Server Env of
  * discovered Channels. The application's `env.server` wins field by field.

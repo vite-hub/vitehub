@@ -121,7 +121,6 @@ describe("Cloudflare", () => {
   })
 
   it("finds the error by its name when it comes from another bundle without `isRetryable`", async () => {
-    // SAFETY: The VM fixture creates an error from another realm, as a second copy of the package can.
     const foreign = runInNewContext("Object.assign(new Error('card declined'), { name: 'NonRetryableError' })") as Error
     const createNonRetryableError = vi.fn((error: Error) => new CloudflareNonRetryableError(error.message))
 

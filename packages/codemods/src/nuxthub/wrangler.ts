@@ -4,6 +4,7 @@ import { join } from "node:path"
 
 import type { FileEdit, FollowUp } from "../types.ts"
 import type { FeatureBindings, HubFeatures } from "./config.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 const wranglerFiles = ["wrangler.jsonc", "wrangler.json", "wrangler.toml"]
 
@@ -48,10 +49,6 @@ function stripJsonc(code: string): string {
     }
   }
   return output.replace(/,(\s*[}\]])/g, "$1")
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function bindingLine(code: string, binding: string, toml: boolean): number | undefined {

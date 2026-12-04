@@ -82,7 +82,6 @@ describe("Content cms preset on libSQL", () => {
 
     const dev = await createServer({ ...serverBuild(root, plugins(root)), server: { middlewareMode: true, watch: null } })
     try {
-      // SAFETY: The fixture module exports run() with the RunResult shape.
       const module = await dev.ssrLoadModule(join(root, "src/server.ts")) as { run: (id: string) => Promise<RunResult> }
       await expect(module.run("hello")).resolves.toEqual({
         after: { body: "# hello\n", data: { title: "Post hello" } },
@@ -99,7 +98,6 @@ describe("Content cms preset on libSQL", () => {
     // The build loaded the generated Workspace module to bundle its assets, without a Database runtime.
     expect(await readFile(join(root, ".vitehub/vite-runtime/workspace/assets/registry.mjs"), "utf8")).toContain("[\"content\"]: createWorkspaceAssets(")
     const output = (await readdir(join(root, "dist"))).find(file => /^server\.m?js$/.test(file))!
-    // SAFETY: The built entry exports run() with the RunResult shape.
     const built = await import(pathToFileURL(join(root, "dist", output)).href) as { run: (id: string) => Promise<RunResult> }
     const result = await built.run("second")
     expect(result.after).toEqual({ body: "# second\n", data: { title: "Post second" } })

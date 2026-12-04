@@ -105,6 +105,7 @@ export function discoverOperationModules(serverDirs: readonly string[]): Operati
 /** How Vite resolves the imports of an operation module: from `root`, with the aliases and tsconfig paths of the app. */
 export interface OperationModuleResolution {
   alias?: AliasOptions
+  onViteDependencies?: (files: readonly string[]) => void
   root: string
   tsconfigPaths?: boolean
 }
@@ -142,7 +143,7 @@ async function importWithVite(modules: readonly string[], resolution: OperationM
   const code = `export default await Promise.allSettled([${modules.map(module => `import(${JSON.stringify(module)})`).join(", ")}])`
   const { runnerImport } = await import("vite")
   try {
-    const { module } = await runnerImport<{ default: PromiseSettledResult<unknown>[] }>(entry, {
+    const { dependencies, module } = await runnerImport<{ default: PromiseSettledResult<unknown>[] }>(entry, {
       configFile: false,
       logLevel: "silent",
       plugins: [{
@@ -153,6 +154,7 @@ async function importWithVite(modules: readonly string[], resolution: OperationM
       resolve: { alias: resolution.alias, tsconfigPaths: resolution.tsconfigPaths },
       root: resolution.root,
     })
+    resolution.onViteDependencies?.(dependencies)
     return new Map(modules.map((name, index) => [name, module.default[index]!]))
   }
   catch (reason) {
