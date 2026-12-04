@@ -263,7 +263,8 @@ function readSqliteJsonFromEitherAdapter(value: unknown): unknown {
   const parsed: unknown = typeof value === "string" ? JSON.parse(value) : value
   if (typeof parsed !== "string") return parsed
   try {
-    return JSON.parse(parsed)
+    const legacy: unknown = JSON.parse(parsed)
+    return typeof legacy === "object" && legacy !== null ? legacy : parsed
   }
   catch {
     return parsed

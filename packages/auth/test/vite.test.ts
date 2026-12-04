@@ -921,6 +921,7 @@ describe("Auth tables in the app Database", () => {
     expect(source).toContain("export const authSqliteRelations = defineRelationsPart(authSqliteSchema, r => ({")
     expect(source).toContain("    sessions: r.many.session({ from: r.user.id, to: r.session.userId }),")
     expect(source).toContain("    user: r.one.user({ from: r.twoFactor.userId, to: r.user.id }),")
+    expect(source).toContain("    oauthClients: r.many.oauthClient({ from: r.oauthClientResource.clientId, to: r.oauthClient.clientId }),")
 
     await writeAuthDatabase(root, "authDatabase()")
     expect((await contributions(root)).tables).toMatchObject([{ definition: { module } }])

@@ -37,14 +37,16 @@ beforeAll(async () => {
 afterAll(async () => {
   client?.close()
   await rm(directory, { force: true, recursive: true })
-  await rm(projects, { force: true, recursive: true })
+  await Promise.all(roots.map(root => rm(root, { force: true, recursive: true })))
 })
 
 const projects = join(import.meta.dirname, "..", ".vitest-tmp")
+const roots: string[] = []
 
 async function generatedAuthTables(options: string): Promise<{ schema: Record<string, Table>, relations: AnyRelations }> {
   await mkdir(projects, { recursive: true })
   const root = await mkdtemp(join(projects, "auth-"))
+  roots.push(root)
   await mkdir(join(root, "server"))
   await writeFile(join(root, "server", "auth.ts"), [
     "import { admin } from 'better-auth/plugins'",
@@ -325,7 +327,7 @@ describe("authDatabase()", () => {
           password: "correct-horse-battery",
           tags: ["gamma"],
           scores: [3],
-          profile: { tier: "free" },
+          profile: "true",
         }),
         headers: { "content-type": "application/json", origin: app },
         method: "POST",
@@ -340,7 +342,7 @@ describe("authDatabase()", () => {
       }), new Request(app))
       for (const [cookie, expected] of [
         [legacyCookie, { email: "legacy@example.com", tags: ["alpha", "beta"], scores: [1, 2], profile: { tier: "pro", active: true } }],
-        [freshCookie, { email: "fresh@example.com", tags: ["gamma"], scores: [3], profile: { tier: "free" } }],
+        [freshCookie, { email: "fresh@example.com", tags: ["gamma"], scores: [3], profile: "true" }],
       ] as const) {
         const res = await upgradedJoinsAuth.handler(new Request(`${app}/api/auth/get-session`, {
           headers: { cookie, origin: app },

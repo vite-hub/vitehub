@@ -456,19 +456,21 @@ export interface AuthJoinRelation {
   to: string
 }
 
+const plural = (model: string): string => model.endsWith("s") ? model : `${model}s`
+
 /**
  * The relations of the foreign keys of `tables`, with the names that Better Auth's relations-v2 adapter reads for
- * `advanced.database.joins`. A table has a `one` relation named after each table that it references. The referenced
- * table has the reverse relation, named after the table in the plural, or in the singular when the column is unique.
+ * `advanced.database.joins`. A relation is `one` and named after its table in the singular when it joins on an `id` or
+ * a unique column. Otherwise it is `many` and named after its table in the plural.
  */
 export function authJoinRelations(tables: Readonly<Record<string, { fields: Readonly<Record<string, { references?: { model: string, field: string }, unique?: boolean }>> }>>): AuthJoinRelation[] {
   return Object.entries(tables).flatMap(([model, table]) => Object.entries(table.fields).flatMap(([field, spec]) => {
     const reference = spec.references
     if (!reference || !Object.hasOwn(tables, reference.model)) return []
-    const reverseKey = spec.unique || model.endsWith("s") ? model : `${model}s`
+    const forwardOne = reference.field === "id" || spec.unique === true
     return [
-      { model, key: reference.model, target: reference.model, many: false, from: field, to: reference.field },
-      { model: reference.model, key: reverseKey, target: model, many: !spec.unique, from: reference.field, to: field },
+      { model, key: forwardOne ? reference.model : plural(reference.model), target: reference.model, many: !forwardOne, from: field, to: reference.field },
+      { model: reference.model, key: spec.unique ? model : plural(model), target: model, many: !spec.unique, from: reference.field, to: field },
     ]
   }))
 }
