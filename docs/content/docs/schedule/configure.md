@@ -162,15 +162,16 @@ Every server checks every Schedule. While the holder keeps its lease, one server
 
 | Case | What happens |
 | --- | --- |
-| The run works for a long time | The server renews its lease every third of `leaseTtlMs`. |
+| The run works for a long time | The server renews its lease every third of `leaseTtlMs`, from the time it gets the lease until the run ends. |
 | The run ends | The server writes a done marker, `<prefix>/schedule/<run id>/done`, and frees the lease. The marker lasts for `catchUpMs` plus `leaseTtlMs` plus two minutes, so catch-up on another server does not run the occurrence again. |
 | The done marker write fails | The server reports the error and tries to extend its claim for the same time as the marker, without releasing it. If that also fails, another server can run the occurrence after the claim expires. |
-| The server loses the Database, or its event loop pauses, for longer than `leaseTtlMs` | Its lease can expire while its handler still runs. Another server can then run the same occurrence at the same time. The runtime reports renewal failures, but cannot stop the handler or undo its effects. Choose a TTL longer than expected pauses and make external effects idempotent. |
+| A server reads the done marker late | At or after `catchUpMs` plus `leaseTtlMs` plus two minutes after the scheduled minute, the marker can have expired. The server does not run the occurrence. |
+| The server loses the Database, or its event loop pauses, for two thirds of `leaseTtlMs` or longer | Its lease can expire while its handler still runs. A renewal starts a third of `leaseTtlMs` after the previous one, so a renewal that waits for the rest of the TTL comes too late. Another server can then run the same occurrence at the same time. The runtime reports renewal failures, but cannot stop the handler or undo its effects. Choose a TTL longer than one and a half times the longest expected pause, and make external effects idempotent. |
 | The lease store fails before the run starts | The server reports the error and retries at its next scan, while the occurrence is inside `catchUpMs`. |
 | The run store fails before the handler starts | No done marker is written. The occurrence can retry after the store recovers. A one-time started Schedule stays until its handler can start. |
 | A Static occurrence waits for a free worker | It can start while its scheduled minute is inside `catchUpMs` of the current minute. Older queued occurrences are dropped. With `catchUpMs: 0`, queued work can start only in its scheduled minute. |
 | The handler fails | The run is final, as on one server. No server retries it. |
-| The server stops during the run | Its lease ends after `leaseTtlMs`. Then another server runs the occurrence, unless a done marker exists. A server that found the lease held tries again until `catchUpMs` plus `leaseTtlMs` plus one minute after the scheduled minute, also with `catchUpMs: 0`. The run gets a new attempt, and the stopped attempt is marked as failed. |
+| The server stops during the run | Its lease ends after `leaseTtlMs`. Then another server runs the occurrence, unless a done marker exists. A server that found the lease held tries again until `catchUpMs` plus `leaseTtlMs` plus one minute after the scheduled minute, also with `catchUpMs: 0`. The run gets a new attempt, and the stopped attempt is marked as failed. A handler that started before the stop runs again, so an occurrence runs at least once, not exactly once. Make external effects idempotent. |
 | Every server restarts after a crash | At start, each server reads the Static Schedule runs inside `catchUpMs` that are still pending or running. It tries them like a held occurrence: one server runs each of them when the lease of the stopped server ends. |
 | A started Schedule is due | Each occurrence takes the same lease, so one server runs it. |
 | A manual run | The server that gets the request runs it once. Each manual run has its own run id. |
