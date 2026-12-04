@@ -24,6 +24,8 @@ import { createTraceEventLog, getViteHubErrorShape } from "@vite-hub/runtime"
 import { traceEventsToOpenTelemetrySpans } from "@vite-hub/runtime/internal/trace"
 import { github } from "@vite-hub/workspace"
 
+const exitAfterMinute = "setTimeout(()=>process.exit(),60000);"
+
 const providerRuntimes = vi.hoisted(() => [] as Array<Record<string, unknown>>)
 const durableProviderSessionCursors = vi.hoisted(() => new Map<string, Map<string, unknown>>())
 interface MockProviderSessionStore {
@@ -1308,8 +1310,8 @@ describe("Provider Agent Driver", () => {
     const threadId = "thread-launch-process-group"
     const heartbeatPath = join(tmpdir(), `vitehub-launch-heartbeat-${crypto.randomUUID()}`)
     const wrapperPidPath = join(tmpdir(), `vitehub-launch-wrapper-${crypto.randomUUID()}`)
-    const descendant = `const{writeFileSync}=require("node:fs");process.on("SIGTERM",()=>{});setInterval(()=>writeFileSync(process.argv[1],String(Date.now())),20)`
-    const wrapper = `const{spawn}=require("node:child_process");const{writeFileSync}=require("node:fs");writeFileSync(process.env.WRAPPER_PID_PATH,String(process.pid));spawn(process.execPath,["-e",${JSON.stringify(descendant)},process.env.HEARTBEAT_PATH],{stdio:"ignore"});process.on("SIGTERM",()=>process.exit(0));setInterval(()=>{},1000)`
+    const descendant = `const{writeFileSync}=require("node:fs");process.on("SIGTERM",()=>{});${exitAfterMinute}setInterval(()=>writeFileSync(process.argv[1],String(Date.now())),20)`
+    const wrapper = `const{spawn}=require("node:child_process");const{writeFileSync}=require("node:fs");writeFileSync(process.env.WRAPPER_PID_PATH,String(process.pid));spawn(process.execPath,["-e",${JSON.stringify(descendant)},process.env.HEARTBEAT_PATH],{stdio:"ignore"});process.on("SIGTERM",()=>process.exit(0));${exitAfterMinute}setInterval(()=>{},1000)`
     let wrapperPid: number | undefined
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
       async onStartSession() {
@@ -5835,7 +5837,7 @@ cli_auth_credentials_store = "keyring"
       async onSendTurn() {
         const controller = new AbortController()
         const startedAt = performance.now()
-        const execution = host!.exec(process.execPath, ["-e", "const{spawn}=require('node:child_process');spawn(process.execPath,['-e',\"process.on('SIGTERM',()=>{});setInterval(()=>{},1000)\"],{stdio:'ignore'});process.on('SIGTERM',()=>process.exit(0));setInterval(()=>{},1000)"], { signal: controller.signal })
+        const execution = host!.exec(process.execPath, ["-e", `const{spawn}=require('node:child_process');spawn(process.execPath,['-e',"process.on('SIGTERM',()=>{});${exitAfterMinute}setInterval(()=>{},1000)"],{stdio:'ignore'});process.on('SIGTERM',()=>process.exit(0));${exitAfterMinute}setInterval(()=>{},1000)`], { signal: controller.signal })
         setTimeout(() => controller.abort(), 50)
         await expect(execution).rejects.toMatchObject({ name: "AbortError" })
         expect(performance.now() - startedAt).toBeGreaterThanOrEqual(250)
@@ -5869,7 +5871,7 @@ cli_auth_credentials_store = "keyring"
 
   it("reaps Workspace process groups after successful commands", async () => {
     const heartbeatFile = `/tmp/vitehub-provider-success-descendant-${crypto.randomUUID()}`
-    const descendant = `const fs=require('node:fs');const file=${JSON.stringify(heartbeatFile)};process.on('SIGTERM',()=>{});setInterval(()=>fs.writeFileSync(file,String(Date.now())),20)`
+    const descendant = `const fs=require('node:fs');const file=${JSON.stringify(heartbeatFile)};process.on('SIGTERM',()=>{});${exitAfterMinute}setInterval(()=>fs.writeFileSync(file,String(Date.now())),20)`
     const command = `const{spawn}=require('node:child_process');const{existsSync}=require('node:fs');spawn(process.execPath,['-e',${JSON.stringify(descendant)}],{stdio:['ignore','inherit','inherit']}).unref();const wait=()=>existsSync(${JSON.stringify(heartbeatFile)})?process.exit(0):setTimeout(wait,5);wait()`
 
     await expect(localWorkspaceHost().exec(process.execPath, ["-e", command])).resolves.toMatchObject({ code: 0 })
@@ -5957,7 +5959,7 @@ cli_auth_credentials_store = "keyring"
       import { setTimeout as delay } from 'node:timers/promises'
       import { localWorkspaceHost } from './src/provider-agent.ts'
       const controller = new AbortController()
-      localWorkspaceHost().exec(process.execPath, ['-e', "const{spawn}=require('node:child_process');spawn(process.execPath,['-e',\\"const{writeFileSync}=require('node:fs');process.on('SIGTERM',()=>{});setInterval(()=>writeFileSync(process.argv[1],String(Date.now())),20)\\",process.argv[1]],{stdio:'ignore'});process.on('SIGTERM',()=>process.exit(0));setInterval(()=>{},1000)", process.env.HEARTBEAT_FILE], { signal: controller.signal })
+      localWorkspaceHost().exec(process.execPath, ['-e', "const{spawn}=require('node:child_process');spawn(process.execPath,['-e',\\"const{writeFileSync}=require('node:fs');process.on('SIGTERM',()=>{});${exitAfterMinute}setInterval(()=>writeFileSync(process.argv[1],String(Date.now())),20)\\",process.argv[1]],{stdio:'ignore'});process.on('SIGTERM',()=>process.exit(0));${exitAfterMinute}setInterval(()=>{},1000)", process.env.HEARTBEAT_FILE], { signal: controller.signal })
         .then(() => { throw new Error('expected abort') }, async () => {
           const stoppedAt = readFileSync(process.env.HEARTBEAT_FILE, 'utf8')
           await delay(100)

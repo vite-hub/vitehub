@@ -179,6 +179,150 @@ describe("nuxthub", () => {
     expect(run.result.followUps).toContainEqual({ file: definition, message: `${definition} already exists, so the codemod did not move the schema in server/db/schema.ts. Add its tables to this Definition by hand.` })
   })
 
+  it("moves hub under Nuxt environment keys to vitehub and names what it cannot move", async () => {
+    const directory = await app("env-overrides", {
+      "nuxt.config.ts": [
+        "const shared = { kv: true }",
+        "export default defineNuxtConfig({",
+        "  modules: ['@nuxthub/core'],",
+        "  hub: {",
+        "    blob: true,",
+        "    db: 'postgresql',",
+        "  },",
+        "  $production: {",
+        "    hub: {",
+        "      blob: {",
+        "        driver: 'cloudflare-r2',",
+        "        binding: 'BLOB',",
+        "        bucketName: 'my-bucket',",
+        "      },",
+        "      db: {",
+        "        dialect: 'postgresql',",
+        "        connection: {",
+        "          hyperdriveId: '00000000000000000000000000000000',",
+        "        },",
+        "      },",
+        "    },",
+        "  },",
+        "  $development: { hub: { blob: false, kv: true, db: 'sqlite', dir: '.hub' } },",
+        "  $test: { hub: shared },",
+        "  $env: {",
+        "    staging: { hub: { kv: true }, vitehub: { host: 'node' } },",
+        "    preview: { hub: { db: true } },",
+        "  },",
+        "})",
+        "",
+      ].join("\n"),
+      "package.json": JSON.stringify({ dependencies: { "@nuxthub/core": "^0.10.0", "nuxt": "npm:nuxt-nightly@5x" } }, null, 2),
+    })
+    const { result } = await runCodemod("nuxthub", { cwd: directory, dryRun: true })
+    expect(result.edits.find(edit => edit.path === "nuxt.config.ts")?.after).toBe([
+      "const shared = { kv: true }",
+      "export default defineNuxtConfig({",
+      "  modules: ['vite-hub/nuxt'],",
+      "  vitehub: {",
+      "    host: 'node',",
+      "    database: true,",
+      "    blob: true,",
+      "  },",
+      "  $production: {",
+      "    vitehub: {",
+      "      database: true,",
+      "      blob: true,",
+      "    },",
+      "  },",
+      "  $development: { vitehub: {",
+      "    database: true,",
+      "    kv: true,",
+      "    blob: false",
+      "  } },",
+      "  $test: { hub: shared },",
+      "  $env: {",
+      "    staging: { hub: { kv: true }, vitehub: { host: 'node' } },",
+      "    preview: { vitehub: {",
+      "      database: true",
+      "    } },",
+      "  },",
+      "})",
+      "",
+    ].join("\n"))
+    expect(result.followUps.filter(followUp => followUp.file === "nuxt.config.ts" && followUp.message.startsWith("$")).map(followUp => [followUp.line, followUp.message])).toEqual([
+      [12, "$production.hub.blob was { driver: 'cloudflare-r2', binding: 'BLOB', bucketName: 'my-bucket', }. The codemod set blob: true, which uses the default driver of the host. NuxtHub and ViteHub name drivers differently, so set the driver options under vitehub.blob by hand. See https://vitehub.dev/docs/blob."],
+      [11, "$production.hub.db also set connection: { hyperdriveId: '00000000000000000000000000000000', }. ViteHub reads the connection, the Cloudflare binding, and the Drizzle options from server/databases/default/index.ts, which is the same in every environment. Move them there by hand. See https://vitehub.dev/docs/database/configure."],
+      [15, "$development.hub.dir set the local data folder. ViteHub keeps local data in .vitehub/data/. Set dataDir under vitehub to keep another folder. The codemod dropped it."],
+      [16, "$development.hub.db uses sqlite, but the codemod selected postgresql for the shared Database Definition (server/databases/default/index.ts). Set the dialect and the connection for $development there by hand before deploying. See https://vitehub.dev/docs/database/configure."],
+      [20, "$test.hub is still in nuxt.config.ts, because it is an expression. ViteHub does not read it. Move its options to $test.vitehub by hand, as the codemod did for hub."],
+      [22, "$env.staging.hub is still in nuxt.config.ts, because $env.staging has vitehub too. ViteHub does not read it. Move its options to $env.staging.vitehub by hand, as the codemod did for hub."],
+    ])
+    expect(JSON.parse(result.edits.find(edit => edit.path === "package.json")!.after!).dependencies).toHaveProperty("@vite-hub/kv")
+  })
+
+  it("reports dialect conflicts when the shared database is selected from an environment", async () => {
+    const directory = await app("env-dialects", {
+      "nuxt.config.ts": [
+        "export default defineNuxtConfig({",
+        "  modules: ['@nuxthub/core'],",
+        "  $development: { hub: { db: 'sqlite' } },",
+        "  $production: { hub: { db: 'postgresql' } },",
+        "  $env: { preview: { hub: { db: 'postgresql' } } },",
+        "})",
+      ].join("\n"),
+    })
+    const { result } = await runCodemod("nuxthub", { cwd: directory, dryRun: true })
+    const conflicts = result.followUps.filter(note => note.message.includes("selected sqlite"))
+    expect(conflicts).toEqual([
+      expect.objectContaining({ file: "nuxt.config.ts", line: 7, message: expect.stringContaining("$production.hub.db uses postgresql") }),
+      expect.objectContaining({ file: "nuxt.config.ts", line: 10, message: expect.stringContaining("$env.preview.hub.db uses postgresql") }),
+    ])
+  })
+
+  it("warns when environment KV may need Redis before deploying", async () => {
+    const directory = await app("env-redis", {
+      "nuxt.config.ts": "export default defineNuxtConfig({ modules: ['@nuxthub/core'], $production: { hub: { kv: true } }, $test: { hub: { kv: false } } })\n",
+      ".env": "REDIS_URL=redis://localhost:6379\n",
+    })
+    const { result } = await runCodemod("nuxthub", { cwd: directory, dryRun: true })
+    const notes = result.followUps.filter(note => note.message.includes("REDIS_URL"))
+    expect(notes).toEqual([expect.objectContaining({
+      file: "nuxt.config.ts",
+      line: expect.any(Number),
+      message: expect.stringMatching(/\$production\.hub\.kv.*\.env.*REDIS_URL.*\$production\.vitehub\.kv.*driver: 'redis'/),
+    })])
+  })
+
+  it("leaves opaque environment settings alone and reports where to check for legacy hub options", async () => {
+    const directory = await app("opaque-env", {
+      "nuxt.config.ts": [
+        "const production = { hub: { kv: true } }",
+        "const shared = { vitehub: { host: 'cloudflare' } }",
+        "export default defineNuxtConfig({",
+        "  modules: ['@nuxthub/core'],",
+        "  $production: production,",
+        "  $development: { ...shared, hub: { kv: true } },",
+        "  $test: { [key]: shared, hub: { blob: true } },",
+        "  $env: { staging: production, ...otherEnvironments, preview: { hub: { cache: true } } },",
+        "})",
+      ].join("\n"),
+    })
+    const { result } = await runCodemod("nuxthub", { cwd: directory, dryRun: true })
+    const config = result.edits.find(edit => edit.path === "nuxt.config.ts")!.after!
+    expect(config).toContain("$development: { ...shared, hub: { kv: true } }")
+    expect(config).toContain("$test: { [key]: shared, hub: { blob: true } }")
+    expect(config).toContain("preview: { vitehub: {")
+    const notes = result.followUps.filter(note => note.file === "nuxt.config.ts" && note.message.startsWith("$"))
+    expect(notes.map(note => [note.line, note.message.split(" ")[0]])).toEqual([
+      [5, "$production"], [6, "$development.hub"], [7, "$test.hub"], [8, "$env.staging"], [8, "$env"],
+    ])
+  })
+
+  it("reports an expression-valued $env map", async () => {
+    const directory = await app("opaque-env-map", {
+      "nuxt.config.ts": "export default defineNuxtConfig({ modules: ['@nuxthub/core'], $env: environments })\n",
+    })
+    const { result } = await runCodemod("nuxthub", { cwd: directory, dryRun: true })
+    expect(result.followUps).toContainEqual(expect.objectContaining({ file: "nuxt.config.ts", line: 3, message: expect.stringMatching(/^\$env .*hub/) }))
+  })
+
   it("rewrites the statement and async return forms of KV and Blob calls", async () => {
     const directory = await app("calls", {
       "nuxt.config.ts": "export default defineNuxtConfig({ modules: ['@nuxthub/core'], hub: { kv: true, blob: true } })\n",
@@ -458,6 +602,27 @@ describe("nuxthub", () => {
       expect(report).toContain("migrateOnStart: false")
     })
 
+    it("keeps Postgres migration history and reports environment-specific migration options", async () => {
+      const result = await migrate("postgres-environment-history", {
+        "nuxt.config.ts": [
+          "export default defineNuxtConfig({",
+          "  modules: ['@nuxthub/core'],",
+          "  hub: { db: { dialect: 'postgresql', migrationsSchema: 'local_history' } },",
+          "  $production: { hub: { db: { migrationsSchema: 'production_history', migrationsDirs: ['server/db/prod/'] } } },",
+          "})",
+        ].join("\n"),
+        "server/db/schema.ts": "export const tables = {}\n",
+        "server/db/migrations/postgresql/0000_init.sql": "SELECT 1;\n",
+      })
+      expect(definitionOf(result)).toContain('migrationsSchema: "local_history"')
+      expect(result.edits).toContainEqual(expect.objectContaining({ path: "server/databases/default/migrations/0000_init.sql", after: "SELECT 1;\n" }))
+      expect(messages(result)).toEqual(expect.arrayContaining([
+        expect.stringMatching(/\$production\.hub\.db\.migrationsSchema.*production_history.*_hub_migrations/),
+        expect.stringMatching(/\$production\.hub\.db\.migrationsDirs.*server\/db\/prod\//),
+        expect.stringMatching(/environment override.*replace true with \{ migrateOnStart: false \}/),
+      ]))
+    })
+
     it("keeps NuxtHub's Postgres migrations with the names that _hub_migrations lists", async () => {
       const result = await migrate("postgres-history", {
         "nuxt.config.ts": nuxtConfig("'postgresql'"),
@@ -599,6 +764,37 @@ describe("nuxthub", () => {
         ["base/server/db/schema/users.ts", " base/server/db/schema/users.ts"],
       ])
       expect(layers[0]?.message).toContain("layers/blog/server/databases/default.ts")
+    })
+
+    it("reports the schema and the NuxtHub imports of a layer that extends names by package", async () => {
+      const layer = {
+        "package.json": JSON.stringify({ name: "@acme/layer", main: "./nuxt.config.ts" }),
+        "nuxt.config.ts": "export default defineNuxtConfig({})\n",
+        "server/db/schema.ts": "export const notes = 1\n",
+        "server/api/notes.get.ts": "// The notes route.\nimport { db, schema } from '@nuxthub/db'\n",
+      }
+      const at = (directory: string) => Object.fromEntries(Object.entries(layer).map(([file, code]) => [`${directory}/${file}`, code]))
+      const root = await app("package-layers", {
+        "pnpm-workspace.yaml": "packages:\n  - apps/*\n  - packages/*\n",
+        "apps/web/nuxt.config.ts": "export default defineNuxtConfig({\n  extends: ['@acme/layer', ['@acme/installed', {}], '@acme/missing'],\n  modules: ['@nuxthub/core'],\n  hub: { db: 'sqlite' },\n})\n",
+        "apps/web/package.json": JSON.stringify({ dependencies: { "@nuxthub/core": "0.10.13" } }),
+        ...at("packages/layer"),
+        ...Object.fromEntries(Object.entries(at("apps/web/node_modules/@acme/installed")).map(([file, code]) => [file, code.replace("@acme/layer", "@acme/installed")])),
+      })
+      const cwd = join(root, "apps/web")
+      const expected = [
+        ["../../packages/layer/server/db/schema.ts", undefined, "NuxtHub merged the schema of the layer @acme/layer"],
+        ["../../packages/layer/server/api/notes.get.ts", 2, "The layer @acme/layer uses \"@nuxthub/db\" here"],
+        ["node_modules/@acme/installed/server/db/schema.ts", undefined, "NuxtHub merged the schema of the layer @acme/installed"],
+        ["node_modules/@acme/installed/server/api/notes.get.ts", 2, "The layer @acme/installed uses \"@nuxthub/db\" here"],
+        ["nuxt.config.ts", 2, "The codemod could not find the layer @acme/missing on disk"],
+      ]
+      const found = (followUps: Array<{ file?: string, line?: number, message: string }>) => expected.map(([file, line, message]) => followUps.some(followUp => followUp.file === file && followUp.line === line && followUp.message.startsWith(String(message))))
+      const { result } = await runCodemod("nuxthub", { cwd, dryRun: true })
+      expect(found(result.followUps)).toEqual(expected.map(() => true))
+      expect(result.followUps.find(followUp => followUp.file === expected[0]![0])?.message).toContain("../../packages/layer/server/databases/default.ts")
+      const migration = await runMigration({ cwd, dryRun: true })
+      expect(found(migration.steps.flatMap(step => step.result?.followUps ?? []))).toEqual(expected.map(() => true))
     })
 
     it("reports where callbacks and the Drizzle casing", async () => {

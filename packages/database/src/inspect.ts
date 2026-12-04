@@ -69,8 +69,10 @@ function describeContributedMigrations(contribution: ResolvedDatabaseMigrations,
 
 /** Where a Postgres Database runs in development and `vitehub database migrate` when it has no server. */
 function describePostgresDevelopment(handler: string, name: string): string {
-  return readDatabaseDefinitionDriver(handler) === "pglite"
-    ? `PGlite in \`${localPgliteDir(name)}\`, because the Definition sets \`driver: "pglite"\`. A production build fails.`
+  const driver = readDatabaseDefinitionDriver(handler)
+  if (driver === "pglite") return `PGlite in \`${localPgliteDir(name)}\`, because the Definition sets \`driver: "pglite"\`. A production build fails.`
+  return driver
+    ? `A Postgres server, because the Definition sets \`driver: "${driver}"\`. It needs \`connection.url\` or the PG* variables.`
     : `PGlite in \`${localPgliteDir(name)}\` when there is no \`connection.url\` and no PG* variable.`
 }
 
