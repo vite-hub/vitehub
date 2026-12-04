@@ -91,17 +91,24 @@ function snapshotBoxedValue(value: object, tag: string, seen: WeakMap<object, un
   return snapshot
 }
 
-function viewBytes(view: ArrayBufferView): Uint8Array {
-  return new Uint8Array(view.buffer, view.byteOffset, view.byteLength)
+function viewBytes(view: ArrayBufferView): Uint8Array | undefined {
+  try {
+    return new Uint8Array(view.buffer, view.byteOffset, view.byteLength)
+  }
+  catch (error) {
+    if (!(error instanceof TypeError)) throw error
+    return undefined
+  }
 }
 
 class ViewSnapshot {
   readonly prototype: unknown
-  readonly bytes: Uint8Array
+  readonly bytes: Uint8Array | undefined
 
   constructor(view: ArrayBufferView) {
     this.prototype = Object.getPrototypeOf(view)
-    this.bytes = new Uint8Array(viewBytes(view))
+    const bytes = viewBytes(view)
+    this.bytes = bytes && new Uint8Array(bytes)
   }
 }
 
@@ -237,9 +244,10 @@ export function capabilityDataEqual(left: unknown, right: unknown, seen = new We
   if (Object.is(left, right)) return true
   if (!left || !right || typeof left !== "object" || typeof right !== "object") return false
   if (right instanceof ViewSnapshot) {
-    return ArrayBuffer.isView(left)
-      && Object.getPrototypeOf(left) === right.prototype
-      && equalBytes(viewBytes(left), right.bytes)
+    if (!ArrayBuffer.isView(left) || Object.getPrototypeOf(left) !== right.prototype) return false
+    const bytes = viewBytes(left)
+    if (!bytes || !right.bytes) return bytes === right.bytes
+    return equalBytes(bytes, right.bytes)
   }
   if (ArrayBuffer.isView(left)) return false
   const matched = seen.get(left)

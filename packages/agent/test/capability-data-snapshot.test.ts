@@ -66,4 +66,15 @@ describe("capability data snapshots", () => {
     new Uint8Array(buffer)[1] = 9
     expect(capabilityDataEqual(value, snapshot)).toBe(false)
   })
+
+  it.each([Uint8Array, DataView])("tracks detachment of a %s even with no visible bytes", (View) => {
+    const buffer = new ArrayBuffer(0)
+    const view = new View(buffer)
+    const snapshot = snapshotCapabilityData(view)
+
+    structuredClone(buffer, { transfer: [buffer] })
+
+    expect(capabilityDataEqual(view, snapshot)).toBe(false)
+    expect(capabilityDataEqual(view, snapshotCapabilityData(view))).toBe(true)
+  })
 })
