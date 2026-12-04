@@ -53,6 +53,7 @@ const readSize = toFetchHandler(async (req: IncomingMessage, res: ServerResponse
   if (req.url === "/own") res.setHeader("X-Frame-Options", "DENY")
   if (req.url === "/own-head") res.writeHead(200, { "x-frame-options": "DENY" })
   if (req.url === "/own-append") res.appendHeader("X-Frame-Options", "DENY")
+  if (req.url === "/write-header") Reflect.apply(Reflect.get(res, "writeHeader"), res, [200])
   res.end(req.url === "/signal" ? String(req.signal.aborted || req.socket.listenerCount("close")) : JSON.stringify({ size }))
 })
 
@@ -63,6 +64,7 @@ describe("native Node security", () => {
       expect(small.status).toBe(200)
       expect(JSON.parse(small.body)).toEqual({ size: 8 })
       expect(small.headers["x-frame-options"]).toBe("SAMEORIGIN")
+      expect((await send("/write-header", { method: "POST", body: "x".repeat(8), length })).headers["x-frame-options"]).toBe("SAMEORIGIN")
       for (const path of ["/own", "/own-head", "/own-append"]) {
         expect((await send(path, { method: "POST", body: "x".repeat(8), length })).headers["x-frame-options"]).toBe("DENY")
       }

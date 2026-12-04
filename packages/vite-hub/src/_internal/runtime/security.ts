@@ -122,7 +122,7 @@ export function installSecurity(nitroApp: NitroAppLike, policy: SecurityPolicy):
     const node = source.runtime?.node
     const live = node?.res
     if (live && headers.length > 0) {
-      // Add the defaults that are still missing when the headers are sent, so a route can set, append, or remove them first.
+      // Add missing defaults when the headers are sent, also via `writeHeader()`, so a route can set or remove them first.
       const writeHead = live.writeHead
       live.writeHead = function (...args: unknown[]) {
         for (const [name, value] of headers) {
@@ -130,6 +130,7 @@ export function installSecurity(nitroApp: NitroAppLike, policy: SecurityPolicy):
         }
         return Reflect.apply(writeHead, this, args)
       }
+      if ("writeHeader" in live) Object.assign(live, { writeHeader: live.writeHead })
     }
     let input = request
     if (maxBodySize !== undefined) {
