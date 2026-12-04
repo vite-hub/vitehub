@@ -19,7 +19,7 @@ export interface PostgresAgentInvocationTables {
  * `invocations: 'database'` for you. Call this function yourself only for another `tablePrefix`.
  *
  * - `invocations` keeps one row per Invocation: the record and its summary as JSON text, the columns that lists filter
- *   on, and the claim of the run that owns the Invocation.
+ *   on, the claim of the run that owns the Invocation, and the claim ids that another claim replaced.
  * - `observations` keeps the observations that a running Invocation appends, one row each. The terminal update moves
  *   them into the record.
  */
@@ -41,6 +41,7 @@ export function postgresAgentInvocationTables(options: { tablePrefix?: string } 
     claimId: text("claim_id"),
     claimToken: text("claim_token"),
     claimExpiresAt: timestamp("claim_expires_at", { withTimezone: true, mode: "string" }),
+    supersededClaimIds: jsonb("superseded_claim_ids").$type<string[]>().notNull().default([]),
   }, table => [
     index(`${names.invocations}_status_sequence`).on(table.status, table.sequence.desc()),
     index(`${names.invocations}_status_updated_at`).on(table.status, table.updatedAt),

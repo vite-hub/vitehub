@@ -17,9 +17,10 @@ const surfaces = [
 ]
 
 const allowed = [
-  "packages/ui/theme.css",
+  "packages/docs/runtime/theme/vitehub.css",
+  "packages/vite-hub/src/console/runtime/client/theme.css",
   "packages/kit/src/styles/tokens.css",
-  "packages/ui/src/theme.ts",
+  "packages/docs/src/vitehub-theme.ts",
   "packages/docs/runtime/app/components/OgImage/",
   "packages/vite-hub/src/console/runtime/components/invocation/internal/brand-icons.ts",
   "packages/vite-hub/src/console/standalone-page.ts",
@@ -49,7 +50,6 @@ const rules: Array<{ rule: string, pattern: RegExp }> = [
 
 const motionSurfaces = [
   ...surfaces,
-  "packages/ui/theme.css",
   "packages/ui/comment-marks.css",
   "packages/kit/src",
   "packages/internal/src/runtime",

@@ -78,6 +78,22 @@ export function d1AgentInvocationSchema(options: Pick<D1AgentInvocationStoreOpti
     `CREATE INDEX IF NOT EXISTS ${table}_status_sequence ON ${table} (status, sequence DESC)`,
     `CREATE INDEX IF NOT EXISTS ${table}_status_updated_at ON ${table} (status, updated_at)`,
     `CREATE INDEX IF NOT EXISTS ${table}_agent_name_sequence ON ${table} (agent_name, sequence DESC)`,
+    `CREATE TABLE IF NOT EXISTS ${table}_superseded_claims (
+      id TEXT NOT NULL,
+      claim_id TEXT NOT NULL,
+      PRIMARY KEY (id, claim_id)
+    )`,
+    `CREATE TRIGGER IF NOT EXISTS ${table}_supersede_claim
+      AFTER UPDATE OF claim_id ON ${table}
+      WHEN OLD.claim_id IS NOT NULL AND NEW.claim_id IS NOT NULL AND OLD.claim_id <> NEW.claim_id
+      BEGIN
+        INSERT OR IGNORE INTO ${table}_superseded_claims (id, claim_id) VALUES (OLD.id, OLD.claim_id);
+      END`,
+    `CREATE TRIGGER IF NOT EXISTS ${table}_superseded_claims_delete
+      AFTER DELETE ON ${table}
+      BEGIN
+        DELETE FROM ${table}_superseded_claims WHERE id = OLD.id;
+      END`,
   ]
 }
 
@@ -221,10 +237,11 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
       const expectedTraceId = claimOptions?.expectedTraceId ?? null
       const expectedCursor = claimOptions?.expectedCursor === undefined ? null : Number(claimOptions.expectedCursor)
       const result = await db.prepare(`UPDATE ${table} SET revision = revision + 1, claim_id = ?, claim_token = ?, claim_expires_at = ${clock} + ?
-        WHERE id = ? AND (? IS NULL OR sequence = ?) AND (? IS NULL OR json_extract(record, '$.traceId') = ?) AND (claim_id IS NULL
+        WHERE id = ? AND (? IS NULL OR sequence = ?) AND (? IS NULL OR json_extract(record, '$.traceId') = ?)
+          AND NOT EXISTS (SELECT 1 FROM ${table}_superseded_claims WHERE id = ? AND claim_id = ?) AND (claim_id IS NULL
           OR (? IS NOT NULL AND claim_id IN (SELECT value FROM json_each(?)))
           OR (? IS NULL AND (? = 1 OR claim_id = ? OR claim_expires_at <= ${clock} OR (? IS NOT NULL AND claim_token = ?))))`)
-        .bind(claimId, crypto.randomUUID(), leaseMs, id, expectedCursor, expectedCursor, expectedTraceId, expectedTraceId, expectedClaimIds, expectedClaimIds, expectedClaimIds, claimOptions?.replaceExisting ? 1 : 0, claimId, claimOptions?.replaceClaimToken ?? null, claimOptions?.replaceClaimToken ?? null).all()
+        .bind(claimId, crypto.randomUUID(), leaseMs, id, expectedCursor, expectedCursor, expectedTraceId, expectedTraceId, id, claimId, expectedClaimIds, expectedClaimIds, expectedClaimIds, claimOptions?.replaceExisting ? 1 : 0, claimId, claimOptions?.replaceClaimToken ?? null, claimOptions?.replaceClaimToken ?? null).all()
       return result.meta.changes > 0
     },
     async getClaimToken(id) {

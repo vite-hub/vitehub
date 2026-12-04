@@ -9,7 +9,7 @@ import vue from "@vitejs/plugin-vue"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
 
-import { vitehubTheme } from "../../src/theme.ts"
+import { vitehubTheme } from "../../../docs/src/vitehub-theme.ts"
 import { registrySourceStyles } from "../../registry/source-styles.ts"
 
 const root = fileURLToPath(new URL("./motion/", import.meta.url))
@@ -113,6 +113,30 @@ describe("the stack of a comment box", () => {
       await context.close()
     }
   })
+  test("Escape closes the preview and returns to its thumbnail, and the next Escape folds the stack", async () => {
+    const { context, errors, page } = await open()
+    try {
+      await pick(page, 0, 2)
+      const stack = page.locator("[data-slot=comment-image-stack]")
+      const toggle = page.locator("[data-slot=comment-image-stack-toggle]")
+      await toggle.click()
+      await page.waitForTimeout(500)
+      const thumbnail = page.locator("[data-slot=comment-image-stack-card]:not([data-motion-ghost]) .vh-image-preview").first()
+      await thumbnail.click()
+      await page.waitForSelector(".vh-image-dialog")
+      await page.keyboard.press("Escape")
+      await page.waitForSelector(".vh-image-dialog", { state: "detached" })
+      assert.equal(await stack.getAttribute("data-fanned"), "true")
+      assert.equal(await thumbnail.evaluate(button => button.matches(":focus")), true)
+      await page.keyboard.press("Escape")
+      assert.equal(await stack.getAttribute("data-fanned"), null)
+      assert.equal(await toggle.evaluate(button => button.matches(":focus")), true)
+      assert.deepEqual(errors, [])
+    } finally {
+      await context.close()
+    }
+  })
+
   test("a picked picture comes out of the attach button into the stack, and the count rolls", async () => {
     const { context, errors, page } = await open()
     await pick(page, 0, 1)
@@ -186,6 +210,33 @@ describe("the stack of a comment box", () => {
 })
 
 describe("the mosaic of a message", () => {
+  test("the preview centers on the page and its scrim covers the viewport, with no kit scope root", async () => {
+    const { context, page } = await open("?thread")
+    try {
+      await page.evaluate(() => window.reduce(true))
+      await page.getByRole("button", { name: "Preview Screenshot 1.png" }).click()
+      await page.waitForSelector(".vh-image-dialog .vh-image-dialog__image")
+      const { dialog, overlay, scoped, view } = await page.evaluate(() => {
+        const box = (selector) => {
+          const { height, width, x, y } = document.querySelector(selector).getBoundingClientRect()
+          return { height, width, x, y }
+        }
+        return {
+          dialog: box(".vh-image-dialog"),
+          overlay: box(".vh-image-overlay"),
+          scoped: document.querySelector(".ui-sdk") !== null,
+          view: { height: innerHeight, width: innerWidth },
+        }
+      })
+      assert.equal(scoped, false)
+      assert.deepEqual(overlay, { ...view, x: 0, y: 0 })
+      assert.ok(Math.abs(dialog.x + dialog.width / 2 - view.width / 2) < 2, `the dialog is at ${dialog.x}, ${dialog.width} wide`)
+      assert.ok(Math.abs(dialog.y + dialog.height / 2 - view.height / 2) < 2, `the dialog is at ${dialog.y}, ${dialog.height} high`)
+    } finally {
+      await context.close()
+    }
+  })
+
   test("a dismissible thread keeps its gallery controls inside, but still closes on outside clicks", async () => {
     const { context, page } = await open("?thread")
     try {

@@ -1,6 +1,6 @@
 /*
  * The docs design, after the comark-ui site: column widths, a faint grain on the page, prose, highlighted code, and the
- * search modal. Colors, radii, fonts, and focus come from the ViteHub design system (`@vite-hub/ui/theme.css`), which
+ * search modal. Colors, radii, fonts, and focus come from the ViteHub design system (`vitehub.css`), which
  * the module scopes to `.vh-docs` before this file, so comark-ui's blocks, which read the Nuxt UI variables, follow along.
  */
 

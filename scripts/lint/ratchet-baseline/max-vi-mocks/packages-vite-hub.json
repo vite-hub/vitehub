@@ -56,7 +56,7 @@
   "packages/vite-hub/test/console-page-tool.test.ts": 1,
   "packages/vite-hub/test/console-prompts.test.ts": 1,
   "packages/vite-hub/test/console-rail-icons.test.ts": 5,
-  "packages/vite-hub/test/console-rail-shortcuts.test.ts": 5,
+  "packages/vite-hub/test/console-rail-shortcuts.test.ts": 6,
   "packages/vite-hub/test/console-rate-limit-reset.test.ts": 1,
   "packages/vite-hub/test/console-realtime-app.test.ts": 1,
   "packages/vite-hub/test/console-schedule-result.test.ts": 4,

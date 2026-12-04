@@ -16,7 +16,7 @@ function fontFace(family: string, file: string, range: string): string {
 
 /**
  * The look of the Console sign-in page (console-project-gate.vue): Geist, the theme's page and text tokens, a column
- * pinned near the top, 40px buttons, and the theme's blue focus ring. The token values match `@vite-hub/ui/theme.css`.
+ * pinned near the top, 40px buttons, and the theme's blue focus ring. The token values match `@vite-hub/kit/styles/tokens.css`.
  */
 export const standalonePageStyles = `
 ${fontFace("Geist Variable", "geist/geist-latin-wght-normal.woff2", latin)}

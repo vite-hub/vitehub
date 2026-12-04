@@ -1,4 +1,4 @@
-import nuxtUI from "@nuxt/ui/vite"
+import tailwindcss from "@tailwindcss/vite"
 import ui from "@vite-hub/ui/vite"
 import vue from "@vitejs/plugin-vue"
 import { resolve } from "node:path"
@@ -8,7 +8,7 @@ import { channelSimulatorPages } from "./channels-fixture.ts"
 import { consoleMockAPI } from "./mock-api.ts"
 import { consoleMockRPC } from "./rpc.ts"
 import { consoleMockSite } from "./site-fixture.ts"
-import { consoleAppConfig } from "../../packages/vite-hub/src/console/app.config.ts"
+import { consoleIcons } from "../../packages/vite-hub/src/console/icon-bundle.ts"
 import { registrySourceStyles } from "../../packages/ui/registry/source-styles.ts"
 
 const workspaceRoot = resolve(import.meta.dirname, "../..")
@@ -23,11 +23,8 @@ export default defineConfig({
     consoleMockSite(),
     channelSimulatorPages(),
     vue(),
-    nuxtUI({
-      colorMode: false,
-      dts: false,
-      ui: consoleAppConfig,
-    }),
+    tailwindcss(),
+    consoleIcons(),
     ...ui({ comark: false }),
   ],
   resolve: {

@@ -25,7 +25,7 @@ import { type Component, computed, defineComponent, h, inject, onBeforeUnmount, 
 import { useViteHubUIIcons } from "../config.ts";
 import { createMotionList } from "../motion/list.ts";
 import { createEditorHandlers, type EditorHandlers, editorHandlersKey, type EditorItem } from "../editor/handlers.ts";
-import { useStandIn } from "./stand-ins.ts";
+import { ViteHubButton, ViteHubIcon } from "./stand-ins.ts";
 
 const ToggleButton: Component = Toggle;
 const ToggleButtonIcon: Component = ToggleIcon;
@@ -86,9 +86,9 @@ export type EditorToolbarItem = EditorItem & {
 
 const shortcutOf = (kbds: string[] | undefined): string | undefined => kbds?.length ? kbds.map(key => (key === "meta" ? "mod" : key)).join("+") : undefined;
 
-/** Nuxt UI's `UEditorToolbar`, in its `fixed` and `bubble` layouts, on ui-sdk's `Toolbar`, `Toggle`, and `Menu`. */
-export const UEditorToolbar = defineComponent({
-  name: "UEditorToolbar",
+/** Nuxt UI's editor toolbar, in its `fixed` and `bubble` layouts, on ui-sdk's `Toolbar`, `Toggle`, and `Menu`. */
+export const EditorToolbar = defineComponent({
+  name: "EditorToolbar",
   inheritAttrs: false,
   props: {
     editor: { required: true, type: Object as PropType<Editor> },
@@ -106,7 +106,6 @@ export const UEditorToolbar = defineComponent({
     ui: { default: () => ({}), type: Object as PropType<{ root?: string, base?: string, group?: string, separator?: string }> },
   },
   setup(props, { attrs, slots }) {
-    const UIcon = useStandIn("UIcon");
     const handlers = useHandlers();
     const icons = useViteHubUIIcons();
 
@@ -141,9 +140,9 @@ export const UEditorToolbar = defineComponent({
       const icon = child?.icon ?? item.icon;
       const label = item.label !== undefined && child?.label ? child.label : item.label;
       return [
-        icon ? h(ToggleButtonIcon, () => h(UIcon, { name: icon })) : null,
+        icon ? h(ToggleButtonIcon, () => h(ViteHubIcon, { name: icon })) : null,
         label ? h("span", { "data-slot": "editor-toolbar-label" }, label) : null,
-        item.trailingIcon ? h(UIcon, { "data-slot": "editor-toolbar-trailing-icon", name: item.trailingIcon }) : null,
+        item.trailingIcon ? h(ViteHubIcon, { "data-slot": "editor-toolbar-trailing-icon", name: item.trailingIcon }) : null,
       ];
     };
     const named = (item: EditorToolbarItem) => ({ "aria-label": item["aria-label"] ?? (item.label ? undefined : item.tooltip?.text) });
@@ -168,9 +167,9 @@ export const UEditorToolbar = defineComponent({
         label: entry.label,
         onSelect: (event: Event) => (entry.kind ? onClick(event, entry) : entry.onSelect?.(event)),
       }, () => [
-        entry.icon ? h(MenuItemIcon, () => h(UIcon, { name: entry.icon })) : null,
+        entry.icon ? h(MenuItemIcon, () => h(ViteHubIcon, { name: entry.icon })) : null,
         h("span", entry.label),
-        active ? h(UIcon, { "data-slot": "editor-toolbar-check", name: icons.value.check }) : null,
+        active ? h(ViteHubIcon, { "data-slot": "editor-toolbar-check", name: icons.value.check }) : null,
       ]);
     };
 
@@ -358,13 +357,13 @@ export function tiptapAdapter(editor: Editor): TextEditorAdapter {
 }
 
 /**
- * Nuxt UI's `UEditorSuggestionMenu` on ui-sdk's `TriggerMenu`. Typing `char` opens a list at the caret, the text after
+ * Nuxt UI's editor suggestion menu on ui-sdk's `TriggerMenu`. Typing `char` opens a list at the caret, the text after
  * it filters `items` with Nuxt UI's ranking, the arrow keys move the highlight and wrap, Enter or Tab runs it, and
  * Escape closes the list until the trigger is typed again. The caret stays in the editor, which points at the list
  * with `aria-controls` and `aria-activedescendant`.
  */
-export const UEditorSuggestionMenu = defineComponent({
-  name: "UEditorSuggestionMenu",
+export const EditorSuggestionMenu = defineComponent({
+  name: "EditorSuggestionMenu",
   inheritAttrs: false,
   props: {
     editor: { required: true, type: Object as PropType<Editor> },
@@ -375,7 +374,6 @@ export const UEditorSuggestionMenu = defineComponent({
     ui: { default: () => ({}), type: Object as PropType<{ content?: string }> },
   },
   setup(props, { attrs }) {
-    const UIcon = useStandIn("UIcon");
     const handlers = useHandlers();
     const query = ref("");
     const adapter = shallowRef<TextEditorAdapter>();
@@ -420,7 +418,7 @@ export const UEditorSuggestionMenu = defineComponent({
           if (item.type === "separator") return h(TriggerMenuSeparator, { key: `separator-${index}` });
           const value = String(flat.value.indexOf(item));
           return h(SlashItem, { class: item.class, disabled: item.disabled, key: value, keywords: item.keywords, label: item.label, value }, () => [
-            item.icon ? h(TriggerMenuItemIcon, () => h(UIcon, { name: item.icon })) : null,
+            item.icon ? h(TriggerMenuItemIcon, () => h(ViteHubIcon, { name: item.icon })) : null,
             h("span", { "data-slot": "editor-suggestion-text" }, [
               h("span", { "data-slot": "editor-suggestion-label" }, item.label),
               item.description ? h("span", { "data-slot": "editor-suggestion-description" }, item.description) : null,
@@ -457,12 +455,12 @@ function followPlace(element: HTMLElement): () => void {
 }
 
 /**
- * Nuxt UI's `UEditorDragHandle`: a handle beside the block under the pointer, which drags the block to move it. A press
+ * Nuxt UI's editor drag handle: a handle beside the block under the pointer, which drags the block to move it. A press
  * selects the block and emits `nodeChange`. The default slot replaces the button and gets `onClick`, which selects the
  * block and returns it, and `ui.handle()`, the class of a handle button.
  */
-export const UEditorDragHandle = defineComponent({
-  name: "UEditorDragHandle",
+export const EditorDragHandle = defineComponent({
+  name: "EditorDragHandle",
   inheritAttrs: false,
   props: {
     editor: { required: true, type: Object as PropType<Editor> },
@@ -473,7 +471,6 @@ export const UEditorDragHandle = defineComponent({
   },
   emits: { hover: (_node: EditorDragHandleNode) => true, nodeChange: (_node: EditorDragHandleNode) => true },
   setup(props, { attrs, emit, slots }) {
-    const UButton = useStandIn("UButton");
     const current = ref<number>();
 
     const nodeAt = (pos: number | undefined): EditorDragHandleNode | undefined => {
@@ -527,7 +524,7 @@ export const UEditorDragHandle = defineComponent({
       ...(props.pluginKey ? { pluginKey: props.pluginKey } : {}),
     }, () => slots.default
       ? slots.default({ onClick, ui })
-      : h(UButton, {
+      : h(ViteHubButton, {
           "aria-label": "Drag to move, or press to select the block",
           color: "neutral",
           icon: props.icon ?? "i-lucide-grip-vertical",

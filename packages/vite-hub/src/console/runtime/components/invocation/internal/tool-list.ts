@@ -1,8 +1,8 @@
-import { ToolList, type ToolListTool } from "@vite-hub/ui";
-import { getCurrentInstance, h } from "vue";
+import { ToolList, type ToolListTool, useViteHubUIIconComponent } from "@vite-hub/ui";
+import { h } from "vue";
 
 export function renderToolList(tools: readonly ToolListTool[], calls: Readonly<Record<string, number>>, selectTool: (name: string) => void) {
-  const Icon = getCurrentInstance()?.appContext.components.UIcon;
+  const Icon = useViteHubUIIconComponent();
   return h(
     ToolList,
     { calls, onSelect: ({ tool }: { tool: ToolListTool }) => selectTool(tool.name), tools },
