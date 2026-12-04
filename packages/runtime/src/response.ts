@@ -1,4 +1,5 @@
-import { isNativeError, isRuntimeDiagnostic } from "./diagnostics.ts"
+import { isRuntimeDiagnostic } from "./diagnostics.ts"
+import { isNativeError } from "./internal/runtime-type.ts"
 import { runtimeErrorDiagnostics } from "./error-diagnostics.ts"
 import { getViteHubErrorShape } from "./errors.ts"
 

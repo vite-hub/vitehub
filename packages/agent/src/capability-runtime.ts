@@ -5,7 +5,7 @@ import { markCapabilityInspection } from "./internal/capability-inspection.ts"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
 import { agentStreamErrorSymbol } from "./agent-output.ts"
 import { hostObservability, isHostObservabilityCapability } from "./internal/observability-host.ts"
-import { asUnknownBoundary, isRuntimeRecord } from "./internal/runtime-type.ts"
+import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { isSourceSkillsOf } from "./internal/source-skills.ts"
 import { ViteHubError } from "@vite-hub/runtime"
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
@@ -54,6 +54,8 @@ import type {
   AgentFinishEvent,
   AgentFinishExtensionProvider,
   AgentHookObserverHooks,
+  AgentFinishExtensions,
+  AgentFinishExtensionValues,
   AgentInvocationExtensions,
   AgentOutputExtensions,
   AgentOutputExtensionProvider,
@@ -1971,8 +1973,7 @@ export async function resolveStaticCapabilityTools<
     // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
     await validateCapabilityRuntimeRequirement(capability as AgentCapabilityDefinition, workspace, workspaceMode)
     if (!capability.tools) continue
-    // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
-    const capabilityContext = asUnknownBoundary({
+    const capabilityContext = {
       ...agentInvocationCallbackContextValues(invocationContext),
       ...runtimeContext,
       context: invocationContext,
@@ -1981,7 +1982,7 @@ export async function resolveStaticCapabilityTools<
       mode: capability.mode,
       runtimeContext: runtime,
       workspace,
-    }) as AgentCapabilityContext<TRuntimeConfig, Name>
+    }
     // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
     const resolved = await resolveRuntimeValue(capability.tools as never, capabilityContext as never) as unknown
     if (isToolSet(resolved)) tools = { ...tools, ...resolved }
@@ -2091,8 +2092,8 @@ export async function applyOutputRenderers(
   let current = result
   let rendered = false
   let providerIndex = 0
-  // SAFETY: Output extension providers own the declared capability IDs and values stored in this reader.
-  const extensions = asUnknownBoundary(createAgentExtensionReader(values)) as AgentOutputExtensions
+  // SAFETY: Each output extension provider stores only the value of its own Capability ID.
+  const extensions = createAgentExtensionReader(values) as AgentOutputExtensions
   const delayedRenderers: Array<{ extensions: AgentOutputExtensions, renderer: ResolvedAgentOutputRenderer }> = []
   for (const renderer of renderers) {
     while (providerIndex < renderer.providerCount) {
@@ -2126,11 +2127,7 @@ function createAgentExtensionReader(values: Map<string, unknown>): AgentInvocati
       return Array.from(values.entries())
     },
     get(capabilityId: string, key?: string): unknown {
-      const value = values.get(capabilityId)
-      if (key === undefined) return value
-      if (typeof value !== "object" || value === null) return undefined
-      // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
-      return (value as Record<string, unknown>)[key]
+      return readAgentExtension(values, capabilityId, key)
     },
     toJSON() {
       return Object.fromEntries(values.entries())
@@ -2138,13 +2135,35 @@ function createAgentExtensionReader(values: Map<string, unknown>): AgentInvocati
   }
 }
 
+function readAgentExtension(values: Map<string, unknown>, capabilityId: string, key?: string): unknown {
+  const value = values.get(capabilityId)
+  if (key === undefined) return value
+  if (typeof value !== "object" || value === null) return undefined
+  // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
+  return (value as Record<string, unknown>)[key]
+}
+
+/** Each finish extension provider stores only the value of its own Capability ID, so `get` returns the declared type of that ID. */
+function createAgentFinishExtensionReader(values: Map<string, unknown>): AgentFinishExtensions {
+  function get<TKey extends keyof AgentFinishExtensionValues & string>(capabilityId: TKey): AgentFinishExtensionValues[TKey] | undefined
+  function get<TKey extends keyof AgentFinishExtensionValues & string, TField extends keyof NonNullable<AgentFinishExtensionValues[TKey]> & string>(
+    capabilityId: TKey,
+    key: TField
+  ): NonNullable<AgentFinishExtensionValues[TKey]>[TField] | undefined
+  function get(capabilityId: string): unknown
+  function get(capabilityId: string, key: string): unknown
+  function get(capabilityId: string, key?: string): unknown {
+    return readAgentExtension(values, capabilityId, key)
+  }
+  return { ...createAgentExtensionReader(values), get }
+}
+
 export async function createAgentInvocationExtensions(
   event: Omit<AgentFinishEvent, "extensions">,
   providers: ResolvedAgentFinishExtensionProvider[] = [],
 ): Promise<AgentFinishEvent["extensions"]> {
   const values = new Map<string, unknown>()
-  // SAFETY: Finish extension providers own the declared capability IDs and values stored in this reader.
-  const extensions = asUnknownBoundary(createAgentExtensionReader(values)) as AgentFinishEvent["extensions"]
+  const extensions = createAgentFinishExtensionReader(values)
   // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
   const finishEvent = { ...event, extensions } as AgentFinishEvent
   for (const provider of providers) {

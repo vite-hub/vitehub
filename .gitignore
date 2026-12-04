@@ -43,3 +43,4 @@ packages/*/*.tgz
 .vercel
 **/.netlify
 .env*.local
+.bench
