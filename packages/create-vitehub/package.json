@@ -1,6 +1,6 @@
 {
   "name": "create-vitehub",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Create a ViteHub app with npm create vitehub. It runs vitehub init.",
   "keywords": [
     "agent",
