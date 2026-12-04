@@ -1,10 +1,10 @@
 import packageJson from "../../package.json" with { type: "json" }
-import { detectNuxtModule } from "../shared/detect.ts"
+import { detectNuxtModule, readDependencies } from "../shared/detect.ts"
 import { readNuxtConfig } from "../shared/nuxt-config.ts"
 import { nuxtServerLayout } from "../shared/nuxt-server-layout.ts"
 import { allowsNuxt5 } from "../shared/nuxt-version.ts"
 import { editPackageJson } from "../shared/package-json.ts"
-import { appFeatures, editConfig, moduleName, readDatabaseOptions, readHub } from "./config.ts"
+import { appFeatures, editConfig, hasHubSetting, moduleName, readDatabaseOptions, readHub } from "./config.ts"
 import { findLayerSchemas, movePostgresMigrations, moveSchema } from "./database.ts"
 import { findRedisKVSource } from "./kv-env.ts"
 import { rewriteSources } from "./sources.ts"
@@ -13,6 +13,7 @@ import { inspectPackageLayers } from "./package-layers.ts"
 import { findGlobalH3Overrides } from "./overrides.ts"
 import { findWranglerFile, planWrangler, readCloudflareResourceOptions } from "./wrangler.ts"
 
+import type { NuxtConfigFile } from "../shared/nuxt-config.ts"
 import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from "../types.ts"
 import type { Dialect, HubDatabaseOptions } from "./config.ts"
 import type { MigrationsMove, SchemaMove } from "./database.ts"
@@ -74,8 +75,22 @@ function dataFollowUps(run: string, input: { database?: DatabasePlan, migrations
   return followUps
 }
 
+async function isLayer(cwd: string, config: NuxtConfigFile): Promise<boolean> {
+  if (hasHubSetting(config.root) || (await readDependencies(cwd)).has(moduleName)) return false
+  return (await readDependencies(cwd, ["peerDependencies"])).has(moduleName)
+}
+
 async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<CodemodResult> {
   const config = await readNuxtConfig(cwd)
+  if (await isLayer(cwd, config)) {
+    return {
+      summary: `this folder is a Nuxt layer: ${moduleName} is only a peer dependency and ${config.fileName} has no hub key. Nothing changed.`,
+      edits: [],
+      followUps: [{ message: "Run the codemod in the app that extends this layer. Check its report for the layer's schema. The report lists NuxtHub imports in layers named by package. Check imports in layers named by relative path by hand." }],
+      notes: [],
+      nextSteps: [],
+    }
+  }
   const plan = readHub(config, await findRedisKVSource(cwd, config.fileName, config.code))
   const features = appFeatures(plan)
   const wranglerFile = findWranglerFile(cwd)

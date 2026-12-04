@@ -9,14 +9,14 @@ import { findModuleEntry, readNuxtConfig } from "./nuxt-config.ts"
 
 import type { Detection } from "../types.ts"
 
-/** Names in `dependencies` and `devDependencies` of the project's package.json. */
-export async function readDependencies(cwd: string): Promise<Map<string, string>> {
+/** Names in `dependencies` and `devDependencies` of the project's package.json, or in the sections you name. */
+export async function readDependencies(cwd: string, sections: readonly string[] = ["dependencies", "devDependencies"]): Promise<Map<string, string>> {
   const path = join(cwd, "package.json")
   if (!existsSync(path)) return new Map()
   try {
     const manifest: unknown = JSON.parse(await readFile(path, "utf8"))
     const entries: Array<[string, string]> = []
-    for (const section of ["dependencies", "devDependencies"]) {
+    for (const section of sections) {
       const value = typeof manifest === "object" && manifest !== null ? Reflect.get(manifest, section) : undefined
       if (typeof value !== "object" || value === null) continue
       for (const [name, range] of Object.entries(value)) if (typeof range === "string") entries.push([name, range])

@@ -1,7 +1,7 @@
 import { runtimeErrorDiagnostics } from "./error-diagnostics.ts"
-import { configuredConsoleOrigin, hostedConsoleOrigin } from "./hosted-console-origin.ts"
+import { configuredConsoleOrigin, hostedConsoleOrigin, parseConsoleOrigin } from "./hosted-console-origin.ts"
 
-export { configuredConsoleOrigin, hostedConsoleOrigin }
+export { configuredConsoleOrigin, hostedConsoleOrigin, parseConsoleOrigin }
 
 const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"])
 const pathBase = "https://console.invalid"
