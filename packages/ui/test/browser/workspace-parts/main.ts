@@ -3,7 +3,6 @@ import "./styles.css";
 import { type Component, createApp, h } from "vue";
 
 import { createViteHubUI } from "../../../src/config.ts";
-import { uiSdkComponents } from "../../../src/ui-sdk/components.ts";
 
 export interface WorkspacePartFixture {
   component: Component<{ params: URLSearchParams }>;
@@ -18,7 +17,7 @@ const name = params.get("part") ?? "";
 const fixture = byName.get(name);
 if (!fixture) throw new Error(`No workspace part "${name}". The parts are: ${[...byName.keys()].join(", ")}.`);
 
-createApp({ render: () => h(fixture.component, { params }) }).use(createViteHubUI({ components: uiSdkComponents })).mount("#app");
+createApp({ render: () => h(fixture.component, { params }) }).use(createViteHubUI()).mount("#app");
 
 async function ready(selector: string) {
   while (!document.querySelector(selector)) await new Promise(resolve => requestAnimationFrame(resolve));

@@ -2,8 +2,14 @@ import { createRenderer, nextTick, reactive, ssrContextKey } from "vue"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({ push: vi.fn(), shortcuts: vi.fn(), closeDrawer: vi.fn() }))
-vi.mock("@nuxt/ui/composables", () => ({ defineShortcuts: mocks.shortcuts }))
-vi.mock("@vite-hub/auth/vue", () => ({ createAuthClient: vi.fn() }))
+vi.mock("@ui-sdk/vue/shortcuts", async importOriginal => ({
+  ...await importOriginal<typeof import("@ui-sdk/vue/shortcuts")>(),
+  useShortcut: mocks.shortcuts,
+}))
+vi.mock("../src/console/runtime/client/project-session", () => ({
+  useConsoleProjects: () => ({ mode: "embedded" }),
+}))
+vi.mock("../src/console/runtime/components/console-section-icon.vue", () => ({ default: { render: () => null } }))
 const route = reactive({ name: "vitehub-console", params: {}, fullPath: "/" })
 vi.mock("../src/console/runtime/client/sidebar", async (importOriginal) => ({
   ...await importOriginal<typeof import("../src/console/runtime/client/sidebar")>(),
@@ -29,7 +35,7 @@ const renderer = createRenderer({
 
 class EditingElement {
   constructor(readonly tagName: string, readonly isContentEditable = false) {}
-  matches() { return ["INPUT", "TEXTAREA"].includes(this.tagName) }
+  matches() { return ["INPUT", "TEXTAREA", "SELECT"].includes(this.tagName) }
 }
 
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks() })
@@ -40,6 +46,7 @@ describe("Console Go to chord focus", () => {
     new EditingElement("TEXTAREA"),
     new EditingElement("DIV", true),
     new EditingElement("SPAN", true),
+    new EditingElement("SELECT"),
   ])("rejects chords that start in or cross an editor: %o", async (editor) => {
     const target = new EventTarget()
     const document = { activeElement: new EditingElement("BODY") }
@@ -57,9 +64,13 @@ describe("Console Go to chord focus", () => {
     route.fullPath = "/"
     await nextTick()
     expect(mocks.closeDrawer).toHaveBeenCalledTimes(2)
-    const shortcuts = mocks.shortcuts.mock.calls[0]![0] as { value: Record<string, () => void> }
-    function key(key: string) {
-      target.dispatchEvent(Object.assign(new Event("keydown"), { key }))
+    let now = 1_000
+    function key(key: string, after = 10, origin = document.activeElement) {
+      now += after
+      const event = Object.assign(new Event("keydown", { cancelable: true }), { key, composedPath: () => [origin, document.activeElement, target] })
+      Object.defineProperty(event, "timeStamp", { value: now })
+      target.dispatchEvent(event)
+      return event
     }
     function focus(element: EditingElement) {
       document.activeElement = element
@@ -67,36 +78,48 @@ describe("Console Go to chord focus", () => {
     }
     const body = document.activeElement
     try {
-      expect(Object.keys(shortcuts.value).sort()).toEqual(["g-a", "g-k", "g-o"])
       focus(editor)
       key("g")
       focus(body)
       key("a")
-      shortcuts.value["g-a"]!()
+      expect(mocks.push).not.toHaveBeenCalled()
+
+      focus(body)
+      key("g", 10, editor)
+      expect(key("o", 10, editor).defaultPrevented).toBe(false)
+      key("g")
+      expect(key("o", 10, editor).defaultPrevented).toBe(false)
       expect(mocks.push).not.toHaveBeenCalled()
 
       key("g")
       focus(editor)
       focus(body)
       key("a")
-      shortcuts.value["g-a"]!()
       expect(mocks.push).not.toHaveBeenCalled()
 
       focus(editor)
       key("g")
       key("a")
-      shortcuts.value["g-a"]!()
       expect(mocks.push).not.toHaveBeenCalled()
 
       focus(body)
       key("g")
+      key("a", 801)
+      expect(mocks.push).not.toHaveBeenCalled()
+
+      key("g")
       key("a")
-      shortcuts.value["g-a"]!()
       expect(mocks.push).toHaveBeenCalledExactlyOnceWith({ name: "vitehub-console-agents" })
       key("g")
       key("o")
-      shortcuts.value["g-o"]!()
       expect(mocks.push).toHaveBeenLastCalledWith({ name: "vitehub-console" })
+      key("g")
+      key("k")
+      expect(mocks.push).toHaveBeenLastCalledWith({ name: "vitehub-console-kv" })
+      key("g")
+      key("z")
+      key("o")
+      expect(mocks.push).toHaveBeenCalledTimes(3)
     }
     finally { app.unmount() }
   })
@@ -111,11 +134,11 @@ it("registers the sidebar toggle in the shared shell for app and team pages", ()
   app.mount({})
   try {
     expect(mocks.shortcuts).toHaveBeenCalledTimes(1)
-    const shortcuts = mocks.shortcuts.mock.calls[0]![0] as Record<string, () => void>
-    expect(Object.keys(shortcuts)).toEqual(["["])
-    shortcuts["["]!()
+    const [keys, toggle] = mocks.shortcuts.mock.calls[0]! as [string, () => void]
+    expect(keys).toBe("[")
+    toggle()
     expect(consoleSidebarOpen.value).toBe(true)
-    shortcuts["["]!()
+    toggle()
     expect(consoleSidebarOpen.value).toBe(false)
   }
   finally { app.unmount(); setConsoleSidebarOpen(false) }

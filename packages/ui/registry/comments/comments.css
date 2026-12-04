@@ -1036,7 +1036,7 @@
       border-radius: inherit;
     }
 
-    & :is([data-slot="comment-image-stack-remove"], [data-part="comment-image-stack-remove"]) {
+    & :is([data-part="comment-image-stack-remove"], [data-slot="comment-image-stack-remove"]) {
       position: absolute;
       right: -0.375rem;
       top: -0.375rem;
@@ -1077,7 +1077,7 @@
     width: 3.5rem;
     z-index: auto;
 
-    & :is([data-slot="comment-image-stack-remove"], [data-part="comment-image-stack-remove"]) {
+    & :is([data-part="comment-image-stack-remove"], [data-slot="comment-image-stack-remove"]) {
       visibility: visible;
     }
   }
