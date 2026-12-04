@@ -327,17 +327,20 @@ describe("runMcpEval", () => {
     })
     let initialize: unknown
     let tools: unknown
+    const requestBody = z.object({ method: z.string() })
+    const initializeReply = z.looseObject({ result: z.looseObject({ instructions: z.string().optional() }) })
+    const toolsReply = z.object({ result: z.object({ tools: z.array(z.unknown()) }) })
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
       const request = new Request(input, init)
-      const message = request.method === "POST" ? await request.clone().json() : undefined
+      const message = request.method === "POST" ? requestBody.parse(await request.clone().json()) : undefined
       const response = await serve(request, undefined, handle)
       if (message?.method === "initialize") {
-        const reply = await response.json()
+        const reply = initializeReply.parse(await response.json())
         delete reply.result.instructions
         initialize = reply.result
         return Response.json(reply, { headers: response.headers })
       }
-      if (message?.method === "tools/list") tools = (await response.clone().json()).result.tools
+      if (message?.method === "tools/list") tools = toolsReply.parse(await response.clone().json()).result.tools
       return response
     })
 
