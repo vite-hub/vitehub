@@ -15,6 +15,20 @@ async function report(files: Record<string, string>) {
 }
 
 describe("vitehub/prefer-vite-hub-imports", () => {
+  it("names the canonical Observability facade without redirecting owner-only subpaths", async () => {
+    const route = [
+      "export { useObservability } from \"@vite-hub/agent/observability\"",
+      "export { installObservability } from \"@vite-hub/agent/observability/host\"",
+      "export { posthog } from \"@vite-hub/agent/observability/posthog\"",
+    ].join("\n")
+    expect(await report({ "package.json": app, "server/api/observability.get.ts": route }))
+      .toEqual(["Import `vite-hub/observability` instead of `@vite-hub/agent/observability`."])
+    expect(await report({
+      "package.json": manifest({ dependencies: { "@vite-hub/agent": "*" } }),
+      "server/api/observability.get.ts": route,
+    })).toEqual([])
+  })
+
   it("names the vite-hub path for each owner import that has one", async () => {
     const suggestions = await report({
       "package.json": app,
