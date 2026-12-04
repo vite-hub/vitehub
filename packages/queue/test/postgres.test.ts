@@ -434,13 +434,17 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       handler: () => { throw queueUnsupportedOptionsError({ contentType: "json" }, "postgres") },
       table: name,
     })
-    const ids = await consumer.enqueue("jobs", Array.from({ length: 105 }, (_, n) => ({ id: `job-${n}`, payload: n })))
-    await consumer.start()
-    await until(() => consumer.status(), status => status.queues.jobs?.pending === 0 && status.queues.jobs.running === 0)
-    expect((await consumer.status()).queues.jobs).toEqual({ dead: 105, pending: 0, running: 0 })
-    expect(await consumer.job(ids[0]!)).toMatchObject({ payload: 0, state: "dead" })
-    expect(await consumer.clear({ state: "dead" })).toBe(105)
-    log.mockRestore()
+    try {
+      const ids = await consumer.enqueue("jobs", Array.from({ length: 105 }, (_, n) => ({ id: `job-${n}`, payload: n })))
+      await consumer.start()
+      await until(() => consumer.status(), status => status.queues.jobs?.pending === 0 && status.queues.jobs.running === 0)
+      expect((await consumer.status()).queues.jobs).toEqual({ dead: 105, pending: 0, running: 0 })
+      expect(await consumer.job(ids[0]!)).toMatchObject({ payload: 0, state: "dead" })
+      expect(await consumer.clear({ state: "dead" })).toBe(105)
+    }
+    finally {
+      log.mockRestore()
+    }
   })
 
   it("runs jobs on the connection of a Database whose URL comes from another variable", async () => {
