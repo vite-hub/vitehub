@@ -7,6 +7,7 @@ import { useConsoleToast } from "../client/toast";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
 const props = defineProps<{
   agentsBase: string;
@@ -55,7 +56,7 @@ onMounted(async () => {
     :search-base="searchBase"
     :sections-base="sectionsBase"
   />
-  <UDashboardPanel id="mcp-client-callback">
+  <ConsoleDashboardPanel id="mcp-client-callback">
     <ConsoleState
       v-if="error"
       :error="error"
@@ -66,5 +67,5 @@ onMounted(async () => {
       <Icon name="i-lucide-loader-circle" class="size-5 animate-spin text-muted motion-reduce:animate-none" aria-hidden="true" />
       <p class="text-[13px] text-muted">Finishing the sign-in…</p>
     </div>
-  </UDashboardPanel>
+  </ConsoleDashboardPanel>
 </template>
