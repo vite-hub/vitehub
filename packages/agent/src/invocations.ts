@@ -1819,7 +1819,7 @@ export function applyAgentInvocationStoreUpdate(
   return updated
 }
 
-export function createMemoryAgentInvocationStore(): AgentInvocationStore {
+export function createMemoryAgentInvocationStore(): AgentInvocationStore & Required<Pick<AgentInvocationStore, "delete">> {
   const claims = new Map<string, { claimId: string, expiresAt: number, token: string }>()
   const supersededClaims = new Map<string, Set<string>>()
   const records = new Map<string, AgentInvocationRecord>()
@@ -1914,6 +1914,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore {
       if (!terminalStatus(record.status)) return "not-terminal"
       records.delete(id)
       claims.delete(id)
+      supersededClaims.delete(id)
       return "deleted"
     },
     prune(options) {
@@ -1926,6 +1927,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore {
         for (const id of ids) {
           records.delete(id)
           claims.delete(id)
+          supersededClaims.delete(id)
         }
       }
       return { dryRun: options.dryRun === true, ids }

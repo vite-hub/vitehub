@@ -1,4 +1,3 @@
-import nuxtUi from "@nuxt/ui/vite";
 import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vitest/config";
 import { registrySourceStyles } from "./registry/source-styles.ts";
@@ -10,7 +9,7 @@ const emptyStandaloneIcons = {
 };
 
 export default defineConfig({
-  plugins: [registrySourceStyles(), vue(), nuxtUi({ dts: false }), emptyStandaloneIcons],
+  plugins: [registrySourceStyles(), vue(), emptyStandaloneIcons],
   test: {
     environment: "node",
     include: ["test/**/*.test.ts"],

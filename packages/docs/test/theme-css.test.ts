@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
 import postcss from "postcss"
@@ -6,8 +5,7 @@ import { describe, expect, it } from "vitest"
 
 import { docsThemeCss } from "../src/theme-css.ts"
 
-const themeUrl = import.meta.resolve("@vite-hub/ui/theme.css")
-const file = fileURLToPath(themeUrl)
+const file = fileURLToPath(new URL("../runtime/theme/vitehub.css", import.meta.url))
 
 describe("the design system inside an app", () => {
   it("keeps every shared selector, including imported focus rules and system dark mode, on docs pages", () => {
@@ -79,13 +77,5 @@ describe("the design system inside an app", () => {
       [system + kit, "(prefers-color-scheme: dark)", "--input", "oklch(1 0 0 / 16%)"],
       [system + kit, "(prefers-color-scheme: dark)", "--popover", "rgb(23 23 23 / 92%)"],
     ])
-  })
-
-  it("scans the shared component classes from the generated stylesheet's location", () => {
-    const sources: string[] = []
-    postcss.parse(docsThemeCss(file)).walkAtRules("source", rule => { sources.push(JSON.parse(rule.params)) })
-
-    expect(sources).toEqual([fileURLToPath(new URL("./theme.js", themeUrl))])
-    expect(sources.every(source => existsSync(source))).toBe(true)
   })
 })

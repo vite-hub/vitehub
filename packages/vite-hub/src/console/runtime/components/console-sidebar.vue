@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { defineShortcuts } from "@nuxt/ui/composables";
+import { useShortcut } from "@ui-sdk/vue/shortcuts";
 import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 
 import { closeConsoleSidebarDrawer, consoleSidebarDrawer, consoleSidebarOpen, toggleConsoleSidebar } from "../client/sidebar";
@@ -19,7 +19,7 @@ const ready = ref(false);
 
 const surface = useTemplateRef<HTMLElement>("surface");
 
-defineShortcuts({ "[": toggleConsoleSidebar });
+useShortcut("[", toggleConsoleSidebar, { description: "Open or close the sidebar" });
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== "Escape" || !consoleSidebarDrawer.value || !consoleSidebarOpen.value) return;
