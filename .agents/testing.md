@@ -59,7 +59,7 @@ Each time is one run of typecheck plus tests through `heavy` on the shared machi
 
 ## CI checks that local runs miss
 
-A package check does not run these. CI runs each of them on every pull request.
+A package check does not run these. CI runs them on every pull request, except the consumer contract: `consumer contracts (select)` skips its shards when the change cannot affect a packed package, for example a docs-only change.
 
 | Check | Command | What it proves | Time |
 | --- | --- | --- | --- |
