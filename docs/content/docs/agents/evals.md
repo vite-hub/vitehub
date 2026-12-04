@@ -180,9 +180,47 @@ export default defineEval({
 ```
 
 A variant can replace the model or instructions of a model-backed, Codex, or
-Claude Code Driver. A provider Driver variant needs a string model id. To
-change Capabilities, Workspace context, custom `driver.run`, or host
-configuration, use a separate Agent Definition.
+Claude Code Driver. A provider Driver variant needs a string model id.
+
+## Compare setups
+
+A variant can also change the Capabilities and the reasoning effort. Use this
+to compare one Agent with and without an MCP server, or with added skills:
+
+```ts [server/agents/support.eval.ts] fragment
+import { skills } from 'vite-hub/agent/capabilities'
+
+export default defineEval({
+  agent: support,
+  scenarios,
+  variants: [
+    { name: 'baseline' },
+    {
+      name: 'no-mcp',
+      capabilities: base => base.filter(capability => capability.id !== 'mcp'),
+    },
+    {
+      name: 'skills',
+      capabilities: base => [...base, skills({ path: 'skills' })],
+    },
+    { name: 'high-effort', reasoningEffort: 'high' },
+  ],
+})
+```
+
+`capabilities` gets the Capabilities of the Agent and returns the list for the
+variant. When the Agent resolves its Capabilities for each Invocation, the
+function gets the resolved list. `reasoningEffort` sets the AI SDK `reasoning`
+call setting of a model-backed Driver, and `reasoningEffort` of a Codex Driver.
+If the model-backed Driver sets a native reasoning option that can take
+precedence, such as `providerOptions.openai.reasoningEffort`, the variant fails
+with `AGENT_EVAL_VARIANT_REASONING_CONFLICT`. Remove the named option from
+`driver.execution.callSettings` to compare efforts with `reasoningEffort`.
+Other provider Drivers fail with `AGENT_EVAL_VARIANT_REASONING_UNSUPPORTED`.
+Each result shows the variant name.
+
+To change Workspace context, custom `driver.run`, or host configuration, use a
+separate Agent Definition.
 
 ## Configure the runner
 
