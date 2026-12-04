@@ -198,7 +198,7 @@ on every host. A build without Realtime still works but has no rooms, so
 turn off features that need rooms:
 
 ```ts [server/api/drafts/[id].post.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { isRealtimeAvailable } from 'vite-hub/realtime/server'
 
 export default defineEventHandler(() => {

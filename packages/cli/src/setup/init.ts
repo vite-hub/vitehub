@@ -195,7 +195,7 @@ function viteAppFiles(name: string, host: InitHost): Record<string, string> {
       type: "module",
       scripts: { dev: "vite --port 3000 --strictPort", build: "vite build", start: "node .output/server/index.mjs" },
     }, null, 2)}\n`,
-    "server/api/health.get.ts": "import { defineEventHandler } from \"h3\"\n\nexport default defineEventHandler(() => ({ ok: true }))\n",
+    "server/api/health.get.ts": "import { defineEventHandler } from \"nitro/h3\"\n\nexport default defineEventHandler(() => ({ ok: true }))\n",
     "tsconfig.json": `{
   "extends": ["vite-hub/tsconfig"],
   "compilerOptions": {

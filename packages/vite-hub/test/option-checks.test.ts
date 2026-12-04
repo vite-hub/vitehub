@@ -20,6 +20,19 @@ describe("unknown vitehub() options", () => {
     expect(() => vitehub({ host: "node", env: false, extra: undefined } as ViteHubOptions)).not.toThrow()
   })
 
+  it.each([
+    ["observability.logs", { observability: { logs: false } }],
+    ["logs.evlog", { logs: { evlog: { enabled: false } } }],
+    ["cloudflare.secretsFile", { cloudflare: { vars: true, secretsFile: ".env" } }],
+    ["logs.maxEntry", { logs: { maxEntry: 10 } }],
+  ])("fails on the nested key `%s`", (key, nested) => {
+    const options = { host: "node", env: false, ...nested } as ViteHubOptions
+    expect(() => vitehub(options)).toThrow(expect.objectContaining({
+      code: "VITE_HUB_UNKNOWN_OPTION",
+      message: expect.stringContaining(`\`${key}\` in \`vitehub()\` is not a ViteHub option.`),
+    }))
+  })
+
   it("reports an empty unknown key before other unknown keys", () => {
     const options = { host: "node", env: false, "": true, "rate-limit": true } as ViteHubOptions
     expect(() => vitehub(options)).toThrow(expect.objectContaining({
@@ -68,6 +81,9 @@ describe("vitehub() option values", () => {
     ["blob", false],
     ["docker", false],
     ["name", "shop"],
+    ["cloudflare", { vars: true }],
+    ["observability", { evlog: { enabled: false }, logs: undefined }],
+    ["logs", { maxEntries: 10, maxEntryBytes: 1024, evlog: undefined }],
     ["publicUrl", (agent: string) => `https://${agent}.example.com`],
     ["webhooks", { retention: { sent: false, dead: "30 days" } }],
   ])("accepts `%s: %j`", (key, value) => {

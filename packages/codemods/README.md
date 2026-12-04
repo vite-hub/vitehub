@@ -191,10 +191,10 @@ npx @vite-hub/codemods nuxt-content [dir] [--dry-run]
 
 On Nuxt 5, `vite-hub/nuxt` auto-imports its server helpers only when the app sets `experimental.nitroAutoImports: true` or `nitroLegacy`. This codemod adds an explicit import to each Nuxt server file that uses a ViteHub helper without one.
 
-The diff below starts with an explicit import from H3 2. The codemod does not install or upgrade H3. To use the `h3` import shown here, run `pnpm add h3@^2.0.8` if your app does not already declare H3 2. If the route already imports its H3 helpers from Nitro or Nuxt, keep that import.
+The diff below starts with an explicit H3 import from `nitro/h3`. The codemod does not change your existing H3 imports or install Nitro. To use the import shown here, follow the [Nuxt setup](https://vitehub.dev/docs/getting-started/installation) for your version.
 
 ```diff [server/api/welcome.post.ts]
- import { defineEventHandler, readBody } from "h3"
+ import { defineEventHandler, readBody } from "nitro/h3"
 +import { kv } from "vite-hub/kv"
 +import { sendQueue } from "vite-hub/queue"
 

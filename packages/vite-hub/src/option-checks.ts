@@ -59,6 +59,17 @@ const acceptsForm: Readonly<Record<ViteHubOptionValueForm, (value: unknown) => b
   "string-or-function": value => typeof value === "string" || typeof value === "function",
 }
 
+const nestedOptionKeys: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["cloudflare", new Set(["vars"])],
+  ["logs", new Set(["source", "maxEntries", "maxEntryBytes"])],
+  ["observability", new Set(["service", "environment", "posthog", "evlog", "papercuts", "maxPending", "browserErrors"])],
+])
+
+/** The allowed keys for option objects that ViteHub checks, or undefined if their keys are not checked here. */
+export function viteHubNestedOptionKeys(parent: string): ReadonlySet<string> | undefined {
+  return nestedOptionKeys.get(parent)
+}
+
 export function supportsViteHubOptionTrueWithObject(key: string): boolean {
   return viteHubOptionForms[key as keyof ViteHubOptions] === "feature"
     || key === "connections" || key === "console" || key === "kv" || key === "queue"
@@ -97,7 +108,8 @@ export function closestViteHubOptionKey(key: string): string | undefined {
 }
 
 /**
- * Fails with `VITE_HUB_UNKNOWN_OPTION` when a top-level key is not a ViteHub option, and with `VITE_HUB_INVALID_OPTION`
+ * Fails with `VITE_HUB_UNKNOWN_OPTION` for unknown top-level keys and unknown keys in Logs, Observability, and
+ * Cloudflare options, and with `VITE_HUB_INVALID_OPTION`
  * when an option has a value of the wrong type, such as `blob: 1`. ViteHub would otherwise ignore them, or fail later
  * with an error that does not name the option.
  */
@@ -106,8 +118,12 @@ export function assertViteHubOptions(options: object, where: string): void {
   if (unknown !== undefined) throw viteHubErrorDiagnostics.VITE_HUB_UNKNOWN_OPTION({ key: unknown, suggestion: closestViteHubOptionKey(unknown) ?? "", where })
   for (const [key, form] of Object.entries(viteHubOptionForms)) {
     const value: unknown = Reflect.get(options, key)
-    if (value === undefined || form === "checked-by-owner" || acceptsForm[form](value)) continue
-    throw viteHubErrorDiagnostics.VITE_HUB_INVALID_OPTION({ form, key, value: describeValue(value), where })
+    if (value === undefined || form === "checked-by-owner") continue
+    if (!acceptsForm[form](value)) throw viteHubErrorDiagnostics.VITE_HUB_INVALID_OPTION({ form, key, value: describeValue(value), where })
+    const keys = viteHubNestedOptionKeys(key)
+    if (!keys || !isRecord(value)) continue
+    const unknown = Object.keys(value).find(nested => !keys.has(nested) && value[nested] !== undefined)
+    if (unknown !== undefined) throw viteHubErrorDiagnostics.VITE_HUB_UNKNOWN_OPTION({ key: `${key}.${unknown}`, suggestion: "", where })
   }
 }
 

@@ -50,7 +50,7 @@ When `VITEHUB_GITHUB_APP_ID` is set, `useForge()` authenticates as the App. [Con
 Create `server/api/issues.post.ts`. Change `acme/web` to your test repository:
 
 ```ts [server/api/issues.post.ts]
-import { defineEventHandler, HTTPError } from 'h3'
+import { defineEventHandler, HTTPError } from 'nitro/h3'
 import { useForge } from 'vite-hub/forge'
 
 export default defineEventHandler(async () => {

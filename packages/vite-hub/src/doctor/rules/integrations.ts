@@ -5,7 +5,7 @@ import { callArguments, defaultExport, isIdentifier, isNode, isNodeType, moduleS
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
 import { viteHubInventory } from "../inventory.ts"
-import { closestViteHubOptionKey, isViteHubOptionKey } from "../../option-checks.ts"
+import { closestViteHubOptionKey, isViteHubOptionKey, viteHubNestedOptionKeys } from "../../option-checks.ts"
 
 // Local helpers.
 
@@ -328,15 +328,20 @@ function literalOptionProperties(options: unknown, properties = new Map<string, 
   return properties
 }
 
-function checkViteHubOptions(ctx: RuleContext, options: unknown, where: string) {
+function checkViteHubOptions(ctx: RuleContext, options: unknown, where: string, parent?: { name: string, keys: ReadonlySet<string> }) {
   for (const [name, property] of literalOptionProperties(options)) {
     const value = unwrap(property.value)
     if ((isIdentifier(value, "undefined") && !resolver(ctx).binding(value)) || (isNodeType(value, "UnaryExpression") && value.operator === "void")) continue
-    if (isViteHubOptionKey(name)) continue
-    const suggestion = closestViteHubOptionKey(name)
+    if (parent ? parent.keys.has(name) : isViteHubOptionKey(name)) {
+      const keys = parent ? undefined : viteHubNestedOptionKeys(name)
+      if (keys) checkViteHubOptions(ctx, value, where, { name, keys })
+      continue
+    }
+    const key = parent ? `${parent.name}.${name}` : name
+    const suggestion = parent ? undefined : closestViteHubOptionKey(key)
     ctx.report(diagnostics.VHUB0031({
-      why: `In ${where}: \`${name}\` is not a ViteHub option. The build fails if its final value is not \`undefined\`.`,
-      fix: suggestion ? `Rename \`${name}\` to \`${suggestion}\`.` : `Remove \`${name}\`, or use an option from https://vitehub.dev/docs/reference/config-options.`,
+      why: `In ${where}: \`${key}\` is not a ViteHub option. The build fails if its final value is not \`undefined\`.`,
+      fix: suggestion ? `Rename \`${key}\` to \`${suggestion}\`.` : `Remove \`${key}\`, or use an option from https://vitehub.dev/docs/reference/config-options.`,
     }), { range: ctx.range(property) })
   }
 }

@@ -185,7 +185,7 @@ export default defineDatabase({
 ```
 
 ```ts [server/api/notes.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useDatabase } from 'vite-hub/database'
 
 export default defineEventHandler(() => {

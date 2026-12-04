@@ -1324,6 +1324,16 @@ describe("ViteHub Nuxt integration", () => {
     expect(transform).toHaveBeenLastCalledWith('"use workflow"', "/server/workflows/native.ts", { moduleType: "js", ssr: true })
   })
 
+  it("leaves configResolved to the Vite config that the CLI resolves next", async () => {
+    const configResolved = vi.fn()
+    mocks.vitehub.mockReturnValue([{ name: "@vite-hub/workflow/vite", configResolved }])
+    const { nuxt, runNitroConfigHook } = createNuxt()
+    nuxt.options.vitehubCliDiscovery = true
+    await viteHubNuxtModule({ workflow: true, host: "node" }, nuxt)
+    await runNitroConfigHook({})
+    expect(configResolved).not.toHaveBeenCalled()
+  })
+
   it("forwards the i18n server transform in Nitro-only replay", async () => {
     const transform = vi.fn(() => ({ code: "compiled-message" }))
     const filter = { id: { include: [/\.ts$/] } }
@@ -3298,6 +3308,28 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     else await expect(result).resolves.toBeUndefined()
   })
 
+  it.each([undefined, "fs-lite"] as const)("validates KV-backed Rate Limits in CLI build discovery with KV driver %s", async (driver) => {
+    const kv = hubKV(driver ? { driver } : undefined, { hosting: "node" })
+    mocks.vitehub.mockReturnValue([hubRateLimit({ driver: "kv" }), kv])
+    const root = await mkdtemp(resolve(tmp, "cli-postgres-rate-limit-"))
+    const serverDir = resolve(root, "server")
+    const directory = resolve(serverDir, "databases")
+    await mkdir(directory, { recursive: true })
+    await writeFile(resolve(directory, "default.ts"), `import { defineDatabase } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@vite-hub/database")))}\nexport default defineDatabase({ dialect: "postgresql", schema: {} })`)
+
+    const { nuxt, runNitroConfigHook } = createNuxt()
+    Object.assign(nuxt.options, { rootDir: root, serverDir, buildDir: resolve(root, ".nuxt"), vitehubCliDiscovery: true })
+    await viteHubNuxtModule({ console: false, database: true, env: false, host: "node", kv: true, rateLimit: { driver: "kv" } }, nuxt)
+    await runNitroConfigHook(nitroOptions(nuxt))
+    const config = { ...nuxt.options.vite, configFile: false as const, root, vitehubCliDiscovery: true }
+    const resolved = resolveConfig(config, "build", "production")
+    if (driver === "fs-lite") await expect(resolved).rejects.toMatchObject({ code: "RATE_LIMIT_KV_STORE_UNSUPPORTED" })
+    else {
+      await resolved
+      expect(kv.api.getConfig().kv).toMatchObject({ store: { driver: "database" } })
+    }
+  })
+
   it("installs only discovered Rate Limit policies for a Rate-Limit-only Console", async () => {
     const definition = `${tmp}/vitehub-nuxt/packages/policies/rules/upload.ts`
     await mkdir(resolve(definition, ".."), { recursive: true })
@@ -5263,6 +5295,19 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await expect(viteHubNuxtModule(inline, nuxt)).rejects.toMatchObject({
       code: "VITE_HUB_INVALID_OPTION",
       message: expect.stringContaining("must be `false` or an object of options"),
+    })
+  })
+
+  it.each([
+    ["observability.logs", { observability: { logs: false } }],
+    ["logs.evlog", { logs: { evlog: { enabled: false } } }],
+    ["cloudflare.secretsFile", { cloudflare: { vars: true, secretsFile: ".env" } }],
+  ])("rejects the nested option `%s` in Nuxt config", async (key, vitehub) => {
+    const { nuxt } = createNuxt()
+    Object.assign(nuxt.options, { vitehub })
+    await expect(viteHubNuxtModule({ host: "node" }, nuxt)).rejects.toMatchObject({
+      code: "VITE_HUB_UNKNOWN_OPTION",
+      message: expect.stringContaining(`\`${key}\` in the \`vitehub\` options of nuxt.config.ts is not a ViteHub option.`),
     })
   })
 

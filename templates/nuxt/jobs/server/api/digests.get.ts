@@ -1,5 +1,5 @@
 import { desc, isNotNull } from "drizzle-orm"
-import { defineEventHandler } from "h3"
+import { defineEventHandler } from "nitro/h3"
 import { useDatabase } from "vite-hub/database"
 
 import { digests } from "../databases/default"

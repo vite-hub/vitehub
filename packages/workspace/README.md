@@ -79,7 +79,7 @@ export default defineWorkspace({
 ```ts
 // routes/docs.get.ts
 import { useWorkspace } from "@vite-hub/workspace"
-import { defineEventHandler } from "h3"
+import { defineEventHandler } from "nitro/h3"
 
 export default defineEventHandler(async () => {
   const workspace = useWorkspace("docs", { mode: "write" })

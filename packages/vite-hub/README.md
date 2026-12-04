@@ -374,7 +374,7 @@ With the Cloudflare host, ViteHub defaults the generated Wrangler configuration 
 
 ```ts
 // server/middleware/skills.ts
-import { defineHandler } from "h3"
+import { defineHandler } from "nitro/h3"
 import { defineSkills, serveSkills } from "vite-hub/skills"
 
 const skills = defineSkills(import.meta.glob("../../skills/**", { query: "?raw", import: "default", eager: true }))

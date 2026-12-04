@@ -194,7 +194,7 @@ const discoveryDocuments = ["oauth-protected-resource", "oauth-authorization-ser
  * Every answer allows any origin with CORS, and an `OPTIONS` preflight gets `204`, so MCP clients in a browser read them.
  *
  * ```ts [server/middleware/mcp-oauth.ts]
- * import { defineHandler } from "h3"
+ * import { defineHandler } from "nitro/h3"
  * import { serveMcpOAuthDiscovery } from "vite-hub/auth/mcp"
  *
  * export default defineHandler(event => serveMcpOAuthDiscovery(event.req, { resourceName: "My app" }))

@@ -380,7 +380,7 @@ export const comments = defineComments({
 The route below uses two helpers of the app: the signed-in user, and the app's own rule for who may comment on a document.
 
 ```ts [server/utils/docs.ts]
-import { HTTPError } from 'h3'
+import { HTTPError } from 'nitro/h3'
 import { useAuth } from 'vite-hub/auth/server'
 import type { H3Event } from 'h3'
 
@@ -397,7 +397,7 @@ export async function canComment(user: { id: string }, documentId: string) {
 ```
 
 ```ts [server/api/docs/[id]/comments.post.ts]
-import { defineEventHandler, getRouterParam, readValidatedBody } from 'h3'
+import { defineEventHandler, getRouterParam, readValidatedBody } from 'nitro/h3'
 import * as v from 'valibot'
 import { comments } from '../../../comments'
 import { canComment, requireUser } from '../../../utils/docs'
