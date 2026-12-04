@@ -2713,6 +2713,350 @@ function claudeSandboxArgs(args: readonly string[], mapPath: (value: string) => 
   return selected
 }
 
+async function* runProvider<
+  CALL_OPTIONS,
+  TRuntimeConfig extends AgentRuntimeConfig,
+>(
+  options: ProviderAgentAdapterOptions<TRuntimeConfig, CALL_OPTIONS>,
+  resumeCursors: Map<string, ProviderResumeState>,
+  sessionLocks: Map<string, Promise<void>>,
+  cwdLocks: Map<string, Promise<void>>,
+  context: AgentAdapterRunContext<CALL_OPTIONS, TRuntimeConfig>,
+  sessionLog?: ProviderSessionLog,
+  keyAttempt?: GatewayKeyAttempt,
+): AsyncIterable<StreamEvent> {
+  if (context.runtime.runtime === "cloudflare-agents" || context.runtime.runtime === "deno") {
+    throw agentDiagnostics.AGENT_R0709({ message: `[vitehub] Provider Agent Drivers require a Node.js host; ${context.runtime.runtime} cannot start local coding agents.` })
+  }
+  if (context.providerTools?.length) {
+    throw agentDiagnostics.AGENT_R0710({ message: "[vitehub] Provider Agent Drivers do not accept model-specific Provider Tools. Use Capability tools or native provider tools." })
+  }
+  assertProviderSkillDelivery(options.provider, context.context.get(colocatedAgentSkillsContextKey), { privateHome: options.gateway !== undefined })
+  if (context.input.timeout !== undefined && context.input.timeout > 2_147_483_647) {
+    throw agentDiagnostics.AGENT_R0711({ message: "[vitehub] Provider Agent timeout must be no greater than 2,147,483,647 milliseconds." })
+  }
+  // With VITEHUB_MODELS=emulate, the run reads no credential and no gateway, and Codex calls only the AI emulator.
+  const emulated = resolveModelEmulation(providerMetadataContext(context))
+  if (emulated) {
+    assertProviderEmulationSupported({ provider: options.provider, sandbox: Boolean(options.sandbox), tools: Object.keys(context.tools || {}).length })
+  }
+  const chatgptExpiry = !emulated && isChatGPTGateway(options.gateway) ? new AbortController() : undefined
+  const timeoutSignal = context.input.timeout === undefined ? undefined : AbortSignal.timeout(context.input.timeout)
+  const invocationSignal = context.input.abortSignal && timeoutSignal
+    ? AbortSignal.any([context.input.abortSignal, timeoutSignal])
+    : context.input.abortSignal || timeoutSignal
+  const effectiveSignal = chatgptExpiry ? AbortSignal.any([chatgptExpiry.signal, ...(invocationSignal ? [invocationSignal] : [])]) : invocationSignal
+  if (effectiveSignal !== context.input.abortSignal) {
+    const wrapped = { ...context, input: { ...context.input, abortSignal: effectiveSignal } }
+    if (isAuxiliaryAgentAdapterContext(context)) markAuxiliaryMessageChannelInstructionContext(wrapped)
+    const metadata = providerCallbackMetadata(context)
+    if (metadata) withProviderCallbackMetadata(wrapped, metadata)
+    context = wrapped
+  }
+  effectiveSignal?.throwIfAborted()
+  if (options.provider === "codex") {
+    await waitForProviderOperation(runCodexCredentialHomeScavenger(), effectiveSignal)
+  }
+  const transportSessionId = context.runtime.run?.threadId
+  const chatSessionId = context.context.get("chat.sessionId")
+  const sessionId = chatSessionId || transportSessionId
+  const sessionKey = sessionId
+    ? JSON.stringify([context.runtime.run?.origin || "unknown", context.invoker.kind, context.invoker.id, sessionId])
+    : undefined
+  // SAFETY: The provider runtime accepts the transport thread ID or a generated non-empty UUID.
+  const threadId = (transportSessionId || crypto.randomUUID()) as ThreadId
+  const auxiliary = isAuxiliaryAgentAdapterContext(context)
+  // Sandbox, ChatGPT, gateway, and emulator homes last one invocation; replay history on the next one.
+  const preservesProviderSession = !auxiliary && !options.sandbox && !chatgptExpiry && !emulated && !(options.gateway && agentDriverGatewayReplacesHome(options.provider)) && (options.provider !== "codex"
+    || options.credentials === undefined
+    || Boolean(options.credentialProfile?.trim()))
+  const releaseSessionLock = sessionKey && !auxiliary
+    ? await acquireProviderSessionLock(sessionLocks, sessionKey, effectiveSignal)
+    : undefined
+  let root: string
+  let launchRoot: string | undefined
+  let temporaryRoot: { root: string, path: string } | undefined
+  // A Sandbox stops its own processes when it closes.
+  const providerPass = options.sandbox ? undefined : crypto.randomUUID()
+  let releaseCwdLock: (() => void) | undefined
+  // driver.cwd is owned by the application. Title and progress summary runs keep a disposable root.
+  let ownsRoot = true
+  try {
+    effectiveSignal?.throwIfAborted()
+    const configuredRoot = options.cwd === undefined || auxiliary
+      ? undefined
+      : await waitForProviderOperation(Promise.resolve(resolveRuntimeValue(options.cwd, providerMetadataContext(context))), effectiveSignal)
+    let providerRoot: string
+    if (configuredRoot === undefined) providerRoot = await mkdtemp(join(tmpdir(), "vitehub-provider-"))
+    else {
+      if (typeof configuredRoot !== "string" || !configuredRoot.trim() || !(await lstat(resolve(configuredRoot)).catch(() => undefined))?.isDirectory()) {
+        throw agentDiagnostics.AGENT_R0938({ message: "[vitehub] Provider Agent Driver cwd must resolve to an existing directory." })
+      }
+      providerRoot = resolve(configuredRoot)
+      ownsRoot = false
+      // An application-owned checkout is shared mutable state. Serialize all provider
+      // runs that target the same directory so generated instructions, capabilities,
+      // and provider files cannot overlap or restore each other's changes.
+      releaseCwdLock = await acquireProviderSessionLock(cwdLocks, providerRoot, effectiveSignal)
+    }
+    try {
+      launchRoot = options.launch === undefined && !options.sandbox && !chatgptExpiry ? undefined : await mkdtemp(join(tmpdir(), "vitehub-provider-launch-"))
+      // The provider and its commands run on this host, so they get a temporary
+      // directory that the invocation removes. A Sandbox has its own filesystem.
+      if (!options.sandbox) {
+        void runProviderTemporaryRootScavenger().catch(() => undefined)
+        temporaryRoot = await createProviderTemporaryRoot()
+      }
+    }
+    catch (error) {
+      if (ownsRoot) await removeProviderRoot(providerRoot).catch(() => undefined)
+      if (launchRoot) await rm(launchRoot, { force: true, recursive: true }).catch(() => undefined)
+      throw error
+    }
+    root = providerRoot
+  }
+  catch (error) {
+    releaseCwdLock?.()
+    releaseSessionLock?.()
+    throw error
+  }
+  const memoryResumeState = preservesProviderSession && sessionKey ? resumeCursors.get(sessionKey) : undefined
+  const state: ProviderDriverRun = {
+    ...createProviderRunState({ context, effectiveSignal, launchRoot, ownsRoot, pendingResumeCursor: memoryResumeState?.cursor, preservesProviderSession, providerPass, releaseCwdLock, releaseSessionLock, resumeCursors, root, sessionKey, temporaryRoot }),
+    providerLaunchDiagnosticSecrets: [],
+    providerLaunchSecretEnvironmentKeys: [],
+  }
+  const pendingToolEvents: StreamEvent[] = []
+  const capabilityApprovals = new Map<string, (approved: boolean) => boolean>()
+  const capabilityApprovalIds = new Set<string>()
+  let notifyToolEvent: (() => void) | undefined
+  const emitToolEvent = (event: StreamEvent) => {
+    pendingToolEvents.push(event)
+    notifyToolEvent?.()
+    notifyToolEvent = undefined
+  }
+  const waitForToolEvent = async () => {
+    if (!pendingToolEvents.length) await new Promise<void>(resolve => notifyToolEvent = resolve)
+  }
+  let acceptingSteering = true
+  let abort: (() => void) | undefined
+  let unregister: (() => void) | undefined
+  try {
+    const started = await startProviderDriver(state, { auxiliary, capabilityApprovalIds, capabilityApprovals, chatgptExpiry, context, emitToolEvent, emulated, keyAttempt, options, resumeInstructions: memoryResumeState?.instructions, sessionLog, threadId })
+    const { attachmentReport, attachments, events, gateway, prompt, resumed, runtime, turnInstructions } = started
+    let { nextEvent } = started
+    const activeRuntime = runtime
+    const invocationId = ownedAgentInvocationControlId(context.runtime)
+    let activeTurnId: string | undefined
+    let drainingSteering = false
+    const pendingSteering = new Set<Promise<void>>()
+    if (invocationId && !isAuxiliaryAgentAdapterContext(context)) {
+      unregister = registerAgentInvocationInputHandler(invocationId, {
+        async sendInput(input, inputOptions) {
+          if (inputOptions.mode === "steer") {
+            const steering = agentSteeringInput(input)
+            if ("issue" in steering) return { outcome: "unsupported", reason: steering.issue }
+            const text = steering.text
+            if (!acceptingSteering || drainingSteering || !activeTurnId) return "unsupported"
+            let finishSteering!: () => void
+            const pending = new Promise<void>((resolve) => { finishSteering = resolve })
+            pendingSteering.add(pending)
+            try {
+              const steered = await activeRuntime.sendTurn({ threadId, input: text })
+              if (steered.turnId !== activeTurnId) {
+                await activeRuntime.interruptTurn(threadId, steered.turnId).catch(() => undefined)
+                return "unsupported"
+              }
+              if (!acceptingSteering) return "unavailable"
+              const id = crypto.randomUUID()
+              emitToolEvent({ type: "data-agent-event", id, data: { kind: "input.message", value: { message: text, mode: "steer" } } })
+              emitToolEvent({ type: "data-agent-event", id, data: { kind: "input.steered", value: { mode: "steer" } } })
+              return "accepted"
+            } catch { return "unavailable" }
+            finally {
+              pendingSteering.delete(pending)
+              finishSteering()
+            }
+          }
+          if (inputOptions.mode !== "respond") return "unsupported"
+          try {
+            const messages = input.messages || (typeof input.message === "object" ? [input.message] : Array.isArray(input.prompt) ? input.prompt : [])
+            return await respondToInput(activeRuntime, threadId, messages, capabilityApprovals, capabilityApprovalIds) ? "accepted" : "unsupported"
+          }
+          catch {
+            return "unavailable"
+          }
+        },
+        get support() { return { respond: true, steer: activeTurnId !== undefined && acceptingSteering && !drainingSteering } },
+      })
+    }
+    const turn = await waitForProviderOperation(
+      runtime.sendTurn({ attachments, input: turnInstructions ? `${turnInstructions}\n\n${prompt}` : prompt, threadId }),
+      effectiveSignal,
+      lateTurn => finalizeDeferredRuntime(state, threadId, lateTurn.turnId),
+      cleanup => deferRuntimeCleanup(state, cleanup),
+      () => finalizeDeferredRuntime(state, threadId),
+    )
+    activeTurnId = turn.turnId
+    if (turn.resumeCursor !== undefined) state.pendingResumeCursor = turn.resumeCursor
+    let rejectAbort: ((reason: unknown) => void) | undefined
+    const aborted = new Promise<never>((_resolve, reject) => {
+      rejectAbort = reject
+    })
+    abort = () => {
+      void activeRuntime.interruptTurn(threadId, turn.turnId).catch(() => undefined)
+      rejectAbort?.(effectiveSignal?.reason ?? new DOMException("[vitehub] Provider Agent Driver invocation aborted.", "AbortError"))
+    }
+    const messagePhases = new Map<string, "commentary" | "final">()
+    const toolTitles = new Map<string, string>()
+    const usageAccumulator: ProviderInvocationUsageAccumulator = {
+      cachedInputTokens: 0,
+      cachedInputTokensComplete: true,
+      calls: [],
+      inputTokens: 0,
+      outputTokens: 0,
+      partitionComplete: true,
+      reasoningOutputTokens: 0,
+      reasoningOutputTokensComplete: true,
+      observedPartition: false,
+    }
+    if (effectiveSignal?.aborted) abort()
+    else effectiveSignal?.addEventListener("abort", abort, { once: true })
+    // Recorded once the provider accepts the turn, so a rejected or cancelled turn shows no images as sent.
+    // The abort handler is already installed, so a slow trace write cannot delay cancelling the turn.
+    await Promise.race([traceAgentInputAttachments({
+      context: context.context,
+      driverContributions: context.driverContributions,
+      input: context.input,
+      invoker: context.invoker,
+      run: context.runtime.run,
+      runtime: context.runtime,
+    }, attachmentReport), aborted])
+    for (;;) {
+      if (pendingToolEvents.length) {
+        yield pendingToolEvents.shift()!
+        continue
+      }
+      const raced = await Promise.race([
+        nextEvent.then(result => ({ provider: result })),
+        // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
+        waitForToolEvent().then(() => ({ tool: true as const })),
+        aborted,
+      ])
+      if ("tool" in raced) {
+        yield pendingToolEvents.shift()!
+        continue
+      }
+      const current = raced.provider
+      if (!current.done && state.eventLog) await state.eventLog.appendFile(`${JSON.stringify(current.value)}\n`)
+      if (current.done) throw agentDiagnostics.AGENT_R0719({ message: "[vitehub] Provider Agent Driver event stream ended before the turn completed." })
+      if (current.value.threadId && current.value.threadId !== threadId) {
+        nextEvent = events.next()
+        continue
+      }
+      if (current.value.turnId && current.value.turnId !== turn.turnId) {
+        nextEvent = events.next()
+        continue
+      }
+      if ((!invocationId || isAuxiliaryAgentAdapterContext(context)) && current.value.type === "request.opened" && current.value.requestId) {
+        // SAFETY: A request.opened event always carries the provider approval request identifier expected by respondToRequest.
+        await activeRuntime.respondToRequest(threadId, current.value.requestId as never, "decline")
+      }
+      if (current.value.type === "item.started" && current.value.itemId) {
+        const phase = providerMessagePhase(current.value)
+        if (phase) messagePhases.set(current.value.itemId, phase)
+      }
+      const normalized = providerEvent(current.value, context.tools, messagePhases, {
+        accumulator: usageAccumulator,
+        model: options.model,
+        provider: options.provider,
+        resumed,
+        transport: gateway ? "gateway" : undefined,
+        toolTitles,
+      }).map(event => event.type === "usage" && gateway?.keyLabel
+        ? { ...event, usageRecord: { ...event.usageRecord, credentialSource: { label: gateway.keyLabel, source: "explicit" } } }
+        : event)
+      if (current.value.type === "item.completed" && current.value.itemId) messagePhases.delete(current.value.itemId)
+      const failure = normalized.find(event => event.type === "error" && !event.recoverable)
+      if (failure?.type === "error") {
+        state.caught = chatgptExpiry ? chatgptProviderError(JSON.stringify(current.value), isChatGPTGateway(options.gateway) ? options.gateway.connection : undefined) ?? agentDiagnostics.AGENT_R1023() : agentDiagnostics.AGENT_R0726({ message: failure.error })
+        if (chatgptExpiry) failure.error = state.caught instanceof Error ? state.caught.message : "ChatGPT plan inference failed."
+        if (state.codexCredentialHome?.scope && /spend.?cap|spend(ing)? limit|budget.*exceed|quota.*exhaust/i.test(failure.error)) {
+          if (recentProviderQuotaFailures.size >= 128) recentProviderQuotaFailures.clear()
+          recentProviderQuotaFailures.set(state.codexCredentialHome.scope, { message: failure.error, expiresAt: Date.now() + 30_000 })
+        }
+      }
+      if (current.value.type === "session.exited") {
+        const { exitKind, reason } = current.value.payload
+        const cause = exitKind === "error" && reason ? agentDiagnostics.AGENT_R0726({ message: reason }) : undefined
+        state.caught = agentDiagnostics.AGENT_R0721({ cause, message: `[vitehub] Provider Agent Driver session exited before the turn completed${reason ? `: ${reason}` : "."}` })
+      }
+      if (current.value.turnId === turn.turnId && current.value.type === "turn.aborted") {
+        state.caught = effectiveSignal?.aborted
+          ? effectiveSignal.reason ?? new DOMException("[vitehub] Provider Agent Driver invocation aborted.", "AbortError")
+          : agentDiagnostics.AGENT_R0722({ message: `[vitehub] Provider Agent Driver turn aborted${current.value.payload.reason ? `: ${current.value.payload.reason}` : "."}` })
+        if (effectiveSignal?.aborted) {
+          // Deliver measured terminal usage before cancellation closes the stream.
+          for (const event of normalized) {
+            if (event.type === "usage") yield event
+          }
+          throw state.caught
+        }
+      }
+      if (isTerminalEvent(current.value, turn.turnId) && !state.caught) state.completed = true
+      while (pendingToolEvents.length) yield pendingToolEvents.shift()!
+      if (isTerminalEvent(current.value, turn.turnId) && !state.caught) {
+        // A submitted steering request may settle after the terminal event.
+        // Keep the stream open until its acceptance evidence has been drained.
+        drainingSteering = true
+        let timeout: ReturnType<typeof setTimeout> | undefined
+        try {
+          const drainResult = await Promise.race([
+            Promise.all(pendingSteering).then(() => "drained" as const),
+            new Promise<"timeout">(resolve => timeout = setTimeout(() => resolve("timeout"), providerCleanupTimeoutMs)),
+            aborted,
+          ])
+          if (drainResult === "timeout") {
+            state.caught = agentDiagnostics.AGENT_R0723({ message: "[vitehub] Provider Agent steering did not settle before cleanup timed out." })
+          }
+        }
+        finally {
+          acceptingSteering = false
+          if (timeout) clearTimeout(timeout)
+        }
+        while (pendingToolEvents.length) yield pendingToolEvents.shift()!
+      }
+      if (chatgptExpiry && state.caught) throw state.caught
+      for (const event of normalized) yield event
+      if (state.caught) throw state.caught
+      if (isTerminalEvent(current.value, turn.turnId)) break
+      nextEvent = events.next()
+    }
+  }
+  catch (error) {
+    const launchFailure = await providerLaunchFailure(
+      state.providerLaunchDiagnosticPath,
+      state.providerRuntimeEnvironment,
+      state.providerLaunchSecretEnvironmentKeys,
+      state.providerLaunchDiagnosticSecrets,
+      error,
+    )
+    state.caught = (chatgptExpiry ? chatgptProviderError(error, isChatGPTGateway(options.gateway) ? options.gateway.connection : undefined) : undefined) ?? launchFailure ?? error
+    throw state.caught
+  }
+  finally {
+    if (state.chatgptExpiryTimer) clearTimeout(state.chatgptExpiryTimer)
+    acceptingSteering = false
+    unregister?.()
+    state.clearActiveSandbox?.()
+    state.clearActiveWorkspaceCommands?.()
+    state.clearActiveWorkspaceFiles?.()
+    if (abort) effectiveSignal?.removeEventListener("abort", abort)
+    const recoverable = await finishProviderRun(state)
+    if (recoverable) yield recoverable
+  }
+}
+
 /** The run state of a Provider Agent Driver run, with the values that only the run itself reads. */
 interface ProviderDriverRun extends ProviderRunState {
   chatgptExpiryTimer?: ReturnType<typeof setTimeout>
@@ -3455,352 +3799,6 @@ async function startProviderDriver<
   effectiveSignal?.throwIfAborted()
   return { attachmentReport, attachments, events, gateway, nextEvent, prompt, resumed, runtime: state.runtime, turnInstructions }
 }
-
-
-async function* runProvider<
-  CALL_OPTIONS,
-  TRuntimeConfig extends AgentRuntimeConfig,
->(
-  options: ProviderAgentAdapterOptions<TRuntimeConfig, CALL_OPTIONS>,
-  resumeCursors: Map<string, ProviderResumeState>,
-  sessionLocks: Map<string, Promise<void>>,
-  cwdLocks: Map<string, Promise<void>>,
-  context: AgentAdapterRunContext<CALL_OPTIONS, TRuntimeConfig>,
-  sessionLog?: ProviderSessionLog,
-  keyAttempt?: GatewayKeyAttempt,
-): AsyncIterable<StreamEvent> {
-  if (context.runtime.runtime === "cloudflare-agents" || context.runtime.runtime === "deno") {
-    throw agentDiagnostics.AGENT_R0709({ message: `[vitehub] Provider Agent Drivers require a Node.js host; ${context.runtime.runtime} cannot start local coding agents.` })
-  }
-  if (context.providerTools?.length) {
-    throw agentDiagnostics.AGENT_R0710({ message: "[vitehub] Provider Agent Drivers do not accept model-specific Provider Tools. Use Capability tools or native provider tools." })
-  }
-  assertProviderSkillDelivery(options.provider, context.context.get(colocatedAgentSkillsContextKey), { privateHome: options.gateway !== undefined })
-  if (context.input.timeout !== undefined && context.input.timeout > 2_147_483_647) {
-    throw agentDiagnostics.AGENT_R0711({ message: "[vitehub] Provider Agent timeout must be no greater than 2,147,483,647 milliseconds." })
-  }
-  // With VITEHUB_MODELS=emulate, the run reads no credential and no gateway, and Codex calls only the AI emulator.
-  const emulated = resolveModelEmulation(providerMetadataContext(context))
-  if (emulated) {
-    assertProviderEmulationSupported({ provider: options.provider, sandbox: Boolean(options.sandbox), tools: Object.keys(context.tools || {}).length })
-  }
-  const chatgptExpiry = !emulated && isChatGPTGateway(options.gateway) ? new AbortController() : undefined
-  const timeoutSignal = context.input.timeout === undefined ? undefined : AbortSignal.timeout(context.input.timeout)
-  const invocationSignal = context.input.abortSignal && timeoutSignal
-    ? AbortSignal.any([context.input.abortSignal, timeoutSignal])
-    : context.input.abortSignal || timeoutSignal
-  const effectiveSignal = chatgptExpiry ? AbortSignal.any([chatgptExpiry.signal, ...(invocationSignal ? [invocationSignal] : [])]) : invocationSignal
-  if (effectiveSignal !== context.input.abortSignal) {
-    const wrapped = { ...context, input: { ...context.input, abortSignal: effectiveSignal } }
-    if (isAuxiliaryAgentAdapterContext(context)) markAuxiliaryMessageChannelInstructionContext(wrapped)
-    const metadata = providerCallbackMetadata(context)
-    if (metadata) withProviderCallbackMetadata(wrapped, metadata)
-    context = wrapped
-  }
-  effectiveSignal?.throwIfAborted()
-  if (options.provider === "codex") {
-    await waitForProviderOperation(runCodexCredentialHomeScavenger(), effectiveSignal)
-  }
-  const transportSessionId = context.runtime.run?.threadId
-  const chatSessionId = context.context.get("chat.sessionId")
-  const sessionId = chatSessionId || transportSessionId
-  const sessionKey = sessionId
-    ? JSON.stringify([context.runtime.run?.origin || "unknown", context.invoker.kind, context.invoker.id, sessionId])
-    : undefined
-  // SAFETY: The provider runtime accepts the transport thread ID or a generated non-empty UUID.
-  const threadId = (transportSessionId || crypto.randomUUID()) as ThreadId
-  const auxiliary = isAuxiliaryAgentAdapterContext(context)
-  // Sandbox, ChatGPT, gateway, and emulator homes last one invocation; replay history on the next one.
-  const preservesProviderSession = !auxiliary && !options.sandbox && !chatgptExpiry && !emulated && !(options.gateway && agentDriverGatewayReplacesHome(options.provider)) && (options.provider !== "codex"
-    || options.credentials === undefined
-    || Boolean(options.credentialProfile?.trim()))
-  const releaseSessionLock = sessionKey && !auxiliary
-    ? await acquireProviderSessionLock(sessionLocks, sessionKey, effectiveSignal)
-    : undefined
-  let root: string
-  let launchRoot: string | undefined
-  let temporaryRoot: { root: string, path: string } | undefined
-  // A Sandbox stops its own processes when it closes.
-  const providerPass = options.sandbox ? undefined : crypto.randomUUID()
-  let releaseCwdLock: (() => void) | undefined
-  // driver.cwd is owned by the application. Title and progress summary runs keep a disposable root.
-  let ownsRoot = true
-  try {
-    effectiveSignal?.throwIfAborted()
-    const configuredRoot = options.cwd === undefined || auxiliary
-      ? undefined
-      : await waitForProviderOperation(Promise.resolve(resolveRuntimeValue(options.cwd, providerMetadataContext(context))), effectiveSignal)
-    let providerRoot: string
-    if (configuredRoot === undefined) providerRoot = await mkdtemp(join(tmpdir(), "vitehub-provider-"))
-    else {
-      if (typeof configuredRoot !== "string" || !configuredRoot.trim() || !(await lstat(resolve(configuredRoot)).catch(() => undefined))?.isDirectory()) {
-        throw agentDiagnostics.AGENT_R0938({ message: "[vitehub] Provider Agent Driver cwd must resolve to an existing directory." })
-      }
-      providerRoot = resolve(configuredRoot)
-      ownsRoot = false
-      // An application-owned checkout is shared mutable state. Serialize all provider
-      // runs that target the same directory so generated instructions, capabilities,
-      // and provider files cannot overlap or restore each other's changes.
-      releaseCwdLock = await acquireProviderSessionLock(cwdLocks, providerRoot, effectiveSignal)
-    }
-    try {
-      launchRoot = options.launch === undefined && !options.sandbox && !chatgptExpiry ? undefined : await mkdtemp(join(tmpdir(), "vitehub-provider-launch-"))
-      // The provider and its commands run on this host, so they get a temporary
-      // directory that the invocation removes. A Sandbox has its own filesystem.
-      if (!options.sandbox) {
-        void runProviderTemporaryRootScavenger().catch(() => undefined)
-        temporaryRoot = await createProviderTemporaryRoot()
-      }
-    }
-    catch (error) {
-      if (ownsRoot) await removeProviderRoot(providerRoot).catch(() => undefined)
-      if (launchRoot) await rm(launchRoot, { force: true, recursive: true }).catch(() => undefined)
-      throw error
-    }
-    root = providerRoot
-  }
-  catch (error) {
-    releaseCwdLock?.()
-    releaseSessionLock?.()
-    throw error
-  }
-  const memoryResumeState = preservesProviderSession && sessionKey ? resumeCursors.get(sessionKey) : undefined
-  const state: ProviderDriverRun = {
-    ...createProviderRunState({ context, effectiveSignal, launchRoot, ownsRoot, pendingResumeCursor: memoryResumeState?.cursor, preservesProviderSession, providerPass, releaseCwdLock, releaseSessionLock, resumeCursors, root, sessionKey, temporaryRoot }),
-    providerLaunchDiagnosticSecrets: [],
-    providerLaunchSecretEnvironmentKeys: [],
-  }
-  const pendingToolEvents: StreamEvent[] = []
-  const capabilityApprovals = new Map<string, (approved: boolean) => boolean>()
-  const capabilityApprovalIds = new Set<string>()
-  let notifyToolEvent: (() => void) | undefined
-  const emitToolEvent = (event: StreamEvent) => {
-    pendingToolEvents.push(event)
-    notifyToolEvent?.()
-    notifyToolEvent = undefined
-  }
-  const waitForToolEvent = async () => {
-    if (!pendingToolEvents.length) await new Promise<void>(resolve => notifyToolEvent = resolve)
-  }
-  let acceptingSteering = true
-  let abort: (() => void) | undefined
-  let unregister: (() => void) | undefined
-  try {
-    const started = await startProviderDriver(state, { auxiliary, capabilityApprovalIds, capabilityApprovals, chatgptExpiry, context, emitToolEvent, emulated, keyAttempt, options, resumeInstructions: memoryResumeState?.instructions, sessionLog, threadId })
-    const { attachmentReport, attachments, events, gateway, prompt, resumed, runtime, turnInstructions } = started
-    let { nextEvent } = started
-    const activeRuntime = runtime
-    const invocationId = ownedAgentInvocationControlId(context.runtime)
-    let activeTurnId: string | undefined
-    let drainingSteering = false
-    const pendingSteering = new Set<Promise<void>>()
-    if (invocationId && !isAuxiliaryAgentAdapterContext(context)) {
-      unregister = registerAgentInvocationInputHandler(invocationId, {
-        async sendInput(input, inputOptions) {
-          if (inputOptions.mode === "steer") {
-            const steering = agentSteeringInput(input)
-            if ("issue" in steering) return { outcome: "unsupported", reason: steering.issue }
-            const text = steering.text
-            if (!acceptingSteering || drainingSteering || !activeTurnId) return "unsupported"
-            let finishSteering!: () => void
-            const pending = new Promise<void>((resolve) => { finishSteering = resolve })
-            pendingSteering.add(pending)
-            try {
-              const steered = await activeRuntime.sendTurn({ threadId, input: text })
-              if (steered.turnId !== activeTurnId) {
-                await activeRuntime.interruptTurn(threadId, steered.turnId).catch(() => undefined)
-                return "unsupported"
-              }
-              if (!acceptingSteering) return "unavailable"
-              const id = crypto.randomUUID()
-              emitToolEvent({ type: "data-agent-event", id, data: { kind: "input.message", value: { message: text, mode: "steer" } } })
-              emitToolEvent({ type: "data-agent-event", id, data: { kind: "input.steered", value: { mode: "steer" } } })
-              return "accepted"
-            } catch { return "unavailable" }
-            finally {
-              pendingSteering.delete(pending)
-              finishSteering()
-            }
-          }
-          if (inputOptions.mode !== "respond") return "unsupported"
-          try {
-            const messages = input.messages || (typeof input.message === "object" ? [input.message] : Array.isArray(input.prompt) ? input.prompt : [])
-            return await respondToInput(activeRuntime, threadId, messages, capabilityApprovals, capabilityApprovalIds) ? "accepted" : "unsupported"
-          }
-          catch {
-            return "unavailable"
-          }
-        },
-        get support() { return { respond: true, steer: activeTurnId !== undefined && acceptingSteering && !drainingSteering } },
-      })
-    }
-    const turn = await waitForProviderOperation(
-      runtime.sendTurn({ attachments, input: turnInstructions ? `${turnInstructions}\n\n${prompt}` : prompt, threadId }),
-      effectiveSignal,
-      lateTurn => finalizeDeferredRuntime(state, threadId, lateTurn.turnId),
-      cleanup => deferRuntimeCleanup(state, cleanup),
-      () => finalizeDeferredRuntime(state, threadId),
-    )
-    activeTurnId = turn.turnId
-    if (turn.resumeCursor !== undefined) state.pendingResumeCursor = turn.resumeCursor
-    let rejectAbort: ((reason: unknown) => void) | undefined
-    const aborted = new Promise<never>((_resolve, reject) => {
-      rejectAbort = reject
-    })
-    abort = () => {
-      void activeRuntime.interruptTurn(threadId, turn.turnId).catch(() => undefined)
-      rejectAbort?.(effectiveSignal?.reason ?? new DOMException("[vitehub] Provider Agent Driver invocation aborted.", "AbortError"))
-    }
-    const messagePhases = new Map<string, "commentary" | "final">()
-    const toolTitles = new Map<string, string>()
-    const usageAccumulator: ProviderInvocationUsageAccumulator = {
-      cachedInputTokens: 0,
-      cachedInputTokensComplete: true,
-      calls: [],
-      inputTokens: 0,
-      outputTokens: 0,
-      partitionComplete: true,
-      reasoningOutputTokens: 0,
-      reasoningOutputTokensComplete: true,
-      observedPartition: false,
-    }
-    if (effectiveSignal?.aborted) abort()
-    else effectiveSignal?.addEventListener("abort", abort, { once: true })
-    // Recorded once the provider accepts the turn, so a rejected or cancelled turn shows no images as sent.
-    // The abort handler is already installed, so a slow trace write cannot delay cancelling the turn.
-    await Promise.race([traceAgentInputAttachments({
-      context: context.context,
-      driverContributions: context.driverContributions,
-      input: context.input,
-      invoker: context.invoker,
-      run: context.runtime.run,
-      runtime: context.runtime,
-    }, attachmentReport), aborted])
-    for (;;) {
-      if (pendingToolEvents.length) {
-        yield pendingToolEvents.shift()!
-        continue
-      }
-      const raced = await Promise.race([
-        nextEvent.then(result => ({ provider: result })),
-        // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
-        waitForToolEvent().then(() => ({ tool: true as const })),
-        aborted,
-      ])
-      if ("tool" in raced) {
-        yield pendingToolEvents.shift()!
-        continue
-      }
-      const current = raced.provider
-      if (!current.done && state.eventLog) await state.eventLog.appendFile(`${JSON.stringify(current.value)}\n`)
-      if (current.done) throw agentDiagnostics.AGENT_R0719({ message: "[vitehub] Provider Agent Driver event stream ended before the turn completed." })
-      if (current.value.threadId && current.value.threadId !== threadId) {
-        nextEvent = events.next()
-        continue
-      }
-      if (current.value.turnId && current.value.turnId !== turn.turnId) {
-        nextEvent = events.next()
-        continue
-      }
-      if ((!invocationId || isAuxiliaryAgentAdapterContext(context)) && current.value.type === "request.opened" && current.value.requestId) {
-        // SAFETY: A request.opened event always carries the provider approval request identifier expected by respondToRequest.
-        await activeRuntime.respondToRequest(threadId, current.value.requestId as never, "decline")
-      }
-      if (current.value.type === "item.started" && current.value.itemId) {
-        const phase = providerMessagePhase(current.value)
-        if (phase) messagePhases.set(current.value.itemId, phase)
-      }
-      const normalized = providerEvent(current.value, context.tools, messagePhases, {
-        accumulator: usageAccumulator,
-        model: options.model,
-        provider: options.provider,
-        resumed,
-        transport: gateway ? "gateway" : undefined,
-        toolTitles,
-      }).map(event => event.type === "usage" && gateway?.keyLabel
-        ? { ...event, usageRecord: { ...event.usageRecord, credentialSource: { label: gateway.keyLabel, source: "explicit" } } }
-        : event)
-      if (current.value.type === "item.completed" && current.value.itemId) messagePhases.delete(current.value.itemId)
-      const failure = normalized.find(event => event.type === "error" && !event.recoverable)
-      if (failure?.type === "error") {
-        state.caught = chatgptExpiry ? chatgptProviderError(JSON.stringify(current.value), isChatGPTGateway(options.gateway) ? options.gateway.connection : undefined) ?? agentDiagnostics.AGENT_R1023() : agentDiagnostics.AGENT_R0726({ message: failure.error })
-        if (chatgptExpiry) failure.error = state.caught instanceof Error ? state.caught.message : "ChatGPT plan inference failed."
-        if (state.codexCredentialHome?.scope && /spend.?cap|spend(ing)? limit|budget.*exceed|quota.*exhaust/i.test(failure.error)) {
-          if (recentProviderQuotaFailures.size >= 128) recentProviderQuotaFailures.clear()
-          recentProviderQuotaFailures.set(state.codexCredentialHome.scope, { message: failure.error, expiresAt: Date.now() + 30_000 })
-        }
-      }
-      if (current.value.type === "session.exited") {
-        const { exitKind, reason } = current.value.payload
-        const cause = exitKind === "error" && reason ? agentDiagnostics.AGENT_R0726({ message: reason }) : undefined
-        state.caught = agentDiagnostics.AGENT_R0721({ cause, message: `[vitehub] Provider Agent Driver session exited before the turn completed${reason ? `: ${reason}` : "."}` })
-      }
-      if (current.value.turnId === turn.turnId && current.value.type === "turn.aborted") {
-        state.caught = effectiveSignal?.aborted
-          ? effectiveSignal.reason ?? new DOMException("[vitehub] Provider Agent Driver invocation aborted.", "AbortError")
-          : agentDiagnostics.AGENT_R0722({ message: `[vitehub] Provider Agent Driver turn aborted${current.value.payload.reason ? `: ${current.value.payload.reason}` : "."}` })
-        if (effectiveSignal?.aborted) {
-          // Deliver measured terminal usage before cancellation closes the stream.
-          for (const event of normalized) {
-            if (event.type === "usage") yield event
-          }
-          throw state.caught
-        }
-      }
-      if (isTerminalEvent(current.value, turn.turnId) && !state.caught) state.completed = true
-      while (pendingToolEvents.length) yield pendingToolEvents.shift()!
-      if (isTerminalEvent(current.value, turn.turnId) && !state.caught) {
-        // A submitted steering request may settle after the terminal event.
-        // Keep the stream open until its acceptance evidence has been drained.
-        drainingSteering = true
-        let timeout: ReturnType<typeof setTimeout> | undefined
-        try {
-          const drainResult = await Promise.race([
-            Promise.all(pendingSteering).then(() => "drained" as const),
-            new Promise<"timeout">(resolve => timeout = setTimeout(() => resolve("timeout"), providerCleanupTimeoutMs)),
-            aborted,
-          ])
-          if (drainResult === "timeout") {
-            state.caught = agentDiagnostics.AGENT_R0723({ message: "[vitehub] Provider Agent steering did not settle before cleanup timed out." })
-          }
-        }
-        finally {
-          acceptingSteering = false
-          if (timeout) clearTimeout(timeout)
-        }
-        while (pendingToolEvents.length) yield pendingToolEvents.shift()!
-      }
-      if (chatgptExpiry && state.caught) throw state.caught
-      for (const event of normalized) yield event
-      if (state.caught) throw state.caught
-      if (isTerminalEvent(current.value, turn.turnId)) break
-      nextEvent = events.next()
-    }
-  }
-  catch (error) {
-    const launchFailure = await providerLaunchFailure(
-      state.providerLaunchDiagnosticPath,
-      state.providerRuntimeEnvironment,
-      state.providerLaunchSecretEnvironmentKeys,
-      state.providerLaunchDiagnosticSecrets,
-      error,
-    )
-    state.caught = (chatgptExpiry ? chatgptProviderError(error, isChatGPTGateway(options.gateway) ? options.gateway.connection : undefined) : undefined) ?? launchFailure ?? error
-    throw state.caught
-  }
-  finally {
-    if (state.chatgptExpiryTimer) clearTimeout(state.chatgptExpiryTimer)
-    acceptingSteering = false
-    unregister?.()
-    state.clearActiveSandbox?.()
-    state.clearActiveWorkspaceCommands?.()
-    state.clearActiveWorkspaceFiles?.()
-    if (abort) effectiveSignal?.removeEventListener("abort", abort)
-    const recoverable = await finishProviderRun(state)
-    if (recoverable) yield recoverable
-  }
-}
-
 
 function shellArgTokens(input: string): string[] {
   const tokens: string[] = []
