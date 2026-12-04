@@ -190,22 +190,14 @@ describe("nuxthub", () => {
     expect(files.sort()).toEqual(["server/databases/default/index.ts", "server/databases/default/schema.ts"])
   })
 
-  it("leaves no kv.keys() call after the migration", async () => {
+  it("leaves kv.keys() unchanged and names kv.list({ prefix }) in a follow-up", async () => {
     const directory = join(scratch, "keys")
     await rm(directory, { recursive: true, force: true })
     await cp(join(fixtures, "nuxthub-atinotes/input"), directory, { recursive: true })
     const migration = await runMigration({ cwd: directory })
-    expect(migration.steps.map(step => [step.codemod.name, step.error])).toEqual([["nuxthub", undefined], ["kv-list-prefix", undefined]])
-    expect(await readFile(join(directory, "server/api/pages.ts"), "utf8")).toBe([
-      "import { kv } from 'vite-hub/kv'",
-      "",
-      "export default eventHandler(async () => {",
-      "  const [error, { keys: result } = { keys: [] }] = await kv.list()",
-      "  if (error) throw error",
-      "  return result",
-      "})",
-      "",
-    ].join("\n"))
+    expect(migration.steps.map(step => [step.codemod.name, step.error])).toEqual([["nuxthub", undefined]])
+    expect(await readFile(join(directory, "server/api/pages.ts"), "utf8")).toContain("return kv.keys()")
+    expect(migration.steps[0]?.result?.followUps.map(followUp => followUp.message)).toContain("ViteHub KV has no keys method. Rewrite this call as kv.list({ prefix }). It resolves to an [error, { keys }] tuple. See https://vitehub.dev/docs/kv/server-api.")
   })
 
   it.each(["server/databases/default.ts", "server/databases/default/index.ts"])("preserves an existing default Database at %s", async (definition) => {

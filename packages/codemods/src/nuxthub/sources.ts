@@ -182,15 +182,15 @@ function rewriteCalls(file: string, code: string, program: File, output: MagicSt
       }
       continue
     }
-    const legacyKeys = feature === "kv" && name === "keys"
-    if (!name || (!legacyKeys && !tupleMethods[feature].has(name))) {
+    if (!name || !tupleMethods[feature].has(name)) {
       if (renamed) output.overwrite(start(member.property), end(member.property), propertyText)
       followUps.push({ file, line: line(call), message: name === "store"
         ? `${receiver}.store() returns a named store. Its methods resolve to [error, value] tuples too. Check the calls on it.`
-        : `ViteHub ${feature === "kv" ? "KV" : "Blob"} has no ${name ?? "computed"} method. Rewrite this call with the ViteHub API. See https://vitehub.dev/docs/${feature}/server-api.` })
+        : name === "keys" && feature === "kv"
+          ? `ViteHub KV has no keys method. Rewrite this call as ${receiver}.list({ prefix }). It resolves to an [error, { keys }] tuple. See https://vitehub.dev/docs/kv/server-api.`
+          : `ViteHub ${feature === "kv" ? "KV" : "Blob"} has no ${name ?? "computed"} method. Rewrite this call with the ViteHub API. See https://vitehub.dev/docs/${feature}/server-api.` })
       continue
     }
-    if (legacyKeys) followUps.push({ file, line: line(call), message: `ViteHub KV has no keys method. The kv-list-prefix codemod turns this call into ${receiver}.list({ prefix }), and \`npx @vite-hub/codemods\` runs it after this codemod. If you ran only nuxthub, run \`npx @vite-hub/codemods kv-list-prefix\`.` })
     const callText = renamed
       ? `${output.slice(start(call), start(member.property))}${propertyText}${output.slice(end(member.property), end(call))}`
       : output.slice(start(call), end(call))
