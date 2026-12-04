@@ -20,6 +20,8 @@ export interface ViteHubPageToolVisitor {
  * the server starts, then calls `installViteHubPageTools(nitroApp)`.
  */
 export interface ViteHubPageTool extends ViteHubPageToolInfo {
+  /** Script URL, read only when the session includes this tool. A getter can use runtime bindings. */
+  script: string
   /**
    * Whether this visitor may use the tool. The session route calls it, and the loader imports only the scripts of
    * allowed tools. It does not replace the access checks of the tool's own API, which must check each call again.
@@ -253,10 +255,12 @@ export async function respondViteHubPageSession(nitroApp: object, request: Reque
   const pathname = new URL(request.url).pathname
   const at = pathname.lastIndexOf(viteHubPageSessionPath)
   const base = at > 0 ? pathname.slice(0, at) : ""
-  const tools = registered
-    .flatMap(({ allowed: _allowed, grants: _grants, ...tool }, index) => checks[index] === true || checks[index] === "lazy"
-      ? [{ ...tool, ...(checks[index] === "lazy" ? { lazy: true } : {}), script: withViteHubBase(base, tool.script) }]
-      : [])
+  const tools = registered.flatMap((registeredTool, index) => {
+    const check = checks[index]
+    if (check !== true && check !== "lazy") return []
+    const { allowed: _allowed, grants: _grants, ...tool } = registeredTool
+    return [{ ...tool, ...(check === "lazy" ? { lazy: true } : {}), script: withViteHubBase(base, tool.script) }]
+  })
   const { account, failed } = tools.length > 0 ? await readAccount(nitroApp, request) : {}
   return sessionResponse(account ? { tools, account } : { tools }, { cookie: viteHubPageToolsHintCookie(tools.length > 0), complete: !failed && !checks.includes(null) })
 }
