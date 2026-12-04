@@ -1,6 +1,6 @@
 import { Diagnostic, formatDiagnostic } from "nostics"
 
-import { isRuntimeObject } from "./internal/runtime-type.ts"
+import { isNativeError, isRuntimeObject } from "./internal/runtime-type.ts"
 import { getViteHubErrorShape } from "./errors.ts"
 
 import type { MaybePromise } from "./index.ts"
@@ -68,20 +68,6 @@ export interface RuntimeDiagnosticErrorOptions {
   maxDepth?: number
   maxErrors?: number
   maxStringLength?: number
-}
-
-/** Recognizes an `Error` from any realm, without reading its properties. */
-export function isNativeError(value: unknown): value is Error {
-  if (!isRuntimeObject(value)) return false
-  try {
-    const nativeIsError: unknown = Reflect.get(Error, "isError")
-    return typeof nativeIsError === "function"
-      ? nativeIsError(value) === true
-      : value instanceof Error || (!(Symbol.toStringTag in value) && Object.prototype.toString.call(value) === "[object Error]")
-  }
-  catch {
-    return false
-  }
 }
 
 /**

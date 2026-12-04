@@ -3,7 +3,7 @@ import { agentDefinitionSourceSymbol } from "./internal/agent-definition-source.
 import { inheritAgentLayerOptions } from "./agent-layers.ts"
 import { declaredAgentWorkspace, registeredWorkspaceAgentNames } from "./internal/workspace-agent-registration.ts"
 import { agentInstructionSources, resolveAgentInstructions } from "./agent-instructions.ts"
-import { asUnknownBoundary, isRuntimeRecord } from "./internal/runtime-type.ts"
+import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { assertWorkspaceRules, listMaterializedWorkspaceEntries, listMaterializedWorkspaceSourceEntries, normalizeWorkspaceSourcesMetadata, readWorkspaceSourceMaterializationStatus, workspaceSourceGrantPaths, type WorkspaceSourceMetadata } from "@vite-hub/workspace/source-metadata"
 import {
   noExecutionAuthority,
@@ -306,8 +306,7 @@ export function workspaceAgentWithSourceRoot<Agent>(agent: Agent, sourceRootDir:
   const options = workspaceAgent.__vitehubWorkspaceAgentOptions
   const workspace = options.workspace
   if (typeof workspace !== "object" || workspace === null || isWorkspaceReference(workspace)) return agent
-  // SAFETY: The string and named-reference variants returned above, leaving owned Workspace options.
-  const ownedWorkspace = asUnknownBoundary(workspace) as WorkspaceAgentWorkspaceOptions
+  const ownedWorkspace: WorkspaceAgentWorkspaceOptions = workspace
 
   const authoredSourceRootDir = ownedWorkspace.sourceRootDir ?? workspaceAgent.sourceRootDir
   const resolvedSourceRootDir = authoredSourceRootDir ?? sourceRootDir
@@ -570,8 +569,7 @@ function modelDriverInstructions<
 >(
   options: WorkspaceAgentOptions<TRuntimeConfig, Name>,
 ): AgentAdapterInstructions<TRuntimeConfig, Name> | undefined {
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
-  const driver = (asUnknownBoundary(options) as { driver?: unknown }).driver
+  const driver: unknown = options.driver
   if (typeof driver === "object" && driver !== null) {
     return "model" in driver
       // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
@@ -594,8 +592,7 @@ function providerDriverHasInstructions<
   TRuntimeConfig extends AgentRuntimeConfig,
   Name extends WorkspaceName,
 >(options: WorkspaceAgentOptions<TRuntimeConfig, Name>): boolean {
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
-  if ((asUnknownBoundary(options) as { driver?: unknown }).driver === undefined) return false
+  if (options.driver === undefined) return false
   // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
   const driver = normalizeAgentDriver(options as AgentSettings<TRuntimeConfig>)
   return driver.kind === "provider" && driver.instructions !== undefined
@@ -605,8 +602,7 @@ function usesProviderDriver<
   TRuntimeConfig extends AgentRuntimeConfig,
   Name extends WorkspaceName,
 >(options: WorkspaceAgentOptions<TRuntimeConfig, Name>): boolean {
-  // SAFETY: Only the presence of the driver option is read here; normalization validates it.
-  return (asUnknownBoundary(options) as { driver?: unknown }).driver !== undefined && workspaceAgentDriverKind(options) === "provider"
+  return options.driver !== undefined && workspaceAgentDriverKind(options) === "provider"
 }
 
 function workspaceAgentDriverKind<
@@ -1381,8 +1377,7 @@ async function resolveWorkspaceMetadataFiles<Name extends WorkspaceName>(
     const snapshot = await readWorkspaceSourceMaterializationStatus(workspace, source)
     if (snapshot) sourceSnapshots.set(source.key, snapshot)
   }
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
-  markSourceTreeMetadata(root, asUnknownBoundary(options) as WorkspaceAgentOptions<AgentRuntimeConfig, WorkspaceName>, sourceSnapshots)
+  markSourceTreeMetadata(root, options, sourceSnapshots)
   propagateMaterializedDirectories(root)
   const rootSources = sources.filter(source => !sourceMountPath(source))
   const roots = await Promise.all(rootSources.map(async (rootSource) => {
@@ -1825,8 +1820,7 @@ async function createInspectionMetadataWorkspace<
     ...defaultsOverride,
   }
   if (!definition.__vitehubWorkspaceAgentOptions) return
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
-  const options = asUnknownBoundary(definition.__vitehubWorkspaceAgentOptions) as WorkspaceAgentOptions<TRuntimeConfig, Name>
+  const options = definition.__vitehubWorkspaceAgentOptions
   const workspaceName = workspaceNameFromOptions(options, defaults, defaultsOverride.runtime?.agentIdentity)
 
   const { createWorkspaceSourceResolutionFacade, hasWorkspaceSourceResolvers, useWorkspace } = await import("@vite-hub/workspace/runtime")
@@ -2100,8 +2094,7 @@ export function createAgentInspectionMetadata<
     }
   }
 
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
-  const options = asUnknownBoundary(workspaceDefinition.__vitehubWorkspaceAgentOptions) as WorkspaceAgentOptions<TRuntimeConfig, Name>
+  const options = workspaceDefinition.__vitehubWorkspaceAgentOptions
   return {
     ...capabilityInspectionMetadataProjection(Array.isArray(options.capabilities) ? options.capabilities : undefined),
     files: workspaceMetadataFiles(options),
@@ -2125,8 +2118,7 @@ export async function resolveAgentInspectionMetadata<
     return await resolveNonWorkspaceAgentInspectionMetadata(definition, defaultsOverride)
   }
 
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
-  const workspaceOptions = asUnknownBoundary(workspaceDefinition.__vitehubWorkspaceAgentOptions) as WorkspaceAgentOptions<TRuntimeConfig, Name>
+  const workspaceOptions = workspaceDefinition.__vitehubWorkspaceAgentOptions
   const selection = await resolveMetadataCapabilitySelection(workspaceOptions, defaultsOverride)
   validateAgentCapabilityComposition(selection.capabilities, {
     hasWorkspace: true,
@@ -2208,8 +2200,7 @@ export async function materializeAgentInspectionSourceMetadata<
   }
 
   const resolution = { ...options, resolveSources: true }
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
-  const workspaceOptions = asUnknownBoundary(workspaceDefinition.__vitehubWorkspaceAgentOptions) as WorkspaceAgentOptions<TRuntimeConfig, Name>
+  const workspaceOptions = workspaceDefinition.__vitehubWorkspaceAgentOptions
   const selection = await resolveMetadataCapabilitySelection(workspaceOptions, resolution)
   validateAgentCapabilityComposition(selection.capabilities, {
     hasWorkspace: true,

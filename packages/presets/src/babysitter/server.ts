@@ -675,20 +675,24 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
 
   /**
    * Failed checks that ran on an older base get one retest on the current base before a model pass,
-   * when the base tip has no failing check. One retest per PR every six hours.
+   * when the base tip has no failing check. It does not wait for the head's other checks: they run on
+   * the same old base. Two retests per PR every six hours, so a retest that lands on a base that is
+   * still broken gets one more after the base is fixed.
    */
   async function retestOnCurrentBase(snapshot: Snapshot, owner: Record<string, unknown>, signal: AbortSignal): Promise<boolean> {
     const { repository, number } = snapshot;
     const pr = snapshot.pr;
     const head = pr?.head?.sha;
     if (!head || !pr?.base?.ref || pr.draft || pr.mergeable === false || pr.mergeable_state === "dirty") return false;
-    if (!failureKeys(snapshot).length || checksStillRunning(snapshot)) return false;
-    const key = `base-retest:${repository}#${number}`;
-    if ((await pullRequestInbox.metaNumber(key) ?? 0) > Date.now() - 6 * 60 * 60_000) return false;
+    if (!failureKeys(snapshot).length) return false;
+    const key = `base-retests:${repository}#${number}`;
+    const saved = await pullRequestInbox.meta(key);
+    const recent = (Array.isArray(saved) ? saved : []).filter(at => hasRuntimeType(at, "number") && at > Date.now() - 6 * 60 * 60_000);
+    if (recent.length >= 2) return false;
     const ahead = await baseFixedSinceFailure(freshnessReader, snapshot, failedConclusions, signal);
     if (!ahead) return false;
     if (!await updateBranch(owner, repository, number, head, signal, pr)) return false;
-    await pullRequestInbox.setMeta(key, Date.now());
+    await pullRequestInbox.setMeta(key, [...recent, Date.now()]);
     schedulerEvent("babysitter.branch.retest", { ...owner, base_ahead: ahead });
     return true;
   }
@@ -698,9 +702,10 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   /**
    * A job that a runner or network error stopped gets a fresh CI run: the host updates the branch, once
    * per head and base and at most hourly per PR. Without it, a PR waits for hours on a transient error,
-   * such as a 504 from a setup action, that nothing retries.
+   * such as a 504 from a setup action, that nothing retries. A cancelled required check gets the same
+   * retest: a cancel or a job timeout has no code cause for a pass to repair.
    */
-  async function retestInfrastructureFailure(snapshot: Snapshot, owner: Record<string, unknown>, signal: AbortSignal): Promise<boolean> {
+  async function retestInfrastructureFailure(snapshot: Snapshot, owner: Record<string, unknown>, signal: AbortSignal, cause = "infrastructure"): Promise<boolean> {
     const { repository, number } = snapshot;
     const pr = snapshot.pr;
     const head = pr?.head?.sha;
@@ -710,7 +715,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     if (isRuntimeRecord(previous) && (previous.head === head && previous.base === pr.base.sha || Number(previous.at) > Date.now() - 60 * 60_000)) return false;
     await pullRequestInbox.setMeta(key, { head, base: pr.base.sha, at: Date.now() });
     if (!await updateBranch(owner, repository, number, head, signal, pr)) return false;
-    schedulerEvent("babysitter.branch.retest", { ...owner, cause: "infrastructure" });
+    schedulerEvent("babysitter.branch.retest", { ...owner, cause });
     return true;
   }
 
@@ -940,11 +945,11 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   }
 
   /** Current-head Actions checks that repeat the same job failure on the live base tip. */
-  async function readInheritedBaseFailures(snapshot: Snapshot, signal: AbortSignal, verificationBaseSha?: string): Promise<number[]> {
+  async function readInheritedBaseFailures(snapshot: Snapshot, signal: AbortSignal, verificationBaseSha?: string, whileRunning = false): Promise<number[]> {
     const { repository } = snapshot;
     const head = snapshot.pr?.head?.sha;
     const baseRef = snapshot.pr?.base?.ref;
-    if (!head || !baseRef || conflicted(snapshot) || checksStillRunning(snapshot)) return [];
+    if (!head || !baseRef || conflicted(snapshot) || !whileRunning && checksStillRunning(snapshot)) return [];
     const failing = currentActionRuns(snapshot, waitPolicy.pendingReviewChecks).filter(check => failedConclusions.has(String(check.conclusion)));
     if (!failing.length) return [];
     const tip = verificationBaseSha ?? await liveBaseTip(repository, baseRef, signal);
@@ -968,9 +973,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
 
   const inheritedFailures = new Map<string, { ids: number[]; expiresAt: number }>();
 
-  async function inheritedBaseFailures(snapshot: Snapshot, signal: AbortSignal): Promise<number[]> {
+  async function inheritedBaseFailures(snapshot: Snapshot, signal: AbortSignal, whileRunning = false): Promise<number[]> {
     try {
-      return await readInheritedBaseFailures(snapshot, signal);
+      return await readInheritedBaseFailures(snapshot, signal, undefined, whileRunning);
     } catch (error) {
       if (isAbortError(error)) throw error;
       await noteForgeQuota(error, "inherited-failures");
@@ -978,12 +983,15 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     }
   }
 
-  /** Why each failing current-head check outside the review checks fails. A cause the host cannot prove is `pr`. */
-  async function failureCauses(snapshot: Snapshot, signal: AbortSignal): Promise<FailureCause[]> {
-    const failing = latestCheckSignals(snapshot).filter(check => failedConclusions.has(String(check.conclusion ?? check.state))
+  function failedSignals(snapshot: Snapshot) {
+    return latestCheckSignals(snapshot).filter(check => failedConclusions.has(String(check.conclusion ?? check.state))
       && !waitPolicy.pendingReviewChecks.has(String(check.name ?? check.context).toLowerCase()));
+  }
+
+  /** Why each failing current-head check outside the review checks fails. A cause the host cannot prove is `pr`. */
+  async function failureCauses(snapshot: Snapshot, signal: AbortSignal, failing = failedSignals(snapshot), whileRunning = false): Promise<FailureCause[]> {
     if (!failing.length) return [];
-    const inherited = new Set(await inheritedBaseFailures(snapshot, signal));
+    const inherited = new Set(await inheritedBaseFailures(snapshot, signal, whileRunning));
     const causes: FailureCause[] = [];
     for (const check of failing) {
       const name = String(check.name ?? check.context);
@@ -1580,6 +1588,23 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     return (await requiredCheckEvaluation(snapshot, signal, fold))?.state ?? "unknown";
   }
 
+  async function cancelledRequiredCheck(snapshot: Snapshot, signal: AbortSignal) {
+    if (checksStillRunning(snapshot, Date.now(), waitPolicy)) return false;
+    return (await requiredCheckEvaluation(snapshot, signal))?.checks.some(check => check.cancelled) ?? false;
+  }
+
+  async function ownRepairFailed(snapshot: Snapshot, signal: AbortSignal) {
+    if (!snapshot.hostHeads?.some(entry => entry.repair && entry.head === snapshot.pr?.head?.sha)) return false;
+    const failures = failedSignals(snapshot);
+    if (!failures.length) return false;
+    const required = snapshot.pr?.base?.ref ? (await requiredCheckPolicy(snapshot)).required : [];
+    const candidates = failures.filter(check => actionLocation(snapshot.repository, check)
+      || required.some(rule => rule.context === check.name && (!check.app || rule.appId === null || check.app.id === rule.appId)));
+    if (!candidates.length) return false;
+    const causes = await failureCauses(snapshot, signal, candidates, true);
+    return !unrelatedFailureWait(causes, snapshot.pr?.base?.ref ?? "the base");
+  }
+
   async function hasRepairableActionsFailure(snapshot: Snapshot, signal: AbortSignal) {
     if (!failedOwnActions(snapshot, waitPolicy.pendingReviewChecks).length || await requiredCheckState(snapshot, signal) !== "failed") return false;
     return !unrelatedFailureWait(await failureCauses(snapshot, signal), snapshot.pr?.base?.ref ?? "the base");
@@ -1751,6 +1776,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       if ((await pullRequestInbox.metaNumber(recoveryKey) ?? 0) > Date.now()) continue;
       signal.throwIfAborted();
       await pullRequestInbox.setMeta(recoveryKey, Date.now() + 10 * 60_000, signal);
+      if (await ownRepairFailed(snapshot, signal)) continue;
       signal.throwIfAborted();
       if (await pullRequestInbox.wake(snapshot, `ci-recovery:${head}`, { recovery: true, signal })) {
         schedulerEvent("babysitter.ci.recovery.woken", { repository: snapshot.repository, pull_request: snapshot.number, head_sha: head });
@@ -1786,7 +1812,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     return new Set(snapshot.threads.filter(thread => thread.isResolved !== true).map(thread => String(thread.node_id ?? thread.id)).filter(id => held.has(id)));
   }
 
-  /** Wakes a parked PR only when its new events need a model pass or a direct merge. */
+  /** Retests deferred checks on a fixed base, or wakes a parked PR when its new events need work. */
   async function evaluateWaits(step: (name: string, subject?: string) => void, signal: AbortSignal) {
     signal.throwIfAborted();
     // Idle waits too: a parked stack child has no event, wake or retryAt that would list it.
@@ -1798,7 +1824,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       const checkSignal = AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
       const checks = await requiredCheckState(snapshot, checkSignal);
       signal.throwIfAborted();
-      let reasons = wakeReasons(snapshot, checks, { ...waitPolicy, heldThreads: await heldOpenThreads(snapshot) });
+      const repairOwnPush = snapshot.wait?.defer === "checks" && snapshot.wait.headSha === snapshot.pr?.head?.sha
+        && await ownRepairFailed(snapshot, checkSignal);
+      let reasons = wakeReasons(snapshot, checks, { ...waitPolicy, heldThreads: await heldOpenThreads(snapshot) }, repairOwnPush);
       signal.throwIfAborted();
       if (parentMerged) reasons.push("stack-parent-merged");
       if (snapshot.wait?.reason === "non-default-base" && snapshot.pr && !nonDefaultBase(snapshot.pr)) reasons.push("base-retargeted");
@@ -1828,8 +1856,13 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       signal.throwIfAborted();
       const owner = { pullRequest: snapshot.number, repository: snapshot.repository };
       if (!reasons.length) {
+        const retested = merge.mode === "direct" && !repairOwnPush && snapshot.wait?.defer === "checks"
+          && snapshot.pr?.state === "open" && snapshot.wait.headSha === snapshot.pr.head?.sha
+          && snapshot.generation > snapshot.handled
+          && await retestOnCurrentBase(snapshot, owner, checkSignal);
         await pullRequestInbox.acknowledgeWait(snapshot, signal);
-        schedulerEvent("babysitter.wait.kept", { ...owner, head_sha: snapshot.pr?.head?.sha, avoided_invocation: true });
+        schedulerEvent("babysitter.wait.kept", { ...owner, head_sha: snapshot.pr?.head?.sha, avoided_invocation: true,
+          ...retested && { reason: "retest-on-current-base" } });
       } else if (await pullRequestInbox.wake(snapshot, `evaluated:${snapshot.generation}:${snapshot.revision ?? 0}`, { signal })) {
         schedulerEvent("babysitter.wait.woken", { ...owner, head_sha: snapshot.pr?.head?.sha, reasons });
       }
@@ -2570,7 +2603,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               return;
             }
           }
-          if (merge.mode === "direct" && await retestOnCurrentBase(inboxClaim.snapshot, owner, passSignal)) {
+          const repairOwnPush = await ownRepairFailed(inboxClaim.snapshot, passSignal);
+          if (merge.mode === "direct" && !repairOwnPush && await retestOnCurrentBase(inboxClaim.snapshot, owner, passSignal)) {
             outcome = "waiting";
             await pullRequestInbox.finish(inboxClaim, {
               text: inboxClaim.snapshot.lastResult || `Updated the branch with ${inboxClaim.snapshot.pr?.base?.ref} to retest its failed checks on the current base.`,
@@ -2579,7 +2613,17 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             schedulerEvent("babysitter.wait.kept", { ...owner, head_sha: inboxClaim.snapshot.pr?.head?.sha, avoided_invocation: true, reason: "retest-on-current-base" });
             return;
           }
-          const deferral = await pendingGateDeferral(inboxClaim.snapshot);
+          if (merge.mode === "direct" && !repairOwnPush && await cancelledRequiredCheck(inboxClaim.snapshot, passSignal)
+            && await retestInfrastructureFailure(inboxClaim.snapshot, owner, passSignal, "cancelled")) {
+            outcome = "waiting";
+            await pullRequestInbox.finish(inboxClaim, {
+              text: `A required check was cancelled. Updated the branch with ${inboxClaim.snapshot.pr?.base?.ref} for a fresh CI run.`,
+              wait: createCheckWait(inboxClaim.snapshot, waitPolicy),
+            });
+            schedulerEvent("babysitter.wait.kept", { ...owner, head_sha: inboxClaim.snapshot.pr?.head?.sha, avoided_invocation: true, reason: "cancelled-check-retest" });
+            return;
+          }
+          const deferral = repairOwnPush ? undefined : await pendingGateDeferral(inboxClaim.snapshot);
           if (deferral) {
             // Running gates finish soon. One later pass then handles their results and the feedback together.
             await pullRequestInbox.finish(inboxClaim, {
@@ -2609,7 +2653,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               return await new Response((await provider.request("GET", `/${path}`, { raw: true, signal: passSignal })).body).text();
             },
           }))) { await pullRequestInbox.release(inboxClaim); return; }
-          const ciRecovery = ciRecoveryEnabled ? await rerunFailedActions(
+          const ciRecovery = ciRecoveryEnabled && !repairOwnPush ? await rerunFailedActions(
             pullRequestInbox,
             inboxClaim,
             (await forge(repository, passSignal)).provider,
