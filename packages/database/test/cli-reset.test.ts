@@ -1,5 +1,5 @@
 import { spawn as spawnProcess } from "node:child_process"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { PGlite } from "@electric-sql/pglite"
@@ -174,6 +174,37 @@ describe.each(["sqlite", "postgresql"] as const)("vitehub database reset on %s",
 })
 
 describe("vitehub database reset refusals", () => {
+  it("keeps existing rows when the Postgres migration history has a fork", async () => {
+    const project = await createProject("postgresql")
+    const { migrationsDir } = project.database
+    async function generate(name: string, tag: string) {
+      await expect(project.run("generate", ["--name", name])).resolves.toMatchObject({ exitCode: 0 })
+      const folder = (await readdir(migrationsDir)).find(entry => entry.endsWith(`_${name}`))!
+      await rename(join(migrationsDir, folder), join(migrationsDir, tag))
+    }
+
+    await generate("init", "20260101000000_init")
+    await expect(project.run("migrate")).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    await project.query("INSERT INTO notes (id, title) VALUES (1, 'Groceries')")
+    const before = await project.tables()
+
+    const left = "20260102000000_left"
+    await writeFile(join(project.rootDir, "schema.ts"), schemas.postgresql.replace("text('title')", "text('title').default('left')"))
+    await generate("left", left)
+    await rename(join(migrationsDir, left), join(project.rootDir, left))
+    await writeFile(join(project.rootDir, "schema.ts"), schemas.postgresql.replace("text('title')", "text('title').default('right')"))
+    await generate("right", "20260103000000_right")
+    await rename(join(project.rootDir, left), join(migrationsDir, left))
+
+    const refused = await project.run("reset", ["--yes"])
+    expect(await project.tables()).toEqual(before)
+    expect(await project.query("SELECT title FROM notes")).toEqual([{ title: "Groceries" }])
+    expect(refused).toMatchObject({ exitCode: 1, stderr: expect.stringContaining("drizzle-kit check failed") })
+
+    Object.assign(project.database, { driver: undefined, connection: { url: "postgres://postgres:test@127.0.0.1:1/postgres" } })
+    await expect(project.run("reset", ["--remote", "--yes"])).resolves.toMatchObject({ exitCode: 1, stderr: expect.stringContaining("drizzle-kit check failed") })
+  }, 120_000)
+
   it("drops nothing when the migrations folder cannot be read", async () => {
     const project = await createProject("sqlite")
     await expect(project.run("generate", ["--name", "init"])).resolves.toMatchObject({ exitCode: 0 })
