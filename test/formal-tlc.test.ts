@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process"
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 import { parse } from "../scripts/formal/parse.mjs"
@@ -29,6 +31,24 @@ describe("tlc runner", () => {
 
   it("holds when TLC finds no error and no warning", () => {
     expect(parse(warning.split("\n").slice(2).join("\n"), 0).result).toBe("holds")
+  })
+
+  it("only lists specs under the root fixtures directory when named explicitly", () => {
+    const dir = mkdtempSync("fixtures/tlc-discovery-")
+    const spec = join(dir, "ChangedUnchanged.tla")
+    const list = (...paths: string[]) => spawnSync(process.execPath, ["scripts/formal/tlc.mjs", "--list", ...paths], { encoding: "utf8" })
+    try {
+      copyFileSync("scripts/formal/fixtures/ChangedUnchanged.tla", spec)
+      copyFileSync("scripts/formal/fixtures/ChangedUnchanged.cfg", join(dir, "ChangedUnchanged.cfg"))
+      const implicit = list()
+      expect(implicit.status).toBe(0)
+      expect(implicit.stdout).not.toContain("ChangedUnchanged.tla")
+      const explicit = list(spec)
+      expect(explicit.status).toBe(0)
+      expect(explicit.stdout.trim()).toBe(spec.replaceAll("\\", "/"))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   const java = spawnSync("java", ["-version"]).status === 0

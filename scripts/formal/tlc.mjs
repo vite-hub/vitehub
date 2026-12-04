@@ -2,7 +2,7 @@ import { spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { availableParallelism, tmpdir } from "node:os"
-import { basename, dirname, join, relative, resolve } from "node:path"
+import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 
@@ -20,7 +20,7 @@ const everySpec = ["scripts/formal/", ".github/workflows/ci.yml"]
 const usage = `Usage: node scripts/formal/tlc.mjs [options] [spec.tla ...]
 
 Runs TLC on each TLA+ spec that has a .cfg file next to it, and prints a result table.
-With no spec paths, it runs every spec in the repository.
+With no spec paths, it skips specs under fixtures/ directories.
 
 Options:
   --since <ref>  Run only the specs whose .tla, .cfg, or sources changed since <ref>.
@@ -127,9 +127,9 @@ async function main() {
     return
   }
   const all = findSpecs().map(readSpec)
-  const named = positionals.map(path => relative(repo, resolve(path)))
+  const named = positionals.map(path => relative(repo, resolve(path)).split(sep).join("/"))
   for (const path of named) if (!all.some(spec => spec.path === path)) throw new Error(`${path} is not a .tla file with a .cfg file next to it.`)
-  let specs = named.length ? all.filter(spec => named.includes(spec.path)) : all.filter(spec => !spec.path.includes("/fixtures/"))
+  let specs = named.length ? all.filter(spec => named.includes(spec.path)) : all.filter(spec => !spec.path.split("/").includes("fixtures"))
   if (values.since) specs = selectChanged(specs, values.since)
   if (values.list) {
     for (const spec of specs) console.log(spec.path)
