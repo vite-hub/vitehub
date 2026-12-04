@@ -113,7 +113,7 @@ describe.each(targets)("Rate Limit kv driver on $name", (target) => {
     expect(allowed.map(decision => decision.used).sort((a, b) => a! - b!)).toEqual(Array.from({ length: 10 }, (_, index) => index + 1))
     expect(decisions.filter(decision => !decision.allowed).every(decision => decision.reason === "limited")).toBe(true)
     await expect(limiters[1]!.peek(input)).resolves.toMatchObject({ remaining: 0, used: 60 })
-    await expect(limiters[0]!.refund(input)).resolves.toEqual({ status: "refunded" })
+    await expect(allowed[0]!.refund()).resolves.toEqual({ status: "refunded" })
     await expect(limiters[1]!.consume(input)).resolves.toMatchObject({ allowed: true, remaining: 0, used: 60 })
     await expect(limiters[2]!.consume(input)).resolves.toMatchObject({ allowed: false, reason: "limited" })
   })

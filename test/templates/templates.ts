@@ -261,16 +261,17 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
   const port = Number(process.env.VITEHUB_TEMPLATE_PORT) || ports[template.name] || 29644
   await waitForFreePort(port)
   const origin = `http://127.0.0.1:${port}`
+  const isAgent = template.name === "agent"
   const isJobs = template.name === "jobs"
   const claim = isJobs ? jobsClaim : template.name === "dashboard" ? dashboardClaim : undefined
-  const productionEnv = { ...templateEnv[template.name], ...claim ? { VITEHUB_ADMIN_CLAIM: claim } : {}, VITEHUB_SECRET: productionSecret }
+  const productionEnv = { VITEHUB_SECRET: productionSecret, ...claim ? { VITEHUB_ADMIN_CLAIM: claim } : {}, ...templateEnv[template.name] }
 
   if (mode === "vercel") {
     await nuxtBuild(template.dir, "vercel")
     const services = isJobs ? await startVercelServices(template, port, origin) : undefined
     const stopServices = () => services?.stop()
     const defaults = { ...productionEnv, ...services?.env }
-    const blob = !isJobs ? await startVercelBlobEmulator() : undefined
+    const blob = isJobs || (isAgent && process.env.VERCEL_BLOB_API_URL) ? undefined : await startVercelBlobEmulator()
     const stop = async () => {
       await Promise.all([stopServices(), blob?.close()])
     }
@@ -311,12 +312,12 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
     const container = `vitehub-template-${template.name}-${port}`
     await nuxtBuild(template.dir, "node-server")
     await run("docker", ["build", "--tag", image, template.dir], template.dir)
-    const volume = hasDatabase(template) ? ["--volume", `${join(template.dir, ".vitehub/data")}:/app/.vitehub/data`] : []
-    if (hasDatabase(template)) await vitehub(template, ["database", "migrate"])
+    const volume = !isAgent && hasDatabase(template) ? ["--volume", `${join(template.dir, ".vitehub/data")}:/app/.vitehub/data`] : []
+    if (!isAgent && hasDatabase(template)) await vitehub(template, ["database", "migrate"])
     const hostSocket = process.env.DOCKER_HOST?.startsWith("unix://") ? process.env.DOCKER_HOST.slice("unix://".length) : "/var/run/docker.sock"
     const rootlessDockerNeedsRoot = hostSocket === "/var/run/docker.sock" ? [] : ["--user", "root"]
     const sandboxContainersThroughHostDocker = template.primitives.includes("sandbox") ? ["--volume", `${hostSocket}:/var/run/docker.sock`, ...rootlessDockerNeedsRoot] : []
-    const network = isJobs ? ["--network", "host", "--env", "HOST=127.0.0.1", "--env", `PORT=${port}`] : ["--publish", `127.0.0.1:${port}:3000`]
+    const network = isAgent || isJobs ? ["--network", "host", "--env", "HOST=127.0.0.1", "--env", `PORT=${port}`] : ["--publish", `127.0.0.1:${port}:3000`]
     const docker = spawnServer("docker", ["run", "--rm", "--name", container, ...network, ...sandboxContainersThroughHostDocker, ...Object.entries(productionEnv).flatMap(([name, value]) => ["--env", `${name}=${value}`]), ...volume, image], template.dir)
     server = { ...docker, stop: async () => {
       await run("docker", ["rm", "--force", container], template.dir).catch(() => undefined)

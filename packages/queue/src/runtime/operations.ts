@@ -29,6 +29,10 @@ export interface QueueListResult {
 }
 
 export interface QueueJobsListInput {
+  /** The `cursor` of the previous page. Without it, the list starts with the newest job. */
+  cursor?: string
+  /** Jobs in one page, 1 to 1,000. Defaults to 1,000. */
+  limit?: number
   queue?: string
   state?: LocalQueueJob["state"]
 }
@@ -36,10 +40,9 @@ export interface QueueJobsListInput {
 export interface QueueJobsListResult {
   /** Absolute directory of the local provider, or the Postgres table and database, without the password. */
   base: string
-  /**
-   * Stored jobs, newest first. Completed jobs are deleted, so the list has pending, running, and dead jobs. The
-   * postgres provider lists at most 1,000 jobs.
-   */
+  /** Pass it as `cursor` to read the next page. Missing on the last page. */
+  cursor?: string
+  /** One page of stored jobs, newest first. Completed jobs are deleted, so the list has pending, running, and dead jobs. */
   jobs: LocalQueueJob[]
   provider: QueueJobStore["provider"]
   /** The provider whose delivery rules the jobs follow. */
@@ -73,6 +76,7 @@ const statuses: Readonly<Record<string, number>> = {
   QUEUE_DEFINITION_NOT_FOUND: 404,
   QUEUE_DISABLED: 409,
   QUEUE_JOB_DUPLICATE: 409,
+  QUEUE_JOBS_CURSOR_INVALID: 400,
   QUEUE_JOBS_UNAVAILABLE: 409,
   QUEUE_JOB_NOT_FOUND: 404,
   QUEUE_JOB_RUNNING: 409,
@@ -157,8 +161,10 @@ function jobNotFound(): unknown {
 
 export async function listQueueJobs(input: QueueJobsListInput): Promise<QueueJobsListResult> {
   const engine = await localJobs()
-  const jobs = (await engine.jobs(input)).filter(job => (input.queue === undefined || job.queue === input.queue) && (input.state === undefined || job.state === input.state))
-  return { base: engine.base, jobs, provider: engine.provider, rules: engine.rules.rules }
+  const page = await engine.jobsPage(input).catch((error: unknown) => {
+    throw failure(error)
+  })
+  return { base: engine.base, ...page, provider: engine.provider, rules: engine.rules.rules }
 }
 
 export async function showQueueJob(id: string): Promise<{ job: LocalQueueJobDetail }> {

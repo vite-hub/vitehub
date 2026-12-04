@@ -78,6 +78,13 @@ export type BabysitterMerge =
      * open pull request in the same repository, so the stack lands with the parent. Default `true`.
      */
     foldStacks?: boolean;
+    /**
+     * Merge only a pull request whose title is a conventional commit, such as `fix(ui): keep the row`.
+     * A pull request with another title gets a pass that renames it. A squash merge also uses the
+     * title as the commit title, so a pull request with one commit lands its title, not its commit
+     * message. Default `false`.
+     */
+    conventionalTitles?: boolean;
   };
 
 export type ResolvedBabysitterMerge =
@@ -93,7 +100,15 @@ export type ResolvedBabysitterMerge =
     bypassInheritedChecks?: ReadonlyMap<string, ReadonlySet<string>>;
     /** Branch templates by lowercase repository. */
     forkHeadBranches?: ReadonlyMap<string, string>;
+    conventionalTitles?: true;
   };
+
+const conventionalTitle = /^(?:build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(?:\([^()\s][^()]*\))?!?: (?!\p{Lu})\S/u;
+
+/** Whether a PR title is a conventional commit: `type(scope): summary`, lowercase after the colon, `!` for a breaking change. */
+export function isConventionalTitle(title: unknown): boolean {
+  return hasRuntimeType(title, "string") && conventionalTitle.test(title);
+}
 
 export type MergeDecision = { ready: true; head: string } | { ready: false; reason: string };
 
@@ -133,6 +148,8 @@ export interface BabysitterMergeEvidence {
   inheritedCheckIds?: ReadonlySet<number>;
   /** Unresolved review threads with only bot comments do not block once their comments are assessed. */
   ignoreAssessedBotThreads?: boolean;
+  /** The PR title must be a conventional commit. */
+  conventionalTitles?: boolean;
 }
 
 type FeedbackPolicy = Pick<BabysitterMergeEvidence, "workerAuthors" | "ignoreFeedbackAuthors" | "noFindingsReviews" | "automatedReviewSettled" | "severeReviewSettled">;
@@ -277,6 +294,9 @@ export function resolveBabysitterMerge(merge: unknown): ResolvedBabysitterMerge 
     if (merge.foldStacks !== undefined && !hasRuntimeType(merge.foldStacks, "boolean")) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "merge.foldStacks", expected: "a boolean" });
     }
+    if (merge.conventionalTitles !== undefined && !hasRuntimeType(merge.conventionalTitles, "boolean")) {
+      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "merge.conventionalTitles", expected: "a boolean" });
+    }
     const builtIn = merge.ready === undefined || merge.ready === "approved-if-outside";
     if (trusted?.length && !builtIn) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "merge.trustedAuthors", expected: 'left out with a ready callback, which decides every author itself' });
@@ -304,7 +324,7 @@ export function resolveBabysitterMerge(merge: unknown): ResolvedBabysitterMerge 
         forkHeadBranches.set(repository.toLowerCase(), branch);
       }
     }
-    return { mode: "direct", method, foldStacks: merge.foldStacks ?? true, ...ready ? { ready } : {}, ...drafts?.length ? { markDraftsReady: new Set(drafts.map(login => login.trim().toLowerCase())) } : {}, ...bypassInheritedChecks.size ? { bypassInheritedChecks } : {}, ...forkHeadBranches.size ? { forkHeadBranches } : {} };
+    return { mode: "direct", method, foldStacks: merge.foldStacks ?? true, ...ready ? { ready } : {}, ...drafts?.length ? { markDraftsReady: new Set(drafts.map(login => login.trim().toLowerCase())) } : {}, ...bypassInheritedChecks.size ? { bypassInheritedChecks } : {}, ...forkHeadBranches.size ? { forkHeadBranches } : {}, ...merge.conventionalTitles === true ? { conventionalTitles: true } : {} };
   }
   throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "merge", expected: 'false, "auto", "direct", or { strategy: "direct" }' });
 }
@@ -344,6 +364,7 @@ export function directMergeReadiness(snapshot: Snapshot, requiredChecks: GitHubR
   const head = pr?.head?.sha;
   if (!pr || String(pr.state).toLowerCase() !== "open" || !head) return no("not an open pull request");
   if (pr.draft) return no("draft");
+  if (assessment.conventionalTitles && !isConventionalTitle(pr.title)) return no("the title is not a conventional commit");
   if (requiredChecks !== "passed") return no(`required checks ${requiredChecks}`);
   const evidence = snapshotCheckEvidence(snapshot);
   evidence.checkRuns = evidence.checkRuns.filter(check => !assessment.inheritedCheckIds?.has(check.id));
@@ -374,7 +395,7 @@ export function directMergeReadiness(snapshot: Snapshot, requiredChecks: GitHubR
 }
 
 /** GitHub's live PR must agree immediately before the merge. */
-export function liveMergeReadiness(live: unknown, head: string, reviewPolicy: { automatedReviewSettled?: boolean; reviews?: readonly GitHubEvidence[]; foldInto?: string } = {}): MergeDecision {
+export function liveMergeReadiness(live: unknown, head: string, reviewPolicy: { automatedReviewSettled?: boolean; reviews?: readonly GitHubEvidence[]; foldInto?: string; conventionalTitles?: boolean } = {}): MergeDecision {
   if (!isRuntimeRecord(live)) return no("pull request unavailable");
   const liveHead = isRuntimeRecord(live.head) ? live.head.sha : undefined;
   const base = isRuntimeRecord(live.base) ? live.base : undefined;
@@ -382,6 +403,7 @@ export function liveMergeReadiness(live: unknown, head: string, reviewPolicy: { 
   if (String(live.state).toLowerCase() !== "open") return no("pull request is no longer open");
   if (liveHead !== head) return no("head changed");
   if (live.draft === true) return no("draft");
+  if (reviewPolicy.conventionalTitles && !isConventionalTitle(live.title)) return no("the title is not a conventional commit");
   if (live.mergeable === false) return no("merge conflict");
   const reviewDecision = String(live.reviewDecision ?? "").toUpperCase();
   if (reviewDecision === "CHANGES_REQUESTED" || reviewDecision === "REVIEW_REQUIRED") {

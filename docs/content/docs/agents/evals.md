@@ -98,7 +98,53 @@ scenario.
 | `doesNotLeakSource()` | The response does not appear to contain source code. |
 
 A custom scorer is `{ name, score(observation) }`, where `score` returns
-`{ score, passed?, reason? }`.
+`{ score, passed?, reason?, metadata? }`. The observation has the input
+`messages`, the reply `text`, the `toolSteps`, `usage`, and the `trace`.
+
+## Grade with a judge model
+
+Use `checklistJudge()` when a string or a tool call cannot show that a reply
+is correct. A judge model reads the input, the reply, the tool calls, and your
+context. It marks each check `pass`, `fail`, or `n/a` with evidence. The judge
+does not choose the score:
+
+```ts [server/agents/support.eval.ts] fragment
+import { checklistJudge, defineEval } from 'vite-hub/agent/eval'
+import support from './support'
+
+export default defineEval({
+  agent: support,
+  scenarios: [
+    {
+      name: 'explains billing retries',
+      input: { prompt: 'How many times do you retry a failed payment?' },
+      scorers: [
+        checklistJudge({
+          name: 'correctness',
+          model: 'anthropic/claude-sonnet-4.5',
+          context: 'Reference: three retries, one each day.',
+          checks: [
+            { id: 'C1', text: 'States three retries, as the reference does.' },
+            { id: 'C2', text: 'Invents no retry rule that the reference does not state.' },
+          ],
+        }),
+      ],
+    },
+  ],
+})
+```
+
+The score is passed checks divided by applicable checks. A `n/a` check is
+not applicable. A check fails if the judge omits it, gives an unknown outcome,
+or does not give evidence as text. When every check is `n/a`, the score is `0`,
+so write at least one check that applies to every reply. The scorer metadata
+has each check's `outcome` and `evidence`.
+
+`model` takes the same values as an Agent model: an AI Gateway model id or an
+AI SDK model. Use a model that is stronger than the Agent's model.
+`context` can be a function of the observation, for example to read a
+reference answer from the scenario `metadata`. To score two lists apart, such
+as correctness and tone, add two judges with different names.
 
 ## Test a conversation
 
@@ -134,9 +180,47 @@ export default defineEval({
 ```
 
 A variant can replace the model or instructions of a model-backed, Codex, or
-Claude Code Driver. A provider Driver variant needs a string model id. To
-change Capabilities, Workspace context, custom `driver.run`, or host
-configuration, use a separate Agent Definition.
+Claude Code Driver. A provider Driver variant needs a string model id.
+
+## Compare setups
+
+A variant can also change the Capabilities and the reasoning effort. Use this
+to compare one Agent with and without an MCP server, or with added skills:
+
+```ts [server/agents/support.eval.ts] fragment
+import { skills } from 'vite-hub/agent/capabilities'
+
+export default defineEval({
+  agent: support,
+  scenarios,
+  variants: [
+    { name: 'baseline' },
+    {
+      name: 'no-mcp',
+      capabilities: base => base.filter(capability => capability.id !== 'mcp'),
+    },
+    {
+      name: 'skills',
+      capabilities: base => [...base, skills({ path: 'skills' })],
+    },
+    { name: 'high-effort', reasoningEffort: 'high' },
+  ],
+})
+```
+
+`capabilities` gets the Capabilities of the Agent and returns the list for the
+variant. When the Agent resolves its Capabilities for each Invocation, the
+function gets the resolved list. `reasoningEffort` sets the AI SDK `reasoning`
+call setting of a model-backed Driver, and `reasoningEffort` of a Codex Driver.
+If the model-backed Driver sets a native reasoning option that can take
+precedence, such as `providerOptions.openai.reasoningEffort`, the variant fails
+with `AGENT_EVAL_VARIANT_REASONING_CONFLICT`. Remove the named option from
+`driver.execution.callSettings` to compare efforts with `reasoningEffort`.
+Other provider Drivers fail with `AGENT_EVAL_VARIANT_REASONING_UNSUPPORTED`.
+Each result shows the variant name.
+
+To change Workspace context, custom `driver.run`, or host configuration, use a
+separate Agent Definition.
 
 ## Configure the runner
 

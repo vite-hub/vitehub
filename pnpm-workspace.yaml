@@ -64,6 +64,7 @@ catalogs:
   auth:
     "@better-auth/api-key": 1.7.27
     "@better-auth/cimd": 1.7.27
+    "@better-auth/drizzle-adapter": 1.7.27
     "@better-auth/oauth-provider": ^1.7.27
     "@better-auth/passkey": 1.7.27
     "@better-auth/stripe": 1.7.27
@@ -162,6 +163,7 @@ catalogs:
     diff: ^9.0.0
     nostics: 1.4.0
     ocache: ^0.3.2
+    is-mcp-ok: 0.1.1
     readerly: 0.1.1
     standard-context: 0.0.4
     valibot: ^1.5.0

@@ -119,15 +119,15 @@ The limiter exposes its resolved `policy` and the driver's declared `capabilitie
 
 ## Read, refund, or reset a counter
 
-`limiter.peek({ key })` reads the counter of a key without consuming a token. `limiter.refund({ key })` gives back one request in the current window, for example when the work that the request paid for failed. Refund only a request that was allowed. `limiter.reset({ key })` clears the count. A driver supports them through optional `peek(input)`, `refund(input)`, and `reset(input)` methods. Like `consume()`, `peek()` returns `[undefined, value]` or `[error, undefined]`. The `refund()` and `reset()` methods return `[undefined, undefined]` or `[error, undefined]`. When the driver omits a method, the result has `status: "unsupported"` and a `reason`.
+`limiter.peek({ key })` reads the counter of a key without consuming a token. `decision.refund()` gives back the request of an allowed decision, for example when the work that the request paid for failed. It credits only the counter that allowed the request, so after that window ends or a reset runs it does nothing. A decision refunds once; a second call or a rejected decision returns `unsupported`. `limiter.reset({ key })` clears the count. A driver supports them through optional `peek(input)`, `refund(input)`, and `reset(input)` methods. An allowed `consume()` result sets `refundToken` to name its counter, and `refund()` gets it as `input.token`. Like `consume()`, `peek()` returns `[undefined, value]` or `[error, undefined]`. The `refund()` and `reset()` methods return `[undefined, undefined]` or `[error, undefined]`. When the driver omits a method, the result has `status: "unsupported"` and a `reason`.
 
 | Driver     | `peek()`                                                                  | `refund()` | `reset()`             |
 | ---------- | ------------------------------------------------------------------------- | ---------- | --------------------- |
-| memory     | `used`, `remaining`, and `resetAt` in this process. `used: 0` when no counter exists. | Removes one request from the counter. | Deletes the counter.  |
-| kv         | `used`, `remaining`, and `resetAt` of the current window, shared by every process. | Adds one to a second counter that `consume()` subtracts at the limit. | Advances the counter generation so new requests start fresh; previous counters expire by TTL. |
+| memory     | `used`, `remaining`, and `resetAt` in this process. `used: 0` when no counter exists. | Removes one request from the counter of the token, while that counter is live. | Deletes the counter.  |
+| kv         | `used`, `remaining`, and `resetAt` of the current window, shared by every process. | Adds one to a second counter of the token's counter key, which `consume()` subtracts at the limit. | Advances the counter generation so new requests start fresh; previous counters expire by TTL. |
 | cloudflare | `unsupported`. The binding exposes only `limit()`, which consumes a token. | `unsupported`. | `unsupported`.        |
 
-For a managed guard, `refundRateLimit(event, id, options)` takes the same arguments as `checkRateLimit()` and returns `[error, result]`. The build discovers it like the other guards.
+For a managed guard, the decision that `requireRateLimit()` or `checkRateLimit()` returns has the same `refund()`.
 
 For managed guards, `peekRateLimit(id, key)` and `resetRateLimit(id, key)` use the counters of `requireRateLimit()` in the current runtime. `vitehub rate-limit peek <id> <key>` and `vitehub rate-limit reset <id> <key>` (which asks on a terminal, or needs `--yes`) run the `rate-limit.peek` and `rate-limit.reset` operations of the running app, on the dev server or with `--url` on a deployed app that enables the Console. The Console **Rate Limits** page runs the same operations.
 
@@ -139,7 +139,7 @@ With the evlog Nitro module registered, `requireRateLimit()` and `checkRateLimit
 
 | Import                                    | Purpose                                                                   |
 | ----------------------------------------- | ------------------------------------------------------------------------- |
-| `@vite-hub/rate-limit`                    | `requireRateLimit()`, `checkRateLimit()`, `refundRateLimit()`, `createRateLimiter()`, `peekRateLimit()`, `resetRateLimit()`, and public contract types |
+| `@vite-hub/rate-limit`                    | `requireRateLimit()`, `checkRateLimit()`, `createRateLimiter()`, `peekRateLimit()`, `resetRateLimit()`, and public contract types |
 | `@vite-hub/rate-limit/drivers/memory`     | Process-local fixed-window driver                                         |
 | `@vite-hub/rate-limit/drivers/kv`         | Fixed-window driver on a KV store with an atomic `increment`              |
 | `@vite-hub/rate-limit/drivers/cloudflare` | Direct adapter for a request-scoped Cloudflare Rate Limiting binding      |

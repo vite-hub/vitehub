@@ -249,6 +249,7 @@ export function defineBaseAgent<
             execution: driver.execution,
             gateway: driver.gateway,
             instructions: driver.instructions,
+            isolated: driver.isolated,
             launch: driver.launch,
             model: driver.model,
             permissions: driver.permissions,

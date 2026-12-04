@@ -75,7 +75,9 @@ function storedCount(value: unknown): number {
  * same store shares the counters. Rejected requests also increment the counter. KV has no atomic decrement, so
  * `refund()` increments a `:refunds` counter and a rejected request increments a `:rejected` counter. `consume()` reads
  * both before its own increment and admits a request only when `count - refunds - rejected` stays within the limit, so a
- * rejection does not hold a slot. Credits that land later belong to later requests and must not admit this one.
+ * rejection does not hold a slot. Credits that land later belong to later requests and must not admit this one. The
+ * refund token is the key of the counter that allowed the request, so a refund after a reset or the end of the window
+ * credits a counter that no request reads.
  */
 export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimitDriver {
   if (!isStorage(options?.storage)) {
@@ -129,7 +131,7 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
           used,
         }]
       }
-      return [undefined, { allowed: true, remaining: input.limit - admitted, resetAt: window.resetAt, used }]
+      return [undefined, { allowed: true, refundToken: counter.key, remaining: input.limit - admitted, resetAt: window.resetAt, used }]
     },
     name: "kv",
     async peek(input) {
@@ -147,14 +149,8 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
       return [undefined, { resetAt: count ? window.resetAt : undefined, used }]
     },
     async refund(input) {
-      const window = fixedWindow(input, now(), prefix)
-      const [keyError, counter] = await counterKeyAndCredits(window)
-      if (keyError) return [keyError, undefined]
-      const [error, count] = await withKVDeadline(storage.get(counter.key))
-      if (error) return [error, undefined]
-      if (storedCount(count) - counter.refunds - counter.rejected <= 0) return [undefined, undefined]
-      const [refundError] = await withKVDeadline(storage.increment(`${counter.key}:refunds`, input.windowMs / 1_000))
-      return refundError ? [refundError, undefined] : [undefined, undefined]
+      const [error] = await withKVDeadline(storage.increment(`${input.token}:refunds`, input.windowMs / 1_000))
+      return error ? [error, undefined] : [undefined, undefined]
     },
     async reset(input) {
       const window = fixedWindow(input, now(), prefix)
