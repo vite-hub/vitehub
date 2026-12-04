@@ -4,7 +4,6 @@ import { workflowErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { createWorkflow, resumeWorkflow } from "../src/index.ts"
 import { createOpenWorkflowWorker } from "../src/runtime/openworkflow-worker.ts"
 import { validatePayload } from "../src/runtime/payload.ts"
-import { unwrap } from "./unwrap.ts"
 
 const runtimeCodes = [
   "WORKFLOW_R0001", "WORKFLOW_R0003", "WORKFLOW_R0004", "WORKFLOW_R0005", "WORKFLOW_R0006",

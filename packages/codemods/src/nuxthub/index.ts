@@ -9,6 +9,7 @@ import { findLayerSchemas, movePostgresMigrations, moveSchema } from "./database
 import { findRedisKVSource } from "./kv-env.ts"
 import { rewriteSources } from "./sources.ts"
 import { findNuxtHubModuleFollowUps } from "./modules.ts"
+import { findPackageLayerFollowUps } from "./package-layers.ts"
 import { findGlobalH3Overrides } from "./overrides.ts"
 import { findWranglerFile, planWrangler, readCloudflareResourceOptions } from "./wrangler.ts"
 
@@ -123,7 +124,7 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
     summary: `moved ${enabled.length ? enabled.join(", ") : "no features"} from hub to vitehub${configResult.host ? ` with host "${configResult.host}"` : ""}, rewrote ${sources.imports} import${sources.imports === 1 ? "" : "s"} and ${sources.calls} KV and Blob call${sources.calls === 1 ? "" : "s"}${schema?.moved.size ? `, and moved the schema to server/databases/default/` : ""}${migrations?.moved ? ` with ${migrations.files} Postgres migration${migrations.files === 1 ? "" : "s"}` : ""}.`,
     edits,
     requiresNitro3: true,
-    followUps: [...configResult.followUps, ...await findGlobalH3Overrides(cwd), ...await findNuxtHubModuleFollowUps(cwd, config, dependencyRoot, database?.dialect === "postgresql"), ...wrangler.followUps, ...(schema?.followUps ?? []), ...databaseCodeFollowUps, ...sources.followUps, ...dataFollowUps(run, { database, migrations, d1: wrangler.d1, kv: features.kv && !configResult.redisKV, blob: features.blob, cloudflare, kvBinding: configResult.written.kv?.binding ?? "KV" })],
+    followUps: [...configResult.followUps, ...await findGlobalH3Overrides(cwd), ...await findNuxtHubModuleFollowUps(cwd, config, dependencyRoot, database?.dialect === "postgresql"), ...wrangler.followUps, ...(schema?.followUps ?? []), ...databaseCodeFollowUps, ...await findPackageLayerFollowUps(dependencyRoot, config, database), ...sources.followUps, ...dataFollowUps(run, { database, migrations, d1: wrangler.d1, kv: features.kv && !configResult.redisKV, blob: features.blob, cloudflare, kvBinding: configResult.written.kv?.binding ?? "KV" })],
     notes,
     nextSteps: [
       `Run \`${packageResult.installCommand}\` to install ${packageResult.installs} and remove ${moduleName}.`,
