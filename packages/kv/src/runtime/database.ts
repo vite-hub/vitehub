@@ -42,7 +42,12 @@ interface D1Client {
 
 const d1MaxParams = 100
 
-const postgresConnectionUrl = Symbol.for("vitehub.database.postgres.connection-url")
+const postgresConnectionUrl: unique symbol = Symbol.for("vitehub.database.postgres.connection-url")
+
+type DatabaseAdapter = object & {
+  readonly $client?: unknown
+  readonly [postgresConnectionUrl]?: unknown
+}
 
 function hasMethod(value: unknown, name: string): boolean {
   if ((typeof value !== "object" || value === null) && typeof value !== "function") return false
@@ -92,14 +97,14 @@ async function runStatement(value: unknown, database: string, sql: string, param
 
 /**
  * A SQL client over the Drizzle database of the app: postgres.js, node-postgres, PGlite, libSQL, or a D1 binding. The
- * Database gives the dialect. It reads `$client` on each query, because a Postgres Database on Cloudflare has a client
- * per request.
+ * Database adapters can expose these properties only on read. Read `$client` on each query because a Postgres Database
+ * on Cloudflare has a client per request.
  */
-export function kvSqlClientFromDatabase(db: object, database: string): KVSqlClient {
-  const client = (): unknown => "$client" in db ? db.$client : undefined
+export function kvSqlClientFromDatabase(db: DatabaseAdapter, database: string): KVSqlClient {
+  const client = () => db.$client
   const kind = sqlClient(client())?.kind
   if (!kind) throw kvErrorDiagnostics.KV_DATABASE_UNAVAILABLE({ database, problem: "unsupported" })
-  const isPostgresDatabase = postgresConnectionUrl in db && typeof db[postgresConnectionUrl] === "function"
+  const isPostgresDatabase = typeof db[postgresConnectionUrl] === "function"
   const postgresql = isPostgresDatabase || kind === "postgres.js" || kind === "node-postgres-or-pglite"
   return {
     dialect: postgresql ? "postgresql" : "sqlite",

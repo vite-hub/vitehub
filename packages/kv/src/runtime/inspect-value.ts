@@ -30,10 +30,11 @@ function inspectValue(value: unknown, seen = new WeakSet<object>()): unknown {
   }
   seen.add(value)
   try {
-    const hidden = Object.getOwnPropertyNames(value).length - Object.keys(value).length - (Array.isArray(value) ? 1 : 0)
+    const keys = Object.keys(value)
+    const hidden = Object.getOwnPropertyNames(value).length - keys.length - (Array.isArray(value) ? 1 : 0)
     if (hidden !== 0 || Object.getOwnPropertySymbols(value).length) throw unsupported()
     if (Array.isArray(value)) {
-      if (Object.keys(value).length !== value.length) throw unsupported()
+      if (keys.length !== value.length || keys.some((key, index) => key !== String(index))) throw unsupported()
       return value.map(item => inspectValue(item, seen))
     }
     const prototype: unknown = Object.getPrototypeOf(value)
@@ -43,7 +44,7 @@ function inspectValue(value: unknown, seen = new WeakSet<object>()): unknown {
   finally { seen.delete(value) }
 }
 
-/** Encodes one inspection result without running getters or exposing non-JSON object behavior. */
+/** Encodes a stored value as JSON data or Base64 bytes for inspection. */
 export function inspectKVValue(value: unknown): { encoding?: "base64", type: string, value: unknown } | undefined {
   try {
     if (isUint8Array(value)) return { encoding: "base64", type: "bytes", value: encodeBase64(value) }

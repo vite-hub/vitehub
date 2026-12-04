@@ -52,6 +52,13 @@ describe("KV inspection values", () => {
     expect(iterator).not.toHaveBeenCalled()
   })
 
+  it("rejects sparse arrays even when an extra property masks the hole", () => {
+    const sparse = ["first", "second", "third"]
+    Reflect.deleteProperty(sparse, "1")
+    const stored = structuredClone(Object.assign(sparse, { label: "retained" }))
+    expect(inspectKVValue(stored)).toBeUndefined()
+  })
+
   it("rejects values JSON would lose while allowing shared references", () => {
     const cyclic: { self?: unknown } = {}
     cyclic.self = cyclic
