@@ -152,7 +152,7 @@ export const rateLimitErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     RATE_LIMIT_R0038: {
       ...dynamicError,
-      fix: "Pass `peek({ key })`, `refund({ key })`, or `reset({ key })` a non-empty string `key`.",
+      fix: "Pass `peek({ key })` or `reset({ key })` a non-empty string `key`.",
     },
     RATE_LIMIT_R0039: {
       ...dynamicError,

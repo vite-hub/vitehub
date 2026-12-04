@@ -12,7 +12,7 @@ import { rateLimitErrorDiagnostics } from "./error-diagnostics.ts"
 
 const rateLimitImports = new Set(["@vite-hub/rate-limit", "vite-hub/rate-limit"])
 
-const rateLimitGuards = ["checkRateLimit", "refundRateLimit", "requireRateLimit"] as const
+const rateLimitGuards = ["checkRateLimit", "requireRateLimit"] as const
 type RateLimitGuard = typeof rateLimitGuards[number]
 
 function isRateLimitGuard(name: unknown): name is RateLimitGuard {
