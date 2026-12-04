@@ -4,7 +4,6 @@ import { createApp, defineComponent, h, ref, type Component } from "vue"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({ requestConsole: vi.fn() }))
-vi.mock("@nuxt/ui/composables", () => ({ defineShortcuts: vi.fn() }))
 vi.mock("vite-hub/source/client", () => ({
   useCollection: () => ({ error: ref(), items: ref([]), pending: ref(false), refresh: vi.fn() }),
 }))

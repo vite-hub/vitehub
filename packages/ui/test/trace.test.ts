@@ -6,8 +6,8 @@ import { defineComponent, h } from "vue";
 import { describe, expect, it } from "vitest";
 import { TraceRun } from "../src/components/trace-run.ts";
 
-const UIcon = defineComponent({ props: { name: String }, setup: (props) => () => h("span", { "data-icon": props.name }) });
-const global = { components: { UIcon } };
+const IconStub = defineComponent({ props: { name: String }, setup: (props) => () => h("span", { "data-icon": props.name }) });
+const global = { stubs: { ViteHubIcon: IconStub } };
 
 function step(id: string, status: TraceStepView["status"], attributes?: Record<string, unknown>): TraceStepView {
   return { attributes, events: [], id, name: id, startTime: "2026-08-23T09:04:10.000Z", status, type: "run" } as TraceStepView;

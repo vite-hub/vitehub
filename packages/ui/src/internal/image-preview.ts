@@ -1,6 +1,6 @@
 import { computed, defineComponent, h, ref, watch } from "vue";
 import { useViteHubUIIcons } from "../config.ts";
-import { useUIComponent } from "./nuxt-ui.ts";
+import { ViteHubButton, ViteHubModal } from "../ui-sdk/components.ts";
 
 function isImageUrl(value: string): boolean {
   if (!value) return false;
@@ -25,14 +25,12 @@ export const ImagePreview = defineComponent({
   setup(props) {
     const failed = ref(false);
     const label = computed(() => props.alt || props.title || "Image");
-    const UModal = useUIComponent("UModal");
-    const UButton = useUIComponent("UButton");
     const icons = useViteHubUIIcons();
     watch(() => props.src, () => { failed.value = false; });
 
     return () => {
       if (!isImageUrl(props.src)) return h("span", { class: "vh-image-unavailable" }, label.value);
-      return h(UModal, {
+      return h(ViteHubModal, {
         title: label.value,
         transition: false,
         ui: {
@@ -56,7 +54,7 @@ export const ImagePreview = defineComponent({
         content: ({ close }: { close: () => void }) => [
           h("div", { class: "vh-image-dialog__toolbar" }, [
             h("span", { class: "vh-image-dialog__name", title: label.value }, label.value),
-            h(UButton, {
+            h(ViteHubButton, {
               "aria-label": "Open original image",
               class: "vh-image-dialog__action",
               color: "neutral",
@@ -67,7 +65,7 @@ export const ImagePreview = defineComponent({
               rel: "noreferrer",
               variant: "ghost",
             }),
-            h(UButton, {
+            h(ViteHubButton, {
               "aria-label": "Close image preview",
               class: "vh-image-dialog__action",
               color: "neutral",

@@ -1,4 +1,4 @@
-import nuxtUI from "@nuxt/ui/vite";
+import tailwindcss from "@tailwindcss/vite";
 import ui from "@vite-hub/ui/vite";
 import vue from "@vitejs/plugin-vue";
 import { renameSync, rmSync } from "node:fs";
@@ -8,9 +8,8 @@ import { defineConfig } from "vite";
 
 import type { Plugin } from "vite";
 
-import { consoleAppConfig } from "./src/console/app.config";
-import { consoleContributedSectionIcons } from "./src/console/contributions";
 import { consoleDocumentMetadata } from "./src/console/document-metadata";
+import { consoleIcons } from "./src/console/icon-bundle";
 
 const clientRoot = resolve(import.meta.dirname, "src/console/runtime/client");
 const entry = resolve(import.meta.dirname, "src/console/hosted/account.html");
@@ -74,21 +73,8 @@ export default defineConfig({
     },
     consoleShiki(),
     vue(),
-    nuxtUI({
-      colorMode: false,
-      dts: false,
-      experimental: { componentDetection: true },
-      scanPackages: ["@vite-hub/ui"],
-      icon: {
-        clientBundle: {
-          icons: [...consoleContributedSectionIcons],
-          scan: {
-            globInclude: ["src/console/**/*.{js,ts,vue}"],
-          },
-        },
-      },
-      ui: consoleAppConfig,
-    }),
+    tailwindcss(),
+    consoleIcons(),
     ...ui({ comark: false }),
     {
       name: "vitehub-console-account",
