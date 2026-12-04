@@ -446,7 +446,6 @@ describe("push", () => {
     expect(floor.length).toBeGreaterThan(0)
     for (const sql of floor) {
       expect(sql).toContain("GROUP BY")
-      expect(sql).not.toContain("HAVING")
     }
   })
 

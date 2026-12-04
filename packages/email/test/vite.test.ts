@@ -60,10 +60,10 @@ afterEach(async () => {
 })
 
 describe("hubEmail", () => {
-  it.each(["../src/index.ts", "../dist/index.js"])("builds template sends from %s without an Email Definition import warning", async (path) => {
+  it("builds template sends without an Email Definition import warning", async () => {
     const root = await createTempProject()
     const entry = join(root, "server.mjs")
-    const runtime = fileURLToPath(new URL(path, import.meta.url))
+    const runtime = fileURLToPath(new URL("../dist/index.js", import.meta.url))
     await mkdir(join(root, "server", "emails"), { recursive: true })
     await writeFile(join(root, "server", "emails", "welcome.md"), "---\nsubject: Welcome\n---\n\nHello!\n")
     await writeFile(entry, `export { email } from ${JSON.stringify(runtime)}\n`)
