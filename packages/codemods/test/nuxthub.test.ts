@@ -419,11 +419,7 @@ describe("nuxthub", () => {
         ],
         [
           11,
-          "ViteHub KV has no keys method. The kv-li",
-        ],
-        [
-          11,
-          "store.keys() is used inside an expressio",
+          "ViteHub KV has no keys method. Rewrite t",
         ],
         [
           12,
