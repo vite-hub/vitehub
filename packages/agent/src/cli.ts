@@ -1,3 +1,4 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 
@@ -89,7 +90,6 @@ interface ParsedDevArgs {
   help: boolean
   message?: string
   payload?: Record<string, unknown>
-  /** `--input`: the Agent Trigger payload as JSON, or `@file` to read it from a file. */
   input?: string
   timeout?: number
   trigger?: string
@@ -172,10 +172,6 @@ function writeDevUsage(context: AgentCliContext): void {
     "  -h, --help        Show this help.",
     "",
   ].join("\n"))
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value)
 }
 
 function formatDevPayload(value: unknown): string | undefined {
@@ -827,7 +823,6 @@ function assistantMessage(text: string, index: number): UIMessageLike {
   }
 }
 
-/** The Agent Dev Loop endpoint rejects every request except discovery without the private token. */
 async function devTokenHeaders(target: AgentDevTarget): Promise<Record<string, string>> {
   const token = await readWorkspaceDevToken(target.root, target.tokenOptions)
   return token ? { [workspaceDevTokenHeader]: token } : {}
@@ -918,7 +913,6 @@ async function sendDevMessage(
     context.stderr.write("\u001B[?25l")
     write()
     fallbackTimer = setInterval(write, 250)
-    // SAFETY: CLI option parsing establishes the asserted command contract.
     ;(fallbackTimer as { unref?: () => void }).unref?.()
     pendingFallback = true
   }
@@ -1068,7 +1062,6 @@ async function sendDevCliCommand(
     context.stderr.write(`${await response.text()}\n`)
     return 1
   }
-  // SAFETY: CLI option parsing establishes the asserted command contract.
   const result = await response.json().catch(() => ({})) as { exitCode?: unknown, stderr?: unknown, stdout?: unknown }
   if (typeof result.stdout === "string") context.stdout.write(result.stdout)
   if (typeof result.stderr === "string" && result.stderr) context.stderr.write(result.stderr)
@@ -1116,7 +1109,6 @@ async function sendDevWorkspaceCommand(
       context.stderr.write(`${await response.text()}\n`)
       return 1
     }
-    // SAFETY: CLI option parsing establishes the asserted command contract.
     const result = await response.json().catch(() => ({})) as { exitCode?: unknown, stderr?: unknown, stdout?: unknown }
     if (typeof result.stdout === "string") context.stdout.write(result.stdout)
     if (typeof result.stderr === "string" && result.stderr) context.stderr.write(result.stderr)
@@ -1313,7 +1305,6 @@ export function createAgentCliContributor(options?: false | AgentCliContributorO
     {
       description: "Show the AI emulator that answers Agent models under VITEHUB_MODELS=emulate: its rules and recent calls.",
       name: "emulator",
-      // The emulator reader loads the gateway package, so only this command imports it.
       run: async (args, context) => await (await import("./internal/agent-emulator-cli.ts")).runAgentEmulatorCli(args, context),
       usage: "vitehub agent emulator [--url <url>] [--json]",
     },

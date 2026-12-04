@@ -6,17 +6,6 @@ import type { Database, PreparedStatement, SqlValue } from "@sqlite.org/sqlite-w
 
 import { internalErrorDiagnostics } from "../error-diagnostics.ts"
 
-/**
- * A libSQL-compatible client on SQLite WASM, for runtimes that cannot load native SQLite, such as a StackBlitz WebContainer.
- *
- * Durability that this driver gives up, compared with native libSQL on a file:
- * - The database lives in memory. After each committed write, ViteHub writes the whole file to a temporary file and renames
- *   it over the database file. A crash cannot corrupt the file, but a process that stops during a write loses that write.
- * - There is no WAL and no file locking. Clients for the same file in one process share one database. Another process that
- *   writes the same file at the same time can lose writes. ViteHub reloads the file when it changes and no transaction is open.
- * - A transaction holds the database for its clients. Other clients wait for up to 5 seconds, then fail with `SQLITE_BUSY`.
- */
-
 type Sqlite3 = Awaited<ReturnType<typeof import("@sqlite.org/sqlite-wasm").default>>
 type IntMode = "bigint" | "number" | "string"
 type TransactionMode = "deferred" | "read" | "write"
@@ -80,8 +69,6 @@ export const wasmSqliteTraceDeps = ["@sqlite.org/sqlite-wasm", "@libsql/libsql-w
 const durability = "Each database lives in memory. ViteHub writes the whole file after each committed write. There is no WAL and no lock with other processes, so a write from another process at the same time can be lost."
 const busyTimeoutMs = 5_000
 
-// The LibsqlError of the libSQL client contract. Database code reads its SQLite `code` and `rawCode`, so it stays a
-// plain error class instead of a catalog code.
 class WasmSqliteError extends Error {
   override readonly name = "LibsqlError"
   readonly code: string
@@ -97,7 +84,6 @@ class WasmSqliteError extends Error {
 let sqlite3Promise: Promise<Sqlite3> | undefined
 let warned = false
 
-// A failed load lets the next open try again.
 function loadSqlite3() {
   return sqlite3Promise ??= import("@sqlite.org/sqlite-wasm").then(module => module.default()).catch((error: unknown) => {
     sqlite3Promise = undefined
@@ -108,7 +94,6 @@ function loadSqlite3() {
 interface SharedDatabase {
   clients: number
   db: Database | undefined
-  /** Last size and mtime that this process wrote or read, to notice writes from another process. */
   fileStamp: string | undefined
   lock: Promise<void>
   path: string | undefined
@@ -170,12 +155,10 @@ function openDatabase(sqlite3: Sqlite3, path: string | undefined): { db: Databas
   const stamp = stampOf(path)
   if (!stamp || stamp.startsWith("0:")) return { db, stamp }
   const bytes = new Uint8Array(readFileSync(path))
-  // With no pending WAL, a WAL-mode main file is safe to read as a rollback-journal file in memory.
   if (bytes.length >= 20 && bytes[18] === 2 && bytes[19] === 2) {
     bytes[18] = 1
     bytes[19] = 1
   }
-  // sqlite3_deserialize recommends at least 20 zero bytes of padding for malformed input.
   const buffer = new Uint8Array(bytes.length + 20)
   buffer.set(bytes)
   const pointer = sqlite3.wasm.allocFromTypedArray(buffer)
@@ -208,7 +191,6 @@ function valueFromSql(value: unknown, intMode: IntMode): unknown {
     }
     return Number(value)
   }
-  // Native libSQL returns blobs as ArrayBuffer.
   if (value instanceof Uint8Array) return value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength)
   return value
 }
@@ -256,7 +238,6 @@ function bindArgs(sqlite3: Sqlite3, statement: PreparedStatement, args: InArgs |
 }
 
 function beginStatement(mode: TransactionMode) {
-  // SQLite has no read-only BEGIN; libSQL's `BEGIN TRANSACTION READONLY` is an extension.
   return mode === "write" ? "BEGIN IMMEDIATE" : "BEGIN DEFERRED"
 }
 
@@ -267,7 +248,6 @@ export function createWasmSqliteClient(options: WasmSqliteClientOptions): WasmSq
   const intMode = options.intMode ?? "number"
   let path = localSqliteFilePath(options.url)
   if (path) {
-    // Resolve aliases before sharing the database or atomically replacing its file.
     mkdirSync(dirname(path), { recursive: true })
     try {
       path = realpathSync(path)
@@ -316,10 +296,8 @@ export function createWasmSqliteClient(options: WasmSqliteClientOptions): WasmSq
     return sqlite3!.capi.sqlite3_get_autocommit(db().pointer!) === 0
   }
 
-  // Another process may have written the file. Read it again before the next statement outside a transaction.
   function reloadIfChanged(loaded: Sqlite3) {
     if (!path || inTransaction()) return
-    // WAL commits may not change the main file's stamp.
     assertNoWal(path)
     const stamp = stampOf(path)
     if (stamp === database.fileStamp || stamp === undefined) return
@@ -367,7 +345,6 @@ export function createWasmSqliteClient(options: WasmSqliteClientOptions): WasmSq
     }
   }
 
-  // One holder at a time per database: a transaction keeps it until it ends. Like a busy timeout, waiting fails after 5 seconds.
   async function acquire(): Promise<() => void> {
     const previous = database.lock
     let release!: () => void
@@ -380,7 +357,6 @@ export function createWasmSqliteClient(options: WasmSqliteClientOptions): WasmSq
       await Promise.race([previous, timeout])
     }
     catch (error) {
-      // Keep the queue order: the next holder waits for the one before this caller.
       void previous.then(release)
       throw error
     }
@@ -514,7 +490,6 @@ export function createWasmSqliteClient(options: WasmSqliteClientOptions): WasmSq
       closed = true
       database.clients--
       if (database.clients > 0) return
-      // Keep the entry available to reopened clients until all admitted work has finished.
       const lock = database.lock
       void lock.then(() => {
         if (database.clients > 0 || database.lock !== lock) return

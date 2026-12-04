@@ -33,7 +33,6 @@ it.each(cases)("retires deleted build ownership before identical content is recr
     sources: { build: custom({ materialize: "build", mount, files: [{ path: "shared.md", content: "same" }] }) },
   }
   await syncWorkspaceDefinition(definition, store)
-  // Keep the Source configured, but remove its output on the next build.
   const empty: WorkspaceDefinition = { name: definition.name, sources: {
     build: custom({ materialize: "build", mount, files: [] }),
   } }

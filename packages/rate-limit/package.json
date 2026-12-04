@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/rate-limit",
-  "version": "0.6.1",
+  "version": "0.8.0",
   "description": "Provider-neutral Rate Limit primitives and Vite deployment integration for ViteHub.",
   "keywords": [
     "cloudflare",
@@ -83,6 +83,7 @@
     "@types/node": "catalog:tooling",
     "@vite-hub/internal": "workspace:*",
     "evlog": "2.37.1",
+    "fast-check": "catalog:tooling",
     "nitro": "catalog:unjs",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",

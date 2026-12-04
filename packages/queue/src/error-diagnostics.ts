@@ -8,6 +8,10 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/queue/diagnostics",
   codes: {
     // Runtime errors.
+    QUEUE_CLAIM_LOST: {
+      why: ({ queue }: { queue: string }) => `This worker lost the claim of a running "${queue}" job, so another worker can run it. ViteHub aborted the job's signal and failed this attempt, and the attempt's staged writes are dropped.`,
+      fix: "Keep the event loop free and the jobs database reachable, so the worker renews the claim in time. Pass `job.signal` to `fetch()` and other calls, so they stop when the claim is lost. Delivery is at least once, so make side effects safe to repeat.",
+    },
     QUEUE_JOB_TIMEOUT: {
       why: ({ queue, timeout }: { queue: string, timeout: string }) => `A "${queue}" job ran longer than its timeout of ${timeout}. ViteHub aborted the job's signal and failed this attempt.`,
       fix: "Make the handler finish sooner, or set a longer `timeout` in `defineQueue()`. Pass `job.signal` to `fetch()` and other calls, so they stop when the attempt times out. A handler that ignores the signal keeps running and can overlap the retry.",
@@ -31,7 +35,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     QUEUE_UNSUPPORTED_OPTION: {
       why: ({ options, provider }: { options: string, provider: QueueDriver }) => `The ${provider} queue provider does not support the enqueue option ${options}.`,
       fix: ({ options }: { options: string, provider: QueueDriver }) => options.includes("Seconds`")
-        ? "Rename `delaySeconds` to `delay` and `retentionSeconds` to `retention`, and write the time as a duration: `{ delay: \"60s\" }` in place of `{ delaySeconds: 60 }`. `vitehub migrate` renames them."
+        ? "Rename `delaySeconds` to `delay` and `retentionSeconds` to `retention`, and write the time as a duration: `{ delay: \"60s\" }` in place of `{ delaySeconds: 60 }`."
         : options.includes("`id`")
           ? "Remove `id`. ViteHub generates the message ID. To deduplicate sends, pass `idempotencyKey` on a provider that supports it."
           : options.includes("`transaction`")
@@ -190,7 +194,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_INVALID_DEFINITION: {
       why: ({ reason }: { reason: string }) => reason,
-      fix: "Pass one object with a `handler` function and the options next to it, for example `defineQueue({ handler: async ({ payload }) => { ... }, concurrency: 2 })`. Run `npx @vite-hub/codemods define-forms` to move the former `defineQueue(handler, options)` form.",
+      fix: "Pass one object with a `handler` function and the options next to it, for example `defineQueue({ handler: async ({ payload }) => { ... }, concurrency: 2 })`.",
     },
     QUEUE_INVALID_DRIVER: {
       why: ({ driver }: { driver: string }) => `\`queue.driver\` "${driver}" is not a Queue driver.`,
@@ -222,7 +226,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_RENAMED_PROVIDER_KEY: {
       why: ({ value }: { value: string }) => `\`queue.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so Queue would not use the driver you chose.`,
-      fix: ({ value }: { value: string }) => `Set \`queue: { driver: ${value} }\`, or run \`npx @vite-hub/codemods driver-key\` to rename it in every config file.`,
+      fix: ({ value }: { value: string }) => `Set \`queue: { driver: ${value} }\`.`,
     },
     QUEUE_RETRIES_LIMIT_INVALID: {
       why: ({ where }: { where: string }) => `${where}: The Cloudflare build must read the Queue Definition from a default-exported object literal or a direct call to \`defineQueue\`. Set \`retries.limit\` to a whole number from 0 to 100 in that object. The build cannot read variables, spreads, or computed keys in \`retries\`.`,

@@ -20,7 +20,6 @@ describe("Agent Invocation journal Drizzle", () => {
     expect(imports.filter(path => /^@vite-hub\/database(?:\/|$)/.test(path))).toEqual([])
   })
 
-  // `getAgentInvocationsDatabase()` loads this module in every Agent app, also in a Cloudflare Worker whose journal is D1.
   it("bundles no libSQL client", async () => {
     const { metafile } = await build({
       bundle: true,

@@ -1,6 +1,3 @@
-// The look of the Console pages that the server writes without the app: sign-in, agent consent, and access denied.
-// They use the Console's neutral tokens, so a person who signs in sees the Console, not a plain document.
-
 /** The ViteHub mark, as the Console rail shows it. */
 export const consoleMarkSvg = '<svg viewBox="0 0 20 18" aria-hidden="true"><path fill="currentColor" d="M19.734 8.156 15.576.844A1.66 1.66 0 0 0 14.135 0H5.819C5.226 0 4.677.32 4.38.844L.222 8.156a1.71 1.71 0 0 0 0 1.688l4.158 7.312c.297.523.846.844 1.439.844h8.316c.593 0 1.142-.32 1.438-.844l4.158-7.312c.3-.523.3-1.165.003-1.688Z"/></svg>'
 

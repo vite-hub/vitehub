@@ -31,7 +31,6 @@ function claimIdentifier(hash: string): string {
 }
 
 function claimStorage(context: AuthContext): AuthContext["internalAdapter"] {
-  // Claim markers live only in the database. A failed cache mirror must not consume a code or block recovery.
   return createInternalAdapter(context.adapter, {
     options: { ...context.options, secondaryStorage: undefined },
     logger: context.logger,
@@ -67,9 +66,6 @@ export function createAdminClaimPlugin(hash: string, plugins: readonly BetterAut
         const userId = ctx.context.session.user.id
         const storage = claimStorage(ctx.context)
         const use = async () => {
-          // A database rejects a second row with the same primary key, so two instances cannot both use the code.
-          // Better Auth's memory adapter does not (https://github.com/better-auth/better-auth/issues/12710), so the
-          // lookup and the queue cover it in one process.
           if (await claimUsed(storage, hash)) return false
           const identifier = claimIdentifier(hash)
           const owner = crypto.randomUUID()
@@ -80,8 +76,6 @@ export function createAdminClaimPlugin(hash: string, plugins: readonly BetterAut
             return true
           }
           catch (error) {
-            // An update can throw after it commits. Keep a completed grant single-use, and release only our own
-            // reservation when no role was granted, even if secondary storage is unavailable.
             const user = await ctx.context.internalAdapter.findUserById(userId)
             const role: unknown = user && Reflect.get(user, "role")
             const granted = typeof role === "string" && role.split(",").some(name => name.trim() === grant.role)
@@ -101,7 +95,6 @@ export function createAdminClaimPlugin(hash: string, plugins: readonly BetterAut
         finally {
           if (queues.get(hash) === settled) queues.delete(hash)
         }
-        // The browser must read the granted role from storage on its next request.
         if (ctx.context.options.session?.cookieCache?.enabled) {
           const cookie = ctx.context.authCookies.sessionData
           expireCookie(ctx, cookie)

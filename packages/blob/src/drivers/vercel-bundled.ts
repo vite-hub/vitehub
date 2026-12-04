@@ -8,8 +8,6 @@ import isBlob from "../internal/is-blob.ts"
 import { fromProviderListCursor, toProviderListCursor, unconsumedListCursor } from "../internal/provider-list-cursor.ts"
 import { blobSizeToBytes } from "../internal/size.ts"
 
-// Vercel needs the object key and upload ID on every multipart call, so the public upload ID carries both.
-// The client returns this ID, so it holds no authority: access always comes from the store config.
 interface VercelMultipartState {
   contentType?: string
   key: string
@@ -41,8 +39,6 @@ function decodeMultipartState(uploadId: string): VercelMultipartState {
       }
       return undefined
     }
-    // IDs generated before UTF-8 encoding used the binary character values directly.
-    // The marker makes new UTF-8 state unambiguous, including literal U+FFFD values.
     const state = parseState(JSON.parse(isUtf8 ? new TextDecoder().decode(bytes) : binary))
     if (state) return state
   }
@@ -70,8 +66,6 @@ function toBlobObject(blob: {
   }
 }
 
-// The SDK maps the Vercel Blob API code `not_found` to this class. Its `name` stays "Error",
-// so the class is the only typed signal. The driver and the SDK share one module instance.
 function isMissingBlobError(error: unknown) {
   return error instanceof BlobNotFoundError
 }
@@ -86,7 +80,6 @@ function resolveBlobAccess(url: string, fallback: "private" | "public") {
   return fallback
 }
 
-// The Vercel Blob API version that `@vercel/blob` 2.8 sends. A signed request replays what its client `upload()` sends.
 const vercelBlobApiVersion = "12"
 
 function base64(bytes: Uint8Array): string {
@@ -95,10 +88,6 @@ function base64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
-/**
- * The client token of `generateClientTokenFromReadWriteToken()` in `@vercel/blob/client`: an HMAC-SHA256 of the
- * payload with the read-write token. Web Crypto keeps Node's `crypto` module out of Worker and standalone bundles.
- */
 async function vercelClientToken(readWriteToken: string, payload: Record<string, unknown>): Promise<string> {
   const storeId = readWriteToken.split("_")[3]
   if (!storeId) {
@@ -111,10 +100,6 @@ async function vercelClientToken(readWriteToken: string, payload: Record<string,
   return `vercel_blob_client_${storeId}_${base64(encoder.encode(`${signature}.${body}`))}`
 }
 
-/**
- * Signs a `PUT` the way `@vercel/blob/client` uploads a file: a client token from the read-write token, which Vercel
- * checks for the pathname, the content type, the size, and the expiry. The browser sends it to the Vercel Blob API.
- */
 async function signVercelUpload(options: ResolvedVercelBlobStoreConfig, pathname: string, signOptions: BlobDriverSignOptions): Promise<BlobSignedRequest> {
   if (signOptions.method === "GET") {
     throw blobErrorDiagnostics.BLOB_R0025({ message: "Blob driver \"vercel\" cannot sign a GET request. Serve the object through `blob.serve()`." })
@@ -177,7 +162,6 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
     return {
       pathname,
       uploadId: encodeMultipartState(state),
-      // Vercel Blob has no abort call; the service discards unfinished uploads.
       async abort() {},
       async complete(parts) {
         const result = await completeMultipartUpload(pathname, parts, { ...partOptions, contentType: state.contentType })
@@ -200,7 +184,6 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
       access: options.access,
       addRandomSuffix: false,
       contentType: putOptions.contentType,
-      // A call condition decides over the `allowOverwrite` of the store.
       ...(condition?.type === "create"
         ? { allowOverwrite: false }
         : condition ? { allowOverwrite: true, ifMatch: condition.etag } : { allowOverwrite: options.allowOverwrite ?? true }),
@@ -254,7 +237,6 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
     async resumeMultipartUpload(pathname, uploadId) {
       return multipartUpload(pathname, decodeMultipartState(uploadId))
     },
-    // Vercel Blob copies on the server, but does not keep the content type, so it reads it first.
     async copy(from, to) {
       try {
         const source = await head(from, auth)

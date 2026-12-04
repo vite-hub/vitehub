@@ -6,12 +6,9 @@ import { cacheMaximumListLimit } from "./entries.ts"
 import type { AnyOperation, OperationDefinition } from "@vite-hub/internal/operations"
 import type { CacheDeleteResult, CacheGetResult, CacheListResult } from "./entries.ts"
 
-// The runtime module reads Nitro's storage, which only exists in the Nitro runtime. The operations load it when they
-// run, so the CLI and `vitehub inspect` can list them without it.
 const runtime = () => import("./runtime.ts")
 
 function defineCacheOperation<Input, Output>(definition: Omit<OperationDefinition<Input, Output>, "cli" | "section" | "user"> & { cli?: Omit<Exclude<OperationDefinition<Input, Output>["cli"], false | undefined>, "namespace"> }): OperationDefinition<Input, Output> {
-  // The cache answers for the section. The operations never read the signed-in user.
   return defineOperation({ ...definition, cli: { ...definition.cli, namespace: "cache" }, section: "cache", user: false })
 }
 

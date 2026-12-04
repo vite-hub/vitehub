@@ -1,5 +1,3 @@
-// Two parts that CSS anchor positioning places, in a real browser: CommentLayer's thread cards beside their pins, and
-// AgentSession's details card, which floats as a native popover on a narrow column. anchored.browser.mjs drives them.
 import { createCommentsClient, type CommentUser } from "@vite-hub/comments/client";
 import { createMemoryTransport } from "@vite-hub/comments/testing";
 import { createApp, defineComponent, h } from "vue";
@@ -32,7 +30,6 @@ const Comments = defineComponent({
 
 const Session = defineComponent({
   setup() {
-    // `?moved` puts the session in a translated container, as in a sliding panel.
     const moved = new URLSearchParams(location.search).has("moved");
     return () => h("div", { class: "session", style: moved ? { translate: "120px 60px" } : undefined }, h(AgentSession, { title: "Fix the pricing table", subtitle: "3 min ago" }, {
       default: () => h("p", "The agent read pricing.vue and changed the yearly price."),

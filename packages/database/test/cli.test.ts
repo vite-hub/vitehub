@@ -25,18 +25,12 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
-// The package root has drizzle-kit in its dependencies, like a project that uses `vitehub database`.
 const projectRoot = resolve(import.meta.dirname, "..")
 
-/**
- * Waits for the next second. Drizzle Kit 1.0 names a SQLite migration folder by the current second only, and orders
- * folders of the same second by name, so two generates in one second can come out in the wrong order.
- */
 async function nextSecond() {
   await new Promise(resolve => setTimeout(resolve, 1_010 - Date.now() % 1_000))
 }
 
-/** Migration folders that Drizzle Kit 1.0 wrote, oldest first: `<YYYYMMDDHHmmss>_<name>/migration.sql`. */
 async function migrationFolders(migrationsDir: string) {
   return (await readdir(migrationsDir).catch(() => [])).filter(name => existsSync(join(migrationsDir, name, "migration.sql"))).sort()
 }
@@ -102,7 +96,6 @@ async function runRealDrizzleKit(rootDir: string, feature: "generate" | "migrate
 
 describe("DB CLI contributor", () => {
   it("prints the help of every command without the project config", async () => {
-    // `vitehub database <feature> --help` runs this contributor without loading the project.
     const getConfig = vi.fn(() => {
       throw new Error("loaded the project")
     })
@@ -149,7 +142,6 @@ describe("DB CLI contributor", () => {
           await execFileAsync(command, args, { cwd: options?.cwd, env: options?.env })
         }
         catch (error) {
-          // Keep Vitest from trying to load source maps from the child process's stack.
           throw new Error(String((error as { stderr?: string }).stderr || error).split("\n")[0])
         }
         return { exitCode: 0 }
@@ -234,7 +226,6 @@ describe("DB CLI contributor", () => {
     }
   }, 60_000)
 
-  // A custom migration that changes the tables, such as the Comments upgrade, must leave nothing for the next generate.
   it.each([
     { args: ["--custom", "--name", "move", "--schema-snapshot"], migrations: 2 },
     { args: ["--custom", "--name", "move"], migrations: 3 },
@@ -256,7 +247,6 @@ describe("DB CLI contributor", () => {
 
     const folders = await migrationFolders(join(rootDir, "migrations"))
     expect(folders).toHaveLength(migrations)
-    // Kit can give two folders the same second, so follow the snapshot chain instead of the folder order.
     const snapshots = await Promise.all(folders.map(async folder => JSON.parse(await readFile(join(rootDir, "migrations", folder, "snapshot.json"), "utf8")) as { ddl: Array<{ entityType: string, name: string }>, id: string, prevIds: string[] }))
     const first = snapshots.find(snapshot => snapshot.prevIds.every(id => /^0+(?:-0+)*$/.test(id)))
     const second = snapshots.find(snapshot => snapshot.prevIds.includes(first!.id))
@@ -382,7 +372,6 @@ describe("DB CLI contributor", () => {
     expect(result.stderr).toContain("--schema-snapshot works only with --custom")
   })
 
-  // Nuxt sets the Vite root, and so the CLI root, to `srcDir` (`app/`). The Database root is the Nuxt root.
   it.each([
     ["with", pathWithProjectBin],
     ["without", pathWithoutProjectBin],
@@ -391,7 +380,6 @@ describe("DB CLI contributor", () => {
       "import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'",
       "export const notes = sqliteTable('notes', { id: integer('id').primaryKey() })",
     ])
-    // Like the generated config: an absolute schema path and an `out` path relative to the Database root.
     const config = await readFile(join(rootDir, "drizzle.config.ts"), "utf8")
     await writeFile(join(rootDir, "drizzle.config.ts"), config.replace("'./schema.ts'", JSON.stringify(join(rootDir, "schema.ts"))))
     const viteRoot = join(rootDir, "app")
@@ -424,7 +412,6 @@ describe("DB CLI contributor", () => {
     expect(spawn).toHaveBeenCalledWith(process.execPath, [join(kit, "bin.cjs"), "generate", "--config", ".vitehub/database/drizzle.config.ts"], expect.objectContaining({ cwd: rootDir }))
   })
 
-  // Node.js 22 require.resolve() does not run module.registerHooks resolve hooks.
   it.skipIf(nodeMajor < 24)("resolves facade-owned Kit through active resolver hooks without node_modules", async () => {
     const rootDir = await mkdtemp(join(tmpdir(), "vitehub-db-resolver-"))
     tempDirs.push(rootDir)
@@ -460,8 +447,6 @@ describe("DB CLI contributor", () => {
   it("fails with an install hint when the project does not have drizzle-kit", async () => {
     const rootDir = await mkdtemp(join(tmpdir(), "vitehub-db-cli-"))
     tempDirs.push(rootDir)
-    // pnpm's test shim adds the workspace to NODE_PATH. Start a fresh resolver
-    // without that path so the empty project cannot borrow the workspace's Kit.
     await expect(execFileAsync(process.execPath, ["--input-type=module", "--eval", `
       import { createDbCliContributor } from ${JSON.stringify(pathToFileURL(resolve(import.meta.dirname, "../src/cli.ts")).href)};
       const rootDir = ${JSON.stringify(rootDir)};
@@ -584,7 +569,6 @@ describe("DB CLI contributor", () => {
     const contributor = createDbCliContributor(undefined, () => config)!
     const migrate = contributor.namespaces[0]!.features.find(feature => feature.name === "migrate")!
 
-    // `--allow-data-loss` skips the migration check, which needs a resolved Database, and is not passed to Drizzle Kit.
     await expect(migrate.run(["--allow-data-loss"], cliContext(spawn))).resolves.toBe(0)
 
     expect(spawn).toHaveBeenCalledOnce()

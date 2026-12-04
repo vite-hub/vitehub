@@ -26,7 +26,6 @@ it("keeps an open event in the phone drawer when a poll pushes it out of the lis
   app.provide(ssrContextKey, {})
   try {
     const instance = app.mount({})
-    // SAFETY: These are the component setup bindings exposed by Vue's test renderer.
     const state = (instance.$ as unknown as { setupState: { detailOpen: boolean, entries: LogEntry[], load: () => Promise<void>, selected?: LogEntry, selectedId?: string, structuredData: string } }).setupState
     await vi.waitFor(() => expect(state.entries.map(entry => entry.id)).toEqual(["e3", "e2", "e1"]))
     state.selectedId = "e1"

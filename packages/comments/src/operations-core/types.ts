@@ -17,6 +17,10 @@ export interface CommentActor {
   name?: string
   /** The agent's logo. */
   image?: string
+  /** The client the agent signed in through, such as `Executor` for Claude Code that replies through Executor. */
+  via?: string
+  /** A link to the agent's session. Interfaces link it only when it is `http:` or `https:`. */
+  url?: string
 }
 
 export type CommentStatus = "open" | "resolved"
@@ -337,7 +341,6 @@ export interface CommentAttachment {
 export type CommentEvent =
   | { type: "thread", thread: CommentThread }
   | { type: "deleted", threadId: string }
-  // The transport lost its connection and has it again. The events in between are gone, so the client lists the threads again.
   | { type: "reconnected" }
 
 /**

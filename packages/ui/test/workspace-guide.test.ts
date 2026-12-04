@@ -13,7 +13,6 @@ import {
   WorkspaceTask,
 } from "../src/workspace.ts";
 
-// Stand-ins: a button that keeps its label, aria-label, and disabled state, and a menu that lists its items.
 type Item = { label: string, type?: string, onSelect?: () => void };
 const ButtonStub = defineComponent({
   props: { label: { default: undefined, type: String }, disabled: Boolean },
@@ -63,7 +62,6 @@ describe("WorkspaceSteps", () => {
     const wrapper = mount(WorkspaceSteps, { global, props: { label: "Translate an app", steps } });
     expect(wrapper.findAll("[data-item]").map(item => item.text())).toEqual(["1. Write a component", "2. Translate it", "3. Plurals"]);
     await wrapper.get("[data-item='3. Plurals']").trigger("click");
-    // Without v-model it keeps its own step.
     expect(wrapper.emitted("update:step")).toEqual([[2]]);
     expect(wrapper.get(".vh-ws-step-nav-name").text()).toBe("3. Plurals");
     await wrapper.get("[data-item='3. Plurals']").trigger("click");
@@ -102,7 +100,6 @@ describe("WorkspaceGuide", () => {
     expect(footer().get(".vh-ws-guide-back").attributes("aria-label")).toBe("Back to step 1: Write a component");
     await footer().get(".vh-ws-guide-next").trigger("click");
     expect(step.value).toBe(2);
-    // The last step shows the finish slot in place of Next.
     expect(footer().find(".vh-ws-guide-next").exists()).toBe(false);
     expect(footer().get(".finish").text()).toBe("Back to Learn");
     await footer().get(".vh-ws-guide-back").trigger("click");

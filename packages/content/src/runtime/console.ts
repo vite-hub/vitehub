@@ -35,7 +35,6 @@ import type {
 } from "@vite-hub/internal/console"
 import type { ContentAction, ContentDocumentsRuntime } from "../index.ts"
 
-/** The Content actions that target one collection. */
 type CollectionAction = Exclude<ContentAction, "read">
 import type { AnyContentCollection, ContentDocument, ContentDocumentStatus, ContentDocumentSummary, ContentListOptions, ContentPage } from "../collections-types.ts"
 import type { ContentDocumentSchedule, ContentSchedule } from "../schedules.ts"
@@ -43,7 +42,7 @@ import type { ContentDocumentSessions, ContentSession } from "../sessions.ts"
 import { contentErrorDiagnostics } from "../error-diagnostics.ts"
 import { contentDefinitionErrorCodes, contentInputErrorCodes } from "../input-errors.ts"
 import { contentLive } from "../live.ts"
-import { contentPreviewFrameParameter } from "../preview.ts"
+import { contentPreviewDraftTag, contentPreviewFrameParameter } from "../preview.ts"
 
 type ContentRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "publish" | "resolve" | "revisions" | "supportsScheduling" | "schedule" | "schedules" | "unschedule">
   & Partial<Pick<ContentDocumentsRuntime, "hasPolicy" | "live" | "preview" | "sessions">>
@@ -53,7 +52,6 @@ const sessionActions: readonly ViteHubConsoleDocumentSessionAction[] = ["report"
 const documentStates: readonly ViteHubConsoleDocumentState[] = ["draft", "published", "changed", "deleted"]
 const maximumListLimit = 200
 const maximumActivity = 50
-// Keep dashboard activity bounded even when a project has an unbounded history.
 const maximumActivityScanPerRef = 500
 const maximumSearchLimit = 50
 const maximumReferencePathnames = 100
@@ -99,18 +97,15 @@ function digest(value: unknown, name = "ifDigest"): string | null {
   return text(value, name)
 }
 
-/** JSON-safe copy, so `Date` values reach the editor as ISO strings. */
 function json<T>(value: T): T {
   return JSON.parse(JSON.stringify(value ?? null))
 }
 
-/** Plain JSON values only: the editor sends field values as JSON. */
 function fieldValues(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) throw invalidInput("data must be an object of field values.")
   return value
 }
 
-/** The documents whose draft moved after review, from a `publish({ expect })` conflict. */
 function publishMismatches(details: Record<string, unknown>): Array<{ id: string, expected: string | null, actual: string | null }> | undefined {
   if (!Array.isArray(details.documents)) return
   return details.documents.flatMap((entry: unknown) => {
@@ -120,13 +115,11 @@ function publishMismatches(details: Record<string, unknown>): Array<{ id: string
   })
 }
 
-/** Translate the errors that a Content runtime method throws into failures the editor shows. */
 function translate(error: unknown): never {
   const code: unknown = Reflect.get(Object(error), "code")
   const details: unknown = Reflect.get(Object(error), "details")
   const message = error instanceof Error ? error.message : String(error)
   if (code === "CONTENT_INVALID" && isRecord(details)) {
-    // `publish()` names the draft that no longer validates, so the editor can point at that document.
     const id = String(details.id) === details.id ? details.id : undefined
     const documents = Array.isArray(details.documents)
       ? details.documents.flatMap((entry: unknown) => isRecord(entry) && String(entry.id) === entry.id ? [{ id: entry.id, issues: json(entry.issues ?? []) }] : [])
@@ -140,7 +133,6 @@ function translate(error: unknown): never {
     const conflict = isRecord(details) ? details : {}
     const documents = publishMismatches(conflict)
     const count = documents?.length === 1 ? "1 document" : `${documents?.length} documents`
-    // `published`: the site changed after the draft started from it, so publishing would erase that change.
     if (documents && conflict.ref === "published") {
       throw failure(409, "WORKSPACE_CONFLICT", `${count} also changed on the site after the draft started from ${documents.length === 1 ? "it" : "them"}. Nothing was published.`, { documents, ref: "published" })
     }
@@ -155,19 +147,16 @@ function translate(error: unknown): never {
   }
   if (code === "CONTENT_NOT_FOUND") throw failure(404, "CONTENT_NOT_FOUND", "This document does not exist.")
   if (code === "CONTENT_LEASE_HELD" && isRecord(details) && isRecord(details.holder)) {
-    // Another tab holds the edit lease. The editor names the holder and offers to take over.
     const holder = details.holder
     const user = isRecord(holder.user) ? holder.user : {}
     const name = String(user.name) === user.name && user.name ? user.name : String(user.id ?? "Someone")
     const view: Record<string, unknown> = { user: { id: String(user.id ?? ""), name, ...(String(user.image) === user.image && user.image ? { image: user.image } : {}) }, since: holder.since ?? null }
     throw failure(409, "CONTENT_LEASE_HELD", `${name} is editing this document.`, { holder: view })
   }
-  // Input diagnostics, such as a bad id or a stale cursor, describe the request rather than the server.
   if (String(code) === code && (/^(?:CONTENT|SOURCE)_R\d+$/.test(code) || contentInputErrorCodes.has(code) || contentDefinitionErrorCodes.has(code))) throw failure(400, code, message)
   throw error
 }
 
-/** Seconds a Console preview frame token stays valid. */
 const previewMaxAge = 15 * 60
 
 async function attempt<T>(run: () => Promise<T>): Promise<T> {
@@ -183,17 +172,12 @@ function label(name: string): string {
   return name.split(/[-_/\s]+/).filter(Boolean).map(part => `${part[0]!.toUpperCase()}${part.slice(1)}`).join(" ")
 }
 
-/**
- * The name of a document: a singleton's label, else its title field, else its id. A singleton is named by its label,
- * as the editor and the Settings page name it, so the dashboard never shows a file name such as `settings`.
- */
 function titleOf(collection: AnyContentCollection, data: Record<string, unknown> | undefined, id: string): string {
   if (collection.kind === "singleton") return collection.label
   const title = collection.titleField && data ? data[collection.titleField] : undefined
   return String(title) === title && title.trim() ? title : id
 }
 
-/** The `{ id, digest, locale? }` entries of a publish or schedule request. */
 function expectations(value: readonly unknown[]): ViteHubConsoleDocumentPublishExpectation[] {
   return value.map((entry: unknown) => {
     if (!isRecord(entry)) throw invalidInput("Each expect entry must be { id, digest }.")
@@ -201,19 +185,16 @@ function expectations(value: readonly unknown[]): ViteHubConsoleDocumentPublishE
   })
 }
 
-/** The `locale` of a request, for the Content options of a collection with `locales`. Content checks the value. */
 function localeInput(input: Record<string, unknown>): { locale?: string } {
   const locale = optionalText(input.locale, "locale")
   return locale === undefined ? {} : { locale }
 }
 
-/** The tab token that a write carries, so the tab's own lease does not block it. */
 function writeSession(input: Record<string, unknown>): { session?: string } {
   const session = optionalText(input.session, "session")
   return session ? { session } : {}
 }
 
-/** Signed-in user fields worth recording as the author of a revision. */
 function author(context: ViteHubConsoleDocumentActionContext): Record<string, string> | undefined {
   const user = context.user
   if (!user) return
@@ -229,10 +210,6 @@ function writeMetadata(context: ViteHubConsoleDocumentActionContext): Record<str
   return by ? { author: by, source: "console" } : { source: "console" }
 }
 
-/**
- * Why a schedule run published nothing. The runtime message names every document of the schedule that failed, and
- * the user may not read all of them, so the Console says it without document ids.
- */
 function scheduleFailure(code: string): string {
   if (code === "WORKSPACE_CONFLICT") return "A document changed after it was scheduled, so nothing was published."
   if (code === "CONTENT_INVALID") return "A document has invalid fields, so nothing was published."
@@ -253,7 +230,6 @@ function personName(by: unknown): string | undefined {
   }
 }
 
-/** Who saved a revision: its author, or every editor of a live save, such as `Ana and Ben`. */
 function revisionAuthor(metadata: Record<string, unknown> | undefined): string | undefined {
   const editors = Array.isArray(metadata?.editors) ? metadata.editors.map(personName).filter(name => name !== undefined) : []
   if (editors.length > 1) return `${editors.slice(0, -1).join(", ")} and ${editors.at(-1)}`
@@ -266,7 +242,6 @@ function revisionAction(metadata: Record<string, unknown> | undefined): string {
   return String(action) === action ? action : "change"
 }
 
-/** True when a field value is the pathname, as a string or as a Blob reference `{ pathname }`, at any depth. */
 function usesPathname(value: unknown, pathnames: ReadonlySet<string>, found: Set<string>): void {
   if (String(value) === value) {
     if (pathnames.has(value)) found.add(value)
@@ -280,11 +255,8 @@ function usesPathname(value: unknown, pathnames: ReadonlySet<string>, found: Set
   for (const entry of Object.values(value)) usesPathname(entry, pathnames, found)
 }
 
-/** Check one Markdown link/image destination without confusing balanced parentheses with a title. */
 function markdownUsesPathname(body: string, pathname: string): boolean {
   for (let start = body.indexOf("]("); start !== -1; start = body.indexOf("](", start + 2)) {
-    // A destination is only introduced by a matching inline link/image label.
-    // Reject ordinary prose such as `See this text ](file.jpg)`.
     let labelIndex = start - 1
     let labelDepth = 0
     while (labelIndex >= 0) {
@@ -296,7 +268,6 @@ function markdownUsesPathname(body: string, pathname: string): boolean {
       }
       labelIndex--
     }
-    // Links and images both reference the object.
     if (labelIndex < 0) continue
     let index = start + 2
     while (/\s/.test(body[index] ?? "")) index++
@@ -349,12 +320,10 @@ function markdownUsesPathname(body: string, pathname: string): boolean {
     }
     if (exact && body[index] === ")") return true
   }
-  // Reference definitions such as `[cover]: images/a.png "Title"`.
   const escaped = pathname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
   return new RegExp(`^\\s*\\[[^\\]]+\\]:\\s*(?:<${escaped}>|${escaped})(?:\\s+(?:["'][^"']*["']|\\([^)]*\\)))?\\s*$`, "m").test(body)
 }
 
-/** The Console user as sessions show them: a display name, and an image when the user has one. */
 function sessionUser(context: ViteHubConsoleDocumentActionContext): ViteHubConsoleDocumentSessionUser | null {
   const user = context.user
   if (!user) return null
@@ -373,7 +342,6 @@ function sessionView(entry: ContentSession, session: string | undefined): ViteHu
   return { collection: entry.collection, id: entry.id, user, kind: entry.kind, since: entry.since, self: entry.session === session }
 }
 
-/** Sessions that the owner cannot track, such as without the sessions table, leave the editor editable. */
 function sessionsUnavailable(error: unknown): string | undefined {
   if (Reflect.get(Object(error), "code") !== "CONTENT_R0012") return
   const message = error instanceof Error ? error.message : String(error)
@@ -415,7 +383,6 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       return holder?.kind === "live" ? { lease: "override" } : {}
     }
     catch {
-      // Without the sessions table nobody holds a lease.
       return {}
     }
   }
@@ -464,7 +431,6 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
     const translated = collection.kind === "documents" && locale !== undefined && locale !== collection.locales?.[0]
     const [status, source] = await Promise.all([
       collection.kind === "documents" && locale !== undefined ? collection.status(document.id, { locale }) : collection.status(document.id),
-      // The translation states live on the source locale document.
       translated ? collection.status(document.id) : undefined,
     ])
     if (status) result.state = status.state
@@ -504,15 +470,12 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
         const [read, write, publish] = await Promise.all((["read-draft", "write", "publish"] as const).map(action =>
           content.can({ user: context.user, collection: collection.name, action, ...(id === undefined ? {} : { id }) })))
         if (!read) continue
-        // A singleton's fixed document can have a stricter policy than collection discovery.
-        // Do not expose its metadata when that document is not readable.
         if (collection.kind === "singleton" && !await content.can({ user: context.user, collection: collection.name, action: "read-draft", id: collection.id })) continue
         const schema = json(collection.schema)
         const entry: ViteHubConsoleDocumentCollection = {
           name: collection.name,
           label: collection.label,
           path: collection.path,
-          // The Console edits the source locale, the first globs of a collection with locales.
           paths: collection.paths.slice(0, collection.paths.length / (collection.locales?.length ?? 1)),
           kind: collection.kind,
           format: collection.format,
@@ -539,11 +502,9 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       if (content.collections().length > 0 && !await content.supportsScheduling()) {
         setup.schedule = { message: "The GitHub store does not support scheduled publishing. Publish documents with Publish instead." }
       }
-      // Without a policy `content.can()` denies everything, so the editor names the fix instead of an empty section.
       if (content.hasPolicy === false) {
         setup.access = { message: "Add `authorize` to `defineContent()` to decide who may read, edit, and publish documents.", docs: "https://vitehub.dev/docs/content/configure#access" }
       }
-      // Live editing covers Markdown documents. Where the host has no Realtime authority, the editor keeps one editor at a time.
       if (content.live !== false && content.collections().some(collection => collection.format === "markdown")) {
         const live = contentLive()
         setup.live = live
@@ -577,7 +538,6 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
           if (!values.every(entry => String(entry) === entry)) throw invalidInput("filter values must be strings.")
           if (values.length) Object.assign(filter, { [field]: values })
         }
-        // Deleted documents exist only on `published`, so that state lists them from there.
         let ref: "draft" | "published" = "draft"
         const ids = input.state || input.scheduled
           ? authorizedStatuses.filter(status => (!input.state || status.state === input.state) && (!input.scheduled || status.schedule)).map(status => status.id)
@@ -603,7 +563,6 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
               title: titleOf(collection, item.data, item.id),
               state: status?.state ?? (ref === "published" ? "deleted" : "draft"),
               data: json(item.data),
-              // A deleted document is listed from `published`, but publishing it expects no draft.
               digest: status ? status.draft : ref === "draft" ? item.digest : null,
               updatedAt: item.updatedAt,
             }
@@ -646,9 +605,8 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       if (!content.preview) throw failure(404, "CONTENT_PREVIEW_UNAVAILABLE", "This Content runtime has no draft preview.")
       const preview = content.preview
       return await attempt(async () => {
-        // A short token for this document only: the editor asks again before it expires. The rest of the page reads published.
-        const { token, expiresAt } = await preview.sign({ collection: collection.name, id, maxAge: previewMaxAge })
-        return { parameter: contentPreviewFrameParameter, token, expiresAt: expiresAt.toISOString() }
+        const [{ token, expiresAt }, etag] = await Promise.all([preview.sign({ collection: collection.name, id, maxAge: previewMaxAge }), contentPreviewDraftTag(preview, collection.name, id)])
+        return { parameter: contentPreviewFrameParameter, token, expiresAt: expiresAt.toISOString(), ...(etag ? { etag } : {}), ...(collection.kind === "singleton" ? { singleton: true as const } : {}) }
       })
     },
 
@@ -656,7 +614,6 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       if (!isRecord(input)) throw invalidInput("resolve() requires { path }.")
       const path = text(input.path, "path")
       return await attempt(async () => {
-        // The page on the site is the published one. A document that was never published has its URL only on the draft.
         for (const ref of ["published", "draft"] as const) {
           const found = await content.resolve(path, { ref })
           if (!found) continue
@@ -690,7 +647,6 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       const ifDigest = digest(input.ifDigest)
       const published = input.ifPublishedDigest === undefined ? {} : { ifPublishedDigest: digest(input.ifPublishedDigest, "ifPublishedDigest") }
       const locale = localeInput(input)
-      // The source version that the person translated from. Without it, Content keeps the one the translation records.
       const sourceDigest = optionalText(input.sourceDigest, "sourceDigest")
       const source = sourceDigest === undefined ? {} : { sourceDigest }
       return await attempt(async () => await view(collection, await collection.save(id, { data, body: input.body }, { ifDigest, ...published, metadata: writeMetadata(context), ...writeSession(input), ...await liveWrite(input, collection, id), ...locale, ...source }), locale.locale))
@@ -713,7 +669,6 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       const expected = expectations(input.expect)
       for (const { id } of expected) await allow(context, collection, "publish", id)
       return await attempt(async () => {
-        // Publish exactly the reviewed drafts: a draft saved after review fails instead of being published.
         const result = await content.publish({
           expect: expected.map(({ id, digest, locale }) => ({ collection: collection.name, id, digest, ...(locale === undefined ? {} : { locale }) })),
           metadata: writeMetadata(context),
@@ -753,7 +708,6 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       await allow(context, collection, "read-draft")
       const schedule = (await attempt(() => content.schedules({ collection: collection.name }))).find(entry => entry.id === id)
       if (!schedule) throw failure(404, "CONTENT_SCHEDULE_NOT_FOUND", "This schedule already ran or was cancelled.")
-      // Cancelling decides what gets published, so it needs publish access to every document of the schedule.
       for (const document of schedule.expect) await allow(context, open(document.collection), "publish", document.id)
       await attempt(async () => {
         try {
@@ -773,7 +727,6 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       await allow(context, collection, "read-draft", id)
       const cursor = optionalText(input.cursor, "cursor")
       return await attempt(async () => {
-        // Saves live on `draft` and publishes on `published`. Later pages continue the draft history only.
         const locale = localeInput(input)
         const [draft, published] = await Promise.all([
           content.revisions(collection.name, id, cursor ? { ref: "draft", cursor, ...locale } : { ref: "draft", ...locale }),
@@ -810,7 +763,6 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       const session = text(input.session, "session")
       const action = input.action
       if (!sessionActions.includes(action)) throw invalidInput("action must be report, acquire, takeover, or release.")
-      // Viewing needs read access. Taking the lease, free or held, needs write access: readers never see Take over.
       await allow(context, collection, action === "acquire" || action === "takeover" ? "write" : "read-draft", id)
       if (input.kind !== undefined && input.kind !== "view" && input.kind !== "edit") throw invalidInput("kind must be view or edit.")
       const user = sessionUser(context)
@@ -819,7 +771,6 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
         ({ user, lease: collection.editing.lease, ...result })
       const sessions = content.sessions
       if (!sessions) return presence({ available: false, reason: "This Content runtime does not track sessions.", editing: true, holder: null, sessions: [], now: new Date().toISOString() })
-      // Edit leases and live rooms belong to the source locale document, so a translation takes no lease.
       const { locale } = localeInput(input)
       const locales = collection.kind === "documents" ? collection.locales ?? [] : []
       if (locale !== undefined && !locales.includes(locale)) throw invalidInput(`locale must be one of ${JSON.stringify(locales)}.`)
@@ -835,7 +786,6 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
           action === "report"
             ? sessions.report(collection.name, id, { session, user: sessionsUser, kind: input.kind ?? "view", input: input.input === true })
             : sessions.acquire(collection.name, id, { session, user: sessionsUser, takeover: action === "takeover" }),
-          // The draft digest lets an open editor notice a save from another tab without reading the document.
           collection.status(id),
         ]) as [ContentDocumentSessions, ContentDocumentStatus | null]
         return presence({
@@ -864,7 +814,6 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       const names = new Set(collections.map(collection => collection.name))
       try {
         const listed = (await content.sessions.list(collections.length === 1 ? collections[0]!.name : undefined)).filter(entry => names.has(entry.collection))
-        // A session names its document, so each document needs read access, as in the list.
         const readableByCollection = new Map(await Promise.all(collections.map(async collection => [
           collection.name,
           await readableIds(context, collection, listed.filter(entry => entry.collection === collection.name).map(entry => entry.id)),
@@ -885,7 +834,6 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       const collections = await readable(context)
       const names = new Set(collections.map(collection => collection.name))
       return await attempt(async () => {
-        // Saves, removes, and restores live on `draft`; publishes on `published`. Each ref is read once.
         const loadRevisions = async (ref: "draft" | "published") => {
           const revisions: Awaited<ReturnType<ContentDocumentsRuntime["revisions"]>>["revisions"] = []
           let cursor: string | undefined
@@ -928,7 +876,6 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
           for (const status of statuses) states[status.state]++
           const pending = statuses.filter(status => status.state !== "published")
           const byId = new Map(statuses.map(status => [status.id, status]))
-          // Activity can name documents that have no status now, so those ids get their own check.
           const mentions = [...mentioned.get(collection.name) ?? []]
           const others = await readableIds(context, collection, mentions.filter(id => !byId.has(id)))
           const visible = mentions.filter(id => byId.has(id) || others.has(id))
@@ -973,7 +920,6 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       return await attempt(async () => {
         const found = new Map<string, Map<string, ViteHubConsoleDocumentReference>>(pathnames.map(pathname => [pathname, new Map()]))
         await Promise.all(collections.map(async (collection) => {
-          // The references of this collection by pathname and id. Only the documents the user may read reach `found`.
           const local = new Map<string, Map<string, ViteHubConsoleDocumentReference>>(pathnames.map(pathname => [pathname, new Map()]))
           for (const ref of ["draft", "published"] as const) {
             const add = (pathname: string, item: Pick<ContentDocumentSummary, "data" | "id">) => {
@@ -985,7 +931,6 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
               }
               documents.set(item.id, { collection: collection.name, id: item.id, title: titleOf(collection, item.data, item.id), refs: [ref] })
             }
-            // Field values: walk every document once for all pathnames. The collection index is cached per revision.
             let cursor: string | undefined
             do {
               const page = await collection.list(cursor ? { ref, limit: referencePageSize, cursor } : { ref, limit: referencePageSize })
@@ -996,8 +941,6 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
               }
               cursor = page.nextCursor ?? undefined
             } while (cursor)
-            // Bodies: collection search tokenizes values and can miss a pathname with spaces. Read each Markdown body
-            // and check for an exact link or image destination.
             if (collection.format !== "markdown") continue
             cursor = undefined
             do {
@@ -1024,8 +967,6 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
     },
 
     async mediaAccess(context): Promise<ViteHubConsoleMediaAccess> {
-      // Media is shared by every collection, so it follows the widest access: anyone who may edit a collection may upload
-      // for it. Moves and deletes change published documents without a publish, so they need publish access.
       const access = await Promise.all(content.collections().map(collection => Promise.all((["read-draft", "write", "publish"] as const).map(action =>
         content.can({ user: context.user, collection: collection.name, action })))))
       return {
@@ -1045,7 +986,6 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       const needle = query.toLowerCase()
       return await attempt(async () => {
         const found = await Promise.all(collections.map(async (collection) => {
-          // The draft search covers the collection's search fields and the body; ids match as text too.
           const statuses = await readableStatusesOf(context, collection)
           const readable = statuses.filter(status => status.draft !== null).map(status => status.id)
           if (!readable.length) return []

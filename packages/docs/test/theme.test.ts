@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest"
 
 import { docsAppConfigUi, docsThemeAdditions, docsThemeScope, docsUi } from "../src/theme.ts"
 
-// What `nuxt.options.appConfig.ui` holds after Nuxt UI ran first and added its defaults.
 const nuxtUiDefaults = { colors: { primary: "green", secondary: "blue", neutral: "slate" }, icons: { light: "i-lucide-sun", copy: "i-lucide-copy", search: "i-lucide-search" } }
 
 describe("docsAppConfigUi", () => {

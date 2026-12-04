@@ -28,10 +28,8 @@ it.each([false, true])("sets up a path-mounted Nuxt consumer (Nuxt UI first: %s)
       },
       ready: true,
     })
-    // Nuxt exposes Nitro here after modules:done and nitro:config have run.
     const nitro = (nuxt as unknown as { _nitro: Nitro })._nitro
     expect(nitro.options.baseURL).toBe("/portal/")
-    // An installed package is in node_modules, where Nuxt adds no auto-imports unless a pattern includes it.
     const shell = join(import.meta.dirname, "../dist/runtime/app/app.vue").replaceAll("\\", "/")
     expect(nuxt.options.imports.transform?.include?.some(pattern => pattern.test(shell))).toBe(true)
     expect(nitro.options.runtimeConfig.public.docs).toMatchObject({
@@ -48,7 +46,6 @@ it.each([false, true])("sets up a path-mounted Nuxt consumer (Nuxt UI first: %s)
       expect.objectContaining({ route: "/api/_docs/search.json" }),
       expect.objectContaining({ route: "/mcp" }),
     ]))
-    // The site lists no @vite-hub/ui, and still gets the design system: its tokens, its focus rule, and Geist.
     const styles = nuxt.options.build.templates.find(template => template.filename === "docs/docs.css")
     const theme = /@import "([^"]+\/(?:theme|vitehub)\.css)"/.exec(String(await styles?.getContents?.({} as never)))?.[1]
     expect(theme && await readFile(theme, "utf8")).toContain(":focus-visible {\n  outline: 2px solid var(--vh-focus);")
@@ -58,7 +55,6 @@ it.each([false, true])("sets up a path-mounted Nuxt consumer (Nuxt UI first: %s)
         families: expect.arrayContaining([{ name: "Geist", global: true }, { name: "Geist Mono", global: true }]),
       },
     })
-    // @nuxt/fonts 0.14, the version that Nuxt UI asks for, writes empty font files on a Nitro 3 build.
     const fontModules = nuxt.options._installedModules.filter(({ meta }) => meta.name === "@nuxt/fonts")
     expect(fontModules.map(({ meta }) => meta.version)).toEqual([expect.stringMatching(/^1\./)])
   }
@@ -68,8 +64,6 @@ it.each([false, true])("sets up a path-mounted Nuxt consumer (Nuxt UI first: %s)
   }
 }, 30_000)
 
-// A static host serves the prerendered HTML, and the HTML leaves the page data to `_payload.json`. The client must read
-// that file, or every page hydrates to "Page not found".
 it("lets the client read the payload of prerendered pages with the default Nuxt config", async () => {
   const root = await mkdtemp(join(tmpdir(), "docs-consumer-"))
   const moduleUrl = pathToFileURL(join(import.meta.dirname, "../dist/nuxt.js")).href
@@ -79,7 +73,6 @@ it("lets the client read the payload of prerendered pages with the default Nuxt 
     await mkdir(join(root, "content/docs/guide"), { recursive: true })
     await writeFile(join(root, "content/docs/guide/index.md"), "---\ntitle: Guide\n---\nHello\n")
     await writeFile(join(root, "nuxt.config.ts"), "export default defineNuxtConfig({})\n")
-    // `_prepare` writes the app templates, as `nuxi prepare` does, and stops before the bundle.
     nuxt = await loadNuxt({ cwd: root, overrides: { dev: false, _prepare: true, modules: [[docs, { mcp: false }]] }, ready: true })
     await build(nuxt)
     expect(nuxt.vfs[join(nuxt.options.buildDir, "nuxt.config.mjs")]).toContain("export const payloadExtraction = true")
@@ -91,9 +84,6 @@ it("lets the client read the payload of prerendered pages with the default Nuxt 
   }
 }, 30_000)
 
-// A site's vue-tsc reads the generated tsconfig, and `nuxi build` and `nuxi dev` write it before the templates exist.
-// A `#docs/*` path to a template's `.mjs` types the module from its JavaScript. The app config must also type
-// `icon.customize`, which the docs icon plugin sets.
 it("gives a site's typecheck the declarations of each #docs template and of icon.customize", async () => {
   const root = await mkdtemp(join(tmpdir(), "docs-consumer-"))
   const moduleUrl = pathToFileURL(join(import.meta.dirname, "../dist/nuxt.js")).href

@@ -13,8 +13,6 @@ type RequiredMethodKeys<T> = { [K in keyof T]-?: T[K] extends (...args: never[])
 type AgentPresetOptionValue<T> = T extends (...args: never[]) => unknown ? T
   : T extends readonly unknown[] ? T
     : T extends Date | Map<unknown, unknown> | Set<unknown> | RegExp | URL | URLSearchParams | ArrayBuffer | ArrayBufferView | SharedArrayBuffer ? T
-      // TypeScript cannot distinguish class methods from record callbacks.
-      // Require complete method-bearing values to preserve instance contracts.
       : T extends object ? [RequiredMethodKeys<T>] extends [never] ? AgentPresetOptions<T> : T
         : T
 

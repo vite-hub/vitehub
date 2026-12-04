@@ -3,9 +3,11 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
+import ts from "typescript"
 import { afterAll, expect, it } from "vitest"
 
 import { runCodemod } from "../src/index.ts"
+import { knownExports, tupleMethods } from "../src/nuxthub/sources.ts"
 import { planWrangler } from "../src/nuxthub/wrangler.ts"
 import { blobBindings, readLocalKV, serveMigratedRoute } from "./nuxthub-runtime.mjs"
 
@@ -49,17 +51,76 @@ it("reports the Request and Response contracts when a Blob event cannot be ident
   expect(run.result.followUps).toContainEqual({ file, line: 1, message: expect.stringMatching(/returns a Response unchanged.*Pass a Request.*event.req/) })
 })
 
-it("preserves computed Blob delete keys in statements, returns, and expressions", async () => {
-  const file = "server/utils/delete.js"
-  const directory = await app("computed", "{ blob: true }", {
-    [file]: "export async function remove() {\n  await blob['delete']('a')\n  if (true) await blob['delete']('b')\n  return blob['delete']('c')\n}\nexport const later = () => blob['delete']('d')\n",
+async function typeErrors(name: string, code: string): Promise<string[]> {
+  const file = join(scratch, "types", name)
+  await mkdir(join(file, ".."), { recursive: true })
+  await writeFile(file, code)
+  const packages = fileURLToPath(new URL("../..", import.meta.url))
+  const program = ts.createProgram([file], {
+    allowImportingTsExtensions: true,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    noEmit: true,
+    paths: { "vite-hub/blob": [join(packages, "blob/src/index.ts")], "vite-hub/kv": [join(packages, "kv/src/index.ts")] },
+    skipLibCheck: true,
+    strict: true,
+    target: ts.ScriptTarget.ESNext,
+    types: [],
+  })
+  const source = program.getSourceFile(file)
+  return [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)].map(diagnostic => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"))
+}
+
+it("turns NuxtHub del() and delete() into delete() calls that type-check against ViteHub Blob and KV", async () => {
+  const file = "server/utils/remove.ts"
+  const directory = await app("delete-types", "{ blob: true, kv: true }", {
+    [file]: "export async function remove() {\n  await blob.delete('a.txt')\n  await blob.del('b.txt')\n  await kv.del('key')\n  return blob['del'](['c.txt'])\n}\n",
   })
   const run = await runCodemod("nuxthub", { cwd: directory, dryRun: true })
   const code = run.result.edits.find(edit => edit.path === file)?.after
-  expect(code).not.toContain("[del]")
-  expect(code?.match(/blob\['del'\]/g)).toHaveLength(4)
+  expect(code).toBe([
+    "import { blob } from 'vite-hub/blob'",
+    "import { kv } from 'vite-hub/kv'",
+    "",
+    "export async function remove() {",
+    "  const [error] = await blob.delete('a.txt')",
+    "  if (error) throw error",
+    "  const [blobError] = await blob.delete('b.txt')",
+    "  if (blobError) throw blobError",
+    "  const [kvError] = await kv.delete('key')",
+    "  if (kvError) throw kvError",
+    "  const [error2, result] = await blob['delete'](['c.txt'])",
+    "  if (error2) throw error2",
+    "  return result",
+    "}",
+    "",
+  ].join("\n"))
+  expect(await typeErrors("remove.ts", code!)).toEqual([])
+  expect(await typeErrors("nuxthub-names.ts", "import { blob } from 'vite-hub/blob'\nimport { kv } from 'vite-hub/kv'\nawait blob.del('a.txt')\nawait kv.del('key')\n")).toEqual([
+    "Property 'del' does not exist on type 'BlobStorage'.",
+    "Property 'del' does not exist on type 'KVStorage'.",
+  ])
+}, 60_000)
+
+it("names only exports and tuple methods that ViteHub Blob and KV have", async () => {
+  const code = ["blob", "kv"].flatMap(feature => [
+    `import { ${[...knownExports[`vite-hub/${feature}`]!].join(", ")} } from 'vite-hub/${feature}'`,
+    `void [${[...tupleMethods[feature as keyof typeof tupleMethods]].map(method => `${feature}.${method}`).join(", ")}]`,
+  ]).join("\n")
+  expect(await typeErrors("names.ts", code)).toEqual([])
+}, 60_000)
+
+it("preserves computed Blob delete keys in statements, returns, and expressions", async () => {
+  const file = "server/utils/delete.js"
+  const directory = await app("computed", "{ blob: true }", {
+    [file]: "export async function remove() {\n  await blob['del']('a')\n  if (true) await blob['del']('b')\n  return blob['del']('c')\n}\nexport const later = () => blob['del']('d')\n",
+  })
+  const run = await runCodemod("nuxthub", { cwd: directory, dryRun: true })
+  const code = run.result.edits.find(edit => edit.path === file)?.after
+  expect(code).not.toContain("[delete]")
+  expect(code?.match(/blob\['delete'\]/g)).toHaveLength(4)
   const deleted: string[] = []
-  const remove = new Function("blob", code!.replace(/^import .*\n/gm, "").replace("export async function", "async function").replace("export const later", "const later") + "\nreturn remove")({ del: async (key: string) => { deleted.push(key); return [null, key] } }) as () => Promise<string>
+  const remove = new Function("blob", code!.replace(/^import .*\n/gm, "").replace("export async function", "async function").replace("export const later", "const later") + "\nreturn remove")({ delete: async (key: string) => { deleted.push(key); return [null, key] } }) as () => Promise<string>
   expect(await remove()).toBe("c")
   expect(deleted).toEqual(["a", "b", "c"])
 })
@@ -128,7 +189,6 @@ it("keeps all discovered schema exports when the existing index is empty", async
   const barrel = run.result.edits.find(edit => edit.path === "server/databases/default/schema.js")?.after
   expect(barrel).toContain("export * from \"./schema/index\"")
   expect(barrel).toContain("export * from \"./schema/users\"")
-  // Node's ESM loader needs extensions; the generated app resolves them through Vite.
   await writeFile(join(directory, "server/databases/default/schema.js"), barrel!.replaceAll('"./schema/index"', '"./schema/index.mjs"').replaceAll('"./schema/users"', '"./schema/users.mjs"'))
   const tables = await import(pathToFileURL(join(directory, "server/databases/default/schema.js")).href)
   expect(tables.users).toEqual({ name: "users" })

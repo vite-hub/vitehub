@@ -15,7 +15,6 @@ function* nodes(node: TemplateNode): Generator<TemplateNode> {
   for (const child of node.children ?? []) yield* nodes(child)
 }
 
-// A live region reads every change inside it. Around a list, a thread, or a page body, a screen reader reads it all again.
 const pageContent = new Set(["AgentInvocation", "ConsoleConnectionState", "header", "main", "table", "textarea", "ul", "ol"])
 
 describe("Console live regions", () => {

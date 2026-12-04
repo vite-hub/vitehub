@@ -12,7 +12,6 @@ const props = defineProps<{
   segments: ConsoleUsageSegment[];
 }>();
 
-// Empty segments stay out of the bar and the legend.
 const visible = computed(() => props.segments.filter(segment => segment.value > 0));
 const total = computed(() => visible.value.reduce((sum, segment) => sum + segment.value, 0));
 const description = computed(() =>

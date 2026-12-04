@@ -122,7 +122,6 @@ function createFakeServer(root: string, module: unknown) {
   return { handlers, server }
 }
 
-/** Headers with the private Agent Dev Loop token, as `vitehub agent dev` sends them. */
 async function devLoopTokenHeaders(root: string): Promise<Record<string, string>> {
   const token = await readWorkspaceDevToken(root, { serverId: workspaceDevTokenServerId(3000) })
   if (!token) throw new Error("The Agent Dev Loop endpoint must write its private token.")

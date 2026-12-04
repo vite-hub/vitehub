@@ -65,7 +65,6 @@ export const vitehubTheme = {
     upload: "i-lucide-upload",
     warning: "i-lucide-triangle-alert",
   },
-  // A compact notice inside a page or a panel: 13px title, 12px text, and full contrast instead of Nuxt UI's 90%.
   alert: {
     defaultVariants: {
       color: "neutral",
@@ -78,7 +77,6 @@ export const vitehubTheme = {
       icon: "size-4 mt-0.5",
     },
   },
-  // Geist's smallest text is 12px, so small badges and key caps use it too.
   badge: {
     defaultVariants: {
       color: "neutral",
@@ -102,8 +100,6 @@ export const vitehubTheme = {
       },
     },
   },
-  // Buttons are black and white. The motion layer of `@vite-hub/ui/motion` gives them their press, so the theme only fades
-  // their colors.
   button: {
     defaultVariants: {
       color: "neutral",
@@ -114,7 +110,6 @@ export const vitehubTheme = {
       leadingIcon: "size-4 opacity-80",
       trailingIcon: "size-3.5 opacity-75",
     },
-    // A ghost button that toggles something, such as a filter or a view, shows that it is on with a filled background.
     compoundVariants: [{ variant: "ghost", class: "aria-pressed:bg-elevated aria-pressed:text-highlighted" }],
   },
   card: {
@@ -152,16 +147,12 @@ export const vitehubTheme = {
       actions: "mt-1",
     },
   },
-  // Text fields show focus on their own frame: theme.css turns the ring blue (red when the field has an error), and here
-  // the frame of a framed field gets 2px wide. A field without a frame shows focus with its caret. Every field is 14px,
-  // and 16px on touch screens so that iOS does not zoom.
   input: {
     defaultVariants: {
       size: "sm",
     },
     compoundVariants: [
       { variant: ["outline", "subtle"], class: "focus-visible:ring-2" },
-      // Nuxt UI shrinks small fields to 12px from 768px up. Fields stay 14px, the size of the text beside them.
       { fixed: false, size: "sm", class: "md:text-sm/4" },
     ],
     slots: {
@@ -176,7 +167,6 @@ export const vitehubTheme = {
     },
     compoundVariants: [
       { variant: ["outline", "subtle"], class: "focus-visible:ring-2" },
-      // Nuxt UI shrinks small fields to 12px from 768px up. Fields stay 14px, the size of the text beside them.
       { fixed: false, size: "sm", class: "md:text-sm/4" },
     ],
     slots: {
@@ -190,7 +180,6 @@ export const vitehubTheme = {
     },
     compoundVariants: [
       { variant: ["outline", "subtle"], class: "focus-visible:ring-2" },
-      // Nuxt UI shrinks small fields to 12px from 768px up. Fields stay 14px, the size of the text beside them.
       { fixed: false, size: "sm", class: "md:text-sm/4" },
     ],
     slots: {
@@ -209,11 +198,9 @@ export const vitehubTheme = {
       root: "pointer-coarse:text-base",
     },
   },
-  // Dialogs: 12px radius and a layered shadow. The top stays in place, so content that grows below a field moves
   modal: {
     slots: { ...dialogSlots },
     variants: {
-      // Nuxt UI sets the backdrop color in this variant, so it goes here to win over Nuxt UI's gray wash.
       overlay: {
         true: {
           overlay: "bg-black/40 dark:bg-black/60",
@@ -253,7 +240,6 @@ export const vitehubTheme = {
     },
     compoundVariants: [
       { variant: ["outline", "subtle"], class: "focus-visible:ring-2" },
-      // Nuxt UI shrinks small fields to 12px from 768px up. Fields stay 14px, the size of the text beside them.
       { fixed: false, size: "sm", class: "md:text-sm/4" },
     ],
     slots: {
@@ -276,7 +262,6 @@ export const vitehubTheme = {
     },
     compoundVariants: [
       { variant: ["outline", "subtle"], class: "focus-visible:ring-2" },
-      // Nuxt UI shrinks small fields to 12px from 768px up. Fields stay 14px, the size of the text beside them.
       { fixed: false, size: "sm", class: "md:text-sm/4" },
     ],
     slots: {
@@ -295,8 +280,6 @@ export const vitehubTheme = {
     },
     compoundVariants: [{ transition: true, class: { content: "data-[state=open]:animate-none data-[state=closed]:animate-none" } }],
   },
-  // The motion layer of `@vite-hub/ui/motion` moves the knob, so it has no transition of its own. As in the prototype of
-  // docs/design/motion.md, the knob is smaller while the switch is off and lands larger when it turns on.
   switch: {
     slots: {
       thumb: "transition-none data-[state=unchecked]:scale-75",
@@ -308,9 +291,6 @@ export const vitehubTheme = {
       td: "h-9 px-2.5 py-2 text-[13px] tabular-nums text-toned",
     },
   },
-  // Tabs are an underline under the active label, as on vitehub.dev and in Vercel's dashboard, not a segmented pill.
-  // The label keeps its weight, so switching moves nothing. The indicator gets no CSS transition: the select effect of
-  // the motion layer moves it with a spring.
   tabs: {
     defaultVariants: {
       color: "neutral",

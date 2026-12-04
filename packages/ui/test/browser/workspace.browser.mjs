@@ -1,7 +1,3 @@
-// Mounts the Workspace demo page with the webContainer() runner and a real WebContainer in headless Chromium, through the built package.
-// It needs network access to StackBlitz and the npm registry.
-// Run: pnpm --filter @vite-hub/ui test:browser
-// Set WORKSPACE_SCREENSHOTS=<dir> to save screenshots of each state.
 import assert from "node:assert/strict"
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
@@ -60,7 +56,6 @@ test("boots Workspace with a real WebContainer, edits a file, and shows the prev
   const started = performance.now()
   await page.goto(base)
   await page.waitForFunction(() => window.workspace)
-  // The checklist takes the place of the preview while the container installs.
   await page.waitForSelector(".vh-workspace-boot .vh-ws-boot [data-state='running']")
   await page.waitForFunction(() => ["installing", "starting"].includes(window.workspace.status.value), undefined, { timeout: 120_000 })
   assert.equal(await page.locator(".vh-ws-step").count(), 5)
@@ -74,11 +69,9 @@ test("boots Workspace with a real WebContainer, edits a file, and shows the prev
 
   const frame = await waitForFrame(page, new URL(previewUrl).origin)
   await frame.waitForFunction(() => document.body?.textContent?.includes("Hello from /"), undefined, { timeout: 60_000 })
-  // CodeMirror replaced the fallback text, and UTabs shows Preview, Terminal and Connect.
   await page.waitForSelector(".vh-ws-editor .cm-content")
   assert.deepEqual(await page.locator("[role='tab']").allInnerTexts(), ["Preview", "Terminal", "Connect"])
 
-  // Edit through the editor, then restart the server and reload the preview.
   await page.locator(".vh-ws-file-tree").evaluate(element => element.shadowRoot.querySelector("[data-item-path='lib/greeting.js'], [data-item-path='lib/greeting.js/']")?.click())
   await page.waitForFunction(() => document.querySelector(".vh-ws-editor")?.dataset.path === "lib/greeting.js")
   await page.locator(".vh-ws-editor .cm-content").click()
@@ -103,7 +96,6 @@ test("boots Workspace with a real WebContainer, edits a file, and shows the prev
   await shot(page, "terminal")
   await page.close()
 
-  // An install that fails shows its exit code, Retry install, and Show output.
   const failing = await context.newPage()
   await failing.goto(`${base}?fail=install`)
   await failing.waitForFunction(() => window.workspace?.failure.value?.kind === "install", undefined, { timeout: 180_000 })
@@ -113,7 +105,6 @@ test("boots Workspace with a real WebContainer, edits a file, and shows the prev
   await shot(failing, "error-install")
   await failing.close()
 
-  // The Connect panel and the Safari notice need no container.
   const connect = await context.newPage()
   await connect.setViewportSize({ height: 1100, width: 1360 })
   await connect.goto(`${base}?boot=0&tab=connect`)

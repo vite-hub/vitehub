@@ -22,7 +22,7 @@ export const webhooksErrors = /*#__PURE__*/ defineErrors({
     },
     WEBHOOKS_ENDPOINTS_OFF: {
       why: "Member endpoints are not on in this server. No feature of the app uses them, or the code runs outside the ViteHub server.",
-      fix: "Turn on a feature that uses member endpoints, such as `send: true` in `defineComments()`. In a test, call `installWebhooks({ webhooks: {}, store, endpoints })` from `@vite-hub/webhooks/runtime` first.",
+      fix: "Turn on member endpoints from a Vite plugin with `vitehub.webhooks: { memberEndpoints: true, reason }`. In a test, call `installWebhooks({ webhooks: {}, store, endpoints })` from `@vite-hub/webhooks/runtime` first.",
     },
     WEBHOOKS_FILE_INVALID: {
       why: ({ message }: { message: string }) => message,

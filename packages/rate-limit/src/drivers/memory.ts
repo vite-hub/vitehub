@@ -3,6 +3,7 @@ import { rateLimitErrorDiagnostics } from "../error-diagnostics.ts"
 
 interface MemoryEntry {
   count: number
+  id: number
   resetAt: number
 }
 
@@ -33,6 +34,7 @@ export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0007({ message: "[vitehub] Memory Rate Limit driver maxEntries must be a positive integer." })
   }
   const now = options.now ?? Date.now
+  let nextId = 0
 
   function prune(timestamp: number): void {
     if (timestamp < nextExpiry) return
@@ -67,7 +69,8 @@ export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}
         if (!Number.isFinite(resetAt) || resetAt <= 0 || resetAt > 8.64e15) {
           throw rateLimitErrorDiagnostics.RATE_LIMIT_R0045({ message: "[vitehub] Memory Rate Limit fixed-window end must be a positive timestamp at most 8640000000000000 milliseconds." })
         }
-        entry = { count: 0, resetAt }
+        nextId += 1
+        entry = { count: 0, id: nextId, resetAt }
       }
       if (entry.count >= input.limit) {
         return [undefined, {
@@ -83,6 +86,7 @@ export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}
       nextExpiry = Math.min(nextExpiry, entry.resetAt)
       return [undefined, {
         allowed: true,
+        refundToken: String(entry.id),
         remaining: input.limit - entry.count,
         resetAt: entry.resetAt,
         used: entry.count,
@@ -98,7 +102,7 @@ export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}
     name: "memory",
     refund(input) {
       const entry = entries.get(entryKey(input))
-      if (entry && entry.resetAt > now() && entry.count > 0) entry.count -= 1
+      if (entry && String(entry.id) === input.token) entry.count -= 1
       return [undefined, undefined]
     },
     reset(input) {

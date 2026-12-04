@@ -28,7 +28,6 @@ function registerPreparationWorkspace(getItems: (ctx: SourceContext) => Promise<
   return name
 }
 
-/** Whether the promise settles within 10 ms. */
 async function settlesSoon(promise: Promise<unknown>): Promise<boolean> {
   let settled = false
   void promise.then(() => { settled = true }, () => { settled = true })
@@ -157,7 +156,6 @@ describe("Workspace runtime preparation", () => {
     await expect(store.readFile("first/ready.md")).resolves.toMatchObject({ content: "first" })
     await expect(store.readFile("second/ready.md")).resolves.toMatchObject({ content: "second" })
 
-    // Recreate definitions to exercise persisted ownership beyond a completed view.
     registerWorkspace(first, { sources: { first: source("first") }, store })
     await useWorkspace(first).fs.list("")
     await expect(store.readFile("second/ready.md")).resolves.toMatchObject({ content: "second" })

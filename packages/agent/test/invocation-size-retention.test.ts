@@ -78,7 +78,6 @@ async function seed(): Promise<void> {
   for (const [index, id] of terminalIds.entries()) await store.create(invocation(id, index + 2))
 }
 
-/** Waits for writes that the store queued, including background size retention. */
 async function settled(store: AgentInvocationStore): Promise<void> {
   await store.release("missing", "missing")
 }
@@ -188,7 +187,6 @@ describe("SQLite Agent Invocation size retention", () => {
   it("checks the size after writes on a cadence, not after every write", async () => {
     let measurements = 0
     const base = client()
-    // SAFETY: The proxy forwards every Client member and only counts size measurements.
     const counting = new Proxy(base, {
       get(target, property) {
         const value = Reflect.get(target, property)

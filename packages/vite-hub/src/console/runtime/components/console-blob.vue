@@ -21,10 +21,6 @@ import ConsoleSwitch from "./console-switch.vue";
 import type { ConsoleMediaFile } from "../client/media-library";
 import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
-/**
- * The Blob section: one Blob Store in the media browser of Content, with its raw metadata next to it. Upload and delete run the `blob.put` and `blob.delete` operations. The
- * store, the folder, the open object, the search, the type filter, and "Show ViteHub files" live in the URL, so a link opens the same view.
- */
 const props = defineProps<{
   agentsBase: string;
   blobBase: string;
@@ -72,9 +68,7 @@ const folder = computed({
   },
 });
 
-// Changes to the store, ViteHub file switch, or grant remount the browser, so it lists from the start.
 const readOnly = ref(false);
-// The client changes with the grant, so the browser remounts without upload and delete.
 const client = computed(() => createConsoleBlobMediaClient(props.blobBase, {
   readOnly: readOnly.value,
   onPage: (page) => {
@@ -89,7 +83,6 @@ const trail = computed(() => consoleFolderTrail(folder.value).slice(0, -1).map(p
   to: { query: { ...route.query, file: undefined, folder: path || undefined } },
 })));
 
-// `?file=` opens the metadata of one object, also after a reload.
 watch([file, client], async ([pathname, currentClient], [, previousClient]) => {
   activeError.value = undefined;
   if (!pathname) {
@@ -113,17 +106,13 @@ function open(next: ConsoleMediaFile | undefined): void {
 
 const toast = useConsoleToast();
 const blobFileSchema = v.object({ contentType: v.optional(v.string()), data: v.string() });
-// Types that a browser shows without running them. Any other file opens as plain text, so an HTML or SVG object
-// cannot run script with the Console's origin.
 const viewableTypes = /^(?:image\/(?:avif|gif|jpeg|png|webp)|application\/(?:json|pdf)|text\/(?:csv|markdown|plain))(?:;|$)/i;
 
-/** Opens the contents of a file in a new tab, through `blob.get` or the URL that serves it. */
 async function openContents(target: ConsoleMediaFile): Promise<void> {
   if (target.url) {
     window.open(target.url, "_blank", "noopener");
     return;
   }
-  // The tab opens during the double click, so the browser does not block it while the file loads.
   const tab = window.open("about:blank", "_blank");
   if (!tab) {
     toast.error("The browser blocked the new tab. Allow pop-ups for this site to open files.");

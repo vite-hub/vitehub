@@ -24,7 +24,6 @@ const props = defineProps<{
   field?: AuthConsoleField;
   value?: AuthConsoleValue;
   name?: string;
-  /** Seconds that an impersonation session lasts. */
   duration?: number;
 }>();
 const emit = defineEmits<{ close: []; changed: [action: AuthConsoleAction] }>();
@@ -39,10 +38,6 @@ const destructive = computed(() =>
     props.action ?? "",
   ),
 );
-/**
- * Dialog copy for each action. A destructive action asks a question and says what happens to the user, as the other
- * Console confirmations do. The submit button names the action, and its pending label says that it runs.
- */
 const copy = computed(() => {
   const user = props.name ?? "the user";
   const User = props.name ?? "The user";
@@ -91,7 +86,6 @@ watch(
   },
 );
 const toast = useConsoleToast();
-/** The toast after an action succeeds. Impersonation opens the app instead, so it has none. */
 function doneTitle(action: AuthConsoleAction): string | undefined {
   switch (action) {
     case "ban":

@@ -20,7 +20,6 @@ async function markdownFiles(directory: string): Promise<string[]> {
   return files
 }
 
-/** A tutorial sets `layout: tutorial` in its frontmatter. A guide can show that line in an example. */
 function isTutorial(source: string) {
   return /^layout: tutorial$/m.test(/^---\n([\s\S]*?)\n---/.exec(source)?.[1] ?? "")
 }

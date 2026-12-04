@@ -18,7 +18,6 @@ const SuggestionMenu = defineComponent({
   setup(props) {
     seen.handlers = inject("editorHandlers");
     return () => {
-      // SAFETY: the test passes the menu its items as plain objects.
       seen.items = props.items as Item[];
       return h("div", { "data-menu": "" });
     };
@@ -125,7 +124,6 @@ describe("MarkdownEditor", () => {
     expect(seen.items?.at(-1)).toMatchObject({ kind: "image", label: "Image" });
 
     pickFile(png);
-    // SAFETY: the bound editor is the one MarkdownEditor renders; Tiptap keeps it on its EditorContent element.
     const editor = (wrapper.find(".ProseMirror").element as HTMLElement & { editor: Editor }).editor;
     expect(uploadKey.getState(editor.state)).toBeDefined();
     seen.handlers!.value.image!.execute(editor).run();
@@ -139,7 +137,6 @@ describe("MarkdownEditor", () => {
     const failure = new Error("offline");
     const wrapper = await mounted({ upload: vi.fn(async () => { throw failure; }) });
     pickFile(png);
-    // SAFETY: the bound editor is the one MarkdownEditor renders; Tiptap keeps it on its EditorContent element.
     const editor = (wrapper.find(".ProseMirror").element as HTMLElement & { editor: Editor }).editor;
     seen.handlers!.value.image!.execute(editor).run();
     await vi.waitFor(() => expect(wrapper.emitted("error")).toEqual([[{ error: failure, file: png }]]));

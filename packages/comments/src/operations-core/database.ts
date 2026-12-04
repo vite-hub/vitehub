@@ -34,13 +34,9 @@ export function commentsSqliteTables(options: CommentsSqliteTablesOptions) {
     authorName: text("author_name"),
     authorImage: text("author_image"),
     actor: text("actor"),
-    /** JSON of the fields that app code keeps on the thread. */
     metadata: text("metadata"),
-    /** JSON of the page, element, components, browser, and build that the overlay read. */
     context: text("context"),
-    /** The version of the subject that the thread was started on. */
     revision: integer("revision"),
-    /** The retry key of `comments.create`. Unique inside `scope`. */
     requestId: text("request_id"),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
@@ -95,19 +91,14 @@ export const commentCounters = defaultTables.commentCounters
  */
 export const commentForge = sqliteTable("vitehub_comment_forge", {
   id: text("id").primaryKey(),
-  /** Null for summaries and cleanup rows, which survive deletion of the original thread. */
   threadId: text("thread_id"),
   repository: text("repository").notNull(),
   pullRequest: integer("pull_request").notNull(),
-  /** The forge's id of the comment. Null until it posts. */
   remoteId: text("remote_id"),
-  /** The GraphQL id, to hide the comment of a resolved thread. */
   nodeId: text("node_id"),
   url: text("url"),
-  /** Hash of the body the forge has, so an unchanged comment is not sent again. */
   digest: text("digest"),
   postedAs: text("posted_as", { enum: ["author", "app"] }),
-  /** Whether the forge hides the comment, because its thread is resolved. */
   minimized: integer("minimized", { mode: "boolean" }).notNull().default(false),
   error: text("error"),
   updatedAt: integer("updated_at").notNull(),

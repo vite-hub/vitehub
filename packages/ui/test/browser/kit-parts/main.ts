@@ -1,4 +1,3 @@
-// Each case as kit markup on the kit family, with no Nuxt UI. `?theme=dark` sets `.dark` on `<html>`.
 import { addCollection } from "@iconify/vue";
 import lucide from "@iconify-json/lucide/icons.json";
 import "@fontsource-variable/geist";

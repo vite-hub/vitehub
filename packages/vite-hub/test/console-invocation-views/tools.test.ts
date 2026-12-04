@@ -183,7 +183,6 @@ describe("Agent Invocation tool steps", () => {
   });
 
   describe("payloads", () => {
-    /** A run with a timed ViteHub preparation step and a database query that returns an error. */
     const timedRun = invocation([
       tool("start", "materialize", "materialize_sources", {
         "step.id": "materialize", "tool.input": { path: "workspace root" },

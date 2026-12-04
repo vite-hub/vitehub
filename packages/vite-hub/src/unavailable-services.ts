@@ -53,10 +53,8 @@ export function unavailableServicesPlugin(plan: DeploymentPlan, enabled: Record<
   }
   return {
     name: "vite-hub/unavailable-services",
-    // Before Vite resolves the owner package's `imports` fallback.
     enforce: "pre",
     configResolved(config) {
-      // A directly composed owner plugin, such as hubBrowser(), provides the service itself.
       for (const service of Object.keys(services) as OptionalService[]) {
         if (config.plugins.some(plugin => plugin.name === services[service].ownerPlugin)) modules.delete(availabilityId(service))
       }

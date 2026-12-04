@@ -89,11 +89,6 @@ const truncatedContentLabels: Readonly<Record<string, string>> = {
   "vitehub.payload.value": "Details",
 };
 
-/**
- * The displayed attributes that an observation's truncation flag covers.
- * `undefined` means the record is flagged but does not name its attributes, so any displayed value may be cut.
- * Identity and accounting metadata are never displayed, so their truncation returns an empty list.
- */
 function truncatedContent(observation: Pick<TraceEventLogEntry, "attributes">): readonly string[] | undefined {
   const attributes = observation.attributes;
   if (attributes?.["vitehub.observation.truncated"] !== true) return [];
@@ -133,7 +128,6 @@ function messageText(value: unknown): string | undefined {
   return parts.length ? parts.join("") : undefined;
 }
 
-/** The header line that ViteHub adds to a chat message for the model, such as its time and author, without brackets. */
 function chatMessageHeader(message: Record<string, unknown> | undefined): string | undefined {
   if (!Array.isArray(message?.parts)) return;
   for (const part of message.parts) {
@@ -206,7 +200,6 @@ function fileChanges(attributes: Record<string, unknown>): { patches: string[]; 
   const body = attributes["vitehub.activity.body"];
   if (attributes["vitehub.activity.kind"] === "change" && typeof body === "string" && /^diff --git /m.test(body)) {
     const paths = [...body.matchAll(/^diff --git a\/(.+?) b\/.+$/gm)].map(match => match[1]!);
-    // Diff views take one file per patch, and a turn diff can change several files.
     return {
       patches: (body.endsWith("\n") ? body : `${body}\n`).split(/^(?=diff --git )/m).filter(patch => patch.startsWith("diff --git ")),
       paths: [...new Set(paths)],
@@ -308,7 +301,6 @@ function payloadDetail(attributes: Record<string, unknown>): string | undefined 
   return stringAttribute(attributes, "tool.detail", "tool.output.summary", "vitehub.activity.detail");
 }
 
-/** Sentences for common snake_case tool identifiers. Other identifiers keep their words with the underscores removed. */
 const toolTitles: Record<string, string> = {
   apply_patch: "Changed files",
   command_execution: "Ran command",
@@ -326,7 +318,6 @@ const toolTitles: Record<string, string> = {
 
 function normalizedTitle(value: string): string {
   const trimmed = value.replace(/\s+(?:complete|completed)$/i, "").trim();
-  // Provider tools arrive as `<server>.<tool>`, and proxied MCP tools as `<server>.mcp_<service>_<tool>`.
   const namespaced = /^[a-z0-9-]+\.[a-z0-9_]+$/i.test(trimmed);
   const name = namespaced ? trimmed.slice(trimmed.indexOf(".") + 1).replace(/^mcp_(?=[a-z0-9]+_)/i, "") : trimmed;
   const known = toolTitles[name.toLocaleLowerCase()];
@@ -337,7 +328,6 @@ function normalizedTitle(value: string): string {
   return title ? title[0]!.toUpperCase() + title.slice(1) : "Activity";
 }
 
-/** Shows the script that `sh -lc '<script>'` wrappers run, so the row reads as the command the agent typed. */
 function shellScript(command: string): string {
   const match = /^(?:\/(?:usr\/)?bin\/)?(?:ba|z|da)?sh\s+-l?c\s+(['"])([\s\S]*)\1$/.exec(command.trim());
   if (!match) return command;
@@ -372,11 +362,6 @@ function activityKey(observation: TraceEventLogEntry, anonymousMessageKey?: stri
   );
 }
 
-/**
- * Provider Drivers record model reasoning with `message.phase: "reasoning"`. Invocations recorded
- * before that phase existed stored it as commentary with a `reasoning_text:` or
- * `reasoning_summary_text:` message id, so those ids still read as reasoning.
- */
 function isReasoningMessage(attributes: Record<string, unknown>): boolean {
   if (attributes["message.phase"] === "reasoning") return true;
   const id = attributes["message.id"];
@@ -426,7 +411,6 @@ function isRecordedTool(value: unknown): value is Pick<AgentToolInspection, "ico
 
 export function invocationActivities(invocation: AgentInvocationView): InvocationActivity[] {
   const groups = new Map<string, TraceEventLogEntry[]>();
-  // Historical journals can hold truncation markers in place of tool entries.
   const recordedTools: readonly unknown[] = Array.isArray(invocation.configuration?.tools) ? invocation.configuration.tools : [];
   const toolCatalog = new Map(recordedTools.flatMap(tool => isRecordedTool(tool) ? [[tool.name, tool] as const] : []));
   const traceTruncated = invocation.observationsTruncated === true
@@ -498,7 +482,6 @@ export function invocationActivities(invocation: AgentInvocationView): Invocatio
             : { "input.messages.omitted": omitted }),
         };
       }
-      // One note after the history says it was shortened; repeating it on every message adds noise.
       const historyTruncation = truncatedContent(observation) === undefined
         ? { "vitehub.observation.truncated": true }
         : truncatedContent(observation)!.some(key => key === "input.messages" || key === "input.prompt")
@@ -528,8 +511,6 @@ export function invocationActivities(invocation: AgentInvocationView): Invocatio
     else groups.set(key, [groupedObservation]);
   }
 
-  // A finish record can truncate usage metadata while preserving the whole response.
-  // Only suppress its message warning when an untruncated assistant turn proves it intact.
   const completeAssistantTexts = new Set<string>();
   let latestMessageSequence = -Infinity;
   for (const observations of groups.values()) {
@@ -715,7 +696,6 @@ export function invocationActivityTitle(activity: InvocationActivity): string {
   if (activity.kind === "plan") return "Updated plan";
   if (activity.kind === "change") return normalizedTitle(String(activity.attributes["tool.name"] ?? "Changed files"));
   if (activity.kind === "tool") {
-    // Codex records the script as tool.title; the command preview already shows it.
     if (activity.attributes["tool.name"] === "command_execution") return normalizedTitle("command_execution");
     return normalizedTitle(String(activity.attributes["tool.title"] ?? activity.toolDisplay?.label ?? activity.attributes["tool.name"] ?? "Used a tool"));
   }
@@ -731,7 +711,6 @@ export function invocationActivityTitle(activity: InvocationActivity): string {
   return normalizedTitle(activity.name.replace(/\.(start|finish|error|decision|recorded)$/, "").replaceAll(".", " "));
 }
 
-/** A follow-up chat message that tried to reach this run: `Steer deferred: unsupported`. */
 function steerTitle(activity: InvocationActivity): string {
   const outcome = stringAttribute(activity.attributes, "input.steer.outcome") ?? "attempted";
   const reason = stringAttribute(activity.attributes, "input.steer.reason");

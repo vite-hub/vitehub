@@ -35,7 +35,6 @@ function mockTelegramApi() {
     if (url.includes("/getMe")) return Response.json({ ok: true, result: { ...bot, username: "vitehub_test_bot" } })
     if (url.includes("/sendChatAction")) return Response.json({ ok: true, result: true })
     if (url.includes("/sendMessage") || url.includes("/sendRichMessage")) {
-      // SAFETY: The Telegram adapter sends a JSON object body to sendMessage.
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
       return Response.json({ ok: true, result: { chat: { id: body.chat_id, type: "group" }, date: telegramDate, from: bot, message_id: nextMessageId++, text: body.text } })
     }
@@ -59,7 +58,6 @@ function mention(handler: ReturnType<typeof createChannelWebhookRouteHandler>, c
   })
 }
 
-/** An Agent whose run only finishes when it is steered, like a Provider Driver turn. */
 function slowAgent(timeout: number, wrapUp?: false | AgentChatWrapUpOptions, registerAfterMs = 0) {
   const sendInput = vi.fn<(input: { prompt?: unknown }, options: { mode: string }) => "accepted">()
   const run = vi.fn(async ({ run }: { run?: { runId?: string } }) => {
@@ -112,7 +110,6 @@ describe("messages.wrapUp", () => {
 
     expect(agent.sendInput).toHaveBeenCalledTimes(1)
     expect(agent.sendInput.mock.calls[0]?.[0]).toEqual({ prompt: expect.stringContaining("send your final reply now") })
-    // The steered run answers before the 400 ms timeout would cancel it.
     await expect(agent.run.mock.results[0]?.value).resolves.toBe("Found the error-tracking issue; the cause is unverified.")
   })
 
@@ -127,7 +124,6 @@ describe("messages.wrapUp", () => {
 
   it("backs off while the Driver has not registered its input handler yet", async () => {
     mockTelegramApi()
-    // Wrap-up fires at 100 ms. The handler arrives at 600 ms, after five attempts.
     const agent = slowAgent(1_500, { beforeMs: 1_400 }, 600)
     steerAttempts.count = 0
 
@@ -135,7 +131,6 @@ describe("messages.wrapUp", () => {
 
     expect(agent.sendInput).toHaveBeenCalledTimes(1)
     await expect(agent.run.mock.results[0]?.value).resolves.toBe("Found the error-tracking issue; the cause is unverified.")
-    // A fixed 50 ms retry would make about eleven attempts in the same time.
     expect(steerAttempts.count).toBeLessThanOrEqual(6)
   })
 

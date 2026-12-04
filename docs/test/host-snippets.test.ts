@@ -46,8 +46,6 @@ describe("launch-critical documentation snippets", () => {
 
     expect(contracts).toHaveLength(17)
 
-    // A block outside the framework tabs has one contract for every framework. A block in a tab names its framework.
-    // docs/scripts/check-snippets.mjs type-checks the TypeScript blocks, so only JSON blocks need a fixture each.
     for (const page of pages) {
       const markdown = await readFile(resolve(docsRoot, "content/docs", page), "utf8")
       for (const framework of frameworks) {

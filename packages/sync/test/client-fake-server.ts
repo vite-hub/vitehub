@@ -1,17 +1,11 @@
-// An in-process Sync server for the client tests. It follows protocol.ts v2: a change log with `seq` cursors and exit
-// entries for rows that leave a scope, list values in `where`, subsets, a ledger of mutation ids, 409 for another
-// account, table versions and defaults, actions with results, resets below the compaction floor, and live streams of
-// several stores at `syncLiveRoute`.
 import { createHash } from "node:crypto"
 
 import { syncLiveRoute, syncRoute } from "../src/protocol.ts"
 
 import type { SyncKey, SyncLivePull, SyncLiveRequest, SyncMutation, SyncMutationResult, SyncPullResponse, SyncPushRequest, SyncRow, SyncScope, SyncValues, SyncWireError } from "../src/protocol.ts"
 
-/** A `put` entry is the newest change of a key. An `exit` entry keeps a row as it was before it was deleted or moved. */
 type Change = { seq: number, key: SyncKey, op: "put" } | { seq: number, key: SyncKey, op: "exit", row: SyncRow }
 
-/** What a fake action gets: the caller and collected writes, as `SyncActionContext` on the real server. */
 export interface FakeActionContext {
   user: string
   get: (key: SyncKey) => SyncRow | undefined
@@ -21,47 +15,28 @@ export interface FakeActionContext {
 }
 
 export interface FakeSyncServer {
-  /** The signed-in user, as the cookie would tell. `null` is a visitor without a session. */
   user: string | null
   authUser?: string | null
-  /** The `where` of the definition for a user. Default: `{ ownerId: user }`. */
   where: (user: string) => SyncValues
-  /** The fingerprint of the table. A client with another one gets a reset. */
   version: string
   defaults: SyncRow
-  /** `false` refuses each store of a live stream with `SYNC_BAD_REQUEST`, as `defineSync({ live: false })`. */
   live: boolean
   actions: Record<string, (context: FakeActionContext, args: unknown) => unknown>
-  /** `true` makes every request fail like a dropped connection, before the server reads it. */
   offline: boolean
-  /** The server applies the next push, then the connection drops before the answer arrives. */
   loseNextResponse: boolean
-  /** The status of the next responses, such as 503. `undefined` answers normally. */
   failWith: number | undefined
-  /** Refuses a mutation with this error, after the scope checks. */
   refuse: ((mutation: SyncMutation) => SyncWireError | undefined) | undefined
-  /** The most changes in one pull. */
   pageSize: number
-  /** The most mutations that one push applies, as a server that stops at its call budget. The answer has their results only. */
   pushSize: number
-  /** The most rows in one page of a paged snapshot. */
   snapshotPageSize: number
-  /** `false` ignores `paged` and `after`, as a server without paged snapshots. */
   paging: boolean
   readonly rows: Map<SyncKey, SyncRow>
-  /** Every request that reached the server, in order. */
   readonly requests: { method: string, url: URL, body?: SyncPushRequest, live?: SyncLiveRequest }[]
-  /** Every mutation that the server applied, in order. A replayed id is not here twice. */
   readonly applied: SyncMutation[]
-  /** The live streams that are open now. */
   readonly streams: number
-  /** Writes a row as server code would, outside Sync, and logs the change. A changed scope column moves the row. */
   write: (row: SyncRow) => void
-  /** Deletes a row as server code would. */
   remove: (key: SyncKey) => void
-  /** Drops the change log up to now, as compaction does. Older cursors get a reset. */
   compact: () => void
-  /** Ends every open live stream, as the server does after its time limit. */
   endStreams: () => void
   fetch: typeof fetch
 }
@@ -70,7 +45,6 @@ export function accountOf(user: string): string {
   return createHash("sha256").update(`account\n${user}`).digest("hex").slice(0, 32)
 }
 
-/** The scope id of resolved values. */
 export function scopeIdOf(values: SyncValues): string {
   return `scope:${JSON.stringify(Object.fromEntries(Object.keys(values).sort().map(column => [column, values[column]])))}`
 }
@@ -83,7 +57,6 @@ export function createFakeSyncServer(name = "todos"): FakeSyncServer {
   const route = syncRoute(name)
   const rows = new Map<SyncKey, SyncRow>()
   let log: Change[] = []
-  // Applied mutation ids, with the result of an action.
   const ledger = new Map<string, unknown>()
   const wakers = new Set<() => void>()
   const enders = new Set<() => void>()
@@ -176,7 +149,6 @@ export function createFakeSyncServer(name = "todos"): FakeSyncServer {
     },
   }
 
-  /** Merges the subset into `where`, as the real server does. */
   function resolve(where: SyncValues, subset: SyncValues | undefined): SyncScope | SyncWireError {
     const values: SyncValues = { ...where }
     for (const [column, value] of Object.entries(subset ?? {})) {
@@ -215,7 +187,6 @@ export function createFakeSyncServer(name = "todos"): FakeSyncServer {
     return { ...base, cursor: page.at(-1)?.seq ?? cursor, reset: false, rows: [...changed.values()], deleted: [...deleted], more: later.length > page.length }
   }
 
-  /** A live stream of several stores. Each store is checked alone, as the real server does. */
   function stream(pulls: SyncLivePull[], signal: AbortSignal | undefined): Response {
     const encoder = new TextEncoder()
     const format = (type: string, data: object) => encoder.encode(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`)
@@ -248,7 +219,6 @@ export function createFakeSyncServer(name = "todos"): FakeSyncServer {
             if (next.reset || next.rows.length || next.deleted.length) controller.enqueue(format("pull", { ...entry.store, pull: next }))
           }
         }
-        // One push or server write wakes the stream once, after it committed, as the real notifier does.
         const wake = () => {
           if (woken) return
           woken = true
@@ -265,7 +235,6 @@ export function createFakeSyncServer(name = "todos"): FakeSyncServer {
           stop()
           controller.close()
         }
-        // An aborted fetch fails the read of its body, as in the browser.
         abort = () => {
           stop()
           controller.error(new DOMException("The live request was aborted.", "AbortError"))
@@ -275,7 +244,6 @@ export function createFakeSyncServer(name = "todos"): FakeSyncServer {
         signal?.addEventListener("abort", abort)
         controller.enqueue(encoder.encode(": ping\n\n"))
         for (const refusal of refusals) controller.enqueue(refusal)
-        // The stream ends when no store is left.
         if (!entries.length) return end()
         controller.enqueue(format("open", {}))
         send()
@@ -295,7 +263,6 @@ export function createFakeSyncServer(name = "todos"): FakeSyncServer {
     const refused = (code: SyncWireError["code"], message: string): SyncMutationResult => ({ id: mutation.id, status: "rejected", error: { code, message } })
     const singles = Object.fromEntries(Object.entries(values).filter(([, value]) => !Array.isArray(value)))
     const writes: [SyncKey, SyncRow | undefined][] = []
-    // Checks one row write as the real server does, and collects it.
     const check = (write: Exclude<SyncMutation, { op: "action" }>): SyncWireError | undefined => {
       if (write.op === "insert") {
         const key = String(write.value.id)

@@ -7,7 +7,6 @@ function launchFailure(stderr = "failed to initialize sqlite state runtime") {
   return new ViteHubError("PROVIDER_LAUNCH_FAILED", "[vitehub] Provider launch command failed.", { details: { exitCode: 1, phase: "launch", stderr } })
 }
 
-/** Emit the events, then fail with the error when one is given. */
 async function* emits(events: string[], error?: unknown): AsyncGenerator<string> {
   yield* events
   if (error) throw error

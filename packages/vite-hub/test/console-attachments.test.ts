@@ -145,7 +145,6 @@ it("rolls back a partially written batch without deleting an earlier successful 
     ...blob,
     async put(path, bytes, options) {
       const result = await blob.put(path, bytes, options)
-      // Simulate a provider error after the second object's bytes were written.
       if (++writes === 2) return [failure, undefined]
       return result
     },

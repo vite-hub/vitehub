@@ -1,5 +1,3 @@
-// The Realtime client for the presence browser test. The test sets the people in the room with
-// `window.vitehubTestPresence(people)`, and `window.vitehubTestRoomJoined` turns true once the overlay joins.
 import type { RealtimeRoom } from "@vite-hub/realtime/client"
 
 type RealtimePerson = ReturnType<RealtimeRoom["people"]>[number]

@@ -165,7 +165,6 @@ test('stack parents are claimed before older independent work', async () => {
     await inbox.seed('acme/app', pr(1, 'parent', 'main'))
     await inbox.seed('acme/app', pr(2, 'child', 'parent'))
     const claims = await inbox.claim(3)
-    // The child waits for its parent; the parent goes first although it changed later.
     assert.deepEqual(claims.map(claim => claim.snapshot.number), [1, 3])
   } finally { await inbox.close() }
 })
@@ -196,7 +195,6 @@ test('startup releases every held lease and keeps recorded waits', async () => {
     assert.equal(released?.status, 'ready')
     assert.equal((await inbox.get('vite-hub/vitehub', second!.snapshot.number))?.status, 'waiting')
     assert.equal(await inbox.releaseLeases(), 0)
-    // The released PR is claimable at once instead of after its two-hour lease.
     assert.equal((await inbox.claim(1))[0]?.snapshot.number, first!.snapshot.number)
   } finally { await inbox.close() }
 })
@@ -352,7 +350,6 @@ test('claims reviewed heads, then green heads, before PRs that need a model pass
   try {
     const seed = (number: number, head: string, extra: Record<string, unknown> = {}) => inbox.seed(repository, { number, state: 'open', user: { login: 'dev' },
       head: { sha: head, ref: `fix-${number}` }, base: { ref: 'main' }, updated_at: '2026-10-01T00:00:00Z', ...extra })
-    // Oldest first: #1 needs a model pass, #2 is green, #3 has a stored review for its head.
     await seed(1, 'h1')
     await seed(2, 'h2')
     await seed(3, 'h3')
@@ -383,7 +380,6 @@ test('a claim keeps its head across unrelated events, but not across a source pu
     await inbox.ingest('comment-during-pass', 'issue_comment', { repository: { full_name: 'vite-hub/vitehub' }, issue: { number: 42, pull_request: {} }, action: 'created', comment: { id: 1, body: 'Looks fine', user: { login: 'review-bot[bot]', type: 'Bot' } } })
     assert.equal(await inbox.isClaimCurrent(claim), false)
     assert.equal(await inbox.holdsClaimedHead(claim), true)
-    // A push webhook for the claimed head itself is not a new source head.
     await inbox.ingest('same-head-push', 'push', { repository: { full_name: 'vite-hub/vitehub' }, ref: 'refs/heads/feature', after: 'new' })
     assert.equal(await inbox.holdsClaimedHead(claim), true)
     now += 24 * 60 * 60_000
@@ -404,7 +400,6 @@ test('claims main repairs, then priority-labelled PRs, before reviewed heads', a
   try {
     const seed = (number: number, ref: string, labels: unknown[] = []) => inbox.seed(repository, { number, state: 'open', user: { login: 'dev' },
       head: { sha: `h${number}`, ref }, base: { ref: 'main' }, labels, updated_at: '2026-10-01T00:00:00Z' })
-    // Oldest first: #1 has a stored review, #2 a priority label, #3 repairs main, #4 needs a model pass.
     await seed(1, 'fix-1')
     await seed(2, 'fix-2', [{ name: 'agent:priority' }])
     await seed(3, 'repair-main-0123abcd')
@@ -438,12 +433,10 @@ test('a fold into a parent branch and the parent merge never hold their fences a
     const child = claims.find(claim => claim.snapshot.number === 2)!
     assert.equal(await inbox.beginDirectMerge(child, 'child-sha', true, 1), true)
     assert.equal(await inbox.foldingChild('vite-hub/vitehub', 1), 2)
-    // The parent cannot merge while the fold's outcome is unknown.
     assert.equal(await inbox.beginDirectMerge(parent, 'parent-sha', true), false)
     assert.equal(await inbox.clearDirectMerge('vite-hub/vitehub', 2, child.token), true)
     assert.equal(await inbox.foldingChild('vite-hub/vitehub', 1), undefined)
     assert.equal(await inbox.beginDirectMerge(parent, 'parent-sha', true), true)
-    // A child cannot fold into a parent whose own merge is in flight.
     await inbox.deleteMeta('direct-merge:vite-hub/vitehub:2')
     assert.equal(await inbox.beginDirectMerge(child, 'child-sha', true, 1), false)
   } finally { await inbox.close() }
@@ -482,7 +475,6 @@ test('a sibling fold never replaces an earlier fold that still holds the parent'
     const claim = (number: number) => claims.find(item => item.snapshot.number === number)!
     assert.equal(await inbox.beginDirectMerge(claim(2), 'first-sha', true, 1), true)
     assert.equal(await inbox.beginDirectMerge(claim(3), 'second-sha', true, 1), false)
-    // Ending the refused sibling's attempt leaves the first fold's hold in place.
     assert.equal(await inbox.clearDirectMerge('vite-hub/vitehub', 3, claim(3).token), false)
     assert.equal(await inbox.foldingChild('vite-hub/vitehub', 1), 2)
     assert.equal(await inbox.beginDirectMerge(claim(1), 'parent-sha', true), false)

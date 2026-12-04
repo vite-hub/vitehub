@@ -7,7 +7,6 @@ export const cacheDefaultListLimit = 50
 export const cacheMaximumListLimit = 100
 /** Largest number of entries that one `cache.delete` with a prefix removes. Run it again to remove more. */
 export const cacheMaximumDeleteCount = 1_000
-/** `cache.get` cuts the value text at this size. */
 const maximumValueBytes = 256 * 1_024
 const maximumKeyLength = 2_048
 
@@ -70,7 +69,6 @@ function invalidInput(message: string) {
   return Object.assign(viteHubErrorDiagnostics.CACHE_INVALID_INPUT({ message }), { status: 400 })
 }
 
-/** Read the cache with the error of the driver, such as a driver that cannot list keys. */
 async function readCache<T>(action: string, read: () => Promise<T>): Promise<T> {
   try {
     return await read()
@@ -81,7 +79,6 @@ async function readCache<T>(action: string, read: () => Promise<T>): Promise<T> 
   }
 }
 
-/** Unstorage keys use `:` as the separator, also for `/`, as `useStorage()` stores them. */
 function normalizeCacheKey(key: string): string {
   return key.replaceAll(/[/\\]/g, ":").replaceAll(/:+/g, ":").replaceAll(/^:|:$/g, "")
 }
@@ -89,14 +86,9 @@ function normalizeCacheKey(key: string): string {
 function requireKey(key: string, label: string): string {
   if (key.length > maximumKeyLength) throw invalidInput(`The ${label} is too long.`)
   const normalized = normalizeCacheKey(key)
-  // A prefix separator narrows the match to this segment; separator-only input must still be empty.
   return label === "prefix" && normalized && /[:/\\]$/.test(key) ? `${normalized}:` : normalized
 }
 
-/**
- * The group and name of a key such as `nitrofunctions.<hash>:getStars:<hash>.json`. The cache library removes other
- * characters than letters, digits, and `_` from a segment, and adds a hash when it removed some.
- */
 function describeCacheKey(key: string): { group: string, name: string } {
   const segments = key.split(":")
   if (segments.length < 3) return { group: "", name: "" }
@@ -137,8 +129,6 @@ function describeEntry(key: string, stored: unknown): CacheEntrySummary {
 }
 
 async function matchingKeys(storage: CacheStorage, prefix: string): Promise<string[]> {
-  // Unstorage reads a base as whole key segments, so `nitrohandlers` would only match `nitrohandlers:*`. The storage lists
-  // the segments before the last `:`, and the prefix filters the rest.
   const base = prefix.slice(0, prefix.lastIndexOf(":") + 1)
   const keys = await readCache("list its keys", () => storage.getKeys(base))
   return keys.map(normalizeCacheKey).filter(key => key.startsWith(prefix)).sort()

@@ -10,7 +10,6 @@ import type { Result } from "@vite-hub/runtime"
 
 import type { BlobErrorCode } from "../src/types.ts"
 
-// An in-memory Vercel Blob that, like the service, has no custom metadata and can forbid overwrites.
 const vercel = vi.hoisted(() => {
   const objects = new Map<string, { body: Uint8Array, contentType?: string, etag: string, uploadedAt: Date }>()
   let version = 0
@@ -28,7 +27,6 @@ const vercel = vi.hoisted(() => {
         const source = objects.get(toPathname(from))
         if (!source) throw missing()
         if (options.allowOverwrite === false && objects.has(to)) throw new Error("Vercel Blob: This blob already exists")
-        // Like the service, the copy keeps only the content type that the call passes.
         objects.set(to, { body: source.body, contentType: options.contentType as string | undefined, etag: `"v${++version}"`, uploadedAt: new Date() })
         return describe(to)
       },
@@ -99,7 +97,6 @@ describe("media on Vercel Blob", () => {
     expect(vercel.objects.has("_vitehub/media/records/posts/cover.jpg.json")).toBe(true)
     expect(vercel.calls.every(call => !("customMetadata" in call))).toBe(true)
 
-    // Record rewrites remove and re-create the sidecar when the provider refuses an overwrite.
     expect(ok(await storage.media.update("posts/cover.jpg", { alt: "New" }))).toMatchObject({ alt: "New" })
     expect(ok(await storage.media.get("posts/cover.jpg"))).toMatchObject({ alt: "New" })
 
@@ -158,7 +155,6 @@ function createMemoryBucket() {
   }
 }
 
-/** A Cloudflare Images binding backed by sharp, recording what ViteHub asks for. */
 function createImagesBinding() {
   const requests: Array<{ output: Record<string, unknown>, transform: Record<string, unknown> }> = []
   return {

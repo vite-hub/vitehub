@@ -25,7 +25,6 @@ export interface I18nCapabilityOptions {
 type Failure = { code: string, message: string, fix?: string }
 type Result<T> = readonly [Failure, undefined] | readonly [undefined, T]
 
-/** `useTranslations()` from `vite-hub/i18n/server`, as `agentI18n` passes it. */
 interface I18nPrimitive {
   status: () => Promise<unknown>
   missing: (locale: string, options?: { limit?: number, cursor?: string }) => Promise<Result<unknown>>

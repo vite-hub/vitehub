@@ -68,8 +68,6 @@ describe("Babysitter provider quota", () => {
   });
 
   it("blocks forge requests for five minutes and doubles only while blocks repeat", async () => {
-    // A flat hour after every GitHub limit, including secondary limits that lift within minutes,
-    // left the scheduler idle from 06:18 to 07:18 UTC with 4834 of 5000 core requests left.
     const meta = store();
     const minute = 60_000;
     let now = 1000 * minute;
@@ -81,12 +79,10 @@ describe("Babysitter provider quota", () => {
       now = until;
     }
     expect(blocks).toEqual([5, 10, 20, 40, 60, 60].map(minutes => minutes * minute));
-    // An error while a block holds keeps it.
     const until = await forge.block();
     now += minute;
     expect(await forge.block()).toBe(until);
     expect(await forge.blockedUntil()).toBe(until);
-    // Two quiet hours after the last block, the next one starts at five minutes again.
     now = until + 2 * 60 * minute;
     expect(await forge.block() - now).toBe(5 * minute);
   });
@@ -95,7 +91,6 @@ describe("Babysitter provider quota", () => {
     const meta = store();
     const forge = createForgeQuota(meta, () => 1000);
     expect(await forge.block(1000 + 7 * 60_000)).toBe(1000 + 7 * 60_000);
-    // An unusable reset time falls back to the initial five-minute cooldown.
     expect(await createForgeQuota(store(), () => 1000).block(500)).toBe(1000 + 5 * 60_000);
     expect(await createForgeQuota(store(), () => 1000).block(1000 + 3 * 60 * 60_000)).toBe(1000 + 5 * 60_000);
   });

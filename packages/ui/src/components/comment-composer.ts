@@ -70,20 +70,14 @@ export type CommentComposerSlots = {
 };
 
 interface MentionMenu {
-  /** Where the `@` sits in the text. */
   start: number;
-  /** Text through the caret when the lookup started. */
   before: string;
   items: CommentUser[];
   index: number;
-  /** The text after `@`. */
   query: string;
-  /** The lookup failed. The menu then has no items. */
   failed: boolean;
 }
 
-// `comments.users` searches from two characters. A one word query that long gets a line when it finds no one, so `@`
-// never fails in silence. After a space the text is more likely a sentence than a name, so the menu stays closed.
 const emptyLineQuery = /^\S{2,}$/u;
 
 const placeholders: Record<CommentComposerVariant, string> = {
@@ -92,7 +86,6 @@ const placeholders: Record<CommentComposerVariant, string> = {
   reply: "Reply",
 };
 
-/** The name of the send button. A comment on a page is sent as a comment, and an answer in a thread as a reply. */
 const sendLabels: Record<CommentComposerVariant, string> = {
   comment: "Comment",
   edit: "Save",
@@ -105,18 +98,12 @@ const labels: Record<CommentComposerVariant, string> = {
   reply: "Reply",
 };
 
-// PromptInput takes a file from the clipboard when it is an image, or when the clipboard has no text.
 const pastedFiles = (clipboard: DataTransfer): File[] => {
   const hasText = clipboard.getData("text/plain").length > 0;
   return Array.from(clipboard.files).filter((file) => file.type.startsWith("image/") || !hasText);
 };
 
-// The Figma composer. Enter sends and Shift+Enter breaks the line. Esc in an empty composer closes it. Esc in a composer
-// with text, and a click outside it, shake the box and keep the focus and the text, so a draft is never lost by accident.
-// A second Esc right after that shake means it: the text and files go and the composer closes.
-// How long a second Esc discards after the first one shook the box.
 const escapeWindow = 2000;
-// How long the preview of a removed picture lives on, for the card that folds away.
 const revokeDelay = 1000;
 
 export const CommentComposer = defineComponent({
@@ -182,8 +169,6 @@ export const CommentComposer = defineComponent({
     const menuId = useId();
     const optionId = (index: number) => `${menuId}-option-${index}`;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // Set by the shake of an Esc. The next Esc within `escapeWindow`, with nothing typed in between, discards the text
-    // and closes. The box says so while it is set.
     const escaped = ref(false);
     let escapeTimer: ReturnType<typeof setTimeout> | undefined;
     watch(escaped, (value) => {
@@ -192,16 +177,13 @@ export const CommentComposer = defineComponent({
     });
     let lookup = 0;
     let mentionCaret: number | undefined;
-    // The `@` whose menu Esc closed. It stays closed until the caret leaves that mention.
     let dismissed: number | undefined;
 
     const localFiles = ref<File[]>([]);
     const files = computed(() => props.files ?? localFiles.value);
-    // A change to the text or the files is new work, so the next Esc shakes again first.
     watch([() => props.modelValue, files], () => (escaped.value = false));
     const attachmentsOn = computed(() => props.attachments && props.variant !== "edit");
     const allowEmpty = computed(() => props.allowEmpty ?? props.variant === "reply");
-    // PromptInput shows a file as a UI part. The preview is an object URL, so no file is read before it is sent.
     const parts = new WeakMap<File, FileUIPart>();
     const urls = new Set<string>();
     const revokers: Array<ReturnType<typeof setTimeout>> = [];
@@ -220,7 +202,6 @@ export const CommentComposer = defineComponent({
         const part = parts.get(file);
         if (part && !next.includes(file)) {
           parts.delete(file);
-          // A removed picture still draws while its card folds away, so its preview goes a moment later.
           revokers.push(setTimeout(() => {
             URL.revokeObjectURL(part.url);
             urls.delete(part.url);
@@ -257,10 +238,6 @@ export const CommentComposer = defineComponent({
     const hasContent = () => hasText() || files.value.length > 0;
     const focus = () => textarea()?.focus();
 
-    // A row box puts attach and send on a row under the text once the text wraps, so each line uses the full width. It
-    // goes back to one row only when the text fits beside the buttons again, so the two layouts never alternate.
-    // `field-sizing: content` with `flex-wrap` can't do this alone: attach comes before the text in the row, so a wrap
-    // puts attach, the text, and send on three rows (tested in Chromium 153, Firefox 155, and WebKit 26.6).
     const multiline = ref(false);
     let buttonsWidth = 0;
     function measureLines() {
@@ -274,7 +251,6 @@ export const CommentComposer = defineComponent({
       const line = Number.parseFloat(style.lineHeight);
       if (!(line > 0)) return;
       if (multiline.value) {
-        // Measure the text at the width it has beside the buttons. The styles go back before the browser paints.
         field.style.boxSizing = "border-box";
         field.style.maxWidth = `${group.clientWidth - buttonsWidth}px`;
       } else buttonsWidth = group.clientWidth - field.offsetWidth;
@@ -286,11 +262,8 @@ export const CommentComposer = defineComponent({
     const lines = typeof ResizeObserver === "function" ? new ResizeObserver(() => measureLines()) : undefined;
     watch([() => props.modelValue, () => props.layout, () => props.size], measureLines, { flush: "post" });
 
-    // The box shakes with the `shake` helper of the motion layer. Under reduced motion its frame flashes a color instead.
-    // `data-shake` names the refusal for the stylesheet and for tests.
     async function shake() {
       const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      // Clear first, so a second flash restarts its animation.
       shaking.value = null;
       await nextTick();
       void root.value?.offsetWidth;
@@ -321,13 +294,11 @@ export const CommentComposer = defineComponent({
     });
     expose({ focus, shake });
 
-    // The textarea is the combobox, and PromptInput owns it, so its ARIA is set here.
     watch(menu, (open) => {
       const field = textarea();
       if (!field) return;
       field.setAttribute("role", "combobox");
       field.setAttribute("aria-autocomplete", "list");
-      // A menu with only its empty line has no options, so the box controls no listbox.
       const listed = open !== null && open.items.length > 0;
       field.setAttribute("aria-expanded", String(listed));
       if (listed) {
@@ -340,7 +311,6 @@ export const CommentComposer = defineComponent({
     }, { deep: true });
 
     useDocumentPointerDown((event) => {
-      // A click inside a shadow root is retargeted to its host here, so ask the composed path.
       if (!props.guard || !root.value || pathOf(event).includes(root.value)) return;
       consumedPointerEvents.add(event);
       if (hasContent()) {
@@ -416,7 +386,6 @@ export const CommentComposer = defineComponent({
         return;
       }
       const mentions = props.mentions.filter((id) => {
-        // A person whose name is not known cannot be checked against the text, so the mention goes.
         const name = nameOf(id);
         if (name === undefined) return false;
         const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -427,10 +396,8 @@ export const CommentComposer = defineComponent({
 
     function keydown(event: KeyboardEvent) {
       if (event.isComposing) return;
-      // Esc in the fanned pictures folds them, and keeps the text.
       if (event.target instanceof Element && event.target.closest("[data-slot=comment-image-stack][data-fanned]")) return;
       const open = menu.value;
-      // The empty line is not an option, so the arrows, Enter, and Tab act as if the menu were closed.
       const listed = open !== null && open.items.length > 0;
       if (listed && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
         event.preventDefault();
@@ -445,13 +412,10 @@ export const CommentComposer = defineComponent({
         return;
       }
       if (event.key !== "Escape") return;
-      // Esc belongs to the composer while it has the focus, so the page does not leave comment mode.
       event.preventDefault();
       event.stopPropagation();
-      // A held Esc repeats. Only a new press counts, so holding the key does not discard the text.
       if (event.repeat) return;
       if (open) {
-        // A lookup that is still on its way must not open the menu again.
         lookup++;
         dismissed = open.start;
         menu.value = null;
@@ -461,8 +425,6 @@ export const CommentComposer = defineComponent({
       } else void discard();
     }
 
-    // Empties the box, then closes it once the parent has rendered the empty box, so a parent that checks for unsent text
-    // before it closes finds none.
     async function discard() {
       if (props.busy) return;
       escaped.value = false;
@@ -477,8 +439,6 @@ export const CommentComposer = defineComponent({
 
     const hasFiles = (event: DragEvent) => attachmentsOn.value && (event.dataTransfer?.types.includes("Files") ?? false);
 
-    // Where the next pictures come from: the text for a paste, the box for a drop, and the attach button for a pick.
-    // The stack reads it once, when the pictures show.
     let origin: Element | null | undefined;
     const takeOrigin = () => {
       const from = origin;
@@ -490,7 +450,6 @@ export const CommentComposer = defineComponent({
       const part = fileParts.value[index];
       setFiles(files.value.filter((file) => partOf(file) !== part));
     };
-    // Pictures go in one stack beside the text. Other files keep their chip with the name.
     const fileList = ({ files: list, remove }: { files: readonly FileUIPart[]; remove: (index: number) => void }) => {
       const images: CommentStackImage[] = [];
       const others: Array<{ file: FileUIPart; index: number }> = [];
@@ -535,7 +494,6 @@ export const CommentComposer = defineComponent({
           "data-size": props.size,
           "data-slot": "comment-composer",
           "data-variant": props.variant,
-          // Capture, so the mention menu and Esc see the key before the prompt does.
           onKeydownCapture: keydown,
           onKeyupCapture: checkSelection,
           onClickCapture: checkSelection,
@@ -543,7 +501,6 @@ export const CommentComposer = defineComponent({
           onInputCapture: (event: Event) => {
             if (event.target instanceof HTMLTextAreaElement) void findPeople(event.target);
           },
-          // PromptInput reads the pasted files. The composer keeps them as files, so it only stops the text paste here.
           onPasteCapture: (event: ClipboardEvent) => {
             if (!attachmentsOn.value || !event.clipboardData) return;
             origin = textarea();
@@ -624,7 +581,6 @@ export const CommentComposer = defineComponent({
                         "data-slot": "comment-composer-mention",
                         id: optionId(index),
                         key: person.id,
-                        // Keep the focus in the box, or the menu would close before the click lands.
                         onMousedown: (event: MouseEvent) => {
                           event.preventDefault();
                           choose(person);
@@ -640,7 +596,6 @@ export const CommentComposer = defineComponent({
                 )
               : null,
             (props.error ?? hint.value) ? h("p", { "data-slot": "comment-composer-error", role: "alert" }, props.error ?? hint.value) : null,
-            // The shake shows that the text stays. The line says what the next Esc does, also to a screen reader.
             h("p", { "aria-live": "polite", "data-slot": "comment-composer-status" }, escaped.value ? "Press Esc again to discard." : ""),
           ]),
         ],

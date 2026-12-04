@@ -52,7 +52,6 @@ describe("Console status", () => {
     const require = createRequire(import.meta.url)
     const nitroRoot = dirname(require.resolve("nitro/package.json"))
     const { default: onError }: { default: NonNullable<H3Config["onError"]> } = await import(pathToFileURL(join(nitroRoot, "dist/runtime/internal/error/prod.mjs")).href)
-    // The Fetchable route answers with its own Response, so Nitro's production error serializer does not run.
     const app = new H3({ onError }).get("/_vitehub/api/status", statusRoute)
     const invalidResponse = await app.request(`/_vitehub/api/status?agent=${invalid}`)
     expect(invalidResponse.status).toBe(400)

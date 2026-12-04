@@ -1,6 +1,5 @@
 import { defineDiagnostics } from "nostics"
 
-// Each code identifies one ViteHub failure site. Keep published codes stable.
 export const docsErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/docs-site/diagnostics",
   codes: {

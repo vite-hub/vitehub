@@ -1,7 +1,6 @@
 import * as v from "valibot"
 import { presetsErrorDiagnostics } from "../error-diagnostics.ts"
 
-/** The newest characters a compacted job log keeps. A checkout that lists every branch reaches 40 MB. */
 const compactLimit = 4_000_000
 const maxRangeLines = 1000
 
@@ -35,10 +34,6 @@ export function diagnosticExcerpt(log: string, limit: number = 16_000, failedSte
   if (!wanted.size) for (let n = Math.max(0, lines.length - 80); n < lines.length; n++) wanted.add(n)
   const selected = new Map<number, string>(), included: number[] = [], partialLines: number[] = []
   let remaining = Math.max(0, limit)
-  // Failure diagnostics are commonly emitted at the end of a job. Select the
-  // newest diagnostic windows first, then restore source order for the excerpt.
-  // This keeps a late assertion or exit-code line when an early warning-heavy
-  // section would otherwise consume the entire budget.
   for (const n of [...anchors].sort((a, b) => b - a).concat([...wanted].filter(n => !anchors.has(n)).sort((a, b) => b - a))) {
     const prefix = selected.size ? "\n" : ""
     if (remaining <= prefix.length) break

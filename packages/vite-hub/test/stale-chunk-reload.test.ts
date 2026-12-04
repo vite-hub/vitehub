@@ -41,7 +41,6 @@ describe("stale chunk reload", () => {
   })
 })
 
-// Nuxt registers its normal window listener before application plugins run.
 function nuxtPreload(css: boolean, optOut?: "before" | "after" | "capture") {
   const listeners: Array<{ callback: (event: Event) => void, capture: boolean }> = []
   const reload = vi.fn()

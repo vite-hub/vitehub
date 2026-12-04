@@ -5,10 +5,9 @@ import { describe, expect, it, vi } from "vitest"
 import { authDatabase } from "../src/database.ts"
 import { authSqliteSchema, createAuthSqliteSchema } from "../src/schema.ts"
 
-const state = vi.hoisted(() => ({ databases: {} as Record<string, { db: unknown, schema: Record<string, unknown> }> }))
+const state = vi.hoisted(() => ({ databases: {} as Record<string, { db: unknown, relations?: unknown, schema: Record<string, unknown> }> }))
 vi.mock("@vite-hub/database/runtime/registry", () => ({ databases: state.databases }))
 
-// The adapter opens no connection until Better Auth queries it.
 const db = {}
 
 describe("owned Database adapter validation", () => {
@@ -35,5 +34,13 @@ describe("owned Database adapter validation", () => {
   ])("names the table or column that the Database lacks: %#", (options, message) => {
     state.databases.plain = { db, schema: { ...authSqliteSchema } }
     expect(() => authDatabase("plain")(options)).toThrow(expect.objectContaining({ code: "AUTH_C0056", message: expect.stringMatching(message) }))
+  })
+
+  it("names the relation that advanced.database.joins needs", () => {
+    state.databases.noRelations = { db, relations: {}, schema: { ...authSqliteSchema } }
+    expect(() => authDatabase("noRelations")({ advanced: { database: { joins: true } } })).toThrow(expect.objectContaining({
+      code: "AUTH_C0056",
+      message: expect.stringMatching(/the `user` table of the "noRelations" Database has no `sessions` relation, which `advanced.database.joins` reads/),
+    }))
   })
 })

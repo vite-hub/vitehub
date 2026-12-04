@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/auth",
-  "version": "0.6.1",
+  "version": "0.8.0",
   "description": "Better Auth-powered authentication primitives and Vite integration for ViteHub.",
   "keywords": [
     "auth",
@@ -148,6 +148,7 @@
     "test": "vp run --cache -t @vite-hub/auth#build && vp test"
   },
   "dependencies": {
+    "@better-auth/drizzle-adapter": "catalog:auth",
     "@noble/hashes": "catalog:auth",
     "@types/node": "catalog:tooling",
     "@vite-hub/env": "workspace:*",

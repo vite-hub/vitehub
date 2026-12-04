@@ -9,8 +9,6 @@ const props = defineProps<{
 
 const config = useDocsConfig()
 const manifest = useDocsManifest()
-// Nuxt 5 names the code `status`. An error that the server rendered reaches the client as a plain object, which has no
-// `statusCode` getter.
 const status = computed(() => props.error.status ?? props.error.statusCode)
 const isNotFound = computed(() => status.value === 404)
 const title = computed(() => isNotFound.value ? "Page not found" : "This page failed to load")
@@ -19,7 +17,6 @@ const description = computed(() => isNotFound.value
   : "Reload the page to try again. If it still fails, search the docs or open one of these sections.")
 
 const start = manifest.sections.find(section => section.id === config.start?.section)
-// Each link opens a real page. Without `content/docs/index.md` the docs base itself is a 404, so "Docs" opens the first section.
 const docsHome = docsHomePath(manifest, config.start)
 const sections = [
   ...docsHome ? [{ label: "Docs", to: docsHome }] : [],
@@ -27,7 +24,6 @@ const sections = [
   ...(config.start?.links ?? []).filter(link => link.to !== config.base),
 ].filter((link, index, links) => links.findIndex(other => other.to === link.to) === index)
 
-// The error page replaces the app shell, so it mounts the search dialog that the header button and Ctrl K open.
 const { open: openSearch } = useContentSearch()
 
 useSeoMeta({

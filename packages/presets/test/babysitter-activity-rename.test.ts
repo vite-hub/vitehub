@@ -71,7 +71,6 @@ test('authenticated outcome replies do not change a claim or wake a waiting PR',
   assert.deepEqual((await deliver('waiting-outcome')).queued, [])
   const observed = (await inbox.get(repository, 64))!
   assert.equal(await inbox.refreshThreads(observed, [{ id: 'thread', isResolved: true, comments: [own] }]), true)
-  // The first observation of a resolved thread is evidence; a later own reply is not.
   const next = (await inbox.claim(1))[0]!
   assert.ok(next)
   await inbox.hydrate(next, { reviewComments: { 20: own }, threads: [{ id: 'thread', isResolved: true, comments: { nodes: [own] } }] })

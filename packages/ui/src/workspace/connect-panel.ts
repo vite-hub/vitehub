@@ -72,7 +72,6 @@ export const ConnectProviderRow = defineComponent({
     const state = computed(() => props.state ?? defaultState(props.provider));
     const label = computed(() => connectProviderLabel(props.provider.name));
 
-    // The token field takes focus when it opens.
     function startEdit() {
       open.value = true;
     }

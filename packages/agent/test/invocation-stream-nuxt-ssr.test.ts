@@ -26,7 +26,6 @@ import { name } from "../../shared/name.ts"
 export default defineAgent({ name, driver: { model: "openai/gpt-5.1" } })
 `
 
-// Nuxt 5 gives the `ssr` environment to the Vue renderer in Nitro's worker. It has no runner, so `ssrLoadModule()` throws.
 it("discovers Agents when the ssr environment cannot run modules, and reloads an edited Agent import", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-agent-dev-nuxt-ssr-"))
   cleanups.push(() => rm(root, { force: true, recursive: true }))
@@ -67,7 +66,6 @@ it("discovers Agents when the ssr environment cannot run modules, and reloads an
   expect(first.status, first.body).toBe(200)
   expect(JSON.parse(first.body).agents).toEqual([expect.objectContaining({ aliases: ["hello"], name: "greeter" })])
 
-  // On Nuxt 5, Nitro's worker shares this module graph and transforms an edited file again before the Dev Loop asks.
   const environment = server.environments.ssr!
   const [nameModule] = environment.moduleGraph.getModulesByFile(nameFile) ?? []
   expect(nameModule?.transformResult).toBeTruthy()
@@ -79,8 +77,6 @@ it("discovers Agents when the ssr environment cannot run modules, and reloads an
   expect(JSON.parse(edited.body).agents).toEqual([expect.objectContaining({ aliases: ["hi"], name: "greeter" })])
 }, 30_000)
 
-// Nuxt 5 loads the Workspace registry through the `nitro` environment. A Workspace added after the first load must reach
-// the Dev Loop without a restart, and the Dev Loop must release its module runner when the server closes.
 it("refreshes the Workspace registry in the nitro environment, and releases the module runner on close", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-agent-dev-nuxt-workspace-"))
   cleanups.push(() => rm(root, { force: true, recursive: true }))
@@ -129,7 +125,6 @@ it("refreshes the Workspace registry in the nitro environment, and releases the 
   await discover()
   await expect(resolveRegisteredWorkspaceDefinition("later")).resolves.toMatchObject({ name: "later" })
 
-  // The runner keeps its modules in Vite's process-wide source map set and patches `Error.prepareStackTrace` until it closes.
   const runner = devModuleRunners.get(server.environments.nitro!)?.runner
   expect(runner?.isClosed()).toBe(false)
   await server.close()

@@ -41,8 +41,6 @@ export function agentHostRoutes(options: {
         const moduleImport = exportName === 'default'
           ? `import inspect from ${JSON.stringify(entry)}`
           : `import { ${exportName} as inspect } from ${JSON.stringify(entry)}`
-        // Each route is a Fetchable module (https://fetchable.org), so any host that calls `fetch(request)` serves it.
-        // The `:id` segment is counted from the end of the path, so a Nitro base URL before the route does not move it.
         const idFromEnd = route.split('/').length - route.split('/').indexOf(':id')
         const body = kind === 'health'
           ? `${moduleImport}\nexport default {\n  async fetch() {\n    const value = await inspect()\n    return value instanceof Response ? value : value === undefined ? new Response(null, { status: 204 }) : Response.json(value)\n  },\n}\n`

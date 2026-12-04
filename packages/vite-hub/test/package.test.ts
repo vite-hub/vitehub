@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import * as ownerAgent from "@vite-hub/agent";
 import * as ownerCapabilities from "@vite-hub/agent/capabilities";
 import * as ownerAgentMcp from "@vite-hub/agent/mcp";
+import * as ownerAgentObservability from "@vite-hub/agent/observability";
 import * as ownerAgentProcessRuntime from "@vite-hub/agent/process";
 import * as ownerAgentVite from "@vite-hub/agent/vite";
 import * as ownerAgentVue from "@vite-hub/agent/vue";
@@ -32,6 +33,7 @@ import * as frameworkAgentMcp from "vite-hub/agent/mcp";
 import * as frameworkAgentProcessRuntime from "vite-hub/agent/process";
 import * as frameworkAgentVite from "vite-hub/agent/vite";
 import * as frameworkAgentVue from "vite-hub/agent/vue";
+import * as frameworkObservability from "vite-hub/observability";
 import * as consoleAuth from "vite-hub/console/auth";
 import frameworkAuthHandler from "vite-hub/auth/server";
 import * as frameworkAuthVue from "vite-hub/auth/vue";
@@ -68,7 +70,6 @@ function parseDistributionManifest(text: string): DistributionManifest {
   if (Object(bin) !== bin || Object(dependencies) !== dependencies || Object(exports) !== exports || Object(peerDependencies) !== peerDependencies) {
     throw new TypeError("Expected package manifest maps.");
   }
-  // SAFETY: The checked package.json fields are the string maps exercised by these distribution tests.
   return { bin, dependencies, exports, peerDependencies } as DistributionManifest;
 }
 
@@ -110,7 +111,6 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/docs/primitive-rail",
   "@vite-hub/docs/runnable",
   "@vite-hub/ui/comment-marks.css",
-  "@vite-hub/ui/comment-send.css",
   "@vite-hub/ui/diffs",
   "@vite-hub/ui/file-tree",
   "@vite-hub/ui/highlight",
@@ -206,7 +206,7 @@ function ownerOnlyReason(packageName: string, subpath: string): string | undefin
 
   if (subpath === "./package.json") return "package metadata";
   if (specifier === "@vite-hub/channels/adapters") return "subset composed into the Agent adapter facade";
-  if (packageName === "@vite-hub/cli" || packageName === "@vite-hub/codemods") return "framework tooling";
+  if (packageName === "@vite-hub/cli") return "framework tooling";
   if (/^(?:cli|nitro|nuxt|test|tsconfig|virtual|vite|task\/vite)(?:\/|$)/.test(path))
     return "integration or test tooling";
   if (/(?:^|\/)_?internal(?:\/|$)/.test(path)) return "internal implementation";
@@ -237,6 +237,7 @@ describe("framework package contract", () => {
     expect(frameworkAgentVite.agentHostRoutes).toBe(ownerAgentVite.agentHostRoutes);
     expect(frameworkAgentVue.useAgent).toBe(ownerAgentVue.useAgent);
     expect(frameworkAgentVue.useChat).toBe(ownerAgentVue.useChat);
+    expect(frameworkObservability.useObservability).toBe(ownerAgentObservability.useObservability);
     expect(frameworkAuthHandler).toBe(ownerAuthHandler);
     expect(frameworkAuthVue.authClient).toBe(ownerAuthVue.authClient);
     expect(frameworkAuthVue.useUserSession).toBe(ownerAuthVue.useUserSession);
@@ -293,7 +294,7 @@ describe("framework package contract", () => {
     expect(sourceForwarderTargets(readFileSync(`${packageRoot}/src/internal/agent-invocations-libsql.ts`, "utf8")))
       .toEqual(["@vite-hub/agent/internal/default-invocations-libsql"]);
     expect(sourceForwarderTargets(readFileSync(`${packageRoot}/src/page/pill.ts`, "utf8")))
-      .toEqual(["@vite-hub/internal/runtime/page-pill", "@vite-hub/internal/runtime/page-tools-shared"]);
+      .toEqual(["@vite-hub/internal/runtime/page-pill", "@vite-hub/internal/runtime/page-account", "@vite-hub/internal/runtime/page-tools-shared"]);
     expect(manifest.exports["./page/pill.js"]).toEqual({ default: "./dist/page/pill.iife.js" });
     const generatedForwarders = ["src/_internal/auth/internal/server.ts", "src/_internal/auth/runtime/server.ts", "src/_internal/runtime/internal/h3.ts", "src/comments/realtime.ts", "src/comments/runtime/auth.ts", "src/connections/agent.ts", "src/internal/agent-invocations-libsql.ts"];
     expect(sourceForwarders).toEqual([...exportedForwarders, ...generatedForwarders, "src/nitro-plugin.ts", "src/page/pill.ts"].sort());
@@ -795,6 +796,7 @@ describe("framework package contract", () => {
       expect(Reflect.get(Object(nitro), "publicAssets")).toBeUndefined();
       expect(existsSync(`${packageRoot}/dist/console/runtime/page-tool/page-tool.js`)).toBe(true);
       expect(existsSync(`${packageRoot}/dist/console/runtime/page-tool/account.js`)).toBe(true);
+      expect(existsSync(`${packageRoot}/dist/console/runtime/page-tool/content-tool.js`)).toBe(true);
       expect(existsSync(`${packageRoot}/dist/console/runtime/public`)).toBe(false);
     } finally {
       await rm(root, { recursive: true, force: true });

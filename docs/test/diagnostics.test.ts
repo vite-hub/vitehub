@@ -27,9 +27,12 @@ describe("diagnostic catalogs", () => {
 
   it("reads `why` and `fix`, with each template expression as a placeholder", () => {
     expect(code("QUEUE_DISABLED")).toMatchObject({ pkg: "queue", why: "Queue is disabled in this runtime.", fix: "In `vitehub()`, set `queue.driver` to the driver of the host, or remove `driver`. With `@vite-hub/queue` alone, do not pass `false` to `hubQueue()`, and set a `driver` that matches the host." })
-    // A function `why` shows the most detailed text that it can return.
     expect(code("QUEUE_BINDING_NOT_FOUND").why).toBe("The Cloudflare queue binding \"<binding>\" is not in the Worker env.")
     expect(code("QUEUE_PROVIDER_FAILED").group).toBe("Runtime errors")
+  })
+
+  it("keeps the catalog group when its heading is followed by an explanation", () => {
+    expect(code("PRESETS_CHECKOUT_CLEANUP_FAILED").group).toBe("GitHub install and host errors")
   })
 
   it("reads the `code(why, fix, docs, action)` helper of the Console catalog", () => {
@@ -78,8 +81,6 @@ describe("diagnostic catalogs", () => {
   })
 
   it("names the `vitehub()` option in each fix that names an owner plugin", () => {
-    // These fixes are about an owner plugin that the app adds itself, so `vitehub()` has no part in them.
-    // `vitehub()` always passes a Rate Limit provider, so only `hubRateLimit()` alone raises RATE_LIMIT_B0002 and B0003.
     const ownerPluginOnly = new Set(["AUTH_B0001", "QUEUE_PLUGIN_INCOMPATIBLE", "RATE_LIMIT_B0002", "RATE_LIMIT_B0003"])
     const missing = codes
       .filter(candidate => /\bhub[A-Z]\w*\(/.test(candidate.fix ?? "") && !candidate.fix!.includes("vitehub(") && !ownerPluginOnly.has(candidate.code))
@@ -177,7 +178,6 @@ describe("diagnostic pages", () => {
     expect(page).toContain("seo.index: false")
     expect(page).toContain("navigation.group: \"Configuration errors\"")
     expect(page).toContain("> Queue is disabled in this runtime.")
-    // The Details come from the `limits-and-errors` page. A code anchor opens the code page, another anchor the old page.
     expect(page).toContain("[QUEUE_MISSING_REGION](/docs/queue/diagnostics/queue_missing_region)")
     expect(page).toContain("[delivery](/docs/queue/limits-and-errors#local-delivery)")
     expect(page).toContain("https://github.com/vite-hub/vitehub/blob/main/packages/queue/src/")

@@ -1,13 +1,5 @@
 import { contentPreviewErrorName, contentPreviewFrameParameter, contentPreviewPublishedParameter, parseContentField } from "@vite-hub/content/client"
 
-/**
- * The side browser of the document editor. The site renders the page of a document with its own routes: a draft view
- * posts a form with a token signed for that document and the version of it on screen to the page URL, and the
- * published view loads the page with `?vitehub-content-published`, so it reads what guests see even when the browser
- * has a whole-site preview cookie. The rest of the page reads published content. The frame is on the Console origin,
- * so the editor reads the rendered page directly and never needs messages from it.
- */
-
 /** What the side browser shows: the draft on screen, or the page that guests see. */
 export type ConsolePreviewView = "draft" | "published"
 export type ConsolePreviewViewport = "desktop" | "mobile"

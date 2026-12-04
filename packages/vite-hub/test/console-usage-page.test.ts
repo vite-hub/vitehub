@@ -3,7 +3,6 @@ import type { Document, HTMLElement } from "happy-dom"
 import { createApp, defineComponent, h, nextTick, reactive } from "vue"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-// The happy-dom environment provides the document. Browser types stay local to this test.
 const document: Document = Reflect.get(globalThis, "document")
 
 const route = reactive({ name: "vitehub-console-usage", query: {} as Record<string, string> })
@@ -14,13 +13,11 @@ const responses: unknown[] = []
 const requests: Array<Record<string, string> | undefined> = []
 
 vi.mock("vue-router", () => ({ useRoute: () => route, useRouter: () => ({ replace }) }))
-// The chart test finds the chart by `svg[role=img]`, which an Iconify icon also has.
 vi.mock("../src/console/runtime/components/console-icon.vue", async () => {
   const { defineComponent, h } = await import("vue")
   return { default: defineComponent({ setup(_props, { attrs }) { return () => h("span", attrs) } }) }
 })
 vi.mock("../src/console/runtime/client/request", () => ({
-  // The error state of a failed load checks for this class.
   ConsoleRequestError: class ConsoleRequestError extends Error {},
   requestConsole: async (base: string) => {
     if (base.endsWith("/status")) return { agents: [] }
@@ -83,8 +80,6 @@ const stubs = {
   }),
   UDashboardPanel: defineComponent({ setup(_props, { slots }) { return () => h("div", [slots.header?.(), slots.body?.()]) } }),
   UDashboardNavbar: defineComponent({ setup(_props, { slots }) { return () => h("header", slots.right?.()) } }),
-  // The stub marks the selected tab and renders its panel. Nuxt UI renders the tab and tabpanel roles, which the
-  // Console only configures.
   UTabs: defineComponent({
     props: { items: { required: true, type: Array }, modelValue: { required: true, type: String } },
     emits: ["update:modelValue"],
@@ -161,7 +156,6 @@ describe("Console Usage page", () => {
       expect(empty?.getAttribute("data-state")).toBe("unavailable")
       expect(empty?.textContent).toContain("Spend is unavailable for this period")
       expect(empty?.textContent).not.toContain("$")
-      // A day without sessions is a real zero. A day with sessions but no cost evidence is unknown.
       const rows = [...root.querySelectorAll("[data-slot=usage-chart-data] tbody tr")].map(row => row.textContent)
       expect(rows).toEqual(["Oct 11$0.00", "Oct 12Unavailable"])
       ;[...empty!.querySelectorAll("button")].find(button => button.textContent === "Show tokens")!.click()
@@ -253,13 +247,11 @@ describe("Console Usage URL state", () => {
       root.querySelector<HTMLElement>("[data-tab=overview]")!.click()
       expect(replace).toHaveBeenLastCalledWith({ query: { breakdown: "time", metric: "tokens", search: "deploy", section: undefined } })
       await nextTick()
-      // The explicit token choice stays, although the Agents record cost.
       expect(root.querySelector("[aria-label='Usage metric'] [aria-pressed=true] .usage-headline__label")?.textContent).toBe("Tokens")
       expect(root.querySelector("[aria-label='Usage breakdown'] [aria-pressed=true]")?.textContent).toBe("Day")
       ;[...root.querySelectorAll<HTMLElement>("[aria-label='Usage metric'] button")].find(button => /spend/i.test(button.querySelector(".usage-headline__label")?.textContent ?? ""))!.click()
       expect(replace).toHaveBeenLastCalledWith({ query: { breakdown: "time", metric: "cost", search: "deploy" } })
       await nextTick()
-      // A view change does not load the summary again.
       expect(requests).toHaveLength(requestCount)
     }
     finally { app.unmount() }
@@ -270,7 +262,6 @@ describe("Console Usage URL state", () => {
     responses.push(summary({ costSupported: false }))
     const { app, root } = await mount()
     try {
-      // Without cost evidence, the page offers no spend and falls back to tokens.
       expect([...root.querySelectorAll("[aria-label='Usage metric'] .usage-headline__label")].map(label => label.textContent)).toEqual(["Sessions", "Tokens"])
       expect(root.querySelector("[aria-label='Usage metric'] [aria-pressed=true] .usage-headline__label")?.textContent).toBe("Tokens")
       expect(root.querySelector("[aria-label='Usage breakdown'] [aria-pressed=true]")?.textContent).toBe("Model")
@@ -321,7 +312,6 @@ describe("Console Usage URL state", () => {
       expect(root.querySelector("#usage-ranked-heading")).toBeNull()
       expect(agentCount()).toBe("")
       nextPeriod.resolve(summary({ sessionCount: 1_342, agents: [agent(4)] }))
-      // The digits roll: the element holds the rolling glyphs and names the new total for screen readers.
       await vi.waitFor(() => expect(value?.querySelector("[data-motion-copy]")?.textContent).toBe("1,342"))
       expect(agentCount()).toBe("4")
       expect(value?.querySelector("[data-motion-glyphs]")).not.toBeNull()

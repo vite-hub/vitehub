@@ -34,6 +34,7 @@ const processDefinitions = new Set<ReadonlyMap<string, ProcessScheduleTimingReco
 let runtimeRegistryVersion = 0
 let runStore: ScheduleRunStore | undefined
 let startedRuntime: StartedScheduleRuntime | undefined
+let processRuntimeInstallation: Promise<{ error: unknown } | undefined> | undefined
 let occurrenceClaims: OccurrenceClaims | undefined
 const loadedRegistryEntries = new Map<string, ScheduleRegistryDefinition | undefined>()
 const loadingRegistryEntries = new Map<string, {
@@ -67,6 +68,22 @@ export function registerProcessScheduleDefinitions(definitions: ReadonlyMap<stri
 
 export function getProcessScheduleDefinitions(): ReadonlyMap<string, ProcessScheduleTimingRecord> | undefined {
   return [...processDefinitions].at(-1)
+}
+
+/** Records the installation that `waitForProcessScheduleRuntime()` waits for. */
+export function setProcessScheduleRuntimeInstallation(installation: Promise<unknown>): void {
+  processRuntimeInstallation = installation.then(() => undefined, error => ({ error }))
+}
+
+/**
+ * Waits until the first Process Runtime has installed, and throws its failure. Code that reads what the installation
+ * publishes calls it. It returns at once when no Process Runtime installs, or when one is ready: a replacement that
+ * installs later does not hold it.
+ */
+export async function waitForProcessScheduleRuntime(): Promise<void> {
+  if (processDefinitions.size > 0) return
+  const failed = await processRuntimeInstallation
+  if (failed) throw failed.error
 }
 
 export function setHostScheduleInventory(inventory: HostScheduleInventory): void {
@@ -157,6 +174,7 @@ export function resetScheduleRuntime(): void {
   runtimeRegistryVersion++
   runStore = undefined
   startedRuntime = undefined
+  processRuntimeInstallation = undefined
   occurrenceClaims = undefined
   loadedRegistryEntries.clear()
   loadingRegistryEntries.clear()

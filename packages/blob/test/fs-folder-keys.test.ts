@@ -30,7 +30,6 @@ async function text(blob: Blob | null) {
   return blob ? await blob.text() : null
 }
 
-// S3, R2, and Vercel Blob keep `docs` and `docs/a.txt` apart. A folder holds `docs/a.txt`, so `docs` cannot be a file.
 describe("fs blob driver: a pathname that is also a folder", () => {
   it.each([
     ["docs", "docs/a.txt"],
@@ -77,7 +76,6 @@ describe("fs blob driver: a pathname that is also a folder", () => {
       return fs.rename(...args)
     })
     const first = driver.put("docs/a.txt", "first")
-    // Attach a handler before allowing the paused operation to fail on the old code.
     const result = Promise.all([first])
     await paused
     try {
@@ -154,7 +152,6 @@ describe("fs blob driver: a pathname that is also a folder", () => {
 
   it("reads files that an older version stored, and keeps them where they are", async () => {
     const { base } = await store()
-    // The layout of older versions: every key is the file at its pathname.
     await mkdir(join(base, "docs"), { recursive: true })
     await writeFile(join(base, "docs/a.txt"), "child")
     await writeFile(join(base, "readme"), "root")

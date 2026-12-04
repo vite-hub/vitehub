@@ -11,7 +11,6 @@ const packageRoot = resolve(import.meta.dirname, "..")
 
 vi.mock("@libsql/client", { spy: true })
 
-/** The inputs that `entry` reaches through static imports only, as at Worker startup. */
 async function staticInputs(entry: string) {
   const dir = await mkdtemp(join(tmpdir(), "vitehub-libsql-startup-"))
   try {

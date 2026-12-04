@@ -3,7 +3,6 @@ import { writeMotionStyle } from "../registry.ts";
 import { createSpring } from "../spring.ts";
 import type { Spring } from "../spring.ts";
 
-// The press of the prototype: a stiff, damped spring down, then a loose one back that passes rest once.
 const down = { stiffness: 900, damping: 40 };
 const up = { stiffness: 380, damping: 14 };
 
@@ -16,8 +15,6 @@ const roles = ["button", "link", "tab", "radio", "menuitem", "menuitemradio", "m
  */
 export const pressSelector = `:is(button, a[href], summary, input:is([type=button], [type=submit], [type=reset], [type=checkbox], [type=radio]), ${roles.map(role => `[role=${role}]`).join(", ")}, [data-motion-press]:not([data-motion-press=none])):not(:disabled, [aria-disabled="true"], [role=switch])`;
 
-// An icon: an SVG, an image, an Iconify CSS icon, or the `SwapIcon` of a button whose icon changes. A switch thumb is
-// not one.
 const iconSelector = "svg, img, .iconify, [data-slot=icon], [data-slot$=Icon], [data-slot=swap-icon]";
 
 const nativeButton = ":is(button, input:is([type=button], [type=submit], [type=reset])):is(:not([role]), [role=button])";
@@ -45,7 +42,6 @@ function pressMode(): MotionPressMode {
 
 const pressed = new WeakMap<Element, { spring: Spring; amount: number }>();
 
-/** How much a control of this height squashes: 3% from 40px high, 4% from 32px, and 5% below. */
 const amountFor = (height: number) => height >= 40 ? 0.03 : height >= 32 ? 0.04 : 0.05;
 
 const wholeAmount = (element: HTMLElement) => Math.min(amountFor(element.offsetHeight), 6 / Math.max(element.offsetWidth, element.offsetHeight));
@@ -66,12 +62,6 @@ function squashesByDefault(element: HTMLElement): boolean {
   return element.matches(nativeButton) && element.offsetHeight < 48 && element.offsetWidth <= 4 * element.offsetHeight;
 }
 
-/**
- * How much a press squashes, from the prototype: an icon-only control squashes its icon by 15%, and a control squashes
- * by its height. A control that another element draws, such as the mark of the folded page pill, names that element
- * with `data-motion-press-target`, a selector that `closest()` finds from the control. Then that element squashes.
- * `data-motion-press="icon"` squashes the first icon in the element. Nothing squashes when the press does not apply.
- */
 function squash(element: HTMLElement, choice: string | undefined): { target: HTMLElement | SVGElement; amount: number } | undefined {
   if (choice === "none") return undefined;
   if (choice === "icon") {
@@ -88,11 +78,6 @@ function squash(element: HTMLElement, choice: string | undefined): { target: HTM
   return { target: element, amount: wholeAmount(element) };
 }
 
-/**
- * True when the element still animates `scale` with a CSS transition of its own, as a hand-written press on the
- * allowlist of `test/design-rules.test.ts` does. The transition would smear each frame of the spring, so that element
- * keeps its own press until its wave moves it onto the layer. Tailwind's plain `transition` class also animates `scale`.
- */
 function transitionsScale(style: CSSStyleDeclaration): boolean {
   const durations = style.transitionDuration.split(",");
   return style.transitionProperty.split(",").some((property, index) =>

@@ -5,9 +5,6 @@ import { createBlobStorage } from "../src/storage.ts"
 
 describe("cross realm Blob bodies", () => {
   it("preserves a native Blob type without a local prototype", async () => {
-    // Node VM contexts do not supply their own Blob implementation. This
-    // fixture tests the instanceof fallback with real native internal slots;
-    // it does not claim to exercise browser iframe globals.
     const body: Blob = runInNewContext(`(() => {
       const body = new Blob(["payload"], { type: "image/x-custom" })
       const prototype = Object.create(null, Object.getOwnPropertyDescriptors(Blob.prototype))

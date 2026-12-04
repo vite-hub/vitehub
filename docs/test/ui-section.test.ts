@@ -4,8 +4,6 @@ import { docsSidebarGroups } from "@vite-hub/docs";
 import { createDocsManifest } from "@vite-hub/docs/server";
 import { describe, expect, it } from "vitest";
 
-// The ViteHub UI section starts with the pages that place every part: what it is, how to start, where a bug or a
-// feature belongs, and how to move from Reka UI or Nuxt UI. The AI components follow under their own group.
 const docsRoot = resolve(import.meta.dirname, "..");
 const uiRoot = resolve(docsRoot, "content/docs/ui");
 const manifest = await createDocsManifest({ dir: resolve(docsRoot, "content"), base: "/docs" });
@@ -70,7 +68,6 @@ describe("ViteHub UI section", () => {
       expect(row[1], `${row[0]} owner`).toMatch(/`[^`]+`/);
       expect(row[2], `${row[0]} docs`).toMatch(/\]\((?:\/|https:\/\/)/);
     }
-    // The symptom list is static Markdown, so raw Markdown readers and Agents get the same answers.
     const symptoms = page.split("\n## Common symptoms\n")[1] ?? "";
     expect(symptoms.split("\n").filter(line => line.startsWith("- ")).length).toBeGreaterThanOrEqual(8);
     expect(page).not.toMatch(/<script\b/);

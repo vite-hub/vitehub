@@ -19,7 +19,6 @@ export interface MigrateOnDeployTarget {
   missingD1Ids?: readonly string[]
 }
 
-/** Fails the build when a database has no native D1 binding. Only Wrangler's apply runs in the deploy command. */
 function assertMigrateOnDeploySupported(config: ResolvedDBViteConfig | undefined): void {
   if (!config) return
   for (const name of config.databaseNames) {
@@ -33,15 +32,10 @@ function assertMigrateOnDeploySupported(config: ResolvedDBViteConfig | undefined
   }
 }
 
-/**
- * Puts `wrangler d1 migrations apply <binding> --remote` for each binding before the deploy command. `&&` joins them,
- * so a failed migration stops the commands after it, and the Worker does not deploy.
- */
 function withD1MigrationsBeforeDeploy(deploy: string, bindings: readonly string[], config: string): string {
   return [...bindings.map(binding => `npx wrangler d1 migrations apply ${binding} --remote --config ${config}`), deploy].join(" && ")
 }
 
-/** The Wrangler config path relative to the output directory, as Nitro's `deploy --prebuilt` rewrite expects it. */
 function wranglerConfigArgument(outputDir: string, serverDir: string): string {
   const path = relative(outputDir, join(serverDir, "wrangler.json"))
   return /^[\w./-]+$/.test(path) ? `./${path}` : `./'${path.replaceAll("'", `'\\''`)}'`
@@ -75,7 +69,6 @@ export function installMigrateOnDeploy(nitro: MigrateOnDeployNitro, target: () =
       if (discovery) return
       throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases: missingD1Ids, missingId: true })
     }
-    // A Nuxt build that learns its Cloudflare preset after `nitro:config` has no D1 output, so it has nothing to apply.
     if (!bindings.length) {
       throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED({ problem: "The build wrote no D1 migrations into the server output. Set the Cloudflare preset in the Nitro config." })
     }

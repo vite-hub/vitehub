@@ -4,13 +4,11 @@ import { defineDiagnostics } from "nostics"
 import type { BlobOperation } from "./types.ts"
 
 interface BlobErrorParams {
-  /** A more precise reason, such as the pathname that already exists. */
   detail?: string
   operation: BlobOperation
   store: string
 }
 
-// Runtime errors. Blob operations return them as `[error, undefined]`. Each code has a heading on the docs page.
 export const blobErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/blob/diagnostics",
   codes: {
@@ -42,10 +40,8 @@ const dynamicError = {
   why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
 }
 
-/** A code whose call site passes the message as `why`, with the fix that the reader applies. */
 const withFix = (fix: string) => ({ ...dynamicError, fix })
 
-// Thrown errors. Each code identifies one ViteHub failure site. Keep published codes stable.
 export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/blob/diagnostics",
   codes: {
@@ -110,12 +106,16 @@ export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Pass `maxFiles` as a whole number of 1 or more, such as `blob.handleUpload(event, { maxFiles: 5 })`, or omit it to accept any number of files.",
     },
     // Config errors
+    BLOB_STORES_SHARE_LOCATION: {
+      why: ({ left, location, right }: { left: string, location: string, right: string }) => `The Blob stores "${left}" and "${right}" use the same storage: ${location}. Each store reads, lists, and serves the objects of the other.`,
+      fix: "Give each store of `blob.stores` its own storage: another `base` folder that is not inside the folder of another `fs` store, another R2 `binding` and `bucketName`, another bucket or container, or another Vercel Blob store with its own token. Or remove one of the two stores and use one store for both.",
+    },
     BLOB_UNKNOWN_STORE_OPTION: {
       why: ({ driver, key, path }: { drivers: readonly string[], driver?: string, key: string, path: string }) => driver
         ? `\`${path}.${key}\` is not an option of the \`${driver}\` Blob driver.`
         : `\`${path}.${key}\` is not an option of a Blob store without \`driver\`. ViteHub picks the driver from the host and would ignore it.`,
       fix: ({ drivers, driver, key }: { drivers: readonly string[], driver?: string, key: string, path: string }) => drivers.length && !driver
-        ? `Set \`driver\` to ${drivers.map(name => `"${name}"`).join(" or ")}, which reads \`${key}\`. ViteHub renamed some drivers, so run \`npx @vite-hub/codemods driver-key\` when the config had an old driver name.`
+        ? `Set \`driver\` to ${drivers.map(name => `"${name}"`).join(" or ")}, which reads \`${key}\`. ViteHub renamed some drivers, so replace an old driver name with one of these.`
         : drivers.length
           ? `Remove \`${key}\`, or set \`driver\` to ${drivers.map(name => `"${name}"`).join(" or ")}, which reads it.`
           : `Remove \`${key}\`. A Blob store takes \`driver\`, \`remote\`, and the options of its driver. The top-level \`blob\` object also takes \`serve\`, \`images\`, and \`stores\`.`,
@@ -127,7 +127,7 @@ export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
         ? `\`blob.driver\` is ${driver}. ViteHub renamed this driver to "${renamed}", and it does not read ${driver}.`
         : `\`blob.driver\` ${driver} is not a Blob driver.`,
       fix: ({ renamed }: { driver: string, renamed?: string }) => renamed
-        ? `Set \`blob: { driver: "${renamed}" }\`, or run \`npx @vite-hub/codemods driver-key\` to rename it in every config file.`
+        ? `Set \`blob: { driver: "${renamed}" }\`.`
         : "Set `blob.driver` to a supported driver, for example `\"fs\"`, `\"cloudflare\"`, `\"vercel\"`, `\"netlify-blobs\"`, `\"minio\"`, or `\"s3\"`. Check the spelling.",
     },
     BLOB_C0002: withFix("Set `blob.serve.headers` to an object of header names and string values, for example `{ \"Cache-Control\": \"public, max-age=300\" }`."),

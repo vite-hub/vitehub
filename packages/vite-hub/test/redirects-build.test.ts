@@ -42,7 +42,6 @@ describe("redirects in a built Node server", () => {
       expect(where(await server.fetch("/api/notes", { ...proxy("www.example.com"), method: "POST" }))).toEqual([308, "https://example.com/api/notes"])
       expect(await (await server.fetch("/docs", proxy("example.com"))).text()).toBe("docs")
       expect(await (await server.fetch("/docs", proxy("shop.acme.workers.dev", "http"))).text()).toBe("docs")
-      // 127.0.0.1 keeps its host and scheme, and the path still becomes canonical.
       expect(await (await server.fetch("/docs", { redirect: "manual" })).text()).toBe("docs")
       expect(where(await server.fetch("/docs/", { redirect: "manual" }))).toEqual([301, `http://127.0.0.1:${server.port}/docs`])
     }
@@ -94,12 +93,10 @@ describe("redirects on Cloudflare", () => {
 
     const modules = (await readdir(server, { recursive: true })).filter(file => file.endsWith(".mjs"))
     const worker = new Miniflare({
-      // The build writes today's date. The pinned workerd binary can be older.
       compatibilityDate: "2026-04-20",
       compatibilityFlags: [...new Set([...wrangler.compatibility_flags ?? [], "nodejs_compat"])],
       modules: ["index.mjs", ...modules.filter(file => file !== "index.mjs")].map(file => ({ path: join(server, file), type: "ESModule" as const })),
       modulesRoot: server,
-      // Missing files return the SPA shell with 200, as with single-page-application fallback.
       serviceBindings: { ASSETS: (request: { url: string }) => new URL(request.url).pathname === "/robots.txt" ? new Response("User-agent: *\n") : new Response("<html>SPA</html>") },
     })
     try {

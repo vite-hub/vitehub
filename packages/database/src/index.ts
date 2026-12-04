@@ -2,7 +2,6 @@ export { defineDatabase } from "./definition.ts"
 export { chunkParameters } from "./runtime/chunk-parameters.ts"
 export { withIdempotency } from "./idempotency.ts"
 export { useLeases } from "./leases.ts"
-// A package import, not a relative one, so Nuxt and hosted builds can alias the registry to their generated runtime.
 export { db, ensureMigrations, getPostgresConnectionUrl, schema, useDatabase, useDatabaseBinding } from "@vite-hub/database/runtime/registry"
 export type { ChunkParametersOptions } from "./runtime/chunk-parameters.ts"
 export type { WithIdempotencyErrorCode, WithIdempotencyOptions } from "./idempotency.ts"

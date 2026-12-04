@@ -76,7 +76,6 @@ function createFakeServer(root: string, module: unknown) {
   return { handlers, server }
 }
 
-/** Headers with the private Agent Dev Loop token, as `vitehub agent dev` sends them. */
 async function devLoopTokenHeaders(root: string): Promise<Record<string, string>> {
   const { readWorkspaceDevToken, workspaceDevTokenHeader, workspaceDevTokenServerId } = await import("@vite-hub/workspace/server")
   const token = await readWorkspaceDevToken(root, { serverId: workspaceDevTokenServerId(3000) })
@@ -103,7 +102,6 @@ async function invokeMiddleware(
   options: { onResponse?: (res: ServerResponse) => void } = {},
 ) {
   let output = ""
-  // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
   const req = Readable.from([JSON.stringify(body)]) as IncomingMessage
   req.headers = headers
   req.method = method
@@ -112,7 +110,6 @@ async function invokeMiddleware(
   const result = await new Promise<{ body: string, statusCode: number }>((resolve, reject) => {
     let statusCode = 200
     const closeListeners = new Set<(...args: unknown[]) => void>()
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const res = asUnknownBoundary({
       destroy(error?: Error) {
         reject(error || new Error("response destroyed"))
@@ -275,6 +272,28 @@ describe("agent discovery", () => {
       expect.objectContaining({ name: "docs", source: "server-agent-workspace", workspace: "docs" }),
       expect.objectContaining({ name: "support", source: "server-agents" }),
     ])
+  })
+
+  it("reads local Sources of a flat application Agent from the project root", async () => {
+    const root = await createTempRoot("vitehub-agent-flat-source-root-")
+    const layer = await createTempRoot("vitehub-agent-flat-source-root-layer-")
+    const serverDir = join(root, "src", "backend")
+    await mkdir(join(serverDir, "agents", "support"), { recursive: true })
+    await mkdir(join(layer, "server", "agents"), { recursive: true })
+    await writeFile(join(serverDir, "agents", "assistant.ts"), "export default defineAgent({ driver: { model } })", "utf8")
+    await writeFile(join(serverDir, "agents", "support", "agent.ts"), "export default defineAgent({ driver: { model } })", "utf8")
+    await writeFile(join(layer, "server", "agents", "triage.ts"), "export default defineAgent({ driver: { model } })", "utf8")
+
+    const options = {
+      mode: "server-agents" as const,
+      rootDir: root,
+      scanDirs: [serverDir, join(layer, "server")],
+    }
+    const definitions = discoverAgentDefinitions(options)
+
+    expect(definitions.find(definition => definition.name === "assistant")).toMatchObject({ sourceRootDir: root })
+    expect(definitions.find(definition => definition.name === "support")).not.toHaveProperty("sourceRootDir")
+    expect(definitions.find(definition => definition.name === "triage")).not.toHaveProperty("sourceRootDir")
   })
 
   it("does not discover folder Agents from nested Git worktrees", async () => {
@@ -834,7 +853,6 @@ describe("agent chat capability discovery", () => {
       ...await devLoopTokenHeaders(root),
     }, "POST", {
       onResponse(res) {
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
         closeResponse = () => (res as ServerResponse & { emit: (event: string) => boolean }).emit("close")
       },
     })
@@ -875,7 +893,6 @@ describe("agent chat capability discovery", () => {
             },
           }),
         ],
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
         driver: { model: {} as never },
       })
       const { handlers, server } = createFakeServer(root, { default: agent })
@@ -1198,7 +1215,6 @@ describe("agent chat capability discovery", () => {
           cli: {
             commands: {
               slow: {
-                // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
                 run: () => new Promise(() => {}) as never,
               },
             },
@@ -1394,7 +1410,6 @@ describe("agent chat capability discovery", () => {
     const agent = defineAgent({
       channels: {
         telegram: telegram({
-          // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
           adapter: () => ({}) as never,
           webhooks: { secret: () => "secret-token" },
         }),
@@ -1450,9 +1465,7 @@ describe("agent chat capability discovery", () => {
                 triggerInputs.push(input)
                 return {
                   input: {
-                    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
                     context: { "review.context": (input as { "review.context"?: unknown })["review.context"] } as AgentRunInput["context"],
-                    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
                     prompt: (input as { prompt?: string }).prompt,
                   },
                   run: { channelId: "github", origin: "github-pull-request-comment", runId: "github-run" },
@@ -1519,7 +1532,6 @@ describe("agent chat capability discovery", () => {
           messages: false,
           triggers: {
             requested: defineChannelTrigger({
-              // SAFETY: This fixture models an untrusted schema-like object with an inherited marker.
               input: inheritedInput as never,
               invoke: (_context, input) => {
                 triggerInputs.push(input)
@@ -1886,7 +1898,6 @@ describe("agent chat capability discovery", () => {
         } },
     })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(runAgentTrigger(agent, { memo: vi.fn(), runtime: "unknown" as const, waitUntil: vi.fn() }, "github.webhook", {})).resolves.toBe("Review completed.")
     expect(reactionEffect).toHaveBeenCalledOnce()
     expect(replyEffect).toHaveBeenCalledTimes(2)
@@ -2075,7 +2086,6 @@ describe("agent chat capability discovery", () => {
       const { handlers, server } = createFakeServer(root, {})
       const dispatchFetch = vi.fn(async (_request: Request) => Response.json({ outcome: "not-found" }))
 
-      // No Workspace plugin participates in this standalone Agent setup.
       const plugin = hubAgent()
       if (typeof plugin.configResolved === "function") {
         await plugin.configResolved.call({} as never, { command: "serve", root, server: { port: 3000 } } as never)
@@ -2141,7 +2151,6 @@ describe("agent chat capability discovery", () => {
     })
     const plugin = (await import("../src/vite.ts")).hubAgent()
     if (typeof plugin.configResolved === "function") {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await plugin.configResolved.call({} as never, {
         command: "serve",
         plugins: [{ name: "@vite-hub/database/vite" }, { name: "@vite-hub/schedule/vite" }],

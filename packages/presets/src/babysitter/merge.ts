@@ -78,6 +78,13 @@ export type BabysitterMerge =
      * open pull request in the same repository, so the stack lands with the parent. Default `true`.
      */
     foldStacks?: boolean;
+    /**
+     * Merge only a pull request whose title is a conventional commit, such as `fix(ui): keep the row`.
+     * A pull request with another title gets a pass that renames it. A squash merge also uses the
+     * title as the commit title, so a pull request with one commit lands its title, not its commit
+     * message. Default `false`.
+     */
+    conventionalTitles?: boolean;
   };
 
 export type ResolvedBabysitterMerge =
@@ -93,7 +100,15 @@ export type ResolvedBabysitterMerge =
     bypassInheritedChecks?: ReadonlyMap<string, ReadonlySet<string>>;
     /** Branch templates by lowercase repository. */
     forkHeadBranches?: ReadonlyMap<string, string>;
+    conventionalTitles?: true;
   };
+
+const conventionalTitle = /^(?:build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(?:\([^()\s][^()]*\))?!?: (?!\p{Lu})\S/u;
+
+/** Whether a PR title is a conventional commit: `type(scope): summary`, lowercase after the colon, `!` for a breaking change. */
+export function isConventionalTitle(title: unknown): boolean {
+  return hasRuntimeType(title, "string") && conventionalTitle.test(title);
+}
 
 export type MergeDecision = { ready: true; head: string } | { ready: false; reason: string };
 
@@ -133,6 +148,8 @@ export interface BabysitterMergeEvidence {
   inheritedCheckIds?: ReadonlySet<number>;
   /** Unresolved review threads with only bot comments do not block once their comments are assessed. */
   ignoreAssessedBotThreads?: boolean;
+  /** The PR title must be a conventional commit. */
+  conventionalTitles?: boolean;
 }
 
 type FeedbackPolicy = Pick<BabysitterMergeEvidence, "workerAuthors" | "ignoreFeedbackAuthors" | "noFindingsReviews" | "automatedReviewSettled" | "severeReviewSettled">;
@@ -154,10 +171,6 @@ export function hasHumanComment(thread: GitHubReviewThread, workerAuthors: Reado
   return comments.some(comment => !comment.deleted && !isAutomatedFeedback(comment) && !hasGitHubLogin(workerAuthors, feedbackAuthor(comment)));
 }
 
-/**
- * Feedback that never needs a model assessment: deleted items, the worker's own items, configured
- * authors, items without a body and configured no-findings verdicts. Requested changes always count.
- */
 function ignoredFeedback(value: GitHubEvidence, policy: FeedbackPolicy): boolean {
   if (value.deleted) return true;
   if (policy.automatedReviewSettled && botAuthor(value) && (policy.severeReviewSettled || !reviewerLabeledSevere(value.body))) return true;
@@ -170,7 +183,6 @@ function ignoredFeedback(value: GitHubEvidence, policy: FeedbackPolicy): boolean
 
 type FeedbackItem = { id: string; body: unknown; state: unknown; user: unknown; commit: unknown; path: unknown; line: unknown };
 
-/** Bot issue comments are activity panels that bots edit in place. Without `botBodies`, their identity is the evidence. */
 function feedback(values: Record<string, GitHubEvidence>, policy: FeedbackPolicy, botBodies = true): FeedbackItem[] {
   return Object.entries(values).filter(([, value]) => !ignoredFeedback(value, policy))
     .sort(([left], [right]) => left.localeCompare(right))
@@ -178,21 +190,19 @@ function feedback(values: Record<string, GitHubEvidence>, policy: FeedbackPolicy
       user: value.user ?? value.author, commit: value.commit_id ?? value.commit?.oid, path: value.path, line: value.line }));
 }
 
-/**
- * The base branch an assessment applies to. Its commit is left out: the base advances with every
- * merge, and conflicts and required checks already gate the merge, so a moving base must not reopen
- * every review. `legacy` reproduces the identities stored before this change, which still match.
- */
 function mergeTarget(snapshot: Snapshot, legacy = false) {
   const base = snapshot.pr?.base;
   if (!base) return base;
-  // Exclude transport metadata and repository counters from the target identity.
   const repository = (base.repo?.full_name ?? snapshot.repository).toLowerCase();
   return legacy ? { sha: base.sha, ref: base.ref, repository } : { ref: base.ref, repository };
 }
 
 /** Assessment is bound to full feedback bodies and failed check evidence, never prose heuristics. */
 export function mergeReviewEvidenceKey(snapshot: Snapshot, policy: FeedbackPolicy = {}, legacy = false): string {
+  return reviewEvidenceKey(snapshot, policy, legacy, true);
+}
+
+function reviewEvidenceKey(snapshot: Snapshot, policy: FeedbackPolicy, legacy: boolean, includeThreadAuthors: boolean): string {
   const head = snapshot.pr?.head?.sha;
   const failures = [...Object.values(snapshot.checks), ...Object.values(snapshot.statuses)]
     .filter(value => !value.deleted && (value.head_sha ?? value.sha) === head && !isBabysitterCheckRun(value)
@@ -203,20 +213,21 @@ export function mergeReviewEvidenceKey(snapshot: Snapshot, policy: FeedbackPolic
   const threads = snapshot.threads.map(thread => ({ id: thread.node_id ?? thread.id, path: thread.path, isResolved: thread.isResolved,
     comments: (Array.isArray(thread.comments) ? thread.comments : thread.comments?.nodes ?? [])
       .filter(comment => !comment.deleted).map(comment => ({ id: comment.node_id ?? comment.id,
-        body: comment.body, user: comment.user ?? comment.author, commit: comment.commit_id ?? comment.commit?.oid })) }))
+        body: comment.body, user: includeThreadAuthors ? (comment.user ?? comment.author) : undefined, commit: comment.commit_id ?? comment.commit?.oid })) }))
     .sort((left, right) => String(left.id).localeCompare(String(right.id)));
   return createHash("sha256").update(JSON.stringify({ head, headRef: snapshot.pr?.head?.ref, headRepository: snapshot.pr?.head?.repo?.full_name,
     draft: snapshot.pr?.draft, title: snapshot.pr?.title, body: snapshot.pr?.body,
-    // Repository counters and timestamps change on unrelated pushes. Only the
-    // target ref, commit and repository identity define this merge input.
     base: mergeTarget(snapshot, legacy),
     comments: feedback(snapshot.comments, policy, false), reviews: feedback(snapshot.reviews, policy),
     reviewComments: feedback(snapshot.reviewComments, policy), threads, failures })).digest("hex");
 }
 
-/** Whether a stored evidence key covers this snapshot, including a key stored with the base commit. */
+/** Whether a stored evidence key covers this snapshot, including keys with the base commit or without thread authors. */
 export function matchesMergeReviewEvidence(key: unknown, snapshot: Snapshot, policy: FeedbackPolicy = {}): boolean {
-  return hasRuntimeType(key, "string") && (key === mergeReviewEvidenceKey(snapshot, policy) || key === mergeReviewEvidenceKey(snapshot, policy, true));
+  return hasRuntimeType(key, "string") && (
+    key === mergeReviewEvidenceKey(snapshot, policy) || key === mergeReviewEvidenceKey(snapshot, policy, true)
+    || key === reviewEvidenceKey(snapshot, policy, false, false) || key === reviewEvidenceKey(snapshot, policy, true, false)
+  );
 }
 
 /**
@@ -242,7 +253,6 @@ export function approvedIfOutside(input: BabysitterMergeReadinessInput): true | 
   return approvedIfOutsideGate(input, new Set());
 }
 
-/** A login with `[bot]` for a bot account, so a user cannot pass as a trusted bot of the same name. */
 function accountLogin(user: GitHubEvidence["user"]): string {
   const login = String(user?.login ?? "").trim().toLowerCase();
   if (!login) return "";
@@ -284,6 +294,9 @@ export function resolveBabysitterMerge(merge: unknown): ResolvedBabysitterMerge 
     if (merge.foldStacks !== undefined && !hasRuntimeType(merge.foldStacks, "boolean")) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "merge.foldStacks", expected: "a boolean" });
     }
+    if (merge.conventionalTitles !== undefined && !hasRuntimeType(merge.conventionalTitles, "boolean")) {
+      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "merge.conventionalTitles", expected: "a boolean" });
+    }
     const builtIn = merge.ready === undefined || merge.ready === "approved-if-outside";
     if (trusted?.length && !builtIn) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "merge.trustedAuthors", expected: 'left out with a ready callback, which decides every author itself' });
@@ -311,7 +324,7 @@ export function resolveBabysitterMerge(merge: unknown): ResolvedBabysitterMerge 
         forkHeadBranches.set(repository.toLowerCase(), branch);
       }
     }
-    return { mode: "direct", method, foldStacks: merge.foldStacks ?? true, ...ready ? { ready } : {}, ...drafts?.length ? { markDraftsReady: new Set(drafts.map(login => login.trim().toLowerCase())) } : {}, ...bypassInheritedChecks.size ? { bypassInheritedChecks } : {}, ...forkHeadBranches.size ? { forkHeadBranches } : {} };
+    return { mode: "direct", method, foldStacks: merge.foldStacks ?? true, ...ready ? { ready } : {}, ...drafts?.length ? { markDraftsReady: new Set(drafts.map(login => login.trim().toLowerCase())) } : {}, ...bypassInheritedChecks.size ? { bypassInheritedChecks } : {}, ...forkHeadBranches.size ? { forkHeadBranches } : {}, ...merge.conventionalTitles === true ? { conventionalTitles: true } : {} };
   }
   throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "merge", expected: 'false, "auto", "direct", or { strategy: "direct" }' });
 }
@@ -324,7 +337,6 @@ export function snapshotCheckEvidence(snapshot: Snapshot): GitHubCheckEvidence {
     return [{ id: check.id, head_sha: head, name: check.name, app: hasRuntimeType(check.app?.id, "number") ? { id: check.app.id } : null,
       status: String(check.status ?? ""), conclusion: check.conclusion === undefined || check.conclusion === null ? null : String(check.conclusion) }];
   });
-  // A rerun keeps the earlier run in the snapshot. Only the newest run of each check is evidence.
   const newest = new Map<string, (typeof checkRuns)[number]>();
   for (const check of checkRuns) {
     const key = `${check.name}\0${check.app?.id ?? ""}`;
@@ -352,6 +364,7 @@ export function directMergeReadiness(snapshot: Snapshot, requiredChecks: GitHubR
   const head = pr?.head?.sha;
   if (!pr || String(pr.state).toLowerCase() !== "open" || !head) return no("not an open pull request");
   if (pr.draft) return no("draft");
+  if (assessment.conventionalTitles && !isConventionalTitle(pr.title)) return no("the title is not a conventional commit");
   if (requiredChecks !== "passed") return no(`required checks ${requiredChecks}`);
   const evidence = snapshotCheckEvidence(snapshot);
   evidence.checkRuns = evidence.checkRuns.filter(check => !assessment.inheritedCheckIds?.has(check.id));
@@ -366,9 +379,6 @@ export function directMergeReadiness(snapshot: Snapshot, requiredChecks: GitHubR
   const assessed = assessment.assessedFeedback ?? new Set<string>();
   const legacyFingerprints = feedbackFingerprints(snapshot, assessment, true);
   const unassessed = feedbackFingerprints(snapshot, assessment).filter((id, index) => !assessed.has(id) && !assessed.has(legacyFingerprints[index] ?? "")).length;
-  // A pass that assessed this head with every feedback item covered also judged the review checks, whose
-  // verdict comes from the same reviews. The exact evidence key can still drift after such passes and
-  // cost more passes on one head. So the key gates only other failures.
   const otherFailure = evidence.checkRuns.some(check => failing.has(String(check.conclusion).toLowerCase()) && !reviewChecks.has(check.name.toLowerCase()))
     || evidence.statuses.some(status => failing.has(status.state.toLowerCase()) && !reviewChecks.has(status.context.toLowerCase()));
   const reviewChecksAssessed = failedChecks && !otherFailure && !unassessed && hasRuntimeType(assessment.reviewedEvidenceKey, "string");
@@ -379,14 +389,13 @@ export function directMergeReadiness(snapshot: Snapshot, requiredChecks: GitHubR
   const held = (thread: GitHubReviewThread) => assessment.heldThreads?.has(String(thread.node_id ?? thread.id)) === true;
   const botThreadsSettled = settled || assessment.ignoreAssessedBotThreads === true;
   if (snapshot.threads.some((thread) => thread.isResolved !== true && !held(thread) && (!botThreadsSettled || hasHumanComment(thread, assessment.workerAuthors)))) return no("unresolved review threads");
-  // Checked last, so a pass still runs for any other open work.
   const waiting = snapshot.threads.filter(thread => thread.isResolved !== true && held(thread)).length;
   if (waiting) return no(`a person to resolve ${waiting === 1 ? "a review thread" : `${waiting} review threads`} the worker declined although the reviewer labeled ${waiting === 1 ? "it" : "them"} P0 or P1`);
   return { ready: true, head };
 }
 
 /** GitHub's live PR must agree immediately before the merge. */
-export function liveMergeReadiness(live: unknown, head: string, reviewPolicy: { automatedReviewSettled?: boolean; reviews?: readonly GitHubEvidence[]; foldInto?: string } = {}): MergeDecision {
+export function liveMergeReadiness(live: unknown, head: string, reviewPolicy: { automatedReviewSettled?: boolean; reviews?: readonly GitHubEvidence[]; foldInto?: string; conventionalTitles?: boolean } = {}): MergeDecision {
   if (!isRuntimeRecord(live)) return no("pull request unavailable");
   const liveHead = isRuntimeRecord(live.head) ? live.head.sha : undefined;
   const base = isRuntimeRecord(live.base) ? live.base : undefined;
@@ -394,26 +403,19 @@ export function liveMergeReadiness(live: unknown, head: string, reviewPolicy: { 
   if (String(live.state).toLowerCase() !== "open") return no("pull request is no longer open");
   if (liveHead !== head) return no("head changed");
   if (live.draft === true) return no("draft");
+  if (reviewPolicy.conventionalTitles && !isConventionalTitle(live.title)) return no("the title is not a conventional commit");
   if (live.mergeable === false) return no("merge conflict");
   const reviewDecision = String(live.reviewDecision ?? "").toUpperCase();
   if (reviewDecision === "CHANGES_REQUESTED" || reviewDecision === "REVIEW_REQUIRED") {
-    // Once the review push budget is spent, a bot-only change request may be stale.
-    // REVIEW_REQUIRED is GitHub's aggregate branch-protection decision, however, and
-    // the REST review list cannot prove that its required human approval is stale.
     const reviews = reviewPolicy.reviews ?? [];
     const humanChangesRequested = reviews.some(review => !isAutomatedFeedback(review) && String(review.state ?? "").toUpperCase() === "CHANGES_REQUESTED");
     if (reviewDecision === "REVIEW_REQUIRED" || !reviewPolicy.automatedReviewSettled || humanChangesRequested || reviews.length === 0) {
       return no("required review not satisfied");
     }
   }
-  // A stacked PR keeps its old base after the parent merges when merged branches are kept.
-  // Merging it there would strand the change outside the default branch. A fold names the
-  // open parent's branch that the caller verified.
   const defaultBranch = repository?.default_branch;
   const target = reviewPolicy.foldInto ?? defaultBranch;
   if (!hasRuntimeType(target, "string") || base?.ref !== target) return no(`base ${String(base?.ref ?? "unknown")} is not the default branch`);
-  // GitHub uses "unstable" for failing optional checks. The required-check policy and
-  // explicit assessment already gate those; GitHub still enforces branch rules atomically.
   if (live.mergeable_state !== "clean" && live.mergeable_state !== "unstable") return no(`mergeable_state ${String(live.mergeable_state ?? "unknown")}`);
   return { ready: true, head };
 }

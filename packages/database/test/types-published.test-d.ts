@@ -30,7 +30,6 @@ const libraryRelations = defineRelations(librarySchema, r => ({
   authors: { books: r.many.books() },
   books: { author: r.one.authors({ from: r.books.authorId, to: r.authors.id, optional: false }) },
 }))
-// A contributed part, as `vitehub.databases` gets it from a table contribution's `relations` export.
 const reviewRelations = defineRelationsPart(librarySchema, r => ({
   books: { reviews: r.many.reviews({ from: r.books.id, to: r.reviews.bookId }) },
 }))

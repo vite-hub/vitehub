@@ -113,7 +113,6 @@ describe("Blob reference schemas", () => {
       message: "Image is 1025 bytes, larger than maxSize 1KB (1024 bytes).",
       path: ["size"],
     }])
-    // maxSize checks only a recorded size; enforce the real limit at upload with ensureBlob().
     expect(small["~standard"].validate({ pathname: "a.png", contentType: "image/png" }).issues).toBeUndefined()
   })
 

@@ -39,7 +39,12 @@ async function peakConnections(names: string[], running: Promise<unknown>) {
   void running.finally(() => (done = true))
   try {
     while (!done) {
-      const rows = await admin<Array<{ datname: string, count: number }>>`select datname, count(*)::int as count from pg_stat_activity where datname = any(${names}) group by datname`
+      const rows = await admin<Array<{ datname: string, count: number }>>`
+        select datname, count(*)::int as count
+        from pg_stat_activity
+        where datname = any(${names}) and backend_type = 'client backend'
+        group by datname
+      `
       for (const row of rows) peak[row.datname] = Math.max(peak[row.datname]!, row.count)
       await sleep(50)
     }

@@ -1,10 +1,3 @@
-// Uploads illustrations/svg/*.svg to the media library of a deployed site, in the `illustrations` folder, and sets the
-// alt text of each file from illustrations/alt.json. It calls the same Console routes as the Media page, so it needs a
-// signed-in user who may write Content:
-//
-//   VITEHUB_CONSOLE_COOKIE="<session cookie>" node scripts/upload-illustrations.mjs https://vitehub-docs-demo.maximogarciamtnez.workers.dev
-//
-// The library stores the same bytes once, so a second run points at the files that exist.
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 

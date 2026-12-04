@@ -13,17 +13,12 @@ import type { ConsoleDocumentRevision, ConsoleRevisionRun } from "../client/docu
 import ConsoleAvatar from "./console-avatar.vue";
 import ConsoleAlert from "./console-alert.vue";
 
-/**
- * The versions of one document, newest first, under day labels. Consecutive saves by one person show as one row, such
- * as `Saved · 12 edits`, since the editor saves after each pause in typing; the row expands to every save.
- */
 const props = defineProps<{
   cursor?: string;
   error?: unknown;
   loadedAt: number;
   loading?: boolean;
   revisions: readonly ConsoleDocumentRevision[];
-  /** The revision open in the comparison, highlighted in the list. */
   selected?: string;
 }>();
 

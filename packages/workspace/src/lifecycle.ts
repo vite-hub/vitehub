@@ -19,7 +19,6 @@ const buildSourcesMetaKey = (workspace: string) => `workspace:${encodeURICompone
 
 const buildFilesMetaKey = (workspace: string) => `workspace:${encodeURIComponent(workspace)}:build-files`
 
-// Metadata-limited Stores retain build state for the same lifetime as file ownership.
 const volatileBuildMetadata = new WeakMap<object, Map<string, unknown>>()
 
 async function readBuildMetadata(store: WorkspaceStore, key: string): Promise<unknown> {
@@ -70,8 +69,6 @@ async function readBuildDirectoryUsers(store: WorkspaceStore): Promise<Record<st
         owned = await readBuildDirectories(store, name)
         directories.set(name, owned)
       }
-      // Retirement removes authority first. A failed shared-index write must
-      // not leave a claimant that blocks the final owner's cleanup after reopen.
       if (owned.includes(path)) current.push(name)
     }
     if (current.length) users[path] = current
@@ -94,7 +91,6 @@ async function recordBuildDirectories(store: WorkspaceStore, workspace: string, 
     owned.add(path)
     users[path] = [...new Set([...(Object.hasOwn(users, path) ? users[path]! : []), workspace])]
   }
-  // Persist cleanup authority before publishing a claim that other Workspaces retain.
   await writeBuildMetadata(store, buildDirectoriesMetaKey(workspace), [...owned])
   await writeBuildMetadata(store, buildDirectoryUsersMetaKey, users)
 }
@@ -128,8 +124,6 @@ async function pruneBuildDirectories(store: WorkspaceStore, workspace: string): 
       const previousUsers = users[path]
       delete users[path]
       pending.delete(path)
-      // Retire durable claims before deletion so a later metadata failure cannot
-      // grant cleanup authority over a directory recreated at the same path.
       await writeBuildMetadata(store, buildDirectoriesMetaKey(workspace), [...pending])
       await writeBuildMetadata(store, buildDirectoryUsersMetaKey, users)
       try {
@@ -141,12 +135,9 @@ async function pruneBuildDirectories(store: WorkspaceStore, workspace: string): 
         await writeBuildMetadata(store, buildDirectoriesMetaKey(workspace), [...pending])
         await writeBuildMetadata(store, buildDirectoryUsersMetaKey, users)
         const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined
-        // The memory Store uses this specific Workspace error for non-empty removal.
         const nonEmptyRace = code === "ENOTEMPTY"
           || (code === "WORKSPACE_FAILED" && error instanceof Error && error.message === `[vitehub] Workspace directory is not empty: ${path}.`)
         if (nonEmptyRace) {
-          // A concurrent writer won the empty-directory race. Keep the path
-          // owned so a later sync can retry after that writer is finished.
           retained.push(path)
           continue
         }
@@ -185,7 +176,6 @@ async function createBuildLoaderStore(workspace: string, store: WorkspaceStore, 
       await writeBuildMetadata(mutationStore, buildFilesMetaKey(workspace), records)
     })
   }
-  // Once accepted, a write and its ownership checkpoint settle together before abort returns.
   let writes = Promise.resolve()
   const mutate = <T>(operation: () => Promise<T>): Promise<T> => {
     abortSignal?.throwIfAborted()
@@ -401,7 +391,6 @@ async function invalidateOverwrittenStartupSnapshots(definition: WorkspaceDefini
           && buildSources.some(buildSource => buildSource.key === file.metadata?.source || buildSource.key === file.metadata?.workspaceBuildSource)
       if (!ownedByBuild) continue
       await invalidateWorkspaceSourceMaterialization(definition, materializationStore, [source.key])
-      // Retain the item index so the next startup can still clean up its stale files.
       await invalidateSourceSnapshot(store, definition.name, source.key)
       break
     }
@@ -609,7 +598,6 @@ async function buildSourceFilePaths(store: WorkspaceStore, workspace: string, mo
       ? { source: owner.source, digest: owner.digest }
       : undefined)
     if (record && keys.includes(record.source)) {
-      // Partial legacy ownership tags cannot authorize a metadata fallback.
       if (metadata?.workspaceSourceOwner === undefined && (metadata?.source !== undefined || metadata?.workspaceBuildSource !== undefined)) continue
       if (owner?.workspace !== workspace || owner.source !== record.source || owner.digest !== record.digest) continue
       if (entry.digest !== record.digest) {

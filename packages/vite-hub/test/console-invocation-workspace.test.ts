@@ -64,7 +64,6 @@ describe("Workspace files inspection", () => {
     mocks.refs.mockResolvedValue([{ name: "main", head: main }, { name: "run-1", head: run }])
     mocks.list.mockImplementation(async ({ ref }: { ref: string }) => ({ revisions: [{ ...run, ref }], cursor: `${ref}:3` }))
     mocks.open.mockImplementation(async (id: string) => ({
-      // A known ref must win over the provider's inferred ref after a merge.
       revision: id === main.id ? main : { ...run, ref: selection.ref ? "main" : run.ref },
       list: async () => [{ path: "AGENTS.md", type: "file", digest: id }],
       stat: mocks.stat,
@@ -168,7 +167,6 @@ describe("invocation Workspace inspection", () => {
     mocks.open.mockImplementation(async (id: "rev-main" | "rev-run") => ({ revision: id === "rev-main" ? main : { ...run, ref: "main" }, list: async () => files[id], stat: mocks.stat, readFile: mocks.readFile }))
     mocks.refs.mockResolvedValue([{ name: "main", head: main }, { name: "run-1", head: run }])
     mocks.list.mockResolvedValue({ revisions: [run] })
-    // The Agent mounts no Workspace on this host. The recorded revision is enough.
     mocks.definition.mockReturnValue(undefined)
     mocks.get.mockResolvedValue({ agentName: "coding-agent", observations: [{ attributes: { "vitehub.agent.configuration": { workspace: { name: "meetups", ref: "run-1", revision: "rev-run" } } } }] })
     mocks.useWorkspaceFiles.mockReturnValue({ fs: mocks, history: { refs: mocks.refs, list: mocks.list, open: mocks.open } })

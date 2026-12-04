@@ -14,7 +14,6 @@ import { renderToString } from "vue/server-renderer"
 
 import { resolveDocsTheme } from "../runtime/app/utils/docs-theme.ts"
 
-// Vue captures these at import time. Hold idle hydration until the test releases it.
 const { idleCallbacks } = vi.hoisted(() => {
   const idleCallbacks: Array<() => void> = []
   vi.stubGlobal("requestIdleCallback", (callback: () => void) => idleCallbacks.push(callback))
@@ -53,7 +52,6 @@ const Header = evaluate(source, {
   useDocsConfig: () => ({ site: {}, appBase: "/" }),
 }).default as vue.Component
 
-// Use Nuxt's actual nested async boundary, including its `hydrated` event.
 const require = createRequire(import.meta.url)
 const lazyRuntime = readFileSync(resolve(dirname(require.resolve("nuxt/package.json")), "dist/components/runtime/lazy-hydrated-component.js"), "utf8")
 const { createLazyIdleComponent } = evaluate(lazyRuntime.replaceAll("import.meta.server", "false"), {
@@ -62,7 +60,6 @@ const { createLazyIdleComponent } = evaluate(lazyRuntime.replaceAll("import.meta
   "#app/composables/lazy-hydration": {},
 }) as { createLazyIdleComponent: (id: string, loader: () => Promise<vue.Component>) => vue.Component }
 
-// Stand in for the dropdown UI. Opening is controlled, and a hydrated trigger toggles it like Reka.
 const menuMounted = vi.fn()
 const Menu = vue.defineComponent({
   inheritAttrs: false,
@@ -87,8 +84,6 @@ function app(loader: () => Promise<vue.Component>) {
     .component("UFieldGroup", vue.defineComponent({ setup: (_, { attrs, slots }) => () => vue.h("div", attrs, slots.default?.()) }))
     .component("UButton", vue.defineComponent({ setup: (_, { attrs, slots }) => () => vue.h("button", attrs, slots.default?.()) }))
     .component("LazyUDropdownMenu", createLazyIdleComponent("test-menu", loader))
-  // Nuxt auto-imports the shell's composables into templates. This standalone harness supplies the same helper,
-  // with the empty scope a docs-only site gets, while exercising the real lazy hydration boundary below.
   app.config.globalProperties.withDocsTheme = evaluate(
     readFileSync(resolve(import.meta.dirname, "../runtime/app/composables/docs-theme.ts"), "utf8"),
     {

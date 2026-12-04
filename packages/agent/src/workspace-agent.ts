@@ -1,8 +1,9 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { agentDefinitionSourceSymbol } from "./internal/agent-definition-source.ts"
 import { inheritAgentLayerOptions } from "./agent-layers.ts"
 import { declaredAgentWorkspace, registeredWorkspaceAgentNames } from "./internal/workspace-agent-registration.ts"
 import { agentInstructionSources, resolveAgentInstructions } from "./agent-instructions.ts"
-import { asUnknownBoundary, isRuntimeRecord } from "./internal/runtime-type.ts"
+import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { assertWorkspaceRules, listMaterializedWorkspaceEntries, listMaterializedWorkspaceSourceEntries, normalizeWorkspaceSourcesMetadata, readWorkspaceSourceMaterializationStatus, workspaceSourceGrantPaths, type WorkspaceSourceMetadata } from "@vite-hub/workspace/source-metadata"
 import {
   noExecutionAuthority,
@@ -34,6 +35,7 @@ import {
   composeInstructionDocument,
 } from "./instruction-composition.ts"
 import { inheritAgentCapacity, inspectAgentCapacity } from "./internal/agent-capacity.ts"
+import { channelDriverAgents } from "./internal/channel-driver.ts"
 import { normalizeAgentDriver } from "./internal/agent-driver.ts"
 import { emulatedGateway, emulatedModelApi, isModelEmulationRequested, languageModelRoute } from "./internal/agent-emulation.ts"
 import { gatewayModelDescriptor } from "./internal/agent-model.ts"
@@ -230,13 +232,11 @@ function isWorkspaceReference(workspace: WorkspaceAgentWorkspaceConfig): workspa
 
 export function workspaceAgentOwnsWorkspaceDefinition(agent: unknown): boolean {
   const options = typeof agent === "object" && agent !== null
-    // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
     ? (agent as { __vitehubWorkspaceAgentOptions?: { workspace?: unknown } }).__vitehubWorkspaceAgentOptions
     : undefined
   const workspace = options?.workspace
   return typeof workspace === "object"
     && workspace !== null
-    // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
     && !isWorkspaceReference(workspace as WorkspaceAgentWorkspaceConfig)
 }
 
@@ -246,7 +246,6 @@ type RegisteredWorkspaceAgent = {
 
 export function markWorkspaceAgentDefinitionRegistered(agent: unknown, name: string): void {
   if (typeof agent !== "object" || agent === null) return
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
   const registeredAgent = agent as RegisteredWorkspaceAgent
   const names = registeredAgent[registeredWorkspaceAgentNames] || new Set<string>()
   names.add(name)
@@ -280,7 +279,6 @@ export function markDiscoveredWorkspaceAgentDefinitionRegistered(
   defaults: WorkspaceAgentDefaults = {},
 ): string | undefined {
   if (!workspaceAgentOwnsWorkspaceDefinition(agent)) return
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
   const options = (agent as WorkspaceAgentDefinition).__vitehubWorkspaceAgentOptions
   const name = workspaceNameFromOptions(options, defaults)
   markWorkspaceAgentDefinitionRegistered(agent, name)
@@ -290,23 +288,22 @@ export function markDiscoveredWorkspaceAgentDefinitionRegistered(
 export function workspaceAgentUsesRegisteredDefinition(agent: unknown, name: string): boolean {
   return typeof agent === "object"
     && agent !== null
-    // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
     && Boolean((agent as RegisteredWorkspaceAgent)[registeredWorkspaceAgentNames]?.has(name))
 }
 
-export function workspaceAgentWithSourceRoot<Agent>(agent: Agent, sourceRootDir: string, colocatedInstructions?: string): Agent {
+const projectSourceRootSymbol = Symbol.for("vitehub.agent.projectSourceRoot")
+
+export function workspaceAgentWithSourceRoot<Agent>(agent: Agent, sourceRootDir: string, colocatedInstructions?: string, projectSourceRoot = false): Agent {
   if (!workspaceAgentOwnsWorkspaceDefinition(agent)) return agent
 
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
   const workspaceAgent = agent as WorkspaceAgentDefinition
   const options = workspaceAgent.__vitehubWorkspaceAgentOptions
   const workspace = options.workspace
   if (typeof workspace !== "object" || workspace === null || isWorkspaceReference(workspace)) return agent
-  // SAFETY: The string and named-reference variants returned above, leaving owned Workspace options.
-  const ownedWorkspace = asUnknownBoundary(workspace) as WorkspaceAgentWorkspaceOptions
+  const ownedWorkspace: WorkspaceAgentWorkspaceOptions = workspace
 
-  const resolvedSourceRootDir = ownedWorkspace.sourceRootDir ?? workspaceAgent.sourceRootDir ?? sourceRootDir
-  // A Provider Driver writes the bundled Skills and instructions into its working directory itself.
+  const authoredSourceRootDir = ownedWorkspace.sourceRootDir ?? workspaceAgent.sourceRootDir
+  const resolvedSourceRootDir = authoredSourceRootDir ?? sourceRootDir
   const storesBundledFiles = Reflect.get(workspaceAgent, baseAgentDriverKind) !== "provider"
   // SAFETY: withColocatedAgentSkills owns this symbol and stores only decoded Workspace source inputs.
   const colocatedSkills = storesBundledFiles ? Reflect.get(workspaceAgent, colocatedAgentSkillsSymbol) as ColocatedAgentSkills | undefined : undefined
@@ -323,21 +320,19 @@ export function workspaceAgentWithSourceRoot<Agent>(agent: Agent, sourceRootDir:
       ...ownedWorkspace,
       ...(Object.keys(sources).length ? { sources } : {}),
       sourceRootDir: resolvedSourceRootDir,
+      ...(projectSourceRoot && authoredSourceRootDir === undefined ? { [projectSourceRootSymbol]: sourceRootDir } : {}),
     },
   }
 
   const sourceDefaults: Record<string, WorkspaceSourceInput> = Object.fromEntries(Object.entries(sources).filter(([key, source]) => source !== ownedWorkspace.sources?.[key]))
-  // SAFETY: The object is constructed with the required sourceRootDir and optional source defaults immediately below.
-  const decoratedWorkspace = { sourceRootDir } as { sourceRootDir: string; sources?: Record<string, WorkspaceSourceInput> }
+  const decoratedWorkspace: { sourceRootDir: string, sources?: Record<string, WorkspaceSourceInput>, [projectSourceRootSymbol]?: string } = { sourceRootDir }
+  if (projectSourceRoot) decoratedWorkspace[projectSourceRootSymbol] = sourceRootDir
   if (Object.keys(sourceDefaults).length) decoratedWorkspace.sources = sourceDefaults
   const decoratedAgent = {
     ...workspaceAgent,
-    // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
     ...workspaceDefinitionFromOptions(workspaceOptions as never),
     __vitehubWorkspaceAgentOptions: workspaceOptions,
   }
-  // The spread drops non-enumerable keys. Inspection, health, and Invocation telemetry read the Driver from the settings,
-  // and the generated server runtime keeps them too.
   for (const key of [colocatedAgentSkillsSymbol, discoveredSkillsSetter, "__vitehubAgentSettings"]) {
     const descriptor = Object.getOwnPropertyDescriptor(workspaceAgent, key)
     if (descriptor) Object.defineProperty(decoratedAgent, key, descriptor)
@@ -347,7 +342,6 @@ export function workspaceAgentWithSourceRoot<Agent>(agent: Agent, sourceRootDir:
   inheritAgentLayerOptions(workspaceAgent, decoratedAgent, {
     workspace: decoratedWorkspace,
   })
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
   return decoratedAgent as Agent
 }
 
@@ -390,16 +384,20 @@ export function workspaceDefinitionFromOptions<
       staticAgentCapabilities(options.capabilities),
     )
   }
-  const { commit: _commit, materialize, ...workspace } = normalizeWorkspaceOptions(options.workspace)
+  const normalized = normalizeWorkspaceOptions(options.workspace)
+  const projectSourceRoot: unknown = Reflect.get(normalized, projectSourceRootSymbol)
+  Reflect.deleteProperty(normalized, projectSourceRootSymbol)
+  const { commit: _commit, materialize, ...workspace } = normalized
   const { mode: _mode, ...definition } = workspace
   assertWorkspaceDefinition(definition)
   const materialized = withDefaultMaterialize(workspace, materialize)
-  return withColocatedAgentInstructions(withCapabilityWorkspaceSources(
+  const resolved = withCapabilityWorkspaceSources(
     materialized.sources && usesProviderDriver(options)
       ? { ...materialized, sources: withSourceSkills(materialized.sources) }
       : materialized,
     staticAgentCapabilities(options.capabilities),
-  ), options)
+  )
+  return projectSourceRoot !== undefined && workspace.sourceRootDir === projectSourceRoot ? resolved : withColocatedAgentInstructions(resolved, options)
 }
 
 const workspaceMaterializeModes = new Set<unknown>(["build", "startup", "lazy", "none"] satisfies WorkspaceMaterializeMode[])
@@ -409,11 +407,9 @@ function declaresMaterialize(source: unknown): boolean {
   if (Object.hasOwn(source, "materialize") && source.materialize !== undefined) return true
   const mount = Object.hasOwn(source, "mount") ? source.mount : undefined
   if (isRuntimeRecord(mount) && Object.hasOwn(mount, "materialize") && mount.materialize !== undefined) return true
-  // A Source binding holds another Source input in `source`.
   return Object.hasOwn(source, "source") && declaresMaterialize(source.source)
 }
 
-/** Apply `workspace.materialize` to every Source in `workspace.sources` that does not set its own mode. */
 function withDefaultMaterialize(workspace: NormalizedWorkspaceOptions, materialize: WorkspaceMaterializeMode | undefined): NormalizedWorkspaceOptions {
   if (materialize === undefined) return workspace
   if (!workspaceMaterializeModes.has(materialize)) {
@@ -422,7 +418,6 @@ function withDefaultMaterialize(workspace: NormalizedWorkspaceOptions, materiali
   if (!workspace.sources) return workspace
   const sources: NonNullable<NormalizedWorkspaceOptions["sources"]> = {}
   for (const [key, source] of Object.entries(workspace.sources)) {
-    // A Source binding sets materialize without copying the Source definition.
     sources[key] = declaresMaterialize(source) ? source : { source, materialize }
   }
   return { ...workspace, sources }
@@ -546,11 +541,8 @@ export function isWorkspaceAgentOptions(value: unknown): value is WorkspaceAgent
   return typeof value === "object"
     && value !== null
     && "workspace" in value
-    // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
     && (typeof (value as { workspace?: unknown }).workspace === "string"
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       || (typeof (value as { workspace?: unknown }).workspace === "object"
-        // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
         && (value as { workspace?: unknown }).workspace !== null))
 }
 
@@ -560,11 +552,9 @@ function modelDriverInstructions<
 >(
   options: WorkspaceAgentOptions<TRuntimeConfig, Name>,
 ): AgentAdapterInstructions<TRuntimeConfig, Name> | undefined {
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
-  const driver = (asUnknownBoundary(options) as { driver?: unknown }).driver
+  const driver: unknown = options.driver
   if (typeof driver === "object" && driver !== null) {
     return "model" in driver
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       ? (driver as { instructions?: AgentAdapterInstructions<TRuntimeConfig, Name> }).instructions
       : undefined
   }
@@ -579,14 +569,11 @@ function shouldUseColocatedAgentInstructions<
     && workspaceAgentDriverKind(options) === "model"
 }
 
-/** A Provider Driver writes its own instructions into its working directory, so the Workspace needs no AGENTS.md copy. */
 function providerDriverHasInstructions<
   TRuntimeConfig extends AgentRuntimeConfig,
   Name extends WorkspaceName,
 >(options: WorkspaceAgentOptions<TRuntimeConfig, Name>): boolean {
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
-  if ((asUnknownBoundary(options) as { driver?: unknown }).driver === undefined) return false
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
+  if (options.driver === undefined) return false
   const driver = normalizeAgentDriver(options as AgentSettings<TRuntimeConfig>)
   return driver.kind === "provider" && driver.instructions !== undefined
 }
@@ -595,15 +582,13 @@ function usesProviderDriver<
   TRuntimeConfig extends AgentRuntimeConfig,
   Name extends WorkspaceName,
 >(options: WorkspaceAgentOptions<TRuntimeConfig, Name>): boolean {
-  // SAFETY: Only the presence of the driver option is read here; normalization validates it.
-  return (asUnknownBoundary(options) as { driver?: unknown }).driver !== undefined && workspaceAgentDriverKind(options) === "provider"
+  return options.driver !== undefined && workspaceAgentDriverKind(options) === "provider"
 }
 
 function workspaceAgentDriverKind<
   TRuntimeConfig extends AgentRuntimeConfig,
   Name extends WorkspaceName,
 >(options: WorkspaceAgentOptions<TRuntimeConfig, Name>): AgentDriverKind {
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
   return normalizeAgentDriver(options as AgentSettings<TRuntimeConfig>).kind
 }
 
@@ -615,7 +600,6 @@ function workspaceShellMetadataCommands(mode: AgentCapabilityMode, sourceRequest
 function capabilityMetadataTool(capability: NormalizedCapability, options: { driverKind?: AgentDriverKind, sourceRequests?: boolean } = {}): AgentInspectionToolDefinition | undefined {
   if (capability.id === "workspace-shell") {
     const mode = normalizeMode(capability.mode, "Workspace Shell")
-    // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
     const configuredCommands = (capability.metadata as { commands?: unknown } | undefined)?.commands
     if (options.driverKind === "provider" && configuredCommands === undefined) return undefined
     const allCommands = configuredCommands === "all"
@@ -672,7 +656,6 @@ function capabilityMetadataTool(capability: NormalizedCapability, options: { dri
   if (capability.id === "sandbox") {
     return {
       category: "execution",
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       commands: (capability.metadata as { commands?: string[] } | undefined)?.commands,
       description: "Run explicitly allowed executables in an isolated sandbox.",
       icon: "i-lucide-box",
@@ -712,10 +695,6 @@ function capabilityMetadataTools(
     .sort((left, right) => left.name.localeCompare(right.name))
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value)
-}
-
 function staticDriverExecutionAuthority(driver: { credentials?: unknown, gateway?: unknown, kind: AgentDriverKind }): ExecutionAuthority {
   if (driver.kind !== "provider") return noExecutionAuthority
   return normalizeExecutionAuthority({
@@ -745,7 +724,6 @@ function agentSettings<
   CALL_OPTIONS = unknown,
   TInvokerProfile extends AgentInvoker = AgentInvoker,
 >(definition: AgentInput<AgentRuntimeContext<TRuntimeConfig>, unknown, CALL_OPTIONS, TInvokerProfile>): AgentSettings<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile> | undefined {
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
   return (definition as { __vitehubAgentSettings?: AgentSettings<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile> }).__vitehubAgentSettings
 }
 
@@ -761,13 +739,11 @@ function modelProviderFromId(id: string | undefined): string | undefined {
   return provider && provider !== id ? provider : undefined
 }
 
-/** A model on the ChatGPT plan: an OpenAI model that the Connection's grant pays for. */
 function chatgptModelMetadata(id: string): AgentInspectionModelMetadata {
   if (isModelEmulationRequested()) return { gateway: emulatedGateway, id, provider: `${emulatedGateway}.responses` }
   return { id, provider: "openai", transport: "chatgpt" }
 }
 
-/** The model that `VITEHUB_MODELS=emulate` sends to the AI emulator, or undefined when the switch is off or the model cannot go there. */
 function emulatedModelMetadata(model: AgentModelInput | undefined, dynamic: boolean): AgentInspectionModelMetadata | undefined {
   if (!isModelEmulationRequested()) return
   if (model === undefined) return dynamic ? { dynamic: true, gateway: emulatedGateway } : undefined
@@ -822,7 +798,6 @@ function callSettingsMetadata(value: unknown): Record<string, AgentInspectionCon
   const entries = Object.entries(value)
     .flatMap(([key, setting]) => {
       const metadataValue = redactedConfigValue(key, setting)
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       return metadataValue === undefined ? [] : [[key, metadataValue] as const]
     })
   return entries.length ? Object.fromEntries(entries) : undefined
@@ -902,7 +877,6 @@ function capabilityInspectionMetadata(
     .map((capability) => {
       const metadata = inspectionMetadataValue(capability.metadata)
       return isRecord(metadata) && Object.keys(metadata).length
-        // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
         ? { id: capability.id, metadata: metadata as Record<string, AgentInspectionValue> }
         : { id: capability.id }
     })
@@ -973,10 +947,8 @@ function staticDriverMetadata<
   if (driver.kind === "model") {
     return {
       executionAuthority: noExecutionAuthority,
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       ...(driver.execution ? { execution: executionMetadata(driver.execution as never) } : {}),
       kind: "model",
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       model: driver.gateway
         ? chatgptModelMetadata(String(driver.model))
         : modelMetadata(typeof driver.model === "function" ? undefined : driver.model as AgentModelInput, typeof driver.model === "function"),
@@ -1008,7 +980,6 @@ async function resolvedDriverMetadata<
   if (driver.kind === "model" && driver.gateway) {
     return {
       executionAuthority: noExecutionAuthority,
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       ...(driver.execution ? { execution: executionMetadata(driver.execution as never) } : {}),
       kind: "model",
       model: chatgptModelMetadata(String(driver.model)),
@@ -1017,13 +988,10 @@ async function resolvedDriverMetadata<
   if (driver.kind === "model") {
     const dynamic = typeof driver.model === "function"
     const model = dynamic
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       ? await (driver.model as (context: AgentModelResolverContext<TRuntimeConfig, Name>) => AgentModelInput | Promise<AgentModelInput>)(context)
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       : driver.model as AgentModelInput
     return {
       executionAuthority: noExecutionAuthority,
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       ...(driver.execution ? { execution: executionMetadata(driver.execution as never) } : {}),
       kind: "model",
       model: modelMetadata(model, dynamic),
@@ -1046,12 +1014,23 @@ function staticConfigMetadata<TRuntimeConfig extends AgentRuntimeConfig = AgentR
 ): AgentInspectionConfigMetadata | undefined {
   const settings = agentSettings(definition)
   const driver = staticDriverMetadata(settings)
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
   const capacity = inspectAgentCapacity(definition as object)
   const uiMessageStream = typeof settings?.uiMessageStream === "function"
     ? undefined
     : settings?.uiMessageStream
-  return driver ? { driver: { ...driver, ...(capacity ? { capacity } : {}) }, ...(uiMessageStream ? { uiMessageStream } : {}) } : undefined
+  const channelDrivers = staticChannelDriverMetadata(definition)
+  return driver ? { ...(channelDrivers ? { channelDrivers } : {}), driver: { ...driver, ...(capacity ? { capacity } : {}) }, ...(uiMessageStream ? { uiMessageStream } : {}) } : undefined
+}
+
+function staticChannelDriverMetadata(definition: object): Record<string, AgentInspectionDriverMetadata> | undefined {
+  const found = channelDriverAgents(definition)
+  if (!found.length) return
+  return Object.fromEntries(found.flatMap(({ agent, channel }) => {
+    // SAFETY: The Agent for a Channel Driver is an Agent Definition, which holds its settings.
+    const metadata = staticDriverMetadata(agentSettings(agent as AgentInput<AgentRuntimeContext>))
+    const capacity = inspectAgentCapacity(agent)
+    return metadata ? [[channel, { ...metadata, ...(capacity ? { capacity } : {}) }]] : []
+  }))
 }
 
 async function resolvedUiMessageStreamProjection<
@@ -1075,10 +1054,10 @@ async function resolvedConfigMetadata<
   context: AgentModelResolverContext<TRuntimeConfig, Name> & AgentRunCallbackContext<TRuntimeConfig>,
 ): Promise<AgentInspectionConfigMetadata | undefined> {
   const driver = await resolvedDriverMetadata(agentSettings(definition), context)
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
   const capacity = inspectAgentCapacity(definition as object)
   const uiMessageStream = await resolvedUiMessageStreamProjection(definition, context)
-  return driver ? { driver: { ...driver, ...(capacity ? { capacity } : {}) }, ...(uiMessageStream ? { uiMessageStream } : {}) } : undefined
+  const channelDrivers = staticChannelDriverMetadata(definition)
+  return driver ? { ...(channelDrivers ? { channelDrivers } : {}), driver: { ...driver, ...(capacity ? { capacity } : {}) }, ...(uiMessageStream ? { uiMessageStream } : {}) } : undefined
 }
 
 function agentInspectionMetadata<
@@ -1145,14 +1124,12 @@ function workspaceMetadataFiles<
     const materialize = sourceMaterialize(source)
     const mountPath = sourceMountPath(source)
     return {
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       kind: "directory" as const,
       label: mountPath.split("/").filter(Boolean).at(-1) || source.key,
       materialize,
       materialized: materialize === "build",
       path: mountPath,
       source: source.key,
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       status: isPendingMaterialization(materialize) ? "lazy" as const : "ready" as const,
     }
   })
@@ -1166,7 +1143,6 @@ interface NodeBuiltinModuleMap {
 function getNodeBuiltin<TKey extends keyof NodeBuiltinModuleMap>(name: TKey): NodeBuiltinModuleMap[TKey] | undefined
 function getNodeBuiltin(name: string): unknown
 function getNodeBuiltin(name: string): unknown {
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
   const process = globalThis.process as { getBuiltinModule?: (name: string) => unknown } | undefined
   try {
     return process?.getBuiltinModule?.(name)
@@ -1205,7 +1181,6 @@ export async function resolveWorkspaceInstructionBindings(
     }
     if (binding && typeof binding === "object" && typeof binding.path === "string") {
       if (!workspace) throw agentDiagnostics.AGENT_R0887({ message: `[vitehub] Workspace instruction binding "${key}" requires Workspace access.` })
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       resolved[key] = await workspace.fs.readFile(binding.path as never)
       continue
     }
@@ -1220,7 +1195,6 @@ function localWorkspaceRoots<
 >(options: WorkspaceAgentOptions<TRuntimeConfig, Name>): string[] {
   const fs = getNodeBuiltin("node:fs")
   const path = getNodeBuiltin("node:path")
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
   const cwd = (globalThis.process as { cwd?: () => string } | undefined)?.cwd?.()
   if (!fs || !path || !cwd) return []
 
@@ -1362,8 +1336,7 @@ async function resolveWorkspaceMetadataFiles<Name extends WorkspaceName>(
     const snapshot = await readWorkspaceSourceMaterializationStatus(workspace, source)
     if (snapshot) sourceSnapshots.set(source.key, snapshot)
   }
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
-  markSourceTreeMetadata(root, asUnknownBoundary(options) as WorkspaceAgentOptions<AgentRuntimeConfig, WorkspaceName>, sourceSnapshots)
+  markSourceTreeMetadata(root, options, sourceSnapshots)
   propagateMaterializedDirectories(root)
   const rootSources = sources.filter(source => !sourceMountPath(source))
   const roots = await Promise.all(rootSources.map(async (rootSource) => {
@@ -1485,8 +1458,6 @@ function fillSynchronousInstructionSlot(template: string, content: string): stri
   let listContinuationIndent = 4
   let listActive = false
   return template.split("\n").map((line) => {
-    // Fenced blocks may occur inside block quotes; include the container
-    // prefix when classifying delimiters so static inspection matches Markdown.
     const marker = line.match(/^( {0,3}(?:> ?)*(?:(?:[-+*]|\d+[.)])[ \t]+)?)(`{3,}|~{3,})(.*)$/)
     if (marker) {
       const delimiter = marker[2]
@@ -1528,7 +1499,6 @@ function fillSynchronousInstructionSlot(template: string, content: string): stri
         index = end
         continue
       }
-      // A backslash-escaped backtick is ordinary text, not an inline-code delimiter.
       let backslashes = 0
       for (let cursor = index - 1; cursor >= 0 && line[cursor] === "\\"; cursor--) backslashes++
       if (backslashes % 2 === 1) {
@@ -1541,8 +1511,6 @@ function fillSynchronousInstructionSlot(template: string, content: string): stri
       const run = line.slice(start, index)
       const end = findInlineCodeClose(line, run, index)
       if (end < 0) {
-        // An unmatched backtick run is literal text in CommonMark; do not
-        // carry code-span state into subsequent lines.
         out += line.slice(start).replace(/\{\{\{\s*instructions\s*\}\}\}/g, content)
         break
       }
@@ -1553,7 +1521,6 @@ function fillSynchronousInstructionSlot(template: string, content: string): stri
   }).join("\n")
 }
 
-/** Find a backtick closing run with exactly the same length. */
 function findInlineCodeClose(line: string, run: string, from = 0): number {
   let index = from
   while (index < line.length) {
@@ -1616,13 +1583,15 @@ function readColocatedAgentInstructionsRaw<
   TRuntimeConfig extends AgentRuntimeConfig,
   Name extends WorkspaceName,
 >(options: WorkspaceAgentOptions<TRuntimeConfig, Name>): string | undefined {
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
   const embedded = workspaceDefinitionFromOptions(options).sources?.[colocatedAgentInstructionsSourceKey] as {
     content?: unknown
     source?: { content?: unknown }
   } | undefined
   const embeddedContent = embedded?.content ?? embedded?.source?.content
   if (typeof embeddedContent === "string" && embeddedContent.trim()) return embeddedContent.trim()
+
+  const workspace = normalizeWorkspaceOptions(options.workspace)
+  if (workspace.sourceRootDir === Reflect.get(workspace, projectSourceRootSymbol)) return undefined
 
   const fs = getNodeBuiltin("node:fs")
   const path = getNodeBuiltin("node:path")
@@ -1645,7 +1614,6 @@ export async function resolveWorkspaceAgentDefaultInstructions<
   if (!definition.sources || !(colocatedAgentInstructionsSourceKey in definition.sources)) return undefined
   let content: string | undefined
   try {
-    // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
     content = (await workspace.fs.readFile(colocatedAgentInstructionsWorkspacePath as never)).trim()
   }
   catch {}
@@ -1725,7 +1693,6 @@ function capabilityCoverageWarnings(
   coverage: ReturnType<typeof createInstructionCoverage>,
   capabilities: readonly AgentCapabilityDefinition[] | undefined,
 ): AgentInspectionWarning[] {
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
   return normalizeCapabilities(capabilities as AgentCapabilityDefinition[] | undefined)
     .filter(capability => capability.id !== "skills" && !capability.id.startsWith("skills."))
     .filter(capability => capability.instructionCoverage !== false)
@@ -1746,7 +1713,6 @@ function skillCoverageWarnings(
   coverage: ReturnType<typeof createInstructionCoverage>,
   capabilities: readonly AgentCapabilityDefinition[] | undefined,
 ): AgentInspectionWarning[] {
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
   return normalizeCapabilities(capabilities as AgentCapabilityDefinition[] | undefined)
     .filter(capability => capability.id === "skills" || capability.id.startsWith("skills."))
     .flatMap((capability) => {
@@ -1803,8 +1769,7 @@ async function createInspectionMetadataWorkspace<
     ...defaultsOverride,
   }
   if (!definition.__vitehubWorkspaceAgentOptions) return
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
-  const options = asUnknownBoundary(definition.__vitehubWorkspaceAgentOptions) as WorkspaceAgentOptions<TRuntimeConfig, Name>
+  const options = definition.__vitehubWorkspaceAgentOptions
   const workspaceName = workspaceNameFromOptions(options, defaults, defaultsOverride.runtime?.agentIdentity)
 
   const { createWorkspaceSourceResolutionFacade, hasWorkspaceSourceResolvers, useWorkspace } = await import("@vite-hub/workspace/runtime")
@@ -1847,7 +1812,6 @@ function createInspectionMetadataRuntime<
     capabilities: runtime.capabilities || {},
     memo: runtime.memo || ((_key, create) => create()),
     runtime: runtime.runtime || "unknown",
-    // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
     runtimeConfig: (runtime.runtimeConfig ?? {}) as TRuntimeConfig,
     waitUntil: runtime.waitUntil || (() => {}),
   }
@@ -1874,15 +1838,12 @@ async function resolveMetadataCapabilitySelection<
   const invocationContext: AgentInvocationContextStore = createAgentInvocationContextStore(input.context)
   const callbackContext = agentCallbackContext(runtime)
   const invoker = await resolveAgentInvoker(
-    // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
     settings.invoker as never,
     callbackContext,
     invocationContext,
-    // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
     input as never,
     runtime.run,
   )
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
   const driverKind = normalizeAgentDriver(settings as AgentSettings<TRuntimeConfig>).kind
   const capabilities = await resolveAgentCapabilityDefinitions(settings.capabilities, {
     ...agentInvocationCallbackContextValues(invocationContext),
@@ -1921,7 +1882,6 @@ async function resolveWorkspaceMetadataCapabilityContext<
   }
   const capabilities = await resolveAgentCapabilities({
     capabilities: capabilityDefinitions,
-    // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
     hooks: options.hooks as never,
   }, runtime, input, workspace, workspaceModeFromOptions(options), {
     context: invocationContext,
@@ -1991,7 +1951,6 @@ async function resolveNonWorkspaceAgentInspectionMetadata<
     const definedChannelInstructions = inspectMessageChannelInstructions(definition.channels)
     const capabilities = capabilityInspectionMetadataProjection(definition.capabilities)
     if (!definedChannelInstructions.length) {
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       return { ...capabilities, files: [], ...agentInspectionMetadata(definition as never), tools: [] }
     }
     const adapter = await definition.resolve(createInspectionMetadataRuntime(resolution))
@@ -2002,21 +1961,18 @@ async function resolveNonWorkspaceAgentInspectionMetadata<
       ...capabilities,
       files: [],
       ...(channelInstructions.length ? { instructions: channelInstructions } : {}),
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       ...agentInspectionMetadata(definition as never),
       tools: [],
     }
   }
   const channelInstructions = agentChannelMetadataInstructions(definition)
 
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
   const selection = await resolveMetadataCapabilitySelection(settings as never, resolution)
   validateAgentCapabilityComposition(selection.capabilities, {
     hasWorkspace: false,
   })
   const capabilities = await resolveAgentCapabilities({
     capabilities: selection.capabilities,
-    // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
     hooks: settings.hooks as never,
   }, selection.runtime, selection.input, undefined, "read", {
     context: selection.invocationContext,
@@ -2026,7 +1982,6 @@ async function resolveNonWorkspaceAgentInspectionMetadata<
     resolveTools: false,
   })
   return await withMetadataCapabilityCleanup(capabilities, async () => {
-    // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
     const context = {
       ...agentInvocationCallbackContextValues(selection.invocationContext),
       ...agentCallbackContext(selection.runtime),
@@ -2050,7 +2005,6 @@ async function resolveNonWorkspaceAgentInspectionMetadata<
       ...capabilityInspectionMetadataProjection(selection.capabilities),
       files: [],
       ...(channelInstructions.length ? { instructions: channelInstructions } : {}),
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       ...agentInspectionMetadata(definition as never),
       ...(config ? { config } : {}),
       tools: capabilityMetadataTools(selection.capabilities, { driverKind: selection.driverKind }),
@@ -2064,7 +2018,6 @@ export function createAgentInspectionMetadata<
 >(
   definition: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
 ): AgentInspectionMetadata {
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
   const workspaceDefinition = definition as Partial<WorkspaceAgentDefinition<TRuntimeConfig, Name>>
   const channelInstructions = agentChannelMetadataInstructions(definition)
   if (!workspaceDefinition.__vitehubWorkspaceAgent || !workspaceDefinition.__vitehubWorkspaceAgentOptions) {
@@ -2078,13 +2031,11 @@ export function createAgentInspectionMetadata<
     }
   }
 
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
-  const options = asUnknownBoundary(workspaceDefinition.__vitehubWorkspaceAgentOptions) as WorkspaceAgentOptions<TRuntimeConfig, Name>
+  const options = workspaceDefinition.__vitehubWorkspaceAgentOptions
   return {
     ...capabilityInspectionMetadataProjection(Array.isArray(options.capabilities) ? options.capabilities : undefined),
     files: workspaceMetadataFiles(options),
     instructions: [...workspaceMetadataInstructions(options), ...channelInstructions],
-    // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
     ...agentInspectionMetadata(workspaceDefinition as AgentDefinition<TRuntimeConfig>),
     tools: workspaceMetadataTools(options),
   }
@@ -2097,14 +2048,12 @@ export async function resolveAgentInspectionMetadata<
   definition: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
   defaultsOverride: AgentInspectionMetadataResolutionOptions<TRuntimeConfig, Name> = {},
 ): Promise<AgentInspectionMetadata> {
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
   const workspaceDefinition = definition as Partial<WorkspaceAgentDefinition<TRuntimeConfig, Name>>
   if (!workspaceDefinition.__vitehubWorkspaceAgent || !workspaceDefinition.__vitehubWorkspaceAgentOptions) {
     return await resolveNonWorkspaceAgentInspectionMetadata(definition, defaultsOverride)
   }
 
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
-  const workspaceOptions = asUnknownBoundary(workspaceDefinition.__vitehubWorkspaceAgentOptions) as WorkspaceAgentOptions<TRuntimeConfig, Name>
+  const workspaceOptions = workspaceDefinition.__vitehubWorkspaceAgentOptions
   const selection = await resolveMetadataCapabilitySelection(workspaceOptions, defaultsOverride)
   validateAgentCapabilityComposition(selection.capabilities, {
     hasWorkspace: true,
@@ -2115,31 +2064,24 @@ export async function resolveAgentInspectionMetadata<
     return createAgentInspectionMetadata(definition)
   }
   const capabilityContext = await resolveWorkspaceMetadataCapabilityContext(
-    // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
     metadataWorkspace.options as never,
-    // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
     metadataWorkspace.workspace as never,
     defaultsOverride,
-    // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
     selection as never,
   )
   return await withMetadataCapabilityCleanup(capabilityContext, async () => {
     const config = await resolvedConfigMetadata(
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       workspaceDefinition as AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
       capabilityContext.metadataContext,
     )
     const instructionMetadata = defaultsOverride.resolveSources === false
       ? await staticWorkspaceMetadataInstructions(
-          // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
           capabilityContext.options as never,
           capabilityContext.definition,
           capabilityContext.metadataContext.context,
         )
       : await resolveWorkspaceMetadataInstructions(
-          // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
           capabilityContext.options as never,
-          // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
           capabilityContext.workspace as never,
           defaultsOverride,
           capabilityContext.definition,
@@ -2147,25 +2089,18 @@ export async function resolveAgentInspectionMetadata<
         )
 
     return {
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       ...capabilityInspectionMetadataProjection(capabilityContext.options.capabilities as AgentCapabilityDefinition[]),
       files: defaultsOverride.resolveSources === false
-        // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
         ? workspaceMetadataFiles(capabilityContext.options as never, capabilityContext.metadataContext.context)
-        // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
         : await resolveWorkspaceMetadataFiles(capabilityContext.options as never, capabilityContext.workspace as never),
       instructions: [
         ...instructionMetadata.instructions,
-        // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
         ...agentChannelMetadataInstructions(workspaceDefinition as AgentInput<AgentRuntimeContext<TRuntimeConfig>>),
       ],
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       ...agentInspectionMetadata(workspaceDefinition as AgentDefinition<TRuntimeConfig>),
       ...(config ? { config } : {}),
       tools: defaultsOverride.resolveSources === false
-        // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
         ? workspaceMetadataTools(capabilityContext.options as never)
-        // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
         : await resolveWorkspaceMetadataTools(capabilityContext.options as never, capabilityContext.workspace as never),
       ...(instructionMetadata.warnings.length ? { warnings: instructionMetadata.warnings } : {}),
     }
@@ -2179,15 +2114,13 @@ export async function materializeAgentInspectionSourceMetadata<
   definition: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
   options: AgentInspectionSourceMaterializationOptions<TRuntimeConfig, Name> = {},
 ): Promise<AgentInspectionMetadata> {
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
   const workspaceDefinition = definition as Partial<WorkspaceAgentDefinition<TRuntimeConfig, Name>>
   if (!workspaceDefinition.__vitehubWorkspaceAgent || !workspaceDefinition.__vitehubWorkspaceAgentOptions) {
     return await resolveNonWorkspaceAgentInspectionMetadata(definition, options)
   }
 
   const resolution = { ...options, resolveSources: true }
-  // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
-  const workspaceOptions = asUnknownBoundary(workspaceDefinition.__vitehubWorkspaceAgentOptions) as WorkspaceAgentOptions<TRuntimeConfig, Name>
+  const workspaceOptions = workspaceDefinition.__vitehubWorkspaceAgentOptions
   const selection = await resolveMetadataCapabilitySelection(workspaceOptions, resolution)
   validateAgentCapabilityComposition(selection.capabilities, {
     hasWorkspace: true,
@@ -2198,12 +2131,9 @@ export async function materializeAgentInspectionSourceMetadata<
     return createAgentInspectionMetadata(definition)
   }
   const capabilityContext = await resolveWorkspaceMetadataCapabilityContext(
-    // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
     metadataWorkspace.options as never,
-    // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
     metadataWorkspace.workspace as never,
     resolution,
-    // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
     selection as never,
   )
   return await withMetadataCapabilityCleanup(capabilityContext, async () => {
@@ -2226,14 +2156,11 @@ export async function materializeAgentInspectionSourceMetadata<
       await capabilityContext.workspace.fs.materializeSources?.(materializeOptions)
     }
     const config = await resolvedConfigMetadata(
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       workspaceDefinition as AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
       capabilityContext.metadataContext,
     )
     const instructionMetadata = await resolveWorkspaceMetadataInstructions(
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       capabilityContext.options as never,
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       capabilityContext.workspace as never,
       options,
       capabilityContext.definition,
@@ -2241,19 +2168,14 @@ export async function materializeAgentInspectionSourceMetadata<
     )
 
     return {
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       ...capabilityInspectionMetadataProjection(capabilityContext.options.capabilities as AgentCapabilityDefinition[]),
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       files: await resolveWorkspaceMetadataFiles(capabilityContext.options as never, capabilityContext.workspace as never),
       instructions: [
         ...instructionMetadata.instructions,
-        // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
         ...agentChannelMetadataInstructions(workspaceDefinition as AgentInput<AgentRuntimeContext<TRuntimeConfig>>),
       ],
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       ...agentInspectionMetadata(workspaceDefinition as AgentDefinition<TRuntimeConfig>),
       ...(config ? { config } : {}),
-      // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
       tools: await resolveWorkspaceMetadataTools(capabilityContext.options as never, capabilityContext.workspace as never),
       ...(instructionMetadata.warnings.length ? { warnings: instructionMetadata.warnings } : {}),
     }

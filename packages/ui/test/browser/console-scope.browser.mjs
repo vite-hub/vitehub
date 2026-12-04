@@ -1,4 +1,3 @@
-// Run from packages/ui: node --test test/browser/console-scope.browser.mjs
 import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
@@ -11,7 +10,6 @@ import { createServer } from "vite"
 import { inlineWebCss, scopeStyles } from "../../../kit/scripts/styles.ts"
 import { registrySourceStyles } from "../../registry/source-styles.ts"
 
-// Load the real Console stylesheet, without adding tokens.css to the fixture.
 const root = fileURLToPath(new URL("../../../../", import.meta.url))
 const kit = new URL("../../../kit/", import.meta.url)
 const cache = new URL("node_modules/.cache/console-scope/", kit)
@@ -22,8 +20,6 @@ writeFileSync(scoped, scopeStyles(inlineWebCss(
   readFileSync(new URL("src/styles/default.css", kit), "utf8"),
   readFileSync(require.resolve("@ui-sdk/core/web.css"), "utf8"),
 )))
-// ui-sdk puts its own <style> with a \`ui-sdk\` layer first in <head> when a part mounts, such as the Console toaster. The
-// style comes before the Console stylesheet, as in the Console.
 const html = `<html><head><style id="ui-sdk-popover-reset">@layer ui-sdk { :where([data-slot="toast-region"][popover]) { margin: 0 } }</style>
 <script type="module">import '/packages/vite-hub/src/console/runtime/client/styles.css'</script></head>
 <body><button id="outside">Nuxt UI host</button><section class="ui-sdk">
@@ -70,7 +66,6 @@ for (const mode of ["light", "dark"]) {
           input: style("input").borderTopColor,
           inputToken: style("input").getPropertyValue("--ui-input").trim(),
           popup: style("popup").backgroundColor,
-          // Preflight sets the padding to 0. The kit's button padding must win.
           padding: style("solid").paddingInlineStart,
           shadow: style("popup").boxShadow,
           outsideRadius: style("outside").getPropertyValue("--ui-radius").trim(),

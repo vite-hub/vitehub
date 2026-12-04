@@ -9,7 +9,6 @@ const timestampFields = {
 }
 const reference = v.object({
   sha: v.optional(v.string()), ref: v.optional(v.string()),
-  // Keep owner and default_branch: stack and merge decisions read them.
   repo: v.nullish(v.looseObject({ full_name: v.string(), default_branch: v.optional(v.string()), owner: v.nullish(v.looseObject({ login: v.optional(v.string()) })) })),
 })
 const pullRequestSchema = v.looseObject({
@@ -64,12 +63,10 @@ const evidenceSchema = v.looseObject({
   head_sha: v.optional(v.string()), sha: v.optional(v.string()), context: v.optional(v.string()),
   description: v.nullish(v.string()), details_url: v.nullish(v.string()), target_url: v.nullish(v.string()),
   performed_via_github_app: v.nullish(v.looseObject({ id: v.number() })),
-  // Required checks can bind a context to an app ID.
   app: v.nullish(v.looseObject({ slug: v.optional(v.string()), id: v.optional(v.number()) })),
   output: v.optional(v.object({ summary: v.nullish(v.string()), text: v.nullish(v.string()) })),
   pull_requests: v.optional(v.array(v.object({ number: v.pipe(v.number(), v.integer(), v.minValue(1)) }))),
   commit_id: v.optional(v.string()), original_commit_id: v.optional(v.string()),
-  // A GraphQL review names its commit by `oid`. A status delivery carries the REST commit, with `sha` and no `oid`.
   commit: v.nullish(v.looseObject({ oid: v.optional(v.string()) })),
   pull_request_review_id: v.optional(v.number()), in_reply_to_id: v.optional(v.number()),
   path: v.optional(v.string()), line: v.nullish(v.number()), original_line: v.nullish(v.number()),
@@ -109,6 +106,7 @@ const deliverySchema = v.looseObject({
   ...evidenceSchema.entries,
   repository: v.optional(v.object({ full_name: v.string() })), action: v.optional(v.string()), sender: actor,
   pull_request: v.optional(pullRequestSchema),
+  changes: v.optional(v.object({ title: v.optional(v.unknown()), body: v.optional(v.unknown()) })),
   issue: v.optional(v.object({ number: v.pipe(v.number(), v.integer(), v.minValue(1)), pull_request: v.optional(v.unknown()) })),
   comment: v.optional(evidenceSchema), review: v.optional(evidenceSchema), thread: v.optional(threadSchema),
   check_run: v.optional(evidenceSchema), check_suite: v.optional(evidenceSchema), workflow_run: v.optional(evidenceSchema),
@@ -117,6 +115,7 @@ const deliverySchema = v.looseObject({
 export interface GitHubDelivery extends GitHubEvidence {
   repository?: { full_name: string }; action?: string; sender?: GitHubActor | null
   pull_request?: GitHubPullRequestRecord; issue?: { number: number; pull_request?: unknown }
+  changes?: { title?: unknown; body?: unknown }
   comment?: GitHubEvidence; review?: GitHubEvidence; thread?: GitHubReviewThread
   check_run?: GitHubEvidence; check_suite?: GitHubEvidence; workflow_run?: GitHubEvidence; ref?: string; after?: string
 }

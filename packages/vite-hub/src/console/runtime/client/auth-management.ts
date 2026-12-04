@@ -42,7 +42,6 @@ export async function readAuthConsole<K extends keyof AuthResults>(
     { ...query, ...activity, ...(id === undefined ? {} : { id }) },
     signal ? { signal } : {},
   );
-  // The owner and the synthetic fixture share this response contract. Only the selected operation determines its type.
   return value as AuthResults[K];
 }
 /**

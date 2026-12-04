@@ -17,7 +17,6 @@ export interface AgentInvocationScope {
 
 const storageKey = Symbol.for("vitehub.agent.invocation-scope")
 const runtimeGlobal = globalThis as typeof globalThis & Record<symbol, unknown>
-// One store per process, so that two copies of the package see the same scope.
 // SAFETY: Only this module writes the global slot, always with this storage type.
 const storage = (runtimeGlobal[storageKey] ||= new AsyncLocalStorage<AgentInvocationScope>()) as AsyncLocalStorage<AgentInvocationScope>
 

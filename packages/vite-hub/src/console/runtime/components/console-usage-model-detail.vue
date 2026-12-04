@@ -24,7 +24,6 @@ import ConsoleStatGrid from "./console-stat-grid.vue";
 import Icon from "./console-icon.vue";
 
 const props = defineProps<{
-  /** Period totals decide whether a period without this model is zero or unavailable. */
   buckets: Array<ConsoleUsageEvidence & { models: ConsoleUsageModelTotals[]; start: string }>;
   costSupported: boolean;
   from: string;
@@ -36,9 +35,7 @@ const props = defineProps<{
 }>();
 
 const priced = computed(() => props.costSupported && props.model.pricedInvocations > 0);
-// A model without recorded cost has an unknown cost, not a zero cost, so its trend shows tokens.
 const chartMetric = computed<ConsoleUsageMetric>(() => (props.metric === "cost" && !priced.value ? "tokens" : props.metric));
-// Without a recorded cost, the share also follows tokens.
 const share = computed(() => consoleUsageModelShare(props.model, props.totals, chartMetric.value));
 const segments = computed(() => consoleUsageTokenSegments(props.model));
 const perMillion = computed(() => consoleUsageCostPerMillionTokens(props.model));

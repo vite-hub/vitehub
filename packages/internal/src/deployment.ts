@@ -181,8 +181,6 @@ export function hostFromNitroPreset(value?: string | null): ViteHubHost | undefi
   if (normalized.startsWith("vercel")) return "vercel"
 }
 
-// The variables that std-env reads to detect the provider, the same detection that Nitro uses without a preset.
-// Cloudflare Pages (`CF_PAGES`) is not here: ViteHub's Cloudflare host builds a Worker.
 export const providerHosts: ReadonlyArray<readonly [string, ViteHubHost]> = [
   ["WORKERS_CI", "cloudflare"],
   ["NETLIFY", "netlify"],

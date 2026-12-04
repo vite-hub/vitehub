@@ -9,13 +9,6 @@ import { diagnosticPages, diagnosticsFolder } from "./pages.ts"
 
 import type { DiagnosticGuide } from "./pages.ts"
 
-/**
- * Writes one page for each diagnostic code of the package catalogs into `content/docs/<section>/diagnostics/`, with an
- * Overview that opens a sidebar panel, and `content/docs/reference/diagnostics.md`. Git ignores these files. A guide in
- * `docs/diagnostics/<CODE>.md` replaces the generated body of its code and makes the page indexed.
- *
- * It runs before `@vite-hub/docs` reads the content folder, so the pages are part of the manifest.
- */
 export default defineNuxtModule({
   meta: { name: "vitehub-diagnostics" },
   setup(_options, nuxt) {
@@ -28,15 +21,11 @@ export default defineNuxtModule({
 })
 
 export interface WriteDiagnosticPagesOptions {
-  /** Repository root, with the `packages/` folder. */
   root: string
-  /** The docs content folder. */
   content: string
-  /** Folder of the hand-written guides. */
   guides: string
 }
 
-/** Writes the pages that changed and removes the pages of removed codes. Unchanged files keep their time, so the dev server does not restart. */
 export function writeDiagnosticPages(options: WriteDiagnosticPagesOptions): { pages: number, changed: number } {
   const docs = join(options.content, "docs")
   const sections = readdirSync(docs, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name)
@@ -66,7 +55,6 @@ export function writeDiagnosticPages(options: WriteDiagnosticPagesOptions): { pa
     writeFileSync(target, source)
     changed++
   }
-  // The diagnostics folders hold generated pages only.
   for (const section of sections) {
     const folder = join(docs, section, diagnosticsFolder)
     if (!existsSync(folder)) continue

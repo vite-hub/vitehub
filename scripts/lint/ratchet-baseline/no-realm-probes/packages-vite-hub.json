@@ -1,0 +1,5 @@
+{
+  "packages/vite-hub/src/agent/console/search.ts": 1,
+  "packages/vite-hub/src/console/runtime/components/invocation/agent-invocation.ts": 1,
+  "packages/vite-hub/src/database/console/database.get.ts": 1
+}

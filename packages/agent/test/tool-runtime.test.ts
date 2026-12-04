@@ -26,7 +26,6 @@ describe("tool execution budgets", () => {
       name: "shell",
       execute,
     }
-    // A caller-provided metadata field must not bypass the budget wrapper.
     const spoofed = { ...tool, metadata: { vitehubExecutionBudget: "handled" } }
     const tools = withAgentToolExecutionBudget({ shell: spoofed }, budget)
 
@@ -52,7 +51,6 @@ describe("tool execution budgets", () => {
   it("does not reuse ownership across different budgets", async () => {
     const ownedBudget = createExecutionBudget({ maxToolCalls: 10 })
     const activeBudget = createExecutionBudget({ maxToolCalls: 1 })
-    // A budget-owned executor charges its own budget, or the active budget that a reusing Invocation passes.
     const tool = {
       name: "shell",
       execute: vi.fn(async (_input: unknown, context?: AgentToolExecutionContext & { [executionBudgetOverride]?: typeof activeBudget }) => {

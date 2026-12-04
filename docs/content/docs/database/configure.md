@@ -28,7 +28,7 @@ export default defineDatabase({
 - `schema` can be a literal, an imported object, a namespace import, or a spread. Migrations cover every table and view in it.
 - The schema keys `schema`, `relations`, and `default` are reserved.
 - Vite and Nuxt aliases work, through `.vitehub/database/tsconfig.json` for drizzle-kit. If an import still fails, dev and builds warn and read a literal `schema`, but `generate` fails, so it never drops a table.
-- Legacy `config.ts` files fail with `DATABASE_LEGACY_CONFIG_FILE`. The [`define-forms` codemod](/docs/codemods/upgrade-vitehub#define-forms) moves them.
+- Legacy `config.ts` files fail with `DATABASE_LEGACY_CONFIG_FILE`. Move each one to `server/databases/<name>.ts` or `server/databases/<name>/index.ts`.
 
 ### Query related tables
 
@@ -63,7 +63,7 @@ export default defineDatabase({
 
 ```ts [server/api/users.get.ts]
 import { useDatabase } from 'vite-hub/database'
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 
 export default defineEventHandler(() => {
   const { db } = useDatabase('blog')
@@ -131,7 +131,7 @@ export default defineDatabase({
 Query it by name:
 
 ```ts [server/api/events.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useDatabase } from 'vite-hub/database'
 
 export default defineEventHandler(() => {

@@ -7,8 +7,6 @@ function attributesOf(source: string): Record<string, string> {
   return Object.fromEntries([...source.matchAll(/([\w:-]+)="([^"]*)"/g)].map(([, key, value]) => [key!, value!]));
 }
 
-// The icons are drawn from elements, never from markup, so a flat list of shapes is all that they need. A Lucide icon
-// with several shapes wraps them in one `<g>` that holds the stroke, so each shape takes the attributes of the group.
 export function iconShapes(name: string, body: string): Array<[string, Record<string, string>]> {
   const group = /^<g((?:\s+[\w:-]+="[^"]*")*)>(.*)<\/g>$/s.exec(body);
   const shared = group ? attributesOf(group[1]!) : {};

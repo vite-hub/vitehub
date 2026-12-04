@@ -1,8 +1,9 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { type ActionBinding, getByPath, type PropResolutionContext, type RepeatStatePath, resolveElementProps, resolveRepeatStatePath, type Spec, type UIElement } from "@json-render/core"
 import { schema } from "@json-render/vue/schema"
 import { formFields, toChatModal, toElicitation } from "@vite-hub/forms"
 
-import { type Catalog, type CatalogEntry, type CatalogSurface, isRecord, propsJsonSchema, surfaceEntries } from "./define.ts"
+import { type Catalog, type CatalogEntry, type CatalogSurface, propsJsonSchema, surfaceEntries } from "./define.ts"
 import { asyncProps, type CatalogDiagnostic, diagnostic, pointerSegment } from "./diagnostics.ts"
 import { viteHubCatalog } from "./entries.ts"
 
@@ -47,7 +48,6 @@ export type SpecValidation
 
 const specKeys = new Set(["version", "root", "elements", "state"])
 const elementKeys = new Set(["type", "props", "children", "on", "repeat", "visible"])
-// Continuations can dispatch handlers outside specActions; specs bind standalone actions only.
 const bindingKeys = new Set(["action", "params", "confirm", "preventDefault"])
 /** The actions a spec may bind: the Agent event, and json-render's own state actions. */
 export const specActions: readonly string[] = [agentEventAction, ...(schema.builtInActions ?? []).map(action => action.name)]
@@ -90,7 +90,6 @@ export function formProblem(source: FormSource, surface: CatalogSurface): string
   }
   catch (error) {
     if (!(error instanceof Error)) return String(error)
-    // Keep the code of `@vite-hub/forms`, such as FORMS_FIELD_NOT_DRAWABLE, so the Agent can look it up.
     const code = "code" in error && typeof error.code === "string" ? error.code : undefined
     return code ? `${code}: ${error.message}` : error.message
   }
@@ -171,11 +170,6 @@ function checkElement(id: string, value: unknown, elements: Record<string, unkno
   }
 }
 
-/**
- * Walks the tree from the root once. It reports cycles, depth, and an element that appears in `children` more than once,
- * each problem once. Each element is visited at most once, so a spec that repeats a subtree cannot make the walk grow
- * past the number of elements.
- */
 function checkTree(root: string, elements: Record<string, unknown>, out: CatalogDiagnostic[]): void {
   const reported = new Set<string>()
   const visited = new Set<string>([root])
@@ -210,10 +204,6 @@ function checkTree(root: string, elements: Record<string, unknown>, out: Catalog
   visit(root, [root])
 }
 
-/**
- * Checks the props of each element after its expressions resolve, as the renderer shows them: once for each item of a
- * `repeat` list, and once with the spec's state for an element that no repeat holds. Runs only on a sound tree.
- */
 function checkProps(spec: CatalogSpec, catalog: Catalog, out: CatalogDiagnostic[]): void {
   const seen = new Set<string>()
   const check = (id: string, context: PropResolutionContext) => {

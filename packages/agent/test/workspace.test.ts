@@ -27,12 +27,10 @@ const resolveWorkspaceAutoCommit = vi.fn()
 const workspaceSourceRequestDescriptorPath = vi.fn((source: string) => `.vitehub/sources/${source}.json`)
 const tempRoots: string[] = []
 function writableWorkspaceFixture(value: object): WritableWorkspaceFacade {
-  // SAFETY: Test fixtures deliberately implement only the contract exercised by each test.
   return value as WritableWorkspaceFacade
 }
 
 function readonlyWorkspaceTestFixture(value: object): ReadonlyWorkspaceFacade {
-  // SAFETY: Test fixtures deliberately implement only the contract exercised by each test.
   return value as ReadonlyWorkspaceFacade
 }
 
@@ -62,7 +60,6 @@ vi.mock("ai", async importOriginal => ({ createGateway: (await importOriginal<ty
   jsonSchema,
   isStepCount: vi.fn(count => ({ count })),
   Output: { object: vi.fn(({ schema }) => ({ schema })) },
-  // This SDK double executes fixture responses without invoking a language model.
   wrapLanguageModel: ({ model }: { model: unknown }) => model,
   ToolLoopAgent: class {
     constructor(public settings: Record<string, unknown>) {

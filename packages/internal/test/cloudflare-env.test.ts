@@ -21,7 +21,6 @@ describe("Cloudflare environment context", () => {
     expect(getActiveCloudflareEnv()).toBe(request)
     installCloudflareRequestEnv({}, fallback)
     expect(getActiveCloudflareEnv()).toBe(fallback)
-    // A Node dev runner gives no env.
     installCloudflareRequestEnv({ req: { runtime: { name: "node" } } })
     expect(getActiveCloudflareEnv()).toBe(fallback)
   })
@@ -35,7 +34,6 @@ describe("Cloudflare environment context", () => {
   })
 
   it("keeps the host bindings when the env reads globalThis.__env__", () => {
-    // The shape of unenv's env proxy, which Nitro's Cloudflare dev server exports as `cloudflare:workers` env.
     const scope = globalThis as { __env__?: Record<PropertyKey, unknown> }
     const workersEnv = new Proxy({}, {
       get: (_, key) => scope.__env__?.[key],
@@ -48,7 +46,6 @@ describe("Cloudflare environment context", () => {
     const bindings = { BUCKET: "dev-bucket" }
     scope.__env__ = bindings
 
-    // Generated plugins may run in any order, and each installs the module env.
     setActiveCloudflareEnv(workersEnv)
     setActiveCloudflareEnv(workersEnv)
 

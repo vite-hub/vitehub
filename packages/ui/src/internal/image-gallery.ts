@@ -12,10 +12,8 @@ export interface GalleryImage {
   src: string;
 }
 
-// A message shows up to four tiles. The fourth says how many more there are, and the preview steps through all of them.
 const tileCount = 4;
 
-/** The box of `width` by `height` that covers `box`, centered on it: the picture with the shape it has full size. */
 function cover(box: DOMRect, width: number, height: number): TravelBox {
   if (!width || !height || !box.width || !box.height) return box;
   const scale = Math.max(box.width / width, box.height / height);
@@ -56,7 +54,6 @@ export const ImageGallery = defineComponent({
       if (props.images.some((image) => image.key === key && image.src === src)) failed.value.set(key, src);
     };
 
-    // The picture lays out full size first, then travels from its tile. It waits for its size when it isn't loaded yet.
     async function flyIn(index: number) {
       await nextTick();
       const image = picture.value;
@@ -107,7 +104,6 @@ export const ImageGallery = defineComponent({
             "button",
             {
               "aria-label": `Preview ${image.name}`,
-              // The tile of the open picture is empty, because the picture is out of it.
               "data-open": current.value !== null && Math.min(current.value, tileCount - 1) === index ? "true" : undefined,
               "data-slot": "comment-reply-image",
               key: image.key,
@@ -149,7 +145,6 @@ export const ImageGallery = defineComponent({
             },
           },
           {
-            // The arrow keys step through the pictures of the message wherever the focus is in the preview.
             content: () => h("div", {
               class: "vh-image-gallery__body",
               ref: body,

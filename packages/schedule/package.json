@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/schedule",
-  "version": "0.6.1",
+  "version": "0.8.0",
   "description": "Schedule primitives and definition discovery for ViteHub.",
   "keywords": [
     "cloudflare",
@@ -92,6 +92,7 @@
     "@vite-hub/internal": "workspace:*",
     "@vite-hub/kv": "workspace:*",
     "esbuild": "catalog:tooling",
+    "fast-check": "catalog:tooling",
     "nitro": "catalog:unjs",
     "postgres": "catalog:database",
     "publint": "catalog:tooling",

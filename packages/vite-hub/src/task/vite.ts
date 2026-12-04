@@ -24,10 +24,6 @@ interface TaskViteConfig {
   [VITEHUB_SERVER_DIRS]?: string[]
 }
 
-/**
- * Enables Nitro tasks for the discovered `server/tasks` files. The app keeps control: `nitro.experimental.tasks: false`
- * turns tasks off, and a task that `nitro.tasks` already declares keeps its handler and description.
- */
 function addNitroTasks(value: unknown, definitions: ReturnType<typeof discoverTaskDefinitions>): Record<string, unknown> | undefined {
   const nitro = isRecord(value) ? { ...value } : {}
   const experimental = isRecord(nitro.experimental) ? nitro.experimental : {}
@@ -67,7 +63,6 @@ export function viteHubTaskPlugin(): Plugin & { vitehub: ViteHubInspectionPlugin
     async config(config) {
       // SAFETY: Vite passes the mutable user config object, which ViteHub hosts augment through shared symbols.
       const viteConfig = config as TaskViteConfig
-      // Nuxt runs its own Nitro, which scans `server/tasks` itself.
       if (viteConfig[VITEHUB_NITRO_CONFIG_CONTEXT]) return
       const viteRoot = resolve(viteConfig.root || process.cwd())
       projectRoot = resolveViteHubProjectRoot(viteRoot)
@@ -77,7 +72,6 @@ export function viteHubTaskPlugin(): Plugin & { vitehub: ViteHubInspectionPlugin
       viteConfig.nitro = taskConfig ? await addNitroTaskRegistry(taskConfig, projectRoot) : viteConfig.nitro
     },
     vitehub: {
-      // The app imports the operations through `vite-hub`. Without tasks there is nothing to list or run.
       operations: () => active
         ? [{ export: "taskOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).taskOperations, module: ownModule(import.meta.url, "task/operations") }]
         : [],

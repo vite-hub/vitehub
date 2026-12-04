@@ -2,10 +2,6 @@ import { defineEventHandler, getRequestURL, redirect } from "h3";
 
 const canonicalOrigin = "https://vitehub.dev";
 
-/**
- * Returns the canonical location for a duplicate page URL, or nothing when the URL is canonical.
- * `www.vitehub.dev` moves to the apex host, and a trailing slash is removed.
- */
 export function getCanonicalRedirect(input: { method: string, url: URL }) {
   if (input.method !== "GET" && input.method !== "HEAD") return;
 
@@ -17,7 +13,6 @@ export function getCanonicalRedirect(input: { method: string, url: URL }) {
   return isWww ? `${canonicalOrigin}${location}` : location;
 }
 
-// Runs before `static-assets.ts`, so prerendered pages also redirect.
 export default defineEventHandler((event) => {
   const location = getCanonicalRedirect({ method: event.method, url: getRequestURL(event) });
   if (location) return redirect(location, 301);

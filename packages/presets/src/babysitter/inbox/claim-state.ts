@@ -51,18 +51,14 @@ export function createClaimStopCheck(
     const observed = await readCurrent()
     const reason = claimStopReason(claim, observed, acceptedSelfHead, now())
     if (reason !== 'Pull request head changed.') return reason
-    // A previous proof must not authorize rollback to the original claim head.
     if (acceptedSelfHead && observed?.pr?.head?.sha === claim.snapshot.pr?.head?.sha) return reason
     let providerHead: string | undefined
     try { providerHead = await readProviderHead() }
     catch { return claimStopReason(claim, await readCurrent(), acceptedSelfHead, now()) }
-    // A closed PR, lease loss, or another push may arrive during Git I/O.
     const current = await readCurrent()
     const latestReason = claimStopReason(claim, current, acceptedSelfHead, now())
     if (latestReason !== 'Pull request head changed.') return latestReason
     if (!providerHead || current?.pr?.head?.sha !== providerHead) return latestReason
-    // Persist this proof for the lifetime of the pass so provider cleanup
-    // cannot turn a verified self-push into a spurious cancellation.
     acceptedSelfHead = providerHead
     return undefined
   }

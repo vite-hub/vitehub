@@ -100,7 +100,6 @@ describe("primitive rail expansion", () => {
     expect(rail.attributes("data-expanded")).toBe("");
     await items[0]!.trigger("click");
     expect(rail.attributes("data-expanded")).toBeUndefined();
-    // The pointer rests on the rail and moves to another item: the rail stays closed.
     await items[1]!.trigger("pointermove");
     await vi.advanceTimersByTimeAsync(500);
     expect(rail.attributes("data-expanded")).toBeUndefined();
@@ -114,12 +113,10 @@ describe("primitive rail expansion", () => {
   it("closes after Enter on a focused item and opens again when keyboard focus moves on", async () => {
     const rail = mountRail();
     const items = rail.findAll("button");
-    // Keyboard focus is visible, and the items are no menu triggers.
     for (const item of items) vi.spyOn(item.element, "matches").mockImplementation(selector => selector !== "[aria-haspopup]");
     items[0]!.element.focus();
     await nextTick();
     expect(rail.attributes("data-expanded")).toBe("");
-    // A button activated with Enter dispatches a click.
     await items[0]!.trigger("click");
     expect(rail.attributes("data-expanded")).toBeUndefined();
     items[1]!.element.focus();

@@ -46,11 +46,6 @@ export async function createSimulatedChatAdapter(kind: string): Promise<Adapter>
   adapter.decodeThreadId = threadId => decode(threadId.startsWith(prefix) ? `web:${threadId.slice(prefix.length)}` : threadId)
   adapter.encodeThreadId = data => `${prefix}${encode(data).slice("web:".length)}`
 
-  // The web adapter keeps the request of a reply in an AsyncLocalStorage. A StackBlitz WebContainer loses that store
-  // after the first `await` (https://github.com/stackblitz/webcontainer-core/issues/1169), so `postMessage()` and
-  // `stream()` would not find the request. Take a snapshot of the
-  // request context when the adapter gives the message to Chat. Bind it to that message's adapter, so overlapping
-  // requests for the same conversation cannot overwrite each other's context. The Invocation owns its lifetime.
   const initialize = adapter.initialize.bind(adapter)
   adapter.initialize = chat => initialize(new Proxy(chat, {
     get: (target, key) => key !== "processMessage" ? Reflect.get(target, key) : (...args: Parameters<ChatInstance["processMessage"]>) => {

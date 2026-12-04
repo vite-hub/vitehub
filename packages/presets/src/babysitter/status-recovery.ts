@@ -62,8 +62,6 @@ export function createBabysitterStatusRecovery(options: {
           if (!owned) controller.abort(new DOMException("Status delivery ownership lost.", "AbortError"));
         }).catch(failure => { controller.abort(failure); }).finally(() => { renewing = undefined; });
       }, Math.floor(deliveryLeaseMs / 3));
-      // Abort requests cancellation. Ownership stays held until the real external
-      // write settles, because a timeout cannot prove that its side effect stopped.
       await publish!(pending, controller.signal);
       await stopTimers();
       controller.signal.throwIfAborted();
@@ -85,8 +83,6 @@ export function createBabysitterStatusRecovery(options: {
   return {
     async flush(): Promise<void> {
       if (!publish) return;
-      // Serialize selection only. A stalled publisher occupies one slot while
-      // unrelated saved statuses can use the other four.
       const batch = selecting.then(async () => {
         const available = 5 - active.size;
         if (available > 0) {
@@ -98,7 +94,6 @@ export function createBabysitterStatusRecovery(options: {
         return [...active];
       });
       selecting = batch.then(() => {}, () => {});
-      // Drain must wait for every actual write, even if another delivery failed.
       const outcomes = await Promise.allSettled(await batch);
       for (const outcome of outcomes) if (outcome.status === "rejected") throw outcome.reason;
     },
@@ -108,8 +103,6 @@ export function createBabysitterStatusRecovery(options: {
       }
     },
     async recover(signal?: AbortSignal): Promise<void> {
-      // A legacy host can finish its claim after this host's first scan.
-      // The durable acknowledgement prevents repeat publication.
       await inbox.backfillStatusDeliveries(signal);
       signal?.throwIfAborted();
       for (const snapshot of await inbox.waitsToEvaluate(true, true)) {

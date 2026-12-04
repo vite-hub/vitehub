@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Snapshot } from "../src/babysitter/inbox/store.ts";
-import { approvedIfOutside, directMergeReadiness, feedbackFingerprints, headChecksUnreported, liveMergeReadiness, matchesMergeReviewEvidence, mergeReviewEvidenceKey, resolveBabysitterMerge, snapshotCheckEvidence } from "../src/babysitter/merge.ts";
+import { approvedIfOutside, directMergeReadiness, feedbackFingerprints, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, mergeReviewEvidenceKey, resolveBabysitterMerge, snapshotCheckEvidence } from "../src/babysitter/merge.ts";
 import { directMergeBranchSafety, foldMethod, foldParent, isForkHead, runsOnPush, sameRepositoryBranches, stackRetargetBase } from "../src/babysitter/stack.ts";
 
 const head = "a".repeat(40);
@@ -17,6 +17,24 @@ function snapshot(): Snapshot {
 }
 
 describe("Babysitter merge evidence", () => {
+  it("accepts only conventional commit titles", () => {
+    for (const title of ["fix: keep the row", "feat(ui)!: drop the old menu", "docs(readme): add `pnpm` steps", "chore(deps): update vite to 8"]) expect(isConventionalTitle(title)).toBe(true);
+    for (const title of ["Fix bug", "fix: Keep the row", "fix:keep the row", "feature: add a menu", "fix(): keep the row", undefined]) expect(isConventionalTitle(title)).toBe(false);
+  });
+
+  it("holds a PR whose title is not a conventional commit when the option is on", () => {
+    const s = snapshot();
+    expect(directMergeReadiness(s, "passed").ready).toBe(true);
+    expect(directMergeReadiness(s, "passed", { conventionalTitles: true })).toEqual({ ready: false, reason: "the title is not a conventional commit" });
+    s.pr!.title = "fix: repair the bug";
+    expect(directMergeReadiness(s, "passed", { conventionalTitles: true })).toEqual({ ready: true, head });
+    const live = { ...s.pr, mergeable: true, mergeable_state: "clean", title: "Fix bug" };
+    expect(liveMergeReadiness(live, head, { conventionalTitles: true })).toEqual({ ready: false, reason: "the title is not a conventional commit" });
+    expect(liveMergeReadiness({ ...live, title: "fix: repair the bug" }, head, { conventionalTitles: true }).ready).toBe(true);
+    expect(() => resolveBabysitterMerge({ strategy: "direct", conventionalTitles: "yes" })).toThrow();
+    expect(resolveBabysitterMerge({ strategy: "direct", conventionalTitles: true })).toMatchObject({ mode: "direct", conventionalTitles: true });
+  });
+
   it("compares base repository identity without transport counters or owner metadata", () => {
     const s = snapshot(), original = mergeReviewEvidenceKey(s);
     s.pr!.base!.repo = { ...s.pr!.base!.repo!, pushed_at: "2026-10-08T20:00:00Z", size: 12345, open_issues_count: 20, owner: { login: "acme", avatar_url: "https://example.test/new-avatar" } };
@@ -67,7 +85,6 @@ describe("Babysitter merge evidence", () => {
     expect(directMergeReadiness(s, "passed", { automatedReviewSettled: true })).toEqual({ ready: false, reason: "1 new feedback item needs assessment" });
     expect(directMergeReadiness(s, "passed", { automatedReviewSettled: true, severeReviewSettled: true })).toEqual({ ready: true, head });
     expect(directMergeReadiness(s, "passed", { automatedReviewSettled: true, assessedFeedback: new Set(feedbackFingerprints(s)) })).toEqual({ ready: true, head });
-    // A configured author stays ignored whatever its label.
     s.reviews.bot.user = { login: "chatgpt-codex-connector[bot]", type: "Bot" };
     expect(directMergeReadiness(s, "passed", { automatedReviewSettled: true, ignoreFeedbackAuthors: new Set(["chatgpt-codex-connector[bot]"]) })).toEqual({ ready: true, head });
   });
@@ -80,7 +97,6 @@ describe("Babysitter merge evidence", () => {
     expect(directMergeReadiness(s, "passed", policy)).toEqual({ ready: true, head });
     expect(directMergeReadiness(s, "passed", { ...policy, heldThreads: new Set(["T1"]) })).toEqual({ ready: false, reason: "a person to resolve a review thread the worker declined although the reviewer labeled it P0 or P1" });
     expect(directMergeReadiness(s, "passed", { ...policy, heldThreads: new Set(["T1", "T2"]) })).toEqual({ ready: false, reason: "a person to resolve 2 review threads the worker declined although the reviewer labeled them P0 or P1" });
-    // Without ignoreAssessedBotThreads, an open bot thread blocks as open work, but a held one waits for a person.
     expect(directMergeReadiness(s, "passed", { heldThreads: new Set(["T1"]) })).toEqual({ ready: false, reason: "unresolved review threads" });
     expect(directMergeReadiness(s, "passed", { heldThreads: new Set(["T1", "T2"]) })).toMatchObject({ ready: false, reason: expect.stringMatching(/^a person to resolve 2/) });
     s.threads[0]!.isResolved = true;
@@ -104,7 +120,6 @@ describe("Babysitter merge evidence", () => {
     const assessedFeedback = new Set(feedbackFingerprints(s));
     expect(directMergeReadiness(s, "passed", { assessedFeedback })).toEqual({ ready: false, reason: "unresolved review threads" });
     expect(directMergeReadiness(s, "passed", { assessedFeedback, ignoreAssessedBotThreads: true })).toEqual({ ready: true, head });
-    // A new bot comment still needs a pass first.
     expect(directMergeReadiness(s, "passed", { ignoreAssessedBotThreads: true }).ready).toBe(false);
     s.threads.push({ id: "T2", isResolved: false, comments: [{ id: 8, body: "Why?", author: { login: "maintainer", __typename: "User" } }] });
     expect(directMergeReadiness(s, "passed", { assessedFeedback, ignoreAssessedBotThreads: true })).toEqual({ ready: false, reason: "unresolved review threads" });
@@ -159,6 +174,33 @@ describe("Babysitter merge evidence", () => {
     expect(mergeReviewEvidenceKey(s)).toBe(key);
     s.threads[0]!.isResolved = false;
     expect(directMergeReadiness(s, "passed", { reviewedEvidenceKey: key }).ready).toBe(false);
+  });
+
+  it.each([false, true])("preserves an assessment after thread authors are loaded (legacy base key: %s)", (legacy) => {
+    const current = snapshot();
+    current.checks.optional = { id: 5, name: "optional", head_sha: head, status: "completed", conclusion: "failure", output: { summary: "runner unavailable" } };
+    current.threads = [
+      { id: "resolved", isResolved: true, comments: [{ id: "comment" }] },
+      { id: "bot-only", isResolved: false, comments: [{ id: "reply", databaseId: 7 }] },
+    ];
+    const assessment = { reviewedEvidenceKey: mergeReviewEvidenceKey(current, {}, legacy), ignoreAssessedBotThreads: true };
+    const maintainerComment = { id: "comment", user: { login: "maintainer", type: "User" } };
+    current.threads = [
+      { ...current.threads[0]!, comments: [maintainerComment] },
+      { ...current.threads[1]!, comments: [{ id: "reply", databaseId: 7, author: { login: "review", __typename: "Bot" } }] },
+    ];
+    expect(directMergeReadiness(current, "passed", assessment)).toEqual({ ready: true, head });
+
+    const resolved = current.threads[0]!;
+    current.threads[0] = { ...resolved, comments: [{ ...maintainerComment, body: "New finding" }] };
+    expect(directMergeReadiness(current, "passed", assessment)).toEqual({ ready: false, reason: "current-head failures need assessment" });
+    current.threads[0] = resolved;
+    current.checks.optional.output = { summary: "assertion failed" };
+    expect(directMergeReadiness(current, "passed", assessment)).toEqual({ ready: false, reason: "current-head failures need assessment" });
+    current.checks.optional.output = { summary: "runner unavailable" };
+
+    current.threads[1] = { ...current.threads[1]!, comments: [{ id: "reply", databaseId: 7, author: { login: "maintainer", __typename: "User" } }] };
+    expect(directMergeReadiness(current, "passed", assessment)).toEqual({ ready: false, reason: "unresolved review threads" });
   });
 
   const feedbackPolicy = {
@@ -314,7 +356,6 @@ describe("Babysitter stacked PR preservation", () => {
     const parent = { head: { ref: "parent", repo: { owner: { login: "acme" } } }, base: { ref: "main" }, state: "closed", merged_at: "2026-10-01" };
     expect(stackRetargetBase(s.pr!, [parent])).toBe("main");
     expect(stackRetargetBase(s.pr!, [{ ...parent, state: "open" }])).toBeUndefined();
-    // A parent that folded into another branch moves its child to that branch, not to main.
     expect(stackRetargetBase(s.pr!, [{ ...parent, base: { ref: "feature" } }])).toBe("feature");
   });
 
@@ -323,11 +364,9 @@ describe("Babysitter stacked PR preservation", () => {
     s.pr!.base!.ref = "parent";
     const parent = { number: 7, state: "open", head: { ref: "parent", repo: { full_name: "acme/app" } }, base: { ref: "main" } };
     expect(foldParent(s.pr, [parent])).toEqual({ number: 7, branch: "parent" });
-    // A long-lived branch with no open pull request keeps the old refusal.
     expect(foldParent(s.pr, [])).toBeUndefined();
     expect(foldParent(s.pr, [{ ...parent, state: "closed" }])).toBeUndefined();
     expect(foldParent(s.pr, [parent, { ...parent, number: 8 }])).toBeUndefined();
-    // Forks keep today's behavior: the parent branch and the child must both be in the repository.
     expect(foldParent(s.pr, [{ ...parent, head: { ref: "parent", repo: { full_name: "someone/app" } } }])).toBeUndefined();
     expect(foldParent({ ...s.pr, head: { ...s.pr!.head, repo: { full_name: "someone/app" } } }, [parent])).toBeUndefined();
     expect(foldParent({ ...s.pr, base: { ...s.pr!.base, ref: "main" } }, [{ ...parent, head: { ref: "main", repo: { full_name: "acme/app" } } }])).toBeUndefined();
@@ -411,10 +450,8 @@ describe("Babysitter approved-if-outside merge gate", () => {
     s.reviews.a = review("maintainer", "APPROVED", approved);
     s.hostHeads = [{ head: repaired, parent: approved }, { head, parent: repaired }];
     expect(await ready(s)).toBe(true);
-    // The contributor pushed `head` on top of the host's repair.
     s.hostHeads = [{ head: repaired, parent: approved }];
     expect(await ready(s)).toBe("a maintainer's approval of aaaaaaa");
-    // A cycle in the record ends the walk.
     s.hostHeads = [{ head, parent: repaired }, { head: repaired, parent: head }];
     expect(await ready(s)).toBe("a maintainer's approval of aaaaaaa");
   });
@@ -424,7 +461,6 @@ describe("Babysitter approved-if-outside merge gate", () => {
     s.reviews.a = review("reader", "APPROVED");
     expect(await ready(s, new Set())).toBe("a maintainer's approval of aaaaaaa");
     expect(await ready(s, new Set(["reader"]))).toBe(true);
-    // A read-only member's change request does not block a writer's approval.
     s.reviews.b = review("writer", "APPROVED");
     s.reviews.c = review("reader", "CHANGES_REQUESTED");
     expect(await ready(s, new Set(["writer"]))).toBe(true);

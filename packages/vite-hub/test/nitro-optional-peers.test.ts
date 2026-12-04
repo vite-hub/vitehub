@@ -58,7 +58,6 @@ it("externalizes only absent optional dependencies declared by the importing pac
   await expect(resolve("native")).rejects.toBe(failure)
 })
 
-// Node.js 22 require.resolve() does not run module.registerHooks resolve hooks.
 it.skipIf(nodeMajor < 24)("preserves optional packages supplied by registered resolution hooks without node_modules", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-optional-pnp-"))
   roots.push(root)

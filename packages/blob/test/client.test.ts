@@ -12,7 +12,6 @@ function json(body: unknown) {
   return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } })
 }
 
-// A fake multipart route that records each request.
 function multipartServer() {
   const requests: Array<{ body?: RequestInit["body"], headers: Headers, method?: string, url: string }> = []
   const fetch = vi.fn(async (url: FetchInput, init: RequestInit = {}) => {
@@ -41,7 +40,6 @@ describe("uploadFiles", () => {
     expect(init.method).toBe("POST")
     expect(new Headers(init.headers).get("authorization")).toBe("Bearer t")
     expect(init.body).toBeInstanceOf(FormData)
-    // SAFETY: The assertion above narrows the request body to FormData.
     expect((init.body as FormData).getAll("attachments")).toHaveLength(2)
   })
 
@@ -276,7 +274,6 @@ describe("Vue composables", () => {
 })
 
 describe("uploadFiles with onProgress", () => {
-  // An XMLHttpRequest that reports two progress steps, then answers with `status` and `body`.
   function fakeXhr(status: number, body: string) {
     const sent: Array<{ body: unknown, headers: Record<string, string>, method: string, url: string }> = []
     class FakeXhr {

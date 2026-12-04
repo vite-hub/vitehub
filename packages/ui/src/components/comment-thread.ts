@@ -1,5 +1,5 @@
 import type { CommentDelivery, CommentMessage, CommentThread as CommentThreadModel, CommentUser } from "@vite-hub/comments/client";
-import { type Component, computed, defineComponent, h, inject, nextTick, type PropType, provide, ref, type Ref, type SlotsType, type VNode } from "vue";
+import { type Component, computed, defineComponent, h, inject, nextTick, type PropType, provide, ref, type Ref, shallowRef, type SlotsType, type VNode } from "vue";
 import { RollNumber } from "./motion.ts";
 import {
   commentThreadPortals,
@@ -98,18 +98,22 @@ function reason(error: unknown): string {
 
 const fileName = (key: string) => key.split(/[/\\]/).at(-1) || key;
 
-function attachmentHref(value: string | undefined): string | undefined {
+function linkHref(value: string | undefined, protocols: string[]): string | undefined {
   if (!value) return undefined;
   try {
-    const { protocol } = new URL(value, "https://vitehub.invalid");
-    return protocol === "http:" || protocol === "https:" || protocol === "blob:" ? value : undefined;
+    return protocols.includes(new URL(value, "https://vitehub.invalid").protocol) ? value : undefined;
   } catch {
     return undefined;
   }
 }
 
-// Shows the attachments of a message: images as a mosaic that opens full size, and other files as chips. An attachment
-// is an image when its media type says so, or, without one, when its name has an image extension or none.
+function viaOf({ actor }: CommentMessage, compact: boolean): VNode | null {
+  if (!actor?.via) return null;
+  const href = compact ? undefined : linkHref(actor.url, ["http:", "https:"]);
+  const text = `via ${actor.via}`;
+  return h("span", { "data-slot": "comment-reply-via" }, href ? h("a", { href, rel: "noreferrer", target: "_blank" }, text) : text);
+}
+
 function attachmentList(message: CommentMessage, url: CommentAttachmentUrl | undefined, icon: Component, fileIcon: string) {
   if (message.attachments.length === 0) return null;
   const items = message.attachments.map((key) => {
@@ -117,7 +121,7 @@ function attachmentList(message: CommentMessage, url: CommentAttachmentUrl | und
     const link = typeof found === "string" ? { url: found } : found;
     const name = link?.name || fileName(key);
     const extension = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase();
-    const href = attachmentHref(link?.url);
+    const href = linkHref(link?.url, ["http:", "https:", "blob:"]);
     const image = href !== undefined && (link?.type ? link.type.startsWith("image/") : extension === undefined || imageExtensions.has(extension));
     return { href, image, key, name };
   });
@@ -142,9 +146,6 @@ function attachmentList(message: CommentMessage, url: CommentAttachmentUrl | und
   ];
 }
 
-// One message of a thread. The first message is the comment, and the rest are replies.
-// Its author edits and deletes it. Editing opens a composer in place, and it closes when the edit has been saved.
-// The handlers may return a promise: the part waits for it, and on a failure it keeps the text and shows the error.
 export const CommentReply = defineComponent({
   name: "CommentReply",
   props: {
@@ -185,7 +186,6 @@ export const CommentReply = defineComponent({
     const mentions = ref<string[]>([]);
 
     const self = () => props.user?.id ?? comments?.user.value?.id;
-    // A mention chip. It marks only a person that the message really mentions, so typed component syntax stays text.
     const MentionChip = defineComponent({
       props: { label: { default: "", type: String }, user: { default: "", type: String } },
       setup(chip) {
@@ -230,7 +230,6 @@ export const CommentReply = defineComponent({
       if (!props.onEdit) return;
       const submitted = draft.value;
       const submittedMentions = mentions.value;
-      // An unchanged edit cannot remove a mention whose name was not supplied in `people`.
       const savedMentions = submit.body === props.message.body
         ? [...new Set([...props.message.mentions, ...submit.mentions])]
         : submit.mentions;
@@ -275,6 +274,7 @@ export const CommentReply = defineComponent({
             h("div", { "data-slot": "comment-reply-header" }, [
               h(AvatarStack, { "aria-hidden": "true", people: [writerPerson(message)], size: "sm" }),
               h("span", { "data-agent": message.actor ? "true" : undefined, "data-slot": "comment-reply-author" }, writerName(message)),
+              viaOf(message, props.compact),
               h(RelativeTime, { at: message.createdAt, "data-slot": "comment-reply-time" }),
               message.editedAt ? h("span", { "data-slot": "comment-reply-edited" }, "edited") : null,
             ]),
@@ -337,7 +337,6 @@ export const CommentReply = defineComponent({
   },
 });
 
-/** "Resolved by Ana", or "Resolved by Claude (Ana)" when her agent did, as a line across the thread. */
 const resolvedMarker = (thread: CommentThreadModel) =>
   h(Marker, { key: "resolved", variant: "separator" }, () =>
     h(
@@ -349,9 +348,17 @@ const resolvedMarker = (thread: CommentThreadModel) =>
 
 export { messagesSinceResolved } from "../../registry/comments/status.ts";
 
-// The thread of one pin: the comment and its replies, a reply box, Resolve or Reopen, and Close.
-// With `preview` it is the hover card of a pin: the comment, the reply count, and no controls.
-// A reply clears its box only after `onReply` has succeeded. On a failure the text stays and the error shows.
+function draftModel<T>(bound: () => T | undefined, start: T, update: (value: T) => void) {
+  const local = shallowRef(start);
+  return computed({
+    get: () => bound() ?? local.value,
+    set: (value: T) => {
+      local.value = value;
+      update(value);
+    },
+  });
+}
+
 export const CommentThread = defineComponent({
   name: "CommentThread",
   props: {
@@ -388,6 +395,12 @@ export const CommentThread = defineComponent({
     /** `sm` is a compact thread for a small floating card: 14px text, tighter rows, and a compact reply box. */
     // SAFETY: Vue's runtime constructor cannot express this string literal union.
     size: { default: "md", type: String as PropType<CommentComposerSize> },
+    reply: { type: String },
+    defaultReply: { default: "", type: String },
+    mentions: { type: Array as PropType<string[]> },
+    defaultMentions: { default: () => [], type: Array as PropType<string[]> },
+    files: { type: Array as PropType<File[]> },
+    defaultFiles: { default: () => [], type: Array as PropType<File[]> },
     /** Sends a reply. Gets `(body, mentions, files)`. */
     onReply: { type: Function as PropType<(body: string, mentions: string[], files: File[]) => Done> },
     /** Saves an edited message. Gets `(messageId, body, mentions)`. */
@@ -397,16 +410,16 @@ export const CommentThread = defineComponent({
     onResolve: { type: Function as PropType<() => Done> },
     onReopen: { type: Function as PropType<() => Done> },
   },
-  emits: ["close"],
+  emits: ["close", "update:reply", "update:mentions", "update:files"],
   // SAFETY: Vue uses Object as its runtime slots marker.
   slots: Object as SlotsType<CommentThreadSlots>,
   setup(props, { emit, expose, slots }) {
     const icons = useViteHubUIIcons();
     const comments = injectComments();
     const root = ref<HTMLElement | null>(null);
-    const reply = ref("");
-    const mentions = ref<string[]>([]);
-    const files = ref<File[]>([]);
+    const reply = draftModel(() => props.reply, props.defaultReply, (value) => emit("update:reply", value));
+    const mentions = draftModel(() => props.mentions, props.defaultMentions, (value) => emit("update:mentions", value));
+    const files = draftModel(() => props.files, props.defaultFiles, (value) => emit("update:files", value));
     const sending = ref(false);
     const failure = ref<string | undefined>();
     const composer = ref<{ focus: () => void } | null>(null);
@@ -414,7 +427,6 @@ export const CommentThread = defineComponent({
     provide(commentThreadPortals, portals);
 
     const user = computed(() => props.user ?? comments?.user.value);
-    // Mentions in a reply or an edit go in this thread, so the search asks for the people that may be mentioned there.
     const users = computed(() => props.users ?? (comments ? (query: string) => comments.users(query, props.thread.id) : undefined));
     const allowed = (action: CommentThreadAction, message?: CommentMessage) =>
       !props.readOnly && (props.can ?? comments?.can ?? defaultCommentCan(user.value))(action, { message, thread: props.thread });
@@ -427,7 +439,6 @@ export const CommentThread = defineComponent({
     });
     const participants = computed(() => [...new Set([props.thread.author.id, ...props.thread.messages.map((message) => message.author.id)])]);
 
-    // A click outside closes the thread, unless a reply is half written: then that box shakes.
     useDocumentPointerDown((event) => {
       const path = pathOf(event);
       if (props.preview || !props.dismissible || !root.value || path.includes(root.value)) return;
@@ -448,9 +459,19 @@ export const CommentThread = defineComponent({
       const submitted = reply.value;
       const submittedMentions = mentions.value;
       const submittedFiles = files.value;
+      const mentionSnapshot = [...submittedMentions];
+      const fileSnapshot = [...submittedFiles];
       try {
         await props.onReply(submit.body, [...submit.mentions], [...submit.files]);
-        if (reply.value === submitted && mentions.value === submittedMentions && files.value === submittedFiles) {
+        if (
+          reply.value === submitted &&
+          mentions.value === submittedMentions &&
+          files.value === submittedFiles &&
+          submittedMentions.length === mentionSnapshot.length &&
+          mentionSnapshot.every((id, index) => id === submittedMentions[index]) &&
+          submittedFiles.length === fileSnapshot.length &&
+          fileSnapshot.every((file, index) => file === submittedFiles[index])
+        ) {
           reply.value = "";
           mentions.value = [];
           files.value = [];
@@ -462,7 +483,6 @@ export const CommentThread = defineComponent({
         sending.value = false;
       }
     }
-    // Resolve and Reopen show their failure too.
     async function act(task: (() => Done) | undefined) {
       if (root.value && shakeDirtyComposers(root.value)) return;
       failure.value = undefined;
@@ -477,7 +497,6 @@ export const CommentThread = defineComponent({
       if (root.value && shakeDirtyComposers(root.value)) return;
       emit("close");
     }
-    // Containers route their own dismissal through the same guard as the header button.
     expose({ close });
 
     const replySlots = () => ({
@@ -537,14 +556,12 @@ export const CommentThread = defineComponent({
             }),
             back ? null : h(ViteHubButton, { "aria-label": "Close", color: "neutral", icon: icons.value.close, onClick: close, size: "xs", variant: "ghost" }),
           ]),
-          // The list keeps the slot name of the thread, so the render slot sets the element.
           h(MotionList, null, { render: ({ props: list, children }: MotionRenderProps) => h("div", { ...list, "data-slot": "comment-thread-messages" }, [children]), default: () => [
             anchor,
             props.detached
               ? h("p", { "data-slot": "comment-thread-detached", role: "status" }, "The place of this comment is no longer on the page.")
               : null,
             ...thread.messages.flatMap((message, index) => [
-              // The marker sits where the thread was resolved, so a later reply shows below it.
               resolved && message === later[0] ? resolvedMarker(thread) : null,
               h(CommentReply, {
                 attachmentUrl: props.attachmentUrl,

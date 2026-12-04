@@ -13,7 +13,6 @@ import type { CommentsDatabaseRegistry } from "../src/runtime/database.ts"
 
 const failure = (code: string) => Object.assign(new Error(code), { code })
 
-/** A db that throws `code` on every read until `connect()`, as ViteHub's D1 db does before a request brings the binding. */
 function lazyDatabase(code: string, target?: CommentsDatabase) {
   let connected: CommentsDatabase | undefined
   const db = new Proxy({} as CommentsDatabase, {

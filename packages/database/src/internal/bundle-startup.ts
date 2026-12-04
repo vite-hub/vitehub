@@ -12,10 +12,8 @@ export interface DatabaseBundleStartupRule {
   fix: string
 }
 
-/** The packages of the libSQL client. Other packages that it imports, such as `js-base64`, can serve other code. */
 const libsqlPackages = ["@libsql/client", "@libsql/core", "@libsql/hrana-client", "@libsql/isomorphic-fetch", "@libsql/isomorphic-ws", "libsql"]
 
-/** A URL that can reach a libSQL server from a Worker. A value from the environment can be any URL. */
 function canBeRemoteUrl(value: DatabaseConfigValue | undefined): boolean {
   if (value === undefined) return false
   return typeof value !== "string" || !/^(?:file:|:memory:)/i.test(value)

@@ -41,7 +41,6 @@ function parseCursorJson(value: string): unknown {
 function decodeCursor(value: string | undefined): ConsoleInvocationCursor {
   if (!value) return {}
   const parsed = parseCursorJson(value)
-  // An object with at least one position, and each position a string or null.
   if (!(parsed instanceof Object) || Array.isArray(parsed)) throw invalidCursor()
   const keys = ["working", "queued", "done", "history"] as const
   if (!keys.some(key => Reflect.has(parsed, key))) throw invalidCursor()
@@ -90,7 +89,6 @@ async function summaryWithUsage(
   }
 }
 
-/** What an `invocations.list` call reads. `id` reads those invocations only. */
 interface ConsoleInvocationListQuery {
   agent?: string
   capability?: string

@@ -17,17 +17,12 @@ import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
 import ConsoleAlert from "./console-alert.vue";
 
-/**
- * The Settings page of a document editor section: one row per singleton, such as site settings or a home page, that
- * opens it in the editor. The state comes from the overview the section shell already loads.
- */
 const props = defineProps<{
   error?: unknown;
   label: string;
   loading: boolean;
   overview?: ConsoleDocumentOverview;
   section: string;
-  /** The singletons of the section that the user may read. */
   singletons: readonly ConsoleDocumentCollection[];
 }>();
 
@@ -36,7 +31,6 @@ const emit = defineEmits<{ reload: [] }>();
 const route = useRoute();
 const firstLoad = computed(() => props.loading && !props.singletons.length);
 
-/** The state of the one document of a singleton, or undefined before its first save. */
 function stateOf(name: string): ConsoleDocumentState | undefined {
   const states = props.overview?.collections.find(entry => entry.name === name)?.states;
   if (!states) return undefined;

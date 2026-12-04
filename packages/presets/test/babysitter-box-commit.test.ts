@@ -115,7 +115,6 @@ it("lets a Sandbox session import the workspace and install dependencies itself"
     await publishSandboxDependencies(session, f.checkout, f.signal);
     expect(importWorkspace).toHaveBeenCalledWith(f.checkout, f.signal);
     expect(refreshDependencies).toHaveBeenCalledWith(f.checkout, f.signal);
-    // The session owns both transfers; the generic file copy must not run as well.
     await expect(lstat(join(f.remote, "untracked.txt"))).rejects.toMatchObject({ code: "ENOENT" });
     await expect(lstat(join(f.remote, "node_modules"))).rejects.toMatchObject({ code: "ENOENT" });
   } finally { await f.session.close(); }
@@ -219,7 +218,6 @@ it.each([
     const head = await git(f.remote, "rev-parse", "HEAD");
     const failure = new Error("transfer failed");
     if (transferFails) vi.spyOn(f.session.files, "read").mockRejectedValueOnce(failure);
-    // Remove the real directory before simulating a filesystem cleanup rejection.
     const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
     if (localCleanupFails) vi.mocked(rm).mockImplementationOnce(async (path, options) => {
       await actual.rm(path, options);

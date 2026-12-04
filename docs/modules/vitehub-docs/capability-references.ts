@@ -69,7 +69,6 @@ export async function createCapabilityReferences(): Promise<CapabilityReferences
         path: "posts/**/*.md",
         schema: {
           properties: {
-            // The schema that `z.coerce.date()` and `z.array(z.string()).default([])` project to.
             date: { format: "date-time", type: "string" },
             tags: { default: [], items: { type: "string" }, type: "array" },
             title: { minLength: 1, type: "string" },
@@ -144,7 +143,6 @@ export async function createCapabilityReferences(): Promise<CapabilityReferences
 
 let references: Promise<CapabilityReferences> | undefined;
 
-/** The references, computed once per process. The module and the raw Markdown rewrite share them. */
 export function capabilityReferences(): Promise<CapabilityReferences> {
   references ??= createCapabilityReferences();
   return references;
@@ -171,7 +169,6 @@ function capabilityReferenceMarkdown(attributes: string, references: CapabilityR
   ].filter(Boolean).join("\n\n")).join("\n\n");
 }
 
-/** Expands `::agent-capability-tools{name="kv" variant="write"}` into the tool contract, for the raw Markdown agents read. */
 export function expandCapabilityTools(source: string, references: CapabilityReferences) {
   return source.replace(/^::agent-capability-tools\{([^}]*)\}\s*\n::\s*$/gm, (_match, attributes: string) =>
     capabilityReferenceMarkdown(attributes, references));

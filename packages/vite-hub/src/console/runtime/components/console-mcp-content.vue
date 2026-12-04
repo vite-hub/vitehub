@@ -7,11 +7,6 @@ import Icon from "./console-icon.vue";
 import ConsoleBadge from "./console-badge.vue";
 import ConsoleTabs from "./console-tabs.vue";
 
-/**
- * The answer of one MCP request as the server sent it: text, images, audio, resource links, embedded resources, and
- * structured content, or the JSON-RPC error. "JSON" shows the whole result. Tool results, resource contents, and prompt
- * messages share the content block format, so one renderer serves the three.
- */
 const props = defineProps<{ outcome: ConsoleMcpOutcome }>();
 
 type Block = Record<string, unknown>;
@@ -34,7 +29,6 @@ function blocks(value: unknown): Block[] {
   return Array.isArray(value) ? value.flatMap(entry => record(entry) ?? []) : [];
 }
 
-/** Text that holds JSON is shown formatted. Other text stays as it is. */
 function pretty(text: string): { json: boolean, text: string } {
   const trimmed = text.trim();
   if (!/^[[{]/.test(trimmed)) return { json: false, text };

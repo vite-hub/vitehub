@@ -1,7 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-/** Installs empty packages under `root/node_modules` so that generated imports of `specifiers` resolve. */
 export async function installStubPackages(root: string, specifiers: string[]): Promise<void> {
   const packages = new Map<string, Record<string, string>>()
   for (const specifier of specifiers) {

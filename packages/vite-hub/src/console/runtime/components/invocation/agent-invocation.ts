@@ -61,7 +61,6 @@ function formatDuration(startedAt: string | undefined, completedAt: string | und
   return consoleDuration(Date.parse(completedAt) - Date.parse(startedAt), { wholeSeconds: true });
 }
 
-/** Elapsed time of a live session as `m:ss`, or `h:mm:ss` after the first hour. */
 function formatElapsed(startedAt: string | undefined, now: Date | undefined): string | undefined {
   if (!startedAt || !now) return;
   const elapsed = now.getTime() - Date.parse(startedAt);
@@ -97,7 +96,6 @@ function markdown(value: string | undefined, className: string) {
 }
 
 export function workspaceArtifactPath(value: string): string | undefined {
-  // Separate URL metadata before decoding literal filename delimiters.
   const pathname = value.split(/[?#]/, 1)[0]!;
   const match = /^\/workspace\/[^/]+\/(.+)$/.exec(pathname);
   if (!match) return;
@@ -124,12 +122,6 @@ function payloadPreview(value: unknown, text: string): string {
 
 type InvocationErrorValue = NonNullable<AgentInvocationView["error"]>;
 
-/**
- * A failed run, at the end of the thread where the run stopped (Vercel's failed build, Railway's diagnosis): what
- * failed, how to fix it, and the full diagnostic to copy. A plain element, not UAlert, so it looks the same in the
- * standalone Console and in hosts that register Nuxt UI. It is a record, not a live alert, so opening an old session
- * does not interrupt a screen reader.
- */
 const InvocationError = defineComponent({
   name: "InvocationError",
   props: {
@@ -146,11 +138,8 @@ const InvocationError = defineComponent({
     return () => {
       const error = props.error;
       const payload = diagnosticPayload(error);
-      // Match Console request errors' HTTPS-only policy; keep the original URL in the diagnostic.
       const docs = error.docs?.startsWith("https://") && isSafeExternalUrl(error.docs) ? error.docs : undefined;
-      // The message alone repeats the card; any other field is worth a details view.
       const hasDetails = Object.keys(payload).length > 1;
-      // The name and status qualify the code; a plain "Error" name says nothing.
       const meta = [error.name && error.name !== "Error" ? error.name : undefined, error.code === undefined ? undefined : String(error.code), error.status ?? error.statusCode]
         .filter(value => value !== undefined && value !== "")
         .join(" · ");
@@ -163,7 +152,6 @@ const InvocationError = defineComponent({
           h("h3", { class: "vh-invocation-error__title", id: titleId }, "Run failed"),
           meta ? h("code", { class: "vh-invocation-error__code", title: meta }, meta) : null,
         ]),
-        // A leading namespace such as "[vitehub]" repeats the source; the copied diagnostic keeps the full message.
         h("p", { class: "vh-invocation-error__message" }, error.message.replace(/^\[[\w./-]+\]\s*/, "")),
         error.fix ? h("div", { class: "vh-invocation-error__fix" }, [
           h("p", { class: "vh-invocation-error__label" }, "How to fix"),
@@ -207,7 +195,6 @@ function invocationTimestamp(invocation: AgentInvocationView) {
   }, date.toLocaleString("en", { dateStyle: "medium", timeStyle: "short" }));
 }
 
-/** Every diagnostic field of a failed run, for the details view and the copied error. */
 function diagnosticPayload(error: InvocationErrorValue): Record<string, unknown> {
   const details: Record<string, unknown> = { message: error.message };
   if (error.fix) details.fix = error.fix;
@@ -398,7 +385,6 @@ interface MessageRendering {
   promptId?: string;
   sentAt?: string;
   now: Date;
-  /** Second-resolution clock that only ticks while the session is live. */
   liveNow?: Date;
   mounted: boolean;
 }
@@ -416,10 +402,8 @@ function renderMessage(
   const sentAt = messageTimestamp(activity, messageRendering.now, messageRendering.mounted, activity.id === messageRendering.promptId ? messageRendering.sentAt : undefined);
   const copyStatus = messageRendering.copiedId === activity.id ? messageRendering.copyStatus : undefined;
   const commentary = activity.attributes["message.phase"] === "commentary";
-  // Inside the work list, an assistant message is a progress note, even when the driver does not mark it as commentary.
   const progressNote = insideWork && activity.role === "assistant";
   const hasMessageMeta = (activity.role === "user" || activity.role === "assistant") && !progressNote;
-  // The prompt names its known author; other user messages come from the viewer.
   const author = activity.id === messageRendering.promptId ? messageRendering.author : undefined;
   const roleLabel = author ?? messageRoleLabels[activity.role ?? "assistant"];
   return h(
@@ -437,7 +421,6 @@ function renderMessage(
       activity.attributes["input.mode"] === "steer"
         ? h("small", { class: "vh-invocation-message__method" }, "Steered")
         : null,
-      // The line that the model read before the message, such as its time, its id, and its author.
       typeof activity.attributes["message.header"] === "string"
         ? h("small", { class: "vh-invocation-message__header" }, activity.attributes["message.header"])
         : null,
@@ -558,7 +541,6 @@ const activityIconPaths: Record<ActivityIcon, readonly string[]> = {
   alert: ["M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20", "M12 8v4", "M12 16h.01"],
   action: ["M13 2 3 14h9l-1 8 10-12h-9z"],
   approval: ["M12 3v12", "m8 11 4 4 4-4", "M5 21h14"],
-  // Lucide `brain`, the same mark T3 Code uses for a thinking step.
   brain: ["M12 18V5m3 8a4.17 4.17 0 0 1-3-4a4.17 4.17 0 0 1-3 4m8.598-6.5A3 3 0 1 0 12 5a3 3 0 1 0-5.598 1.5", "M17.997 5.125a4 4 0 0 1 2.526 5.77", "M18 18a4 4 0 0 0 2-7.464", "M19.967 17.483A4 4 0 1 1 12 18a4 4 0 1 1-7.967-.517", "M6 18a4 4 0 0 1-2-7.464", "M6.003 5.125a4 4 0 0 0-2.526 5.77"],
   change: ["M12 20h9", "M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"],
   check: ["m5 12 4 4L19 6"],
@@ -993,7 +975,6 @@ function labelStyle(color: string | undefined): Record<string, string> {
   const luminance = (red * 299 + green * 587 + blue * 114) / 1_000;
   return {
     "--vh-invocation-label-bg": `#${normalized}`,
-    // The label color is GitHub data. Its text is the darkest or lightest neutral, whichever keeps it readable.
     "--vh-invocation-label-fg": luminance > 150 ? "var(--ui-color-neutral-900)" : "var(--ui-color-neutral-50)",
   };
 }
@@ -1079,7 +1060,6 @@ function renderActivityGroup(
 
 const tokenFormat = new Intl.NumberFormat("en");
 
-/** A USD amount with cents. Below ten cents it keeps two significant digits, so a small run does not read as $0.00. */
 function formatUsd(usd: string): string {
   const value = Number(usd);
   const small = value > 0 && value < 0.1;
@@ -1091,10 +1071,6 @@ function formatUsd(usd: string): string {
   }).format(value);
 }
 
-/**
- * Tokens and cost of the session. The cost shows only when the run recorded one. An estimate says so in its label, and
- * its tooltip names where the prices come from, such as models.dev. Token types without tokens are left out.
- */
 function inspectorUsage(
   usage: AgentInvocationView["usage"],
   partition: AgentInvocationView["usage"],
@@ -1102,7 +1078,6 @@ function inspectorUsage(
 ) {
   const cost = usage?.cost;
   const usd = cost?.usd !== undefined && Number.isFinite(Number(cost.usd)) ? cost.usd : undefined;
-  // A record without a decimal amount can still carry the text that its runtime formatted, such as "~$0.02".
   const costText = usd === undefined ? cost?.display || undefined : formatUsd(usd);
   const rows = ([
     ["Input", partition?.inputTokens],
@@ -1132,7 +1107,6 @@ function inspectorUsage(
   ]));
 }
 
-/** Skills that the harness offered the Agent, one chip each. The description and source are in the tooltip. */
 function inspectorSkills(skills: readonly { description?: string; name: string; source?: string }[]) {
   const list = h("ul", { class: "vh-invocation-inspector__chips" }, skills.map(skill => h("li", {
     key: skill.name,
@@ -1146,7 +1120,6 @@ function inspectorSkills(skills: readonly { description?: string; name: string; 
       ]);
 }
 
-/** MCP servers that the harness connected. A dot shows the status it recorded. */
 function inspectorMcpServers(servers: readonly { name: string; status?: string }[]) {
   return h("div", { class: "vh-invocation-inspector__group" }, [
     h("div", { class: "vh-invocation-inspector__group-heading" }, [h("strong", "MCP servers"), h("small", servers.length)]),
@@ -1161,7 +1134,6 @@ function inspectorMcpServers(servers: readonly { name: string; status?: string }
   ]);
 }
 
-/** Recorded entries with a string `name`. The configuration is untrusted JSON. */
 function namedEntries<T extends { name: string }>(value: unknown): T[] {
   if (!Array.isArray(value)) return [];
   return value.filter((entry): entry is T => entry instanceof Object && typeof Reflect.get(entry, "name") === "string" && Reflect.get(entry, "name") !== "");
@@ -1181,7 +1153,6 @@ function inspectorRow(label: string, value: string | number | undefined) {
   return h("div", [h("dt", label), h("dd", String(value))]);
 }
 
-/** The tail of an identifier, so the row gives a visual check without disclosing the whole value. */
 function shortIdentifier(value: string): string {
   return value.length > 8 ? `…${value.slice(-6)}` : "…";
 }
@@ -1270,12 +1241,10 @@ function isRecordedChannel(value: unknown): value is NonNullable<AgentInvocation
     && typeof channel.kind === "string";
 }
 
-/** Runtime names that mean nothing to a reader on their own. */
 const runtimeLabels: Readonly<Record<string, { label: string; title: string }>> = {
   import: { label: "Imported session", title: "This session ran outside ViteHub. Its session file was imported." },
 };
 
-/** Model, provider, and runtime as rows. The provider row shows only when it is not the company that made the model. */
 function inspectorExecution(configuration: AgentInvocationConfiguration) {
   const model = configuration.driver?.model;
   const modelId = model?.id;
@@ -1498,7 +1467,6 @@ function renderActivitySequence(
   return rendered;
 }
 
-/** A model call without reasoning text or a token count has nothing to open, so the work list leaves it out. */
 function emptyModelStep(activity: InvocationActivity): boolean {
   return (activity.kind === "model" || activity.kind === "reasoning")
     && !activity.body?.trim()
@@ -1524,7 +1492,6 @@ function renderWorkSummary(
   const endedAt = invocation.completedAt ?? invocation.failedAt ?? invocation.cancelledAt ?? invocation.updatedAt;
   const duration = formatDuration(invocation.startedAt, endedAt);
   const elapsed = active ? formatElapsed(invocation.startedAt, messageRendering.liveNow) : undefined;
-  // A live session keeps its last step, so the list shows the model is still thinking.
   const steps = activities.filter((activity, index) => !emptyModelStep(activity) || (active && index === activities.length - 1));
   return h("li", { class: "vh-invocation-work", key: "invocation-work" }, [
     h("details", {
@@ -1619,8 +1586,6 @@ function renderInvocationActivities(
   ].filter(item => item !== null);
 }
 
-// The public `vite-hub/console/ui` entry emits declarations with isolatedDeclarations, so the
-// exported components spell out the prop and emit options that `defineComponent` infers.
 type AgentInvocationPropOptions = {
   header: { default: boolean; type: BooleanConstructor };
   invocation: { required: true; type: PropType<AgentInvocationView> };
@@ -1744,7 +1709,6 @@ const agentInvocation = defineComponent({
       if ((previousStatus === "pending" || previousStatus === "running")
         && status !== "pending" && status !== "running") workOpen.value = false;
     });
-    // The elapsed time of a live session ticks every second; a settled session shows its fixed duration.
     watch([() => props.invocation.status === "pending" || props.invocation.status === "running", mounted], ([live, isMounted]) => {
       if (liveClock) clearInterval(liveClock);
       liveClock = undefined;
@@ -1887,7 +1851,6 @@ const agentInvocationInspector = defineComponent({
         },
         [
           h("span", { class: "vh-invocation-inspector__copy-label" }, label),
-          // The shortened value gives the reader a visual check; the full value only reaches the clipboard.
           h("code", { "aria-hidden": "true", class: "vh-invocation-inspector__copy-value" }, shortIdentifier(value)),
           h("span", { class: "vh-invocation-inspector__copy-icon" }, [copyIcon(didCopy)]),
         ],
@@ -1898,7 +1861,6 @@ const agentInvocationInspector = defineComponent({
       const configuration = props.invocation.configuration;
       const agentName = configuration?.agent?.name ?? props.invocation.agentName;
       const usage = props.invocation.usage;
-      // Older sessions can pair a thread total with only the last response's counts.
       const partition = usage?.inputTokens !== undefined && usage.outputTokens !== undefined
         && (usage.totalTokens === undefined || usage.inputTokens + usage.outputTokens === usage.totalTokens)
         ? usage

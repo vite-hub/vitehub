@@ -6,11 +6,6 @@ import { consoleHintPrompt } from "../client/prompts/problem";
 import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 
-/**
- * A fix that the owner names for a feature the project lacks, such as "Add `authorize` to `defineContent()`". A fix
- * with docs leads with a Copy prompt for a coding agent, and the sentence and the docs link wait under "Do it by hand".
- * `inline` keeps the sentence and the link on one line, for a place that repeats a hint shown beside it.
- */
 const props = defineProps<{ hint: ConsoleDocumentHint; inline?: boolean }>();
 
 const prompt = computed(() => props.inline ? undefined : consoleHintPrompt(props.hint));

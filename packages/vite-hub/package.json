@@ -1,6 +1,6 @@
 {
   "name": "vite-hub",
-  "version": "0.6.1",
+  "version": "0.8.0",
   "description": "The cohesive ViteHub framework distribution for Vite applications and agents.",
   "keywords": [
     "agent",
@@ -91,11 +91,6 @@
       "types": "./dist/agent/mcp.d.ts",
       "import": "./dist/agent/mcp.js",
       "default": "./dist/agent/mcp.js"
-    },
-    "./agent/observability": {
-      "types": "./dist/agent/observability.d.ts",
-      "import": "./dist/agent/observability.js",
-      "default": "./dist/agent/observability.js"
     },
     "./agent/page": {
       "types": "./dist/agent/page.d.ts",
@@ -632,6 +627,11 @@
       "import": "./dist/nuxt.js",
       "default": "./dist/nuxt.js"
     },
+    "./observability": {
+      "types": "./dist/observability.d.ts",
+      "import": "./dist/observability.js",
+      "default": "./dist/observability.js"
+    },
     "./queue": {
       "types": "./dist/queue.d.ts",
       "import": "./dist/queue.js",
@@ -1115,7 +1115,6 @@
     "@vite-hub/channels": "workspace:*",
     "@vite-hub/choices": "workspace:*",
     "@vite-hub/cms": "workspace:*",
-    "@vite-hub/codemods": "workspace:*",
     "@vite-hub/comments": "workspace:*",
     "@vite-hub/connections": "workspace:*",
     "@vite-hub/content": "workspace:*",
@@ -1205,7 +1204,6 @@
     "@vite-hub/channels": "workspace:*",
     "@vite-hub/choices": "workspace:*",
     "@vite-hub/cms": "workspace:*",
-    "@vite-hub/codemods": "workspace:*",
     "@vite-hub/comments": "workspace:*",
     "@vite-hub/connections": "workspace:*",
     "@vite-hub/content": "workspace:*",
@@ -1317,9 +1315,6 @@
       "optional": true
     },
     "@vite-hub/cms": {
-      "optional": true
-    },
-    "@vite-hub/codemods": {
       "optional": true
     },
     "@vite-hub/comments": {

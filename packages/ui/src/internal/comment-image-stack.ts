@@ -125,7 +125,7 @@ export const CommentImageStack = defineComponent({
             closeSoon();
           },
           onKeydown: (event: KeyboardEvent) => {
-            if (event.key !== "Escape" || !fanned.value) return;
+            if (event.key !== "Escape" || event.defaultPrevented || !fanned.value) return;
             event.preventDefault();
             event.stopPropagation();
             setFanned(false);

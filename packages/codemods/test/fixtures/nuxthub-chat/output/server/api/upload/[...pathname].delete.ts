@@ -14,7 +14,7 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  const [error] = await blob.del(pathname)
+  const [error] = await blob.delete(pathname)
   if (error) throw error
 
   return new Response(null, { status: 204 })

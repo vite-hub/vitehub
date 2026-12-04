@@ -8,14 +8,12 @@ import { ada, anchor, commentsMigration, createD1LimitedDatabase, grace } from "
 import type { Client } from "@libsql/client"
 import type { CommentsDatabase, NewMessage } from "../src/operations-core/store.ts"
 
-// Each write gets its own millisecond, so the newest-activity order does not fall back to random IDs.
 beforeEach(() => {
   let now = Date.UTC(2026, 0, 1)
   vi.spyOn(Date, "now").mockImplementation(() => now += 1_000)
 })
 afterEach(() => vi.restoreAllMocks())
 
-/** A store whose database counts its calls to libSQL. Each call is one round trip, such as one D1 request. */
 async function countedStore() {
   const client = createClient({ url: ":memory:" })
   await client.executeMultiple(commentsMigration)
@@ -30,7 +28,6 @@ async function countedStore() {
       }
     },
   }) satisfies Client
-  // SAFETY: The libSQL Drizzle database implements the batch contract that ViteHub Databases expose.
   const store = createCommentsStore(drizzle({ client: counted }) as unknown as CommentsDatabase)
   return { calls, store }
 }
@@ -81,8 +78,6 @@ it("removes threads before messages in transactions so an interleaved reply cann
     const store = createCommentsStore(db)
     const first = await store.createThread(thread("Delete this"))
     const other = await store.createThread({ ...thread("Keep this"), scope: "other" })
-    // Inject a reply at the message-deletion boundary, using the same thread-existence guard as addMessage.
-    // This reproduces the Postgres interleaving without relying on scheduler timing.
     await client.execute(`CREATE TRIGGER interleaved_reply AFTER DELETE ON vitehub_comment_messages BEGIN
       INSERT INTO vitehub_comment_messages (id, thread_id, body, author_id, mentions, attachments, created_at)
       SELECT 'racing-reply', OLD.thread_id, 'Concurrent reply', 'grace', '[]', '[]', 1
@@ -246,7 +241,6 @@ describe.each(["batch", "statements"] as const)("people search with %s reads", (
     }) satisfies Client
     const database = drizzle({ client: counted })
     const db = driver === "batch" ? database : new Proxy(database, { get: (target, key, receiver) => key === "batch" ? undefined : Reflect.get(target, key, receiver) })
-    // SAFETY: The libSQL Drizzle database implements the batch contract that ViteHub Databases expose.
     const store = createCommentsStore(db as unknown as CommentsDatabase)
     const lin = { id: "lin", name: "Lin" }
     for (let index = 0; index < 60; index++) {
@@ -354,4 +348,13 @@ describe.each(["batch", "statements"] as const)("people search with %s reads", (
       client.close()
     }
   })
+})
+
+it("keeps the client and the session link of the agent that replies", async () => {
+  const { store } = await countedStore()
+  const actor = { id: "claude-code", name: "Claude Code", url: "https://claude.ai/code/session-1", via: "Executor" }
+  const started = await store.createThread(thread("First"))
+  const reply = await store.addMessage(started.id, { ...message("Reply"), actor })
+  expect(reply.messages.at(-1)?.actor).toEqual(actor)
+  expect((await store.getById(started.id))?.messages.at(-1)?.actor).toEqual(actor)
 })

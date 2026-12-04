@@ -10,7 +10,6 @@ import { consoleRequestError } from "../../console/runtime/server/request.ts"
 import type { AgentRuntimeContext } from "@vite-hub/agent"
 import type { OperationContext } from "@vite-hub/internal/operations"
 
-/** Items per call. The CLI continues with the returned cursor. */
 const maximumReplayItemsPerRequest = 100
 
 /** The input of `channels.replay`: the Agent, then the replay fields of `handleChannelReplayRequest()`. */
@@ -63,6 +62,5 @@ export async function replayConsoleChannel(
   const message = Reflect.get(Object(body), "message")
   const code = Reflect.get(Object(body), "code")
   const error = consoleRequestError(response.status, typeof message === "string" ? message : "Channel replay failed.")
-  // Agent failures keep their code, such as AGENT_CHANNEL_HISTORY_MISSING for a Channel without history.
   throw typeof code === "string" ? Object.assign(error, { consoleCode: code }) : error
 }

@@ -32,7 +32,6 @@ describe("Agent Invocation input attachments", () => {
     const row = wrapper.get('[data-kind="action"]');
     expect(row.get(".vh-invocation-event__title").text()).toBe("Sent 3 images (2.1 MB), skipped 1: byte-budget");
     await openDetails(row.get("details"));
-    // Ignore the Markdown code marks around names and ids.
     const body = row.get(".vh-invocation-event__body").text().replaceAll("`", "");
     expect(body).toContain("Sent: board.png · image/png · 1 MB · from history · message m-1");
     expect(body).toContain("Sent: current.png · image/png · 490 KB · from current input · message m-4");

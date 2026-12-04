@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest"
 const styles = readFileSync(new URL("../src/console/runtime/client/theme.css", import.meta.url), "utf8")
 const tailwindCss = readFileSync(createRequire(import.meta.url).resolve("tailwindcss/theme.css"), "utf8")
 
-// Tailwind writes `oklch(57.7% 0.245 27.325)`; the contrast math reads `oklch(0.577 0.245 27.325)`.
 function palette(name: string): string | undefined {
   const value = new RegExp(`--${name}:\\s*([^;]+);`).exec(tailwindCss)?.[1]?.trim()
   return value?.replace(/oklch\(([\d.]+)%/, (_, lightness: string) => `oklch(${Number((Number(lightness) / 100).toFixed(5))}`)
@@ -17,7 +16,6 @@ function block(selector: string): string {
   return styles.slice(start, styles.indexOf("}", start))
 }
 
-// A token that reads a shadcn/ui name, such as `--ui-bg: var(--background)`, takes its value from the same block.
 function token(css: string, name: string): string {
   const value = new RegExp(`--${name}:\\s*([^;]+);`).exec(css)?.[1]?.trim() ?? (name.startsWith("color-") ? palette(name) : undefined)
   expect(value, name).toBeDefined()
@@ -26,7 +24,6 @@ function token(css: string, name: string): string {
   return read ? token(css, read) : value!
 }
 
-// Linear sRGB channels from the oklch() and hex forms that the Console theme uses.
 function linear(color: string): [number, number, number] {
   const hex = /^#([\da-f]{6})$/i.exec(color)?.[1]
   if (hex) {

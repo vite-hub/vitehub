@@ -27,14 +27,6 @@ import { createMotionList } from "../motion/list.ts";
 import { createEditorHandlers, type EditorHandlers, editorHandlersKey, type EditorItem } from "../editor/handlers.ts";
 import { ViteHubButton, ViteHubIcon } from "./stand-ins.ts";
 
-/**
- * The editor parts on ui-sdk: Nuxt UI's editor toolbar, suggestion menu, and drag handle, with the
- * props, slots, and events that ViteHub's editors use. Positioning at the selection and the block, and dragging blocks,
- * stay with Tiptap's own menu plugins. They run items through the handlers that the editor provides under
- * `editorHandlersKey`, as Nuxt UI's do.
- */
-
-// The parts take ui-sdk's parts and the seam's components with the props they forward, so they are typed as any component.
 const ToggleButton: Component = Toggle;
 const ToggleButtonIcon: Component = ToggleIcon;
 const Bar: Component = Toolbar;
@@ -92,7 +84,6 @@ export type EditorToolbarItem = EditorItem & {
   ui?: { content?: string };
 };
 
-// Nuxt UI writes keys by name. ui-sdk reads `mod` as Command on Apple platforms and Control elsewhere.
 const shortcutOf = (kbds: string[] | undefined): string | undefined => kbds?.length ? kbds.map(key => (key === "meta" ? "mod" : key)).join("+") : undefined;
 
 /** Nuxt UI's editor toolbar, in its `fixed` and `bubble` layouts, on ui-sdk's `Toolbar`, `Toggle`, and `Menu`. */
@@ -156,7 +147,6 @@ export const EditorToolbar = defineComponent({
     };
     const named = (item: EditorToolbarItem) => ({ "aria-label": item["aria-label"] ?? (item.label ? undefined : item.tooltip?.text) });
 
-    // A tooltip renders its trigger through the control, so the control keeps its own role and state.
     const withTooltip = (item: EditorToolbarItem, control: (trigger: Record<string, unknown>) => VNode): VNode => {
       if (!item.tooltip?.text) return control({});
       const shortcut = shortcutOf(item.tooltip.kbds);
@@ -206,7 +196,6 @@ export const EditorToolbar = defineComponent({
           ...named(item),
           disabled: isDisabled(item),
           pressed: isActive(item),
-          // The editor decides what is pressed. A press runs the item, and the editor's new state shows it.
           onPressedChange: (_pressed: boolean, details: { event?: Event }) => onClick(details.event ?? new Event("click"), item),
         }, () => content(item)));
       }
@@ -222,7 +211,6 @@ export const EditorToolbar = defineComponent({
     };
 
     return () => {
-      // Read the state here, so the toolbar renders again as the selection moves and its items change state.
       void props.editor.state;
       const groups = groupsOf(props.items);
       const { class: baseClass, ...rootAttrs } = attrs;
@@ -264,8 +252,6 @@ export type EditorSuggestionMenuItem = EditorItem & {
   class?: string;
 };
 
-// Nuxt UI's ranking: 0 for a match of the whole text, 1 for a prefix, 2 for any other part, and nothing for no match.
-// Case and accents do not count.
 const collator = new Intl.Collator(undefined, { sensitivity: "base", usage: "search" });
 function contains(value: string, part: string): boolean {
   if (!part) return true;
@@ -300,17 +286,11 @@ function rank(items: EditorSuggestionMenuItem[], query: string, fields: string[]
   return scored.sort((a, b) => a.score - b.score).map(({ item }) => item);
 }
 
-// An inline node, such as an image, reads as one object replacement character, as ui-sdk reads a token.
 const OBJECT = "\uFFFC";
 
 const choosable = (item: EditorSuggestionMenuItem) => item.type !== "label" && item.type !== "separator";
 
-/**
- * The editor as ui-sdk's `TriggerMenu` reads it. Offsets are document positions. The text before the caret is the text
- * of its block, after a line break that stands for the block's start, so a trigger at the start of a block matches as
- * one after a space does.
- */
-function tiptapAdapter(editor: Editor): TextEditorAdapter {
+export function tiptapAdapter(editor: Editor): TextEditorAdapter {
   return {
     get element() {
       return editor.isDestroyed ? undefined : editor.view.dom;
@@ -318,8 +298,16 @@ function tiptapAdapter(editor: Editor): TextEditorAdapter {
     textBefore(length) {
       const { $head } = editor.state.selection;
       if (!$head.parent.isTextblock) return null;
-      const from = Math.max(0, $head.parentOffset - length);
-      const text = $head.parent.textBetween(from, $head.parentOffset, undefined, OBJECT);
+      const { parent, parentOffset } = $head;
+      let text = "";
+      for (let index = Math.min($head.index(), parent.childCount - 1); index >= 0 && text.length < length; index--) {
+        const child = parent.child(index);
+        const childStart = $head.posAtIndex(index) - $head.start();
+        const end = Math.min(child.nodeSize, parentOffset - childStart);
+        text = (child.isText ? child.text!.slice(0, end) : OBJECT.repeat(end)) + text;
+      }
+      const from = Math.max(0, parentOffset - length);
+      text = text.slice(-length);
       return from === 0 && text.length < length ? { offset: $head.start() - 1, text: `\n${text}` } : { offset: $head.start() + from, text };
     },
     selection() {
@@ -345,7 +333,6 @@ function tiptapAdapter(editor: Editor): TextEditorAdapter {
           if (transaction.selectionSet) listener({ type: "selection" });
           return;
         }
-        // A collaborator's edit never opens the menu. A command's does, such as the "/" that a block's "+" inserts.
         const user = !transaction.getMeta("y-sync$");
         for (const step of transaction.steps) {
           if (!(step instanceof ReplaceStep)) continue;
@@ -396,11 +383,9 @@ export const EditorSuggestionMenu = defineComponent({
 
     const flat = computed(() => groupsOf(props.items).flat());
     const matches = computed(() => rank(flat.value, query.value, props.filterFields).slice(0, props.limit));
-    // Groups keep the order of `items`, and inside each group the best match comes first.
     const groups = computed(() => groupsOf(props.items)
       .map(group => group.filter(item => matches.value.includes(item)).sort((a, b) => matches.value.indexOf(a) - matches.value.indexOf(b)))
       .filter(group => group.some(choosable)));
-    // ui-sdk filters nothing: the items rendered are the matches.
     const triggers = computed(() => [{ char: props.char, filter: false as const }]);
 
     const onSelect = (value: string, details: { match: { end: number, start: number }, preventDefault: () => void }) => {
@@ -448,10 +433,6 @@ export const EditorSuggestionMenu = defineComponent({
 /** The block that the handle points at: its JSON and its position in the document. */
 export interface EditorDragHandleNode { node: JSONContent, pos: number }
 
-/**
- * Moves the drag handle to each new place with the list mover of the motion layer, as a neighbor of a list moves. The
- * drag handle extension places it with `left` and `top`. A handle that was hidden shows at its new place at once.
- */
 function followPlace(element: HTMLElement): () => void {
   const parent = element.parentElement;
   if (!parent) return () => {};
@@ -518,8 +499,6 @@ export const EditorDragHandle = defineComponent({
     });
     onBeforeUnmount(() => stopFollowing?.());
 
-    // Nuxt UI's place: left of the block and 8px from it, centered beside a short block and at the top of a tall one. It
-    // flips to the other side and shifts to stay in the viewport, as Nuxt UI's does.
     const computePositionConfig = {
       middleware: [
         offset(({ rects }) => ({

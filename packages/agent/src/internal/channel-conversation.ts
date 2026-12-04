@@ -99,7 +99,6 @@ function withTime(message: ChannelConversationMessage, time: number | undefined)
   return { ...message, metadata: { ...metadata, dateSent: new Date(time).toISOString() } }
 }
 
-/** A provider message that the provider says is deleted. */
 function providerDeleted(message: Record<string, unknown>): boolean {
   return message.deleted === true || (isRecord(message.metadata) && message.metadata.deleted === true)
 }
@@ -114,7 +113,6 @@ function messageTieOrder(message: ChannelConversationMessage): string {
   return `${roleRank[message.role]}:${sourceRank[message.source]}:${message.id}`
 }
 
-/** Time first, then role, source, and id so missing-cursor comparisons use the same stable order. */
 function compareEntries(left: Entry, right: Entry): number {
   const leftOrder = messageTieOrder(left.message)
   const rightOrder = messageTieOrder(right.message)
@@ -252,8 +250,6 @@ export function stitchChannelConversation(input: ChannelConversationInput): Chan
   const ambiguousReplies = new Set<(typeof replies)[number]>()
   const matchedEntries = new Set<Entry>()
   const ambiguousEntries = new Set<Entry>()
-  // Reserve exact deliveries across all Invocations before considering truncated text. An ambiguous exact delivery
-  // prevents synthesis for every possible owner: counts alone do not establish which reply is missing.
   for (const exact of [true, false]) {
     for (const [position, entry] of list.entries()) {
       if (entry.message.role !== "assistant" || entry.message.invocationId || matchedEntries.has(entry) || ambiguousEntries.has(entry)) continue
@@ -292,7 +288,6 @@ export function stitchChannelConversation(input: ChannelConversationInput): Chan
     const held = list.filter(entry => entry.message.role === "assistant" && entry.message.invocationId === invocation.id && !matchedEntries.has(entry)).map(entry => normalized(entry.message.text))
     for (const item of replies.filter(item => item.invocation === invocation)) {
       if (matchedReplies.has(item) || ambiguousReplies.has(item)) continue
-      // Each reply is checked on its own, so one message in the window does not hide the other replies.
       const index = held.findIndex(candidate => similar(candidate, item.body))
       if (index !== -1) {
         held.splice(index, 1)
@@ -336,10 +331,6 @@ export function channelConversationPeople(messages: readonly ChannelConversation
   return [...people]
 }
 
-/**
- * The model header that ViteHub adds before a chat message, such as `[Tue 2026-10-13 18:06:29 +02:00 · msg 109313]`.
- * A leading `[tag]` of the person's own text is not this header.
- */
 const modelHeader = /^\[[A-Z][a-z]{2} \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} (?:[+-]\d{2}:\d{2}|Z|UTC)(?: · [^\]\n]*)*\]\n?/
 
 /** The text of a user message without the model header. */
@@ -407,7 +398,6 @@ export function escapeChannelMarkdown(value: string): string {
   return value.replace(/\s+/g, " ").trim().replace(/[\\`*_{}[\]()#+!|<>~&]/g, "\\$&")
 }
 
-/** The target of a link: an http(s) URL, or the path of an attachment file that the export wrote. Anything else is not a link. */
 function linkTarget(value: string | undefined): string | undefined {
   if (!value) return undefined
   if (/^media\/[A-Za-z0-9._-]+$/.test(value)) return value
@@ -427,7 +417,6 @@ function attachmentLabel(attachment: Record<string, unknown>): string {
   return target ? `[${name}](${target})${detail}` : `${name}${detail}`
 }
 
-/** A fence longer than any run of backticks in the text, so the text cannot close it. */
 function fenceFor(body: string): string {
   const longest = Math.max(0, ...(body.match(/`+/g) ?? []).map(run => run.length))
   return "`".repeat(Math.max(3, longest + 1))

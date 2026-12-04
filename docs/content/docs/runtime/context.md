@@ -83,7 +83,7 @@ export default defineAgent({
 ```
 
 ```ts [server/api/support.post.ts]
-import { defineEventHandler, readValidatedBody } from 'h3'
+import { defineEventHandler, readValidatedBody } from 'nitro/h3'
 import { useRuntimeConfig } from 'nitro/runtime-config'
 import * as v from 'valibot'
 import { runAgent } from 'vite-hub/agent'
@@ -134,7 +134,7 @@ H3 does not set `~standard` yet, so a ViteHub Nitro `request` hook sets it on ea
 - H3 sends the handler's return value as the body, so setting `res.body` throws `RUNTIME_R0016`.
 
 ```ts [server/api/whoami.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 
 export default defineEventHandler((event) => {
   const { req, runtime } = event['~standard']

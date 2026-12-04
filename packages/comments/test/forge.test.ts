@@ -23,7 +23,6 @@ interface FakeComment {
   pullRequest: number
 }
 
-/** Enough of GitHub's REST and GraphQL API for the sync: issue comments, pull requests by head, and minimizing. */
 function fakeGitHub(pulls: Record<string, number> = {}) {
   const comments = new Map<number, FakeComment>()
   const calls: string[] = []
@@ -458,7 +457,6 @@ describe("forge sync", () => {
     const [, thread] = await comments.create({ page: "/forecast", anchor, context: context(), body: "Before retry.", author: ada })
     await comments.flush()
 
-    // Recovery must adopt the stored body and still apply an edit made before the retry.
     await comments.edit(thread!.messages[0]!.id, { body: "After retry." })
     await comments.flush()
     await comments.sync(thread!.id)
@@ -530,7 +528,6 @@ describe("forge sync", () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000)
     if (remove) {
       await second.remove(thread!.id)
-      // A summary has no thread row yet, so explicitly finish its expired cleanup too.
       await second.flush()
     }
     else {
@@ -577,7 +574,6 @@ describe("forge sync", () => {
     expect(github.comments.size).toBe(remove ? 1 : 3)
     const pending = await database.select().from(commentsSchema.vitehubCommentForge)
     expect([...github.comments.keys()].every(id => pending.some(row => row.remoteId === String(id)))).toBe(true)
-    // A fresh isolate must find the cleanup even after the original thread and summary rows were deleted.
     const retry = defineComments(options)
     installComments(retry, { database })
     await retry.sync(thread!.id)
@@ -649,7 +645,6 @@ describe("forge sync", () => {
     await first.create({ page: "/forecast", anchor, context: context(), body: "First.", author: ada })
     await held.started
     const [, thread] = await second.create({ page: "/forecast", anchor, context: context(), body: "Second.", author: ada })
-    // Explicit sync also waits behind the automatic sync of this thread.
     let finished = false
     const syncing = second.sync(thread!.id).then(() => { finished = true })
     await new Promise(resolve => setTimeout(resolve, 50))
@@ -673,7 +668,6 @@ describe("forge sync", () => {
     await comments.flush()
     const batch = database.batch.bind(database)
     const spy = vi.spyOn(database, "batch").mockImplementationOnce(async (queries) => {
-      // The other writer commits before deletion takes SQLite's transaction lock.
       spy.mockRestore()
       const [, thread] = await writer.create({ subject: { kind: "doc", id: "1" }, context: context(), body: "Concurrent.", author: ada })
       github.comments.set(1000, { id: 1000, body: "Concurrent.", token: "app-token", minimized: false, pullRequest: 7 })

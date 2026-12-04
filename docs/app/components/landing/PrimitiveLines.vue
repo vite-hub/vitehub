@@ -8,13 +8,9 @@ import {
 } from "@vueuse/core";
 
 const props = withDefaults(defineProps<{
-  /** Icon name. The icon is drawn once off screen and read as a brightness map. */
   icon: string;
-  /** The tile is hovered or focused. */
   active?: boolean;
-  /** The grid is on screen. The first entrance waits for it. */
   play?: boolean;
-  /** Entrance delay in milliseconds, so neighboring tiles do not draw in step. */
   delay?: number;
 }>(), {
   active: false,
@@ -22,7 +18,6 @@ const props = withDefaults(defineProps<{
   delay: 0,
 });
 
-// Column pitch and row height in CSS pixels. Each row cell is one segment of a line.
 const PITCH = 3;
 const CELL = 2;
 const MAX_WIDTH = 1.9;
@@ -38,7 +33,6 @@ interface Field {
   width: number;
   height: number;
   dpr: number;
-  // The icon box, in tile coordinates.
   x: number;
   y: number;
   size: number;
@@ -68,7 +62,6 @@ function easeOut(t: number) {
   return 1 - (1 - t) ** 4;
 }
 
-// Turn the icon SVG into an image that the brightness map can read.
 function readIcon() {
   const svg = source.value?.querySelector("svg");
   if (!svg) return;
@@ -94,13 +87,11 @@ function measure() {
   element.width = Math.round(width * dpr);
   element.height = Math.round(height * dpr);
 
-  // The icon sits in the top right corner, above the name and description.
   const inset = 14;
   const size = Math.floor(Math.min(height * 0.56, width * 0.42));
   const cols = Math.floor(size / PITCH);
   const rows = Math.floor(size / CELL);
 
-  // Draw the icon a little thicker and softer than its stroke, so line widths change smoothly at the edges.
   const sample = document.createElement("canvas");
   sample.width = size;
   sample.height = size;
@@ -161,7 +152,6 @@ function draw(now: number) {
   const ink = getComputedStyle(element).color;
   context.fillStyle = ink;
 
-  // Hairlines give the icon a field to stand in. They fade out at the top and bottom of the box.
   context.globalAlpha = 0.22;
   context.beginPath();
   for (let col = 0; col < cols; col++) {
@@ -170,7 +160,6 @@ function draw(now: number) {
     context.rect(originX + (col + 0.5) * PITCH - 0.25, originY, 0.5, size * reveal);
   }
   context.fill();
-  // destination-in keeps only the alpha of the gradient, so its color does not matter.
   context.globalCompositeOperation = "destination-in";
   const fade = context.createLinearGradient(0, originY, 0, originY + size);
   fade.addColorStop(0, "transparent");
@@ -183,7 +172,6 @@ function draw(now: number) {
   context.globalCompositeOperation = "source-over";
   context.fillStyle = ink;
 
-  // The icon itself: one segment per cell, wider where the icon is brighter.
   const t = clock;
   context.beginPath();
   for (let col = 0; col < cols; col++) {
@@ -195,7 +183,6 @@ function draw(now: number) {
       let value = brightness[row * cols + col] ?? 0;
       if (value < 0.02) continue;
       if (energy > 0.001) {
-        // Bands of brightness flow down the lines while the tile is active.
         const wave = 0.5 + 0.5 * Math.sin(row * 0.21 - t * 5 + Math.sin(col * 0.37 + t) * 2);
         value *= 1 - energy * 0.45 + energy * 0.45 * (0.4 + wave);
       }
@@ -218,7 +205,6 @@ function draw(now: number) {
   context.fill();
 
   const entering = !still.value && entranceStart !== null && entrance < 1;
-  // Keep drawing while the CSS color transition runs, also when motion is reduced.
   const settling = Math.abs(energy - target) > 0.002 || push > 0.002 || now - activeChangedAt < 260;
   if (!entering && !settling && !(props.active && !still.value)) {
     pause();
@@ -232,7 +218,6 @@ function wake() {
   if (!isActive.value && field) resume();
 }
 
-// Start the entrance the first time the grid is on screen.
 watch(() => props.play, (play) => {
   if (play && entranceStart === null) {
     entranceStart = performance.now();
@@ -248,7 +233,6 @@ watch(() => props.active, (active) => {
 
 watch(() => colorMode.value, () => nextTick(() => draw(performance.now())));
 
-// Follow the pointer only while the tile is active. The canvas does not take pointer events.
 useEventListener(window, "pointermove", (event: PointerEvent) => {
   if (!props.active || still.value || !canvas.value) return;
   const rect = canvas.value.getBoundingClientRect();

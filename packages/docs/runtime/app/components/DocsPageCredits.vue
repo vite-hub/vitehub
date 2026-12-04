@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { DocsDocument } from "@vite-hub/docs"
 
-// The page's `credits` frontmatter, parsed on the server like the body.
 defineProps<{
   credits: DocsDocument
 }>()

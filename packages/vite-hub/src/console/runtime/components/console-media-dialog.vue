@@ -10,11 +10,6 @@ import ConsoleDialog from "./console-dialog.vue";
 
 import Icon from "./console-icon.vue";
 
-/**
- * The editor's own image picker, used when no media picker is provided. It inserts an image by Blob path or URL, since
- * uploading from the Console needs a media library. Pasted or dropped files are named so the person knows which path to
- * enter after uploading them elsewhere.
- */
 const open = ref(false);
 const request = ref<ConsoleMediaRequest>();
 const src = ref("");
@@ -36,7 +31,6 @@ function insert(): void {
   finish([alt.value.trim() ? { alt: alt.value.trim(), src: value } : { src: value }]);
 }
 
-/** Asks for one image. Resolves to an empty list when the person cancels. */
 function pick(next: ConsoleMediaRequest): Promise<ConsoleMediaItem[]> {
   settle?.([]);
   request.value = next;

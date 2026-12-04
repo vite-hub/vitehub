@@ -30,7 +30,6 @@ function storagePlugin(name: string, apply?: Plugin["apply"]): Plugin {
 
 async function generatedPlugin(plugins: PluginOption[], internal: { requireKVPluginForProcessStores?: boolean } = {}): Promise<string | undefined> {
   const root = await projectRoot()
-  // SAFETY: `requireKVPluginForProcessStores` is an internal option that vitehub() passes.
   const plugin = hubSchedule({ projectRoot: root, providerOutput: false, runtime: { driver: "process", leaseTtlMs: 30_000, prefix: "app:schedule" }, ...internal } as Parameters<typeof hubSchedule>[0])
   let generated: string | undefined
   const probe: Plugin = { name: "probe", async config() { generated = await readFile(join(root, ".vitehub/nitro/schedule/plugin.ts"), "utf8") } }
@@ -49,9 +48,6 @@ describe("Process Runtime leases in the generated Nitro plugin", () => {
     expect(generated).toMatch(/const processRuntimeOptions = \{[^}]*"prefix": "app:schedule"/s)
   })
 
-  // vitehub() lists the Database and KV plugins of its `cms` variant with an `apply` that drops them when the app does
-  // not use that variant. The `config` hook still sees them, and Vite can load the file this hook writes before
-  // `configResolved` rewrites it.
   it("ignores Database and KV plugins that Vite does not apply", async () => {
     const generated = await generatedPlugin([[
       storagePlugin("@vite-hub/database/vite", () => false),

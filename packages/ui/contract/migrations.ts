@@ -65,6 +65,7 @@ export const uiMigrations: readonly UIMigration[] = [
   { component: "MessageScrollerItem", from: "as", fromKind: "prop", to: "render", kind: "slot", note: "Use the `#render` slot of ui-sdk." },
   { component: "MessageScrollerViewport", from: "as", fromKind: "prop", to: "render", kind: "slot", note: "Use the `#render` slot of ui-sdk." },
 
+  { component: "CommentSend", from: "CommentSend", fromKind: "component", to: null, kind: "removed", note: "Comments no longer has Send. Use Open in T3 Code and Copy on each thread." },
   { component: "CommentComposer", from: "variant", fromKind: "prop", to: "mode", kind: "prop", note: "Use `mode` with the same value." },
   { component: "CommentComposer", from: "attachments", fromKind: "prop", to: null, kind: "removed", note: "Leave out the files part in the composition to turn off files." },
   { component: "CommentComposer", from: "autofocus", fromKind: "prop", to: "manualFocus", kind: "prop", note: "`:autofocus=\"false\"` becomes `manual-focus`." },

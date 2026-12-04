@@ -127,7 +127,7 @@ endpoint is a separate step.
 
 ## Nuxt UI apps
 
-The parts render ui-sdk components, not Nuxt UI components. They do not use components that the app registers, such as `UButton`. In an app that also renders Nuxt UI, load the scoped kit family, `@vite-hub/kit/styles/default.scoped.css`, instead of `default.css`. It styles only the elements inside an element with the `ui-sdk` class, so Nuxt UI keeps its look outside it:
+The parts render ui-sdk components, not Nuxt UI components. They do not use components that the app registers, such as `UButton`. In an app that also renders Nuxt UI, load the scoped kit family, `@vite-hub/kit/styles/default.scoped.css`, instead of `default.css`. It styles only the elements inside an element with the `ui-sdk` class, so the component styles of Nuxt UI stay as they are outside it:
 
 ```css [nuxt/nuxt-ui/assets/css/main.css]
 @layer theme, base, kit, comark, components, utilities;
@@ -145,6 +145,8 @@ The parts render ui-sdk components, not Nuxt UI components. They do not use comp
   </section>
 </template>
 ```
+
+`tokens.css` is global, not scoped. It sets the shadcn/ui names and the `--ui-*` text, background, border, and status tokens on `:root`, so Nuxt UI's colors take the ViteHub values on the whole page. Only the component rules of the kit family stay inside the scope root.
 
 Put no Nuxt UI component inside a scope root. Write the layer order line first, or the kit styles win over the utility classes. A dialog, menu, or tooltip of a part stays inside its scope root.
 

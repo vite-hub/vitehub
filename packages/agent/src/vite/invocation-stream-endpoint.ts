@@ -2,7 +2,7 @@ import { createExecutionContext, formatRuntimeDiagnosticError } from "@vite-hub/
 import { join } from "node:path"
 
 import { createGitHubWorkspaceStore } from "@vite-hub/workspace/internal/stores/github"
-import { VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { assertViteHubDevRequestGrant } from "@vite-hub/internal/dev-endpoint"
 import { redactInspectionText } from "@vite-hub/internal/inspect"
 import { isRecord } from "@vite-hub/internal/object"
@@ -71,7 +71,6 @@ interface AgentInvocationStreamBody {
   messages?: AgentChatMessageTriggerInput["messages"]
   meta?: Record<string, unknown>
   payload?: unknown
-  /** A `vitehub channels replay` request for the selected Agent. */
   replay?: unknown
   run?: AgentRunMetadata
   text?: string
@@ -171,7 +170,6 @@ function withDeliveryPreviewChannels(
           })
         }]))
       : undefined
-    // Read methods still run; write methods show the call they would make.
     const previewMethods = methods
       ? Object.fromEntries(Object.entries(methods).map(([name, method]) => [name, isRecord(method) && method.read === true
           ? method
@@ -252,7 +250,6 @@ function hasHostedVercelBlobWorkspaceStore(agent: AgentInput<ViteAgentRuntimeCon
   const workspace = typeof options?.workspace === "string" || isRecord(options?.workspace) ? options.workspace : undefined
   const store = isRecord(workspace) && isRecord(workspace.store) ? workspace.store : undefined
   if (!workspace) return false
-  // Same env names as `hasVercelWorkspaceBlobEnv` in @vite-hub/workspace storage/provider.ts.
   if (!store && typeof process === "object" && (process?.env?.BLOB_STORE_ID || process?.env?.BLOB_READ_WRITE_TOKEN)) return true
   return store?.driver === "vercel"
 }
@@ -298,8 +295,10 @@ async function discoverStreamAgents(server: ViteDevServer): Promise<AgentInvocat
   const serverDirs = (server.config as typeof server.config & {
     [VITEHUB_SERVER_DIRS]?: string[]
   })[VITEHUB_SERVER_DIRS] ?? [join(server.config.root, "server")]
+  const projectRoot: unknown = Reflect.get(server.config, VITEHUB_PROJECT_ROOT)
   const definitions = discoverAgentDefinitions({
     mode: "server-agents",
+    rootDir: resolveViteHubProjectRoot(server.config.root, { projectRoot: typeof projectRoot === "string" ? projectRoot : undefined }),
     scanDirs: serverDirs,
   })
   const loaded = []
@@ -530,7 +529,6 @@ function withCapabilityCliRun(agent: AgentInput, cli: string, execution: AgentCa
 function withWorkspaceCommandRun(agent: AgentInput, command: { abortSignal?: AbortSignal, args?: string[], command: string, timeout?: number }): AgentInput {
   const clone = Object.create(Object.getPrototypeOf(agent)) as AgentInput
   Object.defineProperties(clone, Object.getOwnPropertyDescriptors(agent))
-  // The command does not start the Driver, so an Agent with `driver: "external"` can run it too.
   Object.defineProperty(clone, Symbol.for("vitehub.agentWorkspaceCommandRun"), { value: true })
   clone.run = async (context) => {
     if (!context.workspace) throw agentDiagnostics.AGENT_R0876({ message: "[vitehub] Agent Dev Loop command requires an Agent with a Workspace." })
@@ -564,9 +562,6 @@ async function runCapabilityCliWithTimeout(
 ): Promise<Response | AgentCapabilityCliExecutionResult> {
   const controller = new AbortController()
   const unlink = linkAbortSignal(controller, abortSignal)
-  // A positive timeout belongs to the timer below. Passing it to the run too would start a second, racing execution-budget
-  // deadline whose TimeoutError cannot be told apart from a nested operation's. A non-positive one has no timer, so the run's
-  // budget keeps applying it.
   const run = runAgentInline(withCapabilityCliRun(agent, cli, execution) as never, context as never, {
     ...input,
     abortSignal: controller.signal,
@@ -596,7 +591,6 @@ export async function resolveDevRuntimeCapabilities(
   definitions: AgentDevRuntimeCapability[],
 ): Promise<Record<string, unknown>> {
   const capabilities: Record<string, unknown> = {}
-  // Generated capability modules are independent package imports. Resolve them together so one slow module does not block the others.
   const resolved = await Promise.all(definitions.map(async definition => ({
     name: definition.name,
     value: definition.packageName === false
@@ -607,10 +601,6 @@ export async function resolveDevRuntimeCapabilities(
   return capabilities
 }
 
-/**
- * The discovery `GET` returns the Agent names, the server root, and the token server ID. Clients need it to find the
- * private token, so it is the only Dev Loop request that does not need the token.
- */
 async function handleAgentInvocationStreamRequest(server: ViteDevServer, req: IncomingMessage, grant: ViteHubDevRequestGrant, tokenOptions: WorkspaceDevTokenOptions, abortSignal: AbortSignal | undefined, runtimeOptions: AgentDevRuntimeOptions): Promise<Response> {
   assertViteHubDevRequestGrant(grant, req)
   const capabilities = await resolveDevRuntimeCapabilities(server, runtimeOptions.runtimeCapabilities ?? [])

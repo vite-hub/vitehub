@@ -2361,7 +2361,8 @@
         "comment-reply-footer",
         "comment-reply-header",
         "comment-reply-status",
-        "comment-reply-time"
+        "comment-reply-time",
+        "comment-reply-via"
       ],
       "rootDataSlots": [
         "comment-reply"
@@ -2430,50 +2431,6 @@
       ]
     },
     {
-      "name": "CommentSend",
-      "entries": [
-        "."
-      ],
-      "source": "registry/comments/CommentSend.vue",
-      "props": [
-        {
-          "name": "client",
-          "type": "CommentSendClient",
-          "required": true
-        }
-      ],
-      "events": [],
-      "slots": [],
-      "dataSlots": [
-        "comment-send",
-        "comment-send-action",
-        "comment-send-content",
-        "comment-send-count",
-        "comment-send-dot",
-        "comment-send-hold",
-        "comment-send-hold-copy",
-        "comment-send-logo",
-        "comment-send-message",
-        "comment-send-status"
-      ],
-      "rootDataSlots": [
-        "comment-send"
-      ],
-      "dataAttributes": [
-        "data-action",
-        "data-icon",
-        "data-logo",
-        "data-reason",
-        "data-status",
-        "data-tone",
-        "data-variant",
-        "data-wide"
-      ],
-      "types": [
-        "CommentSendProps"
-      ]
-    },
-    {
       "name": "CommentThread",
       "entries": [
         "."
@@ -2508,6 +2465,24 @@
           "required": false
         },
         {
+          "name": "defaultFiles",
+          "type": "File[] | undefined",
+          "required": false,
+          "default": "[]"
+        },
+        {
+          "name": "defaultMentions",
+          "type": "string[] | undefined",
+          "required": false,
+          "default": "[]"
+        },
+        {
+          "name": "defaultReply",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"\""
+        },
+        {
           "name": "detached",
           "type": "boolean | undefined",
           "required": false,
@@ -2522,6 +2497,16 @@
         {
           "name": "error",
           "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "files",
+          "type": "File[] | undefined",
+          "required": false
+        },
+        {
+          "name": "mentions",
+          "type": "string[] | undefined",
           "required": false
         },
         {
@@ -2578,6 +2563,11 @@
           "default": "false"
         },
         {
+          "name": "reply",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
           "name": "size",
           "type": "CommentComposerSize | undefined",
           "required": false,
@@ -2606,7 +2596,19 @@
       "events": [
         {
           "name": "close",
-          "type": "any[]"
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:files",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:mentions",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:reply",
+          "type": "unknown[]"
         }
       ],
       "slots": [
@@ -2989,6 +2991,7 @@
       ],
       "dataAttributes": [
         "data-copied",
+        "data-copy-button-loader",
         "data-loading",
         "data-size",
         "data-variant"

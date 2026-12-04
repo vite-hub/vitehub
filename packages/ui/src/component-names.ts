@@ -1,4 +1,3 @@
-// Parts follow the names of the shadcn/ui agentic components: https://ui.shadcn.com/docs/changelog/2026-10-ai-elements
 const partFamilies = {
   attachment: [
     "Attachment",
@@ -32,7 +31,6 @@ const partFamilies = {
     "CommentPin",
     "CommentReply",
     "CommentSelectionBar",
-    "CommentSend",
     "CommentThread",
     "CommentToolbar",
   ],

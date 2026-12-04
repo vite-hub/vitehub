@@ -19,7 +19,6 @@ const streaming = computed(() => length.value < answer.length);
 const value = computed(() => answer.slice(0, length.value));
 let interval: ReturnType<typeof setInterval> | undefined;
 
-// Reveal the answer in small chunks, like a streamed text part.
 onMounted(() => {
   interval = setInterval(() => {
     length.value = Math.min(answer.length, length.value + 6);

@@ -17,7 +17,6 @@ import App from "../src/console/runtime/client/app.vue"
 import ConsoleFrame from "../src/console/runtime/components/console-frame.vue"
 import ConsolePageHeader from "../src/console/runtime/components/console-page-header.vue"
 
-// SAFETY: This test runs in happy-dom, whose window is the global scope.
 const { document } = globalThis as unknown as Pick<Window, "document">
 
 async function mount(page: string | Component) {

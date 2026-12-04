@@ -1,10 +1,3 @@
-// The toggle effects of the motion layer in Chromium: the switch knob, the check that draws, and the pressed icon that
-// wobbles like jelly. It runs the page `motion/` and reads each frame of the effect.
-//
-// Run: node --test test/browser/motion-toggle.browser.mjs
-//
-// Record mode: MOTION_RECORD=<dir> also records each toggle at ¼×, today and with the motion layer, and writes one
-// video and one tiled image per subject. MOTION_PROTOTYPE=<file> adds the switch and the bookmark of the prototype.
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { mkdirSync, writeFileSync } from "node:fs"
@@ -50,10 +43,6 @@ async function open(query = "", options = {}) {
   return { context, errors, page }
 }
 
-/**
- * Calls `read(element)` on every frame until `stop()`, and returns what it gave. `read` runs in the page, so it can use
- * only its argument and the page's globals.
- */
 async function sample(page, selector, read) {
   await page.locator(selector).first().evaluate((element, source) => {
     const fn = new Function(`return (${source})`)()
@@ -72,7 +61,6 @@ async function sample(page, selector, read) {
   return { stop: () => page.evaluate(() => window.stopSample()) }
 }
 
-/** The knob of a switch: where its center is from the left of the track, how it is drawn, and what the layer wrote. */
 const knob = (element) => {
   const thumb = element.querySelector("[data-slot=thumb]") ?? element.firstElementChild
   const track = element.getBoundingClientRect()
@@ -80,7 +68,6 @@ const knob = (element) => {
   return { x: box.left + box.width / 2 - track.left, width: box.width, height: box.height, written: thumb.style.translate || thumb.style.scale ? 1 : 0 }
 }
 
-/** The mark of a checkbox, in it or in the copy that draws out: its dash offset, and the opacity of what holds it. */
 const mark = (element) => {
   const shape = element.querySelector("svg path")
   if (!shape) return { offset: null, length: 0, opacity: 1, paths: 0 }
@@ -94,14 +81,12 @@ const mark = (element) => {
   }
 }
 
-/** The path data of the one icon of a toggle button, or the `--svg` of an Iconify CSS icon. */
 const outline = (element) => {
   const path = element.querySelector("svg path")
   if (path) return path.getAttribute("d")
   return element.querySelector(".iconify").style.getPropertyValue("--svg") || "class"
 }
 
-// The wobble of a knob settles about 1.6s after the change.
 async function settle(page) {
   await page.waitForTimeout(2400)
 }
@@ -147,7 +132,6 @@ describe("toggle: switch", async () => {
   test("a fast double toggle continues from where the knob is, with no jump", async () => {
     const { context, page } = await open()
     const trace = await sample(page, "[data-test=switch-xl]", knob)
-    // Both clicks come from the page, so a busy machine does not stretch the time between them.
     await page.locator("[data-test=switch-xl]").evaluate((element) => {
       element.click()
       setTimeout(() => element.click(), 90)
@@ -156,7 +140,6 @@ describe("toggle: switch", async () => {
     const frames = await trace.stop()
     const xs = frames.map(frame => frame.x)
     const steps = xs.slice(1).map((x, index) => Math.abs(x - xs[index]))
-    // The travel is 20px. A knob that started again from a side would jump most of it in one frame.
     assert.ok(Math.max(...steps) < 6, `the largest step between two frames is ${Math.max(...steps).toFixed(2)}px`)
     assert.ok(Math.max(...xs) - xs[0] > 3 && Math.max(...xs) - xs[0] < 19, "the knob turns back before it reaches the other side")
     assert.ok(Math.abs(xs.at(-1) - xs[0]) < 0.5, "the knob is back where it started")
@@ -349,7 +332,6 @@ describe("toggle: pressed icon", async () => {
     assert.ok(new Set(changed).size > 10, "the shape moves from frame to frame")
     assert.equal(frames.at(-1), original, "the path data is byte-equal to the original after the wave")
     assert.equal(await page.locator("[data-test=bookmark]").getAttribute("aria-pressed"), "true")
-    // Turning it off plays the wave again.
     const back = await sample(page, "[data-test=bookmark]", outline)
     await page.locator("[data-test=bookmark]").click()
     await settle(page)
@@ -446,7 +428,6 @@ if (recordDir) {
         { name: "prototype-bookmark", url, selector: "#v-save-btn", prototype: "tactile" },
       )
     }
-    // MOTION_SUBJECTS=<name,name> records only those.
     const only = process.env.MOTION_SUBJECTS?.split(",")
     if (only) subjects.splice(0, subjects.length, ...subjects.filter(subject => only.includes(subject.name)))
     const warm = await open()
@@ -455,10 +436,6 @@ if (recordDir) {
   })
 }
 
-/**
- * Toggles the element on, then off, and records it at ¼×: each press holds 120ms of motion time. It writes a video and
- * a tiled image of the toggle on.
- */
 async function record({ name, query, url, selector, cssRate, prototype, scale = 2 }) {
   const context = await browser.newContext({ viewport: { width: 1600, height: 1400 } })
   const page = await context.newPage()
@@ -467,10 +444,7 @@ async function record({ name, query, url, selector, cssRate, prototype, scale = 
     await page.goto(`${base}${query}`)
     await page.waitForFunction(() => window.ready, undefined, { timeout: 60_000 })
   }
-  // The page draws at twice its size, or more for a 16px icon, so the small controls show their detail. The layout
-  // stays as it is.
   await page.addStyleTag({ content: `body { transform: scale(${scale}); transform-origin: 0 0 }` })
-  // A headless browser draws no pointer, so the page draws one that follows the mouse, outside the scaled body.
   await page.evaluate(() => {
     const arrow = encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 20'><path d='M1 1v16l4-4 3 6 2-1-3-6h6z' fill='black' stroke='white' stroke-width='1.2' stroke-linejoin='round'/></svg>")
     const tip = document.createElement("div")
@@ -492,17 +466,14 @@ async function record({ name, query, url, selector, cssRate, prototype, scale = 
     await cdp.send("Animation.setPlaybackRate", { playbackRate: 0.25 })
   }
   else await page.locator("[data-test=speed]").click()
-  // The speed button is at the top, so scroll to the element after it.
   await element.scrollIntoViewIfNeeded()
   await page.mouse.move(0, 0)
   await page.waitForTimeout(600)
 
-  // The clip holds the control and the label beside it.
   const box = await element.evaluate((node) => {
     const holder = node.closest("[data-slot=root], .swrow, .saverow") ?? node
     const rect = holder.getBoundingClientRect()
     const own = node.getBoundingClientRect()
-    // The pointer presses near the lower end corner, so it does not hide the knob, the check, or the icon.
     return { x: Math.min(rect.x, own.x), y: Math.min(rect.y, own.y), width: Math.max(rect.right, own.right) - Math.min(rect.x, own.x), height: Math.max(rect.bottom, own.bottom) - Math.min(rect.y, own.y), cx: own.right - own.width * 0.2, cy: own.bottom - own.height * 0.2 }
   })
   const pad = 16 * scale / 2
@@ -542,6 +513,5 @@ async function record({ name, query, url, selector, cssRate, prototype, scale = 
   const ffmpeg = (...args) => execFileSync("ffmpeg", ["-y", "-loglevel", "error", ...args])
   const lead = Math.max(0, startAt - frames[0].at)
   ffmpeg("-f", "concat", "-i", join(dir, "frames.txt"), "-vf", `${crop},scale=-2:'min(ih,240)',pad=ceil(iw/2)*2:ceil(ih/2)*2:color=white,fps=30,format=yuv420p`, "-c:v", "libx264", "-crf", "18", "-movflags", "+faststart", "-an", join(recordDir, `${name}.mp4`))
-  // The tiled image: 32 frames at even times over the toggle on, from the press to the rest, 8 per row.
   ffmpeg("-ss", String(lead.toFixed(2)), "-i", join(recordDir, `${name}.mp4`), "-vf", "fps=32/3.6,tile=8x4:padding=4:color=white", "-frames:v", "1", join(recordDir, `${name}.png`))
 }

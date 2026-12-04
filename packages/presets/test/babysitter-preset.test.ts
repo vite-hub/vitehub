@@ -69,13 +69,13 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-async function fixture(autoMerge = false, discovered = false, preset: { number?: number; resolveAfterPush?: string; operationInputs?: Record<string, unknown>[]; expectedOperationErrorAt?: number; operationCount?: number; inboxPath?: string; activityBarrier?: Promise<void>; allowOperationAfterAdmission?: boolean; remoteSandbox?: boolean; sandboxCheckout?: boolean; sandbox?: boolean; actionsDenied?: boolean; admission?: () => Promise<Pick<BabysitterAdmissionResult, "accepting" | "hostOnly" | "reason" | "retryAt" | "detail">>; agentName?: string; result?: Record<string, unknown>; merge?: unknown; driver?: string; mergeableState?: string; draft?: boolean; authorAssociation?: string; baseBranchHead?: string; base?: string; parents?: unknown[]; postPushGraceMs?: number; providerRetryDelayMs?: number; mentionAllowlist?: string[]; options?: Record<string, unknown>; driverEnv?: Record<string, string>; gitWorkspace?: boolean; placement?: BabysitterPlacement; workspaces?: PullRequestWorkspaces; repositories?: BabysitterRepositories; hostCapacity?: Parameters<typeof createBabysitterRuntime>[0]["hostCapacity"]; concurrency?: number; workerCapacity?: AgentDriverCapacityOptions } = {}) {
+const testHostLogin = "repair-bot";
+
+async function fixture(autoMerge = false, discovered = false, preset: { number?: number; resolveAfterPush?: string; operationInputs?: Record<string, unknown>[]; expectedOperationErrorAt?: number; operationCount?: number; inboxPath?: string; activityBarrier?: Promise<void>; verifyHostIdentity?: boolean; allowOperationAfterAdmission?: boolean; remoteSandbox?: boolean; sandboxCheckout?: boolean; sandbox?: boolean; actionsDenied?: boolean; admission?: () => Promise<Pick<BabysitterAdmissionResult, "accepting" | "hostOnly" | "reason" | "retryAt" | "detail">>; agentName?: string; result?: Record<string, unknown>; merge?: unknown; driver?: string; mergeableState?: string; title?: string; draft?: boolean; authorAssociation?: string; baseBranchHead?: string; base?: string; parents?: unknown[]; postPushGraceMs?: number; providerRetryDelayMs?: number; mentionAllowlist?: string[]; options?: Record<string, unknown>; driverEnv?: Record<string, string>; gitWorkspace?: boolean; placement?: BabysitterPlacement; workspaces?: PullRequestWorkspaces; repositories?: BabysitterRepositories; hostCapacity?: Parameters<typeof createBabysitterRuntime>[0]["hostCapacity"]; concurrency?: number; workerCapacity?: AgentDriverCapacityOptions } = {}) {
   const number = preset.number ?? 12;
-  // Other open PRs by number, with their mergeable state.
   const others = new Map<number, string>();
   const root = await mkdtemp(join(tmpdir(), "vitehub-babysitter-preset-"));
   roots.push(root);
-  // The fake provider needs to know whether placement chose a Sandbox for the pass.
   let placedSandbox = false;
   const placement = preset.placement && {
     ...preset.placement,
@@ -107,17 +107,17 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
   const checkoutController = new AbortController();
   let abortOperation = false;
   let onAdmission: (() => void | Promise<void>) | undefined;
+  let onCheckout: (() => void) | undefined;
   let onRepair: (() => void | Promise<void>) | undefined;
   let beforeResult: (() => void | Promise<void>) | undefined;
   let openPullRequests = true;
-  // Check runs that the REST API reports in addition to the fixture's required "test" run.
   const extraCheckRuns: Record<string, unknown>[] = [];
   const pr = (n = number) => ({
     number: n,
     node_id: `PR_${n}`,
     state: "open",
     draft: preset.draft ?? false,
-    title: "Fix value",
+    title: preset.title ?? "Fix value",
     body: "Repair the exported value.",
     user: { login: "developer" },
     author_association: preset.authorAssociation ?? "MEMBER",
@@ -144,7 +144,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
         headRefName: "fix",
         baseRefName: "main",
         baseRefOid: baseHead,
-        title: "Fix value",
+        title: preset.title ?? "Fix value",
         body: "Repair the exported value.",
         author: { login: "developer", __typename: "User" },
         authorAssociation: preset.authorAssociation ?? "MEMBER",
@@ -259,7 +259,6 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     } else head = "b".repeat(40);
     return head;
   });
-  // Route the forges GitHub provider through the gh-shaped `command` fake: `["api", "-X", METHOD, path, ...fields]`.
   const singleRecord = /^repos\/[^/]+\/[^/]+(?:\/pulls\/\d+(?:\/merge(?:-async(?:\/[^/]+)?)?)?|\/git\/ref\/.+|\/git\/trees\/.+|\/git\/blobs\/.+|\/issues\/\d+|\/collaborators\/[^/]+\/permission|\/actions\/runs\/\d+|\/actions\/jobs\/\d+|\/issues\/comments\/\d+|\/branches\/.+|\/compare\/.+)?$/;
   const { provider } = await githubForge(async (request: GitHubTestRequest) => {
     const path = `${request.path.slice(1)}${request.url.search}`;
@@ -279,7 +278,6 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
         return typeof first === "object" && first !== null && "data" in first ? first.data : first;
       }
       const [only] = values;
-      // A route that already returns a list envelope, such as `{ total_count, workflow_runs }`.
       if (values.length === 1 && typeof only === "object" && only !== null && "total_count" in only) return only;
       if (request.path.endsWith("/check-runs")) return { total_count: values.length, check_runs: values };
       if (request.path.endsWith("/jobs")) return { total_count: values.length, jobs: values };
@@ -291,13 +289,12 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
       const message = error instanceof Error ? error.message : String(error);
       if (message === "rate limited") return Response.json({ message }, { status: 429, headers: { "retry-after": "60" } });
       const status = Number(/HTTP\s+(\d{3})/i.exec(message)?.[1] ?? 500);
-      // A thrown `stdout` is the GitHub error body, such as a pending merge request.
       const body = typeof error === "object" && error !== null && "stdout" in error && typeof error.stdout === "string" ? error.stdout : undefined;
       return body ? new Response(body, { status, headers: { "content-type": "application/json" } }) : githubError(status, message);
     }
   });
   const github: GitHubHost = {
-    identity: () => "repair-bot",
+    identity: () => testHostLogin,
     forge: async () => provider,
     channel: (options) => {
       const channel = githubChannel({ ...options, app: { token: async (_context, scope) => (await github.access(scope)).token } });
@@ -313,6 +310,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     },
     rateLimit: () => undefined,
     withPullRequestCheckout: async (_pr, run) => {
+      onCheckout?.();
       const result = await run({
         path: checkout,
         prepareWorkspace: prepare,
@@ -331,7 +329,6 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
   const agent = agentWithColocatedInstructions(defineAgent({
     ...(discovered ? {} : { name: "babysitter" }),
     extends: babysitter,
-    // SAFETY: exercise preservation of a valid custom capability across the preset boundary.
     capabilities: [defineCapability({
       id: "internal-check",
       tools: {
@@ -342,8 +339,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
         },
       },
     })] as never,
-    // SAFETY: tests pass invalid merge values on purpose to cover runtime validation.
-    options: { filter: { labels: { allow: ["repair"] } }, merge: (preset.merge ?? (autoMerge ? "auto" : false)) as false, ...(preset.driver ? { driver: preset.driver as "codex" } : {}), ...(preset.mentionAllowlist ? { mentionAllowlist: preset.mentionAllowlist } : {}), ...(placement ? { placement } : {}), ...preset.options },
+    options: { filter: { labels: { allow: ["repair"] } }, merge: (preset.merge ?? (autoMerge ? "auto" : false)) as false, ...(preset.driver ? { driver: preset.driver as "codex" } : {}), ...(preset.mentionAllowlist ? { mentionAllowlist: preset.mentionAllowlist } : {}), ...(placement ? { placement } : {}), ...(preset.verifyHostIdentity ? { status: { comment: false, checkRun: false } } : {}), ...preset.options },
     ...(preset.sandbox ? { sandbox: { runtime: "trusted-host" as const, requires: ["sh"], ...(preset.sandboxCheckout ? { checkout: { remote: "https://github.com/acme/other.git", ref: "main", sha: "d".repeat(40) } } : {}) } } : {}),
     driver: codexDriver({ ...(preset.sandbox || preset.placement ? { providerSettings: { binaryPath: "/bin/true" } } : {}), ...(preset.workerCapacity ? { capacity: preset.workerCapacity } : {}), env: { GH_TOKEN: "must-not-leak", OPENAI_API_KEY: "provider-only", ...preset.driverEnv } }),
   }), "Preserve the documented API contract.");
@@ -354,7 +350,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     inboxPath: preset.inboxPath ?? join(root, "inbox.sqlite"),
     repositories: preset.repositories ?? ["acme/app"],
     concurrency: preset.concurrency ?? 1,
-    activityAuthors: preset.activityBarrier ? ["repair-bot"] : ["vitehub-agent"],
+    activityAuthors: preset.activityBarrier || preset.verifyHostIdentity ? [testHostLogin] : ["vitehub-agent"],
     admission: preset.admission,
     error: errors,
     event: events,
@@ -377,8 +373,6 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     let mcp: { endpoint: string; authorizationHeader: string } | undefined = configuredEndpoint
       ? { endpoint: JSON.parse(configuredEndpoint), authorizationHeader: `Bearer ${options.environment?.VITEHUB_MCP_BEARER_TOKEN}` }
       : undefined;
-    // Codex receives driver instructions as `developer_instructions` (#2636) and gets an empty AGENTS.md.
-    // The runtime unescapes these characters inside a double-quoted argument; Codex parses the value as TOML.
     const developerInstructions = /-c "developer_instructions=((?:[^"\\]|\\.)*)"/.exec(options.settings?.launchArgs ?? "")?.[1];
     const launchedInstructions: string | undefined = developerInstructions === undefined ? undefined : JSON.parse(developerInstructions.replace(/\\(["\\$`])/g, "$1"));
     let runtimeMode: string | undefined;
@@ -499,7 +493,6 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     events,
     commit,
     advanceBase: (sha: string) => { baseHead = sha },
-    /** GitHub's compare status from the prepared base to the live base: "ahead" when the base only moved forward. */
     compareBase: (status: string) => { compareStatus = status },
     advanceHead: (sha: string) => { head = sha },
     push,
@@ -510,7 +503,6 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
       operationArguments = args;
     },
     pr,
-    /** Opens another PR through its webhook. */
     openPullRequest: async (n: number, mergeableState = "clean") => {
       others.set(n, mergeableState);
       await runtime.inbox.ingest(`open-${n}`, "pull_request", { repository: { full_name: "acme/app" }, action: "opened", pull_request: pr(n) });
@@ -518,6 +510,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     failCheckout: (error: Error) => { checkoutFailure = error },
     abortOnOperation: () => { abortOperation = true },
     onAdmission: (callback: () => void | Promise<void>) => { onAdmission = callback },
+    onCheckout: (callback: () => void) => { onCheckout = callback },
     onRepair: (callback: () => void | Promise<void>) => { onRepair = callback },
     beforeResult: (callback: () => void | Promise<void>) => { beforeResult = callback },
     closeOnGitHub: () => { openPullRequests = false },
@@ -628,7 +621,6 @@ describe("Babysitter preset runtime", () => {
       await f.runtime.inbox.setMeta("provider-quota-blocked-until", until);
       await f.reconcile();
       expect(createProviderRuntime).not.toHaveBeenCalled();
-      // A model cooldown closes model admission only. The PR stays queued, unchanged, for host work.
       expect(await f.runtime.inbox.get("acme/app", 12)).toMatchObject({ status: "ready", lease: null });
       expect((await f.runtime.inbox.get("acme/app", 12))?.wait).toBeUndefined();
       expect(f.events).toHaveBeenCalledWith("babysitter.provider.quota.host_only", expect.objectContaining({ blocked_until: new Date(until).toISOString() }));
@@ -660,7 +652,6 @@ describe("Babysitter preset runtime", () => {
     try {
       await f.reconcile();
       expect(createProviderRuntime.mock.calls.length).toBe(0);
-      // The cooldown started while the host read check runs, before the claim, so the PR stays queued.
       expect(await f.runtime.inbox.get("acme/app", 12)).toMatchObject({ status: "ready", lease: null });
     } finally { await f.runtime.inbox.close(); }
   });
@@ -923,7 +914,6 @@ describe("Babysitter preset runtime", () => {
   });
 
   it("merges a reviewed head whose pass parked on an external reason once the merge gate opens", async () => {
-    // 2026-10-19: a PR reported no P0 or P1 three times, parked on a failing approval check each time, and never merged.
     let ready = false;
     const f = await fixture(false, false, { merge: { strategy: "direct", ready: () => ready || "approval pending" }, result: { disposition: "park", text: "Reviewed", reviewedHead: "a".repeat(40), wait: { kind: "external", reason: "Needs approval" } } });
     try {
@@ -945,7 +935,6 @@ describe("Babysitter preset runtime", () => {
     ["its own pull request", { kind: "pull-request", repository: "acme/app", number: 12 }, true],
     ["another pull request", { kind: "pull-request", repository: "acme/app", number: 13 }, false],
   ] as const)("retries an external wait on %s after two hours unless it waits for another PR", async (_name, wake, retried) => {
-    // 2026-10-19: about 45 PRs sat in external waits for 13 hours or more, one on checks of a main commit 90 commits back.
     const reason = "Needs a maintainer";
     const f = await fixture(false, false, { result: { disposition: "park", text: reason, wait: { kind: "external", reason, ...wake ? { wake } : {} } } });
     try {
@@ -965,7 +954,6 @@ describe("Babysitter preset runtime", () => {
   });
 
   it("parks a reviewed draft until it is marked ready for review, then merges it", async () => {
-    // 2026-11-01: a reviewed draft retried its refused merge every two minutes up to generation 1929.
     let draft = true;
     const f = await fixture(false, false, { merge: "direct", result: { disposition: "park", text: "Reviewed", reviewedHead: "a".repeat(40) } });
     const command = f.command.getMockImplementation()!;
@@ -992,8 +980,6 @@ describe("Babysitter preset runtime", () => {
   });
 
   it("parks a reviewed PR whose base is not the default branch, and wakes it when that branch's PR merges", async () => {
-    // 2026-10-31: a PR on a branch without a parent PR retried its refused merge every two minutes for two days,
-    // and a parked child stayed on its parent's branch two days after the parent merged.
     vi.useFakeTimers({ toFake: ["Date"] });
     const parents: unknown[] = [];
     const f = await fixture(false, false, { base: "pilot/comments", parents, merge: "direct", result: { disposition: "park", text: "Reviewed", reviewedHead: "a".repeat(40) } });
@@ -1196,6 +1182,50 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
+  it("sends a PR whose title is not a conventional commit to a pass that renames it", async () => {
+    const f = await fixture(false, false, { merge: { strategy: "direct", conventionalTitles: true } });
+    try {
+      await f.reconcile();
+      expect(f.passes).toHaveLength(1);
+      expect(f.passes[0]?.prompt).toContain("<pull-request-title>");
+      expect(f.command.mock.calls.some(([args]) => args.includes("repos/acme/app/pulls/12/merge-async"))).toBe(false);
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("sends a same-head title edit to a rename pass after the review push budget is spent", async () => {
+    let ready = false;
+    const preset = { title: "fix(app): repair the exported value", merge: { strategy: "direct", conventionalTitles: true, ready: () => ready },
+      options: { reviewPushBudget: 1, deferWhilePending: false } };
+    const f = await fixture(false, false, preset);
+    f.choose("pushRepair");
+    try {
+      await f.reconcile();
+      expect(f.push).toHaveBeenCalledOnce();
+      f.choose(undefined);
+      const head = f.pr().head.sha;
+      expect((await f.runtime.inbox.get("acme/app", 12))?.reviewPushBudget).toEqual({ count: 1, heads: [head] });
+      await f.runtime.inbox.ingest("head-pushed", "pull_request", { repository: { full_name: "acme/app" }, action: "synchronize", pull_request: f.pr() });
+      await f.reconcile();
+      expect(f.passes).toHaveLength(1);
+      ready = true;
+      preset.title = "Fix value now";
+      await f.runtime.inbox.ingest("title-edited", "pull_request", { repository: { full_name: "acme/app" }, action: "edited", pull_request: f.pr() });
+      await f.reconcile();
+      expect(f.passes).toHaveLength(2);
+      expect(f.passes[1]?.prompt).toContain("<pull-request-title>");
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("squash-merges a conventional title as the commit title", async () => {
+    const f = await fixture(false, false, { merge: { strategy: "direct", conventionalTitles: true }, title: "fix(app): repair the exported value" });
+    try {
+      await f.reconcile();
+      const merge = f.command.mock.calls.find(([args]) => args.join(" ").includes("-X PUT"));
+      expect(merge?.[0]).toEqual(expect.arrayContaining(["repos/acme/app/pulls/12/merge-async", "commit_title=fix(app): repair the exported value (#12)"]));
+      expect(createProviderRuntime).not.toHaveBeenCalled();
+    } finally { await f.runtime.inbox.close(); }
+  });
+
   it("merges a ready PR directly before any model pass", async () => {
     const f = await fixture(false, false, { merge: "direct" });
     try {
@@ -1325,7 +1355,6 @@ describe("Babysitter preset runtime", () => {
         return { stdout: JSON.stringify({ ...JSON.parse((await command(args, request)).stdout), delete_branch_on_merge: true }), stderr: "" };
       }
       if (args.includes("PATCH") && path === "repos/acme/app/pulls/13") {
-        // The dependency must survive even if PATCH succeeds but the process stops before its response.
         expect(await parent.runtime.inbox.metaNumber("stack-dependency:acme/app#13")).toBe(12);
         childBase = "main";
         return { stdout: "{}", stderr: "" };
@@ -1382,7 +1411,6 @@ describe("Babysitter preset runtime", () => {
     } finally { await child.runtime.inbox.close(); }
   });
 
-  /** A required `test` Actions job that fails on the PR head and on the base tip with `log` and `baseLog`. */
   function inheritFailure(f: Awaited<ReturnType<typeof fixture>>, log: string, baseLog = log) {
     const command = f.command.getMockImplementation()!;
     const run = (id: number, sha: string) => ({ id, name: "test", head_sha: sha, status: "completed", conclusion: "failure", completed_at: "2026-11-09T00:00:00Z",
@@ -1533,7 +1561,6 @@ describe("Babysitter preset runtime", () => {
   });
 
   it("polls a pending GitHub merge less often as it ages and stops after 30 minutes", async () => {
-    // vite-hub/vitehub#3350: GitHub answered "pending" for one merge request for 19 hours, read every 30 seconds.
     vi.useFakeTimers({ toFake: ["Date"] });
     const f = await fixture(false, false, { merge: "direct" });
     const command = f.command.getMockImplementation()!;
@@ -1578,7 +1605,6 @@ describe("Babysitter preset runtime", () => {
     });
     try {
       await f.reconcile();
-      // A 4xx result read releases the fence, so the next pass rechecks every gate. A 5xx keeps it.
       if (status === 404) expect(await f.runtime.inbox.directMergeAttempt("acme/app", 12)).toBeUndefined();
       else expect(await f.runtime.inbox.directMergeAttempt("acme/app", 12)).toMatchObject({ asynchronous: true });
       expect((await f.runtime.inbox.get("acme/app", 12))?.status).toBe("waiting");
@@ -1692,7 +1718,6 @@ describe("Babysitter preset runtime", () => {
   });
 
   it("runs the pass after GitHub leaves mergeability unknown for 10 minutes", async () => {
-    // 2026-10-21: 15 stack PRs stayed unknown for hours although each merged cleanly, and rechecked every 30 seconds without a pass.
     vi.useFakeTimers({ toFake: ["Date"] });
     const f = await fixture();
     const command = f.command.getMockImplementation()!;
@@ -1792,7 +1817,6 @@ describe("Babysitter preset runtime", () => {
       expect(f.events.mock.calls.some(([name]) => name === "babysitter.result.unqualified_park")).toBe(false);
       const current = await f.runtime.inbox.get("acme/app", 12);
       expect(current).toMatchObject({ status: "waiting", lastResult: "Reviewed", attempts: 0, wait: { headSha: head } });
-      // The kept result costs the pass once, like a reviewed head on a current claim.
       expect(current?.progressBudget?.count).toBe(1);
       expect(await f.runtime.inbox.meta("review-assessment:acme/app#12")).toMatchObject({ head });
       await f.reconcile();
@@ -1816,7 +1840,6 @@ describe("Babysitter preset runtime", () => {
       expect(f.events.mock.calls.some(([name]) => name === "babysitter.result.unqualified_park")).toBe(false);
       expect(await f.runtime.inbox.meta("review-assessment:acme/app#12")).toMatchObject({ head });
       await f.reconcile();
-      // The recorded evidence is from the claim, so the new review needs another pass.
       expect(f.passes).toHaveLength(2);
     } finally { await f.runtime.inbox.close(); }
   });
@@ -1912,7 +1935,6 @@ describe("Babysitter preset runtime", () => {
       expect((await f.runtime.inbox.get("acme/app", 12))?.lease).toBeNull();
       vi.setSystemTime(Date.now() + 31_000);
       await f.reconcile();
-      // GitHub names the pending request, and forges waits for its result.
       expect(await f.runtime.inbox.directMergeAttempt("acme/app", 12)).toBeUndefined();
       expect((await f.runtime.inbox.get("acme/app", 12))?.status).toBe("terminal");
       expect(f.command.mock.calls.filter(([args]) => args.includes("PUT"))).toHaveLength(2);
@@ -2095,7 +2117,6 @@ describe("Babysitter preset runtime", () => {
       await maintainer.reconcile();
       expect(maintainer.passes).toHaveLength(1);
     } finally { await maintainer.runtime.inbox.close(); }
-    // A MEMBER association whose permission GitHub reports as read does not admit the PR.
     const reader = await approved("reader");
     try {
       await reader.reconcile();
@@ -2191,7 +2212,6 @@ describe("Babysitter preset runtime", () => {
     const f = await fixture(false, false, { options: { reviewPushBudget: 1, deferWhilePending: false } });
     f.choose("pushRepair");
     try {
-      // The claim had only bot feedback and passing checks, so its push is review-driven.
       await f.reconcile();
       expect(f.push).toHaveBeenCalledOnce();
       f.choose(undefined);
@@ -2204,7 +2224,6 @@ describe("Babysitter preset runtime", () => {
       });
       await f.reconcile();
       expect(f.passes).toHaveLength(1);
-      // An edit wakes the PR, but only automated review is left, so the host parks it without a pass.
       await f.runtime.inbox.ingest("edited", "pull_request", { repository: { full_name: "acme/app" }, action: "edited", sender: { login: "developer", type: "User" },
         pull_request: { ...f.pr(), title: "Fix value now" } });
       await f.reconcile();
@@ -2214,7 +2233,6 @@ describe("Babysitter preset runtime", () => {
       expect(parked.wait?.reason).toBe("review-push-budget");
       expect(parked.lastResult).toMatch(/1 review-driven push.*person's comment or review/);
       expect(f.events).toHaveBeenCalledWith("babysitter.wait.kept", expect.objectContaining({ reason: "review-push-budget", avoided_invocation: true }));
-      // A person's comment still starts a pass.
       await f.runtime.inbox.ingest("human-comment", "issue_comment", { repository: { full_name: "acme/app" }, action: "created", issue: { number: 12, pull_request: {} },
         comment: { id: 202, body: "Please rename it after all.", user: { login: "developer", type: "User" } } });
       await f.reconcile();
@@ -2240,7 +2258,6 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       expect(f.passes).toHaveLength(2);
       expect((await f.runtime.inbox.get("acme/app", 12))?.reviewPushBudget).toEqual({ count: 3, heads: [next], minorHeads: ["a".repeat(40), next] });
-      // Automated review is settled, so new bot feedback parks without a pass.
       await botReview(401);
       await f.reconcile();
       expect(f.passes).toHaveLength(2);
@@ -2287,7 +2304,6 @@ describe("Babysitter preset runtime", () => {
   it.each([false, true])("ends the pass at the first write that new evidence refuses (cancellation delayed: %s)", async (delayCancellation) => {
     const abort = AbortController.prototype.abort;
     const cancellation = vi.spyOn(AbortController.prototype, "abort").mockImplementation(function (this: AbortController, reason?: unknown) {
-      // Let the provider finish before the deferred evidence-change cancellation.
       if (delayCancellation && reason instanceof DOMException && reason.message === "Pull request evidence changed.") return;
       abort.call(this, reason);
     });
@@ -2302,7 +2318,8 @@ describe("Babysitter preset runtime", () => {
     try {
       await f.reconcile();
       expect(JSON.stringify(f.operationResults[0])).toContain("evidence changed");
-      expect(f.events).toHaveBeenCalledWith("babysitter.pass.evidence_changed", expect.objectContaining({ head_sha: f.pr().head.sha }));
+      expect(f.events).toHaveBeenCalledWith("babysitter.pass.evidence_changed", expect.objectContaining({ head_sha: f.pr().head.sha, changes: ["reviews:602"] }));
+      expect(f.events).toHaveBeenCalledWith("babysitter.owner.cancelled", expect.objectContaining({ cause: "Pull request evidence changed.", evidence_changes: ["reviews:602"] }));
       const current = (await f.runtime.inbox.get("acme/app", 12))!;
       expect(current.status).toBe("ready");
       expect(current.lastResult).toBe("Pass interrupted; current webhook state retained.");
@@ -2310,6 +2327,105 @@ describe("Babysitter preset runtime", () => {
       cancellation.mockRestore();
       await f.runtime.inbox.close();
     }
+  });
+
+  it.each([
+    ["a push to the base branch", "push", { ref: "refs/heads/main", after: "c".repeat(40) }],
+    ["a bot editing its panel comment", "issue_comment", { action: "edited", issue: { number: 12, pull_request: {} },
+      comment: { id: 800, body: "Preview ready.", user: { login: "pkg-pr-new[bot]", type: "Bot" }, updated_at: "2026-12-03T10:00:00Z" } }],
+  ] as const)("keeps the pass running when %s moves the generation but not its evidence", async (_name, event, payload) => {
+    const f = await fixture(false, false, { merge: false, result: {
+      disposition: "park", text: "Needs a maintainer", wait: { kind: "external", reason: "Needs a maintainer" },
+    } });
+    await f.runtime.inbox.ingest("panel-created", "issue_comment", { repository: { full_name: "acme/app" }, action: "created", issue: { number: 12, pull_request: {} },
+      comment: { id: 800, body: "Preview building.", user: { login: "pkg-pr-new[bot]", type: "Bot" }, updated_at: "2026-12-03T09:00:00Z" } });
+    f.choose("updatePullRequest", { title: "Fix value now" });
+    f.onRepair(async () => {
+      const before = (await f.runtime.inbox.get("acme/app", 12))!.generation;
+      await f.runtime.inbox.ingest("mid-pass-event", event, { repository: { full_name: "acme/app" }, ...payload });
+      expect((await f.runtime.inbox.get("acme/app", 12))!.generation).toBeGreaterThan(before);
+    });
+    try {
+      await f.reconcile();
+      expect(JSON.stringify(f.operationResults[0])).not.toContain("evidence changed");
+      expect(f.events).not.toHaveBeenCalledWith("babysitter.pass.evidence_changed", expect.anything());
+      expect(f.events).not.toHaveBeenCalledWith("babysitter.owner.cancelled", expect.anything());
+      const parked = await f.runtime.inbox.get("acme/app", 12);
+      expect(parked).toMatchObject({ status: "waiting", wait: { kind: "external", reason: "Needs a maintainer", headSha: f.pr().head.sha } });
+      expect(parked!.generation).toBeGreaterThan(parked!.handled);
+      await f.reconcile();
+      expect(f.passes).toHaveLength(1);
+      expect((await f.runtime.inbox.get("acme/app", 12))?.status).toBe("waiting");
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it.each([
+    ["the pass's own edit", testHostLogin, "Bot", "Own body", false],
+    ["another person's edit", "developer", "User", "Maintainer body", true],
+    ["another person matching the pending edit", "developer", "User", "Own body", true],
+    ["an unverified bot matching the pending edit", "other[bot]", "Bot", "Own body", true],
+  ] as const)("ends the pass after a description edit only when it is not %s", async (_name, login, type, edited, ends) => {
+    const f = await fixture(false, false, { merge: false, verifyHostIdentity: true, operationCount: 2, operationInputs: [{ body: "Own body" }, { title: "Fix value now" }],
+      ...ends ? { expectedOperationErrorAt: 1 } : {} });
+    f.choose("updatePullRequest");
+    const command = f.command.getMockImplementation()!;
+    f.command.mockImplementation(async (args, request) => {
+      const result = await command(args, request);
+      if (args.includes("PATCH") && args.includes("body=Own body")) {
+        await f.runtime.inbox.ingest(`edited-${login}`, "pull_request", { repository: { full_name: "acme/app" }, action: "edited",
+          sender: { login, type }, changes: { body: { from: f.pr().body } }, pull_request: { ...f.pr(), body: edited } });
+      }
+      return result;
+    });
+    try {
+      await f.reconcile();
+      if (ends) {
+        expect(JSON.stringify(f.operationResults[1])).toContain("evidence changed");
+        expect(f.events).toHaveBeenCalledWith("babysitter.pass.evidence_changed", expect.objectContaining({ changes: ["pr.body"] }));
+      } else {
+        expect(f.events).not.toHaveBeenCalledWith("babysitter.pass.evidence_changed", expect.anything());
+        expect(f.command.mock.calls.some(([args]) => args.includes("PATCH") && args.includes("title=Fix value now"))).toBe(true);
+      }
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("refuses the next write when a maintainer restores the first of two descriptions", async () => {
+    const f = await fixture(false, false, { merge: false, verifyHostIdentity: true, operationCount: 3, expectedOperationErrorAt: 2,
+      operationInputs: [{ body: "First body" }, { body: "Second body" }, { title: "Fix value now" }] });
+    f.choose("updatePullRequest");
+    const command = f.command.getMockImplementation()!;
+    const edit = (body: string, login: string, type: string) => f.runtime.inbox.ingest(`edited-${body}-${login}`, "pull_request", {
+      repository: { full_name: "acme/app" }, action: "edited", sender: { login, type }, changes: { body: { from: f.pr().body } }, pull_request: { ...f.pr(), body },
+    });
+    f.command.mockImplementation(async (args, request) => {
+      const result = await command(args, request);
+      if (args.includes("PATCH") && args.includes("body=First body")) await edit("First body", testHostLogin, "Bot");
+      if (args.includes("PATCH") && args.includes("body=Second body")) {
+        await edit("Second body", testHostLogin, "Bot");
+        await edit("First body", "developer", "User");
+      }
+      return result;
+    });
+    try {
+      await f.reconcile();
+      expect(JSON.stringify(f.operationResults[2])).toContain("evidence changed");
+      expect(f.command.mock.calls.some(([args]) => args.includes("PATCH") && args.includes("title=Fix value now"))).toBe(false);
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("starts the model when the generation moves before dispatch but the evidence does not", async () => {
+    const f = await fixture(false, false, { merge: false });
+    const recordModelPass = f.runtime.inbox.recordModelPass.bind(f.runtime.inbox);
+    const record = vi.spyOn(f.runtime.inbox, "recordModelPass").mockImplementationOnce(async (...args) => {
+      await f.runtime.inbox.ingest("base-push", "push", { repository: { full_name: "acme/app" }, ref: "refs/heads/main", after: "c".repeat(40) });
+      return await recordModelPass(...args);
+    });
+    try {
+      await f.reconcile();
+      expect(record).toHaveBeenCalled();
+      expect(f.passes).toHaveLength(1);
+      expect(f.events).not.toHaveBeenCalledWith("babysitter.owner.cancelled", expect.anything());
+    } finally { record.mockRestore(); await f.runtime.inbox.close(); }
   });
 
   it("gives back the worker slot before the install when the PR changed while the pass waited for it", async () => {
@@ -2360,7 +2476,6 @@ describe("Babysitter preset runtime", () => {
       expect(f.passes).toHaveLength(1);
       await botReview(301);
       await f.reconcile();
-      // The head's required checks pass, so it gets one assessment pass past the budget.
       expect(f.passes).toHaveLength(2);
       expect(f.events).toHaveBeenCalledWith("babysitter.daily_pass_budget.exempt", expect.objectContaining({ exemption: `assessment:${f.pr().head.sha}` }));
       const [, second] = (await f.runtime.inbox.get("acme/app", 12))!.dailyPassBudget!.passes;
@@ -2371,12 +2486,10 @@ describe("Babysitter preset runtime", () => {
       expect(parked.wait).toMatchObject({ reason: "daily-pass-budget", retryAt: second! + 24 * 60 * 60_000 });
       expect(parked.lastResult).toMatch(/2 model passes in the last 24 hours.*next pass can start at/);
       expect(f.events).toHaveBeenCalledWith("babysitter.wait.kept", expect.objectContaining({ reason: "daily-pass-budget", avoided_invocation: true }));
-      // A person's comment is exempt and still starts a pass.
       await f.runtime.inbox.ingest("human-comment", "issue_comment", { repository: { full_name: "acme/app" }, action: "created", issue: { number: 12, pull_request: {} },
         comment: { id: 302, body: "Please look again.", user: { login: "developer", type: "User" } } });
       await f.reconcile();
       expect(f.passes).toHaveLength(3);
-      // Bot feedback runs again once the window frees a pass.
       const db = new DatabaseSync(inboxPath);
       try {
         const row = db.prepare("SELECT value FROM vitehub_babysitter_pull_requests WHERE number = 12").get() as { value: string };
@@ -2404,6 +2517,37 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       expect(f.passes).toHaveLength(2);
       expect(f.events).toHaveBeenCalledWith("babysitter.daily_pass_budget.exempt", expect.objectContaining({ exemption: "priority-label" }));
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("does not start or charge a pass when its last priority label is removed at dispatch", async () => {
+    const f = await fixture(false, false, { options: { dailyPassBudget: 1, noProgressBudget: false, priorityLabels: ["urgent"] } });
+    try {
+      await f.reconcile();
+      await f.runtime.inbox.ingest("assessment-review", "pull_request_review", {
+        repository: { full_name: "acme/app" }, action: "submitted", pull_request: f.pr(),
+        review: { id: 301, body: "Finding", user: { login: "review-bot[bot]", type: "Bot" }, state: "COMMENTED", commit_id: f.pr().head.sha },
+      });
+      await f.reconcile();
+      const before = (await f.runtime.inbox.get("acme/app", f.pr().number))?.dailyPassBudget;
+      expect(before?.exemptions).toContain(`assessment:${f.pr().head.sha}`);
+      const labelled = { ...f.pr(), labels: [{ name: "repair" }, { name: "urgent" }] };
+      await f.runtime.inbox.ingest("priority", "pull_request", { repository: { full_name: "acme/app" }, action: "labeled", pull_request: labelled });
+      await f.runtime.inbox.ingest("priority-review", "pull_request_review", {
+        repository: { full_name: "acme/app" }, action: "submitted", pull_request: labelled,
+        review: { id: 302, body: "Finding", user: { login: "review-bot[bot]", type: "Bot" }, state: "COMMENTED", commit_id: f.pr().head.sha },
+      });
+      const recordModelPass = f.runtime.inbox.recordModelPass.bind(f.runtime.inbox);
+      const record = vi.spyOn(f.runtime.inbox, "recordModelPass").mockImplementationOnce(async (...args) => {
+        await f.runtime.inbox.ingest("no-priority", "pull_request", { repository: { full_name: "acme/app" }, action: "unlabeled", pull_request: f.pr() });
+        return await recordModelPass(...args);
+      });
+      await f.reconcile();
+      expect(record).toHaveBeenCalled();
+      expect(f.passes).toHaveLength(2);
+      const parked = await f.runtime.inbox.get("acme/app", f.pr().number);
+      expect(parked?.dailyPassBudget).toEqual(before);
+      expect(parked?.wait?.reason).toBe("daily-pass-budget");
     } finally { await f.runtime.inbox.close(); }
   });
 
@@ -2447,7 +2591,6 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       expect(f.passes).toHaveLength(0);
       const parked = (await f.runtime.inbox.get("acme/app", 12))!;
-      // A failing PR may push again two hours after its last push.
       expect(parked.wait).toMatchObject({ reason: "daily-push-budget", retryAt: lastPush + 2 * 60 * 60_000 + 60_000 });
       expect(parked.lastResult).toMatch(/1 repair pushes in the last 24 hours/);
     } finally { await f.runtime.inbox.close(); }
@@ -2472,7 +2615,6 @@ describe("Babysitter preset runtime", () => {
   });
 
   it("retries a pass after a network error instead of failing it", async () => {
-    // 2026-10-18: GitHub App token timeouts and dropped TLS connections showed up as failed Babysitter runs.
     const f = await fixture();
     f.failCheckout(Object.assign(new Error("Request to https://api.github.com/graphql failed: fetch failed", { cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }) }), { name: "ForgeNetworkError" }));
     try {
@@ -2528,7 +2670,6 @@ describe("Babysitter preset runtime", () => {
         });
       }
       await f.reconcile();
-      // Two passes exhaust the head. The first later bot review grants one more pass, once per head.
       expect(f.passes).toHaveLength(3);
       expect((await f.runtime.inbox.get("acme/app", 12))?.progressBudget).toMatchObject({ head: f.pr().head.sha, count: 2, exhausted: true, grants: ["bot-feedback"] });
     } finally { await f.runtime.inbox.close(); }
@@ -2538,7 +2679,6 @@ describe("Babysitter preset runtime", () => {
     const f = await fixture(false, false, { merge: "direct" });
     const command = f.command.getMockImplementation()!;
     f.command.mockImplementation(async (args, request) => {
-      // No Actions run identifies the tested base, so every changed file counts as overlap.
       if (args.includes("repos/acme/app/pulls/12/files?per_page=100")) return { stdout: JSON.stringify({ filename: "source.ts" }), stderr: "" };
       return await command(args, request);
     });
@@ -2576,7 +2716,6 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
-  // GitHub's clock may run behind the host's, so a close can carry a time before the host noted it.
   it.each([["repair-bot", 0, true], ["repair-bot", 30_000, true], ["other[bot]", 0, false]] as const)("recovers an interrupted reopen only if the closer %s is the host (GitHub clock %i ms behind)", async (login, behind, recovered) => {
     const f = await fixture(false, false, { merge: "direct" });
     const command = f.command.getMockImplementation()!;
@@ -2642,10 +2781,6 @@ describe("Babysitter preset runtime", () => {
   });
 
   describe("merge.forkHeadBranches", () => {
-    /**
-     * Git trees by SHA. "changed": the PR edits a push workflow. "base-moved": the base edited a workflow
-     * that runs only on pull requests and pushes to main after the PR branched. "retired": the base deleted a push workflow that the PR still has.
-     */
     const gitTrees = (github: string): Record<string, Record<string, ["tree" | "blob", string]>> => {
       const headGithub = { same: "g-base", changed: "g-changed", "base-moved": "g-old", retired: "g-retired" }[github] ?? "g-base";
       return {
@@ -2678,7 +2813,6 @@ describe("Babysitter preset runtime", () => {
       f.command.mockImplementation(async (args, request) => {
         const text = args.join(" ");
         const path = args.find(arg => arg.startsWith("repos/")) ?? "";
-        // "preview" runs only on pushes to acme/app, so it never reports on the fork's head.
         if (text.includes("/rules/branches/")) return { stdout: JSON.stringify({ type: "required_status_checks", parameters: { required_status_checks: [{ context: "test" }, { context: "preview" }] } }), stderr: "" };
         if (text.includes("check-runs")) return { stdout: JSON.stringify({ id: 1, name: "test", head_sha: f.pr().head.sha, status: "completed", conclusion: "success", started_at: finished, completed_at: finished }), stderr: "" };
         if (path.startsWith("repos/acme/app/pulls/12/reviews")) {
@@ -2714,7 +2848,6 @@ describe("Babysitter preset runtime", () => {
       });
       return f;
     };
-    // The first reconcile reviews the head. The retry after it finds the required check still missing.
     const reviewAndRetry = async (f: Awaited<ReturnType<typeof fixture>>) => {
       await f.reconcile();
       const finished = new Date(Date.now() - 60 * 60_000).toISOString();
@@ -2789,9 +2922,222 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
+  function headCheckRuns(f: Awaited<ReturnType<typeof fixture>>, runs: { id: number; name: string; status: string; conclusion?: string; app?: { id: number; slug: string } }[], routes: Record<string, unknown> = {}) {
+    const command = f.command.getMockImplementation()!;
+    const startedAt = new Date().toISOString();
+    f.command.mockImplementation(async (args, request) => {
+      const path = args.find(arg => arg.startsWith("repos/")) ?? "";
+      const route = Object.entries(routes).find(([prefix]) => path.startsWith(prefix));
+      if (route) return { stdout: JSON.stringify(route[1]), stderr: "" };
+      if (path.includes(`/commits/${f.pr().head.sha}/check-runs`)) {
+        return { stdout: runs.map(run => JSON.stringify({ head_sha: f.pr().head.sha, conclusion: null, started_at: startedAt,
+          ...run.status === "completed" && { completed_at: startedAt }, app: { slug: "github-actions", id: 15368 }, ...run,
+          html_url: `https://github.com/acme/app/actions/runs/7/job/${run.id}` })).join("\n"), stderr: "" };
+      }
+      return await command(args, request);
+    });
+  }
+
+  it("updates a branch whose only required check was cancelled, once per head, instead of a pass", async () => {
+    let accepting = true;
+    const f = await fixture(false, false, { merge: "direct", options: { ciRecovery: false },
+      admission: async () => ({ accepting, hostOnly: true, reason: "token-budget-hourly" }) });
+    headCheckRuns(f, [{ id: 1, name: "test", status: "completed", conclusion: "cancelled" }]);
+    const updates = () => f.command.mock.calls.filter(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"));
+    try {
+      await f.reconcile();
+      expect(updates()).toHaveLength(1);
+      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(f.events).toHaveBeenCalledWith("babysitter.wait.kept", expect.objectContaining({ reason: "cancelled-check-retest" }));
+      accepting = false;
+      await f.runtime.inbox.ingest("same-head-feedback", "issue_comment", {
+        repository: { full_name: "acme/app" }, action: "created", issue: { number: 12, pull_request: {} },
+        comment: { id: 701, body: "Any news?", user: { login: "developer" } },
+      });
+      await f.reconcile();
+      expect(updates()).toHaveLength(1);
+    } finally { await f.runtime.inbox.close(); }
+  }, 30_000);
+
+  it("does not retest a cancelled check from an App that branch protection does not require", async () => {
+    const f = await fixture(false, false, { merge: "direct", options: { ciRecovery: false },
+      admission: async () => ({ accepting: false, hostOnly: true, reason: "token-budget-hourly" }) });
+    headCheckRuns(f, [
+      { id: 1, name: "test", status: "completed", conclusion: "failure" },
+      { id: 2, name: "test", status: "completed", conclusion: "cancelled", app: { slug: "other-app", id: 42 } },
+    ], {
+      "repos/acme/app/rules/branches/main": { type: "required_status_checks", parameters: { required_status_checks: [{ context: "test", integration_id: 15368 }] } },
+    });
+    try {
+      await f.reconcile();
+      expect(f.command.mock.calls.some(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"))).toBe(false);
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it.each([false, true])("retests a failure on an old base alongside queued checks (already deferred: %s)", async alreadyDeferred => {
+    const f = await fixture(false, false, { merge: "direct", options: { ciRecovery: false } });
+    const testedBase = "d".repeat(40);
+    const comparison = { ahead_by: alreadyDeferred ? 0 : 1, behind_by: 0 };
+    headCheckRuns(f, [
+      { id: 1, name: "test", status: "queued" },
+      { id: 2, name: "fast checks", status: "completed", conclusion: "failure" },
+      { id: 3, name: "package tests", status: "queued" },
+    ], {
+      "repos/acme/app/actions/runs/7": { id: 7, event: "pull_request", head_sha: "a".repeat(40), created_at: new Date().toISOString(), pull_requests: [{ number: 12, base: { ref: "main", sha: testedBase } }] },
+      [`repos/acme/app/compare/${testedBase}...main`]: comparison,
+    });
+    const updates = () => f.command.mock.calls.filter(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"));
+    try {
+      if (alreadyDeferred) {
+        await f.reconcile();
+        expect(updates()).toHaveLength(0);
+        expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.defer).toBe("checks");
+        await f.runtime.inbox.setMeta("idle-wait-sweep-next", Date.now() + 10 * 60_000);
+        comparison.ahead_by = 1;
+        await f.runtime.inbox.ingest("base-fixed", "push", {
+          repository: { full_name: "acme/app" }, ref: "refs/heads/main", after: "c".repeat(40),
+        });
+        f.events.mockClear();
+      }
+      await f.reconcile();
+      expect(updates()).toHaveLength(1);
+      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(f.events).toHaveBeenCalledWith("babysitter.wait.kept", expect.objectContaining({ reason: "retest-on-current-base" }));
+      expect(f.events).not.toHaveBeenCalledWith("babysitter.wait.kept", expect.objectContaining({ reason: "deferred:running checks" }));
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  describe("a failure on the Babysitter's own repair push", () => {
+    const testedBase = "d".repeat(40);
+    const ownRepairFixture = async (runs: Parameters<typeof headCheckRuns>[1], baseAhead = 1, ciRecovery = false) => {
+      const f = await fixture(false, false, { merge: "direct", options: { ciRecovery } });
+      headCheckRuns(f, runs, {
+        "repos/acme/app/actions/runs/7": { id: 7, event: "pull_request", head_sha: "a".repeat(40), status: "in_progress", run_attempt: 1, run_started_at: new Date().toISOString(), created_at: new Date().toISOString(), pull_requests: [{ number: 12, base: { ref: "main", sha: testedBase } }] },
+        [`repos/acme/app/compare/${testedBase}...main`]: { ahead_by: baseAhead, behind_by: 0 },
+      });
+      await f.runtime.inbox.seed("acme/app", f.pr());
+      const [claim] = await f.runtime.inbox.claim(1);
+      await f.runtime.inbox.registerProspectivePush(claim!, f.pr().head.sha, { parent: "e".repeat(40), hostOnly: true });
+      await f.runtime.inbox.release(claim!);
+      const startCheckout = vi.fn(() => { throw new DOMException("Stop before starting the worker", "AbortError"); });
+      f.onCheckout(startCheckout);
+      return { ...f, startCheckout };
+    };
+    const updates = (f: Awaited<ReturnType<typeof fixture>>) => f.command.mock.calls.filter(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"));
+
+    it("repairs it at once instead of a retest on the newer base", async () => {
+      const f = await ownRepairFixture([{ id: 1, name: "test", status: "completed", conclusion: "failure" }]);
+      try {
+        await f.reconcile();
+        expect(updates(f)).toHaveLength(0);
+        expect(f.events).not.toHaveBeenCalledWith("babysitter.branch.retest", expect.anything());
+        expect(f.startCheckout).toHaveBeenCalledOnce();
+      } finally { await f.runtime.inbox.close(); }
+    });
+
+    it("repairs it without waiting for the head's queued checks", async () => {
+      const f = await ownRepairFixture([
+        { id: 1, name: "test", status: "completed", conclusion: "failure" },
+        { id: 2, name: "package tests", status: "queued" },
+      ], 0);
+      try {
+        await f.reconcile();
+        expect(f.events).not.toHaveBeenCalledWith("babysitter.wait.kept", expect.objectContaining({ reason: "deferred:running checks" }));
+        expect(f.startCheckout).toHaveBeenCalledOnce();
+      } finally { await f.runtime.inbox.close(); }
+    });
+
+    it("repairs a failed Actions job before its required aggregate finishes, without a base retest", async () => {
+      const f = await ownRepairFixture([
+        { id: 1, name: "test", status: "queued" },
+        { id: 2, name: "fast checks", status: "completed", conclusion: "failure" },
+        { id: 3, name: "package tests", status: "queued" },
+      ]);
+      try {
+        await f.reconcile();
+        expect(updates(f)).toHaveLength(0);
+        expect(f.startCheckout).toHaveBeenCalledOnce();
+      } finally { await f.runtime.inbox.close(); }
+    });
+
+    it("wakes a deferred pass for a failed job while the aggregate and sibling are queued", async () => {
+      const job = { id: 2, name: "fast checks", status: "queued", conclusion: "" };
+      const f = await ownRepairFixture([
+        { id: 1, name: "test", status: "queued" }, job, { id: 3, name: "package tests", status: "queued" },
+      ]);
+      try {
+        await f.reconcile();
+        expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.defer).toBe("checks");
+        Object.assign(job, { status: "completed", conclusion: "failure" });
+        await f.runtime.inbox.ingest("fast-checks-failed", "check_run", {
+          repository: { full_name: "acme/app" }, action: "completed",
+          check_run: { ...job, completed_at: new Date().toISOString(), head_sha: f.pr().head.sha, pull_requests: [{ number: 12 }], app: { slug: "github-actions", id: 15368 }, html_url: "https://github.com/acme/app/actions/runs/7/job/2" },
+        });
+        await f.reconcile();
+        expect(updates(f)).toHaveLength(0);
+        expect(f.startCheckout).toHaveBeenCalledOnce();
+      } finally { await f.runtime.inbox.close(); }
+    });
+
+    it("repairs a required failure even with automatic CI recovery enabled", async () => {
+      const f = await ownRepairFixture([
+        { id: 1, name: "test", status: "completed", conclusion: "failure" },
+        { id: 2, name: "package tests", status: "queued" },
+      ], 0, true);
+      try {
+        await f.reconcile();
+        expect(f.events).not.toHaveBeenCalledWith("babysitter.ci.rerun.waiting", expect.anything());
+        expect(f.startCheckout).toHaveBeenCalledOnce();
+      } finally { await f.runtime.inbox.close(); }
+    });
+
+    it("keeps waiting when the required check is cancelled and a sibling is queued", async () => {
+      const sibling = { id: 2, name: "package tests", status: "queued", conclusion: "" };
+      const f = await ownRepairFixture([
+        { id: 1, name: "test", status: "completed", conclusion: "cancelled" }, sibling,
+      ], 0);
+      try {
+        await f.reconcile();
+        expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.defer).toBe("checks");
+        expect(updates(f)).toHaveLength(0);
+        expect(f.startCheckout).not.toHaveBeenCalled();
+        Object.assign(sibling, { status: "completed", conclusion: "success" });
+        await f.runtime.inbox.ingest("package-tests-finished", "check_run", {
+          repository: { full_name: "acme/app" }, action: "completed",
+          check_run: { ...sibling, completed_at: new Date().toISOString(), head_sha: f.pr().head.sha, pull_requests: [{ number: 12 }], app: { slug: "github-actions", id: 15368 } },
+        });
+        await f.reconcile();
+        expect(updates(f)).toHaveLength(1);
+        expect(f.startCheckout).not.toHaveBeenCalled();
+      } finally { await f.runtime.inbox.close(); }
+    });
+
+    it("does not start early when the failed job also fails on the live base", async () => {
+      const f = await ownRepairFixture([
+        { id: 1, name: "test", status: "queued" },
+        { id: 2, name: "fast checks", status: "completed", conclusion: "failure" },
+      ], 0);
+      const command = f.command.getMockImplementation()!;
+      f.command.mockImplementation(async (args, request) => {
+        const path = args.find(arg => arg.startsWith("repos/")) ?? "";
+        if (path.includes(`/commits/${f.pr().base.sha}/check-runs`)) return { stdout: JSON.stringify({
+          id: 4, name: "fast checks", status: "completed", conclusion: "failure",
+          app: { slug: "github-actions", id: 15368 }, html_url: "https://github.com/acme/app/actions/runs/8/job/4",
+        }), stderr: "" };
+        if (/\/actions\/jobs\/[24]\/logs$/.test(path)) return { stdout: failedLog([" FAIL  test/a.test.ts > adds"]), stderr: "" };
+        return command(args, request);
+      });
+      try {
+        await f.reconcile();
+        expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.defer).toBe("checks");
+        expect(updates(f)).toHaveLength(0);
+        expect(f.startCheckout).not.toHaveBeenCalled();
+      } finally { await f.runtime.inbox.close(); }
+    });
+  });
+
   describe("merge.foldStacks", () => {
     const parent = { number: 7, state: "open", head: { ref: "feat/parent", sha: "d".repeat(40), repo: { full_name: "acme/app", owner: { login: "acme" } } }, base: { ref: "main" } };
-    /** A stack child of open PR #7, whose live record the fixture serves. */
     const stackChild = async (options: { merge?: unknown; deleteBranchOnMerge?: boolean; parents?: unknown[] } = {}) => {
       const parents = options.parents ?? [parent];
       const f = await fixture(false, false, { merge: options.merge ?? "direct", base: "feat/parent", parents });
@@ -2866,7 +3212,6 @@ describe("Babysitter preset runtime", () => {
         expect(mergeRequest(f)).toBeUndefined();
         expect(f.events).toHaveBeenCalledWith("babysitter.direct_merge.skipped", expect.objectContaining({ reason: "parent #7 has a merge in flight" }));
         expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.reason).toBe("stack-parent");
-        // Once the parent's merge request ends, a new check result wakes the parked child and it folds.
         await f.runtime.inbox.deleteMeta("direct-merge:acme/app:7");
         await f.runtime.inbox.ingest("fold-checks-green", "check_run", { repository: { full_name: "acme/app" }, action: "completed",
           check_run: { id: 8, name: "lint", head_sha: f.pr().head.sha, status: "completed", conclusion: "success", app: { id: 6 }, pull_requests: [{ number: 12 }] } });
@@ -2884,7 +3229,6 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       expect(f.command.mock.calls.some(([args]) => args.join(" ").includes("-X PUT") && args.join(" ").includes("/merge"))).toBe(false);
       expect((await f.runtime.inbox.get("acme/app", 12))?.lastResult).toContain("stacked pull request #13");
-      // A finished fold no longer holds the parent.
       await f.runtime.inbox.deleteMeta("direct-merge:acme/app:13");
       const now = vi.spyOn(Date, "now").mockReturnValue((await f.runtime.inbox.get("acme/app", 12))!.wait!.retryAt! + 1);
       try { await f.reconcile(); } finally { now.mockRestore(); }
@@ -2900,14 +3244,14 @@ describe("Babysitter preset runtime", () => {
       expect(parked.passes).toHaveLength(0);
       expect((await parked.runtime.inbox.get("acme/app", 12))?.wait?.reason).toBe("stack-parent");
     } finally { await parked.runtime.inbox.close(); }
-    const f = await fixture(false, false, { merge: "direct", base: "feat/parent", parents, options: { repairStackChildren: true },
+    const f = await fixture(false, false, { merge: { strategy: "direct", conventionalTitles: true, ready: () => false }, base: "feat/parent", parents, options: { repairStackChildren: true },
       result: { disposition: "park", text: "Reviewed", reviewedHead: "a".repeat(40) } });
     try {
       await f.reconcile();
       expect(f.passes).toHaveLength(1);
+      expect(f.passes[0]?.prompt).not.toContain("<pull-request-title>");
       expect(f.command.mock.calls.some(([args]) => args.join(" ").includes("-X PUT") && args.join(" ").includes("/merge"))).toBe(false);
       const waiting = await f.runtime.inbox.get("acme/app", 12);
-      // Once the reviewed head has nothing left to repair, the child waits for its parent.
       const now = vi.spyOn(Date, "now").mockReturnValue(waiting!.wait!.retryAt! + 1);
       try { await f.reconcile(); } finally { now.mockRestore(); }
       expect(f.passes).toHaveLength(1);
@@ -2930,6 +3274,22 @@ describe("Babysitter preset runtime", () => {
       try { await f.reconcile(); } finally { now.mockRestore(); }
       expect(f.passes).toHaveLength(1);
       expect((await f.runtime.inbox.get("acme/app", 12))?.status).toBe("terminal");
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("names the closed merge gate when an exhausted head parks", async () => {
+    const f = await fixture(false, false, { merge: { strategy: "direct", ready: () => "approval pending" },
+      result: { disposition: "park", text: "Ready to merge" }, options: { noProgressBudget: 1 } });
+    try {
+      await f.reconcile();
+      const waiting = await f.runtime.inbox.get("acme/app", 12);
+      expect(waiting?.progressBudget?.exhausted).toBe(true);
+      const now = vi.spyOn(Date, "now").mockReturnValue(Math.max(waiting!.nextAt, waiting!.wait?.retryAt ?? 0) + 1);
+      try { await f.reconcile(); } finally { now.mockRestore(); }
+      expect(f.passes).toHaveLength(1);
+      const parked = await f.runtime.inbox.get("acme/app", 12);
+      expect(parked?.lastResult).toBe("CI reconciliation completed; the same-head repair budget is exhausted. It does not merge yet: approval pending.");
+      expect(parked?.wait?.retryAt).toBeGreaterThan(Date.now());
     } finally { await f.runtime.inbox.close(); }
   });
 
@@ -2970,7 +3330,6 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       expect(f.push).toHaveBeenCalledOnce();
       const assessment = await f.runtime.inbox.meta("review-assessment:acme/app#12");
-      // A push receipt proves publication, not that every supplied requirement is fulfilled.
       expect(assessment).toBeUndefined();
     } finally { await f.runtime.inbox.close(); }
   });
@@ -2989,7 +3348,6 @@ describe("Babysitter preset runtime", () => {
       expect(installed.env.PATH).toBeTruthy();
       expect(installed.env).not.toHaveProperty("GH_TOKEN");
       expect(installed.env).not.toHaveProperty("OPENAI_API_KEY");
-      // The model reads the result from the Git directory of its workspace.
       const record = JSON.parse(g.passes[0]!.install!);
       expect(record).toMatchObject({ command: `${process.execPath} -e ${script} ${report}`, ok: true });
       expect(g.events).toHaveBeenCalledWith("babysitter.install.finished", expect.objectContaining({ ok: true, pullRequest: 12 }));
@@ -3009,7 +3367,6 @@ describe("Babysitter preset runtime", () => {
       expect(g.passes[0]!.install).toBeUndefined();
       expect(g.events).not.toHaveBeenCalledWith("babysitter.install.finished", expect.anything());
     } finally { await g.runtime.inbox.close(); }
-    // The guarded installer uses a pinned Corepack command.
     const bin = await mkdtemp(join(tmpdir(), "vitehub-babysitter-bin-"));
     roots.push(bin);
     await writeFile(join(bin, "corepack"), `#!/bin/sh\necho "$@" > "${join(bin, "args")}"\nexit 3\n`, { mode: 0o755 });
@@ -3020,7 +3377,6 @@ describe("Babysitter preset runtime", () => {
     try {
       await h.reconcile("babysitter.install.failed");
       expect((await readFile(join(bin, "args"), "utf8")).trim()).toBe("pnpm@10.34.6 install --frozen-lockfile --ignore-scripts --ignore-pnpmfile --config.manage-package-manager-versions=false");
-      // A required install that fails retains the guarded host wait and never dispatches a worker.
       expect(h.passes).toHaveLength(0);
       expect((await h.runtime.inbox.get("acme/app", 12))?.wait).toMatchObject({ kind: "external" });
       expect(h.events).toHaveBeenCalledWith("babysitter.install.finished", expect.objectContaining({ ok: false, exitCode: 3 }));
@@ -3120,7 +3476,6 @@ describe("Babysitter preset runtime", () => {
       expect(f.passes).toHaveLength(1);
       expect(JSON.parse(f.passes[0]!.install!)).toMatchObject({ status: "failed" });
       expect(f.events).toHaveBeenCalledWith("babysitter.install.continued", expect.objectContaining({ pullRequest: 12, reason: expect.stringContaining("Frozen dependency installation failed") }));
-      // Hosted CI validates the dependency inputs; the commit gate has no install to compare against.
       expect(f.commit).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ paths: ["source.ts"] }), { verifyDependencies: false });
     } finally {
       vi.unstubAllEnvs();
@@ -3141,7 +3496,6 @@ describe("Babysitter preset runtime", () => {
   });
 
   it("stops refreshDependencies after the install.refreshes limit of a pass", async () => {
-    // 2026-10-19: one pass called refreshDependencies 16 times against a lockfile it could not fix.
     const f = await fixture(false, false, { options: { install: { refreshes: 1 } }, operationCount: 2, expectedOperationErrorAt: 1 });
     f.choose("refreshDependencies");
     try {
@@ -3172,7 +3526,6 @@ describe("Babysitter preset runtime", () => {
       expect(f.passes).toHaveLength(1);
       expect(f.passes[0]!.prompt).toContain("<dependency-install-failure>");
       expect(f.passes[0]!.prompt).toContain("ERR_PNPM_OUTDATED_LOCKFILE");
-      // --lockfile-only skips URL tarballs, so a repair must finish with a plain install to keep their integrity.
       expect(f.passes[0]!.prompt).toContain("finish with a plain `pnpm install --ignore-scripts`");
     } finally {
       vi.unstubAllEnvs();
@@ -3234,7 +3587,6 @@ describe("Babysitter preset runtime", () => {
   });
 
   it("retargets a stacked PR past a merged chain of folded parents to the default branch", async () => {
-    // B (feat/parent) folded into A (feat/grandparent), then A merged into main before this child moved.
     const b = { state: "closed", merged_at: "2026-10-01T00:00:00Z", head: { ref: "feat/parent", repo: { owner: { login: "acme" } } }, base: { ref: "feat/grandparent" } };
     const a = { number: 5, state: "closed", merged_at: "2026-10-02T00:00:00Z", head: { ref: "feat/grandparent", repo: { owner: { login: "acme" } } }, base: { ref: "main" } };
     const f = await fixture(false, false, { base: "feat/parent", parents: [b] });
@@ -3277,7 +3629,6 @@ describe("Babysitter preset runtime", () => {
     createProviderRuntime.mockImplementation(async (...args: unknown[]) => {
       const runtime = await implementation(...args);
       const sendTurn = runtime.sendTurn;
-      // After pushing, the worker keeps watching checks instead of returning.
       return { ...runtime, sendTurn: async (input: unknown) => { await sendTurn(input); return await new Promise(() => {}); } };
     });
     try {
@@ -3303,7 +3654,6 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       expect(createProviderRuntime).toHaveBeenCalledOnce();
       expect(await f.runtime.inbox.metaNumber("provider-quota-blocked-until")).toBeGreaterThan(Date.now());
-      // The provider failed the pass before it did any work, so it does not count against the daily budget.
       expect((await f.runtime.inbox.get("acme/app", 12))?.dailyPassBudget?.passes).toEqual([]);
       expect(f.events).toHaveBeenCalledWith("babysitter.daily_pass_budget.released", expect.objectContaining({ reason: expect.stringContaining("429") }));
     } finally { await f.runtime.inbox.close(); }
@@ -3326,11 +3676,9 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       expect(createProviderRuntime).toHaveBeenCalledTimes(4);
       const blockedUntil = (await f.runtime.inbox.metaNumber("provider-quota-blocked-until"))!;
-      // The first cooldown lasts the five-minute default, not an hour.
       expect(blockedUntil).toBeGreaterThanOrEqual(startedAt + 5 * 60_000);
       expect(blockedUntil).toBeLessThan(Date.now() + 5 * 60_000 + 1000);
       expect(await f.runtime.inbox.metaNumber("provider-quota-strikes")).toBe(1);
-      // The PR is parked until the cooldown ends. It is not a failed pass and spends no budget.
       const parked = await f.runtime.inbox.get("acme/app", 12);
       expect(parked).toMatchObject({ status: "waiting", wait: { retryAt: blockedUntil } });
       expect(parked?.progressBudget?.count ?? 0).toBe(0);
@@ -3409,7 +3757,6 @@ describe("Babysitter preset runtime", () => {
     const f = await fixture(false, false, { admission: async () => decision, options: { reviewChecks: ["review-bot"] } });
     const finished = () => f.events.mock.calls.filter(([name]) => name === "babysitter.owner.finished").map(([, properties]) => properties.outcome);
     try {
-      // A PR that needs a model pass is checked once, released unchanged and skipped until it changes.
       await f.reconcile();
       await f.reconcile();
       expect(createProviderRuntime).not.toHaveBeenCalled();
@@ -3417,7 +3764,6 @@ describe("Babysitter preset runtime", () => {
       const released = await f.runtime.inbox.get("acme/app", 12);
       expect(released?.lease).toBeNull();
       expect(released?.status).toBe("ready");
-      // New evidence makes it eligible for host-only work again: a running review check defers it without a model.
       const review = { id: 5, name: "review-bot", head_sha: f.pr().head.sha, status: "in_progress", conclusion: null, app: { id: 6 } };
       f.reportCheckRun(review);
       await f.runtime.inbox.ingest("review-started", "check_run", { repository: { full_name: "acme/app" }, action: "created", check_run: { ...review, pull_requests: [{ number: 12 }] } });
@@ -3428,7 +3774,6 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       expect(createProviderRuntime).not.toHaveBeenCalled();
       expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.defer).toBe("checks");
-      // A zero budget is an explicit pause: no claims at all.
       decision = { accepting: false, hostOnly: false, reason: "token-budget-hourly" };
       await f.runtime.inbox.ingest("comment-2", "issue_comment", {
         repository: { full_name: "acme/app" }, issue: { number: 12, pull_request: {} }, action: "created",
@@ -4156,7 +4501,6 @@ describe("Babysitter preset runtime", () => {
     expect(state.handled).toBe(state.generation);
     expect(state.attempts).toBe(0);
     expect(state.wait?.headSha).toBe("b".repeat(40));
-    // The synchronize event for the repair's own push keeps the wait.
     await f.runtime.inbox.ingest("head-pushed", "pull_request", {
       repository: { full_name: "acme/app" },
       action: "synchronize",
@@ -4242,7 +4586,6 @@ describe("Babysitter preset runtime", () => {
 
   describe("host-resolved conflicts", () => {
     const resolvedMerge = { conflicted: ["docs/guide.md", "package.json"], resolved: [{ path: "docs/guide.md", rule: "markdown-union" as const }, { path: "package.json", rule: "package-json" as const }], remaining: [] };
-    /** A conflicting PR whose only feedback is a no-findings review, with a verified frozen install in the prepared tree. */
     async function conflictOnly(preset: Parameters<typeof fixture>[2] = {}) {
       const f = await fixture(false, false, { mergeableState: "dirty", gitWorkspace: true, ...preset, options: { noFindingsReviews: ["Fix value"], dailyPushBudget: 2, ...preset.options } });
       vi.mocked(prepareGitHubRepairBase).mockResolvedValue(resolvedMerge);
@@ -4260,7 +4603,6 @@ describe("Babysitter preset runtime", () => {
       const f = await conflictOnly({ admission });
       let pushed = "";
       let cancelled = false;
-      // The host commit is the provider checkout's HEAD, which proves the synchronize below is the worker's own push.
       f.commit.mockImplementationOnce(async directory => {
         const git = (...args: string[]) => promisify(execFile)("git", ["-C", directory, "-c", "user.name=Test", "-c", "user.email=test@example.test", ...args]);
         await git("commit", "--allow-empty", "--quiet", "-m", "Merge main into fix");
@@ -4271,7 +4613,6 @@ describe("Babysitter preset runtime", () => {
         await options?.beforePush?.(pushed);
         f.advanceHead(pushed);
         await options?.afterPush?.(pushed);
-        // The worker's own push arrives as a synchronize webhook while the pass still runs.
         await f.runtime.inbox.ingest("own-merge-synchronize", "pull_request", { repository: { full_name: "acme/app" }, action: "synchronize", pull_request: f.pr() });
         await new Promise(resolve => setTimeout(resolve, 2500));
         cancelled = options?.signal?.aborted === true;
@@ -4294,7 +4635,6 @@ describe("Babysitter preset runtime", () => {
         const current = (await f.runtime.inbox.get("acme/app", 12))!;
         expect(current).toMatchObject({ status: "waiting", lease: null, wait: { headSha: pushed } });
         expect(current.lastResult).toContain("without a model pass");
-        // The push counts in the push window and as progress, never as a model pass.
         expect(current.dailyPassBudget?.passes ?? []).toEqual([]);
         expect(await f.runtime.inbox.meta("repair-pushes:acme/app#12")).toHaveLength(1);
         expect(current.progressBudget?.count ?? 0).toBe(0);
@@ -4329,7 +4669,6 @@ describe("Babysitter preset runtime", () => {
       try {
         await f.reconcile();
         expect(place).toHaveBeenCalledOnce();
-        // The host tried its merge first, then the placed Sandbox prepared its own copy from the host checkout.
         expect(vi.mocked(prepareGitHubRepairBase).mock.invocationCallOrder[0]).toBeLessThan(place.mock.invocationCallOrder[0]!);
         expect(vi.mocked(prepareGitHubRepairBase).mock.calls.at(-1)?.[0]).toBe(f.checkout);
         expect(sandboxDefinitions).toHaveBeenCalled();
@@ -4354,7 +4693,6 @@ describe("Babysitter preset runtime", () => {
       const release = vi.fn();
       const place = vi.fn(async () => ({ sandbox: { runtime: "trusted-host" as const, requires: ["sh"] }, release }));
       const hostCapacity = vi.fn(async () => ({ concurrency: 0, reason: "waiting for capacity (0 B memory headroom)" }));
-      // Without the no-findings prefix, the bot review is feedback, so the merge needs a model pass.
       const f = await conflictOnly({ placement: { place }, hostCapacity, options: { noFindingsReviews: [] } });
       try {
         await f.reconcile();
@@ -4411,7 +4749,6 @@ describe("Babysitter preset runtime", () => {
         expect(f.commit).not.toHaveBeenCalled();
         expect(f.passes).toHaveLength(1);
         expect(f.passes[0]!.prompt).toContain("Still conflicted: src/a.ts.");
-        // One merge and one install: the model continues in the tree the host prepared.
         expect(prepareGitHubRepairBase).toHaveBeenCalledOnce();
         expect(f.install).toHaveBeenCalledOnce();
         expect(f.cwds[0]).toBe(f.prepare.mock.calls[0]![0]);
@@ -4420,7 +4757,6 @@ describe("Babysitter preset runtime", () => {
     });
 
     it("hands a fully resolved merge to the model while other work is pending", async () => {
-      // Without the no-findings prefix, the bot review is feedback no pass assessed yet.
       const f = await conflictOnly({ options: { noFindingsReviews: [] } });
       try {
         await f.reconcile();
@@ -4478,7 +4814,6 @@ describe("Babysitter preset runtime", () => {
       const barrier = new Promise<void>(resolve => { release = resolve; });
       const hostCapacity = vi.fn(async () => { await barrier; return { concurrency: 1 }; });
       const f = await conflictOnly({ concurrency: 2, hostCapacity });
-      // Hold the first preparation open so the second admission sees it.
       let finish!: () => void;
       const held = new Promise<void>(resolve => { finish = resolve; });
       vi.mocked(prepareGitHubRepairBase).mockImplementation(async () => { await held; return { conflicted: ["src/a.ts"], resolved: [], remaining: ["src/a.ts"] }; });
@@ -4490,7 +4825,6 @@ describe("Babysitter preset runtime", () => {
         await vi.waitFor(() => expect(hostCapacity).toHaveBeenCalledTimes(2), { timeout: 30_000 });
         release();
         await vi.waitFor(() => expect(f.events).toHaveBeenCalledWith("babysitter.conflict.capacity_waiting", expect.anything()), { timeout: 30_000 });
-        // The admitted preparation can reach the checkout after the other PR parks.
         await vi.waitFor(() => expect(prepareGitHubRepairBase).toHaveBeenCalled(), { timeout: 30_000 });
         expect(prepareGitHubRepairBase).toHaveBeenCalledOnce();
       } finally {
@@ -4504,14 +4838,12 @@ describe("Babysitter preset runtime", () => {
       let workerOpen = false;
       const sample = vi.fn(() => ({ concurrency: workerOpen ? 1 : 0 }));
       const hostCapacity = vi.fn(async () => ({ concurrency: 1 }));
-      // PR 12 needs the model; PR 13 conflicts.
       const f = await conflictOnly({ mergeableState: "clean", concurrency: 2, hostCapacity, options: { noFindingsReviews: [] },
         workerCapacity: { concurrency: 1, queue: { maxPending: 2, timeout: 60_000 }, adaptive: { sample, intervalMs: 100 } } });
       const tracked: Promise<unknown>[] = [];
       const reconcile = () => f.runtime.reconcile("test", { track: (work: Promise<unknown>) => { tracked.push(work); } } as Parameters<typeof f.runtime.reconcile>[1]);
       try {
         await reconcile();
-        // PR 12 holds a model slot and waits in the worker queue.
         await vi.waitFor(() => expect(sample).toHaveBeenCalled(), { timeout: 30_000 });
         await f.openPullRequest(13, "dirty");
         await reconcile();
@@ -4550,7 +4882,6 @@ describe("Babysitter preset runtime", () => {
         if (ending === "is cancelled") await close("close-12");
         else finish();
         while (tracked.length) await Promise.all(tracked.splice(0));
-        // A failed pass would retry; closing PR 12 keeps it from running beside the next sample.
         if (ending !== "is cancelled") await close("close-12");
         await f.openPullRequest(14, "dirty");
         await reconcile();
@@ -4699,7 +5030,6 @@ describe("Babysitter preset runtime", () => {
       expect(place).toHaveBeenCalledOnce();
       expect(place).toHaveBeenCalledWith({ repository: "acme/app", number: f.pr().number });
       expect(sandboxDefinitions).toHaveBeenCalled();
-      // The Sandbox host installs for itself; the host checkout gets no dependencies.
       expect(install).not.toHaveBeenCalled();
       expect(f.push).toHaveBeenCalledOnce();
       expect(release).toHaveBeenCalledOnce();
@@ -4709,7 +5039,6 @@ describe("Babysitter preset runtime", () => {
   it("runs a placed Sandbox pass while this host's worker capacity admits nothing", async () => {
     const release = vi.fn();
     const place = vi.fn(async () => ({ sandbox: { runtime: "trusted-host" as const, requires: ["sh"] }, release }));
-    // Local memory admits no model pass. The pass runs on another host, so it must not wait for one.
     const sample = vi.fn(() => ({ concurrency: 0 }));
     const f = await fixture(false, false, { placement: { place },
       workerCapacity: { concurrency: 1, queue: { maxPending: 1, timeout: 2_000 }, adaptive: { sample, intervalMs: 100 } } });
@@ -4805,7 +5134,6 @@ describe("Babysitter preset runtime", () => {
     expect(f.passes[0]?.instructions).toContain("Use hosted CI for full typechecks");
     expect(f.passes[0]?.instructions).toContain("stop after a memory-limit failure");
     expect(f.passes[0]?.instructions).not.toContain("{{{ instructions }}}");
-    // An open thread disables the wait, so the pass resolves fixed threads before it parks.
     expect(f.passes[0]?.instructions).toContain("After pushing, resolve the review threads that push fixes, then stop");
     expect(f.passes[0]?.descriptions.pushRepair).toContain("resolve any review threads fixed by the push before ending the pass");
     const environment = createProviderRuntime.mock.calls[0]?.[0].environment;
@@ -4828,7 +5156,6 @@ describe("Babysitter preset runtime", () => {
     expect(f.passes).toHaveLength(1);
     expect(f.command).toHaveBeenCalledTimes(requests);
     f.choose(undefined);
-    // The repair's own push and its pending checks do not start another pass.
     await f.runtime.inbox.ingest("head-pushed", "pull_request", {
       repository: { full_name: "acme/app" },
       action: "synchronize",
@@ -4844,7 +5171,6 @@ describe("Babysitter preset runtime", () => {
       repository: { full_name: "acme/app" }, action: "submitted", pull_request: f.pr(),
       review: { id: 42, body: "Check this follow-up", user: { login: "another-bot[bot]", type: "Bot" }, state: "COMMENTED", commit_id: f.pr().head.sha },
     });
-    // The required check still runs, so the pass waits and later handles its result with the feedback.
     await f.reconcile();
     expect(f.passes).toHaveLength(1);
     expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.defer).toBe("checks");
@@ -4883,7 +5209,6 @@ describe("Babysitter preset runtime", () => {
     });
     await f.reconcile();
     expect(f.passes).toHaveLength(2);
-    // The pass pushed this head, so the next one keeps its tree.
     expect(f.prepare).toHaveBeenLastCalledWith(work, { reuse: true, reason: "warm" });
     expect(f.cwds).toEqual([work, work]);
     expect(f.passes[1]?.session === f.passes[0]?.session).toBe(resumeThreads);

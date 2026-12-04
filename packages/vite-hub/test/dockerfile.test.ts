@@ -85,7 +85,6 @@ describe("renderDockerfile()", () => {
     expect(glibc).toContain("Native ABI compatibility is not inferred. Build the app in node:24-slim for the target CPU")
     const musl = renderDockerfile(resolveDockerfile({ drainMs: 0, name: "app", nativePackages: ["@libsql/linux-arm64-musl"], platform: { ...linux, arch: "arm64", libc: "musl" } }))
     expect(musl).toContain("\nARG VITEHUB_NODE_IMAGE=node:24-alpine\nFROM --platform=linux/arm64 ${VITEHUB_NODE_IMAGE}\n")
-    // A macOS build has no Linux binaries to match, so the build warns instead.
     const darwin = renderDockerfile(resolveDockerfile({ drainMs: 0, name: "app", nativePackages: ["@libsql/darwin-arm64"], platform: { arch: "arm64", libc: undefined, nodeVersion: "22.1.0", os: "darwin" } }))
     expect(darwin).toContain("\nARG VITEHUB_NODE_IMAGE=node:22-slim\nFROM ${VITEHUB_NODE_IMAGE}\n")
     expect(darwin).not.toContain("check=skip")
@@ -121,7 +120,6 @@ describe("vitehub({ docker })", () => {
     options: { commands: Record<string, unknown>, output: { dir: string, serverDir: string }, preset: string, rootDir: string }
   }
 
-  /** Resolves the config and runs the Nitro `compiled` hooks of its deployment module against a fake Node build. */
   async function build(options: ViteHubOptions, command: "build" | "serve" = "build") {
     const root = await temporaryDir()
     await writeFile(join(root, "package.json"), JSON.stringify({ name: "@acme/agent-server" }))
@@ -140,7 +138,6 @@ describe("vitehub({ docker })", () => {
       logger: { warn: () => {} },
       options: { commands: {}, output: { dir: outputDir, serverDir: join(outputDir, "server") }, preset: "node-server", rootDir: root },
     }
-    // The deployment module reads only the hooks, the logger, and the options above.
     for (const module of modules) if (typeof module === "function") await (module as (nitro: NitroModuleHost) => unknown)(nitro)
     for (const callback of compiled) await callback()
     return readFile(join(outputDir, "Dockerfile"), "utf8").catch(() => undefined)

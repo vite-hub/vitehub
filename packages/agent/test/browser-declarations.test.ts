@@ -16,7 +16,6 @@ it("exposes Vue declarations without Node ambient types", () => {
   }
   const host = ts.createCompilerHost(options)
   const getSourceFile = host.getSourceFile
-  // Installed browser consumers do not inherit the workspace's Node globals.
   host.getSourceFile = (fileName, ...args) => fileName.replaceAll("\\", "/").includes("/@types/node/")
     ? undefined
     : getSourceFile(fileName, ...args)

@@ -28,7 +28,6 @@ describe("Console Blob media client", () => {
 
     expect(mocks.request).toHaveBeenCalledWith("/_vitehub/api/blob", { query: { cursor: undefined, folded: true, limit: undefined, prefix: "covers/", showVitehub: undefined, store: "media" } })
     expect(listing).toMatchObject({ access: { manage: true, read: true, write: true }, cursor: "next", folder: "covers", folders: ["covers/large"], hasMore: true, served: null })
-    // A folder marker that ends in `/` is not a file.
     expect(listing.items.map(item => item.pathname)).toEqual(["covers/a.png"])
     expect(client.object("covers/a.png")).toMatchObject({ httpEtag: "\"1\"", size: 2048 })
     expect(onPage).toHaveBeenCalledWith(expect.objectContaining({ stores: ["default", "media"] }))

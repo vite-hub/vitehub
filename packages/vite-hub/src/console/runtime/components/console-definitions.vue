@@ -41,17 +41,13 @@ import ConsoleDashboardSidebar from "./console-dashboard-sidebar.vue";
 const props = defineProps<{
   agentsBase: string;
   definitionsBase: string;
-  /** Descriptor of the contributed section. The owner package defines it. */
   details: ConsoleContributedSection;
   kvBase: string;
-  /** Route of the Rate Limits operations. Only the Rate Limits section reads and resets counters. */
   rateLimitBase?: string;
   scheduleRunBase?: string;
   searchBase: string;
   sectionsBase: string;
-  /** Console route of the `workflow.*` operations. Set on the Workflows section. */
   workflowBase?: string;
-  /** Console route of `workspaces.files`. Set on a section with the `workspace-browser` view. */
   workspaceFilesBase?: string;
 }>();
 
@@ -73,7 +69,6 @@ const runningSchedule = ref<string>();
 let request: AbortController | undefined;
 
 const section = computed(() => props.details.id);
-// The name search lives in the URL with the selection, so a reload or a shared link opens the same list.
 const { q: search } = useConsoleQuery({ q: queryText() }, {
   active: current => current.meta.consoleSection === props.details.id,
 });
@@ -84,7 +79,6 @@ const sectionReadOnly = ref(false);
 const sectionDetails = computed(() => props.details);
 const emptyPrompt = computed(() => consoleDefinitionsPrompt(props.details.id));
 const emptyDocs = computed(() => consoleDefinitionsDocs(props.details.id));
-// A Workspace browser lists its Definitions like a catalog. The main view browses the selected Workspace.
 const workspaceBrowser = computed(() => props.details.view.kind === "workspace-browser" && Boolean(props.workspaceFilesBase));
 const catalogView = computed(() => props.details.view.kind === "definition-catalog" || props.details.view.kind === "workspace-browser");
 const recordColumns = computed(() => props.details.view.kind === "record-table" ? props.details.view.columns : []);
@@ -105,10 +99,7 @@ const selectedDefinition = computed(() =>
   definitions.value.find((definition) => definition.name === selectedName.value),
 );
 const selectedRecord = computed(() => records.value.find((row) => row.id === selectedName.value));
-// Records with a link get a last column that opens it, such as a comment thread on its page.
 const recordLinks = computed(() => records.value.some((row) => row.link));
-// The Console lists the operations that run app code and that this request may run. `console.invoke` off or a read-only
-// grant leaves them out, so the page offers no action that the server would refuse.
 const registeredOperations = ref<readonly string[]>([]);
 const canRunSelected = computed(() =>
   Boolean(props.scheduleRunBase && registeredOperations.value.includes("schedule.run") && (selectedDefinition.value?.runnable || selectedRecord.value?.runnable)),
@@ -118,11 +109,9 @@ const selectedRun = computed(() =>
 );
 const selectedEntry = computed(() => entries.value.find((entry) => entry.id === selectedName.value));
 const filterPrefix = "filter.";
-/** Columns that the owner marked as filters, such as the status of a comment, with the values that the records have. */
 const filterColumns = computed(() => recordColumns.value
   .filter(column => column.filter)
   .map(column => ({ ...column, values: [...new Set(records.value.map(row => row.cells[column.key]).filter(Boolean))].sort() })));
-// A column filter is a link like the search: `?filter.status=open`. Filters for other columns are ignored.
 const columnFilters = computed(() => Object.fromEntries(filterColumns.value.flatMap((column) => {
   const value = consoleQueryText(route.query[`${filterPrefix}${column.key}`]);
   return value ? [[column.key, value]] : [];
@@ -138,12 +127,10 @@ function filterItems(column: { label: string, values: string[] }) {
 function matches(text: string, query: string): boolean {
   return text.toLowerCase().includes(query);
 }
-/** Entries whose name or detail contains the search. */
 const visibleEntries = computed(() => {
   const query = search.value.trim().toLowerCase();
   return query ? entries.value.filter(entry => matches(`${entry.id} ${entry.detail}`, query)) : entries.value;
 });
-/** Records with the column filter values whose id or cells contain the search, such as a recipient or a page. */
 const visibleRecords = computed(() => {
   const query = search.value.trim().toLowerCase();
   return records.value.filter(row =>
@@ -156,9 +143,7 @@ function clearRecordFilters(): void {
   const query = Object.fromEntries(Object.entries(route.query).filter(([key]) => key !== "q" && !key.startsWith(filterPrefix)));
   void router.replace({ query });
 }
-// A detail line that every entry shares, such as "Queue" under each Queue, tells nothing, so the sidebar hides it.
 const showEntryDetail = computed(() => new Set(entries.value.map((entry) => entry.detail)).size > 1);
-/** Records open in a slideover over the full table. Closing it clears the selection. */
 const recordOpen = computed({
   get: () => Boolean(selectedRecord.value),
   set: (open: boolean) => {
@@ -166,7 +151,6 @@ const recordOpen = computed({
   },
 });
 
-/** A manual run result as a status: `Run succeeded` with a green dot, or why it did not run. */
 function runStatus(run: ConsoleScheduleRunView): { label: string, pending?: boolean, tone: "error" | "neutral" | "success" | "warning" } {
   const status = consoleStatusValue(run.status);
   return {
@@ -198,7 +182,6 @@ function sourceLabel(value: string): string {
     .join(" ");
 }
 
-/** The first column names a record, such as an Email subject. The id is the fallback. */
 function recordTitle(row: ConsoleRecord): string {
   return recordSummary(row) || row.id;
 }
@@ -222,7 +205,6 @@ async function loadDefinitions(): Promise<void> {
   request = controller;
   loading.value = true;
   const current = section.value;
-  // A Workspace browser lists catalog content. Its main view reads the files itself.
   const kind = props.details.view.kind === "workspace-browser" ? "definition-catalog" : props.details.view.kind;
   try {
     const installed = parseConsoleSectionContent(
@@ -258,7 +240,6 @@ async function loadDefinitions(): Promise<void> {
   }
 }
 
-/** A selection adds a history entry, so Back returns to the previous one. A selection that the page corrects replaces it. */
 function selectRecord(name: string | undefined, history: "push" | "replace" = "push"): void {
   if (name) return selectDefinition(name);
   selectedName.value = undefined;
@@ -270,7 +251,6 @@ function selectDefinition(name: string): void {
   sidebarOpen.value = false;
   if (route.query[selectionQuery.value] !== name) {
     const query = { ...route.query, [selectionQuery.value]: name };
-    // A new Rate Limit starts without a counter; history entries keep their own keys.
     if (section.value === "rate-limits") delete query.key;
     if (section.value === "workspaces") {
       delete query.ref;
@@ -279,7 +259,6 @@ function selectDefinition(name: string): void {
     }
     void router.push({ query });
   } else {
-    // Commit the selection with its URL so the counter reads the destination's key.
     selectedName.value = name;
   }
 }

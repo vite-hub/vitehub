@@ -16,6 +16,7 @@ describe("CommentSelectionBar", () => {
   it("shows Comment, and Suggest only when the page takes suggestions", async () => {
     const bar = mount(CommentSelectionBar);
     expect(bar.attributes()).toMatchObject({ "aria-label": "Selected text", "data-side": "top", "data-slot": "comment-selection-bar", role: "group" });
+    expect(bar.attributes("data-motion-appear"), "it shows at once, with no appear motion").toBeUndefined();
     const actions = () => bar.findAll("[data-slot='comment-selection-bar-action']");
     await vi.waitFor(() => expect(actions()).toHaveLength(1));
     expect(actions().map((action) => [action.text(), action.attributes("aria-keyshortcuts")])).toEqual([["Comment", "C"]]);

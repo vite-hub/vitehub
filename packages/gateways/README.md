@@ -188,6 +188,23 @@ cloudflare({ accountId, gatewayId, token: tenant.gatewayToken, typesafeApiKey: t
 
 An `apiKey` or header value can also be a function that returns the value for each request. `undefined` fails the request; it does not fall back to the variable. `cloudflare()` reads two keys, `typesafeApiKey` for `ask()` and an optional `providerApiKey` for models. `typesafe()`, `vercel()`, and `cloudflare()` also take `model` and `fetch` for `ask()`.
 
+### Several API keys
+
+A gateway preset takes a list of keys in `apiKey`, for example when each key has its own spend limit:
+
+```ts fragment
+import { anthropic } from '@vite-hub/gateways'
+
+const keys = (['apiKey1', 'apiKey2', 'apiKey3'] as const).map(name => () => useServerEnv().anthropic[name])
+anthropic({ apiKey: keys })
+```
+
+Each Agent Invocation uses the next key in round-robin order and keeps it for its whole provider session. A key that resolves to `undefined` or an empty string is skipped. When no key resolves, the request fails like a missing key.
+
+When a provider Driver fails with `PROVIDER_QUOTA_EXHAUSTED`, `PROVIDER_AUTHENTICATION_FAILED`, or a rate limit before it produced any output or tool call, the key rests until the reset time of the error, or one hour. The Invocation then runs once more on the next key. After output or a tool call, the error surfaces as for one key. The rest state lives in memory, in each process.
+
+The usage record of an Invocation names its key in `credentialSource.label`, as `<preset>#<position>`, such as `anthropic#2`. The position is 1-based in your list, and the label never holds the secret. A list does not balance spend: use the spend limit of each key in the provider's console as the budget.
+
 ## AI emulator
 
 `emulate()` sends model requests to the [AI emulator](https://emulate.dev/docs/ai) (`@emulators/ai`). The emulator answers from rules that you write, not from a model, so the same request gets the same answer each time. Use it in dev and tests. It needs no AI key.

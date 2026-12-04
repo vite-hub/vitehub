@@ -12,7 +12,6 @@ import { createDocsSearch, docsIndexedPages, docsManifestPages, docsPanelSearchS
 
 import type { DocsSearchSection } from "../src/types.ts"
 
-// The vitehub.dev content is the real index: about 2,800 records, most of them headings and error codes.
 const contentDir = resolve(import.meta.dirname, "../../../docs/content")
 const examplesDir = resolve(import.meta.dirname, "../../../docs/app/examples")
 let search: ReturnType<typeof createDocsSearch>
@@ -25,17 +24,14 @@ beforeAll(async () => {
       await readFile(resolve(examplesDir, file), "utf8"),
     ] as const),
   ))
-  // As on the site, search reads each page through Content, parsed with the page parser config.
   const content = defineContent({
     route: false,
     live: false,
     markdown: docsMarkdown({ examples }),
     sources: { docs_0: () => useSource(glob({ include: ["**/*.md"] }), { rootDir: contentDir }) },
   })
-  // One parse of the folder: a `glob()` Source reads every file again on each read of one page.
   const files = new Map((await content.instances.find(instance => instance.name === "docs_0")!.snapshot()).items.map(file => [file.meta.key, file]))
   const records: DocsSearchSection[] = []
-  // As in the site search, a page that search engines skip, such as a generated diagnostic code page, has one record.
   for (const page of docsIndexedPages(manifest)) {
     const { nodes } = files.get(`docs_0/${page.file}`)!
     records.push(...docsSearchSections(page.path, page.sourceTitle, nodes))
@@ -57,7 +53,6 @@ describe("docs search on the vitehub.dev content", () => {
       "/docs/kv/hosts",
       "/docs/kv/server-api",
     ]))
-    // The KV_* headings come after the pages, not instead of them.
     const firstErrorCode = results.findIndex(id => id.includes("#kv_"))
     expect(firstErrorCode === -1 || firstErrorCode > results.indexOf("/docs/kv/server-api")).toBe(true)
   })
@@ -85,7 +80,6 @@ describe("docs search on the vitehub.dev content", () => {
   it("ranks Installation pages above Install headings", () => {
     const results = search("install", 12)
     const ids = results.map(record => record.id)
-    // Other pages can mention installing, so check the order against headings, not exact positions.
     const firstHeading = results.findIndex(record => record.level > 1)
     expect(firstHeading).toBeGreaterThan(1)
     for (const page of ["/docs/getting-started/installation", "/docs/ui/installation"]) {
@@ -108,7 +102,6 @@ describe("docs search on the vitehub.dev content", () => {
     ]
     const local = createDocsSearch(records)
     expect(local("annotation", 5).map(record => record.id)).toEqual(["/annotate"])
-    // A typo in a keyword still finds it, like a typo in a title.
     expect(local("evidnce", 5).map(record => record.id)).toEqual(["/evidence", "/annotate"])
     expect(local("pr evidence", 5).map(record => record.id)[0]).toBe("/annotate")
   })

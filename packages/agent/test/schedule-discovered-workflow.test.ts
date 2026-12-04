@@ -17,7 +17,6 @@ it.each([
 ])("dispatches the discovered Workflow from a retained standalone Schedule (%j)", async ({ explicit, skills }) => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-discovered-workflow-"))
   try {
-    // Externalized Runtime helpers must resolve from the standalone output too.
     const modules = resolve(import.meta.dirname, "../../../node_modules/@vite-hub")
     await mkdir(join(root, "node_modules/@vite-hub"), { recursive: true })
     for (const name of await readdir(modules)) {
@@ -59,7 +58,6 @@ it.each([
     await prepareViteHubProviderSources([plugin], retained)
     const output = join(root, "dist/daily.mjs")
     await bundleEsmEntry(retained.resolve(schedule), output, { format: "esm", packages: "external", platform: "node", rootDir: root })
-    // Only retained sources may supply the Agent's identity at runtime.
     await rm(join(root, "server"), { recursive: true })
     const built = await import(/* @vite-ignore */ pathToFileURL(output).href)
     await expect(built.default.handler()).resolves.toMatchObject({

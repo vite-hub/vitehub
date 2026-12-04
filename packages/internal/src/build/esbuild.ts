@@ -179,7 +179,6 @@ export async function bundleEsbuildEntry(
     external: options.external,
     format,
     keepNames: options.keepNames,
-    // On Node.js, a WASM import becomes its bytes, and packages such as @vite-hub/shell compile them.
     loader: platform === "node" ? { ".wasm": "binary" } : undefined,
     logLevel: "silent",
     mainFields: platform === "neutral" ? ["module", "main"] : undefined,

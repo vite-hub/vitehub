@@ -1,8 +1,3 @@
-// Drives the editor parts on ui-sdk with the keyboard and the pointer, in headless Chromium: the "/" menu, the bubble
-// toolbar, the drag handle, and a block menu on the handle. The page is `editor/ui-sdk/`.
-//
-// Run: pnpm --filter @vite-hub/ui test:editor
-// Set EDITOR_SCREENSHOTS=<dir> to save a screenshot of each state.
 import assert from "node:assert/strict"
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
@@ -22,7 +17,6 @@ const sets = {
     registrySourceStyles(),
     vue(),
     {
-      // The parts load no Nuxt UI. Each import of it becomes a component that fails the page when it renders.
       name: "no-nuxt-ui",
       enforce: "pre",
       resolveId: id => id.startsWith("@nuxt/ui/") ? `\0no-nuxt-ui:${id}` : undefined,
@@ -50,7 +44,6 @@ for (const [set, config] of Object.entries(sets)) {
     test("loads the page", async () => {
       const server = await createServer({
         configFile: false,
-        // The page's own errors fail the last test.
         logLevel: "error",
         ...config,
         root: fileURLToPath(new URL(`./editor/${set}/`, import.meta.url)),
@@ -64,11 +57,9 @@ for (const [set, config] of Object.entries(sets)) {
       page.on("console", message => message.type() === "error" && errors.push(message.text()))
       page.on("framenavigated", frame => frame === page.mainFrame() && navigations++)
       await page.goto(server.resolvedUrls.local[0])
-      // The first load can find dependencies to optimize, and Vite reloads the page for them. Settle that first.
       await page.waitForLoadState("networkidle")
       await page.locator("[data-fixture=markdown-editor] .ProseMirror").waitFor()
       await page.locator("[data-fixture=block-menu] .ProseMirror").waitFor()
-      // The editor parts load on first render. Their drag handles are in the page once they have.
       await page.waitForFunction(() => document.querySelectorAll("[data-dragging]").length === 2)
       const modules = await page.evaluate(() => performance.getEntriesByType("resource").map(entry => entry.name))
       assert.deepEqual(modules.filter(name => name.includes("@nuxt/ui") || name.includes("@nuxt_ui")), [])
@@ -81,11 +72,9 @@ for (const [set, config] of Object.entries(sets)) {
     const options = () => menu().getByRole("option")
     const highlighted = () => menu().locator("[role=option][data-highlighted]").textContent()
 
-    // Puts the caret at the end of a paragraph by its text.
     async function caretAtEnd(fixture, text) {
       await editor(fixture).getByText(text, { exact: true }).click()
       await page.keyboard.press("End")
-      // ProseMirror reads the caret that End moved on the next selection change. Keys pressed before it act on the old one.
       await page.waitForFunction(([selector, text]) => {
         const { $head, empty } = document.querySelector(selector).editor.state.selection
         return empty && $head.parent.textContent === text && $head.parentOffset === text.length
@@ -100,7 +89,6 @@ for (const [set, config] of Object.entries(sets)) {
       await shot("slash-open")
       assert.deepEqual((await options().allTextContents()).slice(0, 3), ["Text", "Heading 1", "Heading 2"])
       assert.equal(await highlighted(), "Text")
-      // The menu sits below the caret, and the caret stays in the editor.
       const caret = await page.evaluate(() => getSelection().getRangeAt(0).getBoundingClientRect().toJSON())
       const box = await menu().boundingBox()
       assert.ok(box.y >= caret.bottom && box.y - caret.bottom < 24, `the menu top ${box.y} is not just below the caret ${caret.bottom}`)
@@ -114,7 +102,6 @@ for (const [set, config] of Object.entries(sets)) {
       assert.equal(await highlighted(), "Heading 2")
       await page.keyboard.press("ArrowUp")
       await page.keyboard.press("ArrowUp")
-      // ArrowUp from the first item wraps to the last.
       assert.equal(await highlighted(), "Heading 3")
       await page.keyboard.press("ArrowDown")
       await page.keyboard.press("ArrowDown")
@@ -132,7 +119,6 @@ for (const [set, config] of Object.entries(sets)) {
       await page.keyboard.press("Escape")
       await menu().waitFor({ state: "detached" })
       assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("ProseMirror")), true)
-      // Typing the trigger again reopens it.
       for (let index = 0; index < 4; index++) await page.keyboard.press("Backspace")
       await page.keyboard.type("/quo")
       await menu().waitFor()
@@ -144,15 +130,12 @@ for (const [set, config] of Object.entries(sets)) {
       assert.match(await output("markdown-editor"), /\n> Said\n$/)
     })
 
-    // MarkdownEditor's toolbar is ui-sdk's, and its toggle says when it is pressed.
     const isPressed = async (button) => (await button.getAttribute("aria-pressed")) === "true"
-    // The toolbar follows the editor's state a frame after it changes.
     async function pressed(button, expected) {
       for (let attempt = 0; attempt < 50 && await isPressed(button) !== expected; attempt++) await page.waitForTimeout(20)
       assert.equal(await isPressed(button), expected, `${await button.getAttribute("aria-label")} is not ${expected ? "pressed" : "released"}`)
     }
 
-    // Selects the first word of a paragraph with the pointer.
     async function selectWord(fixture, text) {
       const box = await editor(fixture).getByText(text, { exact: true }).boundingBox()
       await page.mouse.move(box.x + 1, box.y + box.height / 2)
@@ -172,15 +155,12 @@ for (const [set, config] of Object.entries(sets)) {
       await page.waitForFunction(() => document.querySelector("[data-output=markdown-editor]").textContent.startsWith("**Hello"))
       await pressed(bold, true)
       await shot("toolbar-bold")
-      // The editor keeps the selection, so the next press takes bold off again.
       await bold.click()
       await page.waitForFunction(() => document.querySelector("[data-output=markdown-editor]").textContent.startsWith("Hello world"))
       await pressed(bold, false)
-      // A heading button turns the block into a heading; the list buttons are disabled for none.
       await toolbar.getByRole("button", { name: "Heading 2" }).click()
       await page.waitForFunction(() => document.querySelector("[data-output=markdown-editor]").textContent.startsWith("## Hello world"))
       await pressed(toolbar.getByRole("button", { name: "Heading 2" }), true)
-      // An empty selection hides it.
       await caretAtEnd("markdown-editor", "Second line")
       await toolbar.waitFor({ state: "hidden" })
     })
@@ -199,7 +179,6 @@ for (const [set, config] of Object.entries(sets)) {
 
     const handle = fixture => page.locator(`[data-fixture="${fixture}"] [data-dragging] button`).first()
     const order = async fixture => (await editor(fixture).locator(":scope > *").allTextContents())
-    // Hovers a block and waits until its handle has moved beside it.
     async function hoverBlock(fixture, block) {
       await block.hover()
       const target = await block.boundingBox()
@@ -213,13 +192,11 @@ for (const [set, config] of Object.entries(sets)) {
     }
 
     test("the drag handle follows the pointer and drags a block to move it", async () => {
-      // Without a selection, the toolbar is gone.
       await caretAtEnd("markdown-editor", "Third line")
       await page.getByRole("toolbar").waitFor({ state: "hidden" })
       const blocks = await order("markdown-editor")
       const moved = blocks.indexOf("Third line")
       const { button, target } = await hoverBlock("markdown-editor", editor("markdown-editor").locator(":scope > *").nth(moved))
-      // Beside the block, on its left.
       assert.ok(button.x + button.width <= target.x, `the handle (${button.x}+${button.width}) overlaps the block at ${target.x}`)
       await shot("drag-handle")
       await handle("markdown-editor").dragTo(editor("markdown-editor").locator(":scope > *").first(), { targetPosition: { x: 10, y: 2 } })
@@ -237,11 +214,9 @@ for (const [set, config] of Object.entries(sets)) {
       await menuItems.getByRole("menuitem", { name: "Move up" }).click()
       await page.waitForFunction(() => document.querySelector("[data-output=block-menu]").textContent === "Two\n\n# One\n\nThree\n")
 
-      // The keyboard works the menu: arrows move, Escape closes it back to the handle, and Enter runs an item.
       await hoverBlock("block-menu", editor("block-menu").getByText("Three", { exact: true }))
       await handle("block-menu").click()
       await menuItems.getByRole("menuitem", { name: "Duplicate" }).waitFor()
-      // The block is the last one, so it cannot move down.
       assert.ok(await menuItems.getByRole("menuitem", { name: "Move down" }).evaluate(element => element.hasAttribute("data-disabled")))
       await page.keyboard.press("Escape")
       await menuItems.waitFor({ state: "hidden" })
@@ -260,7 +235,6 @@ for (const [set, config] of Object.entries(sets)) {
     })
 
     test("the drag handle flips to stay in the viewport when the block has no room on its left", async () => {
-      // The editor starts at the left edge of the window.
       await page.evaluate(() => Object.assign(document.querySelector("main").style, { margin: "0", maxWidth: "600px", padding: "48px 0" }))
       const block = editor("block-menu").locator(":scope > *").first()
       await block.hover()

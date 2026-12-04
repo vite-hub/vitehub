@@ -22,6 +22,7 @@ body {
 }
 
 .case[data-part="skeleton"] {
+  display: block;
   width: 14rem;
 }
 

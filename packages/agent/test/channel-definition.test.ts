@@ -18,7 +18,6 @@ const cleanups: Array<() => Promise<void> | void> = []
 
 const secret = "whsec_test"
 
-// `stripe()` reads its secret from the server variable STRIPE_WEBHOOK_SECRET, and `webhook()` from the one it names.
 beforeEach(() => {
   vi.stubEnv("STRIPE_WEBHOOK_SECRET", secret)
   vi.stubEnv("PREFECT_WEBHOOK_SECRET", "token")
@@ -38,14 +37,12 @@ function stripeEvent(id: string, type = "checkout.session.completed") {
 }
 
 function hostAgent(channel: unknown) {
-  // SAFETY: A standalone Channel host gets a Channel from defineChannel(), as the generated registry passes it.
   return defineAgent({ name: "channel-payments", channels: { payments: channel as never }, driver: { run: () => "unused" } })
 }
 
 async function routeFor(agent: ReturnType<typeof hostAgent>, options: { queue?: boolean } = {}) {
   const stateDir = await mkdtemp(join(tmpdir(), "vitehub-channel-definition-"))
   const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
-  // SAFETY: The route handler takes the Agent as the generated registry passes it.
   const handler = createChannelWebhookRouteHandler(agent as never)
   const routeOptions = { agentName: "channel-payments", webhookState: state }
   const stop = options.queue === false ? () => {} : handler.resume(routeOptions)
@@ -127,7 +124,6 @@ describe("defineChannel() on the Agent webhook route", () => {
           version: 1,
           vendor: "test",
           validate(value: unknown) {
-            // SAFETY: This test sends the Stripe webhook input that the route builds.
             return { value: (value as { payload: { id: string } }).payload }
           },
         },
@@ -179,9 +175,7 @@ describe("defineChannel() on the Agent webhook route", () => {
       adapter: webhook({ signature: "bearer", secret: "PREFECT_WEBHOOK_SECRET" }),
       on: { webhook: handler },
     }))
-    // SAFETY: The route handler takes the Agent as the generated registry passes it.
     const route = createChannelWebhookRouteHandler(agent as never)
-    // The host answers 500 for the thrown error, so the provider retries the delivery.
     await expect(route(new Request("https://example.com/hook", {
       body: "{\"flow_run_id\":\"run-1\"}",
       headers: { "authorization": "Bearer token", "content-type": "application/json" },

@@ -22,7 +22,6 @@ function createStoredAuth(onRefresh: AuthSessionRefresh, updateAge = 0) {
     secret,
     session: {
       additionalFields: { plan: { required: false, type: "string" } },
-      // 0 refreshes on every read, so one request reaches the refresh path.
       updateAge,
       onRefresh,
     },
@@ -55,7 +54,6 @@ function getSession(definition: AuthDefinition, cookie: string): Promise<Respons
   return request(definition, "get-session", cookie)
 }
 
-/** Moves the stored expiry close, so a slide is visible. */
 function expireSoon(db: Record<string, MemoryRow[]>): Date {
   const expiresAt = new Date(Date.now() + 60_000)
   db.session![0]!.expiresAt = expiresAt
@@ -163,7 +161,6 @@ describe("session.onRefresh with a database", () => {
 
   it("does not run for session updates that are not a refresh", async () => {
     const onRefresh = vi.fn<AuthSessionRefresh>(({ refresh }) => refresh())
-    // A day of updateAge keeps the session middleware of /update-session from refreshing first.
     const { definition, db } = createStoredAuth(onRefresh, 24 * 60 * 60)
     const cookie = await signUp(definition)
     const response = await handleAuthRequest(definition, new Request(`${origin}/api/auth/update-session`, {
@@ -212,11 +209,8 @@ describe("session.onRefresh without a database", () => {
     expect(() => defineAuth({ session: { onRefresh: true } })).toThrow(expect.objectContaining({ code: "AUTH_C0041" }))
   })
 
-  // Pins the Better Auth gap: a stateless cookie cache refresh calls no database hook.
-  // When this fails, Better Auth exposes a hook and ViteHub can support stateless sessions.
   it("Better Auth re-issues a stateless cookie cache without a session update hook", async () => {
     const before = vi.fn(async () => {})
-    // Without a database adapter, ViteHub gives Better Auth an in-memory store, so call Better Auth directly.
     const auth = betterAuth({
       databaseHooks: { session: { update: { before } } },
       emailAndPassword: { enabled: true },

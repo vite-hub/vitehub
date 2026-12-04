@@ -28,7 +28,6 @@ describe("the shadcn/ui tokens of vitehub.css", () => {
   });
 
   it.each([["light", light], ["dark", dark]] as const)("feeds every name into a token that reads it in the same %s block", async (_mode, tokens) => {
-    // The scoped kit aliases consume the additional tokens without replacing Nuxt UI aliases.
     const kit = await readFile(new URL("../../kit/src/styles/default.css", import.meta.url), "utf8");
     const reads = [...tokens.values()].flatMap(value => [...value.matchAll(/var\((--[\w-]+)\)/g)].map(([, name]) => name!));
     for (const name of shadcn(tokens)) expect(reads.includes(name) || kit.includes(`var(${name})`), name).toBe(true);

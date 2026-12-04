@@ -46,7 +46,6 @@ const client = createCommentsClient({
   user: ana,
 });
 
-// The example keeps files in memory. An app uploads them, for example to Blob, and returns the keys.
 const files = new Map<string, string>();
 async function upload(list: File[]) {
   return list.map((file) => {

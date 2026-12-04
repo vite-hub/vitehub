@@ -13,7 +13,6 @@ import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 interface ChannelHistoryCliContext {
   cwd: string
   env: NodeJS.ProcessEnv
-  /** The default `--url`, from `vitehub({ publicUrl })`. */
   publicUrl?: string
   rootDir: string
   stderr: { write: (chunk: string | Uint8Array) => unknown }

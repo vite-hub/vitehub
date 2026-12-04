@@ -16,15 +16,11 @@ function compile(): vue.Component {
   const source = compileScript(descriptor, { id: "comark-html", inlineTemplate: true }).content
   const { outputText } = transpileModule(source, { compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ESNext } })
   const exports: { default?: vue.Component } = {}
-  // Nuxt auto-imports Vue's API, such as `ref` and `onMounted`, so the sandbox has it as globals.
   runInNewContext(outputText, { ...vue, document, exports, require: () => vue })
   return exports.default!
 }
 
-// A site with a nonce-based CSP, such as one using nuxt-security, blocks every inline script without the page's nonce.
 it("gives the scripts it runs after hydration the page's nonce", async () => {
-  // Under a CSP header, the browser empties the nonce attribute of every script and keeps the value only in the
-  // `nonce` property, which happy-dom doesn't have.
   const entry = document.createElement("script")
   entry.setAttribute("nonce", "")
   Object.defineProperty(entry, "nonce", { value: "abc" })

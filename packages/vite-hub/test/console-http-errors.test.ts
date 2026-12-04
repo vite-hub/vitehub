@@ -12,7 +12,6 @@ import usageRoute from "../src/agent/console/invocations.usage.ts"
 import { failure } from "../src/console/runtime/server/workspace-history.ts"
 import { viteHubErrorDiagnostics } from "../src/error-diagnostics.ts"
 
-// H3 2 marks a thrown error that is not its `HTTPError` as unhandled, and Nitro's error handler then answers 500.
 const nitroRoot = dirname(createRequire(import.meta.url).resolve("nitro/package.json"))
 const { default: onError }: { default: NonNullable<H3Config["onError"]> } = await import(pathToFileURL(join(nitroRoot, "dist/runtime/internal/error/prod.mjs")).href)
 const app = new H3({ onError })

@@ -1,6 +1,15 @@
 /** The query that turns the page tools on for a page. `?vitehub=<tool id>` also opens that tool. */
 export const viteHubPageToolsQuery = "vitehub"
 
+/** The id of the Content page tool. A page link with `?vitehub=content` opens the tool and shows the draft of the page. */
+export const contentPageToolId = "content"
+
+/**
+ * The `sessionStorage` key of the draft view that the Console opened in this tab: `{ token, etag, collection, id, singleton? }` as
+ * JSON. The Content tool checks the stored draft with it and shows each new save.
+ */
+export const contentDraftSessionKey = "vitehub-content-draft"
+
 /**
  * Query parameters of links into a tool, such as `?comment=3` of Comments. Like `?vitehub`, they load the page tools,
  * so a person who follows a link sees what it points at. The tool with that `param` opens.
@@ -66,7 +75,7 @@ export const viteHubPageSessionPath = "/_vitehub/page/tools"
  * The URL of the loader script, below the app base. Its version query changes when the loader changes, so caches keep
  * it 5 minutes.
  */
-export const viteHubPageToolsLoader = "/_vitehub/page/assets/loader.js?v=25"
+export const viteHubPageToolsLoader = "/_vitehub/page/assets/loader.js?v=28"
 
 /**
  * The buttons of the pill and of each tool's segment. The pill is always the dark review toolbar of Drop, so it reads
@@ -250,4 +259,29 @@ export function readViteHubPageSession(value: unknown): ViteHubPageSession {
   const account = value !== null && typeof value === "object" ? readViteHubPageAccount(Reflect.get(value, "account")) : undefined
   if (account) session.account = account
   return session
+}
+
+/**
+ * The `Symbol.for()` key of the session that the server hands to the loader in the page. The handoff is an inline script
+ * with the page's nonce that sets this global. Markup cannot set a symbol key, so a page's own content cannot forge it.
+ */
+export const viteHubPageSessionHandoffKey = "vitehub.page-tools.session"
+
+/** The session answer for one page and one session route, as the server hands it to the loader. */
+export interface ViteHubPageSessionHandoff {
+  /** The path of the session route that answered, such as `/_vitehub/page/tools`. */
+  route: string
+  /** The `?page=` of the answer: the path of the page. */
+  page: string
+  open?: string
+  session: ViteHubPageSession
+}
+
+function scriptJson(value: unknown): string {
+  return JSON.stringify(value).replaceAll("<", "\\u003c").replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029")
+}
+
+/** The inline script that hands a session to the loader, with the page's nonce when there is one. */
+export function viteHubPageSessionHandoffScript(handoff: ViteHubPageSessionHandoff, nonce?: string): string {
+  return `<script${nonce ? ` nonce="${nonce}"` : ""}>globalThis[Symbol.for(${JSON.stringify(viteHubPageSessionHandoffKey)})]=${scriptJson(handoff)}</script>`
 }

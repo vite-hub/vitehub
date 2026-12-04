@@ -536,7 +536,6 @@ describe("useWebContainer", () => {
     });
     const html = await renderToString(createSSRApp(App));
     expect(html).toBe("<p>Online</p>");
-    // SAFETY: happy-dom provides these globals; this package compiles without the DOM library.
     const dom = globalThis as unknown as { document: { body: { innerHTML: string, textContent: string | null } }, navigator: { onLine: boolean } };
     vi.spyOn(dom.navigator, "onLine", "get").mockReturnValue(false);
     dom.document.body.innerHTML = `<div id="app">${html}</div>`;

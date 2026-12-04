@@ -50,7 +50,6 @@ describe("durable scope numbers", () => {
     await expect(comments.create(input)).rejects.toThrow("fixture rejection")
     expect((await comments.list({ scope: "doc:42" }))[1]).toEqual([])
     await database.run(sql`DROP TRIGGER reject_message`)
-    // The number of the failed thread is not handed out again.
     expect((await comments.create(input))[1]?.n).toBe(2)
   })
 })

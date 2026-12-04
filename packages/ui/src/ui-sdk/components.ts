@@ -11,12 +11,6 @@ import { text, ViteHubButton, ViteHubIcon } from "./stand-ins.ts";
 export { ViteHubButton, ViteHubIcon };
 
 /**
- * The components that the parts render. They take the props of the Nuxt UI components that the parts used before,
- * render ui-sdk parts, and carry the `data-slot` and `data-variant` names that the kit style family
- * (`@vite-hub/kit/styles/default.css`) styles. Load the kit style family for their look.
- */
-
-/**
  * The input: a frame with the `leading` and `trailing` slots around the input. `class` goes to the frame, and
  * a part's `data-slot` goes to `data-part` of the input, as on `ViteHubButton`.
  */
@@ -34,7 +28,6 @@ export const ViteHubInput = defineComponent({
   emits: { "update:modelValue": (_value: string) => true },
   setup(props, { attrs, emit, slots }) {
     const input = ref<{ $el?: Element } | null>(null);
-    // A native `autofocus` works only on the first page load, so focus the field once it mounts, as Nuxt UI does.
     onMounted(() => {
       if (props.autofocus) void nextTick(() => (input.value?.$el as HTMLElement | undefined)?.focus());
     });
@@ -57,8 +50,6 @@ export const ViteHubInput = defineComponent({
   },
 });
 
-// A part's own trigger, such as a button, takes the trigger's props. ui-sdk reads a trigger's state attributes and
-// ARIA, not its `data-slot`, so the element keeps its own slot and the look that comes with it.
 function asTrigger(children: VNode[] | undefined, props: Record<string, unknown>): VNode | null {
   const vnode = children?.find(isVNode);
   if (!vnode) return null;

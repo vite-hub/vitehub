@@ -8,7 +8,6 @@ import { createSandboxCliNamespace } from "../src/sandbox-cli.ts"
 
 import type { ViteHubCliContext } from "@vite-hub/internal/cli"
 
-/** The codes that replaced plain errors in the Console, Logs, and `vitehub sandbox` sources. */
 const codes = [
   "VITE_HUB_CONSOLE_ACCESS_HANDLER_INVALID",
   "VITE_HUB_CONSOLE_ACCESS_SCOPE_INVALID",
@@ -40,7 +39,6 @@ function sandboxCheck(args: string[]): Promise<number | void> {
 
 describe("vite-hub plain error codes", () => {
   it.each(codes)("%s has a fix and its own docs page", (code) => {
-    // Each code takes its own params. One object that has all of them fits every code.
     const create = viteHubErrorDiagnostics[code] as (params: { file: string, option: string, site: "file" }) => Error & { docs?: string, fix?: string }
     const error = create({ file: "server/authorize.ts", option: "--user", site: "file" })
     expect(error.fix).toMatch(/\S/)

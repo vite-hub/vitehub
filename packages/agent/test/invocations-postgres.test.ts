@@ -12,7 +12,6 @@ import type { PostgresAgentInvocationStoreOptions } from "../src/invocations/pos
 const useDatabase = vi.fn()
 vi.mock("@vite-hub/database", () => ({ useDatabase }))
 
-// Set it to a Postgres database that the test can write, for example one in `docker run postgres:17`.
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
 
 const timestamp = "2026-01-01T00:00:00.000Z"
@@ -33,10 +32,6 @@ const appended = (id: number, content = `step ${id}`) => ({
   type: "run" as const,
 })
 
-/**
- * The statements that `vitehub database generate` writes for the journal tables. They name the `public` schema in
- * references, so the test drops it to create the tables in its own schema.
- */
 async function journalMigration(tablePrefix?: string): Promise<string[]> {
   const tables = postgresAgentInvocationTables({ tablePrefix })
   const statements = await generateMigration(await generateDrizzleJson({}), await generateDrizzleJson({ ...tables }))
@@ -50,7 +45,6 @@ describe("Database Agent Invocation store on postgres.js", () => {
   })
 
   it("uses the Postgres store, not the SQLite batch calls that postgres.js does not have", async () => {
-    // Nothing listens on port 1, so the store fails when it connects, after it chose the Postgres path.
     const client = postgres("postgres://vitehub@127.0.0.1:1/vitehub", { connect_timeout: 1, max: 1 })
     useDatabase.mockReturnValue({ db: drizzle({ client }) })
     const { createDatabaseAgentInvocationStore } = await import("../src/invocations/database.ts")
@@ -90,9 +84,6 @@ describe("Postgres Agent Invocation tablePrefix", () => {
 })
 
 describe.skipIf(!url)("Postgres Agent Invocation store", () => {
-  // Two clients act as two server instances with their own connection pools. The first test wraps `first` in Drizzle,
-  // which changes how it sends JSON parameters, and `second` stays a plain postgres.js client. Both use a schema of
-  // this run only, so the test never touches the tables of the Database that the URL names.
   const schema = `vitehub_test_${process.pid}`
   let admin: postgres.Sql
   let first: postgres.Sql
@@ -176,7 +167,6 @@ describe.skipIf(!url)("Postgres Agent Invocation store", () => {
     await instances[0]!.create(invocation("appends"))
     await Promise.all(Array.from({ length: 20 }, (_, index) =>
       instances[index % 2]!.update("appends", { appendObservation: appended(index + 1), timestamp })))
-    // A retried append with the same identity adds nothing.
     await instances[1]!.update("appends", { appendObservation: appended(3), timestamp })
 
     const running = await instances[1]!.get("appends")
@@ -232,7 +222,6 @@ describe.skipIf(!url)("Postgres Agent Invocation store", () => {
     await instances[0]!.create(invocation("expiry"))
     await expect(instances[0]!.claim("expiry", "owner-a", 300)).resolves.toBe(true)
 
-    // A host clock one hour ahead does not expire the claim.
     const now = Date.now()
     const clock = vi.spyOn(Date, "now").mockReturnValue(now + 60 * 60 * 1000)
     try {
@@ -256,7 +245,6 @@ describe.skipIf(!url)("Postgres Agent Invocation store", () => {
     }
     await journal.create(invocation("active", { updatedAt: "2020-01-01T00:00:00.000Z" }))
 
-    // DELETE ... RETURNING has no order, so compare sorted IDs.
     const pruned = async (result: AgentInvocationPruneResult | PromiseLike<AgentInvocationPruneResult>) => {
       const { dryRun, ids } = await result
       return { dryRun, ids: [...ids].sort() }
@@ -267,7 +255,6 @@ describe.skipIf(!url)("Postgres Agent Invocation store", () => {
     await expect(pruned(store(first, { maxAge: "1d" }).prune({}))).resolves.toEqual({ dryRun: false, ids: ["done-4", "done-5"] })
     await expect(journal.get("active")).resolves.toMatchObject({ status: "running" })
 
-    // A terminal write applies the limits too.
     const limited = store(first, { maxRecords: 1 })
     await limited.create(invocation("first-done", { status: "failed" }))
     await limited.create(invocation("second-done", { status: "cancelled" }))

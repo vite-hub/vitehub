@@ -1,20 +1,10 @@
 <script setup lang="ts">
 import { docsPanelOf, docsPanelPages } from "#docs/navigation"
 
-// `::page-list` lists the pages of a section under their sidebar groups, each with its icon and description, so an
-// Overview can link every page without keeping a list by hand. On a panel Overview it lists the pages of the panel.
-// Its own content is the list agents read in the Markdown copy; the site leaves it out.
 const props = defineProps<{
-  /** The section to list, by id. Defaults to the section of the page. */
   section?: string
-  /** One sidebar group to list, such as `Runtime errors`. */
   group?: string
-  /** Sidebar groups to leave out, comma-separated, such as `Start`. */
   exclude?: string
-  /**
-   * One line per page without icons, for long lists such as one page per error code. It renders a tenth of the markup
-   * of a Markdown table, so a list of a thousand pages stays far below the 2 MB that crawlers read.
-   */
   compact?: boolean
 }>()
 
@@ -25,7 +15,6 @@ const icons = useDocsIcons()
 const groups = computed(() => {
   const section = props.section ? manifest.sections.find(candidate => candidate.id === props.section) : current.value
   const exclude = new Set((props.exclude ?? "").split(",").map(name => name.trim()).filter(Boolean))
-  // Pages in the panel of the current page, or outside every panel: the section sidebar links each panel once.
   const panel = section && !props.section && page.value ? docsPanelOf(section, page.value.page) : null
   const grouped = new Map<string, NonNullable<typeof section>["pages"]>()
   const pages = !section ? [] : panel ? docsPanelPages(section, panel) : section.pages.filter(candidate => candidate.panel || !docsPanelOf(section, candidate))

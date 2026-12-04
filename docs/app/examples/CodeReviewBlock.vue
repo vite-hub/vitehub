@@ -2,7 +2,6 @@
 import { type TraceRunView, useFileTree, useFileTreeSelection } from "@vite-hub/ui";
 import { computed } from "vue";
 
-// Synthetic review data. In an application, read patches from the Agent's change activity or Git.
 const patches: Record<string, string> = {
   "src/status.ts": `diff --git a/src/status.ts b/src/status.ts
 --- a/src/status.ts

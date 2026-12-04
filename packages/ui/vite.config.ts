@@ -5,17 +5,12 @@ import { registrySourceStyles } from "./registry/source-styles.ts";
 import { defineConfig } from "vite-plus";
 import { normalizePackageExports, packDefaults } from "@vite-hub/internal/package-exports";
 
-// One build input for each component module. The package exports only the entries below, but separate files let an
-// app's bundler drop every component that it does not import, with the code of their dependencies.
 const parts = Object.fromEntries(["components", "composables", "headless", "playground", "workspace", "workspace/runners"].flatMap((dir) =>
   readdirSync(new URL(`src/${dir}/`, import.meta.url))
     .filter((file) => file.endsWith(".ts"))
     .map((file) => [`parts/${dir}/${file.slice(0, -3)}`, `src/${dir}/${file}`]),
 ));
 
-// The Node build of vega-canvas loads the optional `canvas` package with a top-level `await import("canvas")`. This
-// package has one dist for the browser and the server, so that await would reach browser bundles too.
-// Without `canvas`, both builds return null in Node, so the browser build is bundled for every host.
 const vegaCanvasBrowser = fileURLToPath(new URL("vega-canvas.browser.js", import.meta.resolve("vega-canvas")));
 
 function inlineRegistryStyles(css: string): string {
@@ -40,7 +35,6 @@ export default defineConfig({
     copy: [{ from: "theme-focus-ring.css", to: "dist" }, { from: "comment-marks.css", to: "dist" }, { from: "comment-send.css", to: "dist" }],
     deps: {
       alwaysBundle: [/@pierre\//, "@vite-hub/icons", "@vite-hub/runtime", "@vite-hub/blob/client", /^comark-(?!chat(?:\/|$))/, "vega-canvas"],
-      // Keep vega-loader's Node/browser exports selectable by the consuming host.
       neverBundle: [
         "vega-loader",
         "#app",
@@ -57,7 +51,6 @@ export default defineConfig({
         /^@codemirror\//,
         "@lezer/highlight",
         /^@xterm\//,
-        // MarkdownEditor's Tiptap must be the app's own, the one Nuxt UI's editor menus use.
         /^@tiptap\//,
       ],
       onlyBundle: false,
@@ -71,16 +64,12 @@ export default defineConfig({
       highlight: "src/highlight.ts",
       markdown: "src/markdown.ts",
       editor: "src/editor.ts",
-      // Share links and zips, with no UI. They run in Node too, so a build or a server can write links.
+      theme: "src/theme.ts",
       playground: "src/playground.ts",
-      // Outside the root barrel, so pages that only render Markdown never load Tiptap.
       "markdown-editor": "src/markdown-editor.ts",
       "message-parts": "src/message-parts.ts",
-      // The motion layer has no Vue, so plain TypeScript surfaces such as the page pill load it alone.
       motion: "src/motion.ts",
-      // The same layer, where `installMotion` runs only the effects it is given, so a surface bundles only those.
       "motion/core": "src/motion-core.ts",
-      // Outside the root barrel, so chat pages never load CodeMirror or xterm.
       workspace: "src/workspace.ts",
       nuxt: "src/nuxt.ts",
       "runtime/nuxt-plugin": "src/runtime/nuxt-plugin.ts",

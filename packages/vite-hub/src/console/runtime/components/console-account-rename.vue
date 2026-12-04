@@ -8,10 +8,6 @@ import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 
-/**
- * Renames an app of the team in the Console. The link, its key, and the app stay the same. Without a name, the Console
- * shows the name that the app reports, from its `package.json`.
- */
 const props = defineProps<{ projectId: string, label: string | null, reported: string }>();
 const open = defineModel<boolean>("open", { required: true });
 
@@ -32,7 +28,6 @@ async function save(): Promise<void> {
   problem.value = undefined;
   try {
     await renameAccountProject(props.projectId, name.value);
-    // The page loads again where it is, so every place that shows the name updates.
     window.location.reload();
   }
   catch (error) {

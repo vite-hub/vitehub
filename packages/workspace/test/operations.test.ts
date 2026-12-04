@@ -44,7 +44,6 @@ async function tempRoot() {
   return root
 }
 
-/** A Blob + Database Store with commits on `main`, `draft`, and `published` at fixed times. */
 async function retainedDefinition(root: string): Promise<{ definition: WorkspaceDefinition, ids: Record<string, string> }> {
   const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
   cleanup.push(() => client.close())
@@ -92,7 +91,6 @@ describe("workspace operations", { timeout: 30_000 }, () => {
       ["workspace.commit", "write", "workspaces", { command: "commit", namespace: "workspace" }],
       ["workspace.stale", "read", "workspaces", { command: "stale", namespace: "workspace" }],
     ])
-    // The Console looks up the signed-in user only for the commit, which records it as the author.
     expect(workspaceOperations.filter(operation => operation.user !== false).map(operation => operation.name)).toEqual(["workspace.commit"])
   })
 

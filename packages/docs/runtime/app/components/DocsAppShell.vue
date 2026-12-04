@@ -6,7 +6,6 @@ import design from "#docs/theme"
 import { resolveDocsTheme } from "../utils/docs-theme"
 
 const props = defineProps<{
-  /** Set by the docs layouts. They draw the shell only in an app with its own `app.vue`, where the docs `app.vue` does not. */
   layout?: boolean
 }>()
 
@@ -17,22 +16,16 @@ const { site, appBase } = useDocsConfig()
 const appConfig = useAppConfig()
 const theme = computed(() => resolveDocsTheme(design, appConfig.ui))
 
-// The same URL that the sitemap lists and that a trailing slash redirects to.
 const canonical = () => docsCanonicalUrl(site.url, route.path, appBase)
 
 if (active) {
   useHead({
-    // One title pattern for every page: "KV configuration · ViteHub". A title that already names the site stays as written.
-    // The check ignores case and punctuation, so "Comark UI" counts as naming `comark-ui`.
     titleTemplate: title => !title ? site.name : words(title).includes(words(site.name)) ? title : `${title} · ${site.name}`,
     link: site.url ? [{ rel: "canonical", href: canonical }] : [],
-    // In an app with its own `app.vue`, the app's head stays on its pages, and the docs pages add what they need.
     meta: ownsApp ? [] : [{ name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" }],
-    // The theme's CSS applies below `.vh-docs`. A docs site sets it on every page in its head config.
     htmlAttrs: ownsApp ? {} : { class: "vh-docs" },
   })
 
-  // Open Graph needs `og:url` and `og:type` besides the title and image, or share previews and site audits call it incomplete.
   useSeoMeta({
     ogSiteName: site.name,
     ogType: "website",

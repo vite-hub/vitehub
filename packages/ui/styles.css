@@ -8,8 +8,6 @@
 @import "./theme-focus-ring.css";
 /* Comment pins, areas, and highlights. The ViteHub pill and Drop's page frame load the same file without a framework. */
 @import "./comment-marks.css" layer(components);
-/* CommentSend, the Send segment of a comment pill. The ViteHub pill loads the same file in its toolbar. */
-@import "./comment-send.css" layer(components);
 /* The registry items. shadcn-vue installs the same files, and the build inlines them into dist/styles.css. */
 @import "./registry/status/status.css";
 @import "./registry/copy-button/copy-button.css";
@@ -84,6 +82,11 @@
  */
 .vh-image-overlay {
   background: rgb(from var(--vh-media-scrim, var(--vh-bg-elevated)) r g b / 80%);
+  border: 0;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  position: fixed;
   transition: opacity 150ms;
   z-index: 59;
 }
@@ -95,11 +98,20 @@
 
 .vh-image-dialog {
   background: transparent;
+  border: 0;
   border-radius: 0;
   box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  height: fit-content;
+  inset: 0;
+  margin: auto;
   max-height: 92dvh;
   max-width: 92vw;
   overflow: visible;
+  padding: 0;
+  position: fixed;
   width: max-content;
   z-index: 60;
 }

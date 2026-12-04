@@ -1,6 +1,6 @@
 import { expectTypeOf, it } from "vitest"
 
-import { checkRateLimit, createRateLimiter, refundRateLimit, requireRateLimit } from "../src/index.ts"
+import { checkRateLimit, createRateLimiter, requireRateLimit } from "../src/index.ts"
 import { cloudflareRateLimitDriver } from "../src/drivers/cloudflare.ts"
 import { memoryRateLimitDriver } from "../src/drivers/memory.ts"
 import { discoverRateLimitDeclarations, hubRateLimit } from "../src/vite.ts"
@@ -18,27 +18,24 @@ type H3EventWithHostContext = Omit<H3Event, "req"> & {
 }
 
 it("types the portable Rate Limit contract", async () => {
-  // SAFETY: This type-only fixture is never evaluated and exists to exercise the request event contract.
   const event = {} as H3EventWithHostContext
-  expectTypeOf(await requireRateLimit(event, "uploads", { enforcement: "strict", failure: "deny", limit: 10, window: "1m" })).toEqualTypeOf<void>()
+  expectTypeOf(await requireRateLimit(event, "uploads", { enforcement: "strict", failure: "deny", limit: 10, window: "1m" })).toEqualTypeOf<RateLimitDecision>()
   expectTypeOf(await checkRateLimit(event, "uploads", { limit: 10, window: "1m" })).toEqualTypeOf<Result<RateLimitDecision, CheckRateLimitErrorCode>>()
-  expectTypeOf(await requireRateLimit(event, "uploads", { key: "user", limit: 10, window: "1m" })).toEqualTypeOf<void>()
+  expectTypeOf(await requireRateLimit(event, "uploads", { key: "user", limit: 10, window: "1m" })).toEqualTypeOf<RateLimitDecision>()
   const limiter = createRateLimiter({ driver: memoryRateLimitDriver(), limit: 10, window: "1m" })
   expectTypeOf(limiter).toEqualTypeOf<RateLimiter>()
   expectTypeOf(await limiter.consume({ key: "user" })).toEqualTypeOf<RateLimitDecision>()
   expectTypeOf(limiter.capabilities.enforcement).toEqualTypeOf<"best-effort" | "strict">()
-  expectTypeOf(await limiter.refund({ key: "user" })).toEqualTypeOf<RateLimitRefundResult>()
-  expectTypeOf(await refundRateLimit(event, "uploads", { key: "user", limit: 10, window: "1m" })).toEqualTypeOf<Result<RateLimitRefundResult, "RATE_LIMIT_R0013">>()
-  // @ts-expect-error a refund changes no response, so it has no message.
-  refundRateLimit(event, "uploads", { limit: 10, message: "Too many tries.", window: "1m" })
+  expectTypeOf(await (await limiter.consume({ key: "user" })).refund()).toEqualTypeOf<RateLimitRefundResult>()
+  // @ts-expect-error a decision refunds its own request, so refund() takes no key.
+  limiter.refund({ key: "user" })
 
-  expectTypeOf(await requireRateLimit(event, "uploads", { code: "errorTooManyTries", limit: 10, message: "Too many tries.", window: "1m" })).toEqualTypeOf<void>()
+  expectTypeOf(await requireRateLimit(event, "uploads", { code: "errorTooManyTries", limit: 10, message: "Too many tries.", window: "1m" })).toEqualTypeOf<RateLimitDecision>()
   // @ts-expect-error checkRateLimit() throws no HTTP error, so it has no message.
   checkRateLimit(event, "uploads", { limit: 10, message: "Too many tries.", window: "1m" })
   // @ts-expect-error a managed Rate Limit requires a window.
   requireRateLimit(event, "uploads", { limit: 10 })
-  expectTypeOf(await requireRateLimit(new Request("https://example.com"), "uploads", { key: "user", limit: 10, window: "1m" })).toEqualTypeOf<void>()
-  // SAFETY: This type-only fixture is never evaluated. Auth passes the fields of a Request that it reads.
+  expectTypeOf(await requireRateLimit(new Request("https://example.com"), "uploads", { key: "user", limit: 10, window: "1m" })).toEqualTypeOf<RateLimitDecision>()
   const authRequest = {} as Pick<Request, "body" | "headers" | "method" | "signal" | "url">
   expectTypeOf(await checkRateLimit(authRequest, "uploads", { key: "user", limit: 10, window: "1m" })).toEqualTypeOf<Result<RateLimitDecision, CheckRateLimitErrorCode>>()
   // @ts-expect-error the guard requires a Request or an event with Standard Context properties.

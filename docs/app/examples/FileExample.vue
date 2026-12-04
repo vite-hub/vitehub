@@ -11,7 +11,6 @@ const file: FileContents = {
 `,
 };
 
-// Highlight the KV read. The application owns the selected range.
 const selectedLines: SelectedLineRange = { start: 3, end: 3 };
 </script>
 

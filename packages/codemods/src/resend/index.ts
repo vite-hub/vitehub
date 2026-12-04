@@ -22,7 +22,6 @@ import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from 
 const moduleName = "nuxt-resend"
 const ignored = ["**/node_modules/**", "**/.nuxt/**", "**/.output/**", "**/dist/**"]
 
-/** The local name of an `env` import from `vite-hub/env`, when an earlier codemod or the app added one. */
 function existingEnvImport(config: NuxtConfigFile): string | undefined {
   for (const statement of config.program.program.body) {
     if (statement.type !== "ImportDeclaration" || statement.source.value !== "vite-hub/env") continue
@@ -33,7 +32,6 @@ function existingEnvImport(config: NuxtConfigFile): string | undefined {
   return undefined
 }
 
-/** Suggest cleanup for recognized readers. Preservation must not depend on this scan. */
 async function runtimeConfigReaders(cwd: string): Promise<FollowUp[]> {
   const followUps: FollowUp[] = []
   for (const file of (await glob(["**/*.{ts,mts,js,mjs,vue}"], { cwd, ignore: [...ignored, "nuxt.config.*"] })).sort()) {
@@ -56,7 +54,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
   if (!calls.sends && calls.useResendRemaining.length) {
     throw codemodError(`useResend() is used in ways the codemod does not rewrite (${calls.useResendRemaining.join(", ")}), so nothing was migrated. Replace those emails.send() calls with email.send() from vite-hub/email, then run the codemod again.`)
   }
-  // nuxt-resend provides useResend(), so it stays while any call is left.
   const keepModule = calls.useResendRemaining.length > 0
   const editor = new ConfigEditor(config)
   const removedRootProperties = new Set<Node>()
@@ -64,7 +61,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
   const followUps: FollowUp[] = []
   const names: string[] = usesModule ? ["NUXT_RESEND_API_KEY"] : []
   const reportedKeys = new Set<string>()
-  // Every config credential uses the same classification: known Env source or manual follow-up.
   const recordApiKey = (value: RuntimeConfigValue | undefined, path: string): void => {
     if (!value || reportedKeys.has(path)) return
     reportedKeys.add(path)
@@ -74,7 +70,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
     else if (value.expression) followUps.push({ file: config.fileName, line: value.line, message: `The Resend API key at ${path} could not be read statically. Declare that value as vitehub.email.options.apiKey by hand before using the migrated sends.` })
   }
 
-  // Module options: `resend: { apiKey }` at the root.
   const moduleOptions = findProperty(config.root, "resend")
   if (moduleOptions && !keepModule) {
     const options = objectProperty(config.root, "resend")
@@ -84,13 +79,10 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
     removedRootProperties.add(moduleOptions)
   }
 
-  // runtimeConfig.resend.apiKey, which the module also reads.
   const runtimeConfig = objectProperty(config.root, "runtimeConfig")
   const runtimeProperty = findProperty(config.root, "runtimeConfig")
   const resendProperty = runtimeConfig ? findProperty(runtimeConfig, "resend") : undefined
   const readers = keepModule ? [] : await runtimeConfigReaders(cwd)
-  // Keep existing runtimeConfig and always declare the module's key when removing it.
-  // Readers can use whole objects, aliases, computed keys, or files this codemod cannot parse.
   if (usesModule && !keepModule) {
     const apiKey = `apiKey: ${quoteString("", editor.style)}`
     const resendConfig = runtimeConfig ? objectProperty(runtimeConfig, "resend") : undefined
@@ -108,7 +100,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
     followUps.push({ message: "Resend clients use different API-key sources. ViteHub Email uses one credential: the first available source. Check that all clients use the same account before using the migrated sends. Keep clients with different credentials on the Resend SDK or configure them separately by hand." })
   }
   names.push(...calls.apiKeyVariables)
-  // `new Resend(useRuntimeConfig().key)`: Nuxt fills `runtimeConfig.key` from NUXT_<KEY> and from the variable it names.
   for (const key of calls.runtimeConfigKeys) {
     names.push(`NUXT_${snakeCase(key).toUpperCase()}`)
     recordApiKey(runtimeValues.get(key), `runtimeConfig.${key}`)
@@ -139,7 +130,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
   const lineOf = createLineResolver(configCode)
   if (hostNote) followUps.unshift({ file: config.fileName, line: lineOf(["vitehub", "host"]), message: hostNote })
 
-  // Keep ESM, CommonJS, TypeScript import-equals, and dynamic package loads.
   const rewritten = new Map(calls.edits.map(edit => [edit.path, edit.after ?? ""]))
   let resendImported = false
   for (const file of await glob(["**/*.{ts,mts,cts,js,mjs,cjs,vue}"], { cwd, ignore: ignored })) {

@@ -1,5 +1,3 @@
-// The editor parts on one page: a `MarkdownEditor` (bubble toolbar, "/" menu, drag handle) and an editor whose drag
-// handle opens a block menu, as the Console's does. `editor.browser.mjs` drives it. Each editor shows its Markdown in an `<output>`.
 import { EditorContent } from "@tiptap/vue-3";
 import { useComarkEditor } from "comark-ui/editor/vue";
 import { computed, defineComponent, h, provide, ref, shallowRef, type Component } from "vue";
@@ -30,7 +28,6 @@ const BlockMenuEditor = defineComponent({
       return h("div", { class: "fixture" }, [
         h(EditorContent, { class: "vh-markdown-editor-content", editor: current }),
         h(EditorDragHandle, { editor: current, onNodeChange: (node: { pos: number }) => (block.value = node) }, {
-          // While the menu is open, the handle stays on its block, as the Console's does.
           default: ({ onClick, ui }: { onClick: () => void, ui: { handle: () => string } }) => h(ViteHubDropdownMenu, {
             items,
             "onUpdate:open": (open: boolean) => current.chain().setMeta("lockDragHandle", open).run(),

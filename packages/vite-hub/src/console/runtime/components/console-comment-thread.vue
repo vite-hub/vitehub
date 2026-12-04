@@ -25,17 +25,9 @@ import ConsoleState from "./console-state.vue";
 import ConsoleDialog from "./console-dialog.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
-/**
- * One comment thread in a side panel, opened from the Comments page. It uses the comment parts of `@vite-hub/ui`, and
- * each change runs a `comments.*` operation with the Console user, so the app's `authorize` decides what is allowed.
- * The comments state it provides gives the reply box its `@` mentions.
- */
 const props = defineProps<{
-  /** The id of the open thread. Without it the panel is closed. */
   id?: string;
-  /** The thread as the list has it, so the panel opens without a request. */
   initial?: Record<string, unknown>;
-  /** Derive the page link even when this thread is outside the active list filter. */
   view: ConsoleOperationView;
 }>();
 const emit = defineEmits<{ close: []; changed: [thread: CommentThreadModel]; removed: [id: string] }>();
@@ -48,7 +40,6 @@ const sessionError = shallowRef<unknown>();
 const loading = ref(false);
 const session = shallowRef<ConsoleCommentSession>();
 const canWrite = computed(() => session.value?.capabilities.reply === true);
-// What `comments.session` allows for this thread. The parts show only these controls; the operations check again.
 const can: CommentCan = (action, { message }) => {
   const capabilities = session.value?.capabilities;
   if (!capabilities) return false;
@@ -57,8 +48,6 @@ const can: CommentCan = (action, { message }) => {
 };
 const link = computed(() => thread.value ? operationLink(thread.value, props.view) : undefined);
 
-// The panel shows one thread and needs no pins, keys, or deep links, so the state does not start. It still gives the
-// reply box the people to mention, and the parts the signed-in user and what that user may do.
 const comments = useComments({
   autoStart: false,
   can,
@@ -76,8 +65,6 @@ function close(): void {
   else emit("close");
 }
 
-// Cancel URL-driven selection changes before they unmount a dirty reply or edit. A successful guarded close permits
-// the requested navigation instead of emitting another URL change to the parent.
 function canClose(): boolean {
   if (!threadView.value) return true;
   let allowed = false;
@@ -106,7 +93,6 @@ const open = computed({
 const title = computed(() => (thread.value ? `Comment ${thread.value.n}` : "Comment"));
 const where = computed(() => (thread.value ? `On ${consoleCommentSubjectLabel(thread.value.subject)}` : "Loading the thread"));
 
-// Focus lands on the thread, as in CommentPanel, not on the first header button, whose tooltip would cover the title.
 const root = ref<HTMLElement | null>(null);
 let pendingFocus = false;
 function focusLoadedThread(): void {
@@ -152,7 +138,6 @@ async function load(): Promise<void> {
   }
 }
 
-// Keep the authorized files local to this panel, and release their object URLs when it changes or closes.
 const attachmentLinks = shallowRef(new Map<string, CommentAttachmentLink>());
 const attachmentError = shallowRef<unknown>();
 let attachmentController: AbortController | undefined;
@@ -181,7 +166,6 @@ async function loadAttachments(): Promise<void> {
       const file = await readConsoleCommentAttachment(key, current.signal);
       if (current.signal.aborted) return;
       const bytes = Uint8Array.from(atob(file.data), character => character.charCodeAt(0));
-      // The operation marks safe preview types; other files download as binary, including HTML and SVG.
       const type = file.inline ? file.type : "application/octet-stream";
       const url = URL.createObjectURL(new Blob([bytes], { type }));
       attachmentLinks.value = new Map(attachmentLinks.value).set(key, { name: file.name, type, url });
@@ -219,7 +203,6 @@ async function update(next: CommentThreadModel): Promise<void> {
     const currentSession = await readConsoleCommentSession(next.subject, current?.signal, next.id);
     if (props.id === next.id && !current?.signal.aborted) session.value = currentSession;
   } catch (cause) {
-    // The mutation succeeded. A failed capability refresh must not leave a reply looking unsent.
     if (props.id === next.id && !current?.signal.aborted) sessionError.value = cause;
   }
 }
@@ -230,8 +213,6 @@ function gone(id: string): void {
   emit("close");
 }
 
-// CommentThread shows a failure of these handlers next to the reply box. Deleting the first message deletes the thread,
-// and the part asks first.
 async function reply(body: string, mentions: string[]): Promise<void> {
   if (thread.value) await update(await comments.reply(thread.value.id, body, mentions));
 }

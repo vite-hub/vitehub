@@ -7,7 +7,6 @@ type DevPeer = typeof import("../src/dev-peer.ts")
 
 let peer: DevPeer
 
-// Each test gets a new process key and new nonce memory.
 beforeEach(async () => {
   Reflect.deleteProperty(globalThis, Symbol.for("vitehub.dev-peer"))
   vi.resetModules()
@@ -22,7 +21,6 @@ function request(evidence: string | undefined, init: { method?: string, url?: st
   return new Request(init.url ?? url, { headers: evidence === undefined ? {} : { [peer.viteHubDevPeerHeader]: evidence }, method: init.method ?? "POST" })
 }
 
-// Node gives a dev handler the request headers with lowercase names. A browser on this machine sends this `Host`.
 const localHost = { host: "localhost:3000" }
 
 function nodeEvent(remoteAddress: string | undefined, headers: Record<string, string> = localHost, path = "/_vitehub/rpc") {
@@ -34,7 +32,6 @@ function webEvent(remoteAddress: string | undefined, headers: Record<string, str
   return { node, event: { req: new Request(`http://localhost:3000${path}`, { headers, method: "POST" }), runtime: { node: { req: node } } } }
 }
 
-/** Whether the dev handler and the upgrade signer sign a loopback request with these headers. */
 async function signs(headers: Record<string, string>): Promise<boolean> {
   peer.useViteHubDevPeerKey()
   const v1 = nodeEvent("127.0.0.1", headers)
@@ -72,11 +69,9 @@ describe("dev peer evidence", () => {
       `${version}.${Number(timestamp) - 1}.${nonce}.${signature}`,
       `${version}.${timestamp}.${nonce}.${signature}=`,
       `${version}.${timestamp}.${nonce}.${signature}, ${evidence}`,
-      // The last base64url character of a 32-byte value has 2 unused bits. Another value for them is not the evidence.
       `${version}.${timestamp}.${nonce}.${signature.slice(0, -1)}${alphabet[alphabet.indexOf(signature.at(-1) ?? "") + 1]}`,
       `${evidence}.`,
     ]) await expect(peer.verifyViteHubDevPeer(request(forged), key), String(forged)).resolves.toBe(false)
-    // The untouched evidence still works, so each refusal above came from its own change.
     await expect(peer.verifyViteHubDevPeer(request(evidence), key)).resolves.toBe(true)
   })
 
@@ -86,7 +81,6 @@ describe("dev peer evidence", () => {
     await expect(peer.verifyViteHubDevPeer(request(await evidence(), { method: "PUT" }), key)).resolves.toBe(false)
     await expect(peer.verifyViteHubDevPeer(request(await evidence(), { url: "http://localhost:3000/_vitehub/auth/manage" }), key)).resolves.toBe(false)
     await expect(peer.verifyViteHubDevPeer(request(await evidence(), { url: "http://localhost:3000/app/_vitehub/rpc" }), key)).resolves.toBe(false)
-    // A protocol-relative request target keeps its own path.
     const relative = await peer.signViteHubDevPeer(key, { method: "POST", path: "//attacker.example/_vitehub/rpc" })
     await expect(peer.verifyViteHubDevPeer(request(relative), key)).resolves.toBe(false)
   })
@@ -105,10 +99,8 @@ describe("dev peer evidence", () => {
     const evidence = await peer.signViteHubDevPeer(key, { method: "POST", path: "/_vitehub/rpc" })
     const first = request(evidence)
     await expect(peer.verifyViteHubDevPeer(first, key)).resolves.toBe(true)
-    // The Console can check one request twice.
     await expect(peer.verifyViteHubDevPeer(first, key)).resolves.toBe(true)
     await expect(peer.verifyViteHubDevPeer(request(evidence), key)).resolves.toBe(false)
-    // Two concurrent replays cannot both pass the async signature check.
     const again = await peer.signViteHubDevPeer(key, { method: "POST", path: "/_vitehub/rpc" })
     const results = await Promise.all([peer.verifyViteHubDevPeer(request(again), key), peer.verifyViteHubDevPeer(request(again), key)])
     expect(results.filter(Boolean)).toHaveLength(1)
@@ -126,7 +118,6 @@ describe("dev peer evidence", () => {
     for (const name of ["x-forwarded-for", "forwarded", "cf-ray", "tailscale-user-login"]) {
       await expect(peer.isViteHubLoopbackPeer(local({ [name]: "203.0.113.9" }), "127.0.0.1"), name).resolves.toBe(false)
     }
-    // Nitro's own proxy adds forwarding headers after the front process signs a local request.
     const evidence = await peer.signViteHubDevPeer(peer.useViteHubDevPeerKey(), { method: "GET", path: new URL(url).pathname })
     await expect(peer.isViteHubLoopbackPeer(local({ "x-forwarded-for": "127.0.0.1", [peer.viteHubDevPeerHeader]: evidence }), "127.0.0.1")).resolves.toBe(true)
   })
@@ -148,9 +139,7 @@ describe("dev peer key", () => {
     const inherited = "w".repeat(43)
     const child = () => execFileSync(process.execPath, ["-e", `process.stdout.write(String(process.env.${peer.viteHubDevPeerKeyEnv}))`], { encoding: "utf8" })
     vi.stubEnv(peer.viteHubDevPeerKeyEnv, inherited)
-    // Without the module, a child process inherits the key of its parent.
     expect(child()).toBe(inherited)
-    // A dev worker starts with the key in its environment and loads the module.
     Reflect.deleteProperty(globalThis, Symbol.for("vitehub.dev-peer"))
     vi.resetModules()
     peer = await import("../src/dev-peer.ts")
@@ -192,7 +181,6 @@ describe("dev peer dev handler", () => {
   it("strips client evidence from a remote or unknown peer and adds none", async () => {
     const forged = await peer.signViteHubDevPeer(peer.useViteHubDevPeerKey(), { method: "POST", path: "/_vitehub/rpc" })
     for (const address of ["192.168.0.38", "203.0.113.9", "::ffff:10.0.0.1", undefined]) {
-      // A remote client also sends the headers that a proxy would add for a local peer.
       const headers = { host: "localhost", [peer.viteHubDevPeerHeader]: forged, "x-forwarded-for": "127.0.0.1", "x-real-ip": "127.0.0.1" }
       const v1 = nodeEvent(address, headers)
       await peer.viteHubDevPeerDevHandler(v1)
@@ -244,8 +232,6 @@ describe("dev peer dev handler", () => {
   })
 
   it("signs none of the requests that cloudflared, ngrok, and tailscale serve forward", async () => {
-    // Recorded on 2026-11-06 from a `cloudflared tunnel --url --http-host-header localhost:3000` quick tunnel. Without
-    // `--http-host-header`, the request keeps the `trycloudflare.com` Host.
     const cloudflared = {
       ...localHost,
       "cdn-loop": "cloudflare; loops=1; subreqs=1",
@@ -262,9 +248,7 @@ describe("dev peer dev handler", () => {
     }
     expect(await signs(cloudflared)).toBe(false)
     expect(await signs({ ...cloudflared, host: "threatened-advised-previous-hints.trycloudflare.com" })).toBe(false)
-    // ngrok keeps the public `Host` unless a Traffic Policy rewrites it, and always adds these.
     expect(await signs({ ...localHost, "x-forwarded-for": "203.0.113.9", "x-forwarded-host": "abc.ngrok-free.app", "x-forwarded-proto": "https" })).toBe(false)
-    // `tailscale serve` to a Unix socket sends `Host: localhost`, and to a port it keeps the tailnet name.
     expect(await signs({ ...localHost, "tailscale-headers-info": "https://tailscale.com/s/serve-headers", "tailscale-user-login": "alice@example.com", "x-forwarded-for": "100.88.128.32", "x-forwarded-host": "slimbook.tail1234.ts.net", "x-forwarded-proto": "https" })).toBe(false)
     expect(await signs({ host: "slimbook.tail1234.ts.net" })).toBe(false)
   })
@@ -279,7 +263,6 @@ describe("dev peer dev handler", () => {
       expect(peer.isViteHubLoopbackHost(host), host).toBe(false)
     }
     expect(await signs({})).toBe(false)
-    // An HTTP/2 request names its host in `:authority`, which a Web `Headers` object cannot hold.
     peer.useViteHubDevPeerKey()
     const http2 = nodeEvent("127.0.0.1", { ":authority": "localhost:3000" })
     await peer.viteHubDevPeerDevHandler(http2)
@@ -317,7 +300,6 @@ describe("dev peer dev handler", () => {
 })
 
 describe("the WebSocket upgrade signer of the front process", () => {
-  /** An HTTP server whose own `upgrade` listener reads the headers at once, as Nitro's dev servers forward them. */
   function server() {
     const emitter = new EventEmitter()
     const seen: Array<Record<string, string | string[] | undefined>> = []
@@ -338,7 +320,6 @@ describe("the WebSocket upgrade signer of the front process", () => {
     expect(evidence).toMatch(/^v1\./)
     const target = "http://localhost:3000/_vitehub/realtime/content/doc"
     expect(await peer.verifyViteHubDevPeer(new Request(target, { headers: { [peer.viteHubDevPeerHeader]: String(evidence) } }), key)).toBe(true)
-    // The same evidence for another path, or a second time, is refused.
     expect(await peer.verifyViteHubDevPeer(new Request(target, { headers: { [peer.viteHubDevPeerHeader]: String(evidence) } }), key)).toBe(false)
     const other = upgrade("::1")[peer.viteHubDevPeerHeader]
     expect(await peer.verifyViteHubDevPeer(new Request("http://localhost:3000/_vitehub/rpc", { headers: { [peer.viteHubDevPeerHeader]: String(other) } }), key)).toBe(false)

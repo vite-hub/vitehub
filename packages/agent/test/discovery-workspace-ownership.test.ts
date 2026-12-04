@@ -55,7 +55,6 @@ async function discoverFolderAgent(source: string) {
 }
 
 describe("Agent Workspace discovery", () => {
-  // The Agents of the projects that use ViteHub. An Agent owns a Workspace only when it declares `workspace`.
   it.each([
     ["vitehub-babysitter", [{ name: "babysitter", source: "server-agent-workspace", workspace: "babysitter" }]],
     ["quiver-agents", [
@@ -67,8 +66,6 @@ describe("Agent Workspace discovery", () => {
     ["nuxt-agent", [{ name: "nuxt", source: "server-agent-workspace", workspace: "nuxt" }]],
     ["calories", [{ name: "calories", source: "server-agents", workspace: undefined }]],
     ["email-labeller", [{ name: "labeller", source: "server-agents", workspace: undefined }]],
-    // Its github() Channel comes from a relative module with `pullRequest: false`, after a `String.raw` template and
-    // templates that call functions.
     ["quiver-babysitter", [{ name: "babysitter", source: "server-agents", workspace: undefined }]],
     ["brief", [{ name: "summary", source: "server-agents", workspace: undefined }]],
   ])("discovers the Workspace of the %s Agents", async (project, expected) => {
@@ -121,7 +118,6 @@ describe("Agent Workspace discovery", () => {
     ])
   })
 
-  // The forms that the Channel list reader found before it read only the `workspace` key.
   const hooks = "{ channels: ['hooks'] }"
   it.each([
     ["a const alias", `import { defineAgent } from 'vite-hub/agent'\nconst make = defineAgent\nexport default make(${hooks})`],
@@ -191,7 +187,6 @@ describe("declared Agent Workspace", () => {
     expect(withDeclaredAgentWorkspace(named, "reviewer")).toBe(named)
   })
 
-  // The runtime shapes of the calories and quiver-babysitter Agents, which have no workspace key.
   it("keeps the project Agents without a workspace key", () => {
     const calories = defineAgent({
       capabilities: [blob({ mode: "write" }), db({ mode: "write" }), transcribe({ execute: () => "text" }), usage()],

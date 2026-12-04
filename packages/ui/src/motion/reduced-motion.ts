@@ -16,11 +16,9 @@ function update(): void {
   for (const listener of listeners) listener(next);
 }
 
-// The query starts on the first read, so the module loads on the server and in tests without `matchMedia`.
 function watch(): void {
   if (query || typeof matchMedia !== "function") return;
   query = matchMedia("(prefers-reduced-motion: reduce)");
-  // Some test doubles of `matchMedia` have no listeners. Then the setting is read once.
   query.addEventListener?.("change", update);
   current = read();
 }

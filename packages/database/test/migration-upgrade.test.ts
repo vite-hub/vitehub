@@ -96,7 +96,6 @@ it.each([[false, false], [true, false], [true, true]])("backfills distinct NULL-
     ] satisfies StartMigrationDatabase[]
     await migrateOnStart(databases, { log: () => {} })
     expect((await first.execute("SELECT name FROM __drizzle_migrations ORDER BY name")).rows.map(row => row[0])).toEqual(migrations.map(migration => migration.name))
-    // Both startup and the real RC.5 Kit must now find nothing to replay.
     await migrateOnStart(databases, { log: () => {} })
     await execFileAsync(process.execPath, [kit, "migrate", "--config", join(root, "drizzle.config.ts")], { cwd: root })
     expect((await first.execute("SELECT title FROM notes")).rows.map(row => row[0])).toEqual(["customer data"])
@@ -133,8 +132,6 @@ it("refuses overlapping legacy backfills before Kit can replay destructive SQL",
     expect((await client.execute("SELECT value FROM cache")).rows.map(row => row[0])).toEqual(["customer data"])
     expect((await client.execute("PRAGMA table_info(__drizzle_migrations)")).rows.map(row => row.name)).not.toContain("name")
 
-    // Prove the refusal against real Kit on a copy: its hash update renames both clear rows,
-    // then the missing clear_cache name makes Kit run DELETE again.
     const copy = join(root, "kit.sqlite")
     await cp(join(root, "app.sqlite"), copy)
     const config = join(root, "kit.config.ts")
@@ -168,7 +165,6 @@ it("predicts Kit's last-folder hash fallback and checks the SQL it will replay",
       "CREATE TABLE __drizzle_migrations (id SERIAL PRIMARY KEY, hash TEXT NOT NULL, created_at NUMERIC)",
       ...migrations[0]!.statements,
       { args: [migrations[0]!.hash, migrations[0]!.when], sql: "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)" },
-      // This timestamp has no local folder. Two folders have its SQL hash, and Kit chooses the later one.
       { args: [migrations[1]!.hash, 1_600_000_000_000], sql: "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)" },
       "INSERT INTO cache VALUES ('customer data')",
     ])
