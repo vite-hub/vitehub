@@ -71,6 +71,7 @@
     "@standard-schema/spec": "catalog:runtime",
     "@vite-hub/forms": "workspace:*",
     "h3": "catalog:unjs",
+    "is-mcp-ok": "catalog:runtime",
     "nostics": "catalog:runtime",
     "pathe": "catalog:unjs",
     "readerly": "catalog:runtime"
