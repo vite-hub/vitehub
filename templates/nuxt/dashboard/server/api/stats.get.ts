@@ -1,4 +1,4 @@
-import { defineEventHandler } from "h3"
+import { defineEventHandler } from "nitro/h3"
 import { feedbackStats } from "../utils/stats"
 
 export default defineEventHandler(async () => {

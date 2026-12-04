@@ -1,4 +1,4 @@
-import { defineEventHandler } from "h3"
+import { defineEventHandler } from "nitro/h3"
 import { runSchedule } from "vite-hub/schedule"
 
 export default defineEventHandler(async () => {

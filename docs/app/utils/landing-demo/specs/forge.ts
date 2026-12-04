@@ -12,7 +12,7 @@ const spec: CodeResultSpec = {
     },
     {
       "path": "server/api/issues.post.ts",
-      "code": "import { defineEventHandler, HTTPError } from 'h3'\nimport { useForge } from 'vite-hub/forge'\n\n// Sends the installation token of acme/web\nexport default defineEventHandler(async () => {\n  const [error, github] = await useForge().provider({ repository: 'acme/web' })\n  if (error) throw new HTTPError({ status: 502, message: error.why })\n\n  const { data } = await github.request<{ html_url: string }>('POST', '/repos/acme/web/issues', {\n    body: { title: 'Nightly build failed' },\n  })\n  return { url: data.html_url }\n})"
+      "code": "import { defineEventHandler, HTTPError } from 'nitro/h3'\nimport { useForge } from 'vite-hub/forge'\n\n// Sends the installation token of acme/web\nexport default defineEventHandler(async () => {\n  const [error, github] = await useForge().provider({ repository: 'acme/web' })\n  if (error) throw new HTTPError({ status: 502, message: error.why })\n\n  const { data } = await github.request<{ html_url: string }>('POST', '/repos/acme/web/issues', {\n    body: { title: 'Nightly build failed' },\n  })\n  return { url: data.html_url }\n})"
     }
   ],
   "code": [

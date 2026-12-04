@@ -24,7 +24,7 @@ With the `vite-hub` package, import the same runtime APIs from `vite-hub/sandbox
 `runSandboxTask(name, payload, options?)` takes its payload and result types from the default function and returns `[error, data]`. `data` is the decoded result. Objects with `toJSON()` use the serialized shape: a `Date` becomes an ISO string, or `null` if invalid. A native `Response` is reconstructed as a `Response`. The payload is required when the registered handler requires it. Handlers with an optional payload or no parameters can be invoked without a payload. A zero-argument function accepts an `unknown` payload.
 
 ```ts [server/api/release-notes-json.post.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { toResponse } from 'vite-hub/runtime'
 import { runSandboxTask } from 'vite-hub/sandbox/task'
 
@@ -73,7 +73,7 @@ Payloads, context, and results are JSON. Nested `Blob` and `Uint8Array` values t
 | `unsafeHostProcess` | Always available. |
 
 ```ts [server/api/review.post.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { checkSandboxTask, runSandboxTask } from 'vite-hub/sandbox/task'
 
 export default defineEventHandler(async () => {

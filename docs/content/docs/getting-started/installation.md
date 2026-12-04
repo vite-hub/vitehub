@@ -179,7 +179,7 @@ Add `"postinstall": "vitehub types prepare"` to `scripts` to run this after each
 Create `server/api/health.get.ts`, if the create command did not write it. The file path sets the route: `GET /api/health`.
 
 ```ts [server/api/health.get.ts]
-import { defineEventHandler } from "h3"
+import { defineEventHandler } from "nitro/h3"
 
 export default defineEventHandler(() => ({ ok: true }))
 ```

@@ -60,7 +60,7 @@ The list is plain data: `skill.name`, `description`, `frontmatter`, and `files` 
 `serveSkills(request, skills)` answers under `/.well-known/agent-skills/` and `/.well-known/skills/`, and returns `undefined` elsewhere, so a Nitro or Nuxt middleware passes other requests on:
 
 ```ts [server/middleware/skills.ts]
-import { defineHandler } from 'h3'
+import { defineHandler } from 'nitro/h3'
 import { serveSkills } from 'vite-hub/skills'
 import { skills } from '../skills'
 
@@ -127,7 +127,7 @@ export default skillSettings(
 Skills are on until turned off, so a new skill ships on, and the store keeps only the names of those that are off; [KV](/docs/kv) fits as it is. Serve `settings.enabled`, the list function of the skills that are on, and pass it to `skillsMcp()` too, so a skill that is off is missing everywhere:
 
 ```ts [server/middleware/skills.ts]
-import { defineHandler } from 'h3'
+import { defineHandler } from 'nitro/h3'
 import { serveSkills } from 'vite-hub/skills'
 import settings from '../skills'
 

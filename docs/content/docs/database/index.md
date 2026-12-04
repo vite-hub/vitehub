@@ -79,7 +79,7 @@ export default defineConfig({
 :::
 
 ```ts [server/api/notes.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useDatabase } from 'vite-hub/database'
 
 // List every note
@@ -90,7 +90,7 @@ export default defineEventHandler(() => {
 ```
 
 ```ts [server/api/notes.post.ts]
-import { defineEventHandler, readValidatedBody } from 'h3'
+import { defineEventHandler, readValidatedBody } from 'nitro/h3'
 import * as v from 'valibot'
 import { useDatabase } from 'vite-hub/database'
 
@@ -109,7 +109,7 @@ export default defineEventHandler(async (event) => {
 
 ```ts [server/api/notes/[id].get.ts]
 import { eq } from 'drizzle-orm'
-import { defineEventHandler, getRouterParam } from 'h3'
+import { defineEventHandler, getRouterParam } from 'nitro/h3'
 import { useDatabase } from 'vite-hub/database'
 
 // Read one note by its id

@@ -61,7 +61,7 @@ export default defineConfig({
 :::
 
 ```ts [server/api/upload.post.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { requireRateLimit } from 'vite-hub/rate-limit'
 
 // 2 requests a minute for each client.
@@ -76,7 +76,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/messages.post.ts]
-import { defineEventHandler, type H3Event } from 'h3'
+import { defineEventHandler, type H3Event } from 'nitro/h3'
 import { withAuth } from 'vite-hub/auth/server'
 import { requireRateLimit } from 'vite-hub/rate-limit'
 
@@ -94,7 +94,7 @@ export default defineEventHandler(
 ```
 
 ```ts [server/api/search.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { createRateLimiter } from 'vite-hub/rate-limit'
 import {
   memoryRateLimitDriver,
