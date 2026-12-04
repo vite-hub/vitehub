@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { cp, mkdtemp, rm } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -7,11 +7,8 @@ import { promisify } from "node:util"
 
 import { afterAll, beforeAll, it } from "vitest"
 
-import { syncPackedWorkspaceDependencies } from "../../internal/test-utils/published-types.js"
-
 const execFileAsync = promisify(execFile)
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
-const workspaceRoot = resolve(packageRoot, "../..")
 const fixtureRoot = join(packageRoot, "fixtures", "published-types")
 const tsc = resolve(packageRoot, "../../node_modules/typescript/bin/tsc")
 const phaseTimeout = 15_000
@@ -36,21 +33,24 @@ async function runProcess(command: string, args: string[], cwd: string): Promise
 beforeAll(async () => {
   consumerRoot = await mkdtemp(join(tmpdir(), "vitehub-runtime-types-"))
   await cp(fixtureRoot, consumerRoot, { recursive: true })
-  await syncPackedWorkspaceDependencies(consumerRoot, workspaceRoot, ["@vite-hub/runtime"])
   await runProcess("pnpm", [
     "pack",
     "--pack-destination",
     consumerRoot,
   ], packageRoot)
-  await runProcess("npm", [
-    "install",
-    "--ignore-scripts",
-    "--no-audit",
-    "--no-fund",
-    "--package-lock=false",
-    "--cache",
-    join(consumerRoot, ".npm-cache"),
-  ], consumerRoot)
+  const archive = (await readdir(consumerRoot)).find(name => name.endsWith(".tgz"))
+  if (!archive) throw new Error("Runtime pack did not produce a tarball")
+  const modules = join(consumerRoot, "node_modules")
+  const packedRoot = join(modules, "@vite-hub", "runtime")
+  await mkdir(packedRoot, { recursive: true })
+  await runProcess("tar", ["-xzf", join(consumerRoot, archive), "--strip-components=1"], packedRoot)
+
+  const manifest: { dependencies?: Record<string, string> } = JSON.parse(await readFile(join(packedRoot, "package.json"), "utf8"))
+  for (const name of Object.keys(manifest.dependencies ?? {})) {
+    const link = join(modules, name)
+    await mkdir(dirname(link), { recursive: true })
+    await symlink(join(packageRoot, "node_modules", name), link, "junction")
+  }
 }, setupEnvelopeTimeout)
 
 afterAll(async () => {

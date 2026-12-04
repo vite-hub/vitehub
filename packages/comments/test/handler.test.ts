@@ -612,7 +612,6 @@ describe("Comments API", () => {
 
   it("denies others' deletion when a policy does not return true for delete", async () => {
     const { comments, call } = await setup({ options: {
-      // SAFETY: a JavaScript policy may return nothing, which TypeScript forbids.
       authorize: (({ action }: { action: string }) => {
         if (action === "read" || action === "write" || action === "resolve") return true
       }) as never,

@@ -28,7 +28,6 @@ function filesSdkStorage(keys: string[], delimiter: "slash" | false) {
       }
     }
   }
-  // SAFETY: The test class has the only files-sdk methods that list() calls.
   const driver = createFilesSdkDriver({ bucket: "assets", driver: "s3" } as never, () => ({}) as never, Files as never)
   return { calls, storage: createBlobStorage(driver, "default") }
 }

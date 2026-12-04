@@ -29,7 +29,6 @@ const factories = {
         list_complete: true,
       }),
     }
-    // SAFETY: The Cloudflare factory supplies the RuntimeStorage methods.
     const storage = createCloudflareKVStorage({ binding }) as RuntimeStorage
     return { storage, cleanup: async () => {} }
   },

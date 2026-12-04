@@ -40,9 +40,7 @@ it.each(["import", "connect", "registration", "dispatch"] as const)("rolls back 
   }
   setOpenWorkflowImporter(async (specifier) => {
     if (stage === "import") throw failure
-    // SAFETY: This fixture implements only the runtime construction and rejected submission used here.
     if (specifier === "openworkflow") return { OpenWorkflow } as never
-    // SAFETY: The in-memory backend is never queried because provider submission always rejects.
     if (specifier === "openworkflow/sqlite") return { BackendSqlite: { connect } } as never
     throw new Error(`Unexpected import: ${specifier}`)
   })

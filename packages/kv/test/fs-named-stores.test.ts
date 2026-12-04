@@ -18,7 +18,6 @@ it("gives each named fs-lite store without a base its own folder", async () => {
   }, { env: {}, hosting: "" })
 
   const root = await mkdtemp(join(tmpdir(), "vitehub-kv-named-"))
-  // SAFETY: Every store above sets the fs-lite driver.
   const stores = config!.stores as Record<string, ResolvedFsLiteKVStoreConfig>
   const open = (name: string) => createHostedKVStorage({ store: { ...stores[name]!, base: join(root, stores[name]!.base) } })
   const cache = open("cache")

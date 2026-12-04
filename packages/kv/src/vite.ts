@@ -304,11 +304,11 @@ interface NitroCloudflareKVTarget {
 
 function getNitroCloudflareKVNamespaces(target: unknown): ProviderJsonRecord[] {
   if (!isPlainObject(target)) return []
-  const cloudflare = Reflect.get(target, "cloudflare")
+  const cloudflare = target.cloudflare
   if (!isPlainObject(cloudflare)) return []
-  const wrangler = Reflect.get(cloudflare, "wrangler")
+  const wrangler = cloudflare.wrangler
   if (!isPlainObject(wrangler)) return []
-  const namespaces: unknown = Reflect.get(wrangler, "kv_namespaces")
+  const namespaces = wrangler.kv_namespaces
   if (!Array.isArray(namespaces)) return []
   return namespaces.flatMap((namespace) => {
     let normalized: unknown
@@ -319,11 +319,7 @@ function getNitroCloudflareKVNamespaces(target: unknown): ProviderJsonRecord[] {
       return []
     }
     if (!isProviderJsonRecord(normalized)) return []
-    const binding: unknown = Reflect.get(normalized, "binding")
-    const id: unknown = Reflect.get(normalized, "id")
-    const previewId: unknown = Reflect.get(normalized, "preview_id")
-    const experimentalRemote: unknown = Reflect.get(normalized, "experimental_remote")
-    const remote: unknown = Reflect.get(normalized, "remote")
+    const { binding, id, preview_id: previewId, experimental_remote: experimentalRemote, remote } = normalized
     if (typeof binding !== "string") return []
     if (id !== undefined && typeof id !== "string") return []
     if (previewId !== undefined && typeof previewId !== "string") return []
@@ -334,7 +330,7 @@ function getNitroCloudflareKVNamespaces(target: unknown): ProviderJsonRecord[] {
 }
 
 function getResolvedNitroConfig(config: ResolvedConfig): unknown {
-  return Reflect.get(config, "nitro")
+  return "nitro" in config ? config.nitro : undefined
 }
 
 function reconcileNitroCloudflareKV(
@@ -363,7 +359,7 @@ function configureNitroCloudflareKV(
   ownedNamespaces: Set<{ binding: string, id?: string }>,
   provisionState: ReturnType<typeof readProvisionStateSync>,
 ): boolean {
-  const nitro: unknown = Reflect.get(config, "nitro")
+  const nitro: unknown = "nitro" in config ? config.nitro : undefined
   if (!isPlainObject(nitro)) return false
 
   // SAFETY: Vite's Nitro config is an open plain object; this function owns only the optional Cloudflare Wrangler fields below.
@@ -377,7 +373,7 @@ function configureNitroCloudflareKV(
   const kv = resolveKVViteConfig(options, input).kv
   configureNitroCloudflareRequestEnv(target, kv)
   configureNitroPlugin(target, kv)
-  if (Reflect.get(config, VITEHUB_NITRO_CONFIG_CONTEXT) === true) configureNitroStorage(target, kv)
+  if (VITEHUB_NITRO_CONFIG_CONTEXT in config && config[VITEHUB_NITRO_CONFIG_CONTEXT] === true) configureNitroStorage(target, kv)
   if (kv) {
     const existingNamespaces = new Set(target.cloudflare?.wrangler?.kv_namespaces)
     configureCloudflareKV(target, kv, provisionState)
@@ -454,7 +450,7 @@ export function hubKV(options?: KVOptions, input: KVViteInput = {}): KVVitePlugi
         const kv = getConfig().kv
         if (!kv) return []
         const stores = Object.fromEntries(Object.entries({ default: kv.store, ...kv.stores }).map(([name, store]) => {
-          const database: unknown = Reflect.get(store, "database")
+          const database = "database" in store ? store.database : undefined
           return [name, {
             driver: store.driver,
             ...("base" in store && store.base ? { base: store.base } : {}),
@@ -487,14 +483,14 @@ export function hubKV(options?: KVOptions, input: KVViteInput = {}): KVVitePlugi
       async handler(config, env) {
         if (env) markViteConfigPlugin(env, KV_VITE_PLUGIN_NAME)
         command = env?.command ?? "build"
-        configuredHosting = resolveHostPreset({ hosting: input.hosting, nitro: Reflect.get(config, "nitro"), env: {} })
+        configuredHosting = resolveHostPreset({ hosting: input.hosting, nitro: "nitro" in config ? config.nitro : undefined, env: {} })
         resolvedNitroPreset = undefined
         mode = env?.mode ?? config.mode ?? (command === "serve" ? "development" : "production")
         runtimeConfig = undefined
         projectRoot = resolveViteHubProjectRoot(config.root || process.cwd())
         viteEnv = loadAllEnv((await import("vite")).loadEnv, mode, config.envDir === false ? false : resolve(config.root || process.cwd(), config.envDir ?? "."))
         nitroOwned = configureNitroCloudflareKV(config, options, resolutionInput(), ownedNitroNamespaces, readProvisionStateSync(projectRoot))
-        const inspectedKV = Reflect.get(config, "vitehubCliDiscovery") === true && mode !== "development"
+        const inspectedKV = "vitehubCliDiscovery" in config && config.vitehubCliDiscovery === true && mode !== "development"
           ? resolveKVViteConfig(options, { hosting: hosting(), postgresDatabase: postgresDatabase() }).kv
           : getConfig().kv
         contributeServerEnv(config, "kv", kvServerEnv(inspectedKV))

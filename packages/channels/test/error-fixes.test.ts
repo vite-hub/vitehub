@@ -27,7 +27,6 @@ it("gives each Channels build and definition code a fix and its own docs page", 
 })
 
 it("names the adapter when defineChannel() has none", () => {
-  // SAFETY: The test passes options that the types reject, as a JavaScript caller can.
   expect(() => defineChannel({} as never)).toThrow(expect.objectContaining({
     code: "CHANNELS_C0007",
     fix: expect.stringContaining("defineChannel({ adapter })"),
@@ -35,7 +34,6 @@ it("names the adapter when defineChannel() has none", () => {
 })
 
 it("names signature and secret when a webhook adapter cannot verify requests", () => {
-  // SAFETY: The types reject a secret without a signature. The test passes it, as a JavaScript caller can.
   expect(() => defineChannel({ adapter: webhook({ secret: "s" } as never) })).toThrow(expect.objectContaining({
     code: "CHANNELS_C0011",
     fix: expect.stringContaining("`secret: false`"),
@@ -47,7 +45,6 @@ it("names the webhook host when a webhook Channel builds without the Agent plugi
   try {
     await mkdir(join(root, "server/channels"), { recursive: true })
     await writeFile(join(root, "server/channels/payments.ts"), "import { defineChannel } from 'vite-hub/channels'\nimport { stripe } from 'vite-hub/channels/adapters'\nexport default defineChannel({ adapter: stripe() })")
-    // SAFETY: configResolved reads only `plugins` and `root` in this test.
     const configure = hubChannels().configResolved as unknown as (config: { plugins: Array<{ name: string }>, root: string }) => Promise<void>
     await expect(configure({ plugins: [], root })).rejects.toMatchObject({
       code: "CHANNELS_WEBHOOK_HOST_OFF",

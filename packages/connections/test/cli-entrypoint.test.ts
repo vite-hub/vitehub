@@ -14,7 +14,6 @@ it("pages approvals through the vitehub executable without JSON tips or prompts"
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = []
     for await (const chunk of request) chunks.push(Buffer.from(chunk))
-    // SAFETY: The executable owns the JSON request shape sent to this local test server.
     const input = JSON.parse(Buffer.concat(chunks).toString()) as { action: string, before?: string, id?: string }
     requests.push(input)
     response.setHeader("content-type", "application/json")

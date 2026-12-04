@@ -804,7 +804,6 @@ describe("output transfer limits", () => {
         : { [SANDBOX_VALUE_MARKER]: first, second }
     const mkdir = vi.fn()
     const write = vi.fn()
-    // SAFETY: Encoding rejects before any Sandbox operation; the test observes only the spies.
     const sandbox = { files: { mkdir, write } } as unknown as Parameters<typeof encodeSandboxTaskValue>[0]
     await expect(encodeSandboxTaskValue(sandbox, value, "/assets", "payload", undefined, {
       maxDepth: 32,
@@ -842,7 +841,6 @@ describe("output transfer limits", () => {
       await Promise.resolve()
       return new Uint8Array([1, 2])
     })
-    // SAFETY: Decoding calls only `files.read` on the Sandbox.
     const sandbox = { files: { read } } as unknown as Parameters<typeof decodeSandboxTaskValue>[0]
     await expect(decodeSandboxTaskValue(sandbox, value, "/assets", "result", undefined, {
       maxDepth: 32,
@@ -859,7 +857,6 @@ describe("output transfer limits", () => {
 
   it("bounds depth during result recovery", async () => {
     const read = vi.fn(async () => new Uint8Array([1]))
-    // SAFETY: Decoding calls only `files.read` on the Sandbox.
     const sandbox = { files: { read } } as unknown as Parameters<typeof decodeSandboxTaskValue>[0]
     await expect(decodeSandboxTaskValue(sandbox, [[1]], "/assets", "result", undefined, {
       maxDepth: 1,
