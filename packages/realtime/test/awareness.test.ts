@@ -77,6 +77,116 @@ describe("realtime awareness ownership", () => {
     expect(owners.release(moved)).toEqual([1])
   })
 
+  it("lets the socket that claimed a client at open take it back from a remote owner", () => {
+    const owners = createRealtimeAwarenessOwners()
+    const room = roomAwareness()
+    const remote = {}
+    const live = {}
+    expect(owners.claim(room, live, 1)).toBe(true)
+    owners.claim(room, remote, 1, undefined, true)
+    expect(owners.applyLocal(room, live, update([1], { cursor: 2 }, 2))).toEqual({ clients: [1], reclaimed: 1 })
+    expect(owners.ownsLocally(1)).toBe(true)
+    expect(owners.apply(room, remote, update([1], { cursor: 9 }, 9), undefined, true)).toEqual([])
+    expect(room.getStates().get(1)).toEqual({ cursor: 2 })
+    expect(owners.applyLocal(room, live, update([1], { cursor: 3 }, 3)).reclaimed).toBeUndefined()
+  })
+
+  it("does not let a socket that did not claim the client at open take it back", () => {
+    const owners = createRealtimeAwarenessOwners()
+    const room = roomAwareness()
+    const remote = {}
+    const other = {}
+    owners.apply(room, remote, update([1]), undefined, true)
+    expect(owners.apply(room, other, update([1], { cursor: 2 }, 2))).toEqual([])
+    expect(owners.ownsLocally(1)).toBe(false)
+  })
+
+  it("does not take a client back after the socket released it", () => {
+    const owners = createRealtimeAwarenessOwners()
+    const room = roomAwareness()
+    const remote = {}
+    const live = {}
+    owners.claim(room, live, 1)
+    owners.release(live)
+    owners.claim(room, remote, 1, undefined, true)
+    expect(owners.apply(room, live, update([1], { cursor: 2 }, 2))).toEqual([])
+  })
+
+  it("does not take a client back from another local socket", () => {
+    const owners = createRealtimeAwarenessOwners()
+    const room = roomAwareness()
+    const first = {}
+    const second = {}
+    owners.claim(room, first, 1)
+    owners.claim(room, second, 1)
+    expect(owners.apply(room, first, update([1], { cursor: 2 }, 2))).toEqual([])
+    expect(owners.apply(room, second, update([1], { cursor: 2 }, 2))).toEqual([1])
+  })
+
+  it("keeps a remote owner when the authenticated identity does not match", () => {
+    const owners = createRealtimeAwarenessOwners()
+    const room = roomAwareness()
+    const remote = {}
+    const live = {}
+    const ada = { color: "#2563EB", id: "ada", name: "Ada" }
+    const ben = { color: "#059669", id: "ben", name: "Ben" }
+    owners.claim(room, live, 1, ada)
+    owners.claim(room, remote, 1, undefined, true)
+    owners.apply(room, remote, update([1], { user: ben, cursor: 1 }), undefined, true)
+    expect(owners.apply(room, live, update([1], { cursor: 2 }, 2), ada)).toEqual([])
+    expect(room.getStates().get(1)).toEqual({ user: ben, cursor: 1 })
+  })
+
+  it("moves a client between remote owners on a newer clock, and drops a late older update from the old owner", () => {
+    const owners = createRealtimeAwarenessOwners()
+    const room = roomAwareness()
+    const old = {}
+    const current = {}
+    owners.apply(room, old, update([1], { cursor: 1 }, 1), undefined, true)
+    expect(owners.apply(room, current, update([1], { cursor: 2 }, 2), undefined, true)).toEqual([1])
+    expect(room.getStates().get(1)).toEqual({ cursor: 2 })
+    expect(owners.apply(room, old, update([1], { cursor: 1 }, 1), undefined, true)).toEqual([])
+    expect(owners.apply(room, old, update([1], { cursor: 2 }, 2), undefined, true)).toEqual([])
+    expect(owners.apply(room, current, update([1], { cursor: 3 }, 3), undefined, true)).toEqual([1])
+    expect(owners.release(old)).toEqual([])
+    expect(room.getStates().get(1)).toEqual({ cursor: 3 })
+  })
+
+  it("lets a remote instance take a client after the old owner's late claim and removal", () => {
+    const owners = createRealtimeAwarenessOwners()
+    const room = roomAwareness()
+    const old = {}
+    const current = {}
+    owners.claim(room, current, 1, undefined, true)
+    owners.apply(room, current, update([1], { cursor: 1 }, 1), undefined, true)
+    owners.claim(room, old, 1, undefined, true)
+    owners.apply(room, old, update([1], null, 2), undefined, true)
+    owners.apply(room, current, update([1], { cursor: 3 }, 3), undefined, true)
+    expect(room.getStates().get(1)).toEqual({ cursor: 3 })
+  })
+
+  it("does not let a remote update take a client from a remote owner on a null state", () => {
+    const owners = createRealtimeAwarenessOwners()
+    const room = roomAwareness()
+    const current = {}
+    const old = {}
+    owners.apply(room, current, update([1], { cursor: 1 }, 1), undefined, true)
+    expect(owners.apply(room, old, update([1], null, 2), undefined, true)).toEqual([])
+    expect(room.getStates().get(1)).toEqual({ cursor: 1 })
+  })
+
+  it("does not let a remote update take a client from a local owner", () => {
+    const owners = createRealtimeAwarenessOwners()
+    const room = roomAwareness()
+    const live = {}
+    const remote = {}
+    owners.claim(room, live, 1)
+    owners.apply(room, live, update([1], { cursor: 1 }, 1))
+    expect(owners.apply(room, remote, update([1], { cursor: 5 }, 5), undefined, true)).toEqual([])
+    expect(owners.ownsLocally(1)).toBe(true)
+    expect(room.getStates().get(1)).toEqual({ cursor: 1 })
+  })
+
   it("does not claim an unowned client from a redundant null echo", () => {
     const owners = createRealtimeAwarenessOwners()
     const room = roomAwareness()

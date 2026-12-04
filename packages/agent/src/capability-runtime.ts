@@ -277,9 +277,7 @@ export function defineCapability<
 ): TCapability
 export function defineCapability<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
-  // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- The returned builder constrains the supplied Capability to this Workspace name.
   Name extends WorkspaceName = WorkspaceName,
-  // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- The returned builder checks the supplied Capability against this type contract.
   TTypeContract extends AgentCapabilityTypeContract = AgentCapabilityTypeContract,
 >(): CapabilityDefiner<TRuntimeConfig, Name, TTypeContract>
 export function defineCapability<

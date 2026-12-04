@@ -459,7 +459,6 @@ export function githubPullRequestTrigger<TRuntimeConfig extends AgentRuntimeConf
   }
 }
 
-// doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- Only githubPullRequestTrigger() sets this key, with the options of the Channel's runtime configuration.
 export function githubPullRequestTriggerOptionsOf<TRuntimeConfig extends AgentRuntimeConfig>(trigger: object): GitHubPullRequestTriggerOptions<TRuntimeConfig> | undefined {
   // SAFETY: Only githubPullRequestTrigger() sets this key, with the options of the Channel's runtime configuration.
   return githubPullRequestTriggerKey in trigger ? (trigger as GitHubPullRequestTriggerDefinition<TRuntimeConfig>)[githubPullRequestTriggerKey] : undefined

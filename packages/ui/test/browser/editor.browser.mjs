@@ -3,7 +3,6 @@ import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { after, describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
-import nuxtUi from "@nuxt/ui/vite"
 import vue from "@vitejs/plugin-vue"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
@@ -13,9 +12,7 @@ const screenshots = process.env.EDITOR_SCREENSHOTS
 if (screenshots) mkdirSync(screenshots, { recursive: true })
 
 const sets = {
-  "nuxt-ui": { plugins: [registrySourceStyles(), vue(), nuxtUi({ dts: false })] },
   "ui-sdk": {
-    optimizeDeps: { exclude: ["@nuxt/ui"] },
     plugins: [
     registrySourceStyles(),
     vue(),
@@ -64,10 +61,8 @@ for (const [set, config] of Object.entries(sets)) {
       await page.locator("[data-fixture=markdown-editor] .ProseMirror").waitFor()
       await page.locator("[data-fixture=block-menu] .ProseMirror").waitFor()
       await page.waitForFunction(() => document.querySelectorAll("[data-dragging]").length === 2)
-      if (set === "ui-sdk") {
-        const modules = await page.evaluate(() => performance.getEntriesByType("resource").map(entry => entry.name))
-        assert.deepEqual(modules.filter(name => name.includes("@nuxt/ui") || name.includes("@nuxt_ui")), [])
-      }
+      const modules = await page.evaluate(() => performance.getEntriesByType("resource").map(entry => entry.name))
+      assert.deepEqual(modules.filter(name => name.includes("@nuxt/ui") || name.includes("@nuxt_ui")), [])
     })
 
     const shot = async name => screenshots && page.screenshot({ path: join(screenshots, `${set}-${name}.png`) })

@@ -1,22 +1,16 @@
 import { renderToString } from "@vue/server-renderer";
 import { describe, expect, it } from "vitest";
-import { createSSRApp, defineComponent, h, type Component } from "vue";
+import { createSSRApp, defineComponent, h } from "vue";
 import { createViteHubUI } from "../src/config.ts";
-import { nuxtIconComponents } from "../src/internal/nuxt-icon.ts";
-import { useUIComponent } from "../src/internal/nuxt-ui.ts";
+import { nuxtIconComponent } from "../src/internal/nuxt-icon.ts";
+import { ViteHubIcon } from "../src/ui-sdk/stand-ins.ts";
 
 const named = (tag: string) => defineComponent({ props: { name: String }, setup: (props) => () => h("i", { "data-from": tag, "data-name": props.name }) });
 
 async function renderIcon(before?: (app: ReturnType<typeof createSSRApp>) => void, after?: (app: ReturnType<typeof createSSRApp>) => void): Promise<string> {
-  const Part = defineComponent({
-    setup() {
-      const UIcon: Component = useUIComponent("UIcon");
-      return () => h(UIcon, { name: "i-mingcute-add-line" });
-    },
-  });
-  const app = createSSRApp({ render: () => h(Part) });
+  const app = createSSRApp({ render: () => h(ViteHubIcon, { name: "i-mingcute-add-line" }) });
   before?.(app);
-  app.use(createViteHubUI({ components: nuxtIconComponents(app) }));
+  app.use(createViteHubUI({ iconComponent: nuxtIconComponent(app) }));
   after?.(app);
   return renderToString(app);
 }
@@ -34,7 +28,9 @@ describe("the UIcon that the Nuxt plugin gives the parts", () => {
     expect(html).not.toContain("nuxt-icon");
   });
 
-  it("is the ui-sdk stand-in when the app has no @nuxt/icon", async () => {
-    expect(await renderIcon()).not.toContain("data-from");
+  it("is the drawn Lucide icon when the app has no @nuxt/icon", async () => {
+    const html = await renderIcon();
+    expect(html).toContain("<svg");
+    expect(html).not.toContain("data-from");
   });
 });

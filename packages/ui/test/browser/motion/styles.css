@@ -1,9 +1,9 @@
 /* The Console's stylesheet: Tailwind, Nuxt UI, and the ViteHub theme. */
 @import "tailwindcss";
 @import "@nuxt/ui";
-@import "../../../theme.css";
-/* The classes of `vitehubTheme`, which theme.css reads from its built copy, and the "today" press of main.ts. */
-@source "../../../src/theme.ts";
+@import "../../../../docs/runtime/theme/vitehub.css";
+/* The classes of the docs theme and the "today" press of main.ts. */
+@source "../../../../docs/src/vitehub-theme.ts";
 @source "./main.ts";
 @source "./text.ts";
 
