@@ -29,12 +29,20 @@ import ConsoleAuthAction from "./console-auth-action.vue";
 import ConsoleAuthDetail from "./console-auth-detail.vue";
 import ConsoleAuthOverview from "./console-auth-overview.vue";
 import ConsoleAuthActivity from "./console-auth-activity.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleSection from "./console-section.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleAvatar from "./console-avatar.vue";
+import ConsoleTabs from "./console-tabs.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 const props = defineProps<{ sectionsBase: string }>();
 const apiBase = props.sectionsBase.replace(/\/sections$/, "");
 const route = useRoute();
@@ -243,23 +251,22 @@ onBeforeUnmount(() => {
 </script>
 <template>
     <ConsoleSearch :agents-base="`${apiBase}/agents`" :definitions-base="`${apiBase}/definitions`" :kv-base="`${apiBase}/kv`" :search-base="`${apiBase}/search`" :sections-base="sectionsBase" />
-    <UDashboardPanel id="auth">
+    <ConsoleDashboardPanel id="auth">
       <template #header>
         <ConsolePageHeader title="Auth" :toggle="false">
           <template #tabs>
-            <UTabs
+            <ConsoleTabs
               :model-value="page"
               :items="pageItems"
-              :content="false"
               aria-label="Auth pages"
               class="w-max"
               @update:model-value="choosePage"
             />
           </template>
           <template #right>
-            <UTooltip text="Refresh">
+            <ConsoleTooltip text="Refresh">
               <Button aria-label="Refresh Auth" data-variant="ghost" data-size="xs" data-square :disabled="loading" @click="refresh"><Icon name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-            </UTooltip>
+            </ConsoleTooltip>
           </template>
         </ConsolePageHeader>
         <div v-if="impersonating" class="border-b border-warning/25 bg-warning/10">
@@ -306,14 +313,14 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <ConsolePageToolbar v-if="page === 'users'" width="page">
-          <UInput
+          <ConsoleInput
             v-model="search"
             @update:model-value="offset = 0"
             aria-label="Search users by name or email"
             placeholder="Search name or email…"
             icon="i-lucide-search"
             class="min-w-48 flex-1 sm:max-w-72"
-          /><USelect
+          /><ConsoleSelect
             v-model="filter"
             @update:model-value="offset = 0"
             aria-label="Filter users"
@@ -402,7 +409,7 @@ onBeforeUnmount(() => {
                         class="flex max-w-72 items-center gap-2 rounded-md text-left after:absolute after:inset-0"
                         @click="selectedUser = user.id"
                       >
-                        <UAvatar :src="user.image ?? undefined" :alt="user.name" size="sm" /><span
+                        <ConsoleAvatar :src="user.image ?? undefined" :alt="user.name" size="sm" /><span
                           class="min-w-0"
                           ><span class="block truncate font-medium text-highlighted">{{
                             user.name
@@ -556,7 +563,7 @@ onBeforeUnmount(() => {
           </div>
         </main>
       </template>
-    </UDashboardPanel>
+    </ConsoleDashboardPanel>
     <ConsoleAuthDetail
       v-if="description"
       :id="selectedUser"
@@ -571,7 +578,8 @@ onBeforeUnmount(() => {
       @close="action = undefined"
       @changed="refresh"
     />
-    <USlideover
+    <ConsoleDialog
+      sheet
       :open="Boolean(selectedOrgId)"
       :title="orgName ?? 'Organization'"
       description="Members and pending invitations"
@@ -610,7 +618,7 @@ onBeforeUnmount(() => {
             </ul>
           </ConsoleSection>
           <ConsoleSection :level="3" title="Pending invitations" :count="selectedOrg.invitationsTotal">
-            <UEmpty v-if="!selectedOrg.invitationsTotal" variant="naked" size="sm" icon="i-lucide-mail" title="No pending invitations" description="An invitation shows here until the person accepts it or it expires." />
+            <ConsoleEmpty v-if="!selectedOrg.invitationsTotal" variant="naked" size="sm" icon="i-lucide-mail" title="No pending invitations" description="An invitation shows here until the person accepts it or it expires." />
             <ul class="space-y-3">
               <li v-for="invitation in selectedOrg.invitations" :key="invitation.id" class="text-sm">
                 <p>
@@ -645,7 +653,7 @@ onBeforeUnmount(() => {
           </div></template
         ></template
       >
-    </USlideover>
+    </ConsoleDialog>
 </template>
 <style scoped>
 .auth-table th {

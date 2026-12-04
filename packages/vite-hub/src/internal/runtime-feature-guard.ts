@@ -119,7 +119,12 @@ export async function isAgentCliEnabled(rootDir: string, loadScanner: () => Prom
 export function isAgentEmulatorStandalone(args: readonly string[], env: Readonly<Record<string, string | undefined>>, cwd: string): boolean {
   if (env.VITEHUB_EMULATE_URL) return true
   if (args.some(arg => arg === "--url" || arg.startsWith("--url=") || arg === "--help" || arg === "-h")) return true
-  return !["nuxt", "vite"].some(owner => configExtensions.some(extension => existsSync(join(cwd, `${owner}.config.${extension}`))))
+  return !hasProjectConfig(cwd)
+}
+
+/** Whether the directory has a Vite or Nuxt config. Without one, `vitehub agent eval` runs with the default Eval options. */
+export function hasProjectConfig(cwd: string): boolean {
+  return ["nuxt", "vite"].some(owner => configExtensions.some(extension => existsSync(join(cwd, `${owner}.config.${extension}`))))
 }
 
 /**

@@ -1833,8 +1833,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore {
       if (options?.expectedCursor !== undefined && record?.cursor !== options.expectedCursor) return false
       if (supersededClaims.get(id)?.has(claimId)) return false
       const expected = options?.expectedClaimIds
-      const expectedMismatch = expected !== undefined && claim !== undefined
-        && claim.claimId !== claimId && !expected.includes(claim.claimId)
+      const expectedMismatch = expected !== undefined && claim !== undefined && !expected.includes(claim.claimId)
       if (expectedMismatch) return false
       const replace = options?.replaceExisting
         || (expected === undefined && options?.replaceClaimToken !== undefined && claim?.token === options.replaceClaimToken)

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { Window } from "happy-dom"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createApp, defineComponent, h, nextTick } from "vue"
+import { createApp, nextTick } from "vue"
 
 vi.mock("@vite-hub/ui", async () => {
   const { defineComponent, h } = await import("vue")
@@ -14,6 +14,17 @@ vi.mock("@vite-hub/ui", async () => {
     CodeBlockHeader: passThrough,
   }
 })
+vi.mock("../src/console/runtime/components/console-tabs.vue", async () => {
+  const { defineComponent, h } = await import("vue")
+  return {
+    default: defineComponent({
+      props: { items: { type: Array as () => { label: string, value: string }[], default: () => [] } },
+      emits: ["update:modelValue"],
+      setup: (props, { emit }) => () => props.items.map(item =>
+        h("button", { onClick: () => emit("update:modelValue", item.value) }, item.label)),
+    }),
+  }
+})
 vi.mock("../src/console/runtime/client/toast", () => ({ useConsoleToast: () => ({ show: vi.fn() }) }))
 import AccountSnippet from "../src/console/runtime/components/console-account-snippet.vue"
 
@@ -22,12 +33,6 @@ let app: ReturnType<typeof createApp> | undefined
 function mountSnippet() {
   const root = new Window().document.createElement("div")
   app = createApp(AccountSnippet)
-  app.component("UTabs", defineComponent({
-    props: { items: { type: Array as () => { label: string, value: string }[], default: () => [] } },
-    emits: ["update:modelValue"],
-    setup: (props, { emit }) => () => props.items.map(item =>
-      h("button", { onClick: () => emit("update:modelValue", item.value) }, item.label)),
-  }))
   app.mount(root)
   return root
 }

@@ -18,12 +18,10 @@ import { ConsoleRequestError } from "../src/console/runtime/client/request"
 import { ButtonStub } from "./console-button"
 
 const Slideover = defineComponent({
-  props: { open: Boolean, content: Object },
+  name: "ConsoleDialog",
+  props: { open: Boolean, initialFocus: Function },
   emits: ["update:open"],
   setup: (props, { slots }) => () => props.open ? h("div", slots.content?.()) : null,
-})
-const Button = defineComponent({
-  setup: (_props, { attrs, slots }) => () => h("button", attrs, slots.default?.() ?? String(attrs.label ?? "")),
 })
 const mounted: VueWrapper[] = []
 afterEach(() => {
@@ -58,18 +56,15 @@ async function panel(request?: typeof mocks.request, operationView = false) {
       view: { kind: "operation-view", operation: "comments.list", columns: [], notice: "" }, onClose,
     })
   } })
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/comments", component: Page }, { path: "/other", component: { render: () => h("p", "Other section") } }] })
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: "/", name: "vitehub-console", component: { render: () => h("p", "Overview") } },
+    { path: "/comments", component: Page },
+    { path: "/other", component: { render: () => h("p", "Other section") } },
+  ] })
   await router.push("/comments?thread=first")
   const wrapper = mount(defineComponent({ setup: () => () => h(RouterView) }), {
     attachTo: document.body,
-    global: { plugins: [router], components: {
-      USlideover: Slideover, UButton: Button, Button: ButtonStub,
-      UDashboardPanel: defineComponent({ setup: (_props, { slots }) => () => [slots.header?.(), slots.body?.()] }),
-      UInput: defineComponent({ render: () => null }),
-      UModal: defineComponent({ setup: (_props, { slots }) => () => slots.default?.() }),
-      UIcon: defineComponent({ setup: () => () => h("span") }),
-      UTooltip: defineComponent({ inheritAttrs: false, setup: (_props, { slots }) => () => slots.default?.() }),
-    } },
+    global: { plugins: [router], stubs: { ConsoleDialog: Slideover }, components: { Button: ButtonStub } },
   })
   mounted.push(wrapper)
   await flushPromises()
@@ -120,10 +115,8 @@ it("focuses a deep-linked thread after its request completes", async () => {
   let finish!: (value: ReturnType<typeof thread>) => void
   const pending = new Promise<ReturnType<typeof thread>>(resolve => { finish = resolve })
   const { wrapper } = await panel(vi.fn(async (operation) => operation === "comments.get" ? pending : {}))
-  const event = new Event("openAutoFocus", { cancelable: true })
-  wrapper.getComponent(Slideover).props("content")?.onOpenAutoFocus(event)
+  wrapper.getComponent(Slideover).props("initialFocus")?.()
   await flushPromises()
-  expect(event.defaultPrevented).toBe(true)
   finish(thread("first"))
   await flushPromises()
   expect(document.activeElement).toBe(wrapper.get("[data-slot='comment-thread']").element)

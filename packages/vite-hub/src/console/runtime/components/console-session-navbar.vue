@@ -5,6 +5,8 @@ import ConsoleAppCrumb from "./console-app-crumb.vue";
 import Icon from "./console-icon.vue";
 import ConsoleSessionCopyLink from "./console-session-copy-link.vue";
 import ConsoleSidebarTrigger from "./console-sidebar-trigger.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleDashboardNavbar from "./console-dashboard-navbar.vue";
 
 const props = defineProps<{
   cost?: string;
@@ -39,11 +41,11 @@ defineEmits<{
 </script>
 
 <template>
-  <UDashboardNavbar
+  <ConsoleDashboardNavbar
     class="vitehub-console__session-navbar"
     :title="title"
-    :toggle="false"
-    :ui="{ root: 'border-0', title: 'min-w-0 flex-1' }"
+    :bordered="false"
+    title-class="min-w-0 flex-1"
   >
     <template #title>
       <div v-if="hasDisplay" class="flex min-w-0 items-center gap-2 text-sm">
@@ -59,7 +61,7 @@ defineEmits<{
     </template>
     <template #leading>
       <ConsoleSidebarTrigger />
-      <UTooltip text="Open sessions">
+      <ConsoleTooltip text="Open sessions">
         <Button
           data-part="mobile-session-navigation"
           class="md:hidden"
@@ -71,11 +73,11 @@ defineEmits<{
         >
           <Icon name="i-lucide-menu" data-slot="leadingIcon" />
         </Button>
-      </UTooltip>
+      </ConsoleTooltip>
     </template>
     <template #right>
       <ConsoleSessionCopyLink v-if="hasSelection" />
-      <UTooltip v-if="externalUrl && externalTarget" :text="externalTarget.label">
+      <ConsoleTooltip v-if="externalUrl && externalTarget" :text="externalTarget.label">
         <a
           data-slot="button"
           :aria-label="externalTarget.label"
@@ -88,9 +90,9 @@ defineEmits<{
         >
           <Icon v-if="externalTarget.icon" :name="externalTarget.icon" data-slot="leadingIcon" />
         </a>
-      </UTooltip>
+      </ConsoleTooltip>
       <slot name="actions" />
-      <UTooltip v-if="refreshable" text="Refresh session">
+      <ConsoleTooltip v-if="refreshable" text="Refresh session">
         <Button
           aria-label="Refresh session"
           data-variant="ghost"
@@ -103,9 +105,9 @@ defineEmits<{
           <Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" />
           <Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" />
         </Button>
-      </UTooltip>
+      </ConsoleTooltip>
       <!-- The last header button, as in an editor. The header spans the details panel, so the toggle keeps its place. -->
-      <UTooltip :text="hasSelection ? (detailsOpen ? 'Hide session details' : 'Show session details') : 'Select a session to inspect'">
+      <ConsoleTooltip :text="hasSelection ? (detailsOpen ? 'Hide session details' : 'Show session details') : 'Select a session to inspect'">
         <Button
           data-part="session-details-toggle"
           aria-label="Session details"
@@ -118,9 +120,9 @@ defineEmits<{
         >
           <Icon name="i-lucide-panel-right" data-slot="leadingIcon" />
         </Button>
-      </UTooltip>
+      </ConsoleTooltip>
     </template>
-  </UDashboardNavbar>
+  </ConsoleDashboardNavbar>
 </template>
 
 <style>

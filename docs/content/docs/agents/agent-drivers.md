@@ -305,6 +305,35 @@ The profile is a full Codex Home. Treat its auth, config, sessions, and logs as 
 
 Without `credentialProfile`, each Invocation gets a temporary Home that ViteHub removes when Codex stops.
 
+### Run Codex in isolation for evals
+
+By default, Codex runs in the host Codex Home (`CODEX_HOME`, or `~/.codex`), so the host user's config, sign-in, MCP servers, plugins, and Skills apply to the run. To run an eval without those user settings, set `isolated: true`:
+
+```ts [server/agents/eval/agent.ts]
+import { codexDriver, defineAgent } from 'vite-hub/agent'
+import { cliproxy } from 'vite-hub/gateways'
+
+export default defineAgent({
+  driver: codexDriver({
+    gateway: cliproxy(),
+    isolated: true,
+    model: 'gpt-5.5',
+    permissions: 'allow-edits-unattended',
+    reasoningEffort: 'high',
+  }),
+})
+```
+
+- Each Invocation gets an empty `HOME` and an empty Codex Home in it, which ViteHub removes when Codex stops. Codex does not load the host user's Codex config or `~/.agents/skills` by default. System and project settings can still apply. With `credentials`, the credentials Home is the Codex Home.
+- Codex turns off plugins, remote plugins, apps, browser use, computer use, image generation, and its bundled Skills.
+- `driver.env.HOME`, `driver.env.CODEX_HOME`, and `providerSettings.homePath` still apply.
+- Local isolated runs are not supported on Windows. Codex finds user Skills in the Windows account profile even when `HOME` is set.
+- Sign in with `gateway` or `credentials`, because the host sign-in is not there.
+- Use `permissions: 'allow-edits-unattended'`. The default `'ask'` waits for an approval that no one gives. In an unattended run, Codex calls Capability tools, including the tools of `mcp({ servers })`, without a prompt. A Capability policy that requires approval still asks.
+- Pass `timeout` to `runAgent()` to stop a run that does not end. The Driver has no default timeout.
+
+In a [Sandbox](#run-a-provider-driver-in-a-sandbox), the provider already has the Sandbox Home, so `isolated` only turns off the features.
+
 ### Host requirements
 
 Provider Drivers need a local Node.js host whose process has the credentials.
@@ -527,6 +556,7 @@ Threads resume with the provider's opaque cursor. ViteHub turns provider output 
 | Option | Purpose |
 | --- | --- |
 | `credentialProfile` | Codex only. Stable Home name. Requires `credentials`. Stored under `.vitehub/data/codex/<credentialProfile>`. |
+| `isolated` | Codex only. `true` gives each Invocation an empty `HOME` and Codex Home, and turns off plugins, apps, browser use, computer use, image generation, and bundled Skills. See [Run Codex in isolation for evals](#run-codex-in-isolation-for-evals). Defaults to `false`. |
 | `credentials` | Codex only. `auth.json` string, sealed Server Env value, or per-Invocation resolver. Inspection shows that it is set, without resolving it. |
 | `reasoningEffort` | Codex only. A non-empty effort the model supports, such as `"low"`, `"high"`, or `"xhigh"`. Requires `model`. |
 | `reasoningSummary` | Codex only. `"auto"`, `"concise"`, `"detailed"`, or `"none"`. Requires `model`. |
@@ -574,7 +604,7 @@ All harnesses except Codex and Claude Code have these limits:
 
 - ViteHub cannot enforce `permissions` in them, so they need `permissions: 'allow-all'`. Other values fail with `AGENT_R0470`. Set it only if you trust the harness to run native actions without ViteHub approval.
 - They do not run in a [Sandbox](#run-a-provider-driver-in-a-sandbox). `sandbox` fails with `AGENT_R0955`.
-- They do not take the Codex options `credentials`, `credentialProfile`, `reasoningEffort`, `reasoningSummary`, and `workspaceWrite`, which fail with `AGENT_R0477`.
+- They do not take the Codex options `credentials`, `credentialProfile`, `isolated`, `reasoningEffort`, `reasoningSummary`, and `workspaceWrite`, which fail with `AGENT_R0477`.
 - Only [Gemini CLI](#gemini-cli) and [Kimi Code](#kimi-code) with a gateway receive Agent-owned Skills, in their private Home. For the others, Agent-owned Skills fail with `AGENT_SKILL_DELIVERY_UNSUPPORTED`; install Skills in the harness's native Skills directory instead.
 - Only Codex runs on the [AI emulator](#run-on-the-ai-emulator). With `VITEHUB_MODELS=emulate`, the others fail with `AGENT_MODELS_EMULATE_CLAUDE_CODE_UNSUPPORTED`, as Claude Code does.
 - Self-hosted builds bundle only the Codex and Claude Code packages. Install the other CLIs on the host. ACP agents (Gemini CLI, Kimi Code, and `acpDriver()`) install from the ACP registry. Set `providerSettings.binaryPath` to run an installed copy.

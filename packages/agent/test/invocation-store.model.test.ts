@@ -1,0 +1,488 @@
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { createClient } from "@libsql/client"
+import { generateDrizzleJson, generateMigration } from "drizzle-kit/api-postgres"
+import fc from "fast-check"
+import { Miniflare } from "miniflare"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+
+import { defineDatabase } from "../../database/src/definition.ts"
+import { withDevPglite } from "../../database/src/runtime/pglite.ts"
+import { createPostgresDatabase } from "../../database/src/runtime/postgres.ts"
+import { propertyRuns } from "../../internal/test-utils/property.ts"
+import { createMemoryAgentInvocationStore, terminalStatus } from "../src/invocations.ts"
+import { createD1AgentInvocationStore } from "../src/invocations/d1.ts"
+import { agentInvocationPostgresClient } from "../src/invocations/postgres-clients.ts"
+import { createPostgresAgentInvocationStore } from "../src/invocations/postgres-store.ts"
+import { postgresAgentInvocationTableNames } from "../src/invocations/postgres-table-names.ts"
+import { postgresAgentInvocationTables } from "../src/invocations/postgres.ts"
+import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
+
+import type { AgentInvocationRecord, AgentInvocationRecordStatus, AgentInvocationStore, AgentInvocationStoreUpdateInput } from "../src/invocations.ts"
+import type { AgentInvocationD1Database } from "../src/invocations/d1.ts"
+import type { AgentInvocationPostgresClient } from "../src/invocations/postgres-store.ts"
+
+type Status = AgentInvocationRecordStatus
+type Id = typeof ids[number]
+type Owner = typeof owners[number]
+type Store = AgentInvocationStore
+
+const ids = ["a", "b", "c"] as const
+const owners = ["w1", "w2"] as const
+const endFields = { cancelled: "cancelledAt", completed: "completedAt", failed: "failedAt" } as const
+const setOnceFields = ["createdAt", "startedAt", "completedAt", "cancelledAt", "cancelRequestedAt"] as const
+const base = Date.UTC(2026, 0, 1)
+
+type Command =
+  | { kind: "create", id: Id, status: "pending" | "running" | "completed" }
+  | { kind: "update", id: Id, owner?: Owner, status?: Status, retryPending?: boolean, failure: boolean, cancel: boolean, reopen?: true | "retry-pending" }
+  | { kind: "append", id: Id, observation: number }
+  | { kind: "claim", id: Id, owner: Owner, mode: "plain" | "replace" | "expected" }
+  | { kind: "release", id: Id, owner: Owner }
+  | { kind: "delete", id: Id }
+  | { kind: "prune", age: number }
+  | { kind: "list", status?: Status[], limit: number }
+  | { kind: "race", id: Id, first: Status, second: Status | "append" }
+
+const id = fc.constantFrom<Id>("a", "a", "b", "c")
+const owner = fc.constantFrom(...owners)
+const writtenStatus = fc.constantFrom<Status>("running", "completed", "failed", "failed", "cancelled")
+const terminal = fc.constantFrom<Status>("completed", "failed", "cancelled")
+
+const invocationCommand: fc.Arbitrary<Command> = fc.oneof(
+  { arbitrary: fc.record({ kind: fc.constant("create"), id, status: fc.constantFrom("pending", "pending", "running", "completed") }), weight: 4 },
+  {
+    arbitrary: fc.record({
+      kind: fc.constant("update"),
+      id,
+      owner: fc.option(owner, { nil: undefined }),
+      status: fc.option(writtenStatus, { nil: undefined }),
+      retryPending: fc.option(fc.boolean(), { nil: undefined }),
+      failure: fc.boolean(),
+      cancel: fc.boolean(),
+      reopen: fc.option(fc.constantFrom<true | "retry-pending">(true, "retry-pending"), { freq: 4, nil: undefined }),
+    }, { requiredKeys: ["kind", "id", "failure", "cancel"] }),
+    weight: 8,
+  },
+  { arbitrary: fc.record({ kind: fc.constant("append"), id, observation: fc.nat({ max: 3 }) }), weight: 2 },
+  { arbitrary: fc.record({ kind: fc.constant("claim"), id, owner, mode: fc.constantFrom("plain", "replace", "expected") }), weight: 3 },
+  { arbitrary: fc.record({ kind: fc.constant("release"), id, owner }), weight: 2 },
+  { arbitrary: fc.record({ kind: fc.constant("delete"), id }), weight: 1 },
+  { arbitrary: fc.record({ kind: fc.constant("prune"), age: fc.nat({ max: 6 }) }), weight: 1 },
+  {
+    arbitrary: fc.record({
+      kind: fc.constant("list"),
+      status: fc.option(fc.subarray<Status>(["pending", "running", "completed", "failed", "cancelled"]), { nil: undefined }),
+      limit: fc.integer({ min: 1, max: 3 }),
+    }, { requiredKeys: ["kind", "limit"] }),
+    weight: 2,
+  },
+  { arbitrary: fc.record({ kind: fc.constant("race"), id, first: terminal, second: fc.oneof(terminal, fc.constant("append" as const)) }), weight: 2 },
+)
+
+const invocationCommands: fc.Arbitrary<Command[]> = fc.array(invocationCommand, { maxLength: 40, size: "medium" })
+
+const at = (step: number) => new Date(base + step * 1000).toISOString()
+
+function observation(index: number, timestamp: string) {
+  return { attributes: { "vitehub.observation.id": `o${index}` }, name: "agent.tool.call", timestamp, type: "run" as const }
+}
+
+function updateInput(step: Extract<Command, { kind: "update" }>, timestamp: string): AgentInvocationStoreUpdateInput {
+  return {
+    ...(step.status ? { status: step.status } : {}),
+    ...(step.retryPending === undefined ? {} : { retryPending: step.retryPending }),
+    ...(step.failure ? { error: { message: "boom", name: "Error" } } : {}),
+    ...(step.cancel ? { cancelRequestedAt: timestamp } : {}),
+    ...(step.reopen ? { reopen: step.reopen } : {}),
+    timestamp,
+  }
+}
+
+interface ModelRecord {
+  cancelRequested: boolean
+  observations: string[]
+  order: number
+  retryPending: boolean
+  status: Status
+  updatedAt: number
+}
+
+interface Model {
+  claims: Map<Id, Owner>
+  created: number
+  reclaimsSupersededClaims: boolean
+  records: Map<Id, ModelRecord>
+  superseded: Map<Id, Set<Owner>>
+}
+
+function modelUpdate(model: Model, target: Id, input: AgentInvocationStoreUpdateInput, step: number, claimant?: Owner): ModelRecord | undefined {
+  const record = model.records.get(target)
+  if (!record || (claimant && model.claims.get(target) !== claimant)) return undefined
+  const touch = () => { record.updatedAt = Math.max(record.updatedAt, step) }
+  if (input.appendObservation) {
+    const identity = String(input.appendObservation.attributes?.["vitehub.observation.id"])
+    if (!record.observations.includes(identity)) {
+      record.observations.push(identity)
+      touch()
+    }
+    return record
+  }
+  if (input.cancelRequestedAt && record.status === "failed" && record.retryPending) {
+    Object.assign(record, { cancelRequested: true, retryPending: false, status: "cancelled" })
+    touch()
+    return record
+  }
+  if (input.reopen) {
+    if (record.status === "failed" && (input.reopen === true || record.retryPending)) {
+      Object.assign(record, { retryPending: false, status: "pending" })
+      touch()
+    }
+    return record
+  }
+  if (terminalStatus(record.status)) return record
+  if (input.cancelRequestedAt) record.cancelRequested = true
+  if (input.status) record.status = input.status
+  if (input.retryPending && record.status === "failed") record.retryPending = true
+  else if (input.status || input.retryPending !== undefined) record.retryPending = false
+  touch()
+  return record
+}
+
+function modelClaim(model: Model, target: Id, claimant: Owner, mode: Extract<Command, { kind: "claim" }>["mode"], fence = true): boolean {
+  const superseded = model.superseded.get(target) ?? new Set()
+  if (!model.records.has(target) || (fence && superseded.has(claimant))) return false
+  const holder = model.claims.get(target)
+  const other = owners.find(name => name !== claimant)
+  const granted = mode === "replace" || !holder || (mode === "plain" ? holder === claimant : holder === other)
+  if (!granted) return false
+  if (holder && holder !== claimant) model.superseded.set(target, superseded.add(holder))
+  model.claims.set(target, claimant)
+  return true
+}
+
+function expectedList(model: Model, statuses?: readonly Status[]): Id[] {
+  return [...model.records.entries()]
+    .filter(([, record]) => !statuses || statuses.includes(record.status))
+    .sort(([, left], [, right]) => right.order - left.order)
+    .map(([name]) => name)
+}
+
+function withoutCursor(record: AgentInvocationRecord | undefined) {
+  if (!record) return null
+  const { cursor: _cursor, observationLimits: _limits, ...rest } = record
+  return rest
+}
+
+async function listAll(store: Store, statuses: Status[] | undefined, limit: number): Promise<{ ids: string[], cursors: number[] }> {
+  const listed: string[] = []
+  const cursors: number[] = []
+  let cursor: string | undefined
+  for (let page = 0; page < 10; page++) {
+    const result = await store.list({ ...(statuses ? { status: statuses } : {}), ...(cursor ? { cursor } : {}), limit })
+    for (const summary of result.invocations) {
+      listed.push(summary.id)
+      cursors.push(Number(summary.cursor))
+    }
+    expect(result.invocations.length).toBeLessThanOrEqual(limit)
+    if (!result.cursor) break
+    cursor = result.cursor
+  }
+  return { cursors, ids: listed }
+}
+
+function raceUpdates(step: Extract<Command, { kind: "race" }>, timestamp: string): [AgentInvocationStoreUpdateInput, AgentInvocationStoreUpdateInput] {
+  return [{ status: step.first, timestamp }, step.second === "append" ? { appendObservation: observation(9, timestamp), timestamp } : { status: step.second, timestamp }]
+}
+
+async function perform(store: Store, step: Command, index: number, concurrent = true): Promise<unknown> {
+  const timestamp = at(index)
+  if (step.kind === "create") {
+    const result = await store.create({
+      createdAt: timestamp,
+      id: step.id,
+      observations: [],
+      status: step.status,
+      traceId: `trace:${step.id}`,
+      updatedAt: timestamp,
+      ...(step.status === "pending" ? {} : { startedAt: timestamp }),
+      ...(step.status === "completed" ? { completedAt: timestamp } : {}),
+    })
+    return { created: result.created, record: withoutCursor(result.record) }
+  }
+  if (step.kind === "update") return withoutCursor(await store.update(step.id, updateInput(step, timestamp), step.owner))
+  if (step.kind === "append") return withoutCursor(await store.update(step.id, { appendObservation: observation(step.observation, timestamp), timestamp }))
+  if (step.kind === "claim") {
+    const other = owners.find(name => name !== step.owner)!
+    return await store.claim(step.id, step.owner, 60_000, step.mode === "replace" ? { replaceExisting: true } : step.mode === "expected" ? { expectedClaimIds: [other] } : undefined)
+  }
+  if (step.kind === "release") return await store.release(step.id, step.owner) ?? null
+  if (step.kind === "delete") return await store.delete?.(step.id)
+  if (step.kind === "prune") return (await store.prune?.({ updatedBefore: at(index - step.age) }))?.ids.toSorted()
+  if (step.kind === "list") return (await listAll(store, step.status, step.limit)).ids
+  const [first, second] = raceUpdates(step, timestamp)
+  const results = concurrent ? await Promise.all([store.update(step.id, first), store.update(step.id, second)]) : [await store.update(step.id, first), await store.update(step.id, second)]
+  return results.map(withoutCursor)
+}
+
+function applyModel(model: Model, step: Command, index: number, result: unknown): void {
+  const timestamp = at(index)
+  if (step.kind === "create") {
+    const created = !model.records.has(step.id)
+    expect(result, "create reports whether the id was new").toMatchObject({ created })
+    if (created) model.records.set(step.id, { cancelRequested: false, observations: [], order: model.created++, retryPending: false, status: step.status, updatedAt: index })
+    return
+  }
+  if (step.kind === "update") {
+    const expected = modelUpdate(model, step.id, updateInput(step, timestamp), index, step.owner)
+    expect(result === null, `update of ${step.id} by ${step.owner ?? "no owner"} returns a record`).toBe(expected === undefined)
+    return
+  }
+  if (step.kind === "append") {
+    modelUpdate(model, step.id, { appendObservation: observation(step.observation, timestamp), timestamp }, index)
+    return
+  }
+  if (step.kind === "claim") {
+    if (result === true && model.reclaimsSupersededClaims && model.superseded.get(step.id)?.has(step.owner)) {
+      expect(modelClaim(model, step.id, step.owner, step.mode, false), `superseded claim ${step.mode} of ${step.id} by ${step.owner}, ${supersededReclaimGap}`).toBe(true)
+      return
+    }
+    expect(result, `claim ${step.mode} of ${step.id} by ${step.owner} while ${model.claims.get(step.id) ?? "free"}`).toBe(modelClaim(model, step.id, step.owner, step.mode))
+    return
+  }
+  if (step.kind === "release") {
+    if (model.claims.get(step.id) === step.owner) model.claims.delete(step.id)
+    return
+  }
+  if (step.kind === "delete") {
+    const record = model.records.get(step.id)
+    const outcome = !record ? "not-found" : terminalStatus(record.status) ? "deleted" : "not-terminal"
+    expect(result).toBe(outcome)
+    if (outcome === "deleted") {
+      model.records.delete(step.id)
+      model.claims.delete(step.id)
+    }
+    return
+  }
+  if (step.kind === "prune") {
+    const pruned = [...model.records.entries()].filter(([, record]) => terminalStatus(record.status) && record.updatedAt < index - step.age).map(([name]) => name)
+    expect(result, "prune selects terminal records older than updatedBefore").toEqual(pruned.toSorted())
+    for (const name of pruned) {
+      model.records.delete(name)
+      model.claims.delete(name)
+    }
+    return
+  }
+  if (step.kind === "list") {
+    expect(result, "paged list returns each matching record once, newest first").toEqual(expectedList(model, step.status))
+    return
+  }
+  const [first] = result as Array<AgentInvocationRecord | undefined>
+  const updates = raceUpdates(step, timestamp)
+  const secondCommittedFirst = step.second !== "append" && step.second !== step.first && first?.status === step.second
+  for (const update of secondCommittedFirst ? updates.toReversed() : updates) modelUpdate(model, step.id, update, index)
+}
+
+function checkRecord(record: AgentInvocationRecord): void {
+  if (terminalStatus(record.status)) expect(record[endFields[record.status as keyof typeof endFields]], `${record.status} record keeps its end time`).toBeDefined()
+  if (record.retryPending) expect(record.status).toBe("failed")
+  const times = [record.createdAt, record.startedAt, record.completedAt ?? record.failedAt ?? record.cancelledAt].filter(time => time !== undefined)
+  expect(times, "createdAt, startedAt and the end time are in order").toEqual(times.toSorted())
+  for (const time of [record.startedAt, record.completedAt, record.failedAt, record.cancelledAt]) if (time) expect(time <= record.updatedAt).toBe(true)
+  const sequences = record.observations.map(item => item.sequence)
+  expect(sequences, "observation sequences are unique and increasing").toEqual([...new Set(sequences)].toSorted((left, right) => left - right))
+}
+
+function checkTransition(before: AgentInvocationRecord, after: AgentInvocationRecord): void {
+  if (terminalStatus(before.status) && after.status !== before.status) {
+    const reopened = before.status === "failed" && after.status === "pending"
+    const cancelled = before.status === "failed" && before.retryPending === true && after.status === "cancelled"
+    expect(reopened || cancelled, `${before.status} record moved to ${after.status}`).toBe(true)
+  }
+  for (const field of setOnceFields) if (before[field] !== undefined) expect(after[field], `${field} is set once`).toBe(before[field])
+  if (before.failedAt && after.status === "failed") expect(after.failedAt).toBe(before.failedAt)
+  expect(after.updatedAt >= before.updatedAt, "updatedAt never goes back").toBe(true)
+  const identity = (item: AgentInvocationRecord["observations"][number]) => item.attributes?.["vitehub.observation.id"]
+  expect(after.observations.map(identity), "no observation is lost").toEqual(expect.arrayContaining(before.observations.map(identity)))
+}
+
+async function snapshot(store: Store): Promise<Map<Id, AgentInvocationRecord>> {
+  const records = new Map<Id, AgentInvocationRecord>()
+  for (const name of ids) {
+    const record = await store.get(name)
+    if (record) records.set(name, record)
+  }
+  return records
+}
+
+async function checkModel(store: Store, model: Model, before: Map<Id, AgentInvocationRecord>): Promise<Map<Id, AgentInvocationRecord>> {
+  const after = await snapshot(store)
+  expect([...after.keys()].toSorted(), "the store holds the model's ids").toEqual([...model.records.keys()].toSorted())
+  for (const [name, record] of after) {
+    const expected = model.records.get(name)!
+    expect({
+      cancelRequested: record.cancelRequestedAt !== undefined,
+      observations: record.observations.map(item => item.attributes?.["vitehub.observation.id"]),
+      retryPending: record.retryPending === true,
+      status: record.status,
+      updatedAt: record.updatedAt,
+    }, `record ${name}`).toEqual({
+      cancelRequested: expected.cancelRequested,
+      observations: expected.observations,
+      retryPending: expected.retryPending,
+      status: expected.status,
+      updatedAt: at(expected.updatedAt),
+    })
+    checkRecord(record)
+    const previous = before.get(name)
+    if (previous?.cursor === record.cursor) checkTransition(previous, record)
+  }
+  const listed = await listAll(store, undefined, 2)
+  expect(listed.cursors, "cursors strictly decrease").toEqual([...new Set(listed.cursors)].toSorted((left, right) => right - left))
+  return after
+}
+
+const supersededReclaimGap = "vite-hub/vitehub#6248: SQL stores let a replaced claim owner claim again"
+const optInRuns = Boolean(process.env.VITEHUB_PROPERTY_RUNS)
+const soakTimeout = optInRuns ? 3_600_000 : 60_000
+
+interface Harness {
+  knownGap?: typeof supersededReclaimGap
+  name: string
+  fresh: () => Promise<Store>
+  slow?: true
+}
+
+function propertyRunsFor(slow: boolean): { numRuns: number, seed: number } {
+  const runs = propertyRuns()
+  return { ...runs, numRuns: optInRuns || !slow ? runs.numRuns : 8 }
+}
+
+async function reclaimAfterTakeover(store: Store): Promise<[boolean, AgentInvocationRecord | undefined]> {
+  await store.create({ createdAt: at(0), id: "a", observations: [], startedAt: at(0), status: "running", traceId: "a", updatedAt: at(0) })
+  expect(await store.claim("a", "w1", 60_000)).toBe(true)
+  expect(await store.claim("a", "w2", 60_000, { replaceExisting: true })).toBe(true)
+  await store.release("a", "w2")
+  return [await store.claim("a", "w1", 60_000, { expectedClaimIds: ["w1"] }), await store.update("a", { status: "completed", timestamp: at(1) }, "w1")]
+}
+
+describe("Agent Invocation stores against one model", () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "vitehub-agent-model-"))
+  let libsql = createClient({ url: "file::memory:" })
+  const pgPrefix = "model_"
+  const pgTables = postgresAgentInvocationTableNames(pgPrefix)
+  const retention = { maxAge: false, maxRecords: false } as const
+  let miniflare: Miniflare
+  let d1: AgentInvocationD1Database
+  let postgres: AgentInvocationPostgresClient
+  let closePostgres: () => Promise<void>
+  const harnesses: Harness[] = [
+    { name: "memory", fresh: async () => createMemoryAgentInvocationStore() },
+    {
+      knownGap: supersededReclaimGap,
+      name: "libsql",
+      fresh: async () => {
+        libsql.close()
+        libsql = createClient({ url: "file::memory:" })
+        return createLibsqlAgentInvocationStore({ client: libsql, ...retention })
+      },
+    },
+    {
+      knownGap: supersededReclaimGap,
+      name: "d1",
+      slow: true,
+      fresh: async () => {
+        const tables = await d1.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB 'vitehub_agent_*'").all<{ name: string }>()
+        for (const { name } of tables.results) await d1.prepare(`DELETE FROM ${name}`).all()
+        return createD1AgentInvocationStore({ database: d1, ...retention })
+      },
+    },
+    {
+      knownGap: supersededReclaimGap,
+      name: "postgres",
+      fresh: async () => {
+        await postgres.unsafe(`TRUNCATE ${pgTables.invocations}, ${pgTables.observations} RESTART IDENTITY CASCADE`)
+        return createPostgresAgentInvocationStore({ client: () => postgres, tablePrefix: pgPrefix, ...retention })
+      },
+    },
+  ]
+
+  beforeAll(async () => {
+    miniflare = new Miniflare({ compatibilityDate: "2026-07-14", d1Databases: ["DB"], modules: true, script: "export default { fetch() { return new Response('') } }" })
+    d1 = await miniflare.getD1Database("DB")
+    const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
+    const db = withDevPglite(createPostgresDatabase)(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
+    const pglite = db.$client as { close: () => Promise<void> }
+    postgres = agentInvocationPostgresClient(pglite, "model")
+    closePostgres = async () => await pglite.close()
+    const statements = await generateMigration(await generateDrizzleJson({}), await generateDrizzleJson({ ...postgresAgentInvocationTables({ tablePrefix: pgPrefix }) }))
+    for (const statement of statements) await postgres.unsafe(statement)
+  }, 60_000)
+
+  afterAll(async () => {
+    libsql.close()
+    await closePostgres?.()
+    await miniflare?.dispose()
+    rmSync(dataDir, { force: true, recursive: true })
+  })
+
+  it.each(harnesses.map(harness => [harness.name, harness] as const))("%s refuses an expected claim rotation that does not list the holder", async (_name, harness) => {
+    const store = await harness.fresh()
+    await store.create({ createdAt: at(0), id: "a", observations: [], status: "pending", traceId: "a", updatedAt: at(0) })
+    expect(await store.claim("a", "w2", 60_000)).toBe(true)
+    expect(await store.claim("a", "w2", 60_000, { expectedClaimIds: ["w1"] })).toBe(false)
+    expect(await store.claim("a", "w2", 60_000, { expectedClaimIds: ["w2"] })).toBe(true)
+  })
+
+  it.each(harnesses.filter(harness => !harness.knownGap).map(harness => [harness.name, harness] as const))("%s refuses a reclaim by a replaced claim owner", async (_name, harness) => {
+    expect(await reclaimAfterTakeover(await harness.fresh())).toEqual([false, undefined])
+  })
+
+  it.fails.each(harnesses.filter(harness => harness.knownGap === supersededReclaimGap).map(harness => [harness.name, harness] as const))(`%s refuses a reclaim by a replaced claim owner, ${supersededReclaimGap}`, async (_name, harness) => {
+    expect(await reclaimAfterTakeover(await harness.fresh())).toEqual([false, undefined])
+  })
+
+  it.each(harnesses.map(harness => [harness.name, harness] as const))("%s pages a list past cursor 9 in numeric order", async (_name, harness) => {
+    const store = await harness.fresh()
+    const created = Array.from({ length: 11 }, (_, index) => `r${index}`)
+    for (const name of created) await store.create({ createdAt: at(0), id: name, observations: [], status: "pending", traceId: name, updatedAt: at(0) })
+    const pages: string[][] = []
+    let cursor: string | undefined
+    do {
+      const page = await store.list({ limit: 2, ...(cursor ? { cursor } : {}) })
+      pages.push(page.invocations.map(item => item.id))
+      cursor = page.cursor
+    } while (cursor && pages.length < 10)
+    expect(pages.flat()).toEqual(created.toReversed())
+  })
+
+  it.each(harnesses.map(harness => [harness.name, harness] as const))("%s follows the Invocation record model", async (_name, harness) => {
+    await fc.assert(fc.asyncProperty(invocationCommands, async (commands) => {
+      const store = await harness.fresh()
+      const model: Model = { claims: new Map(), created: 0, reclaimsSupersededClaims: harness.knownGap === supersededReclaimGap, records: new Map(), superseded: new Map() }
+      let records = new Map<Id, AgentInvocationRecord>()
+      for (const [index, step] of commands.entries()) {
+        applyModel(model, step, index + 1, await perform(store, step, index + 1))
+        records = await checkModel(store, model, records)
+      }
+    }), propertyRunsFor(harness.slow === true))
+  }, soakTimeout)
+
+  it("the SQL stores give the same answers for the same commands", async () => {
+    await fc.assert(fc.asyncProperty(invocationCommands, async (commands) => {
+      const stores = await Promise.all(harnesses.filter(harness => harness.name !== "memory").map(async harness => [harness.name, await harness.fresh()] as const))
+      for (const [index, step] of commands.entries()) {
+        const answers: Array<[string, unknown]> = []
+        for (const [name, store] of stores) {
+          const result = await perform(store, step, index + 1, false)
+          const records = await snapshot(store)
+          answers.push([name, { records: Object.fromEntries([...records].map(([key, record]) => [key, withoutCursor(record)])), result }])
+        }
+        const [reference, ...others] = answers
+        for (const [name, answer] of others) expect([name, answer], `step ${index} ${JSON.stringify(step)}`).toEqual([name, reference![1]])
+      }
+    }), propertyRunsFor(true))
+  }, soakTimeout)
+})

@@ -17,6 +17,7 @@ import { resolveRealtimeApplicationPath } from "./application-path.ts"
 import { RealtimeCaret } from "./caret.ts"
 import { createRealtimeEditorExtensions } from "./editor.ts"
 import { keepRealtimeSocketAlive } from "./keepalive.ts"
+import { showPeersAfterReconnect } from "./reconnect.ts"
 import { readRealtimeStatus, realtimeDocumentLayout } from "./layout.ts"
 import { isRecord } from "@vite-hub/internal/object"
 
@@ -274,6 +275,7 @@ export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGett
       encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(nextProvider.awareness, own))
       socket.send(encoding.toUint8Array(encoder))
     })
+    showPeersAfterReconnect(nextProvider)
     nextProvider.awareness.setLocalStateField("user", currentPerson(nextDocument.clientID))
     nextProvider.awareness.on("change", () => {
       if (provider.value === nextProvider) updatePeople(nextProvider)

@@ -4,6 +4,8 @@ import { computed, ref } from "vue";
 
 import type { ConsoleMcpOutcome } from "../mcp-client";
 import Icon from "./console-icon.vue";
+import ConsoleBadge from "./console-badge.vue";
+import ConsoleTabs from "./console-tabs.vue";
 
 const props = defineProps<{ outcome: ConsoleMcpOutcome }>();
 
@@ -62,11 +64,11 @@ function bytes(base64: string): string {
 <template>
   <div class="grid min-w-0 gap-3 text-[13px]">
     <div class="flex items-center gap-2">
-      <UBadge v-if="outcome.error" color="error" size="sm" label="Protocol error" />
-      <UBadge v-else-if="toolError" color="error" size="sm" label="Tool error" />
-      <UBadge v-else color="success" size="sm" label="OK" />
+      <ConsoleBadge v-if="outcome.error" color="error" size="sm" label="Protocol error" />
+      <ConsoleBadge v-else-if="toolError" color="error" size="sm" label="Tool error" />
+      <ConsoleBadge v-else color="success" size="sm" label="OK" />
       <span class="text-xs text-dimmed tabular-nums">{{ outcome.durationMs }} ms</span>
-      <UTabs v-model="view" :items="views" :content="false" aria-label="Result view" class="ms-auto" />
+      <ConsoleTabs v-model="view" :items="views" aria-label="Result view" class="ms-auto" />
     </div>
 
     <pre v-if="raw" class="vitehub-mcp-code">{{ json }}</pre>

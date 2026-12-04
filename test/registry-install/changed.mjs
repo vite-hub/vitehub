@@ -8,7 +8,7 @@ import { buildRegistry } from "../../packages/ui/registry/registry.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const base = mkdtempSync(join(tmpdir(), "vitehub-registry-base-"));
-const archive = execFileSync("git", ["-C", root, "archive", process.argv[2], "packages/ui", "packages/kit/src/styles/tokens.css"], { maxBuffer: 256 * 1024 * 1024 });
+const archive = execFileSync("git", ["-C", root, "archive", process.argv[2], "packages/ui", "packages/kit/src"], { maxBuffer: 256 * 1024 * 1024 });
 execFileSync("tar", ["-x", "-C", base], { input: archive });
 
 const build = (checkout) => {

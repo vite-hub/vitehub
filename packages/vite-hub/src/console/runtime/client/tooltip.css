@@ -1,0 +1,27 @@
+/*
+ * Console tooltips outside a `.ui-sdk` scope root (`ConsoleTooltip`). The classes are the ones that Nuxt UI's
+ * `UTooltip` and its `UKbd` drew with the `vitehubTheme` app config, so the Console looks the same. `min-h-6` in place
+ * of `h-6` lets a `content` slot with two lines grow; one line is still 24px high. The keys hide below `lg` and follow
+ * the text after a `·`, as before.
+ */
+@layer components {
+  [data-slot="tooltip-content"]:not(.ui-sdk *) {
+    @apply flex min-h-6 items-center gap-1 rounded-md bg-(--vh-floating) px-2.5 py-1 text-xs text-highlighted shadow-(--vh-shadow-floating) backdrop-blur-md select-none pointer-events-auto;
+  }
+
+  [data-slot="tooltip-content"]:not(.ui-sdk *) > [data-slot="tooltip-text"] {
+    @apply truncate;
+  }
+
+  [data-slot="tooltip-content"]:not(.ui-sdk *) > [data-slot="tooltip-kbds"] {
+    @apply hidden shrink-0 items-center gap-0.5 lg:inline-flex;
+  }
+
+  [data-slot="tooltip-content"]:not(.ui-sdk *) > [data-slot="tooltip-kbds"]:not(:first-child) {
+    @apply before:me-0.5 before:content-['·'];
+  }
+
+  [data-slot="tooltip-kbds"]:not(.ui-sdk *) > kbd {
+    @apply inline-flex h-4 min-w-[16px] items-center justify-center rounded-sm bg-default px-1 font-sans text-xs font-medium text-default uppercase ring ring-accented ring-inset;
+  }
+}

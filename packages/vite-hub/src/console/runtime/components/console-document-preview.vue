@@ -16,6 +16,9 @@ import { consoleErrorMessage } from "../client/documents";
 import type { ConsoleDocumentPreview, ConsoleDocumentsClient } from "../client/documents";
 import type { ConsolePreviewDocument, ConsolePreviewView, ConsolePreviewViewport } from "../client/preview";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleBadge from "./console-badge.vue";
+import ConsoleTabs from "./console-tabs.vue";
 
 const props = defineProps<{
   client: ConsoleDocumentsClient;
@@ -309,13 +312,13 @@ onBeforeUnmount(() => {
   <section class="flex min-h-0 min-w-0 flex-col bg-default" aria-label="Page preview">
     <div class="flex h-11 shrink-0 items-center gap-1.5 border-b border-default px-2 sm:px-3">
       <Button v-if="overlay" data-variant="ghost" data-size="sm" @click="emit('close')"><Icon name="i-lucide-arrow-left" data-slot="leadingIcon" /><span data-slot="label">Editor</span></Button>
-      <UTooltip text="Reload" :content="{ side: 'bottom' }">
+      <ConsoleTooltip text="Reload">
         <Button aria-label="Reload the preview" data-variant="ghost" data-size="sm" data-square :disabled="loading" :aria-busy="loading || undefined" @click="render"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-rotate-cw" data-slot="leadingIcon" /></Button>
-      </UTooltip>
+      </ConsoleTooltip>
       <div class="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md bg-elevated px-2.5">
         <Icon :name="view === 'published' ? 'i-lucide-globe' : 'i-lucide-eye'" class="size-3.5 shrink-0 text-dimmed" aria-hidden="true" />
         <span class="truncate font-mono text-xs text-muted" :title="address">{{ address || url.pathname }}</span>
-        <UBadge
+        <ConsoleBadge
           class="ms-auto shrink-0"
           size="sm"
           :color="view === 'published' ? 'success' : local ? 'warning' : 'info'"
@@ -324,19 +327,19 @@ onBeforeUnmount(() => {
         />
       </div>
       <!-- The tabs rest on the bar's bottom border, so the tab line and the border are one line. -->
-      <UTabs v-model="viewTab" :items="viewItems" :content="false" class="self-end" aria-label="Preview" />
-      <UTabs v-model="viewportTab" :items="viewportItems" :content="false" class="hidden self-end sm:flex" aria-label="Viewport">
+      <ConsoleTabs v-model="viewTab" :items="viewItems" class="self-end" aria-label="Preview" />
+      <ConsoleTabs v-model="viewportTab" :items="viewportItems" class="self-end max-sm:hidden" aria-label="Viewport">
         <template #leading="{ item }">
           <Icon :name="item.icon" class="size-4" aria-hidden="true" />
           <span class="sr-only">{{ item.name }}</span>
         </template>
-      </UTabs>
-      <UTooltip text="Open in a new tab" :content="{ side: 'bottom' }">
+      </ConsoleTabs>
+      <ConsoleTooltip text="Open in a new tab">
         <Button aria-label="Open the preview in a new tab" data-variant="ghost" data-size="sm" data-square @click="openInTab"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /></Button>
-      </UTooltip>
-      <UTooltip v-if="!overlay" text="Close the preview" :content="{ side: 'bottom' }">
+      </ConsoleTooltip>
+      <ConsoleTooltip v-if="!overlay" text="Close the preview">
         <Button aria-label="Close the preview" data-variant="ghost" data-size="sm" data-square @click="emit('close')"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
-      </UTooltip>
+      </ConsoleTooltip>
     </div>
     <div class="relative min-h-0 flex-1 overflow-auto" :class="viewport === 'mobile' ? 'bg-elevated px-4 py-5' : ''">
       <div v-if="failure" class="grid justify-items-start gap-3 p-6" role="alert">

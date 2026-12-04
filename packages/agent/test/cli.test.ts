@@ -3016,6 +3016,22 @@ describe("agent CLI", () => {
     })
   })
 
+  it.each([["--test-timeout", "600000"], ["--test-timeout=600000"]])("lets %s override the configured test timeout", async (...flag) => {
+    const runner = vi.fn(async () => ({ exitCode: undefined }))
+    const context = { cwd: "/repo", env: { ...devServerEnv }, rootDir: "/repo", spawn: vi.fn(), stderr: stream(), stdout: stream() }
+    expect(await runAgentEvalCli(flag, context, { testTimeout: 300000 }, runner, vi.fn(async () => ""))).toBe(0)
+    expect(runner).toHaveBeenCalledWith(expect.objectContaining({ testTimeout: 600000 }))
+  })
+
+  it.each(["0", "soon"])("rejects --test-timeout %s before running Evalite", async (value) => {
+    const stderr = stream()
+    const runner = vi.fn()
+    const context = { cwd: "/repo", env: { ...devServerEnv }, rootDir: "/repo", spawn: vi.fn(), stderr, stdout: stream() }
+    expect(await runAgentEvalCli([`--test-timeout=${value}`], context, undefined, runner, vi.fn(async () => ""))).toBe(1)
+    expect(runner).not.toHaveBeenCalled()
+    expect(stderr.output()).toContain("--test-timeout must be a positive number of milliseconds")
+  })
+
   it("prints help without spawning Evalite", async () => {
     const stdout = stream()
     const runner = vi.fn()

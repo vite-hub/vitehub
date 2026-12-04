@@ -275,9 +275,12 @@ async function record(file) {
         inputFocused: document.activeElement === root?.querySelector("input"),
         groups: [...(root?.querySelectorAll('[role="group"]') ?? [])].map(group => ({
           label: text(group.getAttribute("aria-labelledby") ? document.getElementById(group.getAttribute("aria-labelledby")) : group.firstElementChild),
-          items: [...group.querySelectorAll('[role="option"]')].map(option => `${text(option)}${option.getAttribute("aria-selected") === "true" ? " [checked]" : ""}`),
+          items: [...group.querySelectorAll('[role="option"]')].map(option => `${text(option)}${option.getAttribute(option.hasAttribute("aria-checked") ? "aria-checked" : "aria-selected") === "true" ? " [checked]" : ""}`),
         })),
         highlighted: root?.querySelector('[role="option"][data-highlighted]') ? text(root.querySelector('[role="option"][data-highlighted]')) : null,
+        listGap: root?.querySelector("input") && root.querySelector('[role="group"]')
+          ? Math.round(root.querySelector('[role="group"]').getBoundingClientRect().top - root.querySelector("input").getBoundingClientRect().bottom)
+          : null,
       };
     });
     result.filterOpens = await readFilter();

@@ -17,6 +17,10 @@ import ConsolePropertyList from "./console-property-list.vue";
 import ConsoleSection from "./console-section.vue";
 import ConsoleStatGrid from "./console-stat-grid.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleBadge from "./console-badge.vue";
+import ConsoleAvatar from "./console-avatar.vue";
+import ConsoleTabs from "./console-tabs.vue";
 
 const props = defineProps<{
   connection: ConsoleMcpConnection;
@@ -145,26 +149,26 @@ async function disconnect(): Promise<void> {
           <Icon v-else name="i-lucide-log-in" data-slot="leadingIcon" />
           <span data-slot="label">Sign in again</span>
         </Button>
-        <UTooltip v-else text="Start a new MCP session">
+        <ConsoleTooltip v-else text="Start a new MCP session">
           <Button aria-label="Start a new MCP session" data-variant="ghost" data-size="sm" data-square :disabled="busy === 'reconnect'" :aria-busy="(busy === 'reconnect') || undefined" @click="reconnect()"><Icon v-if="busy === 'reconnect'" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-        </UTooltip>
-        <UTooltip text="Disconnect">
+        </ConsoleTooltip>
+        <ConsoleTooltip text="Disconnect">
           <Button aria-label="Disconnect" data-variant="ghost" data-size="sm" data-square :disabled="Boolean(busy)" @click="confirmOpen = true"><Icon name="i-lucide-unplug" data-slot="leadingIcon" /></Button>
-        </UTooltip>
+        </ConsoleTooltip>
       </template>
     </ConsolePageHeader>
 
     <section class="shrink-0" aria-label="Connection">
       <div class="vitehub-console-page grid grid-cols-1 gap-4 !pb-4">
         <div class="flex min-w-0 items-center gap-3">
-          <UAvatar :src="connection.identity?.picture" :alt="account.primary" :text="consoleInitials(account.primary)" size="lg" />
+          <ConsoleAvatar :src="connection.identity?.picture" :alt="account.primary" :text="consoleInitials(account.primary)" size="lg" />
           <div class="min-w-0 flex-1">
             <p class="truncate text-sm font-semibold text-highlighted">{{ account.primary }}</p>
             <p v-if="account.secondary" class="truncate text-xs text-muted">{{ account.secondary }}</p>
           </div>
-          <UBadge :color="status.color" size="sm" class="shrink-0">
+          <ConsoleBadge :color="status.color" size="sm" class="shrink-0">
             <Status :tone="status.color" :label="status.label" />
-          </UBadge>
+          </ConsoleBadge>
         </div>
         <ConsoleStatGrid :items="facts" :columns="4" label="Connection facts">
           <template #value="{ item }"><span :class="item.mono ? 'font-mono text-xs' : ''">{{ item.value }}</span></template>
@@ -182,7 +186,7 @@ async function disconnect(): Promise<void> {
     <div class="shrink-0 border-b border-default">
       <div class="-mb-px overflow-x-auto pb-px">
         <div class="max-w-[78rem] px-2 sm:px-4">
-          <UTabs v-model="activeTab" :items="tabs" :content="false" aria-label="Connection views" class="w-max min-w-full" />
+          <ConsoleTabs v-model="activeTab" :items="tabs" aria-label="Connection views" class="w-max min-w-full" />
         </div>
       </div>
     </div>
