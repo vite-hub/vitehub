@@ -644,6 +644,18 @@ describe("runMcpEval with a baseline", () => {
     expect(process.exitCode).toBeUndefined()
   })
 
+  it("reports an invalid run baseline when its size budget has no tool list", async () => {
+    const baseline = await baselineRun()
+    const run: McpEvalRun = JSON.parse(await readFile(baseline, "utf8"))
+    const { ratio, instructions, total } = run.size!.budget!
+    await writeFile(baseline, JSON.stringify({ ...run, size: { ...run.size, budget: { ratio, instructions, total } } }))
+
+    const report = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: { mock: docsModel() }, argv: ["--dry-run", "--baseline", baseline] })
+
+    expect(report.problems).toContain(`--baseline ${baseline}: the file is not the run.json or the size.json of an MCP eval run (version 1).`)
+    expect(report.exitCode).toBe(1)
+  })
+
   it("fails a dry run when the tool list or the cases changed since the baseline", async () => {
     const baseline = await baselineRun((run) => {
       run.surface = "0".repeat(64)

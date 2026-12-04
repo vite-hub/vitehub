@@ -106,6 +106,7 @@ function isSize(value: unknown): value is McpEvalSize {
 function isRun(value: unknown): value is McpEvalRun {
   return isRecord(value) && value.version === 1 && typeof value.surface === "string" && typeof value.model === "string"
     && Array.isArray(value.cases) && value.cases.every(isRunCase)
+    && (value.size === undefined || isSize(value.size))
 }
 
 export async function readBaseline(path: string): Promise<{ run: McpEvalRun } | { size: McpEvalSize } | { problem: string }> {
