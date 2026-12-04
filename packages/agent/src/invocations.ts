@@ -1914,6 +1914,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore {
       if (!terminalStatus(record.status)) return "not-terminal"
       records.delete(id)
       claims.delete(id)
+      supersededClaims.delete(id)
       return "deleted"
     },
     prune(options) {
@@ -1926,6 +1927,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore {
         for (const id of ids) {
           records.delete(id)
           claims.delete(id)
+          supersededClaims.delete(id)
         }
       }
       return { dryRun: options.dryRun === true, ids }

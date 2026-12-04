@@ -156,6 +156,18 @@ describe("Agent Invocation claim fencing", () => {
     expect(await store.claim("a", "w1", longLease, { expectedClaimIds: ["w1"] })).toBe(true)
   })
 
+  it.each(each)("%s forgets replaced claim owners when the Invocation is deleted", async (_name, harness) => {
+    const store = await harness.fresh()
+    await createRunning(store)
+    expect(await store.claim("a", "w1", longLease)).toBe(true)
+    expect(await store.claim("a", "w2", longLease, { replaceExisting: true })).toBe(true)
+    expect((await store.update("a", { status: "completed", timestamp }, "w2"))?.status).toBe("completed")
+    await store.release("a", "w2")
+    expect(await store.delete("a")).toBe("deleted")
+    await createRunning(store)
+    expect(await store.claim("a", "w1", longLease)).toBe(true)
+  })
+
   it.each(each)("%s fences replaced claim owners in any order of claims and releases", async (_name, harness) => {
     await fc.assert(fc.asyncProperty(fc.array(command, { maxLength: 24, size: "max" }), async (commands) => {
       const store = await harness.fresh()
