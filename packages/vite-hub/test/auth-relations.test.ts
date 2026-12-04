@@ -40,6 +40,27 @@ export default defineDatabase({
 })
 `
 
+const uuidDatabaseDefinition = `import { defineRelationsPart } from "drizzle-orm"
+import { integer, pgTable, uuid } from "drizzle-orm/pg-core"
+import { authPostgresSchema } from "vite-hub/auth/schema"
+import { defineDatabase } from "vite-hub/database"
+
+const { user } = authPostgresSchema
+export const order = pgTable("order", {
+  id: integer("id").primaryKey(),
+  userId: uuid("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+})
+
+export default defineDatabase({
+  dialect: "postgresql",
+  schema: { order },
+  relations: defineRelationsPart({ order, user }, r => ({
+    order: { user: r.one.user({ from: r.order.userId, to: r.user.id }) },
+    user: { orders: r.many.order() },
+  })),
+})
+`
+
 function authDefinition(options: string[]) {
   return `import { admin } from "better-auth/plugins"
 import { defineAuth } from "vite-hub/auth"
@@ -48,10 +69,10 @@ export default defineAuth({ database: authDatabase(), emailAndPassword: { enable
 `
 }
 
-async function createProject(auth: string) {
+async function createProject(auth: string, database = databaseDefinition) {
   const root = await mkdtemp(join(import.meta.dirname, ".auth-relations-"))
   roots.push(root)
-  const files = { "package.json": JSON.stringify({ private: true, type: "module" }), "server/auth.ts": auth, "server/databases/default.ts": databaseDefinition }
+  const files = { "package.json": JSON.stringify({ private: true, type: "module" }), "server/auth.ts": auth, "server/databases/default.ts": database }
   for (const [file, content] of Object.entries(files)) {
     await mkdir(join(root, file, ".."), { recursive: true })
     await writeFile(join(root, file), content)
@@ -84,6 +105,19 @@ const admin = "plugins: [admin()]"
 const language = "user: { additionalFields: { language: { type: \"string\", required: false } } }"
 
 describe("a relation from an app table to the Auth user table", () => {
+  it("generates a Postgres relation to the contributed UUID user table with the Admin columns", async () => {
+    const root = await createProject(authDefinition([admin, 'advanced: { database: { generateId: "uuid" } }']), uuidDatabaseDefinition)
+    const generated = await generate(root)
+    expect(generated.exitCode, generated.output).toBe(0)
+
+    const migrations = join(root, "server/databases/default/migrations")
+    const [folder] = await readdir(migrations)
+    const sql = await readFile(join(migrations, folder!, "migration.sql"), "utf8")
+    expect(sql).toMatch(/CREATE TABLE "user" \([^;]*"id" uuid PRIMARY KEY DEFAULT gen_random_uuid\(\)[^;]*"role" text/)
+    expect(sql).toMatch(/CREATE TABLE "order" \([^;]*"user_id" uuid NOT NULL/)
+    expect(sql).toMatch(/ALTER TABLE "order" [^;]*FOREIGN KEY \("user_id"\) REFERENCES "user"\("id"\)/)
+  }, 120_000)
+
   it("loads the same Auth tables in a clean Nuxt production build with separate Vite and source roots", async () => {
     const root = await createProject(authDefinition([admin, language]))
     const files = {

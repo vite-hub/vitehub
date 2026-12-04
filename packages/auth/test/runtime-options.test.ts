@@ -32,7 +32,13 @@ describe("Auth option resolution", () => {
     expect(resolveAuthOptions(definition).providerOptions.advanced).toMatchObject({ cookiePrefix: "acme", trustedProxyHeaders: true })
   })
 
-  it.each(["serial", "uuid", false] as const)("rejects runtime ID strategy %s for owned text IDs", (generateId) => {
+  it("keeps the `uuid` ID strategy for the adapter, which compares it with the ID columns", () => {
+    const database = Object.assign(() => { throw new Error("Adapter must not run") }, { vitehubDatabase: "default" })
+    const definition = defineAuth(() => ({ database, advanced: { database: { generateId: "uuid" as const } } }))
+    expect(resolveAuthOptions(definition).providerOptions.advanced?.database?.generateId).toBe("uuid")
+  })
+
+  it.each(["serial", false] as const)("rejects runtime ID strategy %s for owned text IDs", (generateId) => {
     const database = Object.assign(() => { throw new Error("Adapter must not run") }, { vitehubDatabase: "default" })
     const definition = defineAuth(() => ({ database, advanced: { database: { generateId } } }))
     expect(() => resolveAuthOptions(definition).providerOptions).toThrow(/text IDs/)
