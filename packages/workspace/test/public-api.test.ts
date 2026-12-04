@@ -87,7 +87,6 @@ describe("workspace public API", () => {
   )
 
   it("rejects authored workspace names", () => {
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     expect(() => defineWorkspace({ name: "api" } as never)).toThrow("Workspace names are inferred")
   })
 
@@ -108,7 +107,6 @@ describe("workspace public API", () => {
   it("merges generated agent sources with configured workspace sources", async () => {
     setWorkspaceRegistry({
       agent: async () => ({
-        // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
         default: {
           __vitehubWorkspaceAgentOptions: {
             workspace: {
@@ -400,9 +398,7 @@ describe("workspace public API", () => {
     expect(file.headers.get("content-type")).toBe("application/json")
     await expect(file.text()).resolves.toBe("{\"a\":1}")
     await expect((await get("/api/data/nested/b.md")).text()).resolves.toBe("# B")
-    // A Nitro baseURL stays in the request URL.
     await expect((await get("/app/api/data/nested/b.md")).text()).resolves.toBe("# B")
-    // The file path is percent-decoded, so a file name with a space is reachable.
     await expect((await get("/api/data/my%20file.json")).text()).resolves.toBe("{\"encoded\":true}")
     await expect((await get("/api/data/nested%2Fc%20d.md")).text()).resolves.toBe("# C D")
     const malformed = await get("/api/data/%E0%A4%A.json")
@@ -432,7 +428,6 @@ describe("workspace public API", () => {
     const handler = defineWorkspaceFileHandler(options)
     const get = (path: string) => handler.fetch(new Request(`https://example.test${path}`))
     await expect((await get(`${pathname}a.json`)).text()).resolves.toBe("{\"a\":1}")
-    // A repeated route base in the file path must remain part of the file name.
     await expect((await get(`${pathname}api/data/my%20file.json`)).text()).resolves.toBe("{\"nested\":true}")
     expect((await get(`/wrong${pathname}a.json`)).status).toBe(404)
     if (pathname !== "/") {
@@ -528,7 +523,6 @@ describe("workspace public API", () => {
 
     setWorkspaceRegistry({
       support: async () => ({
-        // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
         default: {
           rootDir: root,
           sourceRootDir: sourceRoot,
@@ -619,10 +613,8 @@ describe("workspace public API", () => {
     const workspace = useWorkspace("docs")
 
     await expect(workspace.fs.readFile("README.md")).resolves.toBe("# Docs\n")
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     await expect(workspace.fs.readFile("missing.md" as never)).rejects.toThrow("Workspace file does not exist: missing.md")
     await expect(workspace.fs.exists("README.md")).resolves.toBe(true)
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     await expect(workspace.fs.exists("missing.md" as never)).resolves.toBe(false)
     await expect(workspace.fs.list()).resolves.toEqual([
       expect.objectContaining({ path: "README.md", type: "file" }),
@@ -634,7 +626,6 @@ describe("workspace public API", () => {
       expect.objectContaining({ path: "README.md", type: "file" }),
     ])
     await expect(workspace.fs.stat("README.md")).resolves.toMatchObject({ path: "README.md", type: "file" })
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     await expect(workspace.fs.stat("missing.md" as never)).rejects.toThrow("Workspace file does not exist: missing.md")
   })
 
@@ -758,25 +749,15 @@ describe("workspace public API", () => {
 
   it("shares runtime setup across duplicate package instances", async () => {
     const runtimeRoot = await createRoot()
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     const configA = await import(`${new URL("../src/runtime/config.ts", import.meta.url).href}?copy=config-a`) as typeof import("../src/runtime/config.ts")
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     const configB = await import(`${new URL("../src/runtime/config.ts", import.meta.url).href}?copy=config-b`) as typeof import("../src/runtime/config.ts")
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     const registryA = await import(`${new URL("../src/core/registry.ts", import.meta.url).href}?copy=registry-a`) as typeof import("../src/core/registry.ts")
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     const registryB = await import(`${new URL("../src/core/registry.ts", import.meta.url).href}?copy=registry-b`) as typeof import("../src/core/registry.ts")
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     const assetsA = await import(`${new URL("../src/asset-registry.ts", import.meta.url).href}?copy=assets-a`) as typeof import("../src/asset-registry.ts")
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     const assetsB = await import(`${new URL("../src/asset-registry.ts", import.meta.url).href}?copy=assets-b`) as typeof import("../src/asset-registry.ts")
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     const hostedStoreA = await import(`${new URL("../src/runtime/hosted-store-loader.ts", import.meta.url).href}?copy=hosted-store-a`) as typeof import("../src/runtime/hosted-store-loader.ts")
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     const hostedStoreB = await import(`${new URL("../src/runtime/hosted-store-loader.ts", import.meta.url).href}?copy=hosted-store-b`) as typeof import("../src/runtime/hosted-store-loader.ts")
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     const serverA = await import(`${new URL("../src/server.ts", import.meta.url).href}?copy=server-a`) as typeof import("../src/server.ts")
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     const serverB = await import(`${new URL("../src/server.ts", import.meta.url).href}?copy=server-b`) as typeof import("../src/server.ts")
 
     configA.setWorkspaceRuntimeConfig({ root: runtimeRoot, store: { driver: "local" } })
@@ -794,7 +775,6 @@ describe("workspace public API", () => {
     })
     await expect(assetsB.useWorkspaceAssets("shared").readFile("README.md")).resolves.toBe("# Shared\n")
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
     const loader = (() => {
       throw new Error("unused")
     }) as never

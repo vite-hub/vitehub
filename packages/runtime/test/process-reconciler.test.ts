@@ -457,7 +457,6 @@ describe("createProcessReconciler", () => {
   })
 
   it.each(["SIGKILL", "SIGSTOP"] as const)("rejects the uncatchable %s signal", (signal) => {
-    // SAFETY: This verifies the runtime guard for values intentionally excluded from the public type.
     expect(() => createProcessReconciler({ intervalMs: 60_000, run() {}, signal: signal as never }))
       .toThrow(`Process reconciler signal ${signal} cannot be handled.`)
   })

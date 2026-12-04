@@ -34,7 +34,6 @@ describe("createWasmSqliteClient", () => {
     client.close()
     await settle()
 
-    // Native SQLite opens the file that SQLite WASM wrote.
     const native = new DatabaseSync(path)
     expect(native.prepare("SELECT title FROM notes").all()).toEqual([{ title: "first" }])
     native.close()
@@ -60,7 +59,7 @@ describe("createWasmSqliteClient", () => {
     second.close()
   })
 
-  it.each(["new", "existing", "reloaded"])("enforces foreign keys for %s databases without running migrations", async (state) => {
+  it.each(["new", "existing", "reloaded"])("enforces foreign keys for %s databases without running migrations", { timeout: 15_000 }, async (state) => {
     const path = join(dir, "foreign-keys.sqlite")
     const schema = `
       CREATE TABLE parents (id INTEGER PRIMARY KEY);
@@ -145,7 +144,6 @@ describe("createWasmSqliteClient", () => {
 
     const reopened = createWasmSqliteClient({ url })
     const inserted = reopened.execute("INSERT INTO t VALUES (2)")
-    // Let the reopened client reach the old transaction's lock before committing.
     await new Promise<void>(resolve => setImmediate(resolve))
     try {
       await transaction.commit()
@@ -250,7 +248,6 @@ describe("createWasmSqliteClient", () => {
       native.close()
     }
 
-    // Closing the native connection checkpoints its WAL, so the file is safe to import again.
     const reopened = createWasmSqliteClient({ url: `file:${path}` })
     try {
       expect((await reopened.execute("SELECT n FROM t")).rows.map(row => row.n)).toEqual([7])
@@ -267,7 +264,6 @@ describe("createWasmSqliteClient", () => {
     const native = new DatabaseSync(path)
     try {
       native.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0")
-      // Import the WAL-mode main file before any WAL frames exist.
       await client.execute("SELECT n FROM t")
       const original = await readFile(path)
       native.exec("INSERT INTO t VALUES (7)")

@@ -17,7 +17,6 @@ interface MemoryRow { [key: string]: unknown }
 
 const ada: ForwardedIdentity = { providerId: "github", accountId: "1", email: "ada@example.com", name: "Ada", emailVerified: true, accessToken: "gho_ada" }
 const grace: ForwardedIdentity = { providerId: "github", accountId: "2", email: "grace@example.com", name: "Grace", emailVerified: true, accessToken: "gho_grace" }
-// What the provider says about each token. A token that is not here is forged.
 const tokens: Record<string, ForwardedIdentity> = { gho_ada: ada, gho_grace: grace }
 
 function createForwardAuth(verify: ForwardAuthOptions["verify"] = ({ value }) => tokens[value] ?? null, options: Record<string, unknown> = {}, onRefused?: ForwardAuthOptions["onRefused"]) {
@@ -123,7 +122,6 @@ describe("forwardAuth()", () => {
     const { db, definition } = createForwardAuth()
     const { check, handler } = guarded(definition)
 
-    // Server code reads the session first, so the browser does not get the cookie from these responses.
     expect((await check({ [header]: "gho_ada" })).status).toBe(200)
     expect((await check({ [header]: "gho_ada" })).status).toBe(200)
     const cookie = cookiePairs(await getSession(definition, { [header]: "gho_ada" }))

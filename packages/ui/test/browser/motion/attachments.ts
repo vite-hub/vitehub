@@ -1,6 +1,3 @@
-// The comment attachments page: a `CommentComposer` row box in Drop's 340px card, whose pictures sit in a stack, and a
-// `CommentReply` of six pictures, whose mosaic opens each one full size. `test/browser/motion-attachments.browser.mjs`
-// drives it. The bar on top sets the speed (1×, ¼×) and reduced motion.
 import { addCollection } from "@iconify/vue";
 import lucide from "@iconify-json/lucide/icons.json";
 import "@fontsource-variable/geist";
@@ -22,7 +19,6 @@ const reduced = ref(prefersReducedMotion());
 const files = ref<File[]>([]);
 const text = ref("");
 
-// A screenshot of a page in one of six colors and shapes, drawn on a canvas.
 const palettes = [["#eff6ff", "#2563eb"], ["#f5f5f4", "#ea580c"], ["#f0fdf4", "#16a34a"], ["#faf5ff", "#7c3aed"], ["#fff1f2", "#e11d48"], ["#18181b", "#f59e0b"]];
 const shapes = [[640, 400], [640, 420], [360, 640], [640, 360], [560, 420], [480, 480]];
 async function picture(index: number): Promise<File> {

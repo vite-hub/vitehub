@@ -61,7 +61,7 @@ Write each message inside ``t`...` ``. Templates need no import:
 Server code imports `t` and `plural` from `vite-hub/i18n`. `t` reads the locale of the request that runs it:
 
 ```ts [server/api/greeting.ts]
-import { defineEventHandler } from "h3"
+import { defineEventHandler } from "nitro/h3"
 import { plural, t } from "vite-hub/i18n"
 
 export default defineEventHandler(() => ({

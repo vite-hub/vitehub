@@ -5,28 +5,18 @@ import { writeMotionStyle } from "../registry.ts";
 import { createSpring, springs } from "../spring.ts";
 import type { Spring } from "../spring.ts";
 
-// A disclosure opens or closes: a native `<details>`, or a trigger with `aria-expanded`, such as an accordion item or
-// a folded group of a sidebar. The stylesheet turns its chevron for each state, and the chevron carries the change: it
-// turns from the old angle to the new one on `snappy`, as an indicator moves. The section itself opens at once,
-// because the person reads it.
-
-// The icons of the trigger that may turn. Only an icon whose angle differs between the two states moves.
 const iconSelector = "[data-motion-chevron], svg, img, .iconify, [data-slot=icon], [data-slot$=Icon]";
 
-// The spring counts in quarter turns, so it settles at the same precision as a spring from 0 to 1.
 const quarter = 90;
 
 interface Turn {
-  /** The angle of the icon, in quarter turns. */
   spring: Spring;
-  /** The angle of the icon's own `transform` in the current state. The layer writes `rotate` on top of it. */
   base: number;
 }
 
 const turns = new WeakMap<Element, Turn>();
 const pending = new WeakMap<HTMLElement, Map<Element, number>>();
 
-/** The element that holds the chevron: the `<summary>` of a `<details>`, or the trigger itself. */
 function triggerOf(element: HTMLElement): HTMLElement | null {
   return element instanceof HTMLDetailsElement ? element.querySelector<HTMLElement>(":scope > summary") : element;
 }
@@ -44,7 +34,6 @@ function degrees(value: string): number {
   return Number.isFinite(number) ? number : 0;
 }
 
-/** The Z angle of a computed transform matrix. */
 function matrixDegrees(value: string): number {
   const match = /^matrix(?:3d)?\(([^)]+)\)$/.exec(value);
   if (!match) return 0;
@@ -52,7 +41,6 @@ function matrixDegrees(value: string): number {
   return Math.atan2(b, a) * 180 / Math.PI;
 }
 
-/** The angle that the stylesheet draws the icon at now, without what the effect wrote, split into its two sources. */
 function measure(icon: HTMLElement | SVGElement): { total: number; base: number } {
   const written = icon.style.getPropertyValue("rotate");
   if (written) icon.style.removeProperty("rotate");
@@ -63,10 +51,6 @@ function measure(icon: HTMLElement | SVGElement): { total: number; base: number 
   return { total, base };
 }
 
-/**
- * True when the icon still turns with a CSS transition of its own, as Nuxt UI's accordion chevron does. The transition
- * would smear each frame of the spring, so that icon keeps its own motion.
- */
 function transitionsTurn(icon: Element): boolean {
   const style = getComputedStyle(icon);
   const durations = style.transitionDuration.split(",");
@@ -100,9 +84,7 @@ function turnOf(icon: HTMLElement | SVGElement): Turn {
 export const disclosure: MotionEffect = {
   name: "disclosure",
   selector: "details, summary, [aria-expanded]",
-  // The press comes before the change, so it reads where the chevron is in the state that the person leaves.
   press(element) {
-    // A press in the content of an open `<details>` does not change it.
     const owner = element.tagName === "SUMMARY" ? element.parentElement : element.matches("[aria-expanded]") ? element : null;
     if (!owner || !(owner instanceof HTMLDetailsElement || owner.matches("[aria-expanded]"))) return;
     const trigger = triggerOf(owner);

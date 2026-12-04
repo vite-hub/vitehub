@@ -12,7 +12,6 @@ describe("examples catalog", () => {
     expect(existsSync(resolve(docsRoot, "app/pages/projects.vue"))).toBe(true);
     expect(existsSync(resolve(docsRoot, "app/pages/templates.vue"))).toBe(true);
 
-    // The header lists the start links, and the sitemap lists the app pages outside the content folder.
     expect(config.docs?.start?.links).toEqual(expect.arrayContaining([
       expect.objectContaining({ label: "Projects", to: "/projects" }),
       expect.objectContaining({ label: "Templates", to: "/templates" }),

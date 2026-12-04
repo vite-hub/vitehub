@@ -4,7 +4,6 @@ import { resolveCacheStorage } from "../src/cache-storage.ts"
 import { viteHubErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { vitehub } from "../src/index.ts"
 
-/** The codes that `vitehub()` setup, its Vite and Nuxt config, and its build can raise. */
 const setupCodes = [
   "CACHE_DRIVER_WRONG_HOST",
   "CACHE_KV_DISABLED",
@@ -24,7 +23,6 @@ const setupCodes = [
   "VITE_HUB_B0021",
   "VITE_HUB_B0022",
   "VITE_HUB_B0023",
-  "VITE_HUB_B0024",
   "VITE_HUB_BROWSER_PROVIDER_FROM_ENV",
   "VITE_HUB_C0003",
   "VITE_HUB_C0004",

@@ -19,7 +19,6 @@ export interface DocsCommentsOptions {
   overlay?: false
 }
 
-/** Whether the app can import `name`, as `vite-hub` resolves its optional peers. */
 function installed(name: string, rootDir: string): boolean {
   try {
     createRequire(join(rootDir, "package.json")).resolve(`${name}/package.json`)

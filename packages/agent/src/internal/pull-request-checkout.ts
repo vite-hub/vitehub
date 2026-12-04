@@ -41,7 +41,6 @@ function safeGitSha(sha: unknown): string | undefined {
   return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(normalized) ? normalized : undefined
 }
 
-/** Normalize a Workspace-relative mount. Returns undefined for paths that leave the Workspace. */
 function safeWorkspaceMount(path: unknown, allowRoot = false): string | undefined {
   if (typeof path !== "string") return
   const stripped = path.replace(/\\/g, "/").replace(/^\/workspace(?:\/|$)/, "")
@@ -182,8 +181,6 @@ export async function preparePullRequestCheckout(
       const pushUrls = await session.exec("git", ["remote", "get-url", "--push", "--all", pushRemote], execOptions)
       const expectedPushUrl = normalizeGitRemote(`https://github.com/${plan.headRepository || plan.repository}.git`)
       const destinations = pushUrls.stdout.trim().split(/\r?\n/)
-      // The GitHub host disables pushes when the head repository is unavailable.
-      // Reuse that checkout without changing its non-pushable destination.
       const pushDisabled = !plan.headRepository && pushRemote === "origin" && destinations.length === 1
         && destinations[0] === "disabled://pull-request-head-repository-unavailable"
       if (pushUrls.exitCode !== 0 || !pushUrls.stdout.trim()
@@ -197,7 +194,6 @@ export async function preparePullRequestCheckout(
         throw agentDiagnostics.AGENT_R0070({ message: "[vitehub] existing pull request checkout has the wrong push refspec." })
       }
       if (push.exitCode === 0) {
-        // The GitHub host uses an explicit refspec without upstream metadata.
         const refspecs = push.stdout.trim().split(/\r?\n/)
         const normalizedRefspec = refspecs.length === 1 ? normalizePushRefspec(refspecs[0]!, plan.headBranch) : undefined
         if (!normalizedRefspec || normalizedRefspec !== expectedBranch) {
@@ -268,7 +264,6 @@ function normalizePushRefspec(value: string, branch: string): string | undefined
   if (!source || extra.length) return
   const expected = `refs/heads/${branch}`
   const sourceRef = source === "HEAD" ? expected : remoteRef(source)
-  // A source-only push updates that source's ref on the remote.
   const destinationRef = destination === undefined ? sourceRef : remoteRef(destination)
   if (sourceRef === expected && destinationRef === expected) return expected
   return

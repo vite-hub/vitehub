@@ -1,7 +1,6 @@
 import { isPlainObject } from "@vite-hub/internal/object"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 
-/** An entity of a Drizzle Kit 1.0 SQLite snapshot, such as a table, a column, an index, or a UNIQUE constraint. */
 interface SqliteDdlEntity {
   entityType: string
   table?: string
@@ -15,7 +14,6 @@ export interface SqliteSnapshot {
   ddl: SqliteDdlEntity[]
 }
 
-/** The column names of an index or constraint. Undefined when one of them is an expression. */
 function columnNames(entity: { columns?: unknown[] }): string[] | undefined {
   const names: string[] = []
   for (const column of entity.columns ?? []) {

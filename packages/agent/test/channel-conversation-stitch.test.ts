@@ -41,7 +41,6 @@ describe("stitchChannelConversation", () => {
       transcripts: [
         transcript("a", "user", "first", at(1), "1"),
         transcript("b", "user", "second", at(2), "2"),
-        // No platform id: it matches the reply by role, text, and a time within a minute.
         transcript("c", "assistant", "reply", at(3) + 20_000),
         transcript("d", "assistant", "a reply nobody else has", at(4)),
       ],
@@ -53,9 +52,7 @@ describe("stitchChannelConversation", () => {
     const messages = stitch({
       transcripts: [
         transcript("a", "user", "ok", at(1), "7"),
-        // Matches the entry with an id, which is a transcript entry and not a provider message.
         transcript("b", "user", "ok", at(1, 30)),
-        // Only one entry per message: the second "ok" is a message of its own.
         transcript("c", "user", "ok", at(1, 40)),
       ],
     })
@@ -90,7 +87,6 @@ describe("stitchChannelConversation", () => {
   })
 
   it("never sorts a reply before the message that it answers, whatever the source", () => {
-    // One time for all of them, and the journal and the provider disagree about the order of their inputs.
     const invocation = { createdAt: new Date(at(1)).toISOString(), id: "run", prompt: "question", replies: ["answer"], status: "completed", updatedAt: new Date(at(1)).toISOString() }
     const messages = stitch({ invocations: [invocation] })
     expect(messages.map(message => message.role)).toEqual(["user", "assistant"])
@@ -99,7 +95,6 @@ describe("stitchChannelConversation", () => {
       transcripts: [transcript("a", "user", "question", at(1), "1")],
     })
     expect(mixed.map(message => message.role)).toEqual(["user", "assistant"])
-    // At one time and one role, the provider comes before the transcript and the journal.
     const sources = stitch({
       invocations: [{ createdAt: new Date(at(1)).toISOString(), id: "run", prompt: "from the journal", replies: [], sourceMessageId: "999", status: "failed", updatedAt: new Date(at(1)).toISOString() }],
       provider: [provider("1", "from the provider", 1)],
@@ -123,7 +118,6 @@ describe("stitchChannelConversation", () => {
     const invocation = { createdAt: new Date(at(1)).toISOString(), id: "run-1", prompt: "question", replies: ["answer", "one more thing"], sourceMessageId: "1", status: "completed", updatedAt: new Date(at(2)).toISOString() }
     const messages = stitch({ invocations: [invocation] })
     expect(messages.map(message => `${message.role}/${message.source}:${message.text}`)).toEqual(["user/invocation:question", "assistant/invocation:answer", "assistant/invocation:one more thing"])
-    // The provider holds the first reply, so the journal adds only the second: one message does not hide the other reply.
     const partial = stitch({ invocations: [invocation], provider: [provider("1", "question", 1), provider("2", "answer", 2, true)] })
     expect(partial.map(message => `${message.source}:${message.text}`)).toEqual(["provider:question", "provider:answer", "invocation:one more thing"])
     const full = stitch({ invocations: [{ ...invocation, replies: ["answer"] }], provider: [provider("1", "question", 1), provider("2", "answer", 2, true)] })
@@ -216,7 +210,6 @@ describe("stripChannelModelHeader", () => {
   it("removes the header that ViteHub adds for the model, and nothing else", () => {
     expect(stripChannelModelHeader("[Tue 2026-10-13 18:06:29 +02:00 · msg 109313 · photo AQAD]\nwhat is this?")).toBe("what is this?")
     expect(stripChannelModelHeader("[Tue 2026-10-13 18:06:29 +00:00]\nhi")).toBe("hi")
-    // A tag that the person typed stays.
     expect(stripChannelModelHeader("[URGENT] call me")).toBe("[URGENT] call me")
     expect(stripChannelModelHeader("[2026-10-13] notes\nmore")).toBe("[2026-10-13] notes\nmore")
   })
@@ -242,9 +235,7 @@ describe("cursors", () => {
 
   it("starts after the item that the cursor names, even when items arrived or left", () => {
     expect(pageAfterChannelCursor(items, { i: "b", t: 2 }, key, after).map(item => item.id)).toEqual(["c", "d"])
-    // A new item at the start does not move the page.
     expect(pageAfterChannelCursor([{ id: "z", time: 0 }, ...items], { i: "b", t: 2 }, key, after).map(item => item.id)).toEqual(["c", "d"])
-    // The named item slid out of the window: the page starts at the first later time.
     expect(pageAfterChannelCursor(items.filter(item => item.id !== "b"), { i: "b", t: 2 }, key, after).map(item => item.id)).toEqual(["d"])
     expect(pageAfterChannelCursor(items, undefined, key, after)).toHaveLength(4)
     expect(pageAfterChannelCursor(items, { i: "d", t: 5 }, key, after)).toEqual([])
@@ -260,7 +251,6 @@ describe("the archive files and the Markdown export", () => {
       id: "1",
       invocationId: "run-1",
       metadata: { dateSent: "2026-06-10T12:01:00.000Z" },
-      // A quoted message has attachments of its own, and so does the one it quotes.
       replyTo: { attachments: [{ data, name: "quoted.png", type: "image" }], id: "0", replyTo: { attachments: [{ data, name: "deep.png", type: "image" }], id: "-1" }, text: "earlier" },
       role: "user",
       text: "look\nat this",
@@ -279,7 +269,6 @@ describe("the archive files and the Markdown export", () => {
     expect(message.replyTo.attachments[0]).toEqual({ file: "media/0002-quoted.png", name: "quoted.png", type: "image" })
     expect(message.replyTo.replyTo.attachments[0]).toEqual({ file: "media/0003-deep.png", name: "deep.png", type: "image" })
     expect(JSON.stringify(files)).not.toContain(data)
-    // The Console puts the data back into one file, and gets the archive that it started from.
     expect(inlineChannelArchiveMedia(files, media)).toEqual({ messages: [{ ...archive.messages[0], attachments: [{ data, mimeType: "image/png", name: "../meal photo.png", type: "image" }, archive.messages[0]!.attachments[1]] }] })
   })
 

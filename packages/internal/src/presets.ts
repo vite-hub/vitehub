@@ -1,10 +1,5 @@
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 
-/**
- * Shared checks for the `extends: preset` and `extends: [preset, options]` forms. Each package keeps its own merge
- * rules; these helpers only validate the selection shape and option keys so every product reports them the same way.
- */
-
 /** A preset selected through `extends`, with the options from the tuple form. */
 export interface PresetSelection {
   preset: unknown

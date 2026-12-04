@@ -94,15 +94,11 @@ function isLocalSqliteFile(database: ResolvedDBViteConfig["databases"][string]) 
 }
 
 interface RenderMigrateOnStartOptions {
-  /** The names that `selectMigrateOnStartDatabases()` or `selectDevMigrateOnStartDatabases()` returned. `localDatabases` are the names of `selectLocalStartDatabases()`, which the server migrates only when they are local. */
   databases: string[]
   localDatabases?: string[]
   dev?: boolean
-  /** Module that exports `databases` in the server build. */
   registryImport: string
-  /** Module that `renderShippedMigrationsModule()` wrote. */
   migrationsImport: string
-  /** Module that exports `ensureDatabaseMigrations()`. */
   runtimeImport: string
 }
 
@@ -161,10 +157,6 @@ export function assertMigrateOnStartSupported(host: string | undefined) {
   }
 }
 
-/**
- * Fails the build when `migrateOnStart.backup` cannot copy a database: a Postgres database, or a SQLite database whose
- * `connection.url` is remote libSQL or in memory. A URL from the environment is checked when the server starts.
- */
 function assertMigrationBackupSupported(config: ResolvedDBViteConfig | undefined) {
   for (const name of config?.databaseNames ?? []) {
     const database = config!.databases[name]!

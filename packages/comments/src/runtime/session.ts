@@ -25,10 +25,6 @@ export interface CommentsIdentity {
   commentsAgent?: ViteHubSiteVisitor["commentsAgent"]
 }
 
-/**
- * The person that Site access in the ViteHub Console signed in to the app, with their roles in `role`, as
- * `commentsRoleAllows()` reads them. A Console member has `comments-*` roles, a guest the roles of the invite.
- */
 async function siteUser(event: CommentsRequestEvent): Promise<CommentsIdentity | null> {
   const read = viteHubSiteVisitorReader()
   if (!read) return null
@@ -49,7 +45,6 @@ async function siteUser(event: CommentsRequestEvent): Promise<CommentsIdentity |
  */
 export async function resolveCommentsIdentity(comments: Comments, event: CommentsRequestEvent, options: CommentsSessionOptions = {}): Promise<CommentsIdentity> {
   if (comments.options.identify) {
-    // `identify` reads `event["~standard"]`. Set it when Nitro did not, such as for a Request from a test.
     getStandardContext(event)
     return { user: await comments.options.identify({ event }) ?? null, gate: {} }
   }
@@ -67,7 +62,6 @@ export async function resolveCommentsIdentity(comments: Comments, event: Comment
 export async function resolveCommentsPage(comments: Comments, event: CommentsRequestEvent, request: Request, path: string): Promise<{ subject: CommentSubject, revision?: number }> {
   const id = normalizeCommentPage(path)
   if (!comments.options.page) return { subject: { kind: "page", id } }
-  // `page` reads `event["~standard"]`. Set it when Nitro did not, as for `identify`.
   getStandardContext(event)
   const mapped = await comments.options.page({ url: new URL(id, applicationRequestOrigin(clientRequest(request))), event })
   if (!mapped) return { subject: { kind: "page", id } }

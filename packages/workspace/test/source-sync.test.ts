@@ -27,7 +27,6 @@ afterEach(async () => {
   resetWorkspaceRegistry()
   await Promise.all(tempDirs.splice(0).flatMap(path => [
     rm(path, { recursive: true, force: true }),
-    // A local Workspace store writes its metadata next to the root.
     rm(`${path}.meta.json`, { force: true }),
   ]))
 })
@@ -324,7 +323,6 @@ describe("Workspace Source Sync", () => {
     const metaKey = sourceSyncMetaKey("docs", "overlapping-sync")
     expect(readWorkspaceSourceSyncState(await store.getMeta!(metaKey))?.claims?.["docs/a.md"]).toHaveLength(2)
 
-    // Recreate views to verify claims survive beyond the original facade objects.
     const restoredRoot = await create("", rootItems)
     const restoredDocs = await create("docs", docsItems)
     const dropping = reverse ? restoredRoot : restoredDocs
@@ -333,7 +331,6 @@ describe("Workspace Source Sync", () => {
     ;(reverse ? rootItems : docsItems).clear()
     expect((await dropping.sync({ sources: ["docs"] })).status).toBe("ready")
     expect(await store.readFile("docs/a.md")).toBeDefined()
-    // Cleanup also works without refreshing the surviving owner first.
     if (refresh) expect((await retained.sync({ sources: ["docs"] })).status).toBe("ready")
     ;(reverse ? docsItems : rootItems).clear()
     expect((await retained.sync({ sources: ["docs"] })).sources[0]?.counts.removed).toBe(edited ? 0 : 1)
@@ -402,7 +399,6 @@ describe("Workspace Source Sync", () => {
 
     const migrated = readWorkspaceSourceSyncState(await store.getMeta!(key))!
     expect(migrated.paths["docs/file.md"]).toMatchObject({ mountPath: "docs" })
-    // A later sync must not reinterpret the retained entry using the new top-level mount.
     await (await useRegisteredWorkspace("legacy-mount")).sync({ sources: ["docs"] })
     expect(readWorkspaceSourceSyncState(await store.getMeta!(key))!.paths["docs/file.md"]).toMatchObject({ mountPath: "docs" })
     items.clear()

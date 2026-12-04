@@ -7,16 +7,11 @@ import { getConsoleProjectName, getConsoleSections } from "./sections.ts"
 
 import type { ConsoleContributedSection } from "../definitions.ts"
 
-/** Whether an Agent field such as `channels` lists at least one entry, as an array or a record. */
 function hasEntries(value: unknown): boolean {
   if (Array.isArray(value)) return value.length > 0
   return value instanceof Object && Object.keys(value).length > 0
 }
 
-/**
- * Sections that have nothing to show: Skills without a bundled Skill, Channels without a Channel, and Env without a
- * declaration. The navigation leaves them out. Their operations stay installed, so the CLI still reads them.
- */
 async function emptySections(sections: readonly string[]): Promise<Set<string>> {
   const empty = new Set<string>()
   if (sections.includes("env") && !(await import("./env.ts")).getConsoleEnv().entries.length) empty.add("env")

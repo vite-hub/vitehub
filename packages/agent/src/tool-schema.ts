@@ -13,7 +13,6 @@ type JsonStandardSchema = AgentToolSchema & StandardJSONSchemaV1
 export function hasAgentToolStandardSchema(schema: AgentToolSchema | Record<string, unknown>): boolean {
   try {
     if (Object.hasOwn(schema, "~standard")) return true
-    // Zod 4 puts its lazy marker on the prototype and brands each schema with _zod.
     const zod: unknown = Object.getOwnPropertyDescriptor(schema, "_zod")?.value
     if (!isRuntimeRecord(zod)) return false
     const traits: unknown = Object.getOwnPropertyDescriptor(zod, "traits")?.value
@@ -41,7 +40,6 @@ export function withAgentToolJsonSchema<TSchema extends AgentToolSchema>(schema:
   return withValibotJsonSchema(schema as TSchema & StandardSchemaV1, { target: "draft-07" })
 }
 
-/** The JSON Schema inside an AI SDK `jsonSchema()` wrapper, such as the input schema of an MCP client tool. */
 function aiSdkJsonSchema(schema: Record<string, unknown>): Record<string, unknown> | undefined {
   if (!Reflect.get(schema, Symbol.for("vercel.ai.schema"))) return
   const jsonSchema: unknown = Reflect.get(schema, "jsonSchema")
@@ -59,7 +57,6 @@ export function agentToolJsonSchema(schema: AgentToolSchema | undefined, directi
   // SAFETY: The own Standard Schema marker is checked above; optional conversion metadata is checked below.
   const standard = (normalized as JsonStandardSchema)["~standard"]
   if (!Object.hasOwn(standard, "jsonSchema") || !standard.jsonSchema) return
-  // SAFETY: Runtime feature detection checks the Standard JSON Schema method before calling it.
   const jsonSchema = standard.jsonSchema[direction]
   return typeof jsonSchema === "function" ? jsonSchema({ target: "draft-07" }) : undefined
 }

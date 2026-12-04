@@ -47,7 +47,6 @@ it("parses shell commands with sh-syntax in a Cloudflare Worker", async () => {
     const worker = new Miniflare({
       compatibilityDate: "2026-04-20",
       compatibilityFlags: ["nodejs_compat"],
-      // Wrangler uploads the emitted WASM file as a compiled module, so the Worker imports it without compiling bytes.
       modules: [
         ...["index.mjs", ...files.filter(file => file.endsWith(".mjs") && file !== "index.mjs")].map(file => ({ path: join(server, file), type: "ESModule" as const })),
         ...files.filter(file => file.endsWith(".wasm")).map(file => ({ path: join(server, file), type: "CompiledWasm" as const })),

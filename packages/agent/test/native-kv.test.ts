@@ -22,11 +22,9 @@ it.each(["replacement", "removal"])("updates connector storage after KV %s, incl
   const { slack } = await import("../src/channels.ts")
   const first = storage()
   const second = storage()
-  // SAFETY: The connector uses only get, set and delete from the KV module.
   installAgentKV(first.module as never)
   let sent = 0
   const postMessage = vi.fn(async () => ({ id: String(++sent) }))
-  // SAFETY: Sending without a thread uses only postMessage on the Slack adapter.
   const connector = slack({ adapter: { postMessage } as never })
   const options = { recipient: "slack:C123", idempotencyKey: "same-event" }
   await connector.send("First", options)

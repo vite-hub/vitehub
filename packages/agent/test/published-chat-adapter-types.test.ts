@@ -93,7 +93,6 @@ it("accepts the pinned Chat SDK adapter from the published package", { timeout: 
   }
 })
 
-// This consumer uses only packed package exports, so duplicate registries cannot hide behind source aliases.
 it("shares private authority across packed Agent, Connections, and Env", { timeout: 25_000 }, async () => {
   await execFileAsync(process.execPath, ["--input-type=module", "--eval", `
     import assert from "node:assert/strict";

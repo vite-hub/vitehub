@@ -380,7 +380,7 @@ export const comments = defineComments({
 The route below uses two helpers of the app: the signed-in user, and the app's own rule for who may comment on a document.
 
 ```ts [server/utils/docs.ts]
-import { HTTPError } from 'h3'
+import { HTTPError } from 'nitro/h3'
 import { useAuth } from 'vite-hub/auth/server'
 import type { H3Event } from 'h3'
 
@@ -397,7 +397,7 @@ export async function canComment(user: { id: string }, documentId: string) {
 ```
 
 ```ts [server/api/docs/[id]/comments.post.ts]
-import { defineEventHandler, getRouterParam, readValidatedBody } from 'h3'
+import { defineEventHandler, getRouterParam, readValidatedBody } from 'nitro/h3'
 import * as v from 'valibot'
 import { comments } from '../../../comments'
 import { canComment, requireUser } from '../../../utils/docs'
@@ -636,7 +636,24 @@ export const comments = defineComments({
 
 The server has checked each person in `users`. `link` is the app path that opens the thread, such as `/pricing?comment=3` for a page, or what the [subject's `link`](#comments-in-your-own-ui) returns.
 
-`onComment({ thread, message, mentions })` runs after each new thread or reply saves, before the response. Keep it short, or send the work to a [Queue](/docs/queue). Comments logs its errors and still returns the saved comment.
+`onComment({ thread, message, mentions, waitUntil })` runs after each new thread or reply saves, before the response. Give slow work to `waitUntil`, so the writer does not wait for it:
+
+```ts [server/comments.ts] fragment
+import { defineComments } from 'vite-hub/comments'
+
+export const comments = defineComments({
+  onComment: ({ thread, message, waitUntil }) => {
+    waitUntil(fetch('https://hooks.example.com/comments', {
+      method: 'POST',
+      body: JSON.stringify({ thread: thread.id, body: message.body }),
+    }))
+  },
+})
+```
+
+`waitUntil(promise)` keeps the promise running after the response, through the host's `waitUntil` where available. On Node.js the process keeps it. Comments logs an error of `onComment`, or a rejection of that promise, and still returns the saved comment. For work that must survive a restart, send it to a [Queue](/docs/queue).
+
+If your own route calls `comments.create()` or `comments.reply()`, those methods do not receive the request. On Cloudflare, after the write, pass `comments.flush()` to the Worker's `waitUntil`: `ctx.waitUntil(comments.flush())`. This keeps the work running without delaying the response.
 
 ## Attach files
 
@@ -931,3 +948,5 @@ Your server must authenticate `user` before it calls a tool. Pass `null` for an 
 ::
 
 Without an event, the tools use this user even when Comments defines `identify`. To use `identify`, pass `call(input, { user, event })` with the Request or the H3 event of the call; `authorize` then decides. Without `identify`, the tools use `user`. Pass `commentsMcpTools(comments, { console: true })` only when your server checked Console access of the `comments` section first, as the Console route does: the default policy then trusts `user`, the same as the comment operations. Browser guest headers name an author only when `authorize` permits the anonymous caller.
+
+For writes, the tools pass pending work to the request event's `waitUntil` when available. They wait for the work before returning when there is no host `waitUntil`.

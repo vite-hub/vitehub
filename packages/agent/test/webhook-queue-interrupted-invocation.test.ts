@@ -14,7 +14,6 @@ const runId = "delivery-interrupted"
 
 type QueueState = ReturnType<typeof createLibsqlAgentState>
 
-/** One queued webhook delivery whose Invocation the first attempt holds until its abort signal fires. */
 async function setup(failAfterAbort = false) {
   const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-interrupted-invocation-"))
   const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
@@ -47,9 +46,7 @@ async function setup(failAfterAbort = false) {
     invocations,
     run,
     state,
-    /** Starts the queue like a new server process, including its interrupted Invocation recovery. */
     start(webhookState: QueueState = state) {
-      // SAFETY: The test Agent supplies the route contract through defineAgent.
       const stop = createChannelWebhookRouteHandler(agent as never).resume({
         agentName: "review",
         recoverInterruptedBefore: Date.now(),
@@ -66,7 +63,6 @@ async function setup(failAfterAbort = false) {
   }
 }
 
-/** The Agent finds the scope only through its prefix, so the queue waits one retry interval before its first drain. */
 const firstDrain = { timeout: 5_000 }
 
 const attemptId = (observation: { attributes?: Record<string, unknown> }) => observation.attributes?.["agent.invocation.id"]
@@ -87,7 +83,6 @@ describe("queued webhook Invocation interrupted by a queue stop", () => {
     await vi.waitFor(() => expect(fixture.run).toHaveBeenCalledOnce(), firstDrain)
     await vi.waitFor(async () => expect(await fixture.invocations.get(fixture.id)).toMatchObject({ status: "running" }))
 
-    // SIGTERM: the queue aborts active work and reschedules the delivery.
     await stopFirstProcess()
     const interrupted = await fixture.invocations.get(fixture.id)
     expect(interrupted?.status).toBe(failAfterAbort ? "failed" : "running")
@@ -103,7 +98,6 @@ describe("queued webhook Invocation interrupted by a queue stop", () => {
     const completed = await fixture.invocations.get(fixture.id)
     expect(completed?.status).toBe("completed")
     expect(completed?.error).toBeUndefined()
-    // The record keeps the first attempt and adds the second attempt's start and finish.
     const attempts = completed?.observations.filter(observation => observation.name === "agent.invocation.start").map(attemptId)
     expect(attempts).toHaveLength(2)
     expect(new Set(attempts).size).toBe(2)
@@ -116,7 +110,6 @@ describe("queued webhook Invocation interrupted by a queue stop", () => {
     const fixture = await setup()
     cleanup = fixture.cleanup
     const stopFirstProcess = fixture.start()
-    // The record turns running before the driver starts, so wait for the first attempt to reach the driver.
     await vi.waitFor(() => expect(fixture.run).toHaveBeenCalledOnce(), firstDrain)
     await vi.waitFor(async () => expect(await fixture.invocations.get(fixture.id)).toMatchObject({ status: "running" }))
 
@@ -135,7 +128,6 @@ describe("queued webhook Invocation interrupted by a queue stop", () => {
     const fixture = await setup()
     cleanup = fixture.cleanup
     const stopFirstProcess = fixture.start()
-    // The record turns running before the driver starts, so wait for the first attempt to reach the driver.
     await vi.waitFor(() => expect(fixture.run).toHaveBeenCalledOnce(), firstDrain)
     await vi.waitFor(async () => expect(await fixture.invocations.get(fixture.id)).toMatchObject({ status: "running" }))
     await stopFirstProcess()
@@ -152,12 +144,10 @@ describe("queued webhook Invocation interrupted by a queue stop", () => {
     const fixture = await setup()
     cleanup = fixture.cleanup
     const stopFirstProcess = fixture.start()
-    // The record turns running before the driver starts, so wait for the first attempt to reach the driver.
     await vi.waitFor(() => expect(fixture.run).toHaveBeenCalledOnce(), firstDrain)
     await vi.waitFor(async () => expect(await fixture.invocations.get(fixture.id)).toMatchObject({ status: "running" }))
     await stopFirstProcess()
 
-    // The next claim finds the delivery out of attempts, so the queue does not run it again.
     const state = fixture.state
     const exhausted = new Proxy(state, {
       get(target, property) {

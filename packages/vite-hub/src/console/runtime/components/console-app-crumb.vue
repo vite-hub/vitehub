@@ -6,7 +6,6 @@ import { useConsoleApp } from "../client/app-identity";
 import { resolveConsoleRouteName } from "../console-route";
 import ConsoleAppLogo from "./console-app-logo.vue";
 
-/** The first step of the page path: the logo and name of the open app. It leads to the Overview of the app. */
 const app = useConsoleApp();
 const route = useRoute();
 const overview = computed(() => ({ name: resolveConsoleRouteName(route.name, "vitehub-console") }));

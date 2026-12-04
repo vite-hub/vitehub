@@ -68,10 +68,6 @@ function channelForm(name: string, form: AgentForm, title: string): ChannelForm 
   }
 }
 
-/**
- * The cards that the tools of one chat Invocation queue. The run applies effects at its start and its finish only, so a
- * card that a tool asks for goes out with the finish effects, after the reply.
- */
 const pendingCards = new WeakMap<object, AgentChannelDeliveryEffectIntent[]>()
 
 function describeFields(fields: ChannelFormField[]): string {
@@ -136,8 +132,6 @@ export function forms(options: AgentFormsOptions): AgentCapabilityDefinition {
     id: "forms",
     metadata: { forms: [...entries.keys()] },
     prepare(context) {
-      // Only a Chat SDK message turn that runs in the webhook route has a thread that can show the card. Web chat and
-      // durable Workflow turns have none, so the tool returns the fields there.
       if (context.context.get(messageChannelStateContextKey)?.adapterName !== "slack") return
       const cards: AgentChannelDeliveryEffectIntent[] = []
       pendingCards.set(context.context, cards)

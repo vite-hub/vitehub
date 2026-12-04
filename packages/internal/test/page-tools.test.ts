@@ -22,7 +22,6 @@ function streamed(chunks: string[], type = "text/html; charset=utf-8"): Response
   }), { headers: { "content-type": type, "content-length": "999" } })
 }
 
-/** A tool that allows people whose cookie names them in `people`. */
 function tool(id: string, people: string[]): ViteHubPageTool {
   return {
     id,
@@ -38,21 +37,15 @@ const pill = { ...tool("console", ["ada"]), hotkey: "k" }
 const loaderTag = `<script type="module" src="${viteHubPageToolsLoader}" data-vitehub-page-tools></script>`
 const bootstrap = viteHubPageToolsInlineScript("")
 
-/**
- * Runs the inline bootstrap of a page as a browser would, with this query and `document.cookie`, and returns the
- * scripts that it imports.
- */
 function runBootstrap(html: string, search: string, cookie: string): string[] {
   const body = /<script type="module"[^>]*data-vitehub-page-tools>([^<]*)<\/script>/.exec(html)?.[1]
   expect(body).toBeDefined()
   const imported: string[] = []
-  // The bootstrap is ViteHub's own generated script. `load` stands in for the dynamic import.
   const run = new Function("location", "document", "load", body!.replace("import(", "load("))
   run({ search }, { cookie }, (script: string) => imported.push(script))
   return imported
 }
 
-/** A Nitro 3 app whose fetch returns one HTML page, and counts its calls. */
 function nitro3App(html = "<html><body>Page</body></html>") {
   const app = {
     calls: 0,
@@ -80,7 +73,6 @@ describe("hasViteHubPageToolsHint", () => {
     expect(hint("http://site.test/", "a=1; vitehub-tools=1")).toBe(true)
     expect(hint("http://site.test/")).toBe(false)
     expect(hint("http://site.test/", "vitehub-tools=0")).toBe(false)
-    // A new Auth session that the session route has not checked yet.
     expect(hint("http://site.test/", "vitehub_session=1")).toBe(true)
     expect(hint("http://site.test/", "vitehub_session=1; vitehub-tools=0")).toBe(false)
     expect(hint("http://site.test/_vitehub/content?vitehub", "vitehub-tools=1")).toBe(false)
@@ -141,14 +133,12 @@ describe("injectPageToolsLoader", () => {
     ["script-src-elem 'nonce-n2'; script-src 'none'", " nonce=\"n2\""],
   ])("replaces the SPA inline check with one external loader under %s", async (policy, nonce) => {
     const page = viteHubPageToolsIndexHtml("<body>Page</body>", "/portal/")!
-    // Exercise splits in both tags and in the inline script, including a chunk per character.
     for (const chunks of [[page], [...page]]) {
       const response = streamed(chunks)
       response.headers.set("content-security-policy", policy)
       const html = await injectPageToolsLoader(response, "/portal").text()
       expect(html).toBe(`<body>Page<script type="module" src="/portal${viteHubPageToolsLoader}"${nonce} data-vitehub-page-tools></script></body>`)
     }
-    // An external loader already in the response remains the sole loader.
     const external = streamed([loaderTag])
     external.headers.set("content-security-policy", policy)
     expect(await injectPageToolsLoader(external).text()).toBe(loaderTag)
@@ -183,7 +173,6 @@ describe("injectPageToolsLoader", () => {
   ])("preserves an inert generated opening tag in %s", async (name, before, after) => {
     const opening = '<script type="module" data-vitehub-page-tools>'
     const check = viteHubPageToolsIndexHtml("", "/portal/")!
-    // An unclosed script consumes the rest of a template. Other inert contexts can quote just the opening tag.
     const snippets = name === "nested template" ? [check] : [opening, check]
     for (const snippet of snippets) {
       const content = `<body>${before}${snippet}${after}<p>Unrelated tail 🐸</p>`
@@ -335,7 +324,6 @@ describe("installViteHubPageTools on Nitro 3", () => {
     expect(await app.fetch(new Request("http://site.test/feed", { headers }))).toBe(original)
   })
 
-  /** A Nitro 3 app that answers 304 to a request with validators, and keeps the requests that it gets. */
   function conditionalApp() {
     const app = {
       requests: [] as Request[],
@@ -352,7 +340,6 @@ describe("installViteHubPageTools on Nitro 3", () => {
 
   it("removes validators from the Node.js request of srvx and passes that same request on", async () => {
     const headers = { host: "site.test", accept: "text/html", "if-none-match": '"page"', "if-modified-since": "Mon, 02 Nov 2026 12:00:00 GMT" }
-    // SAFETY: srvx reads only these fields of a Node.js request that has no body.
     const request = new NodeRequest({ req: { method: "GET", url: "/guide/", headers, rawHeaders: Object.entries(headers).flat() } as unknown as IncomingMessage })
     const app = conditionalApp()
     const page = await app.fetch(request)
@@ -360,7 +347,6 @@ describe("installViteHubPageTools on Nitro 3", () => {
     expect(await page.text()).toBe(`<body>Page${bootstrap}</body>`)
     expect(app.requests).toHaveLength(1)
     expect(app.requests[0]).toBe(request)
-    // Nitro's Node-format routes read the Node.js headers, which srvx stores apart from the Fetch headers.
     expect(headers).not.toHaveProperty("if-none-match")
     expect(headers).not.toHaveProperty("if-modified-since")
   })
@@ -431,7 +417,6 @@ describe("installViteHubPageTools on Nitro 3", () => {
     expect(runBootstrap(html, "", "theme=dark; vitehub-tools=0")).toEqual([])
     expect(runBootstrap(html, "?vitehub", "")).toEqual([`/docs${viteHubPageToolsLoader}`])
     expect(runBootstrap(html, "", "vitehub-tools=1")).toEqual([`/docs${viteHubPageToolsLoader}`])
-    // Right after sign-in, Auth has set its marker and cleared the hint: the loader asks the session route once.
     expect(runBootstrap(html, "", "vitehub_session=1")).toEqual([`/docs${viteHubPageToolsLoader}`])
     expect(runBootstrap(html, "", "vitehub_session=1; vitehub-tools=0")).toEqual([])
   })
@@ -602,12 +587,27 @@ describe("the session in the page", () => {
     expect(html).toContain(`Symbol.for(${JSON.stringify(viteHubPageSessionHandoffKey)})`)
   })
 
-  it("leaves the session to the loader when the server's request may lack an input of the session route", async () => {
-    const routeOnly: ViteHubPageTool = { ...pill, allowed: async ({ request }) => request.headers.get("cookie")?.includes("route-only=1") === true }
-    const partial = sessionApp({ tools: [comments, routeOnly] })
-    expect(await (await partial.fetch(navigation("person=ada; vitehub-tools=1"))).text()).toBe(`<html><body>Page${loader}</body></html>`)
-    expect(partial.asked).toHaveLength(1)
+  it("hands a complete session that leaves out the tools and the account this visitor may not use, as the session route answers it", async () => {
+    const app = sessionApp({ tools: [comments, pill, tool("content", ["ada"])] })
+    registerViteHubPageAccount(app, async ({ request }) => request.headers.get("cookie")?.includes("person=ada") ? { name: "Ada", signOut: "/api/auth/sign-out" } : undefined)
+    const html = await (await app.fetch(navigation("person=ben; vitehub-tools=1"))).text()
+    const route = await (await respondViteHubPageSession(app, new Request("http://site.test/_vitehub/page/tools?page=%2Fpricing", { headers: { cookie: "person=ben; vitehub-tools=1" } }))).json()
+    expect(route).toEqual({ tools: [{ id: "comments", label: "COMMENTS", icon: "i-lucide-comments", script: "/comments.js" }] })
+    expect(html).toBe(`<html><body>Page${viteHubPageSessionHandoffScript({ route: "/_vitehub/page/tools", page: "/pricing", session: route }, "n1")}<link rel="modulepreload" href="/comments.js" nonce="n1">${loader}</body></html>`)
+  })
 
+  it.each([
+    ["a visitor check throws", (app: object) => registerViteHubPageTool(app, { ...pill, allowed: async () => { throw new Error("down") } })],
+    ["the account reader throws", (app: object) => registerViteHubPageAccount(app, async () => { throw new Error("down") })],
+  ])("leaves the session to the loader when %s", async (_case, fail) => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const app = sessionApp({ tools: [comments] })
+    fail(app)
+    expect(await (await app.fetch(navigation("person=ada; vitehub-tools=1"))).text()).toBe(`<html><body>Page${loader}</body></html>`)
+    expect(app.asked).toHaveLength(1)
+  })
+
+  it("leaves the session to the loader when the server's request may differ from the browser's", async () => {
     const proxied = sessionApp()
     const request = new Request("http://site.test/pricing", { headers: { accept: "text/html", cookie: "person=ada; vitehub-tools=1", "x-forwarded-proto": "https" } })
     expect(await (await proxied.fetch(request)).text()).toBe(`<html><body>Page${loader}</body></html>`)
@@ -619,6 +619,7 @@ describe("the session in the page", () => {
     ["throws", async () => { throw new Error("down") }],
     ["answers 500", async () => Response.json({}, { status: 500 })],
     ["answers 202", async () => Response.json({ tools: [comments, pill] }, { status: 202 })],
+    ["answers without a completion header", async () => Response.json({ tools: [{ id: "comments", label: "COMMENTS", icon: "i-lucide-comments", script: "/comments.js" }] })],
     ["answers no JSON", async () => new Response("<html>", { headers: { "content-type": "text/html" } })],
   ])("sends the whole page without the session when the session route %s", async (_case, answer) => {
     const app = sessionApp({ answer })
@@ -713,7 +714,6 @@ describe("GET /_vitehub/page/tools", () => {
 
   describe("the account of the pill", () => {
     const ada = { name: "Ada Lovelace", email: "ada@example.com", via: "console" as const, signOut: "/portal/api/auth/sign-out" }
-    /** An account reader that signs in the person whose cookie names them, as Auth reads a session. */
     const signedIn = async ({ request }: { request: Request }) => request.headers.get("cookie")?.includes("person=ada") ? ada : undefined
 
     it("adds the signed-in person when a tool allows them, and never for an anonymous visitor", async () => {
@@ -760,7 +760,6 @@ describe("page tools below an app base", () => {
     expect(hint("/portal/?vitehub")).toBe(true)
     expect(hint("/portal/_vitehub/content?vitehub")).toBe(false)
     expect(hint("/portal/api/x?vitehub")).toBe(false)
-    // A path that Nitro already took the base from.
     expect(hint("/_vitehub/content?vitehub")).toBe(false)
   })
 
@@ -822,14 +821,12 @@ describe("per-app page tools", () => {
 
 describe("page tools behind another fetch wrapper", () => {
   it("binds the request that the routes get when an inner wrapper copies it", async () => {
-    // A Nitro 3 app: H3 runs the `request` hooks with the event of each request.
     const requestHooks: ((event: unknown) => void)[] = []
     const hooks = { hook: (name: string, handler: (event: unknown) => void) => name === "request" && requestHooks.push(handler) }
     const h3 = new H3({ onRequest: (event) => { for (const handler of requestHooks) handler(event) } })
     h3.get("/_vitehub/page/tools", viteHubPageSessionHandler)
     h3.get("/allows", async event => Response.json(await viteHubPageToolAllows(event.req, "comments")))
     const inner = (request: Request) => h3.fetch(request)
-    // As the `security` policy of vite-hub on Node.js, which installs first and passes a copy of the request inward.
     const app = { hooks, fetch: (request: Request) => inner(new Request(request.url, { headers: request.headers })) }
     registerViteHubPageTool(app, comments)
     installViteHubPageTools(app)
@@ -864,7 +861,6 @@ describe("mounted page tool exclusions", () => {
 })
 
 describe("page tools on the public origin only", () => {
-  // Drop serves drops on a content origin from the same deployment. The pill there breaks the drop's own import map.
   const publicUrl = "https://drop.example.com"
 
   it("adds the pill and answers the page tools route only on the public origin", async () => {
@@ -895,11 +891,9 @@ describe("page tools on the public origin only", () => {
     installViteHubPageTools(app, { origins: [publicUrl] })
     const page = async (url: string, headers: Record<string, string> = {}) => (await app.fetch(new Request(url, { headers }))).text()
 
-    // A TLS proxy that does not forward the scheme, and one that forwards the host.
     expect(await page("http://drop.example.com/?vitehub")).toContain(loaderTag)
     expect(await page("http://10.0.0.4:3000/?vitehub", { "x-forwarded-host": "drop.example.com", "x-forwarded-proto": "https" })).toContain(loaderTag)
     expect(await page("http://10.0.0.4:3000/?vitehub", { "x-forwarded-host": "content.example.com" })).not.toContain("data-vitehub-page-tools")
-    // A preview build, or a proxy that sends its own Host.
     expect(await page("http://localhost:3000/?vitehub")).toContain(loaderTag)
     expect(await page("http://127.0.0.1:3000/?vitehub")).toContain(loaderTag)
     expect(await page("http://prerender.invalid/guide", { "x-nitro-prerender": "/guide" })).toContain(bootstrap)

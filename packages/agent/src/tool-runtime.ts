@@ -24,7 +24,6 @@ const maxModelRuntimeDecisions = 256
 function copyWithOverrides<T extends object, Overrides extends object>(tool: T, overrides: Overrides, bindExecute: boolean): Omit<T, keyof Overrides> & Overrides {
   const descriptors: Record<PropertyKey, PropertyDescriptor> = Object.getOwnPropertyDescriptors(tool)
   const seen = new Set<PropertyKey>()
-  // Accessors can depend on private fields or WeakMap state on the constructed instance.
   for (let owner: object | null = tool; owner && owner !== Object.prototype; owner = Object.getPrototypeOf(owner)) {
     const inherited = Object.getOwnPropertyDescriptors(owner)
     for (const key of Reflect.ownKeys(inherited)) {
@@ -73,7 +72,6 @@ function isAgentToolDefinition(value: unknown): value is AgentToolDefinition {
   return typeof value === "object" && value !== null && "name" in value && typeof (value as { name?: unknown }).name === "string"
 }
 
-/** Identifies one policy wrapper, so a grant cannot run a different tool with the same name. */
 interface AgentToolPolicyOwner {
   readonly toolName: string
 }
@@ -85,15 +83,12 @@ interface AgentToolApprovalBinding {
   toolName: string
 }
 
-/** Approval requests that a policy wrapper issued and that no grant consumed yet. */
 const pendingToolApproval = defineGrant("vitehub.agent.pending-tool-approval", (binding: AgentToolApprovalBinding) => binding)
-/** Grants that `approveAgentToolRequest` created and that no execution consumed yet. */
 const toolApproval = defineGrant("vitehub.agent.tool-approval", (binding: AgentToolApprovalBinding) => binding)
 
 /** Proof that the user approved one tool call that a tool policy held for approval. */
 export type AgentToolApprovalGrant = Grant<"vitehub.agent.tool-approval"> & { readonly requestId: string, readonly toolName: string }
 
-/** Policy ownership propagated through wrappers around a policy-protected tool. */
 const agentToolPolicyOwners = new WeakMap<object, AgentToolPolicyOwner>()
 const toolApprovalGrantContextKey: unique symbol = Symbol("vitehub.agent.tool-approval-grant")
 
@@ -159,7 +154,6 @@ function createApprovalRequest(name: string, input: unknown, reason?: string) {
 }
 
 function withToolPolicy(tool: AgentToolDefinition): AgentToolDefinition {
-  // A copy of a tool that a policy already wraps keeps that policy. A second wrapper would ask the policy again.
   if (!tool.policy || typeof tool.execute !== "function" || agentToolPolicyOwners.has(tool)) {
     return tool
   }
@@ -177,8 +171,6 @@ function withToolPolicy(tool: AgentToolDefinition): AgentToolDefinition {
         input,
         operation: "tool.execute",
       })
-  // AI SDK asks `needsApproval` before it runs a call. It runs a call that needs approval only after the person
-  // accepts it, so the decision for that call and input holds when AI SDK runs it.
   const modelRuntimeDecisions = new Map<string, { decision: AgentToolPolicyDecision, input: unknown }>()
   const toolNeedsApproval = (tool as { needsApproval?: unknown }).needsApproval
   const needsApproval = async (input: unknown, options?: { toolCallId?: string }): Promise<boolean> => {
@@ -186,7 +178,6 @@ function withToolPolicy(tool: AgentToolDefinition): AgentToolDefinition {
     if (options?.toolCallId) {
       modelRuntimeDecisions.delete(options.toolCallId)
       modelRuntimeDecisions.set(options.toolCallId, { decision, input })
-      // A call that needs approval waits for the person, often in another request. Keep only the recent ones.
       if (modelRuntimeDecisions.size > maxModelRuntimeDecisions) modelRuntimeDecisions.delete(modelRuntimeDecisions.keys().next().value!)
     }
     if (decision === "require-approval") return true
@@ -198,7 +189,6 @@ function withToolPolicy(tool: AgentToolDefinition): AgentToolDefinition {
     const decided = toolCallId ? modelRuntimeDecisions.get(toolCallId) : undefined
     if (!toolCallId || !decided || decided.input !== input) return
     modelRuntimeDecisions.delete(toolCallId)
-    // AI SDK ran the call, so the person accepted it.
     return decided.decision === "require-approval" ? "allow" : decided.decision
   }
 
@@ -212,7 +202,6 @@ function withToolPolicy(tool: AgentToolDefinition): AgentToolDefinition {
           })
         }
         if (decision === "require-approval") {
-          // Keep the execution snapshot private: callers and approval UIs can mutate their copies.
           const approvedInput = structuredClone(input)
           const approvalRequest = createApprovalRequest(tool.name, structuredClone(approvedInput))
           pendingToolApproval.attach(approvalRequest, pendingToolApproval.issue({ input: approvedInput, policy: policyOwner, requestId: approvalRequest.id, toolName: tool.name }))
@@ -289,8 +278,6 @@ export function withAgentToolExecutionBudget<TTools extends AgentToolSet>(tools:
       return [name, tool]
     }
 
-    // Reuse the underlying executor when a tool was prepared under another
-    // budget. The active Invocation owns accounting for this execution.
     // SAFETY: The wrapper forwards the caller's arguments as they are, as the other tool wrappers do.
     const execute = budgetWrappedExecutors.get(tool) ?? (tool as { execute: (...args: unknown[]) => unknown }).execute
     const ownedBudget = executionBudgetHandledBy(tool)
@@ -298,8 +285,6 @@ export function withAgentToolExecutionBudget<TTools extends AgentToolSet>(tools:
     const wrappedExecute = async (input: unknown, ...args: unknown[]) => {
       // SAFETY: Tool executors receive the AI SDK execution options as their second argument.
       const executionContext = args[0] as AgentToolExecutionContext | undefined
-      // Approval requests are probes. Charge the call when the policy-protected
-      // execution actually succeeds, including the later approved execution.
       if (policyOwner) {
         const budgetContext = { ...executionContext, [toolExecutionBudgetKey]: budget, ...(ownedBudget && ownedBudget !== budget ? { [executionBudgetOverride]: budget } : {}) }
         return await execute.call(tool, input, budgetContext)
@@ -308,14 +293,10 @@ export function withAgentToolExecutionBudget<TTools extends AgentToolSet>(tools:
         return await execute.call(tool, input, { ...executionContext, [executionBudgetOverride]: budget })
       }
       budget.recordToolCall()
-      // Forward the caller's arguments as they are, like the other tool wrappers.
       return await execute.call(tool, input, ...args)
     }
     approvalPreservingExecutorOwners.set(wrappedExecute, agentToolPolicyOwners.get(tool) ?? null)
     const wrappedTool = copyToolWithOverrides(tool, { execute: wrappedExecute })
-    // Keep the budget-aware seam for approved executions as well. Policy
-    // wrappers charge only after a grant is consumed, so this avoids both
-    // bypassing accounting and charging the approval probe twice.
     budgetWrappedExecutors.set(wrappedTool, wrappedExecute)
     return [name, wrappedTool]
   })) as TTools

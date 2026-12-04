@@ -3,7 +3,6 @@ import { workspaceStoreIdentity } from "../storage/identity.ts"
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 import type { WorkspaceFile, WorkspaceStore } from "../core/types.ts"
 
-// Retain ownership and retirement evidence when metadata persistence is unavailable.
 type OwnerRecord = WorkspaceFileOwner & { removing?: boolean, revision?: string, checkpoint?: string }
 const activeCheckpoints = new WeakMap<object, Map<string, string>>()
 const checkpointMetaKey = (path: string) => `workspace-file-checkpoint:${encodeURIComponent(normalizeWorkspacePath(path))}`
@@ -27,7 +26,6 @@ function volatileFileOwners(store: WorkspaceStore) {
   return owners
 }
 
-// A pending checkpoint survives rollback even when all later metadata writes fail.
 async function beginWorkspaceFileCheckpoint(store: WorkspaceStore, path: string): Promise<string | undefined> {
   if (!store.getMeta || !store.setMeta) return undefined
   const token = crypto.randomUUID()
@@ -74,7 +72,6 @@ export async function recordWorkspaceFileOwner(store: WorkspaceStore, path: stri
   }
 }
 
-// Only cleanup inside the Store mutation queue may retire interrupted removals.
 export async function readWorkspaceFileOwner(store: WorkspaceStore, path: string, retireInvalidRemoval = false): Promise<WorkspaceFileOwner | undefined> {
   const volatile = volatileOwners.get(workspaceStoreIdentity(store))?.get(fileOwnerMetaKey(path))
   const value = volatile !== undefined ? volatile : await store.getMeta?.(fileOwnerMetaKey(path))
@@ -93,7 +90,6 @@ export async function readWorkspaceFileOwner(store: WorkspaceStore, path: string
       return undefined
     }
   }
-  // Recover an interrupted deletion only while the original file version remains.
   if (Object.hasOwn(owner, "removing") && owner.removing === true) {
     const current = await store.stat(path)
     if (current?.type === "file" && (!Object.hasOwn(owner, "revision") || !owner.revision || !current.revision)) {
@@ -111,7 +107,6 @@ export async function readWorkspaceFileOwner(store: WorkspaceStore, path: string
 
 export async function removeWorkspaceFileOwner(store: WorkspaceStore, path: string): Promise<void> {
   const owners = volatileFileOwners(store)
-  // Do not revive an owner if retiring its durable checkpoint fails.
   owners.set(fileOwnerMetaKey(path), null)
   if (store.getMeta && store.setMeta) {
     await store.setMeta(fileOwnerMetaKey(path), null)
@@ -119,11 +114,8 @@ export async function removeWorkspaceFileOwner(store: WorkspaceStore, path: stri
   }
 }
 
-// Call inside the Store mutation queue after validating ownership.
 async function markWorkspaceFileRemoval(store: WorkspaceStore, path: string): Promise<void> {
   const owner = await readWorkspaceFileOwner(store, path)
-  // Persist retry evidence before retiring the active owner. Recovery never needs
-  // a provider read or metadata write while the provider is unavailable.
   if (owner) {
     const revision = (await store.stat(path))?.revision
     const removal: OwnerRecord = { ...owner, removing: true }
@@ -132,7 +124,6 @@ async function markWorkspaceFileRemoval(store: WorkspaceStore, path: string): Pr
   }
 }
 
-// Call inside the Store mutation queue after validating ownership.
 export async function removeWorkspaceOwnedFile(store: WorkspaceStore, path: string): Promise<void> {
   await markWorkspaceFileRemoval(store, path)
   await store.rm(path, { force: true })
@@ -164,7 +155,6 @@ export async function writeWorkspaceOwnedFiles(store: WorkspaceStore, files: rea
   }
 }
 
-// Call inside the Store mutation queue so rollback cannot undo another Source write.
 export async function withWorkspaceFileCheckpoint<T>(store: WorkspaceStore, path: string, write: () => Promise<T>, checkpoint: (result: T) => Promise<void>, rollbackCheckpoint?: () => Promise<void>): Promise<T> {
   const previous = (await store.stat(path))?.type === "file" ? await store.readFile(path) : undefined
   const owner = await readWorkspaceFileOwner(store, path)
@@ -178,8 +168,6 @@ export async function withWorkspaceFileCheckpoint<T>(store: WorkspaceStore, path
       try {
         if (previous) {
           try {
-            // Bind the failed owner's cleanup to its revision, even when restoring
-            // another owner. Marker persistence must not prevent byte restoration.
             await markWorkspaceFileRemoval(store, path)
           }
           finally {
@@ -204,8 +192,6 @@ export async function withWorkspaceFileCheckpoint<T>(store: WorkspaceStore, path
       }
       throw error
     }
-    // The output and ownership checkpoint have settled. If publishing completion
-    // fails, preserve that output: the completion write may already have committed.
     await commitWorkspaceFileCheckpoint(store, path, token)
     return result
   }

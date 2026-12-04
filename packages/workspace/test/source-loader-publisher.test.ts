@@ -109,7 +109,6 @@ function stubGitHubSource(files: Record<string, string>, options: StubGitHubSour
       return new Response(createTarGz(files))
     }
 
-    // The API tarball redirects to a signed codeload URL. Its rate limit is the API limit.
     const tarball = requestUrl.match(/^https:\/\/api\.github\.com\/repos\/(?<repo>[^/]+\/[^/]+)\/tarball\/(?<ref>.+)$/)?.groups
     if (tarball && apiStatus === 200) {
       return new Response(null, { headers: { location: `https://codeload.github.com/${tarball.repo}/legacy.tar.gz/${tarball.ref}?token=signed` }, status: 302 })
@@ -159,7 +158,6 @@ function requestAuthorization(init: RequestInit | undefined) {
   return new Headers(init?.headers).get("authorization") ?? undefined
 }
 
-/** The first archive request: the authenticated API tarball or the anonymous codeload download. Not the signed redirect. */
 function isArchiveRequest(url: unknown) {
   return /\/tarball\/|^https:\/\/codeload\.github\.com\/[^/]+\/[^/]+\/tar\.gz\//.test(String(url))
 }
@@ -1844,7 +1842,6 @@ describe("sources and loaders", () => {
 
   it("leaves a cached GitHub Source to the deployed app when the build has no token", async () => {
     stubGitHubSource({}, 404)
-    // The config module loads outside the `node:child_process` mock, so hide the real `gh` from it.
     vi.stubEnv("PATH", "")
     try {
       await syncCachedGitHubWorkspace("github({ cache: { maxAge: 3600 }, repo: 'acme/forecasting-engine' })")
@@ -1974,7 +1971,6 @@ describe("sources and loaders", () => {
     ))
     const first = await modified()
 
-    // A running dev server rebuilds when one of these files is written, even with the same bytes.
     await new Promise(resolve => setTimeout(resolve, 20))
     await writeWorkspaceAssetsRegistry(registryFile, [await collectWorkspaceStoreAssetBundle("docs", store)])
     expect(await modified()).toEqual(first)

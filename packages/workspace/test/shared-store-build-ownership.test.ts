@@ -319,7 +319,6 @@ it.each([
   const stat = store.stat.bind(store)
   store.stat = async (path) => {
     const result = await stat(path)
-    // Yield like an asynchronous provider so both syncs can read before either claims.
     await setImmediate()
     return result
   }
@@ -410,7 +409,6 @@ it.each(["memory", "filesystem"])("retains build metadata when %s directory remo
       raced = true
       await store.writeFile(`${path}/user.md`, { path: `${path}/user.md`, content: "user" })
       if (provider === "filesystem") throw Object.assign(new Error("directory became non-empty"), { code: "ENOTEMPTY" })
-      // The memory case exercises the real provider error.
     }
     await remove(path)
   }

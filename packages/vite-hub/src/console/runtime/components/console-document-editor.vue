@@ -72,29 +72,14 @@ import type { ConsoleLocalVersion, ConsolePreviewView, ConsolePreviewViewport } 
 import ConsoleConfirm from "./console-confirm.vue";
 import Icon from "./console-icon.vue";
 
-/**
- * Edits one document as a page: a large title, the fields as property rows, then the body. Drafts save on their own
- * one second after typing stops, and ⌘S saves at once. Every save sends the digest of the version the editor read, so
- * a save never overwrites a newer version: a conflict pauses saving and offers a comparison. Invalid fields come back
- * from the owner validators and show inline. JSON and YAML documents have no body, so the property rows are the page.
- * A singleton, such as site settings, has no list: it starts from its defaults before its first save.
- */
 const props = defineProps<{
   changes: number;
   client: ConsoleDocumentsClient;
   collection: ConsoleDocumentCollection;
-  /** Undefined for a new document. */
   documentId?: string;
-  /**
-   * The translation to edit, in a collection with locales. Undefined for the source locale. `client` reads and writes
-   * this locale. A translation has no live room, edit lease, Local only mode, preview, or schedule yet.
-   */
   locale?: string;
-  /** Where Back leads instead of the collection list, such as the Settings page for a singleton. */
   parent?: { label: string, to: RouteLocationRaw };
-  /** Reads the source locale of a translation, to show it before Mark as up to date records it as the source. */
   sourceClient?: ConsoleDocumentsClient;
-  /** What the project lacks, such as a runner for scheduled publishes. */
   setup?: ConsoleDocumentSetup;
 }>();
 
@@ -105,7 +90,6 @@ interface Version {
   data: Record<string, unknown>;
 }
 
-/** How long typing must pause before the draft saves. */
 const autosaveDelay = 1_000;
 
 const route = useRoute();
@@ -116,17 +100,13 @@ const single = computed(() => props.collection.kind === "singleton");
 const hasBody = computed(() => consoleDocumentHasBody(props.collection));
 const fields = computed(() => describeConsoleSchemaFields(props.collection.schema));
 const noun = computed(() => consoleSingularLabel(props.collection));
-// A singleton is named by its label, so every field, a `title` too, is a property row.
 const titleField = computed(() => (single.value ? undefined : fields.value.find(field => field.name === props.collection.titleField && field.kind === "string")));
-// A `seo()` field gets its own group of rows, with counters and previews, under the other properties.
 const seoField = computed(() => consoleSeoField(props.collection.schema));
 
 const loading = ref(!creating.value);
 const loadError = ref<unknown>();
-/** The version the editor read: the last loaded or saved document. Null for a new or deleted document. */
 const base = ref<ConsoleDocument | null>(null);
 const state = ref<ConsoleDocumentState | undefined>();
-/** The scheduled publish of this document, as the owner reported it on load. */
 const schedule = ref<ConsoleDocumentSchedule | undefined>();
 const scheduleOpen = ref(false);
 const scheduleDate = shallowRef<CalendarDate>();
@@ -138,12 +118,9 @@ const newId = ref("");
 const idEdited = ref(false);
 const saving = ref(false);
 const publishing = ref(false);
-/** When this editor last saved, for `Saved 3s ago`. */
 const savedAt = ref<string>();
-/** Why the last save failed, when the failure is not a field issue or a conflict. */
 const saveError = ref<string>();
 const fieldErrors = ref<Record<string, string[]>>({});
-/** A save that met a newer version. Saving stays paused until someone resolves it. */
 const conflict = ref<{ mine: Version, theirs: ConsoleDocument | null }>();
 const conflictOpen = ref(false);
 const deleteOpen = ref(false);
@@ -154,30 +131,21 @@ const revisionsCursor = ref<string>();
 const revisionsLoading = ref(false);
 const revisionsError = ref<unknown>();
 const revisionsLoadedAt = ref(Date.now());
-/** A revision as stored, next to the saved draft. Stored files show even when they no longer validate. */
 const preview = ref<{ current: ConsoleRawDocument | null, document: ConsoleRawDocument | null, revision: ConsoleDocumentRevision }>();
 const previewLoading = ref(false);
 const restoring = ref(false);
-/**
- * The version on the site, when it changed after this draft started from it. `published` is its digest, or null when the
- * site deleted it. In Local only, `shared` is the shared draft that Publish shared draft reviewed and compares instead.
- */
 const siteConflict = ref<{ site: ConsoleDocument | null, published: string | null, shared?: ConsoleDocument }>();
 const siteConflictOpen = ref(false);
 const siteConflictLoading = ref(false);
 const siteConflictError = ref<string>();
-/** The reviewed shared draft that the open comparison is for, kept while the site read fails so Retry compares it again. */
 const siteConflictShared = ref<ConsoleDocument>();
 const resolvingSite = ref(false);
 const bodyEditor = ref<InstanceType<typeof ConsoleMarkdownEditor>>();
 const titleInput = ref<HTMLTextAreaElement>();
-/** Rich edits the page; Source shows the stored file, with the body editable as Markdown. */
 const mode = ref<"rich" | "source">("rich");
-/** The stored file of the draft, for Source. */
 const storedFile = ref<string>();
 const outline = ref<Array<{ id: string, level: number, pos: number, text: string }>>([]);
 let mounted = true;
-/** `changed` events this editor sent. The section echoes them back through `changes`, which must not reload the page. */
 let ownChanges = 0;
 let autosaveTimer: ReturnType<typeof setTimeout> | undefined;
 let saveQueued = false;
@@ -185,25 +153,16 @@ let saveQueued = false;
 const canWrite = computed(() => props.collection.access.write);
 const canPublish = computed(() => props.collection.access.publish);
 
-/** The source locale, the first one, in a collection with locales. */
 const sourceLocale = computed(() => props.collection.locales?.[0]);
-/**
- * The source locale version that a locale without a translation opens with. The editor shows it, and the first edit
- * saves the translation.
- */
 const untranslated = ref<Version>();
-/** The source digest of `untranslated`. The first save records it, so the translation names the version it shows. */
 const untranslatedSource = ref<string>();
-/** The state of each translation, by locale, from the last read or save. */
 const translations = ref<Record<string, ConsoleDocumentTranslationState>>();
-/** The locales to switch between, source locale first, each with the state of its translation. A new document starts in the source locale. */
 const localeOptions = computed(() => (creating.value ? [] : props.collection.locales ?? []).map((locale) => {
   const source = locale === sourceLocale.value;
   const state = source ? undefined : translations.value?.[locale];
   const label = source ? "Source" : state ? consoleTranslationLabel(state) : undefined;
   return { active: locale === (props.locale ?? sourceLocale.value), locale, state, hint: label ? `${consoleLocaleName(locale)} · ${label}` : consoleLocaleName(locale) };
 }));
-/** Not translated yet, or the source changed after the translation: one line above the page, with a way to the source. */
 const translationNote = computed(() => {
   if (!props.locale || !sourceLocale.value || loading.value) return undefined;
   const source = consoleLocaleName(sourceLocale.value);
@@ -215,13 +174,8 @@ const translationNote = computed(() => {
   if (stale.value) return `Out of date · The ${source} version changed after this translation was made.`;
   return undefined;
 });
-/** A saved translation whose source changed after it was made. */
 const stale = computed(() => Boolean(props.locale && base.value && translations.value?.[props.locale] === "stale"));
 
-/**
- * Mark as up to date: the dialog shows the current source version, and confirming saves the translation with that
- * version as its source. A normal save keeps the source version that the translation records.
- */
 const markOpen = ref(false);
 const markSource = ref<ConsoleDocument | null>();
 const markError = ref<string>();
@@ -249,7 +203,6 @@ async function markCurrent(): Promise<void> {
     markOpen.value = false;
     return;
   }
-  // The source changed again after the dialog read it: the translation stays out of date, so show the newer source.
   if (stale.value) await openMarkCurrent(true);
   else markOpen.value = false;
 }
@@ -261,30 +214,18 @@ function localeRoute(locale: string) {
   return { query };
 }
 
-/**
- * Collaborative or Local only. Collaborative edits save to the shared draft, in the live room where Content installs
- * it. Local-only edits stay in this tab: they never save, never reach the room, and survive a reload. Apply saves
- * them over the shared draft they started from, and Discard drops them. Publish always publishes the shared draft.
- */
 const editing = ref<"shared" | "local">("shared");
 const local = computed(() => editing.value === "local");
-/** The shared draft digest that the local edits started from, and the version they started as. */
 const localBase = ref<string | null>(null);
 const localStart = ref<ConsoleLocalVersion>();
 const localStorageFailed = ref(false);
 const localExitOpen = ref(false);
 const applyingLocal = ref(false);
-/** A shared draft newer than the one the local edits started from, met while applying them. */
-/**
- * What a refused Apply found: the newer shared draft, null when the shared draft is gone, or why it could not be read.
- * A failed read is not a deletion, so it never offers to create the draft again.
- */
 const localConflict = ref<{ theirs: ConsoleDocument | null } | { failed: string }>();
 const readingConflict = ref(false);
 const sharedPublishOpen = ref(false);
 const sharedPublish = ref<{ draft: ConsoleDocument | null, site: ConsoleDocument | null }>();
 const sharedPublishLoading = ref(false);
-// Local only stores the source locale version of a document, so a translation does not read it.
 if (!creating.value && props.documentId !== undefined && canWrite.value && !props.locale) {
   const stored = readConsoleLocalDraft(window.sessionStorage, props.collection.name, props.documentId);
   if (stored) {
@@ -295,34 +236,21 @@ if (!creating.value && props.documentId !== undefined && canWrite.value && !prop
   }
 }
 
-/**
- * Presence and the edit lease. The first edit claims the lease while keystrokes stay on screen; saving waits for the
- * answer. Another tab that holds it makes this one read-only until the user takes over.
- */
 const session = useConsoleDocumentPresence({
   client: props.client,
   collection: props.collection.name,
   documentId: () => (creating.value ? undefined : props.documentId),
-  // Local-only edits need no lease, so a holder opens no dialog for them.
   canWrite: () => canWrite.value && !local.value,
-  // While this page joins or edits in the live room, the room holds the lease for it.
   live: () => Boolean(liveRoom.value),
   onDigest: onRemoteDigest,
 });
 const leaseMode = session.mode;
 const { dialogOpen: leaseDialogOpen, holder: leaseHolder, others: sessionOthers, presence: sessionPresence, unreachable: sessionUnreachable } = session;
 
-/**
- * Live co-editing. Where Content installs it, a saved Markdown document opens its Realtime room: fields and body sync as
- * people type, carets and focused fields show who is where, and the room saves the draft and holds the edit lease for
- * everyone in it. The page edits alone, with the lease, when the codec cannot keep the body or the room does not answer.
- */
-// The Realtime room opens a WebSocket on the app origin with the app session, so a Console on another origin edits alone.
 const remote = isRemoteProject();
 const liveDefinition = remote ? undefined : consoleLiveDefinition(props.setup);
 const liveFallback = ref<"document" | "unreachable">();
 const liveRoom = computed(() => {
-  // The room of a document holds its source locale version.
   if (!liveDefinition || !hasBody.value || creating.value || liveFallback.value || local.value || props.documentId === undefined || props.locale) return undefined;
   return single.value ? props.collection.name : `${props.collection.name}/${props.documentId}`;
 });
@@ -334,12 +262,9 @@ const live = liveDefinition
       onReset: onLiveReset,
     })
   : undefined;
-/** This tab edits through the live room now. */
 const liveActive = computed(() => Boolean(live?.ready.value && liveRoom.value));
 const liveOthers = computed<ConsoleLivePerson[]>(() => (liveActive.value ? live?.others.value ?? [] : []));
-/** The room connection. A drop shorter than the delay of `ConnectionStatus` still reads as Live. */
 const liveStatus = computed(() => live?.status.value ?? "connecting");
-/** The room document, provider, and identity for the body editor. A reset mounts the editor again for the new room. */
 const liveBinding = computed(() => {
   const document = live?.document.value;
   const provider = live?.provider.value;
@@ -347,7 +272,6 @@ const liveBinding = computed(() => {
   return liveActive.value && document && provider && user ? markRaw({ document, provider, user }) : undefined;
 });
 const liveEpoch = ref(0);
-/** Live editing is installed but this page edits alone: say so where it matters, when someone else is here. */
 const liveUnavailableReason = computed(() => {
   if (!hasBody.value || creating.value) return undefined;
   const live = props.setup?.live;
@@ -356,17 +280,13 @@ const liveUnavailableReason = computed(() => {
   if (liveFallback.value === "unreachable") return "The live session did not answer. Saves still refuse to overwrite a newer version.";
   return undefined;
 });
-/** Edits a reset dropped, for "Copy your unsaved edits". */
 const liveUnsaved = ref<{ body: string, fields: Record<string, unknown> }>();
-/** Until when a reset comes from this tab's own restore, which needs no notice. */
 let ownResetUntil = 0;
 
 if (live) {
-  // A body the codec cannot keep opens read-only in the room: edit it alone, in Source, under the single-editor lease.
   watch(live.readOnlyReason, (reason) => {
     if (reason === "document") liveFallback.value = "document";
   });
-  // A room that does not answer within a few seconds leaves the page to one editor at a time.
   let joinTimer: ReturnType<typeof setTimeout> | undefined;
   watch(liveRoom, (room) => {
     clearTimeout(joinTimer);
@@ -376,13 +296,11 @@ if (live) {
   }, { immediate: true });
   onBeforeUnmount(() => clearTimeout(joinTimer));
   watch(live.document, () => liveEpoch.value++);
-  // Room fields show in the property rows; the draft watcher writes local edits back, field by field.
   watch(() => live.fields.value, (fields) => {
     if (!fields || !liveActive.value) return;
     if (stableConsoleJSON(compact(fields)) === stableConsoleJSON(compact(draft.value.data))) return;
     draft.value = { ...draft.value, data: clone(fields) };
   });
-  // Each room save: the time, the field issues, the History list, and the state of the document.
   watch(() => live.saveStatus.value?.savedAt, (at, before) => {
     if (!at || at === before || !liveActive.value) return;
     savedAt.value = at;
@@ -398,7 +316,6 @@ if (live) {
   });
 }
 
-/** The stored copy changed outside the room, such as an Agent save or a restore. The room reloaded it. */
 function onLiveReset(reset: ConsoleLiveReset): void {
   if (Date.now() < ownResetUntil || reset.reason !== "source-changed") return;
   const what = single.value ? "page" : noun.value.toLowerCase();
@@ -412,7 +329,6 @@ function onLiveReset(reset: ConsoleLiveReset): void {
 
 const clipboard = useCopy();
 
-// The toast action and the menu items have no button to show the check, so a toast confirms the copy.
 async function copyLiveUnsaved(): Promise<void> {
   const unsaved = liveUnsaved.value;
   if (!unsaved) return;
@@ -420,7 +336,6 @@ async function copyLiveUnsaved(): Promise<void> {
   else toast.error("Couldn't copy. Select the text and copy it.");
 }
 
-/** The field a focused element edits: the top-level field of its property row, or the title. */
 function focusedField(target: EventTarget | null): string | undefined {
   const row = target instanceof Element ? target.closest("[data-vitehub-field]") : null;
   const control = row?.getAttribute("data-vitehub-field") ?? (target instanceof Element ? target.id : "");
@@ -442,7 +357,6 @@ function onFieldBlur(event: FocusEvent): void {
   if (liveActive.value) live?.focus(undefined);
 }
 
-/** Who else focuses each field, keyed by the id of its control, for avatars on the property rows. */
 const fieldPeople = computed(() => {
   const byControl: Record<string, ConsoleLivePerson[]> = {};
   for (const person of liveOthers.value) {
@@ -452,10 +366,7 @@ const fieldPeople = computed(() => {
   return byControl;
 });
 provide("vitehubFieldPeople", fieldPeople);
-/** Sessions are on, but this tab cannot check them: a failed request, or an owner without the sessions table. */
-// A translation takes no edit lease, so it has nothing to check.
 const sessionsUnchecked = computed(() => !creating.value && !props.locale && (sessionUnreachable.value || sessionPresence.value?.available === false));
-/** The one line under the header that says who holds the lease and what this tab can do about it. */
 const leaseBanner = computed<{ icon: string, text: string } | undefined>(() => {
   if (!canWrite.value || creating.value || local.value) return;
   const name = holderName.value;
@@ -476,55 +387,38 @@ const holderName = computed(() => {
   return session.ownOtherTab.value ? "You" : holder?.user.name ?? "Someone";
 });
 const holderLive = computed(() => session.holder.value?.kind === "live");
-/** In Local only, who holds the lease that Apply needs, while another tab edits the shared draft. */
 const localLeaseHolder = computed(() => {
   const holder = sessionPresence.value?.holder;
   if (!local.value || !holder || holder.self || holder.kind === "live" || leaseMode.value === "editing") return;
   const name = holder.user.id === sessionPresence.value?.user?.id ? "You" : holder.user.name;
   return name === "You" ? "Your other tab is editing the shared draft." : `${name} is editing the shared draft.`;
 });
-/** Saves another tab refused while it held the lease. Their edits stay on screen. */
 const refusedEdits = ref(0);
-/** Whether this tab may change the document now: write access, and no other tab holds the lease. */
 const editable = computed(() => canWrite.value && (local.value || creating.value || leaseMode.value === "free" || leaseMode.value === "editing"));
 const leaseCompareOpen = ref(false);
 const leaseCompare = ref<{ mine: Version, theirs: ConsoleDocument | null }>();
-// A collection with several globs offers a folder for each. The id starts with the folder below the one that all globs share.
 const folders = computed(() => consoleDocumentFolders(props.collection));
 const folderIndex = ref(0);
 const folderPrefix = computed(() => folders.value[folderIndex.value]?.prefix ?? "");
 const id = computed(() => (creating.value ? (newId.value.trim() ? `${folderPrefix.value}${newId.value.trim()}` : "") : props.documentId!));
 const savedVersion = computed<Version>(() => (base.value ? { body: base.value.body, data: base.value.data } : untranslated.value ?? { body: "", data: consoleSchemaDefaults(props.collection.schema) }));
 const dirty = computed(() => {
-  // The live room saves on its own, and local-only edits never save: nothing waits on this tab.
   if (liveActive.value || local.value) return false;
   if (creating.value) return Boolean(newId.value.trim()) || stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(compact(savedVersion.value.data)) || Boolean(draft.value.body.trim());
-  // A translation that does not exist yet is dirty once it differs from the source version it opened with.
   if (!base.value && untranslated.value) return draft.value.body.trimEnd() !== untranslated.value.body.trimEnd() || stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(compact(untranslated.value.data));
-  // A singleton that does not exist yet is dirty once it differs from its defaults.
   if (!base.value) return single.value && state.value !== "deleted" && stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(compact(savedVersion.value.data));
-  // The editor writes canonical Markdown, which can drop a trailing newline that the stored file has.
   return draft.value.body.trimEnd() !== base.value.body.trimEnd() || dataDirty.value;
 });
-/**
- * The shared draft that the local edits started from is gone, such as when another editor deleted it. The local edits
- * stay on screen with Copy, Apply, and Discard: Apply compares before it creates the document again.
- */
 const sharedGone = computed(() => local.value && !loading.value && !base.value && !loadError.value);
-/** Local-only edits differ from the version they started as. */
 const localChanged = computed(() => {
   const start = localStart.value;
   if (!local.value || !start) return false;
   return draft.value.body.trimEnd() !== start.body.trimEnd() || stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(compact(start.data));
 });
-/** Someone saved the shared draft after the local edits started from it. Apply then asks before overwriting. */
 const sharedMoved = computed(() => local.value && !loading.value && Boolean(base.value) && base.value!.digest !== localBase.value);
 const dataDirty = computed(() => Boolean(base.value) && stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(compact(base.value!.data)));
-// Local-only edits keep the editor open when the shared draft is gone, so they are never hidden behind these states.
 const deleted = computed(() => !creating.value && !loading.value && !base.value && !local.value && state.value === "deleted");
-// A singleton that was never saved opens with its defaults instead.
 const missing = computed(() => !single.value && !creating.value && !loading.value && !base.value && !untranslated.value && !local.value && !loadError.value && state.value !== "deleted");
-// Local-only edits do not need a shared save, but removing the iframe still needs the page tools' exit guard.
 watch(() => dirty.value || localChanged.value || sharedGone.value, value => {
   if (window.parent !== window) window.parent.postMessage({ type: "vitehub:dirty", dirty: value }, location.origin);
 }, { immediate: true });
@@ -532,26 +426,19 @@ onBeforeUnmount(() => {
   if (window.parent !== window) window.parent.postMessage({ type: "vitehub:dirty", dirty: false }, location.origin);
 });
 
-// Without a shared draft, Local only has nothing to publish: Apply or Discard the local edits first.
 const publishable = computed(() => canPublish.value && !creating.value && !sharedGone.value && (dirty.value || state.value === "draft" || state.value === "changed" || state.value === "deleted"));
 const title = computed(() => {
   if (single.value) return props.collection.label;
   const value = titleField.value ? draft.value.data[titleField.value.name] : undefined;
   return String(value) === value && value.trim() ? value : creating.value ? `New ${noun.value.toLowerCase()}` : props.documentId!;
 });
-// The stored file name, such as `hello.md` or `settings.json`, for history and conflict comparisons.
 const fileExtension = computed(() => /\.[\w-]+$/.exec(props.collection.path)?.[0] ?? ".md");
 const fileName = computed(() => base.value?.path.split("/").pop() ?? `${id.value}${fileExtension.value}`);
 const errorCount = computed(() => Object.values(fieldErrors.value).reduce((count, messages) => count + messages.length, 0));
 const idError = computed(() => (creating.value && newId.value && !isConsoleDocumentId(newId.value.trim()) ? "Id can use letters, numbers, dashes, and slashes, such as hello-world or 2026/launch." : fieldErrors.value[""]?.join(" ")));
-/**
- * Drafts save on their own once they exist. A new document waits for Create, since its id names the file. A singleton
- * has a fixed file, so its first edit creates it.
- */
 const autosaves = computed(() => !liveActive.value && !local.value && canWrite.value && !creating.value && (Boolean(base.value) || Boolean(untranslated.value) || (single.value && state.value !== "deleted")) && !conflict.value && !publishing.value && !restoring.value && session.mayWrite.value);
 const sourceParts = computed(() => (storedFile.value === undefined ? undefined : splitConsoleFrontmatter(storedFile.value)));
 
-// "Saving…" shows only when a save takes longer than 200ms, then stays at least 400ms, so fast saves do not flicker.
 const savingVisible = ref(false);
 let savingShowTimer: ReturnType<typeof setTimeout> | undefined;
 let savingHideTimer: ReturnType<typeof setTimeout> | undefined;
@@ -570,10 +457,6 @@ watch(saving, (value) => {
 });
 
 type HeaderAction = "conflict" | "fields" | "retry" | "site";
-/**
- * One status for the header. Problems come first and each one is a button that leads to the fix. Pending edits keep
- * the last save time: they save within a second, so the header does not flicker while someone types.
- */
 const headerStatus = computed<{ action?: HeaderAction, label: string, pending?: boolean, savedAt?: string, tone: "error" | "neutral" | "success" | "warning" } | undefined>(() => {
   if (publishing.value) return { label: "Publishing…", pending: true, tone: "neutral" };
   if (applyingLocal.value) return { label: "Applying…", pending: true, tone: "neutral" };
@@ -618,7 +501,6 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value));
 }
 
-/** Back leads to the parent page, or to the collection list. A singleton has no list. */
 const back = computed(() => props.parent ?? (single.value ? undefined : { label: props.collection.label, to: listRoute() }));
 
 function listRoute() {
@@ -629,7 +511,6 @@ function documentRoute(documentId: string) {
   return { name: route.name ?? undefined, params: { collection: props.collection.name, document: documentId.split("/") }, query: {} };
 }
 
-/** Digests this editor already showed. A presence answer that crossed a save names an older one and is ignored. */
 const seenDigests = new Set<string>();
 
 function accept(document: ConsoleDocument): void {
@@ -643,10 +524,6 @@ function accept(document: ConsoleDocument): void {
   showSavedIssues(document);
 }
 
-/**
- * A draft saved in progress comes back with its field issues. They show inline like any other issue, autosave keeps
- * going, and Publish waits until they are fixed.
- */
 function showSavedIssues(document: ConsoleDocument): void {
   if (!document.issues?.length) {
     fieldErrors.value = {};
@@ -657,7 +534,6 @@ function showSavedIssues(document: ConsoleDocument): void {
   errorBody = document.body;
 }
 
-/** A locale fallback is source content, not a stored translation to compare or overwrite. */
 async function readStoredDocument(documentId: string, ref?: "draft" | "published"): Promise<ConsoleDocument | null> {
   const document = await props.client.get(props.collection.name, documentId, ref);
   return document?.fallback ? null : document;
@@ -673,20 +549,15 @@ async function load(): Promise<void> {
       openUntranslated(document);
       return;
     }
-    // In a live room the fields and body come from the room, and local-only edits stay on screen. Only the stored
-    // version and its state come from here.
     if (document && (liveActive.value || local.value)) {
       takeState(document);
       return;
     }
-    // Someone typed while the document loaded: keep their edits and the version they started from.
     if (document && base.value && dirty.value) return;
     if (document) accept(document);
     else {
       base.value = null;
-      // Local-only edits stay on screen and in storage when the shared draft is gone, such as a deleted singleton.
       if (single.value && !local.value) draft.value = { body: "", data: consoleSchemaDefaults(props.collection.schema) };
-      // A document removed from the draft is still listed as deleted while it stays published.
       const listed = await props.client.list(props.collection.name, { filter: { id: props.documentId! }, limit: 1, state: "deleted" });
       state.value = listed.items[0]?.state;
       schedule.value = listed.items[0]?.schedule;
@@ -701,10 +572,6 @@ async function load(): Promise<void> {
   }
 }
 
-/**
- * A locale without a translation: the editor opens the source version that the read fell back to, and the first save
- * creates the translation. A translation deleted on the draft but still published shows as deleted instead.
- */
 function openUntranslated(document: ConsoleDocument): void {
   base.value = null;
   state.value = document.state;
@@ -715,16 +582,13 @@ function openUntranslated(document: ConsoleDocument): void {
     untranslatedSource.value = undefined;
     return;
   }
-  // Someone typed while the page loaded: keep their edits and the source version they translate.
   if (untranslated.value && dirty.value) return;
   untranslated.value = { body: document.body, data: clone(document.data) };
   untranslatedSource.value = document.source?.digest;
   draft.value = { body: document.body, data: clone(document.data) };
 }
 
-/** The stored version, its state, and its schedule, without the fields and body on screen. */
 function takeState(document: ConsoleDocument): void {
-  // Without a translation, the read is the source version, which is not this locale's stored version.
   if (document.fallback) return;
   seenDigests.add(document.digest);
   translations.value = document.translations;
@@ -733,10 +597,6 @@ function takeState(document: ConsoleDocument): void {
   schedule.value = document.schedule;
 }
 
-/**
- * Reads the shared draft again under local-only edits, such as after someone saved or deleted it. Unlike `load()`, it
- * keeps the editor mounted, so the keystrokes that the body editor has not written yet stay.
- */
 async function refreshShared(): Promise<void> {
   if (creating.value || props.documentId === undefined) return;
   try {
@@ -750,7 +610,6 @@ async function refreshShared(): Promise<void> {
   }
 }
 
-/** Reads the stored version again after a room save, so Publish names the digest the room saved. */
 async function refreshState(): Promise<void> {
   if (creating.value) return;
   try {
@@ -762,10 +621,8 @@ async function refreshState(): Promise<void> {
   }
 }
 
-/** The draft digest that the last room save of this tab stored. A read after it can already show a newer draft. */
 let roomSaved: string | null = null;
 
-/** Saves the live room now, such as for ⌘S or before Publish. Resolves whether the stored version is current. */
 async function saveLive(): Promise<boolean> {
   if (!live) return false;
   saving.value = true;
@@ -785,7 +642,6 @@ async function saveLive(): Promise<boolean> {
   }
 }
 
-/** Focuses the first invalid field, in page order. */
 async function focusFirstInvalid(): Promise<void> {
   await nextTick();
   const target = document.querySelector<HTMLElement>(".vitehub-document-editor [aria-invalid='true']");
@@ -793,9 +649,7 @@ async function focusFirstInvalid(): Promise<void> {
   target?.scrollIntoView({ block: "center", behavior: "instant" });
 }
 
-// Each field keeps its server issue until someone changes that field.
 let errorSnapshot: Record<string, string> = {};
-/** The body when the owner validators last rejected the draft. Autosave retries once the body or a field changes. */
 let errorBody = "";
 watch(newId, (value) => {
   if (fieldErrors.value[""] && isConsoleDocumentId(value.trim())) {
@@ -813,17 +667,12 @@ watch(() => draft.value.data, (data) => {
   if (Object.keys(next).length !== Object.keys(fieldErrors.value).length) fieldErrors.value = next;
 }, { deep: true });
 
-/**
- * Saves the draft. An autosave never moves focus or opens a dialog: invalid fields and conflicts show in the header
- * and inline, and saving pauses until the next edit or until someone resolves the conflict.
- */
 async function save(options: { auto?: boolean, ifDigest?: string | null, sourceDigest?: string } = {}): Promise<void> {
   if (!canWrite.value) return;
   if (liveActive.value) {
     await saveLive();
     return;
   }
-  // ⌘S during a save, such as an autosave in flight, saves again right after it.
   if (saving.value) {
     if (!options.auto) saveQueued = true;
     return;
@@ -836,13 +685,11 @@ async function save(options: { auto?: boolean, ifDigest?: string | null, sourceD
     await focusFirstInvalid();
     return;
   }
-  // The first save of this tab waits for the lease. A refused claim opens the dialog and keeps the edits on screen.
   if (!creating.value && !session.mayWrite.value && !(await session.claim())) return;
   saving.value = true;
   const failedBefore = Boolean(saveError.value);
   saveError.value = undefined;
   const sent: Version = { body: draft.value.body, data: compact(draft.value.data) };
-  // A new translation records the source version it opened with. An existing one keeps its own, unless marked up to date.
   const sourceDigest = options.sourceDigest ?? (untranslated.value ? untranslatedSource.value : undefined);
   try {
     const saved = await props.client.save(props.collection.name, id.value, {
@@ -854,7 +701,6 @@ async function save(options: { auto?: boolean, ifDigest?: string | null, sourceD
     refusedEdits.value = 0;
     conflict.value = undefined;
     conflictOpen.value = false;
-    // Keep edits made while the save was running.
     const editedDuringSave = draft.value.body !== sent.body || stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(sent.data);
     seenDigests.add(saved.digest);
     base.value = saved;
@@ -865,12 +711,10 @@ async function save(options: { auto?: boolean, ifDigest?: string | null, sourceD
     showSavedIssues(saved);
     savedAt.value = new Date().toISOString();
     notifyChanged();
-    // A pending schedule publishes the draft it reviewed. This save moved the draft, so that run will publish nothing.
     if (schedule.value?.status === "pending" && scheduleWarned !== schedule.value.id) {
       scheduleWarned = schedule.value.id;
       toast.show({ title: "Draft changed after scheduling. Cancel the schedule and schedule again to publish this version." });
     }
-    // The saved document opens at its own route. The history state tells the new editor when it saved.
     if (creating.value) await router.replace({ ...documentRoute(saved.id), state: { vitehubDocumentSavedAt: savedAt.value } });
     if (revisions.value.length || historyOpen.value || panel.value === "history") void loadRevisions();
     if (mode.value === "source") void loadStoredFile();
@@ -878,7 +722,6 @@ async function save(options: { auto?: boolean, ifDigest?: string | null, sourceD
   catch (error) {
     const issues = consoleFieldIssues(error);
     if (consoleLeaseHolder(error)) {
-      // Another tab took the lease. The banner says who, keeps the edits, and offers Copy and Take back.
       refusedEdits.value++;
       await session.refresh();
       if (leaseMode.value === "free" || leaseMode.value === "editing") leaseMode.value = "taken";
@@ -900,7 +743,6 @@ async function save(options: { auto?: boolean, ifDigest?: string | null, sourceD
     }
     else {
       saveError.value = consoleErrorMessage(error, "The request failed.");
-      // One toast per failure streak, so an autosave that keeps failing does not stack toasts.
       if (!options.auto || !failedBefore) toast.error("Couldn't save. Try again.", { label: "Retry", onClick: () => save() });
     }
   }
@@ -911,15 +753,11 @@ async function save(options: { auto?: boolean, ifDigest?: string | null, sourceD
     saveQueued = false;
     if (dirty.value) return await save();
   }
-  // Edits made during the save, or a failed autosave that someone edited past, save on the next pause.
   if (dirty.value && !saveError.value) scheduleAutosave();
 }
 
-/** The draft digest of each presence answer. A clean page reloads what another tab saved; a dirty one keeps the conflict flow. */
 function onRemoteDigest(digest: string | null): void {
-  // A live room reloads its people itself.
   if (liveActive.value) return;
-  // Local-only edits stay on screen. The stored version updates, so Apply knows the shared draft moved or is gone.
   if (local.value) {
     if (!loading.value && (base.value?.digest ?? null) !== digest) void refreshShared();
     return;
@@ -937,13 +775,11 @@ function onRemoteDigest(digest: string | null): void {
   });
 }
 
-/** Read-only from the dialog: edits typed before the claim answered are dropped. */
 function openReadOnly(): void {
   session.readOnly();
   if (dirty.value && !creating.value) draft.value = { body: savedVersion.value.body, data: clone(savedVersion.value.data) };
 }
 
-/** Takes the lease from its holder, then saves edits that waited for it. */
 async function takeOver(): Promise<void> {
   if (!(await session.takeover())) {
     toast.error("Couldn't take over. Try again.");
@@ -953,32 +789,27 @@ async function takeOver(): Promise<void> {
   if (dirty.value) await save();
 }
 
-/** Joins the live room that holds the lease, after this tab could not reach it before. */
 function joinLive(): void {
   leaseDialogOpen.value = false;
   session.resume();
   liveFallback.value = undefined;
 }
 
-/** After the holder left: read their last save, then edit on the next keystroke. */
 async function reloadAndEdit(): Promise<void> {
   session.resume();
   await load();
 }
 
-/** Compares the version the other tab saved with the one on screen. */
 async function compareWithHolder(): Promise<void> {
   const theirs = await readStoredDocument(id.value).catch(() => null);
   leaseCompare.value = { mine: { body: draft.value.body, data: compact(draft.value.data) }, theirs };
   leaseCompareOpen.value = true;
 }
 
-/** The edits another tab refused, to copy so that nothing typed is lost. */
 function unsavedText(): string {
   return hasBody.value ? draft.value.body : JSON.stringify(compact(draft.value.data), null, 2);
 }
 
-/** The local edits as the stored file would hold them: the fields as JSON, then the body. */
 function localText(): string {
   const data = JSON.stringify(compact(draft.value.data), null, 2);
   return hasBody.value ? `${data}\n\n${draft.value.body}` : data;
@@ -989,7 +820,6 @@ async function copyMenuValue(value: string, label: string): Promise<void> {
   else toast.error(`Couldn't copy the ${label.toLowerCase()}.`);
 }
 
-/** Resolves once no save is running, such as an autosave that started just before a publish. */
 function settled(): Promise<void> {
   if (!saving.value) return Promise.resolve();
   return new Promise(resolve => {
@@ -1006,7 +836,6 @@ function scheduleAutosave(): void {
   if (!autosaves.value) return;
   autosaveTimer = setTimeout(() => {
     if (!dirty.value || !autosaves.value) return;
-    // A field the owner validators rejected stays rejected until someone changes it.
     if (errorCount.value && !dataChangedSinceErrors()) return;
     void save({ auto: true });
   }, autosaveDelay);
@@ -1028,7 +857,6 @@ watch(draft, () => {
   if (!dirty.value) return;
   if (!creating.value) {
     session.input();
-    // The first edit claims the lease. Keystrokes stay on screen while the claim answers.
     if (!session.mayWrite.value && leaseMode.value === "free") void session.claim().then((held) => {
       if (held) scheduleAutosave();
     });
@@ -1039,7 +867,6 @@ watch(draft, () => {
 function keepMine(): void {
   if (!conflict.value) return;
   const theirs = conflict.value.theirs;
-  // Overwrite only the version just compared. Another save in the meantime conflicts again.
   void save({ ifDigest: theirs?.digest ?? null });
 }
 
@@ -1052,18 +879,12 @@ function useTheirs(): void {
   else void load();
 }
 
-/**
- * Publishes the draft on screen. Pending edits save first, and the publish names the digest of that save, so a save
- * from someone else in between fails the publish instead of publishing their draft unseen.
- */
 async function publish(): Promise<void> {
   if (!canPublish.value || publishing.value || errorCount.value) return;
-  // Local-only edits are not part of a publish. The person reviews the shared draft that would go live instead.
   if (local.value) {
     await openSharedPublish();
     return;
   }
-  // The site changed after this draft started from it. Publishing would erase that change, so compare first.
   if (base.value?.conflict) {
     await openSiteConflict();
     return;
@@ -1071,7 +892,6 @@ async function publish(): Promise<void> {
   clearTimeout(autosaveTimer);
   await bodyEditor.value?.commit();
   await settled();
-  // Publish exactly what the room holds now: save it, then name that digest.
   if (liveActive.value && !(await saveLive())) return;
   if (liveActive.value && errorCount.value) return;
   if (dirty.value) {
@@ -1083,7 +903,6 @@ async function publish(): Promise<void> {
   publishing.value = true;
   if (!removing) state.value = "published";
   try {
-    // Publish exactly the draft on screen. A deleted document has no draft to expect.
     const result = await props.client.publish(props.collection.name, [{ digest: base.value?.digest ?? null, id: id.value }]);
     const pullRequest = result.pullRequest;
     if (result.documents.length && pullRequest) toast.show({ action: pullRequestAction(pullRequest, result.previews, id.value), title: `Pull request #${pullRequest.number} opened. The changes go live when it merges.` });
@@ -1091,19 +910,16 @@ async function publish(): Promise<void> {
     notifyChanged();
     previewReloads.value++;
     if (removing) await router.replace(listRoute());
-    // Edits made while publishing stay on screen and save as the next draft.
     else if (!dirty.value) await load();
   }
   catch (error) {
     state.value = before;
     const issues = consoleFieldIssues(error);
     if (consolePublishedConflicts(error)) {
-      // The site changed after the draft started from it, for example in Git. Nothing was published.
       await load();
       await openSiteConflict();
     }
     else if (consolePublishMismatches(error)) {
-      // Someone saved after this editor loaded. Show their draft so it is reviewed before it is published.
       await load();
       toast.error("Someone saved a newer draft. Review it, then publish again.");
     }
@@ -1122,7 +938,6 @@ async function publish(): Promise<void> {
   if (dirty.value) scheduleAutosave();
 }
 
-/** Keeps the local-only edits in this tab's session storage, so a reload keeps them. */
 function keepLocal(): void {
   if (!local.value || !localStart.value || props.documentId === undefined) return;
   localStorageFailed.value = !writeConsoleLocalDraft(window.sessionStorage, props.collection.name, props.documentId, {
@@ -1132,10 +947,6 @@ function keepLocal(): void {
   });
 }
 
-/**
- * Edits in this tab only. Shared edits on screen save first, so the local edits start from the stored shared draft and
- * Apply can tell when someone else saved after it.
- */
 async function startLocal(): Promise<void> {
   if (local.value || !canWrite.value || creating.value || !base.value) return;
   clearTimeout(autosaveTimer);
@@ -1147,10 +958,6 @@ async function startLocal(): Promise<void> {
     await save();
     if (dirty.value || conflict.value || saveError.value) return;
   }
-  // The local edits start from the version the room saved, fields and body, and name the digest the room save returned.
-  // When someone saved or deleted the draft after the room save, the read shows their version under another digest:
-  // Apply then compares instead of overwriting it. Typing after the room took its save stays on screen as a local edit:
-  // the fields come from the room, the body from its editor.
   const saved = base.value;
   if (!saved) return;
   const savedDigest = inRoom ? roomSaved : saved.digest;
@@ -1161,14 +968,12 @@ async function startLocal(): Promise<void> {
   draft.value = onScreen;
   editing.value = "local";
   keepLocal();
-  // Local edits need no lease: report as a viewer, so other people keep editing the shared draft.
   if (leaseMode.value === "editing") {
     session.resume();
     void session.refresh();
   }
 }
 
-/** Back to Collaborative. Changed local edits, or the only copy of a deleted draft, ask before discarding. */
 async function requestShared(): Promise<void> {
   if (!local.value) return;
   await bodyEditor.value?.commit();
@@ -1193,30 +998,21 @@ function endLocal(): void {
   session.resume();
 }
 
-/** Drops the local edits and shows the shared draft again. */
 async function discardLocal(): Promise<void> {
   endLocal();
   base.value = null;
   await load();
 }
 
-/**
- * Saves the local edits over the shared draft they started from. When someone saved the shared draft since, nothing is
- * saved and the comparison opens; `ifDigest` then names the newer draft that the person compared.
- */
 async function applyLocal(ifDigest: string | null = localBase.value): Promise<void> {
   if (!local.value || applyingLocal.value || props.documentId === undefined) return;
   await bodyEditor.value?.commit();
-  // A live room holds the lease for everyone in it, so the save passes that lease; a single editor's lease still refuses it.
   const roomFor = Boolean(liveDefinition && hasBody.value && !liveFallback.value);
-  // Apply asks for the lease even after this tab opened read-only or its holder left. The server still refuses it while
-  // another tab edits, and the person then sees who and can apply again.
   if (!roomFor && !(await session.acquire())) {
     refuseLocal(() => void applyLocal(ifDigest));
     return;
   }
   applyingLocal.value = true;
-  // Typing goes on during the request. Only this version is applied; later edits stay local and in session storage.
   const sent: Version = { body: draft.value.body, data: compact(draft.value.data) };
   try {
     const saved = await props.client.save(props.collection.name, props.documentId, {
@@ -1228,7 +1024,6 @@ async function applyLocal(ifDigest: string | null = localBase.value): Promise<vo
     await bodyEditor.value?.commit();
     const editedDuringApply = draft.value.body !== sent.body || stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(sent.data);
     if (editedDuringApply) {
-      // Stay in Local only, now on top of the saved shared draft, so the newer edits are neither lost nor shared.
       takeState(saved);
       showSavedIssues(saved);
       localExitOpen.value = false;
@@ -1267,7 +1062,6 @@ async function applyLocal(ifDigest: string | null = localBase.value): Promise<vo
   }
 }
 
-/** Reads the shared draft that refused an Apply, to compare it with the local edits. The local edits and their base stay. */
 async function readLocalConflict(): Promise<void> {
   if (props.documentId === undefined) return;
   readingConflict.value = true;
@@ -1283,13 +1077,11 @@ async function readLocalConflict(): Promise<void> {
   }
 }
 
-/** Says why a save from Local only did not run, and offers to try again. The local edits stay on screen and in storage. */
 function refuseLocal(retry: () => void): void {
   const holder = localLeaseHolder.value;
   toast.error(holder ? `${holder} Your local edits stay here. Try again when they stop.` : "Couldn't get the edit lock. Your local edits stay here.", { label: "Retry", onClick: retry });
 }
 
-/** Local edits need no lease: after a save from Local only, this tab reports as a viewer again. */
 function viewLocally(): void {
   if (local.value && leaseMode.value === "editing") {
     session.resume();
@@ -1297,7 +1089,6 @@ function viewLocally(): void {
   }
 }
 
-/** Loads the shared draft and the site version, so the person sees what Publish would put live. */
 async function openSharedPublish(): Promise<void> {
   if (props.documentId === undefined) return;
   sharedPublishOpen.value = true;
@@ -1320,14 +1111,12 @@ async function openSharedPublish(): Promise<void> {
   }
 }
 
-/** The toast action after a publish opened a pull request: its signed page preview when this Console can open it, else the pull request. */
 function pullRequestAction(pullRequest: { url: string }, previews: ConsoleDocumentPublished["previews"], documentId: string | undefined) {
   const preview = consolePublishPreviewUrl(previews, documentId, remote ? undefined : window.location.origin);
   const url = preview ?? pullRequest.url;
   return { label: preview ? "Open preview" : "Open pull request", onClick: () => void window.open(url, "_blank", "noopener") };
 }
 
-/** Publishes exactly the shared draft that the dialog showed. The local edits stay in this tab. */
 async function publishShared(): Promise<void> {
   const reviewed = sharedPublish.value;
   if (!reviewed?.draft || publishing.value || props.documentId === undefined) return;
@@ -1340,7 +1129,6 @@ async function publishShared(): Promise<void> {
   try {
     const result = await props.client.publish(props.collection.name, [{ digest: reviewed.draft.digest, id: props.documentId }]);
     sharedPublishOpen.value = false;
-    // With `publish: "pr"` the store opens a pull request: nothing is live until it merges.
     const pullRequest = result.pullRequest;
     if (pullRequest) toast.show({ action: pullRequestAction(pullRequest, result.previews, props.documentId), title: `Pull request #${pullRequest.number} opened. The shared draft goes live when it merges. Your local edits are still here.` });
     else toast.show({ title: "Shared draft published. Your local edits are still here." });
@@ -1365,7 +1153,6 @@ const scheduleAt = computed(() => (scheduleDate.value ? consoleLocalScheduleTime
 const scheduleInPast = computed(() => scheduleAt.value !== undefined && Date.parse(scheduleAt.value) <= Date.now());
 const scheduleMinDate = computed(() => today(timeZone));
 const scheduleHint = computed(() => (schedule.value ? consoleDocumentScheduleHint(schedule.value, props.setup) : ""));
-// Schedule… is off when nothing would run the schedule; the menu names the fix and links to its docs.
 const publishMenu = computed(() => {
   const runner = props.setup?.schedule;
   const scheduleItem = {
@@ -1379,10 +1166,8 @@ const publishMenu = computed(() => {
     ? [[scheduleItem], [{ label: "Set up scheduling", icon: "i-lucide-book-open", to: runner.docs, target: "_blank" }]]
     : [[scheduleItem]];
 });
-// Warn once per schedule when an edit makes the scheduled publish fail.
 let scheduleWarned: string | undefined;
 
-/** Saves pending edits first, like Publish, so the schedule covers exactly the draft on screen. */
 async function openSchedule(): Promise<void> {
   if (props.setup?.schedule) return;
   clearTimeout(autosaveTimer);
@@ -1393,12 +1178,10 @@ async function openSchedule(): Promise<void> {
     await save();
     if (dirty.value || conflict.value || errorCount.value || saveError.value) return;
   }
-  // Default to tomorrow at the last chosen time, in the browser time zone.
   scheduleDate.value = today(timeZone).add({ days: 1 });
   scheduleOpen.value = true;
 }
 
-/** Schedules exactly the draft on screen, like `publish`, for a later time. */
 async function scheduleDraft(): Promise<void> {
   if (!canPublish.value || dirty.value || scheduling.value || !scheduleAt.value || scheduleInPast.value) return;
   scheduling.value = true;
@@ -1445,7 +1228,6 @@ async function remove(): Promise<void> {
     deleteOpen.value = false;
     return;
   }
-  // In a live room, delete what the room saved last; the room then reloads it as deleted.
   const inRoom = liveActive.value;
   if (inRoom && !(await saveLive())) return;
   const removed = { id: id.value, revision: base.value.revision };
@@ -1458,7 +1240,6 @@ async function remove(): Promise<void> {
     base.value = null;
     notifyChanged();
     await router.replace(listRoute());
-    // Undo puts the saved version back and opens it again.
     toast.show({
       action: {
         label: "Undo",
@@ -1522,17 +1303,12 @@ async function openRevision(revision: ConsoleDocumentRevision): Promise<void> {
   }
 }
 
-/**
- * Restores the previewed version without asking first: the toast offers Undo, which puts back the saved version and
- * any unsaved edits from before the restore.
- */
 async function restore(): Promise<void> {
   if (!preview.value?.document) return;
   if (!(await session.claim())) return;
   clearTimeout(autosaveTimer);
   await bodyEditor.value?.commit();
   await settled();
-  // In a live room, restore over what the room saved last. Everyone in the room then reloads the restored version.
   const inRoom = liveActive.value;
   if (inRoom && !(await saveLive())) return;
   const before = { document: base.value, unsaved: dirty.value ? clone(draft.value) : undefined };
@@ -1600,7 +1376,6 @@ async function loadStoredFile(): Promise<void> {
   }
 }
 
-// Write pending body edits first, so a shortcut pressed right after typing still saves them.
 async function saveFromShortcut(): Promise<void> {
   await bodyEditor.value?.commit();
   if (dirty.value || conflict.value) await save();
@@ -1611,7 +1386,6 @@ async function changeMode(next: "rich" | "source"): Promise<void> {
   mode.value = next;
 }
 
-// The Rich and Source tabs. Source commits the rich editor first, so the tab change goes through changeMode.
 const modeItems = [{ label: "Rich", value: "rich" }, { label: "Source", value: "source" }];
 const modeTab = computed({
   get: () => mode.value,
@@ -1635,7 +1409,6 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 function onBeforeUnload(event: BeforeUnloadEvent): void {
-  // Local-only edits survive a reload of this tab, but not closing it.
   if (!dirty.value && !localChanged.value && !sharedGone.value) return;
   event.preventDefault();
 }
@@ -1647,10 +1420,6 @@ function onHeaderAction(action: HeaderAction | undefined): void {
   if (action === "site") void openSiteConflict();
 }
 
-/**
- * Shows the version on the site next to the draft, so the person chooses before a publish erases either. In Local only
- * the comparison is with `shared`, the shared draft that was reviewed, and never with the local edits on screen.
- */
 async function openSiteConflict(shared?: ConsoleDocument): Promise<void> {
   if (siteConflictLoading.value) return;
   if (local.value && !shared) {
@@ -1664,7 +1433,6 @@ async function openSiteConflict(shared?: ConsoleDocument): Promise<void> {
   siteConflictLoading.value = true;
   try {
     const site = await readStoredDocument(id.value, "published");
-    // Only a successful read confirms the version (or its absence) that the person can acknowledge.
     siteConflict.value = { site, published: site?.digest ?? null, ...(shared ? { shared } : {}) };
   }
   catch (error) {
@@ -1675,11 +1443,6 @@ async function openSiteConflict(shared?: ConsoleDocument): Promise<void> {
   }
 }
 
-/**
- * Saves the draft over the site version that the person compared: theirs with "Use the site version", or the draft on
- * screen with "Keep my draft". The next publish then replaces the site version with it. A newer save from someone
- * else, or another change on the site, fails the save and opens the comparison again.
- */
 async function resolveSiteConflict(choice: "site" | "draft"): Promise<void> {
   const compared = siteConflict.value;
   if (!compared || !base.value || resolvingSite.value) return;
@@ -1687,7 +1450,6 @@ async function resolveSiteConflict(choice: "site" | "draft"): Promise<void> {
     await resolveSharedSiteConflict(choice, compared.site, compared.published, compared.shared);
     return;
   }
-  // The local edits on screen are never a draft to keep here. Apply is the only way they save.
   if (local.value) {
     siteConflictOpen.value = false;
     return;
@@ -1732,15 +1494,9 @@ async function resolveSiteConflict(choice: "site" | "draft"): Promise<void> {
   }
 }
 
-/**
- * Resolves the site conflict of the reviewed shared draft in Local only. The save holds the site version or that shared
- * draft as it was reviewed, never the local edits, and names both digests: a newer shared save or another site change
- * fails it and the review opens again. The local edits stay in this tab; Apply then compares them with the new draft.
- */
 async function resolveSharedSiteConflict(choice: "site" | "draft", site: ConsoleDocument | null, published: string | null, shared: ConsoleDocument): Promise<void> {
   if (!local.value || props.documentId === undefined) return;
   const source = choice === "site" && site ? site : shared;
-  // As in Apply: a live room holds the lease for everyone in it; otherwise this tab claims the lease for the save.
   const roomFor = Boolean(liveDefinition && hasBody.value && !liveFallback.value);
   if (!roomFor && !(await session.acquire())) {
     refuseLocal(() => void resolveSharedSiteConflict(choice, site, published, shared));
@@ -1780,7 +1536,6 @@ async function resolveSharedSiteConflict(choice: "site" | "draft", site: Console
   }
 }
 
-// Title: a large borderless field that grows with its text (`field-sizing: content`). Enter moves to the body, as in Notion.
 function onTitleInput(event: Event): void {
   if (!titleField.value || !(event.target instanceof HTMLTextAreaElement)) return;
   const value = event.target.value.replace(/\r?\n/g, " ");
@@ -1800,14 +1555,8 @@ function onTitleKeydown(event: KeyboardEvent): void {
   }
 }
 
-// Side browser: the page of the document, kept open in the URL as `?preview`. Its width is kept per browser.
-// A preview frame renders the source locale draft, so a translation has no preview yet.
 const previewUrl = computed(() => (props.locale || remote ? undefined : consolePreviewUrl(base.value?.url, window.location.origin)));
 const openingPreview = ref(false);
-/**
- * A Console on another origin cannot frame the page. It opens the page with its saved draft in a new tab, through the
- * app's `/_vitehub/site` with a `preview` token. Edits that are not saved yet do not show there.
- */
 async function openPreviewTab(sameTab = false): Promise<void> {
   if (!props.documentId || openingPreview.value) return;
   openingPreview.value = true;
@@ -1832,24 +1581,19 @@ watch(() => route.query.draft, (draft) => {
 const previewView = ref<ConsolePreviewView>("draft");
 const previewViewport = ref<ConsolePreviewViewport>("desktop");
 const previewReloads = ref(0);
-/** The field focused in the editor, outlined in the page. */
 const previewHighlight = ref<string>();
 const previewWidthKey = "vitehub:console:preview-width";
 const previewWidth = ref(Number(window.localStorage.getItem(previewWidthKey)) || 560);
 const splitRoot = ref<HTMLElement>();
-/** Wide screens show the preview next to the editor; small ones show it over the editor. */
 const wideQuery = window.matchMedia("(min-width: 1024px)");
 const wide = ref(wideQuery.matches);
 const onWideChange = (event: MediaQueryListEvent) => (wide.value = event.matches);
 wideQuery.addEventListener("change", onWideChange);
 onBeforeUnmount(() => wideQuery.removeEventListener("change", onWideChange));
-/** The live room body, read from the editor, since `v-model` does not follow it in a room. */
 const liveBody = ref<string>();
 let liveBodyTimer: ReturnType<typeof setTimeout> | undefined;
 let liveBodyRead = 0;
 onBeforeUnmount(() => clearTimeout(liveBodyTimer));
-// The body is read only while the preview is open. Closing forgets it, and opening reads the room editor again, so a
-// body typed while the preview was closed never shows as an older one. A new room or document also starts over.
 watch([liveActive, previewOpen, liveEpoch, () => props.documentId], () => {
   clearTimeout(liveBodyTimer);
   liveBodyRead++;
@@ -1864,14 +1608,12 @@ function setPreview(open: boolean): void {
   void router.replace({ query });
 }
 
-/** What the draft view renders: the fields and body on screen, saved or not. */
 const previewDocument = computed(() => ({
   collection: props.collection.name,
   id: id.value,
   data: compact(draft.value.data),
   ...(hasBody.value ? { body: liveActive.value ? liveBody.value ?? base.value?.body ?? "" : draft.value.body } : {}),
 }));
-/** Top-level text fields, which change in place in the page while this tab can edit. */
 const previewTextFields = computed(() => (editable.value ? fields.value.filter(field => field.kind === "string" || field.kind === "text").map(field => field.name) : []));
 
 function onBodyChange(): void {
@@ -1880,7 +1622,6 @@ function onBodyChange(): void {
   liveBodyTimer = setTimeout(() => void readLiveBody(), 250);
 }
 
-/** Reads the room body from the editor. A read that a newer read, the preview closing, or a new room overtook is dropped. */
 async function readLiveBody(): Promise<void> {
   const read = ++liveBodyRead;
   const markdown = await bodyEditor.value?.markdown();
@@ -1888,10 +1629,6 @@ async function readLiveBody(): Promise<void> {
   liveBody.value = markdown;
 }
 
-/**
- * A click on a field in the page. A text field is edited in the page, so the editor only shows its row; any other
- * field gets focus in the editor.
- */
 async function onPreviewSelect(field: string): Promise<void> {
   if (!wide.value) return;
   const inPlace = previewTextFields.value.includes(field);
@@ -1913,7 +1650,6 @@ async function onPreviewSelect(field: string): Promise<void> {
   if (!inPlace) row.querySelector<HTMLElement>("input, textarea, select, button, [contenteditable='true']")?.focus({ preventScroll: true });
 }
 
-/** Text typed in the page, written to the field like typing in the editor. */
 function onPreviewEdit(field: string, value: string): void {
   if (!editable.value || !previewTextFields.value.includes(field)) return;
   draft.value = { ...draft.value, data: { ...draft.value.data, [field]: value } };
@@ -1945,7 +1681,6 @@ function onSplitterPointerDown(event: PointerEvent): void {
   handle.addEventListener("pointercancel", stop);
 }
 
-/** Arrows move the divider, Shift moves it further, Home makes the preview widest, End narrowest. */
 function onSplitterKeydown(event: KeyboardEvent): void {
   const step = event.shiftKey ? 96 : 32;
   const total = splitRoot.value?.clientWidth ?? window.innerWidth;
@@ -1974,7 +1709,6 @@ const editingItems = computed(() => [[
   },
 ]]);
 
-// Right rail: Outline or History, kept in the URL as `?panel=history`.
 const panel = computed<"history" | "outline" | undefined>(() => (route.query.panel === "history" || route.query.panel === "outline" ? route.query.panel : undefined));
 function setPanel(next: "history" | "outline" | undefined): void {
   const query = { ...route.query };
@@ -1992,7 +1726,6 @@ function openHistory(): void {
   else historyOpen.value = true;
 }
 
-// The id follows the title until someone edits the id.
 watch(() => (titleField.value ? draft.value.data[titleField.value.name] : undefined), (value) => {
   if (creating.value && !idEdited.value) newId.value = consoleDocumentSlug(String(value ?? ""));
 });
@@ -2010,29 +1743,24 @@ watch(() => props.changes, (next, previous) => {
   const own = Math.min(ownChanges, next - previous);
   ownChanges -= own;
   if (next - previous - own <= 0) return;
-  // Local only keeps its editor mounted, so a body edit that is still serializing, such as during the exit, stays.
   if (local.value) void refreshShared();
   else if (!dirty.value && !creating.value && !saving.value && !publishing.value) void load();
 });
 
 async function beforeLeaveDocument(): Promise<false | undefined> {
   await bodyEditor.value?.commit();
-  // Leaving would remove this editor's unload guard while its local edits still live only in sessionStorage.
   if (localChanged.value || sharedGone.value) {
     localExitOpen.value = true;
     return false;
   }
   if (!dirty.value) return;
-  // A pending autosave finishes before leaving. Anything that cannot save asks first.
   await settled();
   if (dirty.value && autosaves.value) await save({ auto: true });
   if (dirty.value && !window.confirm(creating.value ? "Leave without creating this document?" : "Leave without saving? Your changes will be lost.")) return false;
 }
 onBeforeRouteLeave(beforeLeaveDocument);
 onBeforeRouteUpdate((to, from) => {
-  // The document, collection list and other documents share a route record.
   if (local.value && to.path !== from.path) return beforeLeaveDocument();
-  // Another locale opens a new editor, so pending edits save first.
   if (to.query.locale !== from.query.locale) return beforeLeaveDocument();
 });
 onMounted(() => {
@@ -2041,7 +1769,6 @@ onMounted(() => {
   const saved: unknown = window.history.state?.vitehubDocumentSavedAt;
   if (String(saved) === saved) savedAt.value = saved;
   void load();
-  // A new document starts at its title.
   if (creating.value) void nextTick(() => titleInput.value?.focus());
 });
 onBeforeUnmount(() => {

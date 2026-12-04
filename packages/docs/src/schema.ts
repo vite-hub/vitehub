@@ -1,6 +1,7 @@
 import { z } from "zod"
 
 import type { ConnectProviderName } from "@vite-hub/web-container/connect"
+import { isRecord } from "@vite-hub/internal/object"
 
 /**
  * How a page renders. `article` is prose with an outline, `tutorial` numbers its steps, `landing` is a wide Overview,
@@ -300,6 +301,3 @@ export function docsFrontmatter(input: Record<string, unknown>): Record<string, 
   return expanded
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}

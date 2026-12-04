@@ -48,7 +48,6 @@ export function loadAllEnv(loadEnv: ViteStageModule<ViteStageServer>["loadEnv"],
   }
 }
 
-// Packages bundle this module separately, so the process-wide queue lives on globalThis.
 const viteStageQueueKey = Symbol.for("vitehub.cli.vite-stage-queue")
 
 function definedEntries(env: NodeJS.ProcessEnv): Array<[string, string]> {
@@ -68,7 +67,6 @@ async function runStageServer<TServer extends ViteStageServer, TResult>(
   let server: TServer | undefined
   const selectedEnvironment = definedEntries(input.env)
   try {
-    // Nitro and other plugins log to stdout while the server loads its config, so keep command output clean.
     server = await withStdoutOnStderr(async () => await vite.createServer({
       appType: "custom",
       ...(input.envDir !== undefined ? { envDir: input.envDir } : {}),
@@ -77,7 +75,6 @@ async function runStageServer<TServer extends ViteStageServer, TResult>(
       root: input.rootDir,
       server: { hmr: false, middlewareMode: true },
     }), input.stderr)
-    // Keep values that Vite set during startup, such as NODE_ENV.
     for (const [key, value] of [...Object.entries(loadAllEnv(vite.loadEnv, input.stage, server.config.envDir)), ...selectedEnvironment]) {
       process.env[key] = value
     }

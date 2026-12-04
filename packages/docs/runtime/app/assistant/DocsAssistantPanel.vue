@@ -21,18 +21,15 @@ const route = useRoute()
 const chat = useChat({ name: props.agent })
 const draft = ref("")
 const problem = computed(() => chat.error.value ? docsAssistantProblem(chat.error.value, window.location.origin) : undefined)
-// The server reads the page path from the request body and adds it to the Agent instructions.
 const requestBody = () => ({ body: { page: route.path, appBase } })
 const reducedMotion = usePreferredReducedMotion()
 const headingId = useId()
 const [DefineBody, ReuseBody] = createReusableTemplate()
 
-// From `lg` the panel is a column beside the page. Narrower screens get a modal sheet above the sticky site header.
 const wide = window.matchMedia("(min-width: 80rem)")
 const docked = ref(wide.matches)
 useEventListener(wide, "change", () => { docked.value = wide.matches })
 
-// The width is in pixels: 20rem to 36rem at the default font size, and never more than half the window.
 const minWidth = 320
 const maxWidth = 576
 const defaultWidth = 384
@@ -41,7 +38,6 @@ const clampWidth = (value: number) => Number.isFinite(value) ? Math.round(Math.m
 const width = ref(clampWidth(Number(widthCookie.value)))
 const resizing = ref(false)
 
-// The docked column is fixed, so the page needs padding on the right to keep its content clear of it.
 watchEffect(() => {
   const root = document.documentElement
   if (open.value && docked.value) {
@@ -90,8 +86,6 @@ function resizeWithKeys(event: KeyboardEvent) {
   saveWidth(width.value + step)
 }
 
-// The phone keyboard shrinks the visual viewport but not the layout viewport, so the sheet follows the visual one and
-// the composer stays above the keyboard.
 const viewport = ref<{ top: number, height: number }>()
 function readViewport() {
   const visual = window.visualViewport
@@ -104,30 +98,25 @@ const sheetStyle = computed(() => viewport.value ? { top: `${viewport.value.top}
 const heading = ref<HTMLElement>()
 const composer = ref<HTMLTextAreaElement>()
 
-/** Whether the device has only coarse pointers. There, Enter adds a line and the Send button sends. */
 function touchOnly(): boolean {
   return window.matchMedia("(pointer: coarse)").matches && !window.matchMedia("(any-pointer: fine)").matches
 }
 
-// PromptInput puts its attributes on the form, so the panel finds the textarea to focus it.
 function composerRef(target: Element | ComponentPublicInstance | null) {
   const element = target && "$el" in target ? target.$el : target
   composer.value = element instanceof HTMLElement ? element.querySelector("textarea") ?? undefined : undefined
 }
 
-// A focused composer opens the on-screen keyboard over half the sheet, so touch devices focus the heading instead.
 function focusInside() {
   if (touchOnly()) heading.value?.focus()
   else composer.value?.focus()
 }
 
-// Closing returns focus to the control that opened the panel, or to the Ask button after a keyboard shortcut.
 let returnTo: HTMLElement | undefined
 watch(open, async (value) => {
   if (value) {
     const active = document.activeElement
     returnTo = active instanceof HTMLElement && active !== document.body && !active.closest("#docs-assistant") ? active : undefined
-    // The sheet focuses through `onOpenAutoFocus`, once its content is in the page.
     if (docked.value) {
       await nextTick()
       focusInside()
@@ -145,7 +134,6 @@ const sheetContent = computed(() => ({
     event.preventDefault()
     focusInside()
   },
-  // The `open` watcher moves focus.
   onCloseAutoFocus: (event: Event) => event.preventDefault(),
 }))
 

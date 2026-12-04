@@ -48,11 +48,9 @@ export function loaderUrl(mount: string, assets: Pick<CommentsOverlayAssets, "lo
   const filter = options.paths?.length || options.exclude?.length
     ? `&o=${encodeURIComponent(JSON.stringify({ exclude: options.exclude ?? [], paths: options.paths ?? [] }))}`
     : ""
-  // `e=1`: the app has the Content cms preset, so the overlay may look for the document of a page (the Edit button).
   return `${mount}${overlayRoute}/${assets.loader}?f=${encodeURIComponent(assets.overlay)}${options.edit ? "&e=1" : ""}${options.session ? `&s=${options.session}` : ""}${filter}`
 }
 
-/** A nonce is base64 or base64url. Anything else is not put in a tag. */
 const safeNonce = /^[\w+/=-]+$/
 
 export function loaderTag(url: string, nonce?: string): string {
@@ -71,7 +69,6 @@ export function scriptNonce(policy: string | null | undefined): string | undefin
   return nonce && safeNonce.test(nonce) ? nonce : undefined
 }
 
-/** Attribute values and their offsets in a complete tag, including unquoted values. Also serialized below. */
 function htmlAttributes(tag: string) {
   const start = /^<\/?[a-z][\w:-]*/i.exec(tag)?.[0].length ?? tag.length
   const pattern = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g
@@ -84,7 +81,6 @@ function htmlAttributes(tag: string) {
   return attributes
 }
 
-/** Self-contained apart from htmlAttributes, so both can be serialized into the generated middleware. */
 function createHtmlScanner() {
   let raw = ""
   let comment = false
@@ -122,7 +118,6 @@ function createHtmlScanner() {
           position += 4
           continue
         }
-        // Foreign-content CDATA is text, even when it contains HTML-looking tags.
         if (html.startsWith("<![CDATA[", position)) {
           cdata = true
           position += 9
@@ -130,7 +125,6 @@ function createHtmlScanner() {
         }
       }
       const rest = html.slice(position)
-      // Keep an incomplete tag for the next chunk; quoted attributes may contain closing-tag text.
       const tag = /^<(?:[^"'<>]|"[^"]*"|'[^']*')*>/.exec(rest)?.[0]
       if (!tag) {
         if (/^<(?:\/?[a-z!/?]|\/?$)/i.test(rest)) return { scanned: position }
@@ -253,7 +247,6 @@ export function renderOverlayMiddleware(url: string): string {
     "export default async function injectCommentsLoader(event, next) {",
     "  const result = await next()",
     "  try {",
-    // ViteHub's Nitro plugin sets Standard Context on every request before middleware runs.
     "    const { req, res } = event[\"~standard\"]",
     "    const path = new URL(req.url).pathname",
     "    if (req.method !== \"GET\" || path === consolePath || path.startsWith(`${consolePath}/`)) return result",

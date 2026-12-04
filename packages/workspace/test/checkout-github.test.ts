@@ -47,10 +47,6 @@ async function tempDir(name: string) {
   return root
 }
 
-/**
- * A deployed app with one Workspace on the GitHub Store, under `content/` of the fake repository `onmax/repo`.
- * Each call is a new server instance, with empty caches, on the same repository.
- */
 function app(options: { refs?: GitHubWorkspaceRefs, user?: OperationUser | null } = {}) {
   resetWorkspaceRegistry()
   const store = createGitHubWorkspaceStore({ driver: "github", repo: "onmax/repo", token: "token", root: "content", ...(options.refs ? { refs: options.refs } : {}) }, "content")
@@ -65,7 +61,6 @@ function app(options: { refs?: GitHubWorkspaceRefs, user?: OperationUser | null 
     const result = await runOperation(registry, operation, input, { access: { mode: "local", sections: "all" }, surface: "cli", user: options.user ?? null })
     return operationRpcResponse(init!.body, result)
   }
-  /** An edit in the Console of this instance: one commit on `ref`. */
   const edit = async (changes: { put?: Record<string, string | Uint8Array>, delete?: string[] }, ref = "main") => {
     const head = await history.head({ ref })
     return await history.commit({ ref, ifHead: head?.id ?? null, changes, message: "Console edit" })
@@ -73,13 +68,11 @@ function app(options: { refs?: GitHubWorkspaceRefs, user?: OperationUser | null 
   return { calls, edit, fetch: fetch as typeof globalThis.fetch, history }
 }
 
-/** The text of `path` at the head of `branch` in the fake repository. */
 function remoteText(path: string, branch = "main"): string | undefined {
   const entry = fake.tree(branch).find(item => item.path === path)
   return entry ? new TextDecoder().decode(fake.blobs.get(entry.sha)) : undefined
 }
 
-/** A project with the CLI commands, as `vitehub <command>` runs them. */
 async function project(fetch: typeof globalThis.fetch, name: string) {
   const rootDir = await tempDir(name)
   const features = workspaceCheckoutFeatures()
@@ -136,7 +129,6 @@ describe("workspace checkout on the GitHub Store", { timeout: 60_000 }, () => {
     expect(pulled.code).toBe(0)
     expect(pulled.value[0].files.map((file: { path: string }) => file.path)).toEqual(["media/logo.bin", "posts/hello.md", "posts/old.md"])
     expect(await local.bytes("media/logo.bin")).toEqual(new Uint8Array([0, 255, 1]))
-    // The revision id is the commit sha. Files outside the Workspace root stay out of the checkout.
     expect((await local.lock()).workspaces.content).toMatchObject({ ref: "main", head: seeded })
     expect(await local.exists("README.md")).toBe(false)
 
@@ -155,7 +147,6 @@ describe("workspace checkout on the GitHub Store", { timeout: 60_000 }, () => {
     expect(fake.tree("main").map(entry => entry.path).sort()).toEqual(["README.md", "content/media/logo.bin", "content/media/new.bin", "content/posts/hello.md", "content/posts/new.md"])
     expect(remoteText("content/posts/hello.md")).toBe(post("Hello", "Edited locally."))
     expect(fake.blobs.get(fake.tree("main").find(entry => entry.path === "content/media/new.bin")!.sha)).toEqual(new Uint8Array([0, 128, 255]))
-    // The digest of a file is its Git blob sha.
     const view = await server.history.open(head)
     expect(await view.stat("media/new.bin")).toMatchObject({ digest: gitBlobSha(new Uint8Array([0, 128, 255])), mediaType: "application/octet-stream" })
     expect(await view.stat("posts/hello.md")).toMatchObject({ digest: textSha(post("Hello", "Edited locally.")), mediaType: "text/markdown" })
@@ -174,7 +165,6 @@ describe("workspace checkout on the GitHub Store", { timeout: 60_000 }, () => {
     const external = fake.commit("main", { "content/posts/hello.md": post("Hello", "One, edited on GitHub.\n\nTwo.\n\nThree.") })
     await local.write("posts/hello.md", post("Hello", "One.\n\nTwo.\n\nThree, edited locally."))
 
-    // The instance read the head less than `githubHeadCacheMs` ago, so it does not see the new commit yet.
     expect((await local.json("pull", "--dry-run")).value[0].remoteChanges).toEqual([])
     vi.setSystemTime(Date.now() + githubHeadCacheMs + 1)
     expect((await local.json("pull", "--dry-run")).value[0].remoteChanges).toEqual([{ change: "changed", path: "posts/hello.md" }])
@@ -279,7 +269,6 @@ describe("workspace checkout on the GitHub Store", { timeout: 60_000 }, () => {
     await local.run("pull", "content", "--dir", "content", "--url", remote)
     await local.write("posts/hello.md", post("Hello", "Local."))
     let raced = false
-    // The other commit lands after the Store checked the head and before GitHub runs the commit mutation.
     fake.respond((request) => {
       if (request.operation !== "CreateCommitOnBranch" || raced) return undefined
       raced = true
@@ -299,7 +288,6 @@ describe("workspace checkout on the GitHub Store", { timeout: 60_000 }, () => {
   it("pulls from an older revision on a new instance without walking the whole branch history", async () => {
     const refs = { published: "main", draft: "vitehub/content" }
     fake.commit("main", { "content/posts/hello.md": post("Hello", "One.") })
-    // A long published history. The draft branch starts from its head.
     for (let index = 0; index < 250; index++) fake.commit("main", { "README.md": `# Repo ${index}\n` })
     let server = app({ refs })
     const draft = await server.edit({ put: { "posts/draft.md": post("Draft", "One.") } }, "draft")
@@ -309,7 +297,6 @@ describe("workspace checkout on the GitHub Store", { timeout: 60_000 }, () => {
     await server.edit({ put: { "posts/draft.md": post("Draft", "Two.") } }, "draft")
     const last = await server.edit({ put: { "posts/other.md": post("Other", "One.") } }, "draft")
 
-    // A cold instance has no cache of the ref that holds the base revision.
     server = app({ refs })
     const old = await server.history.open(draft.id)
     expect(old.revision).toMatchObject({ id: draft.id, ref: "draft" })
@@ -325,14 +312,12 @@ describe("workspace checkout on the GitHub Store", { timeout: 60_000 }, () => {
     expect(await local.read("posts/other.md")).toBe(post("Other", "One."))
     const commitLists = fake.requests.filter(request => request.method === "GET" && request.path === "/repos/onmax/repo/commits")
     expect(commitLists).toHaveLength(0)
-    // One compare per branch until one holds the revision: main first, then the draft branch.
     expect(fake.requests.filter(request => request.path.startsWith("/repos/onmax/repo/compare/"))).toHaveLength(2)
   })
 
   it("opens an old revision of a branch that shares no history with the published branch", async () => {
     const refs = { published: "main", draft: "vitehub/content" }
     fake.commit("main", { "content/posts/hello.md": post("Hello", "One.") })
-    // The draft branch has its own root commit, so its compare with main is "No common ancestor".
     const old = fake.commit("vitehub/content", { "content/posts/draft.md": post("Draft", "One.") })
     fake.commit("vitehub/content", { "content/posts/draft.md": post("Draft", "Two.") })
 
@@ -348,13 +333,11 @@ describe("workspace checkout on the GitHub Store", { timeout: 60_000 }, () => {
     const draft = await server.edit({ put: { "posts/draft.md": post("Draft", "One.") } }, "draft")
     await server.edit({ put: { "posts/draft.md": post("Draft", "Two.") } }, "draft")
     let failures = 1
-    // GitHub documents 422 on compare as "Validation failed, or the endpoint has been spammed".
     fake.respond(request => request.path.startsWith("/repos/onmax/repo/compare/") && failures-- > 0 ? Response.json({ message: "Validation Failed" }, { status: 422 }) : undefined)
     server = app({ refs })
 
     await expect(server.history.open(draft.id)).rejects.toThrow()
 
-    // The same instance finds the draft ref once GitHub answers.
     expect((await server.history.open(draft.id)).revision).toMatchObject({ id: draft.id, ref: "draft" })
   })
 
@@ -365,7 +348,6 @@ describe("workspace checkout on the GitHub Store", { timeout: 60_000 }, () => {
     await expect(server.history.open("0123456789abcdef0123456789abcdef01234567")).rejects.toMatchObject({ code: "WORKSPACE_NOT_FOUND" })
 
     let failures = 1
-    // GitHub documents 422 as "Validation failed, or the endpoint has been spammed". It does not say that the commit is gone.
     fake.respond(request => request.path.startsWith("/repos/onmax/repo/commits/") && failures-- > 0 ? Response.json({ message: "Validation Failed" }, { status: 422 }) : undefined)
 
     const failed = await server.history.open(head).then(() => undefined, (error: unknown) => error)
@@ -421,7 +403,6 @@ describe("workspace checkout on the GitHub Store", { timeout: 60_000 }, () => {
 
     expect(pushed.code).toBe(0)
     expect(fake.tree(branch).map(entry => entry.path).sort()).toEqual(["content/posts/new.md", "content/posts/published.md"])
-    // The checkout matches the new ref, also the file that the Store copied from the ref it started from.
     expect(await local.read("posts/published.md")).toBe(post("Published", "One."))
     expect(Object.keys((await local.lock()).workspaces.content.files).sort()).toEqual(["posts/new.md", "posts/published.md"])
     expect((await local.status())[0]!.local).toEqual(clean)

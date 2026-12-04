@@ -47,7 +47,6 @@ it("rejects only the invalid update in a batch and keeps the others", async () =
     await store.create({ id: "run", observations: [], status: "running", createdAt: timestamp, updatedAt: timestamp, traceId: "trace" })
     const results = await Promise.allSettled([
       store.update("run", { observation: { name: "first", type: "run", sequence: 1, timestamp }, timestamp }),
-      // Append and update observations cannot be combined.
       store.update("run", {
         appendObservation: { name: "invalid", type: "run", timestamp, attributes: { "report.uuid": "invalid" } },
         observation: { name: "invalid", type: "run", sequence: 2, timestamp },

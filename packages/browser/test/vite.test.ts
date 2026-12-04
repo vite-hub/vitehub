@@ -68,7 +68,6 @@ describe("hubBrowser", () => {
   })
 
   it("rejects an explicitly empty Browser engine", () => {
-    // SAFETY: This test intentionally passes an invalid engine to exercise runtime validation.
     expect(() => hubBrowser({ engine: "" as "chromium" })).toThrow(
       'Browser engine must be "chromium" or "kitesurf"',
     )
@@ -416,7 +415,6 @@ describe("hubBrowser", () => {
       await execFileAsync(process.execPath, [tsc, "-p", root], { cwd: root })
     }
     catch (error) {
-      // SAFETY: Node execFile failures carry Error fields plus captured stdout and stderr.
       const output = error as Error & { stderr?: string, stdout?: string }
       throw new Error([output.message, output.stdout, output.stderr].filter(Boolean).join("\n"), { cause: error })
     }
@@ -646,7 +644,6 @@ describe("hubBrowser", () => {
 
   it("validates Browser options", () => {
     expect(() => hubBrowser({ binding: "bad-binding" })).toThrow("valid Cloudflare binding name")
-    // SAFETY: This test intentionally passes an invalid engine to exercise runtime validation.
     expect(() => hubBrowser({ engine: "webkit" as "kitesurf" })).toThrow("Browser engine")
   })
 })

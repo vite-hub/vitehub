@@ -61,7 +61,6 @@ async function tempDir(name: string) {
   return root
 }
 
-/** A deployed app with one Blob + Database Workspace, reached through the operation RPC as `user`. */
 async function app(user: OperationUser | null = null, rules?: WorkspaceDefinition["rules"], workspace = "content") {
   const root = await tempDir("app")
   const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
@@ -72,7 +71,6 @@ async function app(user: OperationUser | null = null, rules?: WorkspaceDefinitio
   const definition: WorkspaceDefinition = { name: workspace, store: createBlobDatabaseWorkspaceStore({ blob, database, workspace }), rules }
   registerWorkspace(workspace, { store: definition.store, rules })
   const { history } = useWorkspace(workspace, { definition, mode: "write" })
-  // A second Workspace of the same app.
   const notesDefinition: WorkspaceDefinition = { name: "notes", store: createBlobDatabaseWorkspaceStore({ blob, database, workspace: "notes" }) }
   registerWorkspace("notes", { store: notesDefinition.store })
   const notes = useWorkspace("notes", { definition: notesDefinition, mode: "write" }).history
@@ -81,14 +79,12 @@ async function app(user: OperationUser | null = null, rules?: WorkspaceDefinitio
     expect(String(url)).toBe(`${remote}/_vitehub/rpc`)
     const { input, operation } = operationRpcRequest(init!.body)
     calls.push(operation)
-    // The operation RPC rejects a body over the request limit of the operation, 64 KiB by default.
     if (Buffer.byteLength(String(init!.body)) > (registry.get(operation)?.maxRequestBytes ?? 64 * 1_024)) {
       return operationRpcResponse(init!.body, { ok: false, code: "OPERATION_REQUEST_TOO_LARGE", message: "Operation request exceeds the byte limit.", status: 413 })
     }
     const result = await runOperation(registry, operation, input, { access: { mode: "local", sections: "all" }, surface: "cli", user })
     return operationRpcResponse(init!.body, result)
   }
-  /** An edit in the Console: one commit on `draft`. */
   const edit = async (changes: { put?: Record<string, string | Uint8Array>, delete?: string[] }) => {
     const head = await history.head({ ref: "draft" })
     return await history.commit({ ref: "draft", ifHead: head?.id ?? null, changes, message: "Console edit" })
@@ -100,7 +96,6 @@ async function app(user: OperationUser | null = null, rules?: WorkspaceDefinitio
   return { calls, edit, fetch: fetch as typeof globalThis.fetch, history, notes, read }
 }
 
-/** Runs `work` as if Node ran on `platform`. */
 async function onPlatform<T>(platform: NodeJS.Platform, work: () => Promise<T>): Promise<T> {
   const original = Object.getOwnPropertyDescriptor(process, "platform")!
   Object.defineProperty(process, "platform", { ...original, value: platform })
@@ -112,7 +107,6 @@ async function onPlatform<T>(platform: NodeJS.Platform, work: () => Promise<T>):
   }
 }
 
-/** A project with the CLI commands, as `vitehub workspace <command>` runs them. */
 async function project(fetch: typeof globalThis.fetch, name: string) {
   const rootDir = await tempDir(name)
   const features = workspaceCheckoutFeatures()
@@ -145,7 +139,6 @@ async function project(fetch: typeof globalThis.fetch, name: string) {
     remove: async (path: string) => await rm(file(path)),
     exists: async (path: string) => await readFile(file(path)).then(() => true, () => false),
     lock: async () => JSON.parse(await readFile(join(rootDir, "vitehub.lock"), "utf8")),
-    /** What `vitehub status` shows for the checkouts: local only. */
     status: async () => (await localCheckoutStatus(rootDir))!,
   }
 }
@@ -164,7 +157,6 @@ describe("mergeText", () => {
   it("merges edits to adjacent lines and marks only the lines that both sides changed", () => {
     expect(mergeText("a\nb\n", "A\nb\n", "a\nB\n")).toEqual({ conflicts: 0, text: "A\nB\n" })
     expect(mergeText("a\nb\nc\n", "A\nX\nc\n", "a\nY\nC\n")).toEqual({ conflicts: 1, text: "A\n<<<<<<< local\nX\n=======\nY\n>>>>>>> remote\nC\n" })
-    // An insertion next to the other side's edit has no single order, as in Git.
     expect(mergeText("a\nb\n", "a\nnew\nb\n", "a\nB\n").conflicts).toBe(1)
   })
 
@@ -439,7 +431,6 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     await alice.write("posts/alice.md", post("Alice", "Hi."))
     await bob.write("posts/bob.md", post("Bob", "Hi."))
     expect((await alice.run("push")).code).toBe(0)
-    // Bob's push pulls Alice's file first: his base moved, but no path collides.
     expect((await bob.run("push")).code).toBe(0)
     expect(await bob.exists("posts/alice.md")).toBe(true)
     await alice.run("pull")
@@ -452,7 +443,6 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     await remoteApp.edit({ put: { "posts/hello.md": post("Hello", "One.") } })
     const local = await project(async (url, init) => {
       const body = operationRpcRequest(init!.body)
-      // The first commit races a Console save of another file.
       if (body.operation === "workspace.commit" && !raced) {
         raced = true
         await remoteApp.edit({ put: { "posts/race.md": post("Race", "Console.") } })
@@ -473,7 +463,6 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
 
   it("pulls the files that the Store copied into a new ref on its first push", async () => {
     const remoteApp = await app()
-    // As the GitHub Store does, the first commit to a ref that does not exist starts it from the files of another ref.
     const local = await project(async (url, init) => {
       const body = operationRpcRequest(init!.body) as { operation: string, input: { ifHead: string | null } }
       if (body.operation === "workspace.commit" && body.input.ifHead === null) {
@@ -514,7 +503,6 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     expect(await readFile(join(outside, "secret.md"), "utf8")).toBe("keep\n")
     expect((await local.run("push")).stderr).toContain("WORKSPACE_CHECKOUT_SYMLINK")
 
-    // The checkout folder itself is a link.
     const other = await project(remoteApp.fetch, "symlink-folder")
     await symlink(outside, join(other.rootDir, "content"))
     expect((await other.run("pull", "content", "--dir", "content", "--ref", "draft", "--url", remote)).stderr).toContain("content is a symbolic link")
@@ -538,14 +526,12 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     await local.write("docs/en/guide.md", edited)
     expect(formatWorkspaceStatus((await local.status())[0]!)).toContain("Stale derived files (their source changed):\n  changed   docs/es/guide.md <- docs/en/guide.md")
     expect((await local.run("push")).code).toBe(0)
-    // A translator starts from this hook.
     expect(written).toEqual(["draft docs/en/guide.md"])
 
     const listed = await runOperation(registry, "workspace.stale", { ref: "draft", workspace: "content" }, { access: { mode: "local", sections: "all" }, surface: "cli", user: null })
     const sourceDigest = lineageDigest(new TextEncoder().encode(edited))
     expect(listed).toMatchObject({ ok: true, value: { ref: "draft", stale: [{ derivedFrom: { digest: translated, path: "docs/en/guide.md" }, path: "docs/es/guide.md", reason: "changed", sourceDigest }] } })
 
-    // The translator updates the file and records the digest that workspace.stale reported.
     await local.write("docs/es/guide.md", spanish(sourceDigest))
     expect((await local.status())[0]!.stale).toEqual([])
   })
@@ -597,7 +583,6 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     expect((await local.run("pull", "--theirs", ignored[0]!)).stderr).toContain("WORKSPACE_CHECKOUT_PATH")
     expect(await local.read(ignored[0]!)).toBe("local dependency\n")
 
-    // Locks written before ignored remote paths were excluded must not turn them into deletions.
     const lock = await local.lock()
     for (const path of ignored) lock.workspaces.content.files[path] = "sha256-previous"
     lock.workspaces.content.conflicts = ignored
@@ -627,7 +612,6 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     expect(remoteApp.calls).toHaveLength(calls)
     expect(await readFile(join(local.rootDir, "vitehub.lock"), "utf8")).toBe(lockBefore)
 
-    // Loading an edited lock must reject the same overlap before scanning or contacting either Workspace.
     const lock = await local.lock()
     lock.workspaces.other = { ...lock.workspaces.content, dir: second }
     await writeFile(join(local.rootDir, "vitehub.lock"), JSON.stringify(lock))
@@ -766,7 +750,6 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     await remoteApp.edit({ put: { "posts/held.md": post("Held", "One."), "posts/free.md": post("Free", "One.") } })
     const local = await project(remoteApp.fetch, "lease")
     await local.run("pull", "content", "--dir", "content", "--ref", "draft", "--url", remote)
-    // A plugin like Content: someone edits posts/held*.md, and the lease holds unless the revision metadata overrides it.
     const commits: WorkspaceWriteCommit[] = []
     cleanup.push(registerWorkspacePlugin("content", {
       id: "test.leases",
@@ -825,7 +808,6 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     { command: "push", error: "Unknown flag --mesage.", args: ["--mesage", "Typo"] },
     { command: "pull", error: "Unknown flag --theirs-all.", args: ["--theirs-all"] },
     { command: "resolve", error: "Unknown flag --dir.", args: ["content", "--dir", "content"] },
-    // A value flag does not take the next flag as its value, so the push does not run without --dry-run.
     { command: "push", error: "--message needs a value.", args: ["--message", "--dry-run"] },
     { command: "pull", error: "--theirs needs a value.", args: ["--theirs", "--dry-run"] },
   ])("fails on $args of $command before it calls the app", async ({ command, error, args }) => {
@@ -921,7 +903,6 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     const local = await project(remoteApp.fetch, "push-size")
     await local.run("pull", "content", "--dir", "content", "--ref", "draft", "--url", remote)
 
-    // The request also holds the operation name, the Workspace, the ref, the head, and the file path.
     await local.write("large/under.txt", "x".repeat(workspaceCommitRequestBytes - 512))
     expect(await local.run("push")).toMatchObject({ code: 0, stderr: "" })
     expect((await remoteApp.read("large/under.txt")).length).toBe(workspaceCommitRequestBytes - 512)

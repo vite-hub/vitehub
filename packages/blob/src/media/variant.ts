@@ -1,5 +1,3 @@
-// Image variant requests and geometry. Pure: shared by the serve route, the server, and browser helpers.
-
 import { blobBrowserDiagnostics } from "../browser-diagnostics.ts"
 
 /** Output formats an image transformer produces. */

@@ -7,7 +7,6 @@ import { githubWorkspaceInstallError } from "../src/github/install.ts"
 
 function operations() {
   const mention = vi.fn(async () => {})
-  // SAFETY: The repair capability calls only `mention` in these tests.
   return { operations: { mention } as unknown as GitHubPullRequestOperations, mention }
 }
 
@@ -40,7 +39,6 @@ describe("Babysitter repair capability", () => {
       afterRefresh: async () => {},
       admitRefresh: () => { charges++; return () => { charges-- } },
     }
-    // SAFETY: The repair capability calls only refreshDependencies in this test.
     const tools = await resolveTools(repairCapability({ refreshDependencies } as unknown as GitHubPullRequestOperations, false, [], undefined, workspace))
     const first = tools?.refreshDependencies?.execute?.({})
     const retry = tools?.refreshDependencies?.execute?.({})
@@ -50,13 +48,11 @@ describe("Babysitter repair capability", () => {
     expect(charges).toBe(1)
 
     const failing = vi.fn(async () => { throw githubWorkspaceInstallError(new Error("ECONNRESET"), true) })
-    // SAFETY: The repair capability calls only refreshDependencies in this test.
     const retryable = await resolveTools(repairCapability({ refreshDependencies: failing } as unknown as GitHubPullRequestOperations, false, [], undefined, workspace))
     await expect(retryable?.refreshDependencies?.execute?.({})).rejects.toThrow(/ECONNRESET/)
     expect(charges).toBe(1)
 
     const defect = vi.fn(async () => { throw githubWorkspaceInstallError(new Error("ERR_PNPM_OUTDATED_LOCKFILE"), false) })
-    // SAFETY: The repair capability calls only refreshDependencies in this test.
     const rejected = await resolveTools(repairCapability({ refreshDependencies: defect } as unknown as GitHubPullRequestOperations, false, [], undefined, workspace))
     await expect(rejected?.refreshDependencies?.execute?.({})).rejects.toThrow(/OUTDATED_LOCKFILE/)
     expect(charges).toBe(2)
@@ -64,7 +60,6 @@ describe("Babysitter repair capability", () => {
 
   it("reports dependency drift before validation", async () => {
     const checkDependencies = vi.fn(async () => ({ current: false, changedInputs: ["pnpm-lock.yaml"], reason: "Dependency inputs changed: pnpm-lock.yaml." }))
-    // SAFETY: The repair capability calls only checkDependencies in this test.
     const tools = await resolveTools(repairCapability({ checkDependencies } as unknown as GitHubPullRequestOperations, false))
     await expect(tools?.checkDependencies?.execute?.({})).resolves.toEqual({ current: false, changedInputs: ["pnpm-lock.yaml"], reason: "Dependency inputs changed: pnpm-lock.yaml." })
   })

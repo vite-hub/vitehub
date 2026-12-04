@@ -1,15 +1,3 @@
-// The page bridge from end to end, under the server's rules: a Vue page runs ui-sdk's `createAgent()` through
-// `connectPage()`, `useChat(agent, { page })` names it, and a ViteHub Agent with a scripted model works the page over
-// Realtime. The Agent's `page()` Capability denies one field and makes two others need the person's approval. The check
-// builds the same app with Vite and with Nuxt 5, for Node and for Cloudflare (workerd through Miniflare), signs two
-// people in with ViteHub Auth, opens the app in headless Chromium, and checks:
-// - the N1 settings task (vite-hub/nuxt-evals tasks/vitehub-ui/operate), with the save approved by the person;
-// - a denied step, by the component's ref id, returns AGENT_R1047 and changes nothing;
-// - two steps that need approval in one call: the person approves one and refuses the other (AGENT_R1049);
-// - `vitehub agent invocations show` lists every change with Agent, page, person, step, before, after and time;
-// - undo from the page, and undo by an operator with `vitehub agent invocations undo`;
-// - a second person who joins the first person's page id gets no calls, and their run cannot reach that page.
-// Run: pnpm --filter vite-hub test:browser   (AGENT_PAGE_CASES=vite-node,nuxt-cloudflare picks cases)
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
@@ -45,9 +33,6 @@ const initialSettings = {
 const expectedSettings = { ...initialSettings, region: "fra", visibility: "team", emailOnFailure: false }
 const secret = "agent-page-browser-check-secret-0123456789abcdef"
 
-// The scripted model. It picks its script by the last prompt, and its step by the tool results after that prompt, so
-// one model serves every run of every person. The rename script reads the ref id of "Project name" from its snapshot,
-// as a model does, so a rule on the label must hold for a step that names the ref.
 const agentFile = `import { simulateReadableStream } from "ai"
 import { MockLanguageModelV3 } from "ai/test"
 import { defineAgent } from "vite-hub/agent"
@@ -166,7 +151,6 @@ import { state } from "../state"
 export default defineEventHandler(() => state.saves)
 `
 
-// The N1 settings page, as nuxt-evals tasks/vitehub-ui/operate/app/src/ProjectSettings.vue has it.
 const settingsPage = `<script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button"
 import { Field, FieldDescription, FieldLabel } from "@ui-sdk/vue/field"
@@ -298,9 +282,6 @@ async function save() {
 </template>
 `
 
-// What an app author writes: `connectPage` makes the ui-sdk bridge, and its `allow` is ui-sdk's own confirm path, which
-// the server's `requireApproval` rules reach too. The test plays the person through `window.pageTest`: it reads the
-// approvals the page asks for and answers them.
 const appComponent = `<script setup lang="ts">
 import { createAgent } from "@ui-sdk/vue/agent"
 import { connectPage } from "vite-hub/agent/page"
@@ -395,10 +376,6 @@ const cases = [
   { name: "nuxt-cloudflare", framework: "nuxt", host: "cloudflare", port: 4834 },
 ].filter(item => !process.env.AGENT_PAGE_CASES || process.env.AGENT_PAGE_CASES.split(",").includes(item.name))
 
-/**
- * The vite-hub options of every case. A Node build keeps its rooms in memory, in one process. `publicUrl` lets the
- * Console check the CLI's signed calls on Node.
- */
 function hubOptions(item) {
   return { host: item.host, agent: true, auth: true, console: true, publicUrl: `http://127.0.0.1:${item.port}`, realtime: item.host === "node" ? { driver: "memory" } : true }
 }
@@ -417,7 +394,6 @@ async function writeFixture(item) {
   }
   if (item.framework === "vite") {
     Object.assign(files, {
-      // The build passes the same plugins itself. The CLI reads this file to find the app's operations, like `invocations undo`.
       "vite.config.ts": `import vue from "@vitejs/plugin-vue"\nimport { defineConfig } from "vite"\nimport { vitehub } from "vite-hub"\n\nexport default defineConfig({ plugins: [vue(), vitehub(${JSON.stringify(hubOptions(item))})] })\n`,
       "index.html": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>Acme Console</title></head><body><div id=\"app\"></div><script type=\"module\" src=\"/src/main.ts\"></script></body></html>\n",
       "src/main.ts": "import \"@ui-sdk/core/web.css\"\nimport { createApp } from \"vue\"\nimport App from \"./App.vue\"\n\ncreateApp(App).mount(\"#app\")\n",
@@ -458,12 +434,10 @@ async function build(item, root) {
   }
 }
 
-/** Starts the built app on its port. Resolves a function that stops it. */
 async function start(item, root, vars) {
   const origin = `http://127.0.0.1:${item.port}`
   if (item.host === "node") {
     const server = spawn(process.execPath, [join(root, ".output/server/index.mjs")], {
-      // The Agent journal goes to `.vitehub/data` under the working directory.
       cwd: root,
       env: { ...process.env, ...vars, HOST: "127.0.0.1", NITRO_HOST: "127.0.0.1", NITRO_PORT: String(item.port), PORT: String(item.port) },
       stdio: ["ignore", "pipe", "pipe"],
@@ -479,13 +453,11 @@ async function start(item, root, vars) {
   const wrangler = JSON.parse(await readFile(join(server, "wrangler.json"), "utf8"))
   const files = (await readdir(server, { recursive: true })).filter(file => file.endsWith(".mjs"))
   const worker = new Miniflare({
-    // The build writes today's date. The pinned workerd binary can be older.
     compatibilityDate: "2026-04-20",
     compatibilityFlags: [...new Set([...wrangler.compatibility_flags ?? [], "nodejs_compat"])],
     durableObjects: Object.fromEntries((wrangler.durable_objects?.bindings ?? []).map(binding => [binding.name, { className: binding.class_name, useSQLite: true }])),
     ...wrangler.assets ? { assets: { directory: join(server, wrangler.assets.directory ?? "../public"), binding: wrangler.assets.binding, routerConfig: { has_user_worker: true } } } : {},
     host: "127.0.0.1",
-    // Wrangler uploads every chunk, so the Worker can import the lazy ones.
     modules: ["index.mjs", ...files.filter(file => file !== "index.mjs")].map(file => ({ path: join(server, file), type: "ESModule" })),
     modulesRoot: server,
     port: item.port,
@@ -512,7 +484,6 @@ async function waitForServer(origin, logs) {
 const browser = cases.length ? await chromium.launch() : undefined
 const consoleKey = await createConsoleKeyPair()
 
-/** A signed-in person: a browser context with a session cookie, and the app open in it. */
 async function signIn(app, name, email) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
   const response = await context.request.post(`${app.origin}/api/auth/sign-up/email`, {
@@ -529,7 +500,6 @@ async function signIn(app, name, email) {
   return { context, errors, page, user }
 }
 
-/** Sends a prompt, answers the approvals the page asks for in order, and waits for the reply. */
 async function ask(person, prompt, answers = []) {
   const before = await person.page.evaluate(() => ({ asks: window.pageTest.asks().length, replies: window.pageTest.messages().filter(message => message.role === "assistant").length }))
   await person.page.evaluate(text => void window.pageTest.send(text), prompt)
@@ -566,10 +536,6 @@ async function serverState(app) {
   }
 }
 
-/**
- * Runs the vitehub CLI against the app's Console, signed with the test key, and parses its JSON. `vitehub agent
- * invocations` takes the Console URL (`/_vitehub` on a local origin); the generated operation commands take the app origin.
- */
 async function vitehub(app, args) {
   const url = args[0] === "agent" ? `${app.origin}/_vitehub` : app.origin
   const { stdout } = await run(process.execPath, [cli, ...args, "--url", url, "--json"], {
@@ -598,14 +564,11 @@ for (const item of cases) {
       }
     }
     await ada.page.getByText("Close policy dialog", { exact: true }).click()
-    // Ada's own clicks above are changes too. The checks below read only the changes of the Agent's turns.
     await ada.page.evaluate(() => { window.pageTest.changes.length = 0 })
     const pageId = await ada.page.evaluate(() => window.pageTest.id)
 
-    // Grace joins Ada's page id. Every call below must still reach only Ada's tab.
     await grace.page.evaluate(id => window.pageTest.intrude(id), pageId)
 
-    // 1. The settings task. The save needs Ada's approval: nothing is saved while she decides.
     const settings = await ask(ada, prompts.settings, [true])
     assert.equal(settings.status, "ready", settings.context)
     assert.deepEqual(settings.toolParts.map(part => part.type), ["tool-page_snapshot", "tool-page_act", "tool-page_act"], settings.context)
@@ -625,7 +588,6 @@ for (const item of cases) {
     assert.deepEqual(server.settings, expectedSettings)
     assert.equal(server.saves.length, 1)
 
-    // 2. A denied step, named by the field's ref id: a named diagnostic, and the page and the server keep "Atlas".
     const rename = await ask(ada, prompts.rename)
     assert.equal(rename.status, "ready", rename.context)
     const renamed = rename.toolParts.find(part => part.type === "tool-page_act")
@@ -634,7 +596,6 @@ for (const item of cases) {
     assert.equal(rename.byLabel["Project name"]?.value, "Atlas")
     assert.equal((await serverState(app)).settings.name, "Atlas")
 
-    // 3. Two steps that need approval in one call: Ada approves the digest and refuses the save.
     const digest = await ask(ada, prompts.digest, [true, false])
     assert.equal(digest.status, "ready", digest.context)
     assert.deepEqual(digest.asked.map(entry => entry.step.label), ["Weekly digest", "Save changes"])
@@ -643,7 +604,6 @@ for (const item of cases) {
     assert.equal(digest.byLabel["Weekly digest"]?.checked, true)
     assert.equal((await serverState(app)).saves.length, 1)
 
-    // 4. The CLI lists every change of the settings run: Agent, page, person, step, before, after and time.
     const shown = await vitehub(app, ["agent", "invocations", "show", settings.invocationId])
     assert.equal(shown.agentName ?? shown.record?.agentName, "settings", JSON.stringify(shown).slice(0, 2000))
     const listed = shown.pageChanges
@@ -664,7 +624,6 @@ for (const item of cases) {
     const approvals = shown.approvals ?? []
     assert.ok(approvals.some(approval => approval.approved === true), JSON.stringify(approvals))
 
-    // 5. Undo from the page puts the region back, and an operator's undo puts the visibility back.
     const region = listed.find(change => change.label === "Default region")
     const visibility = listed.find(change => change.label === "Visibility")
     const pageChanges = await ada.page.evaluate(() => window.pageTest.pageChanges())
@@ -678,7 +637,6 @@ for (const item of cases) {
     assert.equal(afterUndo.Visibility?.value, "private")
     assert.equal(afterUndo["Email me when a deploy fails"]?.checked, false)
 
-    // 6. Grace heard none of Ada's calls, and her own run cannot reach Ada's page by its id.
     assert.equal(await grace.page.evaluate(() => window.pageTest.heard()), 0)
     const graceRun = async (n) => {
       const intruded = await grace.page.evaluate(async ({ id, n, text }) => {
@@ -693,11 +651,9 @@ for (const item of cases) {
       const output = intruded.body.split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6))).find(event => event.type === "tool-output-available")?.output
       return { body: intruded.body.slice(0, 2000), output }
     }
-    // While Grace's tab sits in the room she joined with Ada's id, her run reaches that room, her own, never Ada's page.
     const ownRoom = await graceRun(1)
     assert.ok(Array.isArray(ownRoom.output) && !ownRoom.output.some(component => component.label === "Project name"), ownRoom.body)
     assert.equal(await grace.page.evaluate(() => window.pageTest.heard()), 1)
-    // Once she leaves it, the page id leads nowhere for her.
     await grace.page.evaluate(() => window.pageTest.leave())
     const empty = await graceRun(2)
     assert.equal(empty.output?.code, "REALTIME_ROOM_EMPTY", empty.body)

@@ -59,7 +59,6 @@ describe("Cloudflare Workers observability", () => {
     );
   });
   it("leaves the project wrangler file in charge when it sets observability", async () => {
-    // Nitro merges this config over the project file, so a default here would turn `enabled: false` back on.
     expect(
       (await configure({ host: "cloudflare" }, {}, { observability: { enabled: false } })).observability,
     ).toBeUndefined();

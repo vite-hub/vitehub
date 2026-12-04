@@ -8,7 +8,6 @@ import { createLogBuffer, logCursorExpiredError } from "../src/logs.ts"
 import { listTasks, runNamedTask } from "../src/task/runtime.ts"
 import { taskRegistryKey } from "../src/task/registry.ts"
 
-// The codes that replace the Logs and Task error classes.
 const codes = ["LOGS_CURSOR_EXPIRED", "TASK_FAILED", "TASK_NOT_FOUND", "TASK_NOT_IMPLEMENTED", "TASK_RUNTIME_UNAVAILABLE"] as const
 const scope = globalThis as Record<symbol, unknown>
 
@@ -19,7 +18,6 @@ afterEach(() => {
 
 it("gives each code that replaces a vite-hub error class a fix and its own docs page", () => {
   for (const code of codes) {
-    // SAFETY: each code reads only the params it declares from this shared object.
     const error = (viteHubErrorDiagnostics[code] as (input: { detail: string, name: string }) => Error & { docs?: string, fix?: string })({ detail: "d", name: "n" })
     expect(error.message, code).toMatch(/\S/)
     expect(error.fix, code).toMatch(/\S/)

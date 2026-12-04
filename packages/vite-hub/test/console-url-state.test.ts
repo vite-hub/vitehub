@@ -52,7 +52,6 @@ afterEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset()
 })
 
-/** Runs the setup of a page under a router at `path`, without rendering, and spies on its navigations. */
 async function mountPage<State>(component: Component, props: Record<string, unknown>, path: string, routes: RouteRecordRaw[]) {
   const router = createRouter({ history: createMemoryHistory(), routes })
   await router.push(path)
@@ -64,7 +63,6 @@ async function mountPage<State>(component: Component, props: Record<string, unkn
   const instance = app.mount({})
   unmounts.push(() => app.unmount())
   await nextTick()
-  // SAFETY: tests read and write the setup state of the page they mount.
   const state = (instance.$ as unknown as { setupState: State }).setupState
   return { push, replace, router, state }
 }
@@ -265,7 +263,6 @@ describe("Rate limits", async () => {
     const Counter: Component = { ...RateLimit, render: () => null }
     const app = renderer.createApp({
       ...Definitions,
-      // Render the real catalog's selected definition with its counter, leaving out the dashboard UI.
       render(_ctx: unknown, _cache: unknown, _props: unknown, state: { selectedDefinition?: { name: string } }) {
         return state.selectedDefinition ? h(Counter, { base: "/rate-limit", name: state.selectedDefinition.name }) : null
       },
@@ -274,7 +271,6 @@ describe("Rate limits", async () => {
     app.provide(ssrContextKey, {})
     const instance = app.mount({})
     unmounts.push(() => app.unmount())
-    // SAFETY: exercise the catalog action that the selection controls call.
     const catalog = (instance.$ as unknown as { setupState: { selectDefinition: (name: string) => void } }).setupState
     await vi.waitFor(() => expect(mocks.peek).toHaveBeenLastCalledWith("/rate-limit", "login", "alice", expect.anything()))
     const replace = vi.spyOn(router, "replace")

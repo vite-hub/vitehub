@@ -1,5 +1,4 @@
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
-import { renderMarkdownTemplate } from "@vite-hub/markdown-template"
 import { streamAgentOutputToEvents, toAgentRunResult } from "../agent-output.ts"
 import { capabilityInvocationStartSymbol, defineCapability, eagerFinishExtensionSymbol } from "../capability-runtime.ts"
 import { toAgentUiMessageStreamResponse } from "../http-response.ts"
@@ -168,7 +167,7 @@ async function renderProgressSummaryTemplate(
       ? await value(input)
       : value
   }
-  return await renderMarkdownTemplate(options.template ?? defaultProgressSummaryTemplate, {
+  return await (await import("@vite-hub/markdown-template")).renderMarkdownTemplate(options.template ?? defaultProgressSummaryTemplate, {
     data: {
       ...variables,
       activeTools: input.activeToolsText || "None",
@@ -281,7 +280,6 @@ async function generateWithDriver(
     instructions,
     model: driver.model,
   } as never)
-  // SAFETY: The adapter run context is normalized from the active Agent Invocation.
   return await resultText(await adapter.generate(runContext as never))
 }
 

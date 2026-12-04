@@ -20,7 +20,6 @@ const files: Record<string, string> = {
     `docs/lumen/diagnostics/lumen_b${String(index).padStart(4, "0")}.md`,
     `---\ntitle: LUMEN_B${String(index).padStart(4, "0")}\nnavigation.group: Build errors\n---\nBuild code ${index}.\n`,
   ])),
-  // A panel whose pages have no group: its one group does not fold.
   "docs/lumen/events/index.md": "---\ntitle: Events\nnavigation.panel: true\n---\nEvery Lumen event.\n",
   ...Object.fromEntries(Array.from({ length: 300 }, (_, index) => [
     `docs/lumen/events/event-${String(index).padStart(4, "0")}.md`,
@@ -51,7 +50,6 @@ it("renders the links around the current page of a long panel group, and no link
     expect(links("lumen_r")).toBe(60)
     expect(nav).toContain('href="/docs/lumen/diagnostics/lumen_r0150"')
     expect(nav).toContain("Show all 300")
-    // The Build errors group starts folded, so it renders its heading and count only.
     expect(links("lumen_b")).toBe(0)
     expect(nav).toContain("Build errors")
 

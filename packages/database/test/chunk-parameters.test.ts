@@ -43,7 +43,6 @@ describe("chunkParameters", () => {
       const expressions = sqliteTable("expressions", { value: text("value").notNull() })
       await db.run("CREATE TABLE expressions (value text NOT NULL)")
       const rows = range(100).map(value => ({ value: sql`${String(value)} || ${String(value)}` }))
-      // The table shorthand counts columns, not bindings inside SQL expressions.
       expect(db.insert(expressions).values(chunkParameters(rows, { per: expressions })[0]!).toSQL().params).toHaveLength(200)
       for (const chunk of chunkParameters(rows, { per: 2 })) {
         const insert = db.insert(expressions).values(chunk)

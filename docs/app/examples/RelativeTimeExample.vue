@@ -1,5 +1,4 @@
 <script setup lang="ts">
-// One moment per page load, so the server and the browser render the same deploys.
 const now = useState("relative-time-example-now", () => Date.now()).value;
 const minute = 60_000;
 const day = 86_400_000;

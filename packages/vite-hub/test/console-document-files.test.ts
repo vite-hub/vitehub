@@ -36,7 +36,6 @@ describe("Console document files", () => {
   it("reads singletons and formats from the collections an owner returns", () => {
     const base = { access: { read: true }, label: "Settings", name: "settings", path: "settings.json", schema: { type: "object" } }
     expect(parseConsoleDocumentCollections([{ ...base, kind: "singleton", document: "settings", format: "json" }])[0]).toMatchObject({ kind: "singleton", document: "settings", format: "json" })
-    // An owner that predates singletons lists collections, and a singleton needs its id.
     expect(parseConsoleDocumentCollections([base])[0]).not.toHaveProperty("kind")
     expect(parseConsoleDocumentCollections([base])[0]).not.toHaveProperty("format")
     expect(parseConsoleDocumentCollections([{ ...base, kind: "singleton" }])[0]).not.toHaveProperty("kind")

@@ -1,9 +1,6 @@
 import type { PapercutReporterStatus } from "../papercut-reporter.ts"
 import type { AgentCapabilityDefinition } from "../types.ts"
 
-// These types must not reference `evlog`. `@vite-hub/agent/server/internal`
-// declares them, and its declarations must load without the optional peer.
-
 export interface AgentEvlogStatus {
   /** An exporter is configured. Without one, events reach only local evlog output. */
   configured: boolean

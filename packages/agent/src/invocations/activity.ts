@@ -2,11 +2,8 @@ import type { TraceEventLogEntry } from "@vite-hub/runtime"
 
 /** Bounds of one Invocation's activity trace. The CLI reference documents these numbers. */
 export const invocationActivityLimits = {
-  /** Entries per Invocation. The trace keeps the first entries and counts the others in `activityOmitted`. */
   entries: 1000,
-  /** Characters kept from the start of a tool input, a message, a reasoning summary, an approval reason, or an error. */
   text: 1000,
-  /** Characters kept from the end of the output of a failed tool call. */
   failedOutput: 2000,
 } as const
 
@@ -14,23 +11,17 @@ type ToolStatus = "completed" | "failed" | "running"
 
 interface InvocationToolActivity {
   at: string
-  /** Content keys that the journal content policy omitted, such as `tool.input`. */
   contentOmitted?: readonly string[]
   durationMs?: number
   error?: string
   exitCode?: number
   id: string
-  /** The command, or the input as JSON, cut to `invocationActivityLimits.text`. */
   input?: string
   kind: "tool"
   name: string
-  /** The end of the output, only for a failed call or a non-zero exit code. */
   output?: string
-  /** UTF-8 bytes of the command output, the recorded result, or the result as JSON, as the journal kept it. */
   outputBytes?: number
-  /** Files that a file change tool call changed. */
   paths?: readonly string[]
-  /** The journal shortened this call's input or output when it recorded it. */
   recordTruncated?: true
   status: ToolStatus
   title?: string
@@ -119,24 +110,17 @@ function json(value: unknown): string | undefined {
 
 const utf8 = new TextEncoder()
 
-/** Codex wraps each command in a login shell. The inner script says what ran. */
 function shellScript(command: string): string {
   const match = /^(?:\/(?:usr\/)?bin\/)?(?:ba|z|da)?sh\s+-l?c\s+(['"])([\s\S]*)\1$/.exec(command.trim())
   if (!match) return command.trim()
   return match[1] === "'" ? match[2]!.replaceAll("'\\''", "'") : match[2]!.replace(/\\(["\\$`])/g, "$1")
 }
 
-/** Provider tool payloads keep the item in `item`; model Driver payloads are the tool input itself. */
 function payloadItem(value: unknown): Record<string, unknown> | undefined {
   const payload = record(value)
   return record(payload?.item) ?? payload
 }
 
-/**
- * Provider Drivers record reasoning text with `message.phase: "reasoning"`. Invocations recorded before
- * that phase existed stored it as commentary whose id starts with the stream kind
- * (`reasoning_text:<item>:<index>` or `reasoning_summary_text:<item>:<index>`), see `providerTextDeltaId`.
- */
 function isReasoning(attributes: Record<string, unknown>): boolean {
   if (attributes["message.phase"] === "reasoning") return true
   const id = attributes["message.id"]
@@ -244,7 +228,6 @@ export function invocationActivityTrace(observations: readonly TraceEventLogEntr
       if (duration !== undefined) entry.durationMs = duration
       const error = stringValue(attributes["tool.error"]) ?? (name === "agent.tool.error" ? stringValue(attributes["error.message"]) : undefined)
       if (error) entry.error = head(error, invocationActivityLimits.text)
-      // AI SDK telemetry can finish a call after the stream reported its error; a failure stays a failure.
       if (entry.status !== "failed") entry.status = name === "agent.tool.error" || error ? "failed" : "completed"
       continue
     }

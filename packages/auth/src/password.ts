@@ -6,7 +6,6 @@ import type { BetterAuthOptions } from "better-auth"
 
 type PasswordOptions = NonNullable<NonNullable<BetterAuthOptions["emailAndPassword"]>["password"]>
 
-// Better Auth's default scrypt parameters and `salt:key` hex format, so hashes move between hosts.
 const scryptOptions = { N: 16384, r: 16, p: 1, dkLen: 64, maxmem: 128 * 16384 * 16 * 2 }
 
 let reported = false
@@ -26,7 +25,6 @@ export async function hashPasswordWithNoble(password: string): Promise<string> {
 /** Verifies a hash that Better Auth's default hasher or `hashPasswordWithNoble()` made. */
 export async function verifyPasswordWithNoble({ hash, password }: { hash: string, password: string }): Promise<boolean> {
   const [salt, key] = hash.split(":")
-  // The default verifier of `@better-auth/utils`, which this one replaces, has the same message.
   if (!salt || !key) throw authErrorDiagnostics.AUTH_PASSWORD_HASH_INVALID()
   const derived = await scryptKey(password, salt)
   return derived === key

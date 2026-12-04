@@ -161,7 +161,6 @@ export async function copyRetainedSourceTree(source: string, target: string, fil
   await copyEntry(source, target, false)
 }
 
-/** Copies a file or folder and follows links. `node_modules` folders and paths that disappear during the copy are skipped. */
 async function copyTree(source: string, target: string): Promise<void> {
   const info: Stats | undefined = await unlessGone(() => stat(source))
   if (!info) return

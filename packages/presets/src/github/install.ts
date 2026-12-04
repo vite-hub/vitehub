@@ -10,14 +10,13 @@ import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import * as v from "valibot";
 import { parse, parseAllDocuments } from "yaml";
+import { isObject } from "@vite-hub/internal/object";
 
 const exec = promisify(execFile);
 const manifest = v.object({ packageManager: v.optional(v.string()) });
 const systemError = v.object({ errno: v.pipe(v.number(), v.integer(), v.maxValue(-1)) });
 const exists = async (path: string) => await access(path).then(() => true, () => false);
 const isSystemError = (error: unknown) => v.safeParse(systemError, error).success;
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
-
 /** What kind of failure a frozen install had. */
 export type GitHubWorkspaceInstallFailureKind = "capacity" | "prerequisite" | "input" | "command" | "filesystem";
 
@@ -48,9 +47,9 @@ export function isGitHubLockfileDefect(error: unknown): boolean {
   const collect = (value: unknown): void => {
     if (value === null || value === undefined || seen.has(value)) return;
     if (typeof value === "object" || typeof value === "function") seen.add(value);
-    parts.push(value instanceof Error ? value.message : isRecord(value) && typeof value.message === "string" ? value.message : String(value));
+    parts.push(value instanceof Error ? value.message : isObject(value) && typeof value.message === "string" ? value.message : String(value));
     if (value instanceof Error) collect(value.cause);
-    if (isRecord(value)) {
+    if (isObject(value)) {
       collect(value.cause);
       collect(value.stderr);
     }
@@ -126,20 +125,15 @@ export interface GitHubInstallOptions {
   slots?: GitHubInstallSlots;
 }
 
-/** Repository scripts, pnpmfile hooks and package-manager self-management never run on the host. */
 const pnpmProtectedFlags = ["--ignore-scripts", "--ignore-pnpmfile", "--config.manage-package-manager-versions=false"];
 
-/** Host environment for package managers: no host credentials and no repository-selected Corepack behavior. */
 async function packageManagerEnvironment(target: string): Promise<NodeJS.ProcessEnv> {
   const home = join(target, ".git", "vitehub-install-home");
   await mkdir(home, { recursive: true });
-  // Corepack caches CommonJS managers below HOME. The checkout's ESM package
-  // scope must not reinterpret their .js executables as ES modules.
   await writeFile(join(home, "package.json"), JSON.stringify({ type: "commonjs" }));
   return { PATH: process.env.PATH, HOME: home, TMPDIR: process.env.TMPDIR, YARN_ENABLE_SCRIPTS: "false", YARN_IGNORE_PATH: "1", COREPACK_ENV_FILE: "0", COREPACK_NPM_REGISTRY: "https://registry.npmjs.org", COREPACK_ENABLE_PROJECT_SPEC: "0", COREPACK_DEFAULT_TO_LATEST: "0", COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" };
 }
 
-/** Corepack must not execute a PR-supplied URL, devEngines override or yarnPath. Select an official version. */
 async function packageManagerVersion(source: string): Promise<(name: string, fallback: string) => string> {
   const { packageManager } = v.parse(manifest, await exists(join(source, "package.json")) ? JSON.parse(await readFile(join(source, "package.json"), "utf8")) : {});
   return (name, fallback) => {
@@ -215,8 +209,6 @@ async function installWorkspace(target: string, signal?: AbortSignal, run?: GitH
     const fingerprint = await validateGitHubInstallInputs(source, undefined, inputs);
     const version = await packageManagerVersion(source);
     if (await exists(join(source, "pnpm-lock.yaml"))) {
-      // The frozen graph is already resolved and repository hooks stay off, so the
-      // private snapshot drops the checksum of the hook that does not run.
       const lockfile = join(source, "pnpm-lock.yaml");
       const documents = parseAllDocuments(await readFile(lockfile, "utf8"));
       if (documents.map(document => document.delete("pnpmfileChecksum")).some(Boolean)) await writeFile(lockfile, documents.map(String).join(""));
@@ -235,8 +227,6 @@ async function installWorkspace(target: string, signal?: AbortSignal, run?: GitH
       args = [`yarn@${yarnVersion}`, "install"];
       if (yarnVersion.startsWith("1.")) args.push("--frozen-lockfile", "--ignore-scripts", "--ignore-path", "--no-default-rc");
       else {
-        // A fresh rc filename ignores every checkout/ancestor plugin and yarnPath.
-        // skip-build also suppresses workspace scripts, unlike enableScripts alone.
         env.YARN_RC_FILENAME = `.vitehub-install-${randomUUID()}.yml`;
         yarnConfig = join(source, env.YARN_RC_FILENAME);
         const projectConfig = join(source, ".yarnrc.yml");
@@ -257,8 +247,6 @@ async function installWorkspace(target: string, signal?: AbortSignal, run?: GitH
       }
     }
     else throw presetsErrorDiagnostics.PRESETS_LOCKFILE_MISSING();
-    // Input validation needs changed PR evidence. Commands can fail while the
-    // registry or host is temporarily unavailable and retain their retry path.
     retryable = true;
     kind = "command";
     try {
@@ -267,8 +255,6 @@ async function installWorkspace(target: string, signal?: AbortSignal, run?: GitH
     }
     catch (error) {
       if (error instanceof Error && "code" in error && error.code === "ENOENT" && command === "corepack") {
-        // Corepack may be restored on the trusted host while this PR is parked.
-        // Keep the wait retryable so the scheduler can recheck it.
         retryable = true;
         kind = "prerequisite";
         throw presetsErrorDiagnostics.PRESETS_COREPACK_MISSING({ cause: error });
@@ -288,7 +274,6 @@ async function installWorkspace(target: string, signal?: AbortSignal, run?: GitH
     const reason = error instanceof Error ? error.message : String(error);
     await writeFile(record, JSON.stringify({ status: "failed", command: command ? [command, ...args] : undefined, at: new Date().toISOString(), reason })).catch(() => undefined);
     if (signal?.aborted) throw error;
-    // Filesystem errors remain recoverable even when they occur during input validation.
     const lockfileDefect = isGitHubLockfileDefect(error);
     throw githubWorkspaceInstallError(error, !lockfileDefect && (retryable || isSystemError(error)), isSystemError(error) ? "filesystem" : kind);
   } finally {
@@ -303,14 +288,10 @@ export async function assertGitHubDependenciesCurrent(target: string, inputs: st
     const checkout = await realpath(target);
     for (const path of paths) {
       const destination = join(inputs, path);
-      // The index owns tracked commands, including staged deletion. Generated
-      // untracked commands remain installation inputs without entering commits.
       const indexed = await exec("git", ["--literal-pathspecs", "-C", target, "-c", "core.fsmonitor=false", "ls-files", "--cached", "--", path], {
         env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
       });
       if (indexed.stdout.trim()) continue;
-      // A staged deletion has no index entry, but must still stay deleted in
-      // the protected commit snapshot instead of importing live worktree bytes.
       const tracked = await exec("git", ["--literal-pathspecs", "-C", target, "-c", "core.fsmonitor=false", "ls-tree", "--name-only", "HEAD", "--", path], {
         env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
       });
@@ -322,8 +303,6 @@ export async function assertGitHubDependenciesCurrent(target: string, inputs: st
       const resolved = await realpath(source);
       const part = relative(checkout, resolved);
       if (part === ".." || part.startsWith(`..${sep}`) || isAbsolute(part)) throw presetsErrorDiagnostics.PRESETS_LINKED_BIN_OUTSIDE();
-      // Bind the read to the validated file. A parent swap must never make
-      // pathname-based copying import a different host file into this snapshot.
       const file = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {
         const opened = await file.stat();
@@ -342,8 +321,6 @@ export async function assertGitHubDependenciesCurrent(target: string, inputs: st
         if (settled.size !== opened.size || settled.mtimeMs !== opened.mtimeMs || settled.ctimeMs !== opened.ctimeMs || settled.mode !== opened.mode) {
           throw presetsErrorDiagnostics.PRESETS_LINKED_BIN_CHANGED();
         }
-        // A reused input snapshot must reflect the current generated command.
-        // Remove its old entry before exclusive creation, without following it.
         await rm(destination, { force: true });
         await writeFile(destination, contents, { flag: "wx", mode: opened.mode & 0o777 });
         await chmod(destination, opened.mode & 0o777);
@@ -370,9 +347,9 @@ export async function readGitHubDependencyStatus(target: string): Promise<GitHub
   try { fingerprint = await validateGitHubInstallInputs(target, undefined, inputs); }
   catch (error) { return { current: false, changedInputs: [], reason: error instanceof Error ? error.message : String(error) }; }
   const record: unknown = await readFile(join(target, ".git", "vitehub-install.json"), "utf8").then(JSON.parse, () => ({}));
-  const installed = isRecord(record) ? record : {};
+  const installed = isObject(record) ? record : {};
   if (installed.status === "installed" && installed.fingerprint === fingerprint) return { current: true, changedInputs: [] };
-  const previous = isRecord(installed.inputs) ? installed.inputs : {};
+  const previous = isObject(installed.inputs) ? installed.inputs : {};
   const changedInputs = [...new Set([...Object.keys(previous), ...Object.keys(inputs)])].filter(path => previous[path] !== inputs[path]).sort();
   const reason = installed.status === "failed" && typeof installed.reason === "string"
     ? installed.reason
@@ -386,8 +363,6 @@ export async function readGitHubDependencyStatus(target: string): Promise<GitHub
 export async function hasCurrentGitHubDependencies(target: string, inputs: string = target): Promise<boolean> {
   try {
     await assertGitHubDependenciesCurrent(target, inputs);
-    // A fingerprint proves the inputs are current, not that published outputs survived.
-    // Be conservative for installs that produced no recognizable dependency tree.
     const outputs = await Promise.all(["node_modules", ".pnp.cjs", ".pnp.js"].map(async output => {
       const info = await lstat(join(target, output)).catch(() => undefined);
       return output === "node_modules" ? info?.isDirectory() : info?.isFile() && info.size > 0;

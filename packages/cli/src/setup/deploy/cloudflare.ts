@@ -68,7 +68,6 @@ export async function wranglerVarNames(outputDir: string): Promise<string[]> {
   return isRecord(wrangler.vars) ? Object.keys(wrangler.vars) : []
 }
 
-/** The Wrangler config that the `--config` flag of `commands.deploy` names. */
 async function readWranglerConfig(outputDir: string, config: string): Promise<Record<string, unknown>> {
   const file = join(outputDir, config)
   let value: unknown
@@ -83,16 +82,10 @@ async function readWranglerConfig(outputDir: string, config: string): Promise<Re
 
 interface D1Migrations {
   binding: string
-  /** The migration file names, as Wrangler records them in the migrations table. */
   files: string[]
   table: string
 }
 
-/**
- * The D1 bindings of the Wrangler config whose `migrations_dir` holds `.sql` files, except the bindings that the deploy
- * command migrates. Wrangler reads `migrations_dir` relative to the config file, and its default pattern is `*.sql`
- * without dot files. A binding with `migrations_pattern` selects other files, and ViteHub's build never writes one.
- */
 async function unmigratedD1Bindings(outputDir: string, config: string, wrangler: Record<string, unknown>, migrated: readonly string[]): Promise<D1Migrations[]> {
   const found: D1Migrations[] = []
   for (const entry of Array.isArray(wrangler.d1_databases) ? wrangler.d1_databases : []) {
@@ -124,7 +117,6 @@ function d1BindingsWithoutId(wrangler: Record<string, unknown>): Record<string, 
   })
 }
 
-/** The `results` rows of `wrangler d1 execute --json`, which prints one `{ results, success, meta }` per statement. */
 function d1ResultNames(result: DeployRunResult): string[] | undefined {
   let value: unknown
   try {
@@ -238,8 +230,6 @@ export async function cloudflareAdapter(context: DeployContext): Promise<DeployA
             throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_D1_DATABASE_ID_MISSING({ bindings: missingIds.map(entry => entry.binding).join(", "), wranglerOwned: true }), setupExitCodes.error)
           }
         }
-        // Without `database.migrateOnDeploy`, nothing applies the migrations of the build. New code on old tables
-        // answers every query that needs a new table or column with an error, so the deploy stops before it ships.
         for (const target of context.preview ? [] : await unmigratedD1Bindings(context.outputDir, command.config, config, command.migrations)) {
           const pending = await pendingD1Migrations(target)
           if (!pending.length) continue

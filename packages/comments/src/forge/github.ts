@@ -38,7 +38,6 @@ const commentResponse = v.object({ id: v.number(), node_id: v.string(), html_url
 const commentListResponse = v.array(v.object({ ...commentResponse.entries, body: v.string() }))
 const pullsResponse = v.array(v.object({ number: v.number() }))
 
-/** A Server Env value from the active Cloudflare bindings, else from `process.env`. */
 function serverEnv(name: string): unknown {
   return getActiveCloudflareBinding<unknown>(name) ?? globalThis.process?.env?.[name]
 }
@@ -46,7 +45,6 @@ function serverEnv(name: string): unknown {
 export function createGitHubClient(options: { apiUrl?: string, fetch?: typeof fetch } = {}): GitHubClient {
   const apiUrl = (options.apiUrl ?? "https://api.github.com").replace(/\/+$/, "")
   const fetcher = options.fetch ?? globalThis.fetch
-  // The pull request of a branch rarely changes, so ask GitHub once per branch for a few minutes.
   const pullRequests = new Map<string, { number: number | undefined, until: number }>()
 
   async function request(token: string, method: string, path: string, body?: unknown): Promise<unknown> {

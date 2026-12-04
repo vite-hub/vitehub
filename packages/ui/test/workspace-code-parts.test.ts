@@ -32,15 +32,12 @@ describe("line wrapping", () => {
 
       pressAltZ(content);
       expect(onToggleWrap).toHaveBeenCalledTimes(1);
-      // The editor waits for `setWrap`, so a bound value stays the source of truth.
       expect(content.classList.contains("cm-lineWrapping")).toBe(false);
 
-      // US Mac Option+Z toggles wrap. French Mac Option+W uses the same physical key to type `‹`.
       expect(pressAltZ(content, "Ω").defaultPrevented).toBe(true);
       expect(onToggleWrap).toHaveBeenCalledTimes(2);
       expect(pressAltZ(content, "‹").defaultPrevented).toBe(false);
       expect(onToggleWrap).toHaveBeenCalledTimes(2);
-      // A layout that puts another letter on the Z key, such as AZERTY, goes by the letter.
       pressAltZ(content, "w");
       pressAltZ(content, "z", "KeyW");
       expect(onToggleWrap).toHaveBeenCalledTimes(3);
@@ -153,7 +150,6 @@ describe("WorkspaceStatus", () => {
     const wrapper = mount(WorkspaceStatus, { props: { cursor: { column: 7, line: 12 }, path: "name-tagger.model.ts" } });
     const items = () => wrapper.findAll(".vh-ws-status-items > span").map(item => item.text());
     expect(items()).toEqual(["Ln 12, Col 7Line 12, column 7", "TypeScript", "Spaces: 2"]);
-    // The screen reader text is the long form, and the short form is hidden from it.
     expect(wrapper.get(".vh-ws-status-cursor [aria-hidden=true]").text()).toBe("Ln 12, Col 7");
     expect(wrapper.get(".vh-ws-status-cursor .vh-ws-sr-only").text()).toBe("Line 12, column 7");
     expect(wrapper.text()).not.toContain("Wrap");
@@ -177,7 +173,6 @@ describe("WorkspaceStatus", () => {
     expect(workspaceLanguage("App.TSX")).toBe("TypeScript JSX");
     expect(workspaceLanguage("Dockerfile")).toBe("Plain Text");
     expect(workspaceLanguage(".env")).toBe("Plain Text");
-    // Names of Object.prototype are not languages.
     expect(workspaceLanguage("notes.constructor")).toBe("Plain Text");
     expect(workspaceLanguage("a.toString")).toBe("Plain Text");
   });

@@ -1,24 +1,3 @@
-/**
- * Proof that a development request came from this machine, for dev servers that run the app behind a proxy.
- *
- * Nitro 3 runs the app in a worker behind an env-runner proxy. The worker never sees the client's address
- * (https://github.com/unjs/env-runner/issues/113):
- * over a Unix socket it sees none, and over TCP it sees the proxy on `127.0.0.1`. The proxy forwards a client
- * `x-forwarded-for` as is. The front process sees the real socket, so its Nitro dev handler removes any client copy
- * of {@link viteHubDevPeerHeader} and, for a loopback socket only, adds an HMAC over the method, the path, a
- * timestamp, and a nonce. The key is random for each process and reaches the worker only through its environment
- * ({@link viteHubDevPeerKeyEnv}), never through a header. The worker takes the key out of its environment, so the
- * processes that the app starts do not inherit it.
- *
- * A tunnel or a reverse proxy on this machine, such as `cloudflared`, `ngrok`, `tailscale serve`, or Caddy, connects
- * from a loopback socket too. Such a request is not from this machine, so the front process signs no request that
- * names another host or carries a forwarding header ({@link isViteHubForwardedRequest}). A forwarder that copies raw
- * TCP bytes, such as `ssh -R`, sends no such sign. Only sign-in protects a dev server behind one.
- *
- * The worker calls {@link verifyViteHubDevPeer}. Each piece of evidence is valid once, for one method and path, for a
- * short time. This module uses Web Crypto and no Node import, so the check also runs in Worker runtimes.
- */
-
 /** The request header that carries the evidence from the front process to the worker. */
 export const viteHubDevPeerHeader = "x-vitehub-dev-peer"
 
@@ -27,7 +6,6 @@ export const viteHubDevPeerKeyEnv = "VITEHUB_DEV_PEER_KEY"
 
 /** How long evidence stays valid. A dev worker that is still starting can hold a request for some seconds. */
 export const viteHubDevPeerMaxAgeMs = 60_000
-// The front and the worker read one clock. This allows for a timer that runs slightly ahead in the worker.
 const futureSkewMs = 5_000
 
 const version = "v1"
@@ -37,12 +15,9 @@ const encoder = new TextEncoder()
 type HmacKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>
 
 interface DevPeerState {
-  /** The key that this process signs with. Only the front process creates it. */
   key?: string
-  /** The key that a dev worker took from its environment. */
   inherited?: string
   keys: Map<string, Promise<HmacKey>>
-  /** Nonces that a verified request used, with the time when they expire. */
   nonces: Map<string, number>
   verified: WeakMap<Request, boolean>
 }
@@ -78,7 +53,6 @@ function importKey(key: string): Promise<HmacKey> {
   return imported
 }
 
-// Concatenate rather than resolve, so a target such as `//host/path` keeps its own path.
 function pathnameOf(path: string): string {
   return new URL(`http://localhost${path}`).pathname
 }
@@ -115,7 +89,6 @@ export function useViteHubDevPeerKey(): string {
 export function readViteHubDevPeerKey(): string | undefined {
   const env = globalThis.process?.env
   const value = env?.[viteHubDevPeerKeyEnv]
-  // The front process keeps its own key in the environment for the workers that it starts later.
   if (state.key && value === state.key) return state.key
   if (env && value !== undefined) {
     Reflect.deleteProperty(env, viteHubDevPeerKeyEnv)
@@ -157,13 +130,10 @@ async function verify(request: Request, key: string, now: number): Promise<boole
   if (issued < now - viteHubDevPeerMaxAgeMs || issued > now + futureSkewMs) return false
   forgetExpiredNonces(now)
   if (state.nonces.has(nonce)) return false
-  // The pattern admits only base64url text of a 32-byte signature, which `atob` decodes. Refuse other spellings of
-  // the same bytes, so one signature has one header value.
   const bytes = fromBase64url(signature)
   if (base64url(bytes) !== signature) return false
   const path = new URL(request.url).pathname
   if (!await crypto.subtle.verify("HMAC", await importKey(key), bytes, payload(request.method, path, timestamp, nonce))) return false
-  // The check above is async, so a concurrent request with the same nonce can reach this line first.
   if (state.nonces.has(nonce)) return false
   state.nonces.set(nonce, issued + viteHubDevPeerMaxAgeMs + futureSkewMs)
   return true
@@ -182,7 +152,6 @@ export async function isViteHubLoopbackPeer(request: Request, remoteAddress: str
   return key ? verifyViteHubDevPeer(request, key) : isViteHubLoopbackAddress(remoteAddress) && !isViteHubForwardedRequest(Object.fromEntries(request.headers))
 }
 
-/** The parts of an H3 2 event that the dev handler reads. */
 interface DevPeerEvent {
   req?: { headers: Headers }
   runtime?: { node?: { req?: DevPeerNodeRequest } }
@@ -195,7 +164,6 @@ interface DevPeerNodeRequest {
   url?: string
 }
 
-// Headers that a proxy, a tunnel, or a CDN adds for the client it forwards. A browser sends none of them.
 const forwardingHeaders = new Set([
   "cdn-loop",
   "fastly-client-ip",
@@ -209,8 +177,6 @@ const forwardingHeaders = new Set([
   "x-real-ip",
   "x-vercel-forwarded-for",
 ])
-// `x-forwarded-for`, `-host`, `-proto`, and others; Cloudflare `cf-connecting-ip` and `cf-ray`; ngrok OAuth
-// `ngrok-auth-user-email`; `tailscale serve` `tailscale-user-login` and `tailscale-headers-info`.
 const forwardingHeaderPrefixes = ["x-forwarded-", "cf-", "ngrok-", "tailscale-"]
 
 /**
@@ -235,14 +201,9 @@ export function isViteHubLoopbackHost(host: string | undefined): boolean {
   return name === "localhost" || name.endsWith(".localhost") || name === "[::1]" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(name)
 }
 
-/**
- * Remove a client copy of the evidence. Returns the request to sign when it came from a loopback socket, names this
- * machine in `Host`, and carries no forwarding header.
- */
 function takeSignableRequest(node: DevPeerNodeRequest): { method: string, path: string } | undefined {
   delete node.headers[viteHubDevPeerHeader]
   if (!isViteHubLoopbackAddress(node.socket?.remoteAddress) || !node.method || !node.url?.startsWith("/")) return
-  // An HTTP/2 request, such as one to `vite --https`, names its host in `:authority`.
   const authority = node.headers[":authority"]
   if (authority !== undefined && node.headers.host !== undefined && node.headers.host !== authority) return
   const host = authority ?? node.headers.host
@@ -255,7 +216,6 @@ function takeSignableRequest(node: DevPeerNodeRequest): { method: string, path: 
  * answers a request itself.
  */
 export async function viteHubDevPeerDevHandler(event: DevPeerEvent): Promise<void> {
-  // H3 2 builds `event.req` from the Node request's raw headers, so change both copies.
   const node = event.runtime?.node?.req
   const web = node ? event.req?.headers : undefined
   web?.delete(viteHubDevPeerHeader)
@@ -307,5 +267,4 @@ export function addViteHubDevPeerDevHandler(devHandlers: Array<{ handler?: unkno
   devHandlers.unshift({ handler: devHandler })
 }
 
-// A dev worker loads this module before the app starts any process. Take the inherited key out of the environment now.
 readViteHubDevPeerKey()

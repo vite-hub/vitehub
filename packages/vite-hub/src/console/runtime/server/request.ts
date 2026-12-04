@@ -51,7 +51,6 @@ export async function consoleRequestText(fetchBody: ReadableStream<Uint8Array>, 
     return body + decoder.decode()
   }
   catch (error) {
-    // Cleanup must not replace a size or read failure with a cancellation failure.
     await reader.cancel().catch(() => undefined)
     throw error
   }
@@ -91,7 +90,6 @@ export function consoleErrorResult(error: unknown): ConsoleErrorResult {
   const status = errorStatus(error) ?? 500
   const statusMessage = Reflect.get(value, "statusMessage")
   const message = typeof statusMessage === "string" ? statusMessage : error instanceof Error ? error.message : undefined
-  // Owner action failures, such as CONTENT_INVALID, carry their code and JSON details. See consoleActionError().
   const ownerCode = text(Reflect.get(value, "consoleCode"))
   if (ownerCode) {
     const failure: ConsoleErrorResult = { code: ownerCode, message: message ?? "Console request failed.", ok: false, status }
@@ -99,7 +97,6 @@ export function consoleErrorResult(error: unknown): ConsoleErrorResult {
     if (details instanceof Object && !Array.isArray(details)) Object.assign(failure, { details })
     return failure
   }
-  // A failure site with its own diagnostic keeps its code and guidance. Others get the Console code of the status.
   const code = text(Reflect.get(value, "code"))
   if (!code) return { ...consoleDiagnosticBody(consoleStatusDiagnosticCode(status), message), ok: false, status }
   const result: ConsoleErrorResult = { code, message: message ?? "Console request failed.", ok: false, status }
@@ -108,7 +105,6 @@ export function consoleErrorResult(error: unknown): ConsoleErrorResult {
   const details: unknown = Reflect.get(value, "details")
   if (fix) result.fix = fix
   if (docs) result.docs = docs
-  // Server failures keep their details out of the response. Input and conflict failures name what to fix.
   if (status < 500 && details instanceof Object && !Array.isArray(details)) Object.assign(result, { details })
   return result
 }
@@ -146,7 +142,6 @@ export interface ConsoleRoute {
 export function consoleRoute(handler: (event: ConsoleRequestEvent) => unknown): ConsoleRoute {
   return {
     async fetch(request) {
-      // Outside a ViteHub app, such as in a test, the Request gets a `fetch` Standard Context.
       installRequestStandardContext(request)
       try {
         // SAFETY: the runtime adapter installed this Request's Standard Context before the handler runs.

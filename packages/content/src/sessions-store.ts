@@ -8,7 +8,6 @@ import type { BatchItem } from "drizzle-orm/batch"
 
 const { contentSessions: table } = contentSessionsSchema
 
-/** Milliseconds since the epoch from the Database clock, so expiry does not depend on the host clock. */
 const now: SQL = sql`cast((julianday('now') - 2440587.5) * 86400000 as integer)`
 
 export interface SessionTimeouts {
@@ -103,7 +102,6 @@ export function createSessionStore(database: Database, workspace: string, timeou
       const presenceUntil = sql`${now} + ${timeouts.presence}`
       const statements: BatchItem<"sqlite">[] = []
       if (input.lease) {
-        // A lease that expired or went idle is gone: the session views until it claims again.
         statements.push(database.update(table).set({ kind: "view", acquiredAt: null }).where(and(mine(key), inArray(table.kind, ["edit", "live"]), sql`not (${liveLease})`)))
       }
       statements.push(database.insert(table).values({
@@ -138,12 +136,10 @@ export function createSessionStore(database: Database, workspace: string, timeou
         }))
       if (input.lease && input.kind !== "view") {
         if (input.takeover) {
-          // The former holders keep viewing; their next report shows who holds the lease now.
           statements.push(database.update(table).set({ kind: "view", acquiredAt: null, expiresAt: sql`min(${table.expiresAt}, ${presenceUntil})` })
             .where(and(document(key), ne(table.session, key.session), inArray(table.kind, ["edit", "live"]))))
         }
         if (input.claim) {
-          // One conditional statement: of two sessions that claim at once, exactly one finds no other holder.
           statements.push(database.update(table).set({
             kind: input.kind,
             acquiredAt: sql`case when ${liveLease} then ${table.acquiredAt} else ${now} end`,
@@ -155,7 +151,6 @@ export function createSessionStore(database: Database, workspace: string, timeou
           statements.push(database.update(table).set({ expiresAt: sql`${now} + ${timeouts.lease}` }).where(and(mine(key), inArray(table.kind, ["edit", "live"]))))
         }
       }
-      // Rows long past expiry carry nothing; drop them while the batch already writes.
       statements.push(database.delete(table).where(and(eq(table.workspace, workspace), lt(table.expiresAt, sql`${now} - 3600000`))))
       const results = await database.batch([
         ...statements,

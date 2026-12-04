@@ -12,16 +12,11 @@ import { isRuntimeRecord } from "../internal/runtime-type.ts"
 
 import type { AgentInput, AgentModelInput, AgentProviderStatus, AgentRuntimeContext, AgentSettings } from "../types.ts"
 
-/** How an Agent runs under `VITEHUB_MODELS=emulate`, from its definition alone. */
 type EmulationVerdict =
   | { kind: "emulated" }
   | { kind: "fails", error: Error }
   | { kind: "unknown", reason: string }
 
-/**
- * The number of Capability tools that a Codex run gets, or undefined when only a run can tell. Capabilities that resolve
- * their tools or CLI at run time, a Capability resolver, Channels, and a Workspace can all add tools.
- */
 function staticCapabilityToolCount(settings: AgentSettings): number | undefined {
   // SAFETY: AgentSettings is an object contract. This reads only the optional fields that can add tools.
   const record = settings as unknown as Record<string, unknown>
@@ -39,10 +34,6 @@ function staticCapabilityToolCount(settings: AgentSettings): number | undefined 
   return count
 }
 
-/**
- * Whether an Agent runs on the AI emulator, with the same rules that a run applies before it reads a credential. It
- * reads only the definition, so it calls no resolver and reads no credential.
- */
 function emulationVerdict(settings: AgentSettings | undefined, driver: NormalizedAgentDriver | undefined): EmulationVerdict {
   if (!settings || !driver) return { kind: "unknown", reason: "The Agent has no Driver that inspection can read." }
   if (driver.kind === "ask") return { kind: "fails", error: agentDiagnostics.AGENT_MODELS_EMULATE_ASK_UNSUPPORTED() }
@@ -64,12 +55,6 @@ function emulationVerdict(settings: AgentSettings | undefined, driver: Normalize
   return { kind: "emulated" }
 }
 
-/**
- * The status of an Agent under `VITEHUB_MODELS=emulate`, or undefined when the switch is off. It reads no credentials
- * and does not call `agent.status()`. Only an Agent whose Driver runs on the emulator is `ready` and `emulated`. An
- * Agent that a run rejects is `unavailable` with the code of that rejection. An Agent that inspection cannot judge
- * from its definition is `unknown`.
- */
 function emulatedStatus(agent: AgentInput, name: string): AgentProviderStatus | undefined {
   const url = modelEmulatorUrl()
   if (!url) return
@@ -136,7 +121,6 @@ export function createAgentStatusReader(options: { maxAgeMs?: number, timeoutMs?
       return value
     }).finally(() => {
       clearTimeout(timer)
-      // A timed-out probe can still be cleaning up. Do not launch another until it settles.
       void probe.finally(() => { entry.pending = undefined }).catch(() => undefined)
     })
     return entry.pending

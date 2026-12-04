@@ -29,7 +29,6 @@ describe("health route in a built Nitro 3 app", () => {
     const builder = await createBuilder({ cacheDir: `${root}.vite-cache`, logLevel: "silent", plugins: app, root } as never)
     await builder.buildApp()
 
-    // The local SQLite file is relative to the working directory, as when the app runs.
     process.chdir(root)
     const server = await startBuiltServer(root, {})
     try {

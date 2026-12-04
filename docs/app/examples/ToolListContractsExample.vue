@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { AgentToolInspection } from "@vite-hub/ui";
 
-// Without `calls`, the list shows tool contracts only, for example a build-time Capability reference.
 const tools: AgentToolInspection[] = [
   {
     name: "kv_get",

@@ -33,7 +33,6 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-/** A browser with no network until the test turns it on. */
 function offlineBrowser() {
   let online = false;
   const listeners = new Set<(event: "online" | "offline" | "visible" | "hidden") => void>();

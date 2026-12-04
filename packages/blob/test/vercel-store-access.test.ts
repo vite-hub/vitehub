@@ -25,7 +25,6 @@ afterEach(() => {
   vercel.put.mockClear()
 })
 
-/** Writes through the runtime `blob` export and returns the `access` that `@vercel/blob` received. */
 async function accessSent(options: BlobOptions): Promise<unknown> {
   vi.stubEnv("BLOB_READ_WRITE_TOKEN", env.BLOB_READ_WRITE_TOKEN)
   setBlobRuntimeConfig(normalizeBlobOptions(options, { env }))

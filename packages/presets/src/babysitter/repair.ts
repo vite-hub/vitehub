@@ -119,7 +119,6 @@ export function repairCapability(operations: GitHubPullRequestOperations, autoMe
         name: "refreshDependencies",
         description: "Install frozen dependencies after resolving dependency conflicts or changing manifests or lockfiles. Run before validation.",
         inputSchema: noArguments,
-        // A retry while an install runs joins it instead of starting a second install in the same checkout.
         execute: () => refreshing ??= withinRepair(() => refresh(context.context)).finally(() => { refreshing = undefined; }),
       },
       commitRepair: {

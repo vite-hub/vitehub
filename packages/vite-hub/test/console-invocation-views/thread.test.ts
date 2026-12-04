@@ -277,7 +277,6 @@ describe("Agent Invocation session thread", () => {
       await openWork(wrapper);
       expect(workText(wrapper)).toContain("Checking the fix.");
       expect(workText(wrapper).indexOf("Checking the fix.")).toBeLessThan(workText(wrapper).indexOf("Shell"));
-      // Commentary is part of the work, so it has no author line or copy button.
       expect(wrapper.get('.vh-invocation-work__activities .vh-invocation-message[data-phase="commentary"]').find(".vh-invocation-message__meta").exists()).toBe(false);
     });
 

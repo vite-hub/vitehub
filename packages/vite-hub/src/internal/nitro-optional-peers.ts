@@ -41,7 +41,6 @@ export function nitroOptionalPeers(config: { alias?: unknown } = {}): Plugin {
       }
       catch (error) {
         if (!(error instanceof Error && "code" in error && error.code === "ERR_MODULE_NOT_FOUND")) return
-        // Node's default lookup ignores registered resolvers such as Yarn PnP.
         return await this.resolve(source, importer, { ...options, skipSelf: true }) ?? { id: source, external: true }
       }
     },

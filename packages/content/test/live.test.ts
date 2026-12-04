@@ -92,13 +92,11 @@ describe("Content live leases", { timeout: 30_000 }, () => {
     const held = await content.sessions.acquire("posts", "hello", { kind: "live", session, user: { id: `live:${session}`, name: "Ana, Ben" } })
     expect(held).toMatchObject({ editing: true, holder: { kind: "live", session, user: { name: "Ana, Ben" } } })
 
-    // A single editor sees the room and joins it instead of taking over.
     const single = await content.sessions.acquire("posts", "hello", { session: "tab-cleo-0001", user: { id: "cleo", name: "Cleo" } })
     expect(single).toMatchObject({ editing: false, holder: { kind: "live", user: { name: "Ana, Ben" } } })
     const refused = await rejection(posts.save("hello", { data: { title: "Agent" }, body: "Agent" }))
     expect(refused).toMatchObject({ code: "CONTENT_LEASE_HELD", details: { holder: { kind: "live" } } })
     expect((refused as Error).message).toContain("A live session (Ana, Ben) is editing")
-    // The room's own saves pass, and renew its lease.
     await posts.save("hello", { data: { title: "Room" }, body: "Room" }, { session })
     expect((await content.sessions.list("posts")).find(entry => entry.session === session)?.kind).toBe("live")
 
@@ -129,11 +127,9 @@ describe("contentDocument", { timeout: 30_000 }, () => {
 
     const result = await adapter.save(context("hello"), { body: "Hi\n\nMore", fields: { title: "" } }, { editors: [ben, ana], ifDigest: first.digest, reason: "idle", user: ana })
     expect(result.issues).toEqual([{ field: "title", message: "Add a title.", path: [] }])
-    // A draft in progress keeps its fields as written.
     expect(result.stored).toBeUndefined()
     const draft = await posts.get("hello", { ref: "draft" })
     expect(draft).toMatchObject({ body: "Hi\n\nMore", digest: result.digest, issues: [{ field: "title" }] })
-    // A valid save stores the default of `tags`; the room merges it.
     const valid = await adapter.save(context("hello"), { body: "Hi\n\nMore", fields: { title: "Fixed" } }, { editors: [ana], ifDigest: result.digest, reason: "idle", user: ana })
     expect(valid).toEqual({ digest: expect.any(String), stored: { body: "Hi\n\nMore", fields: { tags: [], title: "Fixed" } } })
     const [, revision] = (await content.revisions("posts", "hello")).revisions
@@ -184,7 +180,6 @@ describe("contentRealtime", { timeout: 30_000 }, () => {
   }
 
   function authorizeContext(documentId: string | null, mode: "read" | "write", user: { id: string, name?: string } | null): RealtimeAuthorizeContext {
-    // SAFETY: contentRealtime() reads only the request and the user of this context, never the event.
     return { definition: "content", documentId, event: {} as RealtimeAuthorizeContext["event"], mode, request: new Request("https://example.com"), user }
   }
 
@@ -202,20 +197,17 @@ describe("contentRealtime", { timeout: 30_000 }, () => {
     const { content } = await setup()
     const consoleAccess = vi.fn(({ user }: RealtimeAuthorizeContext) => user?.id !== "blocked")
     const definition = contentRealtime(content, { authorize: consoleAccess })
-    // A signed-out caller gets nothing, whatever the access check and content.can() allow.
     await expect(authorizer(definition)(authorizeContext("posts/hello", "read", null))).resolves.toBe(false)
     await expect(authorizer(definition)(authorizeContext("posts/hello", "write", ana))).resolves.toBe(true)
     await expect(authorizer(definition)(authorizeContext("posts/hello", "write", { id: "viewer" }))).resolves.toBe(false)
     await expect(authorizer(definition)(authorizeContext("posts/hello", "read", { id: "viewer" }))).resolves.toBe(true)
     await expect(authorizer(definition)(authorizeContext("posts/hello", "read", { id: "blocked" }))).resolves.toBe(false)
     await expect(authorizer(definition)(authorizeContext("authors/ada", "read", ana))).resolves.toBe(false)
-    // The Workspace event channel carries no document; identified people may listen.
     await expect(authorizer(definition)(authorizeContext(null, "read", ana))).resolves.toBe(true)
   })
 
   it("denies when the extra access check returns undefined", async () => {
     const { content } = await setup()
-    // SAFETY: A JavaScript caller can return undefined, which the type does not allow.
     const silent = vi.fn(() => undefined) as unknown as (context: RealtimeAuthorizeContext) => boolean
     const definition = contentRealtime(content, { authorize: silent })
     await expect(authorizer(definition)(authorizeContext("posts/hello", "write", ana))).resolves.toBe(false)

@@ -1,8 +1,0 @@
-{
-  "packages/sandbox/test/crabbox.test.ts": 3,
-  "packages/sandbox/test/session.test.ts": 1,
-  "packages/sandbox/test/task/entry-script.test.ts": 3,
-  "packages/sandbox/test/task/execute.test.ts": 1,
-  "packages/sandbox/test/task/runtime-error-fixes.test.ts": 1,
-  "packages/sandbox/test/task/vite.test.ts": 4
-}

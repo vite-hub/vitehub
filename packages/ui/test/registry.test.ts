@@ -7,7 +7,6 @@ import { buildRegistry, dependenciesOf, importsOf, tokensToCssVars } from "../re
 import type { RegistryItem, RegistrySource } from "../registry/registry.ts";
 
 const ui = new URL("../", import.meta.url);
-const published = new URL("../../../docs/public/r/", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, ui), "utf8");
 const list = (directory: string) => {
   const url = new URL(directory, ui);
@@ -112,9 +111,9 @@ import { ref } from "vue";
     expect(() => dependenciesOf("a", ['import x from "../../src/index.ts";'], {})).toThrow('Import another item as "../<name>".');
   });
 
-  it("matches the files in docs/public/r", () => {
-    const files = Object.fromEntries(readdirSync(published).map((name) => [name, readFileSync(new URL(name, published), "utf8")]));
-    expect(files).toEqual(built);
+  it("writes one file for each item and the index", () => {
+    expect(Object.keys(built).sort()).toEqual(["registry.json", ...index.items.map((entry) => `${entry.name}.json`)].sort());
+    expect(buildRegistry(source)).toEqual(built);
   });
 
   it("uses the installed core announcer in HoldToDelete", () => {

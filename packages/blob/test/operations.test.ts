@@ -12,7 +12,6 @@ import { blobDevMaximumUploadBytes } from "../src/results.ts"
 import { listBlobDevStores } from "../src/runtime/operations.ts"
 import { setBlobRuntimeConfig, setBlobRuntimeStorage } from "../src/runtime/state.ts"
 
-// The runtime handler imports the package entries, so the test runs the real Blob storage on the fs driver.
 vi.mock("@vite-hub/blob", async () => await import("../src/index.ts"))
 vi.mock("@vite-hub/blob/runtime/state", async () => await import("../src/runtime/state.ts"))
 
@@ -39,7 +38,6 @@ afterEach(async () => {
 const registry = createOperationRegistry([{ operations: blobOperations }])
 const access = { mode: "local", sections: "all" } as const
 
-/** Runs `blob.<operation>` as the RPC does, and maps a failure to the status and error that it reports. */
 async function run(body: Record<string, unknown>): Promise<{ body: Record<string, unknown>, status: number }> {
   const { operation, ...input } = body
   const result = await runOperation(registry, `blob.${String(operation)}`, input, { access, surface: "cli", user: null })
@@ -72,7 +70,6 @@ describe("blob operations", () => {
       expect(refused.ok === false && refused.message, name).toContain(`"blob:${"store" in input ? input.store : "default"}"`)
     }
     expect(await call("delete", { store: "media", pathname: "guides/hero.txt" })).toMatchObject({ ok: true, value: { deleted: true } })
-    // The private object is unchanged.
     expect(await run({ operation: "get", pathname: "private.json" })).toMatchObject({ body: { data: Buffer.from("internal").toString("base64") }, status: 200 })
   })
 
@@ -183,7 +180,6 @@ describe("blob operations", () => {
   })
 
   it("rejects invalid input, invalid base64, and oversized uploads", async () => {
-    // There is no sign operation.
     await expect(run({ operation: "sign", pathname: "a.txt" })).resolves.toMatchObject({ body: { error: { code: "INTERNAL_R0021" } } })
     await expect(run({ operation: "head" })).resolves.toMatchObject({ body: { error: { code: "INTERNAL_R0022" } }, status: 400 })
     await expect(run({ limit: 251, operation: "list" })).resolves.toMatchObject({ status: 400 })

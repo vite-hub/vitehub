@@ -1,10 +1,4 @@
 /**
- * The MCP client section of the Console: an MCP client that runs on the ViteHub Console server, not in the app. It
- * connects to MCP servers over Streamable HTTP as the person who signed in to the Console, and keeps each grant, token,
- * and MCP session on the server. The browser gets only these descriptions.
- */
-
-/**
  * How a connection proves who it is:
  * - `oauth`: the MCP authorization flow (RFC 9728 discovery, client registration, PKCE).
  * - `bearer`: a token that the person pasted, such as a personal API key.

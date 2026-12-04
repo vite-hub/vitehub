@@ -4,7 +4,6 @@ import { expectTypeOf } from "vitest"
 
 import type { DocsPublicConfig } from "../src/nuxt.ts"
 
-// The server handlers and the app read the docs options with their type, not `any`.
 expectTypeOf(useRuntimeConfig().public.docs).toEqualTypeOf<DocsPublicConfig>()
 expectTypeOf(useAppRuntimeConfig().public.docs).toEqualTypeOf<DocsPublicConfig>()
 expectTypeOf(useRuntimeConfig().public.docs.site.url).toEqualTypeOf<string>()

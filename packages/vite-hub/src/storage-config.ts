@@ -142,7 +142,6 @@ export function defaultDatabaseD1Binding(
   const config = resolveDBViteConfig(options, root, { implicitDefault: definitions.implicitDefault, provisionRoot: definitions.provisionRoot, serverDirs })
   const target = resolveDefaultDatabase(config?.databaseNames ?? [])
   if (target.status !== "resolved") return
-  // The implicit default Database has no Definition binding, so use it only when its D1 database resolves.
   const definition = config?.definitions.find(item => item.name === target.name)
   if (options?.defaultD1) return config?.definitionDefaults.cloudflareProjections[target.name]?.binding
   if (definition && isImplicitDefaultDatabase(definition)) return config?.definitionDefaults.cloudflareProjections[target.name]?.binding

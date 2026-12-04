@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs"
 
-import { objectProperties, scanModule, staticString, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
+import { objectProperties, scanModuleText, scanSourceFile, staticString, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
+import { readSourceText } from "@vite-hub/internal/source-files"
 import {
   createSuffixDefinitionSource,
   discoverDefinitions,
@@ -50,12 +50,12 @@ function exportName(node: { type: "Identifier", name: string } | { type: "Litera
 }
 
 function isChannelModule(file: string): boolean {
-  return isOutboundChannelSource(readFileSync(file, "utf8"), file)
+  return isOutboundChannelSource(readSourceText(file), file)
 }
 
 /** Classifies a Channel's source without running it or requiring a file on disk. */
 export function isOutboundChannelSource(source: string, file: string): boolean {
-  const module = scanModule(source, file)
+  const module = scanModuleText(source, file)
   if (module.errors.length) return true
 
   const bindings = new Map<string, Node>()
@@ -122,7 +122,7 @@ const webhookAdapterNames = new Set(["stripe", "webhook"])
  * Agent package serves those webhooks, so the Vite plugin checks that it is on.
  */
 export function receivesChannelWebhooks(file: string): boolean {
-  const module = scanModule(readFileSync(file, "utf8"), file)
+  const module = scanSourceFile(file)
   if (module.errors.length) return false
   const namespaces = new Set<string>()
   for (const statement of module.program.body) {

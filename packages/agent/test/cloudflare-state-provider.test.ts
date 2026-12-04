@@ -48,7 +48,6 @@ function queueEntry(text: string): QueueEntry {
   return {
     enqueuedAt: Date.now(),
     expiresAt: Date.now() + 60_000,
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     message: {
       author: { fullName: "User", isBot: false, isMe: false, userId: "u", userName: "user" },
       formatted: { children: [], type: "root" },
@@ -72,14 +71,12 @@ function createFakeDurableObjectState() {
       if (normalized.startsWith("SELECT COALESCE(MAX(version)")) return sqlCursor([{ version: 2 }])
       if (normalized.startsWith("INSERT INTO lists")) {
         const [key, value, expiresAt] = bindings
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         lists.push({ expires_at: expiresAt as number | null, id: ++nextId, key: String(key), value: String(value) })
         return sqlCursor()
       }
       if (normalized.startsWith("UPDATE lists SET expires_at = ? WHERE key = ?")) {
         const [expiresAt, key] = bindings
         for (const row of lists) {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           if (row.key === key) row.expires_at = expiresAt as number | null
         }
         return sqlCursor()
@@ -229,7 +226,6 @@ describe("Cloudflare Agent State Provider", () => {
     const entry: QueueEntry = {
       enqueuedAt: Date.now(),
       expiresAt: Date.now() + 60_000,
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       message: {
         author: { fullName: "User", isBot: false, isMe: false, userId: "u", userName: "user" },
         formatted: { children: [], type: "root" },
@@ -242,15 +238,11 @@ describe("Cloudflare Agent State Provider", () => {
     await expect(state.enqueue("thread", entry, 10)).resolves.toBe(1)
     await expect(state.dequeue("thread")).resolves.toEqual(entry)
 
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const original = { ...entry, message: { ...entry.message, text: "original" } } as QueueEntry
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const tail = { ...entry, message: { ...entry.message, text: "tail" } } as QueueEntry
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const restored = { ...entry, message: { ...entry.message, text: "restored" } } as QueueEntry
     await state.enqueue("thread", original, 10)
     await state.enqueue("thread", tail, 10)
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const atomicQueue = state as AtomicAgentStateQueueAdapter
     await expect(atomicQueue.queuePeek("thread")).resolves.toEqual(original)
     await expect(atomicQueue.queueReplaceHead("thread", original, [restored], 10)).resolves.toBe(true)
@@ -274,7 +266,6 @@ describe("Cloudflare Agent State Provider", () => {
     vi.setSystemTime(new Date("2026-05-31T10:00:00.000Z"))
     const { ViteHubAgentStateDO } = await import("../src/cloudflare/state.ts")
     const { ctx } = createFakeDurableObjectState()
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const state = new ViteHubAgentStateDO(ctx as never, {})
 
     state.listAppend("history", "one", undefined, 100)
@@ -319,7 +310,6 @@ describe("Cloudflare Agent State Provider", () => {
         },
       },
     }
-    // SAFETY: This fixture provides the storage fields that the Durable Object reads.
     const state = new ViteHubAgentStateDO(ctx as never, {})
     state.cacheSet("pending", "true")
     state.cacheSet("record", JSON.stringify({ cursor: 1 }))
@@ -340,7 +330,6 @@ describe("Cloudflare Agent State Provider", () => {
   it("atomically replaces a durable queue head", async () => {
     const { ViteHubAgentStateDO } = await import("../src/cloudflare/state.ts")
     const { ctx } = createFakeDurableObjectState()
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const state = new ViteHubAgentStateDO(ctx as never, {})
     const original = JSON.stringify(queueEntry("original"))
     const tail = JSON.stringify(queueEntry("tail"))
@@ -360,7 +349,6 @@ describe("Cloudflare Agent State Provider", () => {
     vi.setSystemTime(new Date("2026-08-04T09:00:00.000Z"))
     const { ViteHubAgentStateDO } = await import("../src/cloudflare/state.ts")
     const { ctx } = createFakeDurableObjectState()
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const state = new ViteHubAgentStateDO(ctx as never, {})
     const expired = { ...queueEntry("expired"), expiresAt: Date.now() - 1 }
 

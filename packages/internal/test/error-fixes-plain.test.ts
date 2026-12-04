@@ -7,7 +7,6 @@ import { assertKnownPresetOptions, readPresetSelection } from "../src/presets.ts
 import { deriveViteHubSecret } from "../src/secret.ts"
 import { withValibotJsonSchema } from "../src/valibot.ts"
 
-/** The codes that replaced plain errors in the Console signature, preset, secret, and Valibot helpers. */
 const codes = [
   "INTERNAL_CONSOLE_KEY_NAME_INVALID",
   "INTERNAL_CONSOLE_PRIVATE_KEY_INVALID",
@@ -24,7 +23,6 @@ type Params = { key: string, label: string, minimum: number, name: string, owner
 
 describe("internal plain error codes", () => {
   it.each(codes)("%s has a fix and its own docs page", (code) => {
-    // Each code takes its own params. One object that has all of them fits every code.
     const create = internalErrorDiagnostics[code] as (params: Params) => Error & { docs?: string, fix?: string }
     const error = create({ key: "k", label: "Agent preset", minimum: 32, name: "ci", owner: "Agent", prefix: "P_", target: "draft-04", variable: "V", variables: "A, B" })
     expect(error.fix).toMatch(/\S/)

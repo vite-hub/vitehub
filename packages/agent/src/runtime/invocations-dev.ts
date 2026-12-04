@@ -34,11 +34,6 @@ async function readBody(request: Request): Promise<AgentInvocationsDevRequestBod
   return parsed.success ? parsed.output : undefined
 }
 
-/**
- * Collects the Invocation journals of the Agent Definitions in the application registry. The registry is the same
- * module graph that runs the application's Agents, so the journals and the in-process abort handles are the same
- * objects that the running Invocations use.
- */
 async function registeredInvocationJournals(): Promise<AgentInvocations[]> {
   const journals = new Set<AgentInvocations>()
   for (const name of Object.keys(agentRegistry)) {

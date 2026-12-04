@@ -32,7 +32,6 @@ vi.mock("cloudflare:workers", () => ({ DurableObject: class {} }))
 
 const webhookUrl = "https://example.com/_vitehub/agents/support/webhooks/telegram"
 
-// Every message runs the chat route with a libSQL State, which takes a moment.
 vi.setConfig({ testTimeout: 30_000 })
 const photo = Buffer.from([1, 2, 3])
 
@@ -46,7 +45,6 @@ interface TelegramMessage {
   text: string
 }
 
-/** A Telegram-shaped adapter. `window` is how many of the newest messages the provider still returns. */
 function telegramAdapter(options: { cache?: boolean, name?: string, window?: number } = {}) {
   let chat: ChatInstance | undefined
   let sent = 0
@@ -58,7 +56,6 @@ function telegramAdapter(options: { cache?: boolean, name?: string, window?: num
       messages: messages.filter(message => message.threadId === threadId).slice(Math.max(0, messages.filter(message => message.threadId === threadId).length - (options.window ?? 1000))),
     })),
     handleWebhook: vi.fn(async (request: Request, webhookOptions?: WebhookOptions) => {
-      // SAFETY: The test sends the Telegram update shape that this fake reads.
       const body = await request.json() as { message?: TelegramMessage }
       const raw = body.message
       if (!raw || !chat) return Response.json({ ok: true })
@@ -78,7 +75,6 @@ function telegramAdapter(options: { cache?: boolean, name?: string, window?: num
         threadId: `telegram:${raw.chat.id}`,
       })
       messages.push(message)
-      // SAFETY: The fake implements the adapter methods that ChatInstance calls.
       await chat.processMessage(adapter as unknown as Adapter, message.threadId, message, webhookOptions)
       return Response.json({ ok: true })
     }),
@@ -95,7 +91,6 @@ function telegramAdapter(options: { cache?: boolean, name?: string, window?: num
         author: { fullName: "vitehub", isBot: true, isMe: true, userId: "self", userName: "vitehub" },
         formatted: { children: [], type: "root" },
         id,
-        // The fake clock is the reply time of the last user message plus a second.
         metadata: { dateSent: new Date(new Date((messages.at(-1)?.metadata.dateSent ?? new Date()).getTime() + 1000)), edited: false },
         raw: { message },
         text: typeof message === "string" ? message : String((message as { markdown?: string }).markdown ?? ""),
@@ -120,7 +115,6 @@ function telegramAdapter(options: { cache?: boolean, name?: string, window?: num
 interface Fixture {
   adapter: ReturnType<typeof telegramAdapter>
   invocationStore: ReturnType<typeof createMemoryAgentInvocationStore>
-  /** The route handler that the generated webhook route calls, asked for the signed history. */
   history: (threadId: string) => Promise<Response>
   state: StateAdapter
   recover: (placeholder?: "edit" | "failed-edit", legacy?: boolean, retryFailure?: boolean) => Promise<void>
@@ -133,7 +127,6 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup()
 })
 
-// The route keeps its in-process State per Agent name, so a message id is a duplicate in the next test that uses it.
 let memoryFixtures = 0
 
 interface FixtureOptions {
@@ -153,16 +146,13 @@ interface FixtureOptions {
   concurrency?: AgentChatOptions["concurrency"]
   run?: () => Promise<{ text: string }>
   secretToken?: false
-  /** `libsql` (the default) and `cloudflare` are durable. `memory` uses the in-process State of the route. */
   state?: "cloudflare" | "libsql" | "memory"
-  /** Sets `channels.telegram.transcripts`. */
   transcripts?: false | { maxPerUser?: number, retention?: number }
   window?: number
   journalFails?: boolean
 }
 
 async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
-  // Messages, transcripts, and Invocations all read this clock, which moves one minute for each message.
   vi.useFakeTimers({ toFake: ["Date"] })
   const idOffset = (options.state === "memory" ? ++memoryFixtures : 0) * 10_000
   const directory = await mkdtemp(join(tmpdir(), "vitehub-conversation-"))
@@ -178,7 +168,6 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
   const webhook = { adapter: "telegram", secretHeader: "x-test-secret", secret: options.secretToken ?? (() => "history-secret") }
   const capabilities: AgentCapabilityDefinition[] = [
     defineChatCapability({
-      // SAFETY: The fake implements the Adapter methods that the chat route calls.
       platforms: { telegram: () => adapter as unknown as Adapter },
       stream: false,
       ...(options.concurrency ? { concurrency: options.concurrency } : {}),
@@ -195,13 +184,11 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
   if (options.authority === "workspace-write") capabilities.push(defineCapability({ id: "files", requires: [{ primitive: "workspace", workspace: { mode: "write" } }] }))
   const agent = defineAgent({
     ...(options.webhookIds ? { capabilities: options.resolveCapabilities ?? options.baseCapabilities, channels: { [channel]: telegram({
-      // SAFETY: The fake implements the Adapter methods that the chat route calls.
       adapter: () => adapter as unknown as Adapter,
       capabilities: options.channelCapabilities,
       messages: { stream: false },
       webhooks: options.webhookIds.map(id => ({ ...webhook, id, provider: `custom-${id}`, stateScope: id })),
     }), ...(options.otherChannelCapabilities ? { other: telegram({
-      // SAFETY: The inactive Channel uses the same fake Adapter contract.
       adapter: () => telegramAdapter({ name: "other" }) as unknown as Adapter,
       capabilities: options.otherChannelCapabilities,
       webhooks: false,
@@ -211,12 +198,10 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
     name: "support",
     runtime: false,
   })
-  // SAFETY: The test agent has the shape that the route handler reads.
   const handler = createChannelWebhookRouteHandler(agent as never)
   const routeOptions = { agentIdentity: { name: "support" }, ...(state ? { state } : {}) }
   installChannelsConsoleHost({
     agents: { support: agent },
-    // The handler is the one that the generated route module installs.
     handlers: { support: handler },
     options: () => routeOptions,
   })
@@ -304,19 +289,16 @@ const operations = {
 }
 type Operations = typeof operations
 type OperationInput<Name extends keyof Operations> = Parameters<Operations[Name]["run"]>[0]
-// The export schema supplies format and media defaults, so callers may omit them.
 type OperationRequest<Name extends keyof Operations> = Omit<OperationInput<Name>, "format" | "media"> & Partial<Pick<OperationInput<Name>, Extract<keyof OperationInput<Name>, "format" | "media">>>
 
 function operation<Name extends keyof Operations>(name: Name, overrides: Partial<OperationContext> = {}) {
   const found = operations[name]
   return async (input: OperationRequest<Name>): Promise<Awaited<ReturnType<Operations[Name]["run"]>>> => {
     const parsed = await parseOperationInput(found, input)
-    // SAFETY: The matching operation schema validates input; the named operation owns its result type.
     return await found.run(parsed as never, adminContext(overrides)) as Awaited<ReturnType<Operations[Name]["run"]>>
   }
 }
 
-// SAFETY: The operation and signed history route return this archive; tests assert its fields below.
 const parseArchive = (text: string) => JSON.parse(text) as ReturnType<typeof channelConversationArchive>
 
 const conversation = (thread = "telegram:456", overrides: Partial<OperationContext> = {}) => operation("channels.conversation", overrides)({ agent: "support", channel: "telegram", thread })
@@ -458,7 +440,6 @@ describe("Channel conversation operations", () => {
     })
     await fixture({ transcripts: false })
     await expect(operation("channels.list")({})).resolves.toMatchObject({ channels: [{ retention: { durable: false, mode: "provider-window", transcripts: false } }] })
-    // A durable State keeps them without any option.
     await fixture()
     await expect(operation("channels.list")({})).resolves.toMatchObject({ channels: [{ retention: { durable: true, mode: "durable-transcripts", transcripts: true } }] })
   })
@@ -482,7 +463,6 @@ describe("Channel conversation operations", () => {
     const threads = await operation("channels.threads")({ agent: "support", channel: "telegram" })
     expect(threads.threads.map(thread => thread.thread).sort()).toEqual(["telegram:456", "telegram:789"])
     expect(threads.threads[0]).toMatchObject({ invocationCount: 1, participants: ["Maxi"] })
-    // The list reads no conversation, so it has no message count.
     expect(threads.threads[0]).not.toHaveProperty("messageCount")
     const first = await operation("channels.threads")({ agent: "support", channel: "telegram", limit: 1 })
     expect(first.threads).toHaveLength(1)
@@ -499,7 +479,6 @@ describe("Channel conversation operations", () => {
       expect.stringMatching(/\btelegram:\d+\s+First thread\s+1\s+Maxi Support$/),
       "",
     ])
-    // A thread that starts between two pages is not a repeat and does not shift the next page.
     await chat.say(5, "new chat", {}, 1000)
     const second = await operation("channels.threads")({ agent: "support", channel: "telegram", cursor: first.nextCursor, limit: 1 })
     expect(second.threads).toHaveLength(1)
@@ -518,7 +497,6 @@ describe("Channel conversation operations", () => {
   })
 
   it("saves every message to the transcripts, so a conversation outlives the provider window", async () => {
-    // The provider returns only the newest two messages and keeps no cache.
     const chat = await fixture({ cache: false, window: 2 })
     await chat.say(1, "first question")
     await chat.say(3, "second question")
@@ -538,7 +516,6 @@ describe("Channel conversation operations", () => {
     expect(read.messages[1].invocationId).toBe(read.messages[0].invocationId)
     expect(read.messages[1].invocationId).not.toBe(read.messages[3].invocationId)
     expect(read.messages.map(message => message.source)).toContain("transcript")
-    // The oldest messages come from the transcript, which keeps no names. The newest come from the provider.
     expect(read.messages[0].author).toMatchObject({ id: "456" })
     expect(read.messages[4].author).toMatchObject({ name: "Maxi" })
     const times = read.messages.map(message => message.at)
@@ -629,7 +606,6 @@ describe("Channel conversation operations", () => {
   })
 
   it("keeps an answer that only an Invocation remembers", async () => {
-    // No transcripts and a provider that returns nothing: the journal is the only record, because it keeps content.
     const chat = await fixture({ cache: false, content: true, transcripts: false, window: 0 })
     await chat.say(1, "question")
     const read = await conversation()
@@ -667,7 +643,6 @@ describe("Channel conversation operations", () => {
     const timestamp = new Date().toISOString()
     const effects = [
       { "channel.effect.channel": "another-channel", "channel.effect.supported": true, "channel.effect.content": "private elsewhere" },
-      // channelDelivery() may reuse the originating Channel's name but sends to its own destination.
       { "channel.effect.channel": "telegram", "channel.effect.content": "private same-name destination" },
       { "channel.effect.content": "unknown destination" },
       { "channel.effect.channel": "telegram", "channel.effect.supported": true, "channel.effect.skipped": "dry-run", "channel.effect.content": "dry-run text" },
@@ -726,7 +701,6 @@ describe("conversation privacy", () => {
     const chat = await fixture({ cache: false, window: 0 })
     const group = { id: -100, type: "supergroup" } as const
     await chat.say(1, "invoker message", { chat: group, from: { id: 456, username: "first" } }, group.id)
-    // A debounced message can have a retained transcript without its own Invocation.
     await chat.state.appendToList("chat:support:transcripts:user:telegram:789", { id: "skipped", platformMessageId: "skipped", role: "user", text: "skipped message", threadId: "telegram:-100", timestamp: Date.now(), userKey: "telegram:789" })
     await chat.state.appendToList("chat:support:telegram:transcripts:thread:telegram:-100", "telegram:789")
     const participant = { actor: { id: "telegram:789" }, conversations: "participant", surface: "agent", user: null } as const
@@ -755,7 +729,6 @@ describe("conversation privacy", () => {
     const first = chat.say(1, "first participant", { chat: group, from: { id: 456, username: "first" } }, group.id)
     try {
       await started
-      // Adapters can dispatch several messages through the same Chat instance in one webhook.
       await chat.adapter.handleWebhook(new Request(webhookUrl, {
         method: "POST",
         body: JSON.stringify({ message: { chat: group, date: Math.floor(Date.now() / 1000), from: { id: 789, username: "second" }, message_id: 3, text: "second participant" } }),
@@ -767,7 +740,7 @@ describe("conversation privacy", () => {
       await first
     }
     await chat.adapter.deleteHistory("telegram:789")
-    await chat.history("telegram:-100") // Disable the journal: only durable transcripts remain.
+    await chat.history("telegram:-100")
     const read = await conversation("telegram:-100")
     expect(lines(read.messages)).toEqual(["user: first participant", "assistant: reply 1"])
     const exported = await operation("conversations.export")({ agent: "support", channel: "telegram", thread: "telegram:-100", format: "json" })
@@ -830,7 +803,6 @@ describe("conversation privacy", () => {
     await expect(conversation("telegram:999")).rejects.toMatchObject({ code: "AGENT_CHANNELS_THREAD_UNKNOWN", status: 404 })
     await expect(operation("conversations.export")({ agent: "support", channel: "telegram", format: "json", thread: "telegram:999" })).rejects.toMatchObject({ code: "AGENT_CHANNELS_THREAD_UNKNOWN" })
     expect(chat.adapter.fetchMessages).not.toHaveBeenCalled()
-    // A thread with a transcript is known, even when the journal lost its Invocations.
     await expect(conversation("telegram:456")).resolves.toMatchObject({ messageCount: 2 })
   })
 
@@ -839,19 +811,14 @@ describe("conversation privacy", () => {
     await chat.say(1, "hello")
     const actor = { id: "telegram:456", kind: "chat" }
     const agentSurface = (overrides: Partial<OperationContext> = {}): Partial<OperationContext> => ({ actor, surface: "agent", user: null, ...overrides })
-    // Unset: refused, on every operation that shows a conversation.
     await expect(conversation("telegram:456", agentSurface())).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN", status: 403 })
     await expect(operation("channels.threads", agentSurface())({ agent: "support", channel: "telegram" })).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN" })
     await expect(operation("conversations.export", agentSurface())({ agent: "support", channel: "telegram", thread: "telegram:456" })).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN" })
-    // Participant: the Actor is the person of this thread.
     await expect(conversation("telegram:456", agentSurface({ conversations: "participant" }))).resolves.toMatchObject({ messageCount: 2 })
-    // The Auth user of the Actor matches the same way.
     await expect(conversation("telegram:456", agentSurface({ actor: { id: "agent-1", meta: { authUserId: "456" } }, conversations: "participant" }))).resolves.toMatchObject({ messageCount: 2 })
-    // Another person's thread, an Actor without an identity, and an unknown id are refused.
     await chat.say(3, "other", {}, 789)
     await expect(conversation("telegram:789", agentSurface({ conversations: "participant" }))).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN", message: expect.stringContaining("not a participant") })
     await expect(conversation("telegram:456", { conversations: "participant", surface: "agent", user: null })).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN", message: expect.stringContaining("no identity") })
-    // The thread list shows an Actor only its own threads.
     const own = await operation("channels.threads", agentSurface({ conversations: "participant" }))({ agent: "support", channel: "telegram" })
     expect(own.threads.map(thread => thread.thread)).toEqual(["telegram:456"])
     const everything = await operation("channels.threads", agentSurface({ conversations: "all" }))({ agent: "support", channel: "telegram" })
@@ -874,33 +841,28 @@ describe("conversation privacy", () => {
     const group = { id: -100, type: "supergroup" } as const
     await chat.say(1, "former participant", { chat: group, from: { id: 456, username: "first" } }, group.id)
     if (removed === "deleted") expect((await chat.adapter.deleteHistory("telegram:456")).deleted).toBeGreaterThan(0)
-    // The next message expires the first user's TTL in the retention case.
     await chat.say(3, "current participant", { chat: group, from: { id: 789, username: "second" } }, group.id)
-    await chat.history("telegram:-100") // Make the journal unavailable, so retained transcript identities decide access.
+    await chat.history("telegram:-100")
     const participant = { conversations: "participant", surface: "agent", user: null } as const
     await expect(conversation("telegram:-100", { ...participant, actor: { id: "telegram:456" } })).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN", status: 403 })
     await expect(conversation("telegram:-100", { ...participant, actor: { id: "telegram:789" } })).resolves.toMatchObject({ messageCount: 2 })
   })
 
   it.each(["libsql", "cloudflare"] as const)("recovers all group participants from %s after provider history and the thread cache expire", async (state) => {
-    // The default Invocation journal retains metadata, not message content.
     const chat = await fixture({ journalFails: true, state, window: 1 })
     const group = { id: -100, type: "supergroup" } as const
     await chat.say(1, "first participant", { chat: group, from: { id: 456, username: "first" } }, group.id)
     await chat.say(3, "second participant", { chat: group, from: { id: 789, username: "second" } }, group.id)
     const expected = ["user: first participant", "assistant: reply 1", "user: second participant", "assistant: reply 2"]
     const partial = await conversation("telegram:-100")
-    // Only durable transcripts can supply the conversation after both windows expire.
     chat.adapter.fetchMessages.mockResolvedValue({ messages: [] })
     vi.setSystemTime(Date.now() + 8 * 86_400_000)
-    // The fake Durable Object namespace has no TTL implementation; evict its expired cache explicitly.
     if (state === "cloudflare") await chat.state.delete("chat:support:telegram:msg-history:telegram:-100")
     const recovered = await conversation("telegram:-100")
     expect(recovered.retention.mode).toBe("durable-transcripts")
     expect(lines(recovered.messages)).toEqual(expected)
     expect(recovered.messages.every(message => message.source === "transcript")).toBe(true)
     expect(lines(partial.messages)).toEqual(expected)
-    // The durable lookup also proves a group is known if the journal becomes unavailable.
     await chat.history("telegram:-100")
     expect(lines((await conversation("telegram:-100")).messages)).toEqual(expected)
   })
@@ -916,7 +878,7 @@ describe("conversation privacy", () => {
   it("keeps default Telegram direct-message access with only durable transcripts", async () => {
     const chat = await fixture({ cache: false, journalFails: true, window: 0 })
     await chat.say(1, "hello")
-    await chat.history("telegram:456") // Make the journal unavailable, leaving transcripts as the only source.
+    await chat.history("telegram:456")
     const participant = { conversations: "participant", surface: "agent", user: null } as const
     await expect(conversation("telegram:456", { ...participant, actor: { id: "telegram:456" } })).resolves.toMatchObject({ messageCount: 2 })
     await expect(conversation("telegram:456", { ...participant, actor: { id: "agent", meta: { authUserId: "456" } } })).resolves.toMatchObject({ messageCount: 2 })
@@ -955,11 +917,9 @@ describe("conversations.export", () => {
     const text = "```\n# fake heading\n````\n[click](javascript:alert(1))\n<script>alert(1)</script>"
     await chat.say(1, text, { document: { file_name: "evil](https://evil.example).pdf", file_size: 3, mime_type: "application/pdf", url: "javascript:alert(1)" } })
     const exported = await operation("conversations.export")({ agent: "support", channel: "telegram", format: "markdown", thread: "telegram:456" })
-    // The text sits in a fence of five backticks, since the text holds a run of four.
     expect(exported.text).toContain(`\`\`\`\`\`text\n${text}\n\`\`\`\`\``)
     const outsideTheFence = exported.text.replace(`\`\`\`\`\`text\n${text}\n\`\`\`\`\``, "")
     expect(outsideTheFence.split("\n").filter(line => line.startsWith("#"))).toEqual(["# Conversation telegram:456", "### Maxi · 2026-06-10 12:01:00 UTC", "### Agent · 2026-06-10 12:01:01 UTC"])
-    // The name is escaped, and a javascript: URL is not a link.
     expect(exported.text).toContain("- Attachment: evil\\]\\(https://evil.example\\).pdf (not included)")
     expect(outsideTheFence).not.toContain("javascript:")
   })
@@ -987,7 +947,6 @@ describe("conversations.export", () => {
   })
 
   it("says so when the transcript limit cut the oldest messages", async () => {
-    // Exercise the read limit without hundreds of individual disk transactions timing out the test.
     const chat = await fixture({ cache: false, state: "cloudflare", window: 0 })
     await chat.say(1, "hello")
     await chat.state.connect()
@@ -1008,12 +967,9 @@ describe("conversations.export", () => {
     await chat.say(1, "hello", { photo: [{ file_id: "photo-1", file_name: "meal.jpg", file_size: 3 }] })
     const response = await chat.history("telegram:456")
     expect(response.status).toBe(200)
-    // SAFETY: The route answers with the archive that the test reads below.
     const signed = parseArchive(await response.text())
-    // `channels history` keeps the attachment data in the answer, and the CLI moves it into files.
     expect(signed.messages[0].attachments[0]).toMatchObject({ data: photo.toString("base64"), name: "meal.jpg" })
     expect(signed).toMatchObject({ agent: "support", channel: "telegram", provider: "telegram", schemaVersion: 1, threadId: "telegram:456" })
-    // The signed route reads a thread that the journal does not know: the secret is the proof.
     const other = await chat.history("telegram:123456")
     expect(other.status).toBe(200)
   })
@@ -1057,7 +1013,6 @@ describe("Channel addresses", () => {
     const options = (name: string) => ({ agentIdentity: { name } })
     installChannelsConsoleHost({
       agents: { support, ...extra },
-      // SAFETY: The stubs implement the handler methods that these operations call.
       handlers: { "channel-builds": handler([info("builds", "webhook")]), "support": handler([info("slack", "telegram")]), ...Object.fromEntries(Object.keys(extra).map(name => [name, handler([info("slack", "telegram")])])) } as never,
       chatHandlers: { support: chat },
       options,

@@ -12,7 +12,6 @@ export async function base64(file: Blob): Promise<string> {
   return btoa(binary)
 }
 
-/** A `File` keeps its name. A plain `Blob` gets `file` and the extension of its media type, such as `file.png`. */
 function fileName(file: Blob): string {
   if (file instanceof File && file.name) return file.name
   const extension = /^[a-z]+\/([a-z0-9]+)/i.exec(file.type)?.[1]

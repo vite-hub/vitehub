@@ -9,7 +9,7 @@ icon: i-lucide-key-round
 A service token is a shared secret that a machine sends to your app, such as a CI runner that posts results or a script that starts a sync. The caller sends `Authorization: Bearer <token>`. Your route checks it against a server variable. No user, session, or Auth setup is necessary.
 
 ```ts [server/api/runs.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'h3'
+import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
 import { requireServiceToken } from 'vite-hub/env'
 
 export default defineEventHandler(async (event) => {
@@ -53,7 +53,7 @@ The variable holds one token, or a comma-separated list. Each token in the list 
 `checkServiceToken(event, name)` does the same check and returns `[error, undefined]`. Use it when a route answers everyone, but shows more to a caller with the token.
 
 ```ts [server/api/health.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { checkServiceToken } from 'vite-hub/env'
 
 export default defineEventHandler((event) => {

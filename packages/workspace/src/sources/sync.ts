@@ -39,7 +39,6 @@ interface SourceSyncPlan {
 }
 
 const sourceSyncLocks = new Map<string, Promise<WorkspaceSourceSyncResult>>()
-// Only Source Sync creates these grants. Each grant limits file changes to one Source mount.
 const sourceSyncGrants = createWorkspaceSourceMountAuthority("Source Sync")
 
 function zeroCounts(): WorkspaceSourceSyncCounts {
@@ -180,7 +179,6 @@ async function planSourceSync(
       if (nextPaths[path]) continue
       const claims = sourceSyncPathClaims(previousState, path)
       const metadata = claims.find(claim => claim.mountPath === source.mountPath)
-      // Release this mount's claim without removing a file another mount still owns.
       if (!metadata || claims.length > 1) continue
       if (!sourceMountOwnsPath(source, path)) continue
       if (!await shouldRemoveStalePath(store, path, metadata)) continue
@@ -227,12 +225,8 @@ async function applySourceSyncPlan(store: WorkspaceStore, plan: SourceSyncPlan) 
     const next = plan.nextState.paths[path]
     if (next) retained.push(next)
     if (retained.length === 0) continue
-    // Claims share cleanup authority for the latest Source-written bytes, not
-    // their historical content. Releasing a claim must never adopt user edits,
-    // even when those edits happen to match an older claim's digest.
     const digest = next?.digest ?? current!.paths[path]!.digest
     for (const claim of retained) claim.digest = digest
-    // Keep the path index for readers that only need to know whether a path is owned.
     paths[path] = retained[retained.length - 1]!
     if (retained.length > 1) claims[path] = retained.sort((left, right) => left.mountPath!.localeCompare(right.mountPath!))
   }
@@ -405,9 +399,6 @@ export async function syncWorkspaceSources(
   }
 
   const lockKeys = runnableSources.map(source => sourceLockKey(definition, source)).sort()
-  // Keep planning and applying one sync plan in the same mutation queue as
-  // guarded workspace writes. This prevents a plan from being computed before
-  // a public write and applied afterward over that newer result.
   const promise = withWorkspaceStoreMutation(store, () =>
     syncWorkspaceSourcesUnlocked(definition, store, options, runnableSources, statuses, started))
   for (const key of lockKeys) sourceSyncLocks.set(key, promise)

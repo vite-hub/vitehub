@@ -1,5 +1,6 @@
+import { isRequest } from "@vite-hub/runtime/internal/response"
 import { viteHubPageToolsCookie, viteHubPageToolsResetCookie, viteHubSessionMarkerCookie } from "@vite-hub/internal/runtime/page-tools-shared"
-import { isRequestLike, resolveBaseURL } from "better-auth"
+import { resolveBaseURL } from "better-auth"
 import { getCookies } from "better-auth/cookies"
 import { readSetCookies } from "./set-cookie.ts"
 
@@ -17,15 +18,14 @@ const markerAttributes = ["domain", "expires", "max-age", "path", "samesite", "p
 type ApiInput = { headers?: ConstructorParameters<typeof Headers>[0], request?: Request, returnHeaders?: boolean }
 
 function requestSource(input?: Request | ApiInput): Request | Headers | undefined {
-  if (isRequestLike(input)) return input
-  if (isRequestLike(input?.request)) return input.request
+  if (isRequest(input)) return input
+  if (isRequest(input?.request)) return input.request
   const headers = new Headers(input?.headers)
   return headers.has("host") || headers.has("x-forwarded-host") ? headers : undefined
 }
 
-/** The value of one cookie in the request of an API call or a handler request. */
 function requestCookie(input: Request | ApiInput | undefined, name: string): string | undefined {
-  const headers = isRequestLike(input) ? input.headers : input?.headers ? new Headers(input.headers) : input?.request?.headers
+  const headers = isRequest(input) ? input.headers : input?.headers ? new Headers(input.headers) : input?.request?.headers
   for (const part of headers?.get("cookie")?.split(";") ?? []) {
     const separator = part.indexOf("=")
     if (separator !== -1 && part.slice(0, separator).trim() === name) return part.slice(separator + 1).trim()
@@ -63,7 +63,6 @@ export function withSessionMarker(auth: Auth): Auth {
     const options = context.options
     let sessionCookie = context.authCookies.sessionToken.name
     if (typeof options.baseURL === "object" && options.advanced?.crossSubDomainCookies?.enabled) {
-      // Better Auth rehydrates cookies for each host in this configuration, including the Secure prefix.
       const baseURL = resolveBaseURL(options.baseURL, options.basePath || "/api/auth", requestSource(input), undefined, options.advanced.trustedProxyHeaders ?? false)
       sessionCookie = getCookies({ ...options, baseURL }).sessionToken.name
     }
@@ -91,10 +90,8 @@ export function withSessionMarker(auth: Auth): Auth {
   }
 
   const handler = auth.handler
-  // Better Auth stops its response hooks at the first returned response. Process the final result instead.
   const markedHandler: Auth["handler"] = async request => markResponse(await handler(request), request)
 
-  // Better Auth exposes its API as an own data property. Do not invoke provider accessors during setup.
   const originalApi: Auth["api"] | undefined = Object.getOwnPropertyDescriptor(auth, "api")?.value
   if (originalApi) {
     const api = Object.fromEntries(Object.entries(originalApi).map(([name, endpoint]) => [name, Object.assign(async (input?: ApiInput) => {

@@ -18,7 +18,6 @@ import { createProject, serverBuild } from "./support/content-cms.ts"
 type Handler = { fetch(): Promise<Response> }
 type Modules = Record<string, Record<string, unknown>>
 
-/** Evaluates the generated handler, with stubs for the modules that it imports. */
 function handler(targets: Partial<HealthTargets>, modules: Modules = {}): Handler {
   const source = renderHealthHandler({ commit: "abc123", vitehub: "0.0.9", database: false, kv: [], blob: [], ...targets })
     .replace(/^import (\{ \w+ \}) from (.+)$/gm, "const $1 = modules[$2]")
@@ -204,7 +203,6 @@ describe("health route", () => {
 
 type BlobStore = Exclude<Parameters<typeof setBlobRuntimeConfig>[0], false | undefined>["store"]
 
-/** The Blob check of the generated handler, run against the real Blob runtime with `store` as the `uploads` store. */
 async function checkUploads(store: BlobStore): Promise<{ status: number, uploads: boolean }> {
   setBlobRuntimeConfig({ store, stores: { uploads: store } })
   const runtime: Record<string, unknown> = await import(blobHealthModule)
@@ -227,14 +225,12 @@ async function listen(listener: RequestListener): Promise<{ endpoint: string, cl
   }
 }
 
-/** A local S3 endpoint with one empty bucket, `uploads`. Other buckets do not exist, as on AWS. */
 function fakeS3() {
   return listen((request, response) => {
     const url = new URL(request.url ?? "/", "http://s3.test")
     const [bucket, key = ""] = url.pathname.slice(1).split(/\/(.*)/)
     if (bucket !== "uploads") {
       response.writeHead(404, { "content-type": "application/xml" })
-      // A HEAD answer has no body, so S3 clients see a missing bucket as a missing object.
       response.end(request.method === "HEAD" ? undefined : `<?xml version="1.0" encoding="UTF-8"?><Error><Code>NoSuchBucket</Code><Message>The specified bucket does not exist</Message><BucketName>${bucket}</BucketName></Error>`)
       return
     }
@@ -287,7 +283,6 @@ describe("health route Blob check", () => {
         forcePathStyle: true,
         region: "us-east-1",
       })
-      // Loads the AWS SDK before the timed check: under Vitest the first import alone can take more than 2 seconds.
       setBlobRuntimeConfig({ store: store("uploads") })
       await blob.head("warm-up")
 

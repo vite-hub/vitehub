@@ -66,7 +66,6 @@ function roleElement(box: HTMLElement): HTMLElement | null {
   return box.matches("[role=tooltip]") ? box : box.querySelector<HTMLElement>(":scope > [role=tooltip]");
 }
 
-/** An element that is not a tooltip but appears next to its trigger in the same way, such as a comment's draft bubble. */
 const appearSelector = "[data-motion-appear]";
 
 function visualBox(element: HTMLElement): HTMLElement | null {
@@ -82,11 +81,6 @@ function isOpen(box: HTMLElement): boolean {
   return !box.hidden && !box.hasAttribute("data-closed");
 }
 
-/**
- * The trigger of a tooltip: the element that `aria-describedby` points at it. The trigger of a `data-motion-appear`
- * element is the nearest element around it that its value selects, else a sibling that it selects, or none for an
- * empty value.
- */
 function findTrigger(box: HTMLElement): Element | null {
   const anchor = box.getAttribute("data-motion-appear");
   if (anchor !== null) {
@@ -220,7 +214,6 @@ function createBox(element: HTMLElement, rest: DOMRect, trigger: DOMRect | undef
     side,
     edge: edgeOf(side, rest, trigger),
     trigger,
-    // A box of parts that are not a label, such as a bubble with a field, is revealed. Scaling would squeeze its parts.
     mode: hasTextOfItsOwn(element) || element.matches(appearSelector) ? "clip" : "scale",
     handoff: !element.matches(appearSelector),
     radius: style.borderRadius || "0px",
@@ -545,7 +538,6 @@ function stopWatchingMoves(): void {
   document.removeEventListener("focusin", onMove, { capture: true });
 }
 
-/** The hooks of a tooltip and of an element with `data-motion-appear`: both appear the same way. */
 const appearHooks: Pick<MotionEffect, "enter" | "state"> = {
   enter(element) {
     if (visualBox(element) !== element || !isOpen(element)) return;

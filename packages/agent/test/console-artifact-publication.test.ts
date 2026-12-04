@@ -12,7 +12,6 @@ it.each([false, true])("publishes response image bytes before exposing links, fa
     return [undefined, { url: "/blob/persistent.png" }]
   })
   let render!: AgentOutputRenderer
-  // Only these public capability context fields participate in artifact publication.
   const context = {
     capabilities: { blob: { put } }, context: new Map(), driver: { kind: "provider" },
     output: { final(renderer: AgentOutputRenderer) { render = renderer } },
@@ -43,7 +42,6 @@ it("keeps the Workspace diff available to later output Capabilities", async () =
   } as unknown as AgentCapabilityRuntimeContext
   setAgentWorkspaceDiff(context.context, { to: "after", entries: [{ path: "screenshots/chart.png", type: "added", after: { type: "file" } }] })
 
-  // Blob owns a different asset root. It must not consume the diff before browser() sees screenshots.
   await blob({ mode: "write", assetPaths: ["artifacts"] }).output!(context)
   await browser().output!(context)
   let result: unknown = { text: "![Chart](screenshots/chart.png)" }

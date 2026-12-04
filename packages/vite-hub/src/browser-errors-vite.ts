@@ -65,7 +65,6 @@ export function browserErrorsReporterSource(endpoint: string): string {
     `const report = (kind, error, options) => {`,
     `  try {`,
     `    const failure = error instanceof Error ? error : new Error(typeof error === "string" ? error : String(error?.message ?? error))`,
-    // Leaving a page aborts its requests. That is not a failure.
     `    if (failure.name === "AbortError") return`,
     `    const action = typeof options?.action === "string" ? options.action.slice(0, 100) : undefined`,
     `    const key = (action ?? "") + "\\n" + failure.message`,
@@ -79,11 +78,9 @@ export function browserErrorsReporterSource(endpoint: string): string {
     `    sent++`,
     `    fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body, keepalive: true }).catch(() => {})`,
     `  }`,
-    // A report must not cause a second error.
     `  catch {}`,
     `}`,
     `globalThis[Symbol.for("vite-hub.browserErrors")] = report`,
-    // A failed <img> or <script> load has no error object, and a script of another origin shows only "Script error.".
     `addEventListener("error", event => { if (event.error) report("error", event.error) })`,
     `addEventListener("unhandledrejection", event => report("unhandledrejection", event.reason))`,
     `const reportPreloadError = error => {`,
@@ -145,7 +142,6 @@ interface BrowserErrorsNuxt {
 
 /** Adds the client plugin of `observability.browserErrors` to a Nuxt app. */
 export async function installBrowserErrorsNuxt(nuxt: BrowserErrorsNuxt, projectRoot: string): Promise<void> {
-  // Nuxt clears its build directory after modules run, so the plugin goes to `.vitehub/`.
   const plugin = join(projectRoot, ".vitehub/browser-errors/nuxt-plugin.client.mjs")
   await writeFileIfChanged(plugin, browserErrorsNuxtPluginSource())
   const plugins = (nuxt.options.plugins ??= [])

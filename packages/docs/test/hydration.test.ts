@@ -8,10 +8,6 @@ import * as vue from "vue"
 import { compileScript, compileTemplate, parse } from "vue/compiler-sfc"
 import * as serverRenderer from "vue/server-renderer"
 
-/**
- * One shell component as a production build compiles it for the server or for the browser. Production drops template
- * comments, and the server gets its own `ssrRender`.
- */
 function compile(file: string, ssr: boolean): vue.ComponentOptions {
   const filename = resolve(import.meta.dirname, "../runtime/app", file)
   const { descriptor } = parse(readFileSync(filename, "utf8"), { filename })
@@ -22,22 +18,16 @@ function compile(file: string, ssr: boolean): vue.ComponentOptions {
   const source = `${(script?.content ?? "export default {}").replace("export default", "const component =")}\n${template}\nexport default component`
   const { outputText } = transpileModule(source, { compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ESNext } })
   const exports: { default?: vue.ComponentOptions, render?: vue.ComponentOptions["render"], ssrRender?: vue.ComponentOptions["ssrRender"] } = {}
-  // Nuxt auto-imports Vue's API, such as `ref` and `onMounted`, so the sandbox has it as globals.
   runInNewContext(outputText, { ...vue, exports, require: (id: string) => id === "vue/server-renderer" ? serverRenderer : vue })
   return { ...exports.default, ...exports.render && { render: exports.render }, ...exports.ssrRender && { ssrRender: exports.ssrRender } }
 }
 
-// `app.vue` renders `<DocsAssistant />` on every page. With the assistant off, the server HTML must be what the browser
-// renders, or every page fails hydration with "Hydration completed but contains mismatches".
 it("renders the same empty placeholder on the server and in the browser when the assistant is off", async () => {
   const server = await serverRenderer.renderToString(vue.createSSRApp(compile("assistant/DocsAssistantOff.vue", true)))
-  // A component without `ssrRender` renders its client vnodes, which is what hydration compares the server HTML with.
   const browser = await serverRenderer.renderToString(vue.createSSRApp({ ...compile("assistant/DocsAssistantOff.vue", false), ssrRender: undefined }))
   expect(server).toBe(browser)
 })
 
-// Annotated screenshots, diffs, quizzes, and comments reach the page as server-drawn HTML in `ComarkHtml`. If the server
-// HTML leaves it out, the block is empty without JavaScript and the browser fails hydration when it fills it in.
 it.each([false, true])("renders an HTML-only block's HTML on the server the same as in the browser (inline=%s)", async (inline) => {
   const props = { html: '<mark class="cr-sg">npm</mark>', block: "suggestion", inline }
   const server = await serverRenderer.renderToString(vue.createSSRApp(compile("components/content/ComarkHtml.vue", true), props))

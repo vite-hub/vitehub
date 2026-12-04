@@ -3,7 +3,6 @@ import { viteHubPageToolsInlineScript, viteHubPageToolsInlineStart, viteHubPageT
 /** The effective script-element directive is shared by HTTP and HTML meta policies. */
 export function scriptPolicyNonce(policy: string): string | undefined {
   const directives = policy.split(";").map(part => part.trim())
-  // Browsers read `script-src-elem`, else `script-src`, else `default-src` for a script element.
   const directive = ["script-src-elem", "script-src", "default-src"]
     .map(name => directives.find(part => part.toLowerCase().startsWith(`${name} `)))
     .find(Boolean)
@@ -35,7 +34,6 @@ function isGeneratedCheck(inline: string): boolean {
   catch { return false }
 }
 
-/** A tag ends at an unquoted `>`, so markup quoted in an attribute stays untouched. */
 function tagEnd(text: string): number {
   let quote = ""
   for (let index = 1; index < text.length; index++) {
@@ -101,7 +99,6 @@ export function pageToolsHtmlTransform(loader: string, late?: (nonce: string | u
           if (finish === -1) return
           if (inline) {
             if (isGeneratedCheck(inline)) {
-              // A meta CSP may still require the prerendered nonce when no response nonce supersedes it.
               const nonce = tagNonce(inline)
               emit(nonce && !tagNonce(loader) ? loader.replace(` ${viteHubPageToolsMarker}`, ` nonce="${nonce}" ${viteHubPageToolsMarker}`) : loader)
             }
@@ -155,7 +152,6 @@ export function pageToolsHtmlTransform(loader: string, late?: (nonce: string | u
         if (!closing && name && /^(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext)$/.test(name)) {
           rawText = name
           if (!templates && token.replace(/ nonce="[\w+/=-]+"/, "") === viteHubPageToolsInlineStart) {
-            // Retain the candidate until its closing tag is known. EOF must never discard page content.
             inline = token
             present = true
             continue

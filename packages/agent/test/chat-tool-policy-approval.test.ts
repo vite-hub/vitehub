@@ -16,7 +16,6 @@ function stream(parts: unknown[]) {
   return { stream: new ReadableStream({ start(controller) { for (const part of parts) controller.enqueue(part); controller.close() } }) }
 }
 
-// The model asks for one refund when the person asks for it. Else, and after a tool result or a refusal, it answers with text.
 function scriptedModel(prompts: Prompt[], refundCalls: number) {
   return {
     async doStream(options: { prompt: Prompt }) {
@@ -66,12 +65,10 @@ function harness(chat: Parameters<typeof defineChatCapability>[0] = {}, refundCa
         },
       },
     ],
-    // SAFETY: This object implements the AI SDK LanguageModelV3 methods that the Driver calls.
     driver: { model: scriptedModel(prompts, refundCalls) as never },
     invoker: { resolve: () => ({ id: "user-1", kind: "user" }) },
     runtime: false,
   })
-  // SAFETY: The test passes only the route options that chat approvals read.
   const handler = createChannelChatRouteHandler(agent as never, { admission: { authenticate: () => true } })
   return { handler, prompts, refund }
 }
@@ -89,7 +86,6 @@ async function send(handler: ReturnType<typeof createChannelChatRouteHandler>, m
   return text.split(/\n\n/)
     .map(event => event.replace(/^data: /, "").trim())
     .filter(data => data && data !== "[DONE]")
-    // SAFETY: Each SSE data line of a UI message stream is one JSON chunk.
     .map(data => JSON.parse(data) as Chunk)
 }
 

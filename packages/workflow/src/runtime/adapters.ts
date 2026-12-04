@@ -116,9 +116,8 @@ function resolveCloudflareInspectionBinding(event: unknown, binding: string | un
   return resolveCloudflareBinding(event, binding, name, getWorkflowRuntimeRegistry()?.[name])
 }
 
-function invalidCloudflareWorkflowStart(cause?: unknown) {
+function invalidCloudflareWorkflowStart() {
   return createWorkflowError({
-    ...(cause === undefined ? {} : { cause }),
     code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
     details: { acknowledgement: "unknown", operation: "create", provider: "cloudflare", reason: "Cloudflare Workflow provider returned an invalid workflow instance." },
   })
@@ -127,14 +126,7 @@ function invalidCloudflareWorkflowStart(cause?: unknown) {
 function normalizeCloudflareWorkflowStart(value: unknown, expectedId: string): { id: string } {
   if (typeof value !== "object" || value === null) throw invalidCloudflareWorkflowStart()
 
-  let id: unknown
-  try {
-    id = Reflect.get(value, "id")
-  }
-  catch (cause) {
-    throw invalidCloudflareWorkflowStart(cause)
-  }
-
+  const id = "id" in value ? value.id : undefined
   if (typeof id !== "string" || !id || id !== expectedId) throw invalidCloudflareWorkflowStart()
 
   return { id }
@@ -184,13 +176,7 @@ function ownStatusError(metadata: unknown): unknown {
 
 function isCloudflareRejection(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false
-  try {
-    const message: unknown = Reflect.get(error, "message")
-    return typeof message === "string" && /\((?:instance|workflow)\.[a-z_]+\)|^Workflow instance has invalid id/.test(message)
-  }
-  catch {
-    return false
-  }
+  return "message" in error && typeof error.message === "string" && /\((?:instance|workflow)\.[a-z_]+\)|^Workflow instance has invalid id/.test(error.message)
 }
 
 function hasUnknownWorkflowAcknowledgement(error: unknown): boolean {
@@ -514,7 +500,7 @@ function createVercelAdapter(config: ResolvedWorkflowOptions): WorkflowRuntimeAd
       const registry = getWorkflowRuntimeRegistry()
       if (!agentTurn && registry && Object.hasOwn(registry, name) && Reflect.get(registry, Symbol.for(vercelNativeRegistryKey)) === true) {
         const native = definition?.native
-        if (typeof native !== "function" || typeof Reflect.get(native, "workflowId") !== "string" || !Reflect.get(native, "workflowId")) {
+        if (typeof native !== "function" || !("workflowId" in native) || typeof native.workflowId !== "string" || !native.workflowId) {
           throw workflowErrorDiagnostics.WORKFLOW_VERCEL_DISCOVERED_NOT_NATIVE({ name })
         }
       }

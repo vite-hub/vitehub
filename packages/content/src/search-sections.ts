@@ -27,7 +27,6 @@ export interface ContentSearchSectionsOptions {
   ignore?: readonly string[]
 }
 
-/** Blocks after which the text of the next block starts a new word. */
 const blocks = /^(p|li|pre|h[1-6]|td|th|blockquote)$/
 
 /**
@@ -38,11 +37,9 @@ export function contentSearchSections(
   document: { path: string, title: string, nodes: readonly ComarkNode[] },
   options: ContentSearchSectionsOptions = {},
 ): ContentSearchSection[] {
-  // A heading's depth is its place among the levels, so `[2, 4]` puts an h4 right under an h2.
   const depths = [...new Set(options.headings ?? [2, 3])].sort((left, right) => left - right)
   const ignore = new Set(options.ignore)
   const sections: ContentSearchSection[] = [{ id: document.path, title: document.title, titles: [], level: 1, content: "" }]
-  // The title of each heading level above the current part, from the document title down.
   const titles = [document.title]
   const visit = (node: ComarkNode) => {
     if (typeof node === "string") {

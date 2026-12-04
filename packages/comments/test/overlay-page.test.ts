@@ -35,12 +35,10 @@ let tools: ReturnType<typeof pageTools>
 let shadow: ShadowRoot
 let overlay: HTMLElement
 
-/** A page with a Content field, presence, and one thread on the title. */
 async function open(options: { content?: boolean } = {}) {
   const server = await serveComments({ identify: () => ada }, { realtime: true })
   await server.comments.create({ page: "/", anchor, body: "First comment", author: ada })
   if (options.content !== false) {
-    // The Content runtime is the Console's. These tests answer its two field routes.
     const session = api.session
     vi.spyOn(api, "session").mockImplementation(async (page) => {
       const [error, value] = await session(page)
@@ -155,7 +153,6 @@ describe("the Comments overlay on a page", () => {
     room.states.mockReturnValue(new Map([[0, { commentsChange: "own change" }], [1, { commentsChange: "changed" }]]))
     update()
     expect(count()).toBe(refreshed)
-    // A local write announces to this page's readers through awareness, too.
     await openList(tools.bar)
     const panel = tools.panel()!
     await vi.waitFor(() => expect(panel.querySelector('[data-slot="comment-panel-item"]')).not.toBeNull())

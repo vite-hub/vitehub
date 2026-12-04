@@ -197,7 +197,6 @@ it("retries directory cleanup when both removal and recovery inspection fail", a
     docs: custom({ materialize: "startup", mount: "docs", files: [{ path: "nested/file.md", content: "generated" }] }),
   } }
   await materializeWorkspaceSources(definition, store)
-  // Reproduce legacy snapshots that reconstruct directory ownership from items.
   const key = "workspace:directory-recovery:source:docs:snapshot"
   const snapshot = await store.getMeta!(key)
   if (!snapshot || typeof snapshot !== "object") throw new Error("Missing startup snapshot")

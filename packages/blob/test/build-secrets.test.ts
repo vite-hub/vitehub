@@ -17,11 +17,9 @@ const execFileAsync = promisify(execFile)
 const workspaceRoot = resolve(import.meta.dirname, "../../..")
 
 async function buildNitroApp(root: string, blob: BlobOptions) {
-  // SAFETY: Nitro publishes this Vite plugin at the runtime-resolved `nitro/vite` entry.
   const { nitro }: { nitro: () => unknown } = await import("nitro/vite" as string)
   await mkdir(join(root, "server/routes"), { recursive: true })
   await symlink(join(workspaceRoot, "node_modules"), join(root, "node_modules"), "dir")
-  // The package.json makes this folder the project root, where ViteHub writes `.vitehub`.
   await writeFile(join(root, "package.json"), JSON.stringify({ type: "module" }))
   await writeFile(join(root, "index.html"), "<main>ok</main>\n")
   await writeFile(join(root, "server/routes/list.ts"), [
@@ -33,9 +31,7 @@ async function buildNitroApp(root: string, blob: BlobOptions) {
   ].join("\n"))
   const builder = await createBuilder({
     logLevel: "silent",
-    // SAFETY: Vite accepts the Nitro-owned `nitro` field that the Nitro plugin reads.
     nitro: { preset: "node-middleware", serverDir: "server" },
-    // SAFETY: Nitro's runtime-loaded plugin conforms to Vite's plugin contract.
     plugins: [hubBlob(blob), nitro() as never],
     root,
   } as Parameters<typeof createBuilder>[0])
@@ -53,7 +49,6 @@ async function filesContaining(directory: string, values: string[]) {
   return hits
 }
 
-/** Runs the built app in a child process, because Nitro installs process handlers and globals, and returns the route body. */
 async function requestBuiltApp(root: string, env: Record<string, string>) {
   const { stdout } = await execFileAsync(process.execPath, ["--input-type=module", "-e", `
     import { createServer } from "node:http"
@@ -73,7 +68,6 @@ async function requestBuiltApp(root: string, env: Record<string, string>) {
 }
 
 it("keeps S3 credentials from env out of the server bundle and reads them at runtime", async () => {
-  // Test values only. They are not real credentials.
   const accessKeyId = `TESTKEY${randomUUID().replaceAll("-", "").slice(0, 12).toUpperCase()}`
   const secretAccessKey = `test-secret-${randomUUID()}`
   const authorizations: string[] = []
@@ -132,7 +126,6 @@ it("fails the build when a store has a literal credential", async () => {
 }, 60_000)
 
 it("keeps an Azure endpoint with a SAS query out of the server bundle and reads it at runtime", async () => {
-  // Test values only. The query has the shape of a SAS token, but it is not a real one.
   const signature = `test-signature-${randomUUID()}`
   const requests: string[] = []
   const azure = createServer((request, response) => {

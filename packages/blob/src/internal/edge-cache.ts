@@ -2,8 +2,6 @@ import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 
 import { matchesETag, selectByteRange } from "./serve-request.ts"
 
-// A body that the response streams and the cache copy reads at different speeds is buffered in between, and a Worker
-// has 128 MB of memory.
 const maxBytes = 25 * 1024 * 1024
 
 interface EdgeCache {
@@ -11,15 +9,10 @@ interface EdgeCache {
   put(key: string, response: Response): Promise<void>
 }
 
-/** Cloudflare's `caches`: a standard CacheStorage with its own `default` cache. */
 function isCloudflareCaches(value: unknown): value is { open(name: string): Promise<EdgeCache> } {
   return typeof value === "object" && value !== null && "default" in value && "open" in value && typeof value.open === "function"
 }
 
-/**
- * The Cache API of the Cloudflare location that runs the Worker, or undefined on other hosts. Deno also has `caches`,
- * but its Cache API does not answer ranges and conditional requests.
- */
 function edgeCache(): Promise<EdgeCache> | undefined {
   const storage: unknown = Reflect.get(globalThis, "caches")
   return isCloudflareCaches(storage) ? storage.open("vitehub-blob") : undefined

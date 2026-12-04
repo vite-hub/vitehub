@@ -1,7 +1,6 @@
 <script lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
 
-// One clock for every relative time on the page. It ticks while at least one is mounted.
 const now = ref(Date.now());
 let users = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
@@ -23,14 +22,8 @@ import { computed, watch } from "vue";
 
 import { exactTimestamps, recentTimestamp } from "../client/format";
 
-/**
- * A relative time such as `just now`, `5m ago`, or `Oct 12`, with the exact UTC and local time in a tooltip (Geist
- * Relative Time Card). Numbers use tabular figures so a ticking label does not shift.
- */
 const props = defineProps<{
-  /** Text before the time, such as `Saved`. */
   prefix?: string;
-  /** Count the first minute in seconds, such as `Saved 3s ago`. The label then ticks every second for that minute. */
   seconds?: boolean;
   value: string;
 }>();
@@ -43,7 +36,6 @@ const label = computed(() => {
 });
 const exact = computed(() => exactTimestamps(props.value));
 
-// A second-precision label ticks on its own until it reaches minutes, then follows the shared clock.
 let fast: ReturnType<typeof setInterval> | undefined;
 function stopFast(): void {
   if (fast) clearInterval(fast);

@@ -50,7 +50,6 @@ async function withStoredConsoleAttachments<T>(body: unknown, consume: (attachme
     for (const file of files) {
       const id = crypto.randomUUID()
       const path = `${prefix}${id}`
-      // Include the attempted write: providers may store bytes before reporting an error.
       paths.push(path)
       const [failure, stored] = await storage.put(path, file.bytes, { contentType: file.mediaType })
       if (failure) throw failure
@@ -71,8 +70,6 @@ export async function consoleInputMessage(prompt: string, attachments: unknown):
   return inputMessage(prompt, attachments)
 }
 
-// Only IDs generated and stored by this request can bypass historical ownership
-// checks. Caller-supplied references always go through consoleInputMessage.
 async function inputMessage(prompt: string, attachments: unknown, fresh = new Set<string | undefined>()): Promise<ReturnType<typeof createMessage>> {
   const parsed = v.safeParse(attachmentIdsSchema, attachments)
   if (!parsed.success) throw error(400, "Invalid attachment ID.")

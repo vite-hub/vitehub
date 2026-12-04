@@ -1,5 +1,3 @@
-// The `.zip` of a playground or a tutorial starter. The files are a few kilobytes of text, so the
-// archive stores them without compression and needs no library. It runs in browsers and in Node.
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 import { isProjectPath } from "./paths.ts";
 
@@ -30,10 +28,8 @@ export function zipFiles(files: Record<string, string>, folder: string): Uint8Ar
     const header = new DataView(new ArrayBuffer(30));
     header.setUint32(0, 0x04034B50, true);
     header.setUint16(4, 20, true);
-    // UTF-8 names.
     header.setUint16(6, 0x0800, true);
     header.setUint16(8, 0, true);
-    // DOS date 1980-01-01.
     header.setUint16(12, 0x21, true);
     header.setUint32(14, checksum, true);
     header.setUint32(18, data.length, true);
@@ -43,7 +39,6 @@ export function zipFiles(files: Record<string, string>, folder: string): Uint8Ar
 
     const entry = new DataView(new ArrayBuffer(46));
     entry.setUint32(0, 0x02014B50, true);
-    // Identify Unix as the creator so Ubuntu's UnZip preserves UTF-8 names instead of converting them from DOS.
     entry.setUint16(4, 0x0314, true);
     new Uint8Array(entry.buffer).set(new Uint8Array(header.buffer, 4, 26), 6);
     entry.setUint32(38, 0o100644 << 16, true);

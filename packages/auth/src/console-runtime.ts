@@ -100,7 +100,6 @@ const userSummary = (user: Row) => ({
   email: string(user.email),
   image: typeof user.image === "string" ? user.image : null,
 });
-/** Computed readers get public core user fields, never sessions, accounts, or credentials. */
 const publicUser = (row: Row): User => ({
   ...userSummary(row),
   emailVerified: row.emailVerified === true,
@@ -119,7 +118,6 @@ const publicUserFields = [
 const equality = (field: string, value: string): Where[] => [{ field, value }];
 const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-/** The admin plugin options, with roles and user ids read as Better Auth reads them. */
 function adminPlugin(options: BetterAuthOptions) {
   const plugin = options.plugins?.find((plugin) => plugin.id === "admin");
   const settings = record(plugin?.options);
@@ -132,7 +130,6 @@ function adminPlugin(options: BetterAuthOptions) {
     userIds: strings(settings.adminUserIds),
   };
 }
-/** Better Auth's admin check: one of the comma-separated roles is an admin role, or the id is an admin user id. */
 const isAdmin = (admin: ReturnType<typeof adminPlugin>, id: string, role: string): boolean =>
   (role || string(admin.settings.defaultRole) || "user")
     .split(",")
@@ -189,10 +186,6 @@ export type AuthConsoleErrorCode =
   | "AUTH_CONSOLE_NOT_FOUND"
   | "AUTH_CONSOLE_UNAVAILABLE"
   | "AUTH_CONSOLE_PROVIDER_FAILED";
-/**
- * The Result error of a refused Auth Console call. `detail` names the reason, and becomes the message of a client error.
- * A provider failure keeps the reason in `cause`, for the server log only.
- */
 function authConsoleError(status: number, detail: string): ResultError<AuthConsoleErrorCode> {
   const code =
     status === 400
@@ -301,12 +294,6 @@ export function describeAuthConsoleFields(
   return fields;
 }
 
-/**
- * Read and manage the app's Better Auth data from trusted server code. HTTP hosts must check access before calling it.
- * Writes require a real Better Auth session and pass through its plugin APIs. No adapter writes are used here.
- * Impersonation stays off unless `host.impersonation` is `true`.
- */
-/** The `VITEHUB_ADMINS` rule as an access note, so the Console shows why an account is an admin. */
 function adminsAccess(plugins: BetterAuthOptions["plugins"]): string[] {
   const options: unknown = plugins?.find((plugin) => plugin.id === adminsPluginId)?.options;
   if (!options || typeof options !== "object") return [];
@@ -318,18 +305,15 @@ function adminsAccess(plugins: BetterAuthOptions["plugins"]): string[] {
   return [`${adminsVariable} gives the ${role} role to ${listed.join(", ")} on sign-in.`];
 }
 
-/** The `VITEHUB_MEMBERS` rule as an access note, so the Console shows who may sign in. */
 function membersAccess(plugins: BetterAuthOptions["plugins"]): string[] {
   const options: unknown = plugins?.find((plugin) => plugin.id === accessPolicyPluginId)?.options;
   const members: unknown = options && typeof options === "object" ? Reflect.get(options, "members") : undefined;
   if (!Array.isArray(members) || !members.length) return [];
-  // Emails name people, so the note counts them and lists only accounts, domains, and organizations.
   const emails = members.filter((entry) => typeof entry === "string" && /^[^@]+@/.test(entry)).length;
   const listed = [...(emails ? [`${emails} ${emails === 1 ? "email" : "emails"}`] : []), ...members.filter((entry) => typeof entry === "string" && !/^[^@]+@/.test(entry))];
   return [`${membersVariable} lets only ${listed.join(", ")}, and the admins, sign up and sign in.`];
 }
 
-/** The `VITEHUB_ADMIN_CLAIM` rule as an access note. */
 function adminClaimAccess(plugins: BetterAuthOptions["plugins"]): string[] {
   const options: unknown = plugins?.find((plugin) => plugin.id === adminClaimPluginId)?.options;
   const role: unknown = options && typeof options === "object" ? Reflect.get(options, "role") : undefined;
@@ -376,7 +360,6 @@ export function createAuthConsole(
   }
   /** The newest live app session of the app user with this email that is not an impersonation. */
   async function actorSession(value: string): Promise<Row> {
-    // Without a database, Better Auth keeps users nowhere and sessions only in cookies, so there is no account to act as.
     if (!(await context()).options.database)
       throw authConsoleError(
         409,
@@ -443,7 +426,6 @@ export function createAuthConsole(
   function endpoint(name: string) {
     const call: unknown = Reflect.get(auth.api, name);
     if (typeof call !== "function") return undefined;
-    // Better Auth adds plugin endpoints at runtime. The plugin API validates each body itself.
     return call as (input: {
       headers: Headers;
       body?: Row;
@@ -460,8 +442,6 @@ export function createAuthConsole(
     const run = endpoint(name);
     if (!run)
       throw authConsoleError(409, "The required Better Auth plugin endpoint is not installed.");
-    // The session middleware of the endpoint reads the actor's session. The Console never sends that session's cookies
-    // to anyone, so a renewal would extend the session in the database while the actor's browser keeps the old cookie.
     return await run({ headers: request.headers, body, query: { disableRefresh: true }, asResponse });
   }
   /** The stored app session of the request, without a cookie cache read or a refresh write. */
@@ -524,7 +504,6 @@ export function createAuthConsole(
             "Better Auth has no admin endpoint to revoke one user's client grant. Deleting a consent alone does not revoke issued tokens.";
         if (!reason && action !== "revokeConsent" && !endpoint(endpoints[action]))
           reason = "Enable the Better Auth admin plugin.";
-        // Every start and stop must leave a record that the Activity page can show.
         if (!reason && action === "impersonate" && !events)
           reason = "Add events.store to defineAuth() so that impersonation is recorded.";
         if (!reason && !request) reason = noSession ?? "Sign in with an app session to run this action.";
@@ -593,7 +572,6 @@ export function createAuthConsole(
       return disabled("Better Auth does not open sessions for banned users.");
     const admin = adminPlugin((await context()).options);
     const id = string(row.id);
-    // Better Auth reads the stored role. A computed admin role also protects the user.
     const computed = readRoles ? (await rolesOf([row])).get(id) : undefined;
     if (
       (isAdmin(admin, id, string(row.role)) ||
@@ -629,7 +607,6 @@ export function createAuthConsole(
       ),
     ];
     const ctx = await context();
-    // One bounded batch reads names only. No session, account, or additional fields enter this projection.
     const rows =
       ctx.options.database && ids.length
         ? await ctx.adapter.findMany<Row>({
@@ -739,8 +716,6 @@ export function createAuthConsole(
     ]);
     return { items, total, offset, limit };
   }
-  // Adapters have different mixed AND/OR rules. First get ids for the OR expression, then apply AND filters.
-  // Batches keep database bind counts and memory use bounded for accounts with thousands of users.
   async function ids(model: string, field: string, where: Where[] = []): Promise<string[]> {
     const db = await adapter();
     const result = new Set<string>();
@@ -842,7 +817,6 @@ export function createAuthConsole(
         select: [...publicUserFields, "role"],
         offset,
         limit: 500,
-        // Email is required and unique; Mongo's adapter sorts logical `id` on a missing field.
         sortBy: { field: "email", direction: "asc" },
       });
       for (const [id, role] of await rolesOf(rows)) if (isAdmin(admin, id, role)) result.add(id);
@@ -1056,7 +1030,6 @@ export function createAuthConsole(
     (action: AuthConsoleAction) => action,
   );
   async function authorize(input: AuthConsoleMutation, request: Request) {
-    // The impersonation cookies belong to the browser. The acting session of a signed call is not the browser's.
     if (input.action === "impersonate" && host.actor)
       throw authConsoleError(403, "Impersonation needs the browser's app session. Start it from the Console.");
     const description = await describe(request);
@@ -1074,7 +1047,6 @@ export function createAuthConsole(
       if (field.values && input.value !== null && !field.values.includes(String(input.value)))
         throw authConsoleError(400, "Choose one of the declared field values.");
     }
-    // Better Auth checks only the stored role of the target, so the Console checks the computed one.
     if (input.action === "impersonate" && readRoles) {
       const target = await find("user", equality("id", input.userId));
       const allowed = target ? await impersonationTarget(target, request) : { enabled: true };
@@ -1123,8 +1095,6 @@ export function createAuthConsole(
         name = endpoints[input.action];
         body = { userId: input.userId };
     }
-    // The read only checks who acts. Like `appSession()`, it does not renew the session: this route sends only the cookies
-    // of the action, so a renewal here would extend the session in the database and drop its new cookie.
     const actor = await appSession(request);
     const actorId = string(actor?.user.id);
     if (!actorId)
@@ -1140,7 +1110,6 @@ export function createAuthConsole(
       );
     }
     const headers = new Headers({ "cache-control": "no-store" });
-    // Impersonation needs HttpOnly cookies, but its session body must never reach the client.
     if (input.action === "impersonate")
       for (const cookie of result.headers.getSetCookie()) headers.append("set-cookie", cookie);
     return Response.json(
@@ -1178,7 +1147,6 @@ export function createAuthConsole(
         string(failure.message) || "Better Auth could not stop the impersonation.",
       );
     }
-    // Better Auth restores the administrator's session cookie. Its session body never reaches the client.
     const headers = new Headers({ "cache-control": "no-store" });
     for (const cookie of response.headers.getSetCookie()) headers.append("set-cookie", cookie);
     return Response.json({ action: "stopImpersonating", ok: true }, { headers });
@@ -1191,7 +1159,6 @@ export function createAuthConsole(
         try {
           acting = await actingRequest(request);
         } catch (cause) {
-          // A signed Console person without an app account or a live session can still read. The actions say why not.
           if (host.actor && errors.is(cause) && cause.code !== "AUTH_CONSOLE_PROVIDER_FAILED")
             return await describe(undefined, cause.message);
           throw cause;
@@ -1216,7 +1183,6 @@ export function createAuthConsole(
   };
 }
 
-/** The value of Better Auth's session cookie for a token: the token and its HMAC-SHA256 signature. */
 async function signedSessionToken(secret: string, token: string): Promise<string> {
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);

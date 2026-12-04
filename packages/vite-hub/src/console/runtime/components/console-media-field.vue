@@ -9,11 +9,6 @@ import { useConsoleToast } from "../client/toast";
 import type { ConsoleMediaDetails, ConsoleMediaReference } from "../client/media";
 import Icon from "./console-icon.vue";
 
-/**
- * A Blob reference field, such as `image()` or `file()`, as a property value: a thumbnail and the file name, Replace and
- * Remove, and the alt text of an image, which edits the alt text stored with the file. Choosing goes through the media
- * picker of the section. Without one, the field shows the stored pathname read-only.
- */
 const props = defineProps<{
   accept?: readonly string[];
   disabled?: boolean;

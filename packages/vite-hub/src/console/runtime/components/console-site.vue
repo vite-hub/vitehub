@@ -15,11 +15,6 @@ import Icon from "./console-icon.vue";
 import type { ConsoleRequestError } from "../client/request";
 import type { SiteGrant, SiteInvite, SiteSession } from "../client/site-access";
 
-/**
- * Site access: who the Console signs in to the app for the page tools. Members of the team open the site from here, or
- * scan a QR code with a phone. Guests get a one-time link with a name and the roles a member picked; they never see the
- * Console. Each browser with a Console pass is one row. Revoking it stops new sign-ins of that browser.
- */
 defineProps<{
   agentsBase: string;
   definitionsBase: string;
@@ -65,7 +60,6 @@ const guestGrants = computed(() => grants.value.filter(grant => !grant.membersOn
 const members = computed(() => sessions.value.filter(pass => pass.kind === "member"));
 const guests = computed(() => sessions.value.filter(pass => pass.kind === "guest"));
 
-/** `now`, `5 minutes ago`, `3 hours ago`, then `3 days ago`: an app session lasts days after its last use, so days matter. `compact` gives `5m ago` and `3d ago`. */
 function lastUsed(pass: SiteSession, compact = false): string {
   const days = Math.floor((now.value - Date.parse(pass.lastSeenAt)) / 86_400_000);
   if (days >= 1) return compact ? `${days}d ago` : new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(-days, "day");
@@ -81,7 +75,6 @@ function expiresIn(value: string): string {
   return hours >= 24 ? "Expires tomorrow" : `Expires in ${hours} ${hours === 1 ? "hour" : "hours"}`;
 }
 
-// Open site: the new tab is signed in as you, then opens the app's home page.
 const opening = ref(false);
 function showLinkError(cause: unknown, title: string): void {
   if (isSiteAccessProblem(cause)) linkError.value = { title, cause };
@@ -103,7 +96,6 @@ async function open(): Promise<void> {
   }
 }
 
-// Link a phone: a QR code of a link that lasts 10 minutes.
 const phoneOpen = ref(false);
 const phone = ref<{ url: string, expiresAt: string }>();
 const phoneLoading = ref(false);
@@ -130,11 +122,9 @@ async function linkPhone(): Promise<void> {
 watch(phoneOpen, (value) => {
   if (value) return;
   phone.value = undefined;
-  // The phone may have opened the link while the dialog was open.
   void load();
 });
 
-// Invite someone: a name, the grants, and how long the link stays open, then the link itself, once.
 const inviteOpen = ref(false);
 const inviteName = ref("");
 const inviteGrants = ref<string[]>([]);
@@ -149,7 +139,6 @@ const canInvite = computed(() => inviteName.value.trim().length > 0 && inviteGra
 function startInvite(): void {
   inviteError.value = undefined;
   inviteName.value = "";
-  // Most guests come to comment: they read and write.
   inviteGrants.value = guestGrants.value.filter(grant => grant.id === "comments-read" || grant.id === "comments-write").map(grant => grant.id);
   inviteDays.value = "7";
   invited.value = undefined;
@@ -185,7 +174,6 @@ async function copyInvite(): Promise<void> {
   if (!copied.value) toast.error("Couldn't copy the link. Select it and copy it yourself.");
 }
 
-// Revoke a browser or an open invite.
 const revoking = ref<{ kind: "session", session: SiteSession } | { kind: "invite", invite: SiteInvite }>();
 const revokeOpen = ref(false);
 const revokeBusy = ref(false);

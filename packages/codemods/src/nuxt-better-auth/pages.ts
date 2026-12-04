@@ -68,7 +68,6 @@ export function ruleFor(rules: readonly AuthRouteRule[], route: string): AuthRou
   return rules.find(rule => pathMatches(rule.pattern, route))
 }
 
-/** The `definePageMeta()` call of a script, if any. */
 function pageMetaCall(program: ReturnType<typeof parseProgram>): CallExpression | undefined {
   let call: CallExpression | undefined
   walk(program, (node) => {

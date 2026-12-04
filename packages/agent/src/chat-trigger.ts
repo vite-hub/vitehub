@@ -1,4 +1,4 @@
-import { asUnknownBoundary, isRuntimeRecord } from "./internal/runtime-type.ts"
+import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { defineInternalTool } from "./capabilities/internal.ts"
 import { defineCapability } from "./capability-runtime.ts"
 import { createChatMessageTriggerInput } from "./chat-message-input.ts"
@@ -25,7 +25,6 @@ import type {
   AgentInvoker,
   AgentRunMetadata,
   AgentRuntimeConfig,
-  AgentRuntimeContext,
   AgentTriggerDefinition,
   AgentWebhookRegistrationDefinition,
 } from "./types.ts"
@@ -89,8 +88,6 @@ const durableChatErrorFallbackTimeoutMs = 30_000
 
 function defaultQuotaChatErrorFallback(args: Pick<AgentChatErrorHookArgs, "error" | "publicError">): string {
   const reset = args.publicError.details?.resetText
-  // Never surface arbitrary URLs embedded in serialized diagnostics. Providers
-  // may opt in by supplying an explicitly named usage link on the error object.
   const usageLink = (() => {
     if (!args.error || typeof args.error !== "object") return undefined
     const candidate = readAgentErrorProperty(args.error, "usageUrl")
@@ -137,7 +134,6 @@ export async function resolveChatErrorFallbackText<TRuntimeConfig extends AgentR
 ): Promise<string | undefined> {
   const originalText = await resolveChatErrorFallbackBody(options, args, callbackDelivered, resolveFallback)
   const text = originalText === undefined ? undefined : formatChannelCitationText(originalText)
-  // `consoleLink` applies to the default text and to custom `errorFallbackText` results.
   const consoleUrl = options?.consoleLink ? args.invocation?.consoleUrl : undefined
   return text && consoleUrl && !text.includes(consoleUrl) ? `${text}\n\nDetails: ${consoleUrl}` : text
 }
@@ -154,7 +150,6 @@ async function resolveChatErrorFallbackBody<TRuntimeConfig extends AgentRuntimeC
   if (typeof fallback === "function") {
     try {
       const resolution = Promise.resolve(fallback({ ...args, defaultText }))
-      // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
       return await (resolveFallback ? resolveFallback(resolution) : resolution) as string || undefined
     }
     catch {
@@ -193,13 +188,11 @@ export async function resolveDurableChatErrorFallbackIntents<TRuntimeConfig exte
 ): Promise<AgentChannelDeliveryEffectIntent[]> {
   const intents: AgentChannelDeliveryEffectIntent[] = []
   let acceptingIntents = true
-  // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
   const hookArgs = {
     ...args,
     thread: {
       post: async (message: unknown) => {
         if (!acceptingIntents) throw agentDiagnostics.AGENT_R0377({ message: "Durable chat error fallback resolution has already completed." })
-        // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
         intents.push(createReplyDeliveryEffectIntent(message as never, { intent: "chat.error-fallback" }))
       },
     },
@@ -212,12 +205,15 @@ export async function resolveDurableChatErrorFallbackIntents<TRuntimeConfig exte
   return intents
 }
 
+function isWorkflowExecution(context: object): boolean {
+  return agentWorkflowExecutionContextKey in context && Boolean(context[agentWorkflowExecutionContextKey])
+}
+
 function durableChatErrorFallback<TRuntimeConfig extends AgentRuntimeConfig>(
   options: AgentChatOptions<TRuntimeConfig>,
 ) {
   const effect = defineFinishEffect<TRuntimeConfig>(async (context) => {
-    // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
-    if (context.error === undefined || !(asUnknownBoundary(context) as AgentRuntimeContext & { [agentWorkflowExecutionContextKey]?: boolean })[agentWorkflowExecutionContextKey]) return
+    if (context.error === undefined || !isWorkflowExecution(context)) return
     const chat = getAgentChatContext(context.context)
     const channel = context.context.get("channel")
     if (!chat && !channel) return
@@ -232,23 +228,18 @@ function durableChatErrorFallback<TRuntimeConfig extends AgentRuntimeConfig>(
   })
   effect.active = context => options.errorFallbackText !== null
     && context.error !== undefined
-    // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
-    && Boolean((asUnknownBoundary(context) as AgentRuntimeContext & { [agentWorkflowExecutionContextKey]?: boolean })[agentWorkflowExecutionContextKey])
+    && isWorkflowExecution(context)
     && (Boolean(getAgentChatContext(context.context)) || context.context.has("channel"))
   effect.kind = "chat.error-fallback"
   return effect
 }
 
-// Invocations whose Agent called skip_reply, with the reason it gave.
 const silentReplies = new WeakMap<AgentInvocationContextStore, string>()
-// Keep the decision in the serialized invocation input so durable Workflow
-// resumes in a fresh process still suppress the final reply.
 const silentReplyContextKey = "chat.final-reply.skipped"
 const skipReplyToolName = "skip_reply"
 
 function chatFinalReply<TRuntimeConfig extends AgentRuntimeConfig>() {
   const effect = defineFinishEffect<TRuntimeConfig>(async (context) => {
-    // The finish context spreads the Invocation runtime context, so it carries the delivery tracker.
     const delivery = agentChannelDeliveryTracker(context)
     const persistedSkip = await delivery?.getMarker?.(silentReplyContextKey)
     if (
@@ -259,7 +250,6 @@ function chatFinalReply<TRuntimeConfig extends AgentRuntimeConfig>() {
     const text = context.text?.trim()
     const mode = chatFinalReplyMode(context.input)
     const notices = chatFinalReplyNotices(context.input)
-    // Notices follow the final text. When the route already posted that text, they post alone.
     const reply = [mode === "pending" ? text : undefined, ...notices]
       .filter(Boolean)
       .join("\n\n")
@@ -347,7 +337,6 @@ async function resolveChatThinkingFallback<TRuntimeConfig extends AgentRuntimeCo
 function isResolvableObject(value: unknown): value is { resolve: (...args: never[]) => unknown } {
   return typeof value === "object"
     && value !== null
-    // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
     && typeof (value as { resolve?: unknown }).resolve === "function"
 }
 
@@ -494,7 +483,6 @@ function createChatMessageTrigger<TRuntimeConfig extends AgentRuntimeConfig>(
 }
 
 export function assertChatDeliveryOptions(options: AgentChatOptions): void {
-  // Manual delivery and a loading message both buffer the reply until the Invocation finishes.
   const bufferedDelivery = options.loading !== undefined || options.delivery === "manual"
   if (bufferedDelivery && (options.stream === true || options.commentary !== undefined)) {
     throw agentDiagnostics.AGENT_R0378({ message: "[vitehub] messages.delivery \"manual\" and messages.loading cannot be combined with messages.stream or messages.commentary." })
@@ -525,7 +513,6 @@ export function assertChatDeliveryOptions(options: AgentChatOptions): void {
 export function getChatCapabilityOptions<TRuntimeConfig extends AgentRuntimeConfig>(
   capabilities: AgentCapabilityDefinition<TRuntimeConfig>[],
 ): AgentChatOptions<TRuntimeConfig> | undefined {
-  // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
   return capabilities.find(capability => capability.id === "chat" && (capability.metadata as ChatCapabilityMetadata | undefined)?.kind === "chat")
     ?.metadata?.chat as AgentChatOptions<TRuntimeConfig> | undefined
 }
@@ -537,7 +524,6 @@ type ChatRuntimeConfigOf<TOptions> = TOptions extends AgentChatOptions<infer TRu
 export function defineChatCapability<
   const TOptions extends AgentChatOptions<any> = AgentChatOptions,
 >(
-  // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
   options: TOptions = {} as TOptions,
 ): AgentCapabilityDefinition<ChatRuntimeConfigOf<TOptions>, WorkspaceName, ChatCapabilityTypeContract<AgentChatOptionsOrigin<TOptions>>> {
   assertChatDeliveryOptions(options)
@@ -551,7 +537,6 @@ export function defineChatCapability<
       context.state.require("chat-history", { optional: true })
     },
     resolve(context) {
-      // Only an Invocation whose final reply ViteHub still has to post can finish silently.
       if (options.allowSilentReply !== true || chatFinalReplyMode(context.input.get()) !== "pending") return
       context.tools.add({
         [skipReplyToolName]: defineInternalTool({
@@ -589,9 +574,7 @@ export function defineChatCapability<
     },
     output(context) {
       context.finish.provide(() => context.context.get(CHAT_FINISH_EXTENSION_CONTEXT_KEY))
-      // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
       context.delivery.finishEffect(durableChatErrorFallback(options) as never)
-      // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
       context.delivery.finishEffect(chatFinalReply() as never)
     },
     triggers: {
@@ -603,7 +586,6 @@ export function defineChatCapability<
 export function chat<
   const TOptions extends AgentChatCapabilityOptions<any> = AgentChatCapabilityOptions,
 >(
-  // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
   options: TOptions & { meta?: never } = {} as TOptions,
 ): AgentCapabilityDefinition<ChatRuntimeConfigOf<TOptions>, WorkspaceName, ChatCapabilityTypeContract<string>> {
   // SAFETY: AgentChatCapabilityOptions is the public subset of the same Chat Capability option contract.

@@ -32,7 +32,6 @@ describe("agent get CLI", () => {
   it("inspects the dev server that runs in the project without --url", async () => {
     const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-info-"))
     try {
-      // `nuxt dev --port 4731` records its URL in the project root. The CLI runs from Nuxt's Vite root, `app/`.
       await writeFile(join(rootDir, "nuxt.config.ts"), "export default {}\n")
       await mkdir(join(rootDir, "app"))
       writeViteHubDevServerFile(rootDir, { root: rootDir, url: "http://127.0.0.1:4731/" })

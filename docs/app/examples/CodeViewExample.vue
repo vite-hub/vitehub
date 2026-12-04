@@ -11,7 +11,6 @@ const patch = `diff --git a/src/status.ts b/src/status.ts
 +  return 'Completed'
  }`;
 
-// Mix full files and diffs in one virtualized list.
 const items = [
   { id: "diff", type: "diff", fileDiff: getSingularPatch(patch) },
   {

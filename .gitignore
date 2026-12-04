@@ -1,5 +1,6 @@
 node_modules
-/.agents/
+/.agents/*
+!/.agents/*.md
 /.claude/
 /.codex/
 .vite-hooks
@@ -42,3 +43,4 @@ packages/*/*.tgz
 .vercel
 **/.netlify
 .env*.local
+.bench

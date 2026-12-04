@@ -69,7 +69,6 @@ describe("sameOriginWrites", () => {
   it("refuses writes with cookies from another origin or another site", () => {
     expect(isCrossOriginWrite(post("https://app.test/api/notes", { ...cookie, origin: "https://evil.test" }))).toBe(true)
     expect(isCrossOriginWrite(post("https://app.test/api/notes", { ...cookie, "sec-fetch-site": "cross-site" }))).toBe(true)
-    // A sibling subdomain is same-site, so SameSite=Lax cookies still go with the request.
     expect(isCrossOriginWrite(post("https://app.test/api/notes", { ...cookie, "sec-fetch-site": "same-site", origin: "https://files.app.test" }))).toBe(true)
     expect(isCrossOriginWrite(post("https://app.test/api/notes", { ...cookie, "sec-fetch-site": "same-site" }))).toBe(true)
     expect(isCrossOriginWrite(post("https://app.test/api/notes", { ...cookie, origin: "https://evil.test" }, "DELETE"))).toBe(true)
@@ -253,7 +252,6 @@ describe("request policy Vite plugin", () => {
 it("declares VITEHUB_TRUST_PROXY in Server Env with a description", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-trust-proxy-env-"))
   try {
-    // SAFETY: hubEnv uses the same Vite plugin API across workspace peer dependency contexts.
     await resolveConfig({ root, configFile: false, plugins: [trustProxyEnvPlugin(), hubEnv() as Plugin] }, "build")
     const { describeServerEnv } = await import(join(root, ".vitehub", "env", "description.mjs")) as { describeServerEnv: () => { entries: { path?: string, description?: string, names?: string[] }[] } }
     const entry = describeServerEnv().entries.find(item => item.path === "env.server.vitehub.trustProxy")

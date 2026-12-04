@@ -31,7 +31,6 @@ const stores: [string, StoreFactory][] = [
   }],
 ]
 
-/** One queued webhook delivery whose first attempt fails with a transient error. */
 async function setup(store: StoreFactory, failures = 1) {
   const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-retry-failed-invocation-"))
   const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
@@ -54,7 +53,6 @@ async function setup(store: StoreFactory, failures = 1) {
     scope,
     webhookId: "github",
   })
-  // SAFETY: The test Agent supplies the route contract through defineAgent.
   const stop = createChannelWebhookRouteHandler(agent as never).resume({ agentName: "review", webhookState: state })
   return {
     id: await agentInvocationId(runId, "review"),
@@ -102,7 +100,6 @@ describe.each(stores)("queued webhook retry after a failed attempt (%s store)", 
     expect(completed).toMatchObject({ status: "completed" })
     expect(completed?.error).toBeUndefined()
     expect(completed?.failedAt).toBeUndefined()
-    // The record keeps the failed attempt and adds the retry's start and finish.
     const starts = completed?.observations.filter(observation => observation.name === "agent.invocation.start").map(attemptId)
     expect(starts).toHaveLength(2)
     expect(new Set(starts).size).toBe(2)
@@ -111,7 +108,6 @@ describe.each(stores)("queued webhook retry after a failed attempt (%s store)", 
     ])
     expect(completed?.observations.filter(observation => observation.name === "agent.invocation.finish").map(attemptId)).toEqual([starts?.[1]])
     expect((await fixture.invocations.list()).invocations).toHaveLength(1)
-    // The failed attempt had a retry left, so it is not the end of the Invocation.
     expect(failures).toEqual([])
   })
 
@@ -120,7 +116,6 @@ describe.each(stores)("queued webhook retry after a failed attempt (%s store)", 
     const fixture = await setup(store, 3)
     cleanup = fixture.cleanup
 
-    // The queue waits 1 s and then 2 s before the retries.
     await vi.waitFor(async () => expect(await fixture.state.webhookDeliveries(scope)).toEqual([]), { timeout: 15_000 })
     expect(fixture.run).toHaveBeenCalledTimes(3)
     const failed = await fixture.invocations.get(fixture.id)
@@ -140,7 +135,6 @@ describe.each(stores)("queued webhook retry after a failed attempt (%s store)", 
       expect(await fixture.invocations.get(fixture.id)).toMatchObject({ status: "failed" })
       expect(await fixture.state.queuedWebhookDeliveries(scope)).toHaveLength(1)
     }, { timeout: 10_000 })
-    // A separate journal client must persist the cancellation without a local execution owner.
     const cancellation = await defineAgentInvocations({ store: sharedStore }).cancel(fixture.id)
     await vi.waitFor(async () => expect(await fixture.state.webhookDeliveries(scope)).toEqual([]), { timeout: 10_000 })
     expect.soft(cancellation).toMatchObject({ outcome: "terminal", status: "cancelled" })
@@ -175,8 +169,6 @@ describe.each(stores)("queued webhook retry after a failed attempt (%s store)", 
     cleanup = fixture.cleanup
     try {
       await vi.waitFor(() => expect(reopenStarted).toBe(true), { timeout: 10_000 })
-      // A remote client's status read can return after the queued retry has finished.
-      // Cancellation must reach the store before that read, while the record is still failed.
       const remote = defineAgentInvocations({ store: {
         ...backing,
         async getSummary(id) {

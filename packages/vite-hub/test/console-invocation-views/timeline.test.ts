@@ -27,7 +27,6 @@ describe("AgentInvocationTimeline", () => {
       ["vitehub", "Reading workspace files", "+250ms"],
       ["agent", "Ran command", "+2m 8s · 41.2s"],
     ]);
-    // A finish record carries the end time, so the start is the end minus the duration.
     expect(items[1]).toMatchObject({ detail: "pnpm test", durationMs: 41_200, offsetMs: 127_800 });
   });
 

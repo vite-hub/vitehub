@@ -56,7 +56,6 @@ async function setup(options: { table?: boolean, lease?: boolean } = {}) {
     logger: false,
   })
   cleanup.push(() => content.dispose())
-  /** Move every session of the workspace back in time, as if `milliseconds` passed on the Database clock. */
   const elapse = async (milliseconds: number, column: "expires_at" | "last_input_at" = "expires_at") => {
     await database.run(sql.raw(`update vitehub_content_sessions set ${column} = ${column} - ${milliseconds} where workspace = '${workspace}'`))
   }
@@ -133,13 +132,11 @@ describe("Content sessions", { timeout: 30_000 }, () => {
     const { content, elapse, posts } = await setup()
     const acquired = await content.sessions.acquire("posts", "hello", { session: tabA, user: ana })
     const holder = acquired.holder!
-    // The claim sets the start and the end of the lease in one statement, so both use the same Database clock.
     expect(Date.parse(holder.expiresAt) - Date.parse(holder.since!)).toBe(contentSessionTimeouts.lease)
     await elapse(200_000)
     const renewed = await content.sessions.report("posts", "hello", { session: tabA, user: ana, kind: "edit" })
     expect(renewed.editing).toBe(true)
     expect(renewed.holder!.since).toBe(holder.since)
-    // `now` is read in a later statement of the batch, so it can be a millisecond or two past the renewal.
     const remaining = Date.parse(renewed.holder!.expiresAt) - Date.parse(renewed.now)
     expect(remaining).toBeLessThanOrEqual(contentSessionTimeouts.lease)
     expect(remaining).toBeGreaterThan(contentSessionTimeouts.lease - 1_000)
@@ -167,7 +164,6 @@ describe("Content sessions", { timeout: 30_000 }, () => {
     expect(taken).toMatchObject({ editing: true, holder: { session: tabB, user: { name: "Ben" } } })
     const former = await content.sessions.report("posts", "hello", { session: tabA, user: ana, kind: "edit", input: true })
     expect(former).toMatchObject({ editing: false, holder: { session: tabB } })
-    // The former holder still views the document.
     expect(former.sessions.map(entry => [entry.session, entry.kind])).toEqual([[tabB, "edit"], [tabA, "view"]])
     await expect(rejection(posts.save("hello", { data: { title: "Late edit" } }, { session: tabA }))).resolves.toMatchObject({
       code: "CONTENT_LEASE_HELD",
@@ -187,11 +183,9 @@ describe("Content sessions", { timeout: 30_000 }, () => {
     const { content, elapse, posts } = await setup()
     await content.sessions.acquire("posts", "hello", { session: tabA, user: ana })
     await elapse(contentSessionTimeouts.idle + 1_000, "last_input_at")
-    // Reports without input keep the session present, but its idle lease no longer counts.
     const idle = await content.sessions.report("posts", "hello", { session: tabA, user: ana, kind: "edit" })
     expect(idle).toMatchObject({ editing: false, holder: null })
     await posts.save("hello", { data: { title: "Agent edit" } })
-    // The next keystroke reclaims it while it is free.
     expect((await content.sessions.acquire("posts", "hello", { session: tabA, user: ana })).editing).toBe(true)
     await elapse(contentSessionTimeouts.idle + 1_000, "last_input_at")
     expect((await content.sessions.acquire("posts", "hello", { session: tabB, user: ben })).editing).toBe(true)
@@ -210,7 +204,6 @@ describe("Content sessions", { timeout: 30_000 }, () => {
     const { content, posts } = await setup()
     const saved = await posts.save("hello", { data: { title: "Hello" } })
     await content.sessions.acquire("posts", "hello", { session: tabA, user: ana })
-    // The holder writes; callers without the session do not.
     const own = await posts.save("hello", { data: { title: "By Ana" } }, { session: tabA, ifDigest: saved.digest })
     for (const write of [
       () => posts.save("hello", { data: { title: "By an Agent" } }),
@@ -225,7 +218,6 @@ describe("Content sessions", { timeout: 30_000 }, () => {
       })
     }
     await expect(posts.save("hello", { data: { title: "Override" } }, { lease: "override", ifDigest: own.digest })).resolves.toMatchObject({ data: { title: "Override" } })
-    // Other documents are not leased.
     await expect(posts.save("other", { data: { title: "Other" } })).resolves.toMatchObject({ id: "other" })
     await expect(rejection(posts.save("hello", { data: { title: "x" } }, { lease: "skip" as never }))).resolves.toMatchObject({ code: "CONTENT_WRITE_LEASE_INVALID" })
   })
@@ -266,7 +258,6 @@ describe("Content sessions", { timeout: 30_000 }, () => {
   it("refuses other Workspace writes to the draft of a leased document, and lets Content's own writes through", async () => {
     const { content, elapse, posts, workspace } = await setup()
     const { history } = useWorkspace(workspace as never, { mode: "write" })
-    // The draft does not exist yet: the holder's first save seeds it from published, which writes the leased document.
     await history.commit({ ref: "published", ifHead: null, files: { "posts/hello.md": post("Published"), "posts/other.md": post("Other") } })
     await content.sessions.acquire("posts", "hello", { session: tabA, user: ana })
     const saved = await posts.save("hello", { data: { title: "By Ana" } }, { session: tabA })
@@ -283,23 +274,19 @@ describe("Content sessions", { timeout: 30_000 }, () => {
     })
     await expect(rejection(history.commit({ ref: "draft", ifHead: head.id, changes: { delete: ["posts/hello.md"] } }))).resolves.toMatchObject({ code: "CONTENT_LEASE_HELD" })
     expect((await history.head({ ref: "draft" }))!.id).toBe(head.id)
-    // A document without a lease, the published ref, and a collection with editing: { lease: false } take the write.
     const other = await history.commit({ ref: "draft", ifHead: head.id, changes: { put: { "posts/other.md": post("Raw other"), "notes/today.md": post("Note") } } })
     await content.sessions.acquire("notes", "today", { session: tabB, user: ben })
     const note = await history.commit({ ref: "draft", ifHead: other.id, changes: { put: { "notes/today.md": post("Note 2") } } })
 
-    // Content's own writes: the holder saves, and a publish of the leased document lands.
     const own = await posts.save("hello", { data: { title: "By Ana again" } }, { session: tabA, ifDigest: saved.digest })
     await expect(content.publish({ expect: [{ collection: "posts", id: "hello", digest: own.digest }] })).resolves.toMatchObject({ documents: [{ id: "hello" }] })
 
-    // lease: "override" in the revision metadata writes anyway, and the revision records it.
     const draft = (await history.head({ ref: "draft" }))!
     expect(draft.id).not.toBe(note.id)
     const overridden = await history.commit({ ref: "draft", ifHead: draft.id, changes: { put: { "posts/hello.md": post("Override") } }, metadata: { lease: "override" } })
     expect(overridden.metadata).toEqual({ lease: "override" })
     expect((await posts.get("hello", { ref: "draft" }))!.data).toEqual({ title: "Override" })
 
-    // An idle lease does not hold.
     await elapse(contentSessionTimeouts.idle + 1_000, "last_input_at")
     await expect(history.commit({ ref: "draft", ifHead: overridden.id, changes: { put: { "posts/hello.md": post("After idle") } } })).resolves.toMatchObject({ ref: "draft" })
   })
@@ -347,7 +334,6 @@ describe("Content sessions", { timeout: 30_000 }, () => {
     const error = await rejection(pushWorkspaces(checkout, { workspace }))
 
     expect(error).toMatchObject({ code: "CONTENT_LEASE_HELD", message: "[vitehub] Ana is editing Content document \"posts/hello\". Nothing was saved.", fix: expect.stringContaining("--override-lease") })
-    // A held lease is not a moved head: the push does not try again, and the draft keeps its head.
     expect(commits).toHaveLength(1)
     expect((await useWorkspace(workspace as never).history.head({ ref: "draft" }))!.id).toBe(head.id)
     const agent = { ...cli, surface: "agent" as const }

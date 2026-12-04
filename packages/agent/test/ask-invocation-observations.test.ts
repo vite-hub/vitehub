@@ -10,7 +10,6 @@ import type { TraceEventLogEntry } from "@vite-hub/runtime"
 
 type WireQuestions = Record<string, { criteria?: Record<string, unknown>, instructions?: unknown, type: string }>
 
-/** A fake TypeSafe API: candidates named "dup" are duplicates, and a candidate named "fail" fails the request. */
 const systemOne = vi.hoisted(() => vi.fn(async (request: { questions: WireQuestions, state: unknown }) => {
   if (JSON.stringify(request.questions).includes("fail")) {
     throw Object.assign(new Error("503 upstream overloaded"), { name: "APIError", requestId: "req_503", status: 503 })
@@ -46,7 +45,6 @@ function named(record: AgentInvocationRecord | undefined, name: string): TraceEv
 }
 
 function setup() {
-  // Keep the content attributes that the Console journal keeps.
   const invocations = defineAgentInvocations({
     metadataContent: ["input.data", "result.output", "tool.input", "tool.output"],
     store: createMemoryAgentInvocationStore(),
@@ -60,7 +58,6 @@ function setup() {
   const sameArea = defineAgent({
     driver: { ask: ({ input }) => compare(input.data === "failing" ? ["fail"] : ["first", "second"]) },
     hooks: {
-      // No duplicate in the same area: check the other areas in a child Invocation.
       "agent:finish": async () => {
         await runAgentWithContext(crossArea, runtime(), { data: "ticket" })
       },
@@ -130,7 +127,6 @@ describe("ask Driver Invocation observations", () => {
     const finished: unknown[] = []
     const agent = defineAgent({
       capabilities: [usage({ pricing: ({ usage }) => ({ estimated: false, source: "test", usd: ((usage.inputTokens ?? 0) / 1e6).toFixed(6) }) })],
-      // Three questions of about 22 KB each need two Jev requests.
       driver: { ask: () => ask.each(["first", "second", "third"], {
         key: name => name,
         question: name => ask.choice(`Compare candidate ${name}: ${"x".repeat(22_000)}`, ["duplicate", "different"]),
@@ -206,7 +202,6 @@ describe("ask Driver Invocation observations", () => {
       "agent.invocation.child.id": child.id,
       "agent.invocation.child.status": "completed",
     })
-    // The child does not record its own questions in the parent.
     expect(named(parent, "agent.tool.start").map(start => start.attributes?.["ask.key"])).toEqual(["first", "second"])
   })
 })

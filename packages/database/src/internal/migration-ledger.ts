@@ -32,7 +32,6 @@ export function matchLedger(rows: readonly LedgerRow[], migrations: readonly Led
   const backfill: LedgerMatch["backfill"] = []
   const unmatched: LedgerMatch["unmatched"] = []
   const ordered = [...migrations].sort((a, b) => a.when - b.when || a.tag.localeCompare(b.tag))
-  // Drizzle's hash fallback uses the last migration in folder order, not the first one.
   const byHash = new Map(ordered.map(migration => [migration.hash, migration]))
   const tags = new Set(migrations.map(migration => migration.tag))
   for (const row of rows) {
@@ -48,8 +47,6 @@ export function matchLedger(rows: readonly LedgerRow[], migrations: readonly Led
       continue
     }
     applied.add(match.tag)
-    // SQLite's old SERIAL PRIMARY KEY does not assign IDs. RC.5 falls back to the timestamp
-    // for a unique-second match and to the hash otherwise, so NULL-ID rows remain distinct.
     const predicate = row.id
       ? { column: "id" as const, value: row.id }
       : sameSecond.length === 1
@@ -63,8 +60,6 @@ export function matchLedger(rows: readonly LedgerRow[], migrations: readonly Led
 /** Reports updates that would invalidate per-row matches. D1 adoption does not run these updates. */
 export function ledgerUpgradeProblem({ backfill }: LedgerMatch): string | undefined {
   for (const { column, name, value } of backfill) {
-    // A hash update can overwrite a different row's timestamp match. Independent matches
-    // then overstate the applied set and hide SQL that Kit will replay. Refuse before any write.
     if (backfill.some(({ row, name: other }) => (column === "created_at" ? row.createdAt : row[column]) === value && other !== name)) {
       return "The Drizzle Kit 0.x ledger has overlapping backfill predicates for different migration names. Verify and upgrade the ledger on a database copy before retrying; Drizzle Kit could replay applied migrations."
     }
@@ -134,11 +129,6 @@ function nuxtHubMigrationName(file: string): string {
   return file.replace(/\.sql$/, "").replace(/\.postgresql$/, "")
 }
 
-/**
- * The names that other tools record for one migration, most exact first: the Wrangler file name, NuxtHub's name (the
- * file name without `.sql`), the Drizzle Kit folder, and the old flat file that a folder keeps in its name, such as
- * `0003_auth_events.sql` for `20261027095640_0003_auth_events`.
- */
 function recordedNames({ name, tag }: NamedMigration): string[] {
   const kept = /^\d{14}_(.+)$/.exec(tag)?.[1]
   return [name, name.replace(/\.sql$/, ""), tag, ...(kept ? [`${kept}.sql`, kept] : [])]

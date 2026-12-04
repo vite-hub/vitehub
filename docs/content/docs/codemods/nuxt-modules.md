@@ -165,7 +165,7 @@ The codemod moves a Nuxt app from `@nuxtjs/better-auth` to ViteHub [Auth](/docs/
  })
 ```
 
-The codemod stops without editing Auth when it cannot preserve the access policy or move the source configs. This includes user-field checks in route rules and page meta, overlapping page rules, and guest-only API rules. It checks nested local layers and stops for Nuxt environment overrides such as `$production` or `$env`, `extends` overrides, or `extends` entries it cannot inspect. It also stops for disabled ViteHub Auth, multiple source definitions, or a nonempty client config outside the app’s `app/` directory. The error names the rule or config to migrate by hand.
+The codemod stops without editing Auth when it cannot preserve the access policy or move the source configs. This includes user-field checks in route rules and page meta, overlapping page rules, and guest-only API rules. It checks nested local layers, and a layer that `extends` names by package: it resolves the package as Nuxt does and stops only when that layer holds Auth settings or code that the migration changes. It stops for a Nuxt environment override such as `$production` or `$env` only when the override sets `auth`, `modules`, `vitehub`, `extends`, an `auth` route rule, or custom directories or hooks. It also stops for `extends` overrides and for `extends` entries it cannot find on disk. It also stops for disabled ViteHub Auth, multiple source definitions, or a nonempty client config outside the app’s `app/` directory. The error names every rule or config to migrate by hand, in one run.
 
 The report lists what you change by hand after a successful migration: the module's client composables, such as `useSignIn()` and `fetchSession()`, `requireUserSession()` with options, and `NUXT_BETTER_AUTH_SECRET`. ViteHub Auth uses the same session cookie, so users stay signed in when the secret stays the same.
 
@@ -216,3 +216,40 @@ The codemod moves the collections of `content.config.ts` to `server/content.ts`.
 `@nuxt/content` becomes `vite-hub/nuxt` in `modules`. The codemod does not rewrite `queryCollection()` or `<ContentRenderer>`, because ViteHub [Content](/docs/content) reads with `content.get(path)` and `content.list()`. The report lists each one with its line.
 
 If any Source or schema cannot be translated safely, the codemod leaves the original collections in place and reports which one needs a manual migration.
+
+## nuxt-server-imports
+
+On Nuxt 5, the `vite-hub/nuxt` module auto-imports its server helpers only when the app turns on Nuxt's server auto-imports. `nuxt-server-imports` adds an explicit import to each server file that uses a ViteHub helper without one:
+
+```bash [Terminal]
+npx @vite-hub/codemods nuxt-server-imports [dir] [--dry-run]
+```
+
+The diff below starts with an explicit H3 import from `nitro/h3`. The codemod does not change your existing H3 imports or install Nitro. To use the import shown here, follow the [Nuxt setup](/docs/getting-started/installation) for your version.
+
+```diff [server/api/welcome.post.ts]
+ import { createError, defineEventHandler, readBody } from 'nitro/h3'
++import { kv } from 'vite-hub/kv'
++import { sendQueue } from 'vite-hub/queue'
+
+ export default defineEventHandler(async (event) => {
+   const body = await readBody<{ email?: unknown }>(event)
+   const email = typeof body?.email === 'string' ? body.email.trim() : ''
+   if (!email) throw createError({ status: 400, message: 'Email is required.' })
+   const [queueError] = await sendQueue('welcome', { email })
+   if (queueError) throw queueError
+   try {
+     const [kvError] = await kv.set(`welcome:${email}`, 'queued')
+     if (kvError) throw kvError
+   } catch (error) {
+     console.error('Could not save the welcome queue status.', error)
+   }
+   return { queued: true }
+ })
+```
+
+The codemod reads the server directory of the app and of each local layer. It uses the helper list of [Nuxt server auto-imports](/docs/frameworks-hosts/nuxt-server-auto-imports). It joins a name with an existing import of the same entry, and it leaves a name that the file declares or imports.
+
+It preserves names that Nuxt still auto-imports from your app, such as `db` re-exported by `server/utils/index.ts` or an entry in `nitro.imports`. The report lists them. If the app or one of its layers enables the ViteHub auto-imports and no option disables injection, the codemod leaves the files unchanged. If it cannot determine the settings or the source of a binding statically, it reports what to check instead of guessing.
+
+The full `npx @vite-hub/codemods` migration runs it last, so it imports the names that the other codemods write. The report also names the files that use Nitro and H3 helpers, such as `defineEventHandler`, without an import. Import them as the Nuxt 5 build error lists.

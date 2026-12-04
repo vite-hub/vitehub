@@ -46,22 +46,15 @@ const props = defineProps<{ sectionsBase: string }>();
 
 const route = useRoute();
 const gate = useConsoleProjects().gate;
-// The Overview has no section, so the rail marks its home item.
 const active = computed(() => isConsoleSectionId(route.meta.consoleSection) ? route.meta.consoleSection : undefined);
 
-// The first navigation is the one that the pages read. Each later one changed, such as the answer of this visit after
-// the stored one.
 const navigationChanges = ref(0);
 let navigationShown = false;
 onScopeDispose(subscribeConsoleNavigation(props.sectionsBase, () => {
-  // Contributed pages remount only after the router has matched the replacement descriptor.
   if (navigationShown && route.meta.contributedNavigationVersion === undefined) navigationChanges.value++;
   navigationShown = true;
 }));
 
-// The skip link moves focus to the first control of the page content: in the main landmark, or next to the first
-// heading. Focus never lands on a container, so the theme's focus ring never frames the whole page. A page without a
-// control gets the frame's hidden "Page content" target, which sits right after the rail.
 const tabbable = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
 function skipToContent(): void {

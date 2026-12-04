@@ -12,7 +12,7 @@ import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDe
 import { postgresTransactionQuery } from "../internal/postgres-transaction.ts"
 import { queueRetryPolicy } from "../internal/retries.ts"
 import { runQueueJob } from "../internal/run-handler.ts"
-import { delayMs, localQueueDeadLimit, localQueueDeliveryRules, retryDeadBatchSize } from "./local.ts"
+import { delayMs, localQueueDeliveryRules, retryDeadBatchSize } from "./local.ts"
 
 import type { LocalQueueClearFilter, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, PostgresQueueClient, QueueDefinition, QueueDeliveryErrorDetails, QueueJobsFilter, QueueJobStore, QueueRetryDeadResult, QueueTransaction } from "../types.ts"
 import type { LocalQueueEntry } from "./local.ts"
@@ -291,18 +291,11 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     running.set(row.id, delivery)
   }
 
-  async function pruneDead(queue: string) {
-    await sql`delete from ${t} where id in (
-      select id from ${t} where queue = ${queue} and status = 'dead' order by failed_at desc offset ${localQueueDeadLimit}
-    )`
-  }
-
   async function markDead(row: JobRow, error: DeliveryError, reason: string) {
     const result = await sql`update ${t} set status = 'dead', last_error = ${JSON.stringify(error)}::text::jsonb, failed_at = now(), locked_by = null,
       locked_until = null, updated_at = now() where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`
     if (!result.count) return
     console.error(`[vitehub:queue] The postgres provider stopped delivery of a "${row.queue}" job ${reason}. The job stays in ${base}.`)
-    await pruneDead(row.queue)
   }
 
   function retryPolicy(definition: QueueDefinition | undefined): QueueRetryPolicy {
@@ -318,13 +311,14 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       return
     }
     let handling = true
+    const claim = new AbortController()
     const renew = setInterval(() => {
       void sql`update ${t} set locked_until = now() + make_interval(secs => ${lockSeconds}), updated_at = now()
         where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`.then((result) => {
         if (!result.count && handling) {
           clearInterval(renew)
           renewals.delete(renew)
-          console.warn(`[vitehub:queue] The postgres provider lost the claim of a "${row.queue}" job ${row.message_id}. Another delivery may be running.`)
+          claim.abort(queueErrorDiagnostics.QUEUE_CLAIM_LOST({ queue: row.queue }))
         }
       }).catch((error: unknown) => {
         console.error(`[vitehub:queue] The postgres provider cannot renew the claim of a "${row.queue}" job.`, error)
@@ -336,7 +330,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     try {
       const definition = await options.load(row.queue)
       if (!definition) throw options.missing(row.queue)
-      await runQueueJob(definition, { attempts: row.attempts, id: row.message_id, payload: row.no_payload ? undefined : row.payload }, row.queue)
+      await runQueueJob(definition, { attempts: row.attempts, id: row.message_id, payload: row.no_payload ? undefined : row.payload }, row.queue, claim.signal)
     }
     catch (error) {
       failure = { error }
@@ -581,7 +575,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
         from ${t} group by queue`
       const queues: LocalQueueStatus["queues"] = {}
       for (const { queue, ...counts } of rows) queues[queue] = counts
-      return { base, deadLimit: localQueueDeadLimit, durability: "shared", queues }
+      return { base, durability: "shared", queues }
     },
     workerId,
   }

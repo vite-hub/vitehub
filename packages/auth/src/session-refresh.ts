@@ -23,7 +23,6 @@ export function createSessionRefreshPlugin(onRefresh: AuthSessionRefresh): Bette
                 const current = endpoint?.context.session
                 if (!current || !Object.hasOwn(data, "expiresAt")) return
 
-                // A holder object, because TypeScript does not track assignments made inside the callbacks.
                 const result: { outcome: RefreshOutcome } = { outcome: { kind: "skip" } }
                 await onRefresh({
                   session: current.session,
@@ -39,7 +38,6 @@ export function createSessionRefreshPlugin(onRefresh: AuthSessionRefresh): Bette
                 const { outcome } = result
                 if (outcome.kind === "refresh") return outcome.fields ? { data: outcome.fields } : undefined
                 if (outcome.kind === "skip") return { data: { expiresAt: current.session.expiresAt } }
-                // Better Auth deletes the session cookies and answers 401 when this hook returns false.
                 await endpoint.context.internalAdapter.deleteSession(current.session.token)
                 return false
               },

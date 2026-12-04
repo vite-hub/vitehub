@@ -50,7 +50,6 @@ export const builtInChannelEnv: BuiltInChannelEnv = {
     signingSecret: { names: ["SLACK_SIGNING_SECRET"], secret: true, canonical: false, description: "Slack signing secret that checks the signature of each Slack request." },
   },
   teams: {
-    // The Teams SDK sends to the service URL of each conversation. TEAMS_API_URL only pins a gateway or an emulator.
     apiUrl: { names: ["TEAMS_API_URL"], description: "Teams API URL that pins a gateway or an emulator." },
     appId: { names: ["TEAMS_APP_ID"], requiredUnless: ["adapter"], description: "Microsoft app ID of the Teams bot." },
     appPassword: { names: ["TEAMS_APP_PASSWORD"], requiredUnless: ["adapter"], secret: true, description: "Microsoft app password that signs in the Teams bot." },

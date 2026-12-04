@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, ref } from "vue";
 import { Chat, PromptInput } from "../src/index.ts";
 
-// The components must not need a ViteHub Agent. These factories throw if anything imports one.
 vi.mock("@vite-hub/agent", () => {
   throw new Error("@vite-hub/ui loaded @vite-hub/agent");
 });
@@ -19,7 +18,6 @@ vi.mock("@vite-hub/agent/vue", () => {
 
 const usage = { inputTokens: { cacheRead: 0, cacheWrite: 0, noCache: 4, total: 4 }, outputTokens: { reasoning: 0, text: 6, total: 6 } };
 
-// A plain AI SDK route, as in an app without `defineAgent()`: `streamText()` and `toUIMessageStreamResponse()`.
 async function tutorRoute(request: Request): Promise<Response> {
   const { messages } = await request.json() as { messages: UIMessage[] };
   const model = new MockLanguageModelV3({

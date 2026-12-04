@@ -1,22 +1,13 @@
 import { BoundedMap } from "./bounded-map.ts";
 
-/**
- * The GitHub answers that the GitHub Store keeps. An answer for a URL that names a commit or tree sha never
- * changes, so it goes to the shared KV store when the app has one: another server instance reads it there and sends no
- * request. Other answers stay in memory with their ETag. The next read of the same URL asks GitHub with
- * `If-None-Match`, and a `304 Not Modified` does not count against the GitHub rate limit.
- */
-
 /** The part of a ViteHub KV store that the GitHub Store uses, such as `kv` from `@vite-hub/kv`. */
 export interface WorkspaceKV {
   get<T>(key: string): Promise<readonly [unknown, T | null | undefined]>
   set<T>(key: string, value: T, options?: { ttl?: number }): Promise<readonly [unknown, unknown]>
 }
 
-/** How long a kept answer stays in KV, in seconds. A commit that nobody reads for a week leaves KV. */
 const kvTTL = 7 * 24 * 60 * 60
 
-/** One kept answer. `body` is text for JSON and base64 for bytes. */
 interface StoredAnswer {
   body: string
   encoding?: "base64"
@@ -52,10 +43,8 @@ export function createGitHubReadMemory(): GitHubReadMemory {
   return { conditional: new BoundedMap(256), immutable: new BoundedMap(Number.MAX_SAFE_INTEGER), immutableBytes: 0 }
 }
 const keptHeaders = ["content-type", "etag", "link"]
-/** The largest answer that goes to KV. Cloudflare KV takes up to 25 MiB a value. */
 const maxStoredBytes = 16 * 1024 * 1024
 const sha = "[0-9a-f]{40}"
-// Blobs are not here: `readGitHubFile()` keeps their bytes once their sha checks out, so a bad answer is never kept.
 const immutablePaths = [
   new RegExp(`/repos/[^/]+/[^/]+/git/(?:trees|commits)/${sha}$`, "i"),
   new RegExp(`/repos/[^/]+/[^/]+/commits/${sha}$`, "i"),
@@ -189,7 +178,6 @@ export async function fetchGitHubRead(memory: GitHubReadMemory, input: string | 
   return response
 }
 
-/** Keep an immutable answer in memory, the least recently used out first. */
 function remember(memory: GitHubReadMemory, id: string, stored: StoredAnswer): void {
   if (stored.body.length > maxMemoryBytes / 4 || memory.immutable.has(id)) return
   memory.immutable.set(id, stored)

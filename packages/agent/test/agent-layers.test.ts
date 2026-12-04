@@ -184,12 +184,10 @@ describe("Agent definition layers", () => {
       name: "bot",
       driver: { run: ({ context }) => { seen.push(context.get("agent.colocatedSkills")); return { text: "ok" } } },
     })
-    // Schedules and other modules can extend a definition before the discovery registry decorates it.
     const development = defineAgent({ extends: base, name: "bot-dev" })
     const changelog = defineAgent({ extends: development, description: "changelog" })
     const review = { content: "# Review", materialize: "startup", mount: "", workspacePath: ".agents/skills/review/SKILL.md" }
     withColocatedAgentSkills(base, { "__vitehubAgentSkill:.agents/skills/review/SKILL.md": review } as never)
-    // Empty discovery decoration must preserve the inherited getter.
     withColocatedAgentSkills(development, undefined)
     const withChangelog = agentWithSkills(changelog, { "customer-changelog": "# Changelog" })
 
@@ -249,7 +247,6 @@ describe("Agent definition layers", () => {
       normalizeWorkspaceSourcesMetadata(agent.sources as never).map(source => [source.key, source.materialize]),
     )
     expect(modes(base)).toEqual({ docs: "startup", pinned: "lazy" })
-    // A provider Agent still fetches the Skill folders of a Source with materialize none.
     expect(modes(child)).toEqual({
       "__vitehubSourceSkills:docs:.agents/skills": "startup",
       "__vitehubSourceSkills:docs:.codex/skills": "startup",
@@ -330,7 +327,6 @@ describe("Agent instruction layers", () => {
     const dynamicChild = defineAgent({ extends: dynamic, driver: { instructions: extend } })
     const templateChild = defineAgent({ extends: template, driver: { instructions: extend } })
     const context = { context: new Map([["customer", "Ada"]]) }
-    // SAFETY: Instruction callbacks in this test read only the Invocation context.
     const resolve = (agent: typeof dynamicChild) => resolveAgentInstructions(agent.__vitehubWorkspaceAgentOptions.driver.instructions, context as never)
     await expect(resolve(dynamicChild)).resolves.toBe("Base rules.\n\nReply to Ada.\n\nChild rules.")
     expect(parentCallback).toHaveBeenCalledWith(context)
@@ -345,7 +341,6 @@ describe("Agent instruction layers", () => {
     const middle = defineAgent({ extends: preset, driver: { instructions: "Middle" } })
     const child = defineAgent({ extends: middle, driver: { instructions: { extend: inherited => `${inherited}\nChild` } } })
     const replaced = defineAgent({ extends: child, driver: { instructions: "Replaced" } })
-    // SAFETY: These instructions read no Invocation context.
     const resolve = (agent: typeof child) => resolveAgentInstructions(agent.__vitehubWorkspaceAgentOptions.driver.instructions, { context: new Map() } as never)
     await expect(resolve(middle)).resolves.toBe("Before\nMiddle\nAfter")
     await expect(resolve(child)).resolves.toBe("Before\nMiddle\nAfter\nChild")

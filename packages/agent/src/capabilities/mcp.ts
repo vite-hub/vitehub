@@ -52,10 +52,6 @@ function namesConnection(value: McpClientConfig | McpConnectionServerConfig): va
   return value.connection !== undefined
 }
 
-/**
- * Whether a server's `channels` admit the Channel that started the Invocation. A server without
- * `channels` applies to every Invocation.
- */
 function serverAppliesToChannel(context: Pick<AgentCapabilityRuntimeContext, "context" | "run">, server: string, config: McpClientConfig | McpConnectionServerConfig): boolean {
   if (config.channels === undefined) return true
   if (!Array.isArray(config.channels) || config.channels.some(channel => typeof channel !== "string")) {
@@ -65,14 +61,8 @@ function serverAppliesToChannel(context: Pick<AgentCapabilityRuntimeContext, "co
   return channelId !== undefined && config.channels.includes(channelId)
 }
 
-/** A static server config that names a Connection. A resolver can also return `connection`; `useAgentConnectionClient()` checks the primitive when it runs. */
 const connectionConfigSchema = v.looseObject({ connection: v.string(), transport: v.optional(v.looseObject({})) })
 
-/**
- * Bind a server config to its Connection. An `optional` server is left out, without an
- * unavailable notice, while its Connection was never connected or was revoked. That case returns
- * `null`. A Connection that needs reconnecting is bound, so its first request fails as a credential failure.
- */
 async function withMcpConnection(context: AgentCapabilityContext, server: string, config: McpClientConfig | McpConnectionServerConfig): Promise<{ binding: McpToolServerConnection, config: McpClientConfig } | null> {
   const name = v.safeParse(connectionNameSchema, config.connection)
   if (!name.success) {
@@ -110,27 +100,19 @@ function assertMcpIntegrityOptions(options: McpCapabilityOptions) {
   }
 }
 
-/** The options each mcp() Capability was created from, so a child Agent's mcp() can extend them. */
 const mcpCapabilityOptions = new WeakMap<object, McpCapabilityOptions>()
 
-/** Merge two maps keyed by server name. The child's entry for a server replaces the parent's. */
 function mergeByServer<T>(parent: Record<string, T> | undefined, child: Record<string, T> | undefined): Record<string, T> | undefined {
   if (!parent || !child) return child ?? parent
   return { ...parent, ...child }
 }
 
-/** Keep only the entries of servers that remain configured. */
 function pickServers<T>(map: Record<string, T> | undefined, servers: Record<string, unknown>): Record<string, T> | undefined {
   if (!map) return
   const picked = Object.fromEntries(Object.entries(map).filter(([name]) => Object.hasOwn(servers, name)))
   return Object.keys(picked).length ? picked : undefined
 }
 
-/**
- * Combine an inherited mcp() Capability with a child's. `servers`, `integrity`, and `toolOverrides`
- * merge by server name and the child wins; `false` removes an inherited server. Other options are
- * inherited unless the child sets them.
- */
 function extendMcpOptions<
   TRuntimeConfig extends AgentRuntimeConfig,
   Name extends WorkspaceName,

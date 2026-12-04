@@ -26,14 +26,12 @@ function parse(file: string, code: string): File | undefined {
   }
 }
 
-/** The default export call of `name`, such as `export default defineServerAuth(...)`. */
 function exportedCall(program: File, name: string): CallExpression | undefined {
   const exported = program.program.body.find(statement => statement.type === "ExportDefaultDeclaration")
   const call = exported?.type === "ExportDefaultDeclaration" ? unwrapExpression(exported.declaration) : undefined
   return call?.type === "CallExpression" && call.callee.type === "Identifier" && call.callee.name === name ? call : undefined
 }
 
-/** Adds `imports` after the last import, or at the top of the file. */
 function addImports(program: File, output: MagicString, imports: readonly string[]): void {
   if (!imports.length) return
   const lastImport = program.program.body.filter(statement => statement.type === "ImportDeclaration").at(-1)
@@ -41,10 +39,6 @@ function addImports(program: File, output: MagicString, imports: readonly string
   else output.prepend(`${imports.join("\n")}\n\n`)
 }
 
-/**
- * Replaces the module's import of `name` with `importText`. Returns false when the module auto-imported `name`, so the
- * caller adds `importText`.
- */
 function swapImport(program: File, output: MagicString, name: string, importText: string, followUp: (node: Node, message: string) => void): boolean {
   let replaced = false
   for (const statement of program.program.body) {
@@ -61,7 +55,6 @@ function swapImport(program: File, output: MagicString, name: string, importText
   return replaced
 }
 
-/** The options object of a define call: the argument, or the object a callback returns. */
 function optionsObject(argument: Node): ObjectExpression | undefined {
   const value = unwrapExpression(argument)
   if (value.type === "ObjectExpression") return value
@@ -81,7 +74,6 @@ function optionsObject(argument: Node): ObjectExpression | undefined {
   return returned?.type === "ObjectExpression" ? returned : undefined
 }
 
-/** Inserts `entries` at the start of `object`. */
 function prependProperties(code: string, output: MagicString, object: ObjectExpression, entries: string[], extraIndent: string): void {
   const first = object.properties[0]
   const multiline = first ? code.slice(start(object), start(first)).includes("\n") : false
@@ -158,7 +150,6 @@ export function moveServerDefinition(input: ServerDefinitionInput): DefinitionMo
   const imports = swapImport(program, output, "defineServerAuth", defineImport, follow) ? [] : [defineImport]
 
   let needsRuntimeConfig = false
-  // Set when an expression body becomes a block, which indents it one level.
   let extraIndent = ""
   if (callback.type === "ArrowFunctionExpression") {
     const [context] = callback.params
@@ -177,7 +168,6 @@ export function moveServerDefinition(input: ServerDefinitionInput): DefinitionMo
             else output.appendLeft(start(body) + 1, `\n${style.indent}${declaration}\n`)
           }
           else {
-            // `=> ({ ... })`: Babel keeps the parentheses out of the node range.
             const from = body.extra?.parenthesized && typeof body.extra.parenStart === "number" ? body.extra.parenStart : start(body)
             const to = from === start(body) ? end(body) : code.indexOf(")", end(body)) + 1
             const indent = `${indentAt(code, start(call))}${style.indent}`
@@ -253,7 +243,6 @@ export function moveClientDefinition(file: string, code: string): DefinitionMove
     follow(call, "defineAuthClient() takes an options object. Move this config to app/auth.client.ts with defineAuthClient() from vite-hub/auth/vue by hand.")
     return { followUps, moved: false }
   }
-  // Without options, the default client needs no file.
   if (!options.properties.length) return { followUps, moved: true }
   const baseURL = findProperty(options, "baseURL")
   if (baseURL) follow(baseURL, "ViteHub sets the client basePath from the Auth Definition. A client for another server needs its own createAuthClient() from vite-hub/auth/vue.")

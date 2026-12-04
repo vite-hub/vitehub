@@ -127,7 +127,6 @@ it.each(["timeout", "server error", "malformed response"])("retains an ambiguous
     await expect(history().openPullRequest!({ head: other, base: "main", title: "Second", reservation: { ...reservation, paths: [path] } })).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT" })
   }
   expect(fake.requests.filter(request => request.method === "POST" && request.path.endsWith("/pulls"))).toHaveLength(1)
-  // The server finishes the first mutation after its client has already stopped waiting.
   fake.openPull(head, "main", "First")
   await expect(history().openPullRequest!({ head: other, base: "main", title: "Second", reservation })).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT" })
   expect(fake.pulls).toHaveLength(1)

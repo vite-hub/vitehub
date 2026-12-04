@@ -13,18 +13,12 @@ import ConsoleDocsButton from "./console-docs-button.vue";
 import ConsoleMark from "./console-mark.vue";
 import Icon from "./console-icon.vue";
 
-// Only an `account` Console shows these, so they load with the Better Auth client. The page loads the view of its first
-// paint before it mounts.
 const views = inject(consoleAccountViewsKey, {});
 const ConsoleAccountLink = defineAsyncComponent(() => import("./console-account-link.vue"));
 const ConsoleAccountUnlink = defineAsyncComponent(() => import("./console-account-unlink.vue"));
 const ConsoleAccountShell = views.shell ?? defineAsyncComponent(() => import("./console-account-shell.vue"));
 const ConsoleAccountSignIn = views.signIn ?? defineAsyncComponent(() => import("./console-account-sign-in.vue"));
 
-/**
- * What the Console shows before it opens a project: the sign-in page or the team sidebar of an `account` Console, or
- * why the project did not open. While the project answers, it draws the same shapes as the server page.
- */
 const projects = useConsoleProjects();
 const gate = projects.gate;
 const busy = ref(false);
@@ -32,8 +26,6 @@ const unlinking = ref(false);
 
 const current = computed(() => projects.current.value);
 const problemPrompt = computed(() => gate.value.kind === "problem" ? consoleProjectProblemPrompt(gate.value.problem) : undefined);
-// A signed-in person of an `account` Console sees the sidebar of the team on every page before a project opens.
-// A project that is still opening stays in the sidebar when the page started there.
 const accountShell = computed(() => projects.mode === "account" && Boolean(projects.account.value) && (["home", "empty", "setup", "problem"].includes(gate.value.kind) || (gate.value.kind === "opening" && projects.openingView === "shell")));
 const host = computed(() => current.value ? consoleProjectHost(current.value) : "");
 const others = computed(() => projects.projects.value.filter(project => project.id !== current.value?.id));
@@ -46,10 +38,6 @@ const switchItems = computed<DropdownMenuItem[][]>(() => [
   ],
 ].filter(group => group.length));
 
-/**
- * Why a `/_vitehub` link did not sign the browser in to the app: one title and one sentence, then the way back to the
- * page. Owners and admins can link an app that is no project of the team.
- */
 const siteRefusal = computed(() => {
   const value = gate.value;
   if (value.kind !== "site-refused") return { title: "", text: "", host: "", back: "", link: false };
@@ -73,7 +61,6 @@ async function retry(): Promise<void> {
   busy.value = false;
 }
 
-// The page of an `account` Console opens its project before it renders, so a slow project is already opening.
 onMounted(() => {
   if (gate.value.kind === "opening" && projects.mode !== "account") void openConsoleProject();
 });

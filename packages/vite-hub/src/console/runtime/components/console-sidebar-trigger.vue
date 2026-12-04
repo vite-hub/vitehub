@@ -4,7 +4,6 @@ import { Button } from "@ui-sdk/vue/button";
 import { consoleSidebarOpen, toggleConsoleSidebar } from "../client/sidebar";
 import Icon from "./console-icon.vue";
 
-/** The button at the start of the page header that opens and closes the sidebar, as in shadcn/ui. The `[` key does too. */
 </script>
 
 <template>

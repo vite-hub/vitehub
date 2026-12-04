@@ -33,7 +33,6 @@ const project = (kind: typeof kinds[number]) => kind === "gitlab" ? `/projects/$
 const notes = (kind: typeof kinds[number]) => `${project(kind)}${kind === "gitlab" ? "/merge_requests/42/notes" : "/issues/42/comments"}`
 const threadPath = (kind: typeof kinds[number]) => `${project(kind)}${kind === "gitlab" ? "/merge_requests/42" : "/pulls/42"}`
 
-// These payloads are hand-authored from the native webhook contracts.
 function payload(kind: typeof kinds[number], body = "@review-bot inspect this") {
   return kind === "gitlab" ? {
     object_kind: "note", event_type: "note",
@@ -88,7 +87,6 @@ function transport(kind: typeof kinds[number]) {
   return { ...fetcher, comment, overrides, user }
 }
 
-// Forgejo options are the subset that both Channels accept.
 async function harness(kind: typeof kinds[number], options: ForgejoChannelOptions = {}) {
   const directory = await mkdtemp(join(tmpdir(), "vitehub-forge-channels-"))
   const state = createLibsqlAgentState({ url: `file:${join(directory, "state.db")}` })
@@ -104,7 +102,6 @@ async function harness(kind: typeof kinds[number], options: ForgejoChannelOption
     name: `review-${kind}`, channels: { [kind]: channel }, driver: { run },
     capabilities: [defineCapability({ id: "status", prepare(context) { context.delivery.effect({ kind: "status", payload: { state: "success" } }) } })],
   })
-  // SAFETY: The route owns this Agent runtime boundary, as in the existing webhook route fixtures.
   const handler = createChannelWebhookRouteHandler(agent as never)
   const send = async (delivery: Request) => {
     const tasks: Promise<unknown>[] = []
@@ -210,7 +207,6 @@ describe("Forge Channels through the webhook route", { timeout: 20_000 }, () => 
     expect(run).not.toHaveBeenCalled()
   })
 
-  // Forgejo sends no draft to ready event, so only GitLab covers ready_for_review.
   it.each(kinds.flatMap(kind => ["opened", "reopened", "synchronize", "ready_for_review"].map(action => ({ kind, action })))
     .filter(({ kind, action }) => kind === "gitlab" || action !== "ready_for_review"))("maps $kind $action into a pull request reconcile run", async ({ kind, action }) => {
     transport(kind)
@@ -254,7 +250,6 @@ describe("Forge Channels through the webhook route", { timeout: 20_000 }, () => 
     let invocation: unknown
     vi.spyOn(trigger, "invoke").mockImplementation(async (context, input) => {
       invocation = await invoke(context, input)
-      // Inspect authenticated translation before its separate durable execution.
       return Response.json({ accepted: true })
     })
     expect((await send(await request(kind, payload(kind), "rotating-settings"))).status).toBe(200)
@@ -453,7 +448,6 @@ describe("Forge Channels through the webhook route", { timeout: 20_000 }, () => 
     const provider = await forgeProvider({ forge: "gitlab", baseUrl: baseUrl.gitlab, token: "token", fetch: fixture.fetch as typeof fetch })
     const effects = forgeDeliveryEffects({ provider: async () => provider, target: () => ({ forge: "gitlab", instance: provider.instance, repository: repository.gitlab, number: 42 }), statusContext: "Agent", reactions: "content" })
     if (typeof effects.review !== "function") throw new Error("Missing review effect.")
-    // SAFETY: These fixtures supply all callback fields that the review effect uses.
     const context = (payload: unknown) => ({ effect: { kind: "review", payload }, input: { context: {} } }) as AgentChannelDeliveryEffectContext
     await effects.review(context({ body: "Looks good", event: "APPROVE" }))
     expect(fixture.calls.filter(call => call.method === "POST").map(call => [call.url, call.body])).toEqual([

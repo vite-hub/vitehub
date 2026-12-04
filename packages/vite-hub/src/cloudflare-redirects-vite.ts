@@ -8,7 +8,6 @@ import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { Plugin, ResolvedConfig } from "vite"
 
-/** A `redirect` route rule after Nitro normalizes it: `false` turns off a redirect of a less specific rule. */
 type RedirectRule = false | { to: string, status: number }
 
 interface RedirectRoute {
@@ -26,7 +25,6 @@ const statuses = new Set([301, 302, 303, 307, 308])
 const methodKey = /^[A-Z]+\s+\//
 const placeholder = /^:([A-Za-z]\w*)$/
 const catchAll = /^\*\*(?::[A-Za-z]\w*)?$/
-// Cloudflare's limits for one `_redirects` file of Workers static assets.
 const maxStatic = 2000
 const maxDynamic = 100
 const maxLine = 1000
@@ -46,7 +44,6 @@ function segments(path: string): Segment[] {
 
 const rank = { static: 0, param: 1, other: 1, catchAll: 2 } as const
 
-/** Sorts the most specific route first, the order in which Nitro picks a route rule. Cloudflare uses the first match. */
 function compareRoutes(a: RedirectRoute, b: RedirectRoute): number {
   const left = segments(a.route.replace(methodKey, "/"))
   const right = segments(b.route.replace(methodKey, "/"))
@@ -59,7 +56,6 @@ function compareRoutes(a: RedirectRoute, b: RedirectRoute): number {
   return Number(!methodKey.test(a.route)) - Number(!methodKey.test(b.route))
 }
 
-/** Whether one request path can match both route patterns. */
 function overlaps(a: Segment[], b: Segment[]): boolean {
   for (let index = 0; ; index++) {
     const l = a[index]
@@ -70,11 +66,6 @@ function overlaps(a: Segment[], b: Segment[]): boolean {
   }
 }
 
-/**
- * The `_redirects` sources of a route, or the reason why Cloudflare cannot match it like Nitro does. Nitro matches
- * `/old` and `/old/` for both `/old` and `/old/`, and `/blog` and `/blog/` for `/blog/**`, so these get lines of their
- * own: Cloudflare matches only the path as written, and its `/blog/*` needs the slash.
- */
 function source(route: string, baseURL: string): { exact: string[], splat?: string, names: string[] } | { reason: string } {
   if (methodKey.test(route)) return { reason: "it matches one HTTP method, and `_redirects` matches every method" }
   const names: string[] = []
@@ -82,7 +73,6 @@ function source(route: string, baseURL: string): { exact: string[], splat?: stri
     if (segment.kind === "static") return segment.value
     if (segment.kind === "catchAll") return "*"
     if (segment.kind === "other") return undefined
-    // A single-segment `*` gets a placeholder, which also matches one segment. A greedy splat would match more.
     const name = segment.name ?? `segment${index}`
     names.push(name)
     return `:${name}`
@@ -97,12 +87,7 @@ function source(route: string, baseURL: string): { exact: string[], splat?: stri
   return { exact: prefix ? [prefix, `${prefix}/`] : ["/"], splat: path, names }
 }
 
-/**
- * The `_redirects` targets of a rule: `exact` for the exact sources and `splat` for the splat source. Or the reason why
- * Cloudflare cannot build them like Nitro does.
- */
 function target(to: string, splat: boolean, names: string[]): { exact: string, splat: string } | { reason: string } {
-  // Cloudflare drops the query of the request when the target has one. Nitro adds it to the target's query.
   if (to.includes("?")) return { reason: "its target has a query, and Cloudflare would drop the query of the request" }
   if (to.includes("**") && !(splat && to.endsWith("/**") && to.indexOf("**") === to.length - 2)) {
     return { reason: "Cloudflare can put the rest of the path only at the end of the target, after a route that ends with `/**`" }
@@ -110,7 +95,6 @@ function target(to: string, splat: boolean, names: string[]): { exact: string, s
   if ([...names, "splat"].some(name => new RegExp(`:${name}(?!\\w)`).test(to))) {
     return { reason: "its target holds a `:name` that Cloudflare would replace and Nitro keeps" }
   }
-  // Nitro sends `/blog` and `/blog/` of `/blog/** -> /posts/**` to `/posts`.
   if (!to.endsWith("/**")) return { exact: to, splat: to }
   return { exact: to.slice(0, -3) || "/", splat: `${to.slice(0, -3)}/:splat` }
 }
@@ -185,8 +169,6 @@ const ruleLine = /^\s*([^\s#]\S*)\s+\S+/
  * Returns `undefined` when the file would pass Cloudflare's limits of 2,000 static and 100 dynamic redirects.
  */
 export function addRedirectsToFile(contents: string, routeLines: string[]): string | undefined {
-  // A path that the file already has a rule for, such as from the app or an earlier run on the same output, gets no
-  // second rule: Cloudflare rejects the file, and would use the first rule anyway.
   const present = new Set(contents.split("\n").map(line => ruleLine.exec(line)?.[1]).filter(from => from !== undefined))
   const lines = routeLines.filter(line => !present.has(ruleLine.exec(line)?.[1] ?? ""))
   if (lines.length === 0) return contents
@@ -222,7 +204,6 @@ export function cloudflareRedirectsFileNitroModule(report: (nitro: NitroLike, sk
       const { lines, skipped } = routeRuleRedirects(nitro.options.routeRules, nitro.options.baseURL)
       if (skipped.length > 0) report(nitro, skipped)
       if (lines.length === 0) return
-      // The preset serves the static assets from the public directory without the base URL.
       const publicDir = nitro.options.output.publicDir.replace(/\/+$/, "")
       const base = nitro.options.baseURL.replace(/\/+$/, "")
       const file = join(base && publicDir.endsWith(base) ? publicDir.slice(0, -base.length) : publicDir, "_redirects")

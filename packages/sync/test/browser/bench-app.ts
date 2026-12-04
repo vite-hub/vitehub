@@ -1,5 +1,3 @@
-// The page of the Sync bench: a Vue list with one child component per row, over the real IndexedDB storage and the
-// fake server in the page. `bench.browser.mjs` bundles it and calls `window.bench`.
 import { createApp, defineComponent, h, nextTick } from "vue"
 
 import { clearSync } from "../../src/client.ts"
@@ -12,7 +10,6 @@ import type { SyncRow } from "../../src/protocol.ts"
 interface Row { id: string, ownerId: string, title: string }
 
 const server = createFakeSyncServer()
-// The steps of `run()` pull with `refresh()`, so they compare with clients that have no live stream. `live()` streams.
 server.live = false
 let rowRenders = 0
 
@@ -41,7 +38,6 @@ function mount(): HTMLUListElement {
   return root.querySelector("ul") ?? root.appendChild(document.createElement("ul"))
 }
 
-/** Resolves once `check` passes, after Vue flushed. Checks after each microtask flush, then each macrotask. */
 async function until(check: () => boolean): Promise<void> {
   await nextTick()
   while (!check()) await new Promise(resolve => setTimeout(resolve, 0))
@@ -63,7 +59,6 @@ async function settle(): Promise<void> {
   await until(() => todos.queued === 0)
 }
 
-/** Fills the server, mounts the list, and measures the steps of the bench. */
 async function run(rounds = 15): Promise<Record<string, number>> {
   await clearSync()
   for (let index = 0; index < count; index++) server.write({ id: keyOf(index), ownerId: "ada", title: `Task ${index}` } satisfies SyncRow)
@@ -131,7 +126,6 @@ async function run(rounds = 15): Promise<Record<string, number>> {
   }
 }
 
-/** After a reload: streams, and measures a change on the server until the DOM shows it. Only clients with `live`. */
 async function live(rounds = 15): Promise<Record<string, number>> {
   await clearSync()
   server.live = true
@@ -154,7 +148,6 @@ async function live(rounds = 15): Promise<Record<string, number>> {
   return { "server change to DOM over the live stream (ms)": median(times) }
 }
 
-/** After a reload: mounts with the server offline and measures the first paint of the stored rows. */
 async function paint(): Promise<Record<string, number>> {
   server.offline = true
   const start = performance.now()

@@ -18,13 +18,11 @@ import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 import type { LeaseStore } from "@vite-hub/runtime"
 import type { Adapter, ChatInstance, WebhookOptions } from "chat"
 
-// Each test opens libSQL files and runs Chat turns, which takes a moment.
 vi.setConfig({ testTimeout: 30_000 })
 
 const indexKey = "chat:support:telegram:vitehub:interrupted-chat"
 const webhookUrl = "https://example.com/_vitehub/agents/support/webhooks/telegram"
 
-/** A Telegram-shaped adapter that processes each message in the background, like a deployed webhook. */
 function telegramAdapter() {
   let chat: ChatInstance | undefined
   let sent = 0
@@ -33,11 +31,9 @@ function telegramAdapter() {
     editMessage: vi.fn(async (threadId: string, messageId: string, message: unknown) => ({ id: messageId, raw: { message }, threadId })),
     fetchMessages: vi.fn(async () => ({ messages: [] })),
     handleWebhook: vi.fn(async (request: Request, webhookOptions?: WebhookOptions) => {
-      // SAFETY: The test sends the Telegram update shape that this fake reads.
       const body = await request.json() as { message?: { chat: { id: number }, message_id: number, text: string } }
       if (!body.message || !chat) return Response.json({ ok: true })
       const message = telegramMessage(body.message.message_id, body.message.chat.id, body.message.text)
-      // SAFETY: The fake implements the adapter methods that ChatInstance calls.
       chat.processMessage(adapter as unknown as Adapter, message.threadId, message, webhookOptions).catch(() => undefined)
       return Response.json({ ok: true })
     }),
@@ -74,33 +70,24 @@ afterEach(async () => {
     workflow: () => import("@vite-hub/workflow"),
   })
   vi.restoreAllMocks()
-  // Release a run that a failed assertion left blocked, so it cannot hold the thread lock for later tests.
   await drainInlineChatInvocations({ timeoutMs: 0 })
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
-/** The State file and the journal file that every process of one test shares. */
 async function sharedFiles() {
   const directory = await mkdtemp(join(tmpdir(), "vitehub-shared-journal-recovery-"))
   cleanups.push(() => rm(directory, { force: true, recursive: true }))
   return { journal: `file:${join(directory, "journal.sqlite")}`, state: `file:${join(directory, "state.sqlite")}` }
 }
 
-/**
- * One server process: its own State client, journal client, Chat adapter, and Agent, like a Node instance on a shared database.
- * `prompts` collects the input of every Driver run of every process in the test.
- */
 async function startProcess(files: Awaited<ReturnType<typeof sharedFiles>>, prompts: string[], options: { blockFirstRun?: boolean; storeTimeoutMs?: number; workflow?: boolean } = {}) {
   const state = createLibsqlAgentState({ url: files.state })
   const store = createLibsqlAgentInvocationStore({ url: files.journal })
-  // A recovery that finds a claim it cannot take waits one claim lease (30 s) for the owner to renew it.
-  // Without a claim token it does not wait. The claim checks below do not depend on that wait.
   const journal = { ...store, getClaimToken: async () => undefined }
   const adapter = telegramAdapter()
   const agent = defineAgent({
     capabilities: [
       defineChatCapability({
-        // SAFETY: The fake implements the Adapter methods that the chat route calls.
         platforms: { telegram: () => adapter as unknown as Adapter },
         webhooks: { telegram: {} },
       }),
@@ -108,7 +95,6 @@ async function startProcess(files: Awaited<ReturnType<typeof sharedFiles>>, prom
     driver: {
       run: async ({ input }: { input: { abortSignal?: AbortSignal } }) => {
         prompts.push(JSON.stringify(input))
-        // The first run of the test continues until its process stops.
         if (options.blockFirstRun && prompts.length === 1) {
           await new Promise<never>((_resolve, reject) => {
             input.abortSignal?.addEventListener("abort", () => reject(input.abortSignal?.reason), { once: true })
@@ -121,7 +107,6 @@ async function startProcess(files: Awaited<ReturnType<typeof sharedFiles>>, prom
     name: "support",
     runtime: options.workflow ? agentWorkflow("support") : false,
   })
-  // SAFETY: The test Agent supplies the route contract through defineAgent.
   const handler = createChannelWebhookRouteHandler(agent as never)
   await state.connect()
   const stops: (() => Promise<void>)[] = []
@@ -134,7 +119,6 @@ async function startProcess(files: Awaited<ReturnType<typeof sharedFiles>>, prom
     adapter,
     state,
     store: journal,
-    /** Admits one Telegram message. The turn continues in the background. */
     async say(id: number, text: string) {
       const response = await handler(new Request(webhookUrl, {
         body: JSON.stringify({ message: { chat: { id: 456 }, date: Math.floor(Date.now() / 1000), from: { id: 456 }, message_id: id, text }, update_id: id }),
@@ -142,14 +126,12 @@ async function startProcess(files: Awaited<ReturnType<typeof sharedFiles>>, prom
       }), "telegram", { ...routeOptions, waitUntil: () => undefined })
       expect(response.status).toBe(200)
     },
-    /** Starts the webhook queue like the server plugin does when this process starts, with its recovery. */
     boot({ recoverAtStartup = true, ...options }: { recoverySweep?: { leases: LeaseStore, intervalMs?: number, withoutQueue?: boolean }, discoveredJournalNames?: string[], recoverAtStartup?: boolean } = {}) {
       stops.push(handler.resume({ ...routeOptions, ...options, recoverInterruptedBefore: recoverAtStartup ? Date.now() : undefined }))
     },
   }
 }
 
-/** Writes what a process leaves when it stops during a chat turn: the restart record and a running Invocation. */
 async function writeInterruptedTurn(files: Awaited<ReturnType<typeof sharedFiles>>, runId: string, messageId = 3001, chatId = 456) {
   const state = createLibsqlAgentState({ url: files.state })
   const store = createLibsqlAgentInvocationStore({ url: files.journal })
@@ -162,13 +144,11 @@ async function writeInterruptedTurn(files: Awaited<ReturnType<typeof sharedFiles
   })
   const id = await agentInvocationId(runId, "support")
   await store.create({ agentName: "support", createdAt: startedAt, id, observations: [], startedAt, status: "running", traceId: runId, updatedAt: startedAt })
-  // The stopped process held the claim. It does not renew it, so the claim expires.
   expect(await store.claim(id, "stopped-process", 1)).toBe(true)
   await new Promise(resolve => setTimeout(resolve, 10))
   await state.disconnect()
 }
 
-// Each boot recovers interrupted Invocations first and interrupted chat turns after them, as the server plugin does.
 describe("recovery at boot on processes that share one journal and one State", () => {
   it("does not fail or run again a live chat turn of another process", async () => {
     const files = await sharedFiles()
@@ -182,7 +162,6 @@ describe("recovery at boot on processes that share one journal and one State", (
     const id = await agentInvocationId(runId!, "support")
     await vi.waitFor(async () => expect(await first.store.getSummary(id)).toMatchObject({ status: "running" }))
 
-    // A second instance starts while the first one still runs the turn and renews its journal claim.
     const dispatch = vi.spyOn(Chat.prototype, "processMessage")
     const second = await startProcess(files, prompts)
     const claim = vi.spyOn(second.store, "claim")
@@ -243,7 +222,6 @@ describe("recovery at boot on processes that share one journal and one State", (
     const prompts: string[] = []
     const restarted = await startProcess(files, prompts, { storeTimeoutMs: 100 })
     const id = await agentInvocationId("stalled-turn", "support")
-    // Stall only the Chat probe, after Invocation recovery marks the record failed.
     if (operation === "getSummary") {
       const getSummary = restarted.store.getSummary
       vi.spyOn(restarted.store, "getSummary").mockImplementation(async (summaryId) => {

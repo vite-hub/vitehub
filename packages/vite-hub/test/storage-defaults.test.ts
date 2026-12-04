@@ -356,7 +356,6 @@ describe("Default Agent State on a Node Postgres Database", () => {
 })
 
 describe("Connections database default", () => {
-  // SAFETY: vitehub() returns a flat list of concrete plugins in these tests.
   const pluginNames = (options: ViteHubOptions) => (vitehub(options) as Plugin[]).map(plugin => plugin.name)
 
   it("enables database when connections is set and database is unset", () => {

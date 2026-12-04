@@ -45,7 +45,6 @@ export const runSetupCommand: SetupCommandRunner = async (command, args, options
   child.once("close", (exitCode, signal) => done({ exitCode, signal }))
 })
 
-/** The closest folder from `root` up that has a package.json. Nuxt runs Vite in its source folder. */
 function projectRoot(root: string): string {
   for (let folder = resolve(root); ; folder = dirname(folder)) {
     if (existsSync(join(folder, "package.json"))) return folder
@@ -83,7 +82,6 @@ export function isSetupDevRequestAllowed(server: Pick<ViteHubDevEndpointServer, 
   const origin = req.headers.origin
   if (origin === undefined) return true
   try {
-    // The URL parser keeps the brackets of an IPv6 host, as in `[::1]`.
     return accepts(new URL(origin).hostname.toLowerCase())
   }
   catch {
@@ -95,23 +93,18 @@ function forbidden(): Response {
   return new Response(`Forbidden ${label} host.`, { status: 403 })
 }
 
-/** Ask the Console runtime for this caller's current grant, across the Vite/Nitro process boundary. */
 async function authorizeSetupApply(server: ViteDevServer, req: IncomingMessage): Promise<Response | undefined> {
   const address = req.socket.localAddress?.replace(/^::ffff:/u, "")
   const port = req.socket.localPort
   if (!address || !port) return new Response("The Console access check is unavailable.", { status: 503 })
   const headers: Record<string, string | string[]> = {}
   const transportHeaders = new Set(["connection", "content-length", "transfer-encoding", "content-encoding", "expect", "upgrade", "keep-alive", "te", "trailer"])
-  // Setup takes only same-origin calls, so the browser headers pass the same-origin check of the Console RPC as they are.
-  // A caller without Origin or Fetch Metadata, such as a local tool with the dev token, gets the RPC header instead.
   for (const [name, value] of Object.entries(req.headers)) {
     if (value !== undefined && !transportHeaders.has(name)) headers[name] = value
   }
   headers["content-type"] = "application/json"
   headers["x-vitehub-console"] = "1"
   try {
-    // The TCP destination comes only from our accepted socket, never from Host or forwarding headers.
-    // Re-enter the app listener so this also reaches Nuxt's separate Nitro worker and mounted apps.
     const request = "encrypted" in req.socket && req.socket.encrypted ? httpsRequest : httpRequest
     const outcome = await callOperationRpc("sections.list", {}, async (body) => {
       const response = await new Promise<{ status: number, body: string }>((done, fail) => {
@@ -122,7 +115,6 @@ async function authorizeSetupApply(server: ViteDevServer, req: IncomingMessage):
           method: "POST",
           path: `${viteHubPageToolsBase(server.config).base}${operationRpcPath}`,
           port,
-          // This is our own TLS listener, which may use a development certificate.
           rejectUnauthorized: false,
           signal: AbortSignal.timeout(5_000),
         }, (res) => {
@@ -151,7 +143,6 @@ async function authorizeSetupApply(server: ViteDevServer, req: IncomingMessage):
   }
 }
 
-/** The HTTP status of a setup document: the exit code says why it failed. */
 const exitStatus: ReadonlyMap<number, number> = new Map([[0, 200], [1, 500], [2, 422], [3, 409], [4, 409]])
 
 export function setupHttpStatus(result: SetupSessionResult): number {
@@ -204,7 +195,6 @@ function openEvents(state: SetupDevState, req: IncomingMessage, res: ServerRespo
   res.flushHeaders()
   send(res, "hello", { serverId: state.serverId })
   state.events.add(res)
-  // A comment line keeps proxies from closing an idle stream.
   const heartbeat = setInterval(() => res.write(": ping\n\n"), 15_000)
   heartbeat.unref()
   const close = () => {
@@ -234,9 +224,6 @@ function register(server: ViteDevServer, state: SetupDevState): void {
   })
   const respond = (res: ServerResponse, result: SetupSessionResult) => writeJson(res, setupHttpStatus(result), result.body)
 
-  // Only a local TCP peer can bootstrap the credential; Host and Fetch Metadata can be forged by network clients.
-  // The shared guard accepts only the origin of this server, and Fetch Metadata, when present, adds another check.
-  // HTTP hostnames can omit that metadata.
   registerViteHubDevEndpoint(server, {
     authorize: (req) => {
       const rejection = authorize(req)

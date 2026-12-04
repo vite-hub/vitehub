@@ -15,7 +15,6 @@ export { agentChannelDeliveryOwnershipVerifier, withAgentChannelDeliveryOwnershi
 const retentionMs = 30 * 24 * 60 * 60 * 1000
 const maximumEvents = 256
 const maximumDeliveries = 10_000
-// Finding the deliveries a trim removes reads the whole index, so the index trims at most once per this interval.
 const indexTrimIntervalMs = 60_000
 const indexKey = "deliveries:index"
 const indexTrimLeaseKey = "deliveries:index:trim"
@@ -37,13 +36,9 @@ export function isAgentChannelDeliveryWorkflowBinding(value: unknown): value is 
     typeof value === "object" && value !== null &&
     // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
     (typeof (value as AgentChannelDeliveryWorkflowBinding).channelId === "string" || (value as AgentChannelDeliveryWorkflowBinding).channelId === undefined) &&
-    // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
     typeof (value as AgentChannelDeliveryWorkflowBinding).deliveryId === "string" &&
-    // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
     typeof (value as AgentChannelDeliveryWorkflowBinding).provider === "string" &&
-    // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
     (typeof (value as AgentChannelDeliveryWorkflowBinding).stateScope === "string" || (value as AgentChannelDeliveryWorkflowBinding).stateScope === undefined) &&
-    // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
     ((value as AgentChannelDeliveryWorkflowBinding).state === "chat" || (value as AgentChannelDeliveryWorkflowBinding).state === "webhook"),
   )
 }
@@ -128,15 +123,11 @@ export function agentChannelDeliverySourceValue(value: unknown): string | undefi
 
 export function agentChannelDeliverySourceId(provider: string, payload: unknown): string | undefined {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return
-  // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
   const record = payload as Record<string, unknown>
   const activity =
-    // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
     record.activity && typeof record.activity === "object" && !Array.isArray(record.activity) ? (record.activity as Record<string, unknown>) : undefined
-  // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
   const event = record.event && typeof record.event === "object" && !Array.isArray(record.event) ? (record.event as Record<string, unknown>) : undefined
   if (provider === "teams" && record.type === "messageUpdate") {
-    // An edit keeps the id of the message. Its timestamp tells edits apart and repeats when Teams redelivers one.
     const id = agentChannelDeliverySourceValue(record.id)
     const timestamp = agentChannelDeliverySourceValue(record.timestamp)
     return id && timestamp ? `${id}:update:${timestamp}` : undefined
@@ -152,13 +143,10 @@ export function agentChannelDeliverySourceId(provider: string, payload: unknown)
 
 export function agentChannelDeliveryMessageIdentity(provider: string, payload: unknown): { messageId: string; threadId: string } | undefined {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return
-  // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
   const record = payload as Record<string, unknown>
   if (provider === "telegram") {
     const message =
-      // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
       record.message && typeof record.message === "object" && !Array.isArray(record.message) ? (record.message as Record<string, unknown>) : undefined
-    // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
     const chat = message?.chat && typeof message.chat === "object" && message.chat !== null && !Array.isArray(message.chat) ? (message.chat as Record<string, unknown>) : undefined
     const messageId = agentChannelDeliverySourceValue(message?.message_id)
     const chatId = agentChannelDeliverySourceValue(chat?.id)
@@ -179,7 +167,6 @@ function compareHostLocaleKeys(left: string, right: string): number {
 function stablePayload(value: unknown, compare: (left: string, right: string) => number): string {
   if (!value || typeof value !== "object") return JSON.stringify(value)
   if (Array.isArray(value)) return `[${value.map(entry => stablePayload(entry, compare)).join(",")}]`
-  // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
   return `{${Object.entries(value as Record<string, unknown>)
     .sort(([left], [right]) => compare(left, right))
     .map(([key, entry]) => `${JSON.stringify(key)}:${stablePayload(entry, compare)}`)
@@ -231,10 +218,7 @@ async function touchDeliveryIndex(state: StateAdapter, deliveryId: string): Prom
     maxLength: maximumDeliveries,
     ttlMs: retentionMs,
   })
-  // Below the limit, the append trims nothing.
   if (before.length < maximumDeliveries) return []
-  // No read can reach a delivery that leaves the index, so delete its records instead of keeping them for the full retention.
-  // An id that is still in the index, such as one admitted again as a duplicate, keeps its records.
   const kept = new Set(await state.getList<string>(indexKey))
   return [...new Set(before)].filter(id => !kept.has(id))
 }
@@ -242,17 +226,12 @@ async function touchDeliveryIndex(state: StateAdapter, deliveryId: string): Prom
 async function deleteDeliveryRecords(state: StateAdapter, deliveryIds: string[]): Promise<void> {
   const locks = new Map<string, Lock>()
   try {
-    // Sorted order keeps two concurrent trims from each holding a lock the other waits for.
     for (const deliveryId of [...deliveryIds].sort()) locks.set(deliveryId, await acquireDeliveryLock(state, deliveryId))
-    // Admissions append under these same journal locks. Recheck after acquiring them:
-    // the snapshot that selected these candidates may predate a completed retry.
     const indexed = new Set(await state.getList<string>(indexKey))
     for (const [deliveryId, lock] of locks) {
-      // A lock that expired while the trim took later ones no longer covers the recheck, so a retry may have re-admitted this delivery.
       if (indexed.has(deliveryId) || !(await state.extendLock(lock, 30_000))) continue
       const delivery = await state.get<StoredAgentChannelDelivery>(deliveryRecordKey(deliveryId))
       if (delivery) {
-        // A later delivery can own the same source after this record expired, so delete the source only while it points here.
         const source = await state.get<StoredAgentChannelDelivery>(sourceKey(delivery))
         if (source?.id === deliveryId) await state.delete(sourceKey(delivery))
       }
@@ -281,7 +260,6 @@ function advanceDeliveryStatus(
   if (event.type === "invocation.started") return { retrySignaled, status: "running" }
   if (event.type === "superseded") return { retrySignaled, status: "completed" }
   if (event.type === "received") return { retrySignaled, status: "received" }
-  // An acknowledgement never hides an outcome that a handler recorded before it.
   if (event.type === "acknowledged") return { retrySignaled, status: current === "received" ? "acknowledged" : current }
   if (
     event.type === "accepted" ||
@@ -404,7 +382,6 @@ async function appendEvent(
         )
       }
     }
-    // Never acquire another delivery's journal lock while holding our own.
     if (trimmed.length) await deleteDeliveryRecords(state, trimmed)
   } catch (error) {
     console.error(
@@ -438,8 +415,6 @@ function tracker(state: StateAdapter, stored: StoredAgentChannelDelivery, duplic
     getMarker: async (name) => await state.get<string>(markerKey(name)),
     setMarker: async (name, markerValue) => await state.set(markerKey(name), markerValue, retentionMs),
   }
-  // A duplicate may already be terminal and is still usable through its request
-  // context. Keeping it process-global would retain its State Adapter forever.
   if (!duplicate) activeDeliveries.set(delivery.id, value)
   return value
 }

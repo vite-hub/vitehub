@@ -1,4 +1,3 @@
-// Blob reference schemas: Standard Schema validators for a stored pointer to one Blob object.
 import { isPlainObject } from "@vite-hub/internal/object"
 
 import { blobBrowserDiagnostics } from "./browser-diagnostics.ts"
@@ -141,12 +140,10 @@ function pathnameIssue(pathname: string): string | undefined {
   if (!pathname) return "Blob pathname must not be empty."
   if (pathname.startsWith("/")) return "Blob pathname must be relative to its Blob Store, without a leading slash."
   if (pathname.includes("\\")) return "Blob pathname must use forward slashes."
-  // Control characters make pathnames ambiguous in URLs, headers, and provider keys.
   if ([...pathname].some(character => character.charCodeAt(0) < 0x20 || character.charCodeAt(0) === 0x7F)) return "Blob pathname must not contain control characters."
   const segments = pathname.split("/")
   if (segments.some(segment => segment === "." || segment === "..")) return "Blob pathname must not contain \".\" or \"..\" segments."
   if (segments.some(segment => !segment)) return "Blob pathname must not contain empty segments or a trailing slash."
-  // Matches the namespaces that blob.put() reserves for derived cache objects and media records.
   if (segments[0]!.toLowerCase() === "_vitehub" && (segments.length === 1 || ["derived", "media"].includes(segments[1]!.toLowerCase()))) {
     return "Blob pathname must not point into a reserved ViteHub namespace: _vitehub/derived or _vitehub/media."
   }
@@ -168,7 +165,6 @@ function referenceJsonSchema(hint: BlobReferenceHint, maxBytes: number | undefin
   }
   const required = hint.accept ? ["pathname", "contentType"] : ["pathname"]
   const blobHint = hint.accept ? { ...hint, accept: [...hint.accept] } : { ...hint }
-  // Validation drops extra fields, so the output never has them.
   return direction === "output"
     ? { type: "object", properties, required, additionalProperties: false, "x-vitehub-blob": blobHint }
     : { type: "object", properties, required, "x-vitehub-blob": blobHint }

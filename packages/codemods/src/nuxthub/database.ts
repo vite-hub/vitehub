@@ -32,7 +32,6 @@ export interface SchemaMove {
   definition?: boolean
 }
 
-/** Every relative import or export source in a module, with the node that holds it. */
 function relativeSources(program: File): Array<{ value: string, from: number, to: number, line: number }> {
   const sources: Array<{ value: string, from: number, to: number, line: number }> = []
   walk(program, (node) => {
@@ -42,7 +41,6 @@ function relativeSources(program: File): Array<{ value: string, from: number, to
   return sources
 }
 
-/** Finds the file that a relative import names, among `files`. */
 function resolveIn(files: ReadonlySet<string>, from: string, specifier: string): string | undefined {
   const base = posix.normalize(posix.join(posix.dirname(from), specifier))
   const stripped = base.replace(scriptExtension, "")
@@ -57,40 +55,27 @@ export function relativeSpecifier(fromFile: string, toModule: string): string {
   return path.startsWith(".") ? path : `./${path}`
 }
 
-/** The dialect of a NuxtHub schema file, such as `users.postgresql.ts`, like NuxtHub's `getDatabaseSchemaPathMetadata()`. */
 function fileDialect(file: string): string | undefined {
   return /\.(postgresql|sqlite|mysql)\.\w+$/.exec(file)?.[1]
 }
 
-/**
- * Finds the schema files of an app or a layer as NuxtHub does: `server/db/schema.ts`, `server/db/schema.<dialect>.ts`,
- * and the top-level files of `server/db/schema/`. Files for another dialect are in `others`. Subfolders hold no schema.
- */
-async function findSchemaFiles(root: string, dialect: Dialect): Promise<{ single: string[], folder: string[], others: string[] }> {
+async function findSchemaFiles(root: string, dialect: Dialect | undefined): Promise<{ single: string[], folder: string[], others: string[] }> {
   const prefix = "server/db/schema"
   const single = await glob([`${prefix}.{ts,mts,js,mjs}`, `${prefix}.*.{ts,mts,js,mjs}`], { cwd: root })
   const folder = (await glob([`${prefix}/*.{ts,mts,js,mjs}`], { cwd: root })).sort()
   const module = (file: string) => file.replace(scriptExtension, "")
-  // `schema.ts` comes before `schema.<dialect>.ts`.
-  const read = single.filter(file => module(file) === prefix).concat(single.filter(file => module(file) === `${prefix}.${dialect}`))
-  const readFolder = folder.filter(file => !fileDialect(file) || fileDialect(file) === dialect)
+  const read = single.filter(file => module(file) === prefix).concat(single.filter(file => dialect ? module(file) === `${prefix}.${dialect}` : Boolean(fileDialect(file))))
+  const readFolder = folder.filter(file => !dialect || !fileDialect(file) || fileDialect(file) === dialect)
   return { single: read, folder: readFolder, others: [...single, ...folder].filter(file => !read.includes(file) && !readFolder.includes(file)) }
 }
 
-/** Finds the NuxtHub schema: `server/db/schema.ts`, `server/db/schema.<dialect>.ts`, or a `server/db/schema/` folder. */
 async function findSchema(cwd: string, dialect: Dialect): Promise<{ files: string[], folder: boolean, others: string[] }> {
   const { single, folder, others } = await findSchemaFiles(cwd, dialect)
   if (folder.length) return { files: folder, folder: true, others: [...single, ...others] }
-  // NuxtHub reads both files. The codemod moves one and lists the other.
   const chosen = single[0]
   return { files: chosen ? [chosen] : [], folder: false, others: [...single, ...others].filter(file => file !== chosen) }
 }
 
-/**
- * NuxtHub connects a SQLite app to Turso when `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` are set, with no config. A
- * ViteHub Definition reads only its `connection`, so the codemod names the variables when an env file of the app sets
- * both. It reads only the variable names.
- */
 async function usesTursoVariables(cwd: string): Promise<boolean> {
   const names = new Set<string>()
   for (const file of await glob([".env", ".env.*"], { cwd, dot: true })) {
@@ -192,7 +177,6 @@ export async function moveSchema(cwd: string, dialect: Dialect, options: HubData
     const existingIndex = targets.find(target => /^server\/databases\/default\/schema\/index\.\w+$/.test(target))
     const aggregate = existingIndex ? `server/databases/default/schema.${extension}` : `server/databases/default/schema/index.${extension}`
     if (existsSync(join(cwd, aggregate))) {
-      // No files have been written: abort the plan rather than overwrite a user's module.
       return { moved: new Map(), edits: [], followUps: [{ file: aggregate, message: "The aggregate schema module already exists. Combine every server/db/schema/ module there by hand before moving the schema." }] }
     }
     const exports = targets.map(target => `export * from ${quoteString(relativeSpecifier(aggregate, target.replace(scriptExtension, "")), style)}${style.semicolons ? ";" : ""}`)
@@ -228,7 +212,6 @@ export async function moveSchema(cwd: string, dialect: Dialect, options: HubData
     ...(dialect === "postgresql" ? [`${indent}dialect: ${quoteString("postgresql", style)},`] : []),
     ...(dialect === "postgresql" && options.migrationsSchema ? [`${indent}migrationsSchema: ${quoteString(options.migrationsSchema, style)},`] : []),
     ...(cloudflare.length ? [`${indent}cloudflare: {`, ...cloudflare.map(entry => `${indent}${indent}${entry},`), `${indent}},`] : []),
-    // NuxtHub reads these variables, in this order, when hub.db sets no URL.
     ...(dialect === "postgresql" ? [`${indent}connection: {`, `${indent}${indent}url: process.env.POSTGRES_URL || process.env.POSTGRESQL_URL || process.env.DATABASE_URL,`, `${indent}},`] : []),
     ...(turso
       ? [
@@ -330,7 +313,6 @@ export async function movePostgresMigrations(cwd: string, definition: boolean): 
   return result
 }
 
-/** The local layers of the app: each `layers/*` folder and each relative path in `extends`. */
 async function localLayers(cwd: string, config: NuxtConfigFile): Promise<string[]> {
   const layers = (await glob(["layers/*/"], { cwd, onlyDirectories: true })).map(layer => layer.replace(/\/$/, ""))
   const extendsProperty = findProperty(config.root, "extends")
@@ -345,21 +327,26 @@ async function localLayers(cwd: string, config: NuxtConfigFile): Promise<string[
 
 /**
  * NuxtHub merged `server/db/schema*` of every layer into one Database. The codemod moves only the app schema, so it lists
- * the schema files of each local layer. Layers from npm keep their NuxtHub schema until they move to ViteHub.
+ * the schema files of each local layer.
  */
 export async function findLayerSchemas(cwd: string, config: NuxtConfigFile, dialect: Dialect, casing?: string): Promise<FollowUp[]> {
   const followUps: FollowUp[] = []
-  for (const layer of await localLayers(cwd, config)) {
-    const { single, folder } = await findSchemaFiles(join(cwd, layer), dialect)
-    const files = [...single, ...folder].map(file => posix.join(layer, file))
-    if (!files.length) continue
-    followUps.push({
-      file: files[0]!,
-      message: `NuxtHub merged the schema of the layer ${layer} into the app Database: ${files.join(", ")}. ViteHub does not read server/db/ in a layer. Export these tables from ${layer}/server/databases/default.ts with defineDatabase({ schema }), and ViteHub merges them into the app Database. See https://vitehub.dev/docs/database/layers-and-packages#tables-from-nuxt-layers.`,
-    })
-    if (casing) followUps.push(casingFollowUp(casing, dialect, files[0]!, `The codemod did not move the schema of the layer ${layer}.`))
-  }
+  for (const layer of await localLayers(cwd, config)) followUps.push(...await layerSchemaFollowUps(join(cwd, layer), layer, layer, dialect, casing))
   return followUps
+}
+
+/** The schema follow-ups of one layer. `layer` is its path from the app, and `name` is how the report names it. */
+export async function layerSchemaFollowUps(directory: string, layer: string, name: string, dialect: Dialect | undefined, casing?: string): Promise<FollowUp[]> {
+  const { single, folder } = await findSchemaFiles(directory, dialect)
+  const files = [...single, ...folder].map(file => posix.join(layer, file))
+  if (!files.length) return []
+  return [
+    {
+      file: files[0]!,
+      message: `${dialect ? "NuxtHub merged the schema" : "Check the schema"} of the layer ${name} ${dialect ? "into the app Database" : "for the app Database"}: ${files.join(", ")}. ${dialect ? "" : "Check the inherited database dialect and casing before you move the schema. "}ViteHub does not read server/db/ in a layer. Export these tables from ${layer}/server/databases/default.ts with defineDatabase({ schema }), and ViteHub merges them into the app Database. See https://vitehub.dev/docs/database/layers-and-packages#tables-from-nuxt-layers.`,
+    },
+    ...(dialect && casing ? [casingFollowUp(casing, dialect, files[0]!, `The codemod did not move the schema of the layer ${name}.`)] : []),
+  ]
 }
 
 function casingFollowUp(casing: string, dialect: Dialect, file: string, reason: string, at?: number): FollowUp {

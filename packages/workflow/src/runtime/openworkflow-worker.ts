@@ -213,9 +213,8 @@ const permanentSetupErrorCodes = new Set(["WORKFLOW_OPENWORKFLOW_DATABASE_URL_MI
 
 function hasPermanentSetupError(error: unknown): boolean {
   for (let current: unknown = error, depth = 0; current && typeof current === "object" && depth < 8; depth++) {
-    const code: unknown = Reflect.get(current, "code")
-    if (typeof code === "string" && permanentSetupErrorCodes.has(code)) return true
-    current = Reflect.get(current, "cause")
+    if ("code" in current && typeof current.code === "string" && permanentSetupErrorCodes.has(current.code)) return true
+    current = "cause" in current ? current.cause : undefined
   }
   return false
 }

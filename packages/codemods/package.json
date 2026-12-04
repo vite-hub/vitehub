@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/codemods",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Codemods that move applications to ViteHub.",
   "keywords": [
     "codemod",
@@ -48,6 +48,7 @@
     "@valibot/to-json-schema": "catalog:runtime",
     "@vue/compiler-sfc": "^3.5.46",
     "diff": "catalog:runtime",
+    "exsolve": "catalog:unjs",
     "jiti": "catalog:unjs",
     "magic-string": "^1.4.5",
     "nostics": "catalog:runtime",

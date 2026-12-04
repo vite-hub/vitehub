@@ -15,7 +15,6 @@ export async function verifyBuiltPackageExports(
 ): Promise<void> {
   const packageRoot = fileURLToPath(packageRootURL)
   const distRoot = join(packageRoot, "dist")
-  // Each entry loads in its own Node process, so one entry cannot hide a missing import of another. The processes run in parallel.
   await Promise.all(subpaths.map(async (subpath) => {
     const specifier = subpath === "." ? packageName : `${packageName}/${subpath.replace(/^\.\//, "")}`
     const resolved = resolveModuleURL(specifier, { from: packageRootURL })

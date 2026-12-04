@@ -65,7 +65,6 @@ interface ProcessResourceSample {
   memoryHighEvents: number
   memoryMax: number
   memoryPressure: number
-  /** Inactive page cache in the limiting cgroup. The kernel reclaims it before stalling workers. */
   memoryReclaimable: number
 }
 
@@ -123,8 +122,6 @@ export function createProcessAgentCapacity(options: ProcessAgentCapacityOptions)
     options.sample ??
     (async (context: AgentDriverCapacitySampleContext): Promise<AgentDriverCapacitySample> => {
       const resources = await readProcessResources(context.signal)
-      // memory.high also fires while the kernel trims page cache from checkouts and installs.
-      // Treat it as pressure only once the cgroup has no worker's worth of cache left to reclaim.
       const memoryHighIncreased =
         lastMemoryHighEvents !== undefined &&
         resources.memoryHighEvents > lastMemoryHighEvents &&
@@ -159,14 +156,9 @@ export function createProcessAgentCapacity(options: ProcessAgentCapacityOptions)
         Math.min(resources.availableMemory, cgroupAvailableMemory) - memory.serviceReserveBytes,
       )
       const remoteActive = options.remoteActive?.()
-      // Runtime configuration is untyped at this boundary. Invalid remote
-      // counts must not poison admission arithmetic or trigger adaptive
-      // fallback; treat them as no remote work.
       const validRemoteActive = typeof remoteActive === "number" && Number.isFinite(remoteActive) && remoteActive >= 0
         ? remoteActive
         : 0
-      // Remote invocations do not take this queue, so every active invocation is local. Remote ones
-      // still hold concurrency slots.
       const additional = Math.max(0, Math.floor((admissionMemory - context.active * memory.perInvocationBytes) / memory.perInvocationBytes))
       const memoryConcurrency = context.active + additional
       const concurrency = Math.max(0, Math.min(context.concurrency - validRemoteActive, memoryConcurrency))
@@ -182,13 +174,8 @@ export function createProcessAgentCapacity(options: ProcessAgentCapacityOptions)
   })
 }
 
-/** How far back the idle pressure of the host looks. */
 const idlePressureWindowMs = 10 * 60_000
 
-/**
- * The lowest CPU and memory pressure of the last `windowMs`. A shared host never drops below the load of its other
- * services. It is zero until the samples cover the whole window, so a short dip after a pause does not count as idle.
- */
 function createIdlePressure(windowMs: number): { record(cpu: number, memory: number): { cpu: number, memory: number } } {
   const samples: { at: number, cpu: number, memory: number }[] = []
   return {
@@ -198,7 +185,6 @@ function createIdlePressure(windowMs: number): { record(cpu: number, memory: num
       const previous = samples.at(-1)
       if (previous && previous.at <= cutoff) samples.length = 0
       samples.push({ at: now, cpu, memory })
-      // Keep one sample at or before the start of the window, so the samples show when they cover all of it.
       while (samples.length > 1 && samples[1]!.at <= cutoff) samples.shift()
       if (samples[0]!.at > cutoff) return { cpu: 0, memory: 0 }
       for (const entry of samples) {
@@ -211,7 +197,6 @@ function createIdlePressure(windowMs: number): { record(cpu: number, memory: num
   }
 }
 
-/** Resume at `resumePressure` above the idle pressure of the host, and never above `pausePressure`. */
 function resumeThreshold(policy: PressurePolicy, idle: number): number {
   return Math.min(policy.pausePressure, idle + policy.resumePressure)
 }
@@ -233,7 +218,6 @@ async function readProcessResources(signal: AbortSignal): Promise<ProcessResourc
     readOptionalCgroupFile("/proc/pressure/memory", signal),
   ])
   const hostAvailable = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo ?? "")
-  // libuv subtracts the process cgroup's memory.current, page cache included.
   const nodeAvailable = process.availableMemory() + (cgroup?.ownReclaimable ?? 0)
   return {
     cgroupAvailable: cgroup !== undefined,
@@ -256,7 +240,6 @@ async function readCgroupResources(signal: AbortSignal): Promise<(Omit<ProcessRe
   const mountinfo = await readOptionalCgroupFile("/proc/self/mountinfo", signal)
   if (mountinfo === undefined) return
   const roots: { path: string, rootCandidate: boolean }[] = []
-  // Resolve each visible ancestor through the mount mapping. Never read above a namespaced mount.
   for (let member = relative; ; member = posix.dirname(member)) {
     const root = resolveLinuxCgroupV2Path(mountinfo, member)
     if (root === undefined) break
@@ -289,12 +272,10 @@ async function readCgroupResources(signal: AbortSignal): Promise<(Omit<ProcessRe
       memoryReclaimable,
     }
   }))
-  // A cgroup file that does not hold a number skips the cgroup limits.
   if (!groups.every(group => group !== undefined)) return
   let limiting = groups[0]
   if (!limiting) return
   const ownReclaimable = limiting.memoryReclaimable
-  // Same working set as the kubelet: memory.current minus inactive page cache.
   const headroom = (group: typeof limiting) => Math.min(group.memoryHigh, group.memoryMax) - (group.memoryCurrent - group.memoryReclaimable)
   for (const group of groups) if (headroom(group) < headroom(limiting)) limiting = group
   return {
@@ -306,8 +287,6 @@ async function readCgroupResources(signal: AbortSignal): Promise<(Omit<ProcessRe
   }
 }
 
-// Only the actual hierarchy root may omit memory controller files. A cgroup namespace
-// can also expose a delegated cgroup as `/`; kernfs inode 1 identifies the real root.
 async function readCgroupMemoryFile(path: string, signal: AbortSignal, rootCandidate: boolean): Promise<string | undefined> {
   try { return await readFile(path, { encoding: "utf8", signal }) }
   catch (error) {
@@ -338,7 +317,6 @@ function parseLimit(value: string): number | undefined {
   return parsed === "max" ? Number.POSITIVE_INFINITY : parseCgroupNumber(parsed)
 }
 
-/** The number in a cgroup file, or `undefined` when the file does not hold a whole number. */
 function parseCgroupNumber(value: string): number | undefined {
   const parsed = value.trim()
   const number = Number(parsed)
@@ -407,7 +385,6 @@ export function createAgentProcessHosts(options: {
   let starting: Promise<void> | undefined
   let closing: Promise<void> | undefined
   let drained = false
-  // A development server with production credentials must not repair real PRs by accident.
   const enabled = options.enabled ?? (process.env.NODE_ENV === "production" || process.env.VITEHUB_AGENT_PROCESS_HOSTS === "1")
   const retries = new Map<string, ReturnType<typeof setTimeout>>()
   const retryMs = options.retryMs ?? 60_000
@@ -440,7 +417,6 @@ export function createAgentProcessHosts(options: {
       console.error(`[vitehub] Agent process host "${agentName}" did not start.`, error)
       await stopHost(agentName).catch(error => console.error(`[vitehub] Agent process host "${agentName}" did not close.`, error))
       if (canStart || closing) return false
-      // A provider outage at boot, such as an unavailable GitHub API, must not stop the host until the next deploy.
       const delay = Math.min(retryMs * 2 ** attempt, 30 * 60_000)
       const timer = setTimeout(() => { void startHost(agentName, attempt + 1) }, delay)
       timer.unref?.()
