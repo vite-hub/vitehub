@@ -632,9 +632,9 @@ describe("loadViteHubPageTools", () => {
 
   it.each([
     [false, "top", 200, 10, 100, 5.1],
-    [true, "top", 200, 10, 24 * 10 / 9, 8.2],
+    [true, "top", 200, 10, 20 * 10 / 9, 8.4],
     [false, "left", 10, 200, 100, 11],
-    [true, "left", 10, 200, 24, 16.5],
+    [true, "left", 10, 200, 20, 16.8],
   ] as const)("accounts for asymmetric safe areas when dragging (collapsed: %s, edge: %s)", async (collapsed, edge, x, y, size, expected) => {
     page("/?vitehub")
     if (collapsed) localStorage.setItem("vitehub-tools-collapsed", "1")

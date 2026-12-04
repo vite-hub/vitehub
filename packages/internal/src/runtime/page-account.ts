@@ -31,6 +31,11 @@ export interface ViteHubPageMenuItem {
   icon?: string
   /** The key that does the same, as the menu shows it, such as `B`. */
   keys?: string
+  /**
+   * Whether the tool that the item turns on is on, such as Measure while it measures. With it, the item is a checkbox,
+   * and the More button shows a dot while any item is on.
+   */
+  checked?: boolean
   press: () => void
 }
 
@@ -54,18 +59,21 @@ export interface ViteHubPageMenu {
 }
 
 const menuStyles = `[role=menu]{position:fixed;inset:auto;box-sizing:border-box;width:max-content;min-width:min(220px,var(--menu-width));max-width:min(300px,var(--menu-width));margin:0;padding:6px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--vitehub-pill-line);border-radius:12px;background:#171717;color:var(--vitehub-pill-text);font:500 13px/1.3 ui-sans-serif,system-ui,sans-serif;box-shadow:0 16px 40px rgb(0 0 0/30%);color-scheme:dark;pointer-events:auto}
-[role=menuitem]{display:flex;width:100%;height:32px;justify-content:flex-start;gap:8px;font-size:13px}
-[role=menuitem] svg{width:15px;height:15px;flex:none;color:var(--vitehub-pill-muted)}
-[role=menuitem] span{overflow:hidden;text-overflow:ellipsis}
-[role=menuitem][hidden]{display:none}
-[role=menuitem][aria-disabled=true]{cursor:progress}
-[role=menuitem] kbd{margin-left:auto;padding-left:16px;font:inherit;font-size:11px;color:var(--vitehub-pill-muted)}
+[role^=menuitem]{display:flex;width:100%;height:32px;justify-content:flex-start;gap:8px;font-size:13px}
+[role^=menuitem] svg{width:15px;height:15px;flex:none;color:var(--vitehub-pill-muted)}
+[role^=menuitem] span{overflow:hidden;text-overflow:ellipsis}
+[role^=menuitem][hidden]{display:none}
+[role^=menuitem][aria-disabled=true]{cursor:progress}
+[role^=menuitem] .end{display:flex;align-items:center;gap:6px;margin-left:auto;padding-left:16px}
+[role^=menuitem] .end svg{color:var(--vitehub-pill-strong)}
+[role^=menuitem] kbd{box-sizing:border-box;display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 4px;border-radius:4px;background:rgb(255 255 255/8%);font:500 11px/1 ui-sans-serif,system-ui,sans-serif;color:var(--vitehub-pill-muted)}
 [role=menu] hr{height:1px;margin:4px 0;border:0;background:var(--vitehub-pill-line)}
-@media(any-pointer:coarse){[role=menuitem]{height:44px}}`
+@media(any-pointer:coarse){[role^=menuitem]{height:44px}}`
 
 const styles = `${viteHubPillButtonStyles}
 ${menuStyles}
-.who{align-self:flex-start;width:28px;padding:0;justify-content:center}
+.who{position:relative;align-self:flex-start;width:28px;padding:0;justify-content:center}
+.who[data-on]::after{content:"";position:absolute;top:4px;right:4px;width:6px;height:6px;border-radius:50%;background:var(--vitehub-pill-strong)}
 .avatar{box-sizing:border-box;display:grid;place-items:center;width:32px;height:32px;flex:none;overflow:hidden;border-radius:50%;background:#404040;color:var(--vitehub-pill-strong);font-size:12px;font-weight:600;line-height:1}
 .avatar img{display:block;width:100%;height:100%;object-fit:cover}
 .me{display:flex;align-items:center;gap:10px;margin-bottom:4px;padding:8px 8px 10px;border-bottom:1px solid var(--vitehub-pill-line)}
@@ -78,6 +86,7 @@ ${menuStyles}
 const strokeIcon = (path: string) => viteHubPageSvgIcon("0 0 24 24", path, { fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round" })
 
 const morePath = "M5 12h.01M12 12h.01M19 12h.01"
+const checkPath = "M20 6 9 17l-5-5"
 const turnOffIcon = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49M14.084 14.158a3 3 0 0 1-4.242-4.242M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143M2 2l20 20"/></svg>`
 /** Lucide `log-out`. */
 const signOutIcon = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 17 5-5-5-5M21 12H9M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></svg>`
@@ -172,7 +181,10 @@ export function mountViteHubPageAccount(options: ViteHubPageAccountOptions): Vit
   const signOut = account ? menuItem(signOutIcon, `Sign out of ${location.host}`) : undefined
   shadow.append(style, button, menu)
 
+  let open = false
+  let redrawOnClose = false
   const draw = () => {
+    redrawOnClose = false
     const groups = options.items().filter(group => group.length > 0)
     bar.hidden = !account && groups.length === 0
     const nodes: Node[] = [...fixed]
@@ -182,9 +194,20 @@ export function mountViteHubPageAccount(options: ViteHubPageAccountOptions): Vit
         const { item } = menuItem("", entry.label)
         if (entry.icon) item.prepend(strokeIcon(entry.icon))
         item.dataset.item = entry.id
-        if (entry.keys) item.append(Object.assign(document.createElement("kbd"), { textContent: entry.keys }))
+        if (entry.keys) item.setAttribute("aria-keyshortcuts", entry.keys)
+        if (entry.checked !== undefined) {
+          item.setAttribute("role", "menuitemcheckbox")
+          item.setAttribute("aria-checked", String(entry.checked))
+        }
+        if (entry.checked || entry.keys) {
+          const end = document.createElement("span")
+          end.className = "end"
+          if (entry.checked) end.append(strokeIcon(checkPath))
+          if (entry.keys) end.append(Object.assign(document.createElement("kbd"), { textContent: entry.keys }))
+          item.append(end)
+        }
         item.addEventListener("click", () => {
-          if (button.getAttribute("aria-expanded") === "true") menu.hidePopover()
+          if (open) menu.hidePopover()
           entry.press()
         }, { signal })
         nodes.push(item)
@@ -192,13 +215,19 @@ export function mountViteHubPageAccount(options: ViteHubPageAccountOptions): Vit
     }
     if (signOut) nodes.push(signOut.item)
     menu.replaceChildren(...nodes)
+    button.toggleAttribute("data-on", groups.some(group => group.some(entry => entry.checked)))
   }
   draw()
   wireMenu({ menu, button, pill, beforeOpen: draw, signal })
   if (account && signOut) wireSignOut(account, signOut, signal)
+  menu.addEventListener("beforetoggle", (event) => {
+    open = (event as ToggleEvent).newState === "open"
+    if (!open && redrawOnClose) draw()
+  }, { signal })
   return {
     update: () => {
-      if (button.getAttribute("aria-expanded") !== "true") draw()
+      if (open) redrawOnClose = true
+      else draw()
     },
   }
 }
@@ -246,7 +275,7 @@ function wireMenu(options: { menu: HTMLElement, button: HTMLButtonElement, pill:
     const root = menu.getRootNode()
     return root instanceof ShadowRoot || root instanceof Document ? root.activeElement : null
   }
-  const items = () => [...menu.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].filter(item => !item.hidden)
+  const items = () => [...menu.querySelectorAll<HTMLButtonElement>("[role^=menuitem]")].filter(item => !item.hidden)
   // Place the menu next to the pill, toward the page, then clamp its measured width on horizontal docks once it shows.
   const dock = () => pill?.getAttribute("edge") ?? "bottom"
   const place = (edge: string) => {
