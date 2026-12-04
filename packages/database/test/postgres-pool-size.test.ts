@@ -43,7 +43,8 @@ async function peakConnections(names: string[], running: Promise<unknown>) {
         select datname, count(*)::int as count
         from pg_stat_activity
         where datname = any(${names}) and backend_type = 'client backend'
-        group by datname`
+        group by datname
+      `
       for (const row of rows) peak[row.datname] = Math.max(peak[row.datname]!, row.count)
       await sleep(50)
     }
