@@ -1,7 +1,8 @@
 {
   "title": "Agent",
-  "description": "A chat assistant with tools, memory, and channels.",
+  "description": "A chat assistant with tools, memory, and channels. It reads web pages with Browser, which runs on Cloudflare only.",
   "primitives": [
+    "auth",
     "agent",
     "gateways",
     "connections",
