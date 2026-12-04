@@ -451,7 +451,6 @@ describe("server authentication provider boundaries", () => {
       const guarded = withAuthorization(true, protectedAction, definition)
       providerMocks.getSession.mockResolvedValue(null)
 
-      // SAFETY: The test deliberately passes an extra argument to prove the guard ignores it at runtime.
       const response = await Reflect.apply(guarded, undefined, [request, forged])
       expect(response).toMatchObject({ status: 401 })
       expect(protectedAction).not.toHaveBeenCalled()
@@ -463,13 +462,11 @@ describe("server authentication provider boundaries", () => {
     })
 
     it("rejects an authorize value that is not true or a function when it wraps the handler", () => {
-      // SAFETY: The test deliberately violates the input contract to prove the runtime guard.
       expect(() => withAuthorization(false as never, protectedAction, definition)).toThrow(expect.objectContaining({ code: "AUTH_R0014" }))
       expect(providerMocks.getSession).not.toHaveBeenCalled()
     })
 
     it("rejects a missing handler", () => {
-      // SAFETY: The test deliberately violates the input contract to prove the runtime guard.
       expect(() => withAuthorization(true, undefined as never, definition)).toThrow(expect.objectContaining({ code: "AUTH_R0015" }))
       expect(() => withAuth(undefined as never, definition)).toThrow(expect.objectContaining({ code: "AUTH_R0015" }))
     })
@@ -527,7 +524,6 @@ describe("server authentication provider boundaries", () => {
     })
 
     it("rejects an authorize value that is not a function", () => {
-      // SAFETY: The test deliberately violates the input contract to prove the runtime guard.
       expect(() => withAnonymousAuthorization(true as never, anonymousAction, definition)).toThrow(expect.objectContaining({ code: "AUTH_R0014" }))
       expect(() => withAnonymousAuthorization(() => true, undefined as never, definition)).toThrow(expect.objectContaining({ code: "AUTH_R0015" }))
     })

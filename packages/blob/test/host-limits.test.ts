@@ -122,7 +122,6 @@ describe("generated Nitro plugin", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-blob-host-limits-"))
     roots.push(root)
     const plugin = hubBlob({ driver: "fs" })
-    // SAFETY: These are Vite hook handlers returned by hubBlob.
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ build: { outDir: "dist" }, plugins: [{ name: "nitro:main" }], root, ...config })
     return readFile(join(root, ".vitehub", "nitro", "blob", "plugin.ts"), "utf8")
   }

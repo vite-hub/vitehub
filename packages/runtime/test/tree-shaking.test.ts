@@ -38,7 +38,6 @@ it("removes unused authority descriptors and intrinsic captures from a built Run
   expect(code).not.toMatch(/\b(?:captureWebAssemblyModule|captureFunctionToString|checkNativeFunctionToString|captureSharedBufferByteLength|captureOrdinaryBufferOperations|captureResponseChecks|prototypeGetter|prototypeMethod)\b/)
   expect(code).not.toMatch(/\b(?:WebAssembly|SharedArrayBuffer|ArrayBuffer|Blob|Response|getBuiltinModule)\b/)
   expect(code).not.toContain("Function.prototype.toString")
-  // SAFETY: The consumer above re-exports this function from the built Runtime entry.
   const runtime = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`) as Pick<typeof import("../src/index.ts"), "defineCapability">
   expect(runtime.defineCapability("health", { status: "ready" })).toEqual({
     kind: "health", name: undefined, value: { status: "ready" },
@@ -47,7 +46,6 @@ it("removes unused authority descriptors and intrinsic captures from a built Run
 
 it("keeps used authority descriptors frozen in a built Runtime consumer", async () => {
   const code = await bundle("noExecutionAuthority, unknownExecutionAuthority, normalizeExecutionAuthority")
-  // SAFETY: The consumer above re-exports these descriptors from the built Runtime entry.
   const runtime = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`) as Pick<typeof import("../src/index.ts"), "noExecutionAuthority" | "unknownExecutionAuthority" | "normalizeExecutionAuthority">
   expect(runtime.noExecutionAuthority.network).toBe("none")
   expect(runtime.unknownExecutionAuthority.network).toBe("unknown")

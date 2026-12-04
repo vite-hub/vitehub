@@ -9,7 +9,6 @@ import type { ResolvedAuthViteConfig } from "../src/types.ts"
 
 describe("authDeploymentEnv", () => {
   it("names the Better Auth secrets, then VITEHUB_SECRET, and the optional admin and member variables", () => {
-    // SAFETY: authDeploymentEnv reads only whether Auth is configured.
     const entries = authDeploymentEnv({} as ResolvedAuthViteConfig)
     expect(entries).toEqual([
       { names: ["BETTER_AUTH_SECRET", "BETTER_AUTH_SECRETS", "AUTH_SECRET", "VITEHUB_SECRET"], required: true, secret: true, hasDefault: false, owners: ["auth"] },

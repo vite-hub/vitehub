@@ -152,7 +152,6 @@ describe("a production Console", () => {
     const plugin = consoleVitePlugin({ console: { auth: false } })
     const setup = (dev: boolean) => {
       const devHandlers: Array<{ handler?: unknown, route?: string }> = []
-      // SAFETY: The Console's Nitro module reads only these options.
       plugin.nitro?.setup?.({ options: { dev, devHandlers } } as never)
       return devHandlers
     }

@@ -10,7 +10,6 @@ async function generatedProjectName(options: Pick<ViteHubOptions, "name">): Prom
   const root = await mkdtemp(join(tmpdir(), "vitehub-console-name-"))
   try {
     await writeFile(join(root, "package.json"), `${JSON.stringify({ name: "glosa-docs" })}\n`)
-    // SAFETY: vitehub() returns concrete plugins, and the included Nitro plugins as one nested list.
     const plugins = (vitehub({ ...options, comments: false, console: { auth: false }, env: false, host: "node" }) as PluginOption[]).flat() as Plugin[]
     const config: { root: string } = { root }
     for (const plugin of plugins.filter(plugin => plugin.name === "vite-hub/console")) {

@@ -1,8 +1,0 @@
-{
-  "packages/rate-limit/test/dev-discovery.test.ts": 1,
-  "packages/rate-limit/test/driver-result.test.ts": 1,
-  "packages/rate-limit/test/error-fixes.test.ts": 2,
-  "packages/rate-limit/test/runtime-error-fixes.test.ts": 1,
-  "packages/rate-limit/test/types.test-d.ts": 2,
-  "packages/rate-limit/test/vite.test.ts": 2
-}
