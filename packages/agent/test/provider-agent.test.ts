@@ -23,6 +23,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { createTraceEventLog, getViteHubErrorShape } from "@vite-hub/runtime"
 import { traceEventsToOpenTelemetrySpans } from "@vite-hub/runtime/internal/trace"
 import { github } from "@vite-hub/workspace"
+import { createAgentEnvIdentity } from "../src/internal/env-identity.ts"
 
 const exitAfterMinute = "setTimeout(()=>process.exit(),60000);"
 
@@ -1566,6 +1567,106 @@ describe("Provider Agent Driver", () => {
     finally {
       vi.unstubAllEnvs()
     }
+  })
+
+  describe("isolated Codex runs", () => {
+    const isolatedArgs = [
+      ...["plugins", "remote_plugin", "apps", "browser_use", "computer_use", "image_generation"].map(feature => codexConfigArg(`features.${feature}`, "false")),
+      codexConfigArg("skills.bundled.enabled", "false"),
+    ]
+
+    async function launchIsolated(threadId: string, options: Partial<Parameters<typeof createProviderAgentAdapter>[0]> = {}, overrides: Record<string, unknown> = {}) {
+      const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      let homeMode: number | undefined
+      createProviderRuntime.mockImplementationOnce(async (launch) => {
+        const codexHome = launch.environment?.CODEX_HOME
+        if (codexHome) homeMode = (await stat(codexHome)).mode & 0o777
+        return providerRuntimes.shift()
+      })
+      await createProviderAgentAdapter({ provider: "codex", isolated: true, ...options }).generate(context(threadId, overrides) as never)
+      const launch = createProviderRuntime.mock.lastCall![0]
+      return { environment: launch.environment!, settings: launch.settings!, homeMode, provider }
+    }
+
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
+
+    it("gives Codex a private Home and turns off the host features", async () => {
+      vi.stubEnv("CODEX_HOME", "/var/lib/ambient-codex")
+      const { environment, settings, homeMode } = await launchIsolated("thread-isolated-codex-home")
+
+      expect(environment.CODEX_HOME).not.toBe("/var/lib/ambient-codex")
+      expect(environment.HOME).not.toBe(process.env.HOME)
+      expect(environment.HOME!.startsWith(join(tmpdir(), "vitehub-provider-tmp-"))).toBe(true)
+      expect(environment.CODEX_HOME).toBe(join(environment.HOME!, ".codex"))
+      expect(settings.homePath).toBe(environment.CODEX_HOME)
+      expect(homeMode).toBe(0o700)
+      for (const arg of isolatedArgs) expect(String(settings.launchArgs)).toContain(arg)
+    })
+
+    it("keeps the host Home and features without isolated", async () => {
+      vi.stubEnv("CODEX_HOME", "/var/lib/ambient-codex")
+      const threadId = "thread-not-isolated-codex-home"
+      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
+      const launch = createProviderRuntime.mock.lastCall![0]
+
+      expect(launch.environment).toMatchObject({ CODEX_HOME: "/var/lib/ambient-codex", HOME: process.env.HOME })
+      expect(launch.settings?.homePath).toBeUndefined()
+      for (const arg of isolatedArgs) expect(String(launch.settings?.launchArgs ?? "")).not.toContain(arg)
+    })
+
+    it("keeps the credentials Home as CODEX_HOME and still moves HOME", async () => {
+      const { environment, settings } = await launchIsolated("thread-isolated-codex-credentials", { credentials: JSON.stringify({ OPENAI_API_KEY: "private" }) })
+
+      expect(settings.homePath).toBeTruthy()
+      expect(settings.homePath).not.toBe(join(environment.HOME!, ".codex"))
+      expect([undefined, settings.homePath]).toContain(environment.CODEX_HOME)
+      expect(environment.HOME!.startsWith(join(tmpdir(), "vitehub-provider-tmp-"))).toBe(true)
+    })
+
+    it("lets driver.env set HOME and CODEX_HOME", async () => {
+      const home = await mkdtemp(join(tmpdir(), "isolated-codex-env-"))
+      try {
+        const { environment, settings } = await launchIsolated("thread-isolated-codex-env", { env: { CODEX_HOME: home, HOME: home } })
+
+        expect(environment).toMatchObject({ CODEX_HOME: home, HOME: home })
+        expect(settings.homePath).toBeUndefined()
+      }
+      finally {
+        await rm(home, { force: true, recursive: true })
+      }
+    })
+
+    it("approves the tools of mcp() servers in an unattended run", async () => {
+      const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
+      const { mcp } = await import("../src/capabilities.ts")
+      const { jsonSchema } = await import("ai")
+      const client = {
+        close: async () => undefined,
+        serverInfo: { name: "docs", version: "1.0.0" },
+        tools: async () => ({ search: { description: "Search the docs.", execute: async () => "ok", inputSchema: jsonSchema({ properties: {}, type: "object" }) } }),
+      }
+      const resolved = await resolveAgentCapabilities({ capabilities: [mcp({ servers: { docs: client as never } })] }, {
+        agentIdentity: createAgentEnvIdentity({ name: "agent" }),
+        capabilities: {},
+        memo: vi.fn(),
+        runtime: "unknown",
+        runtimeConfig: {},
+        waitUntil: vi.fn(),
+      } as never, {})
+      try {
+        expect(Object.keys(resolved.tools ?? {})).toEqual(["mcp_docs_search"])
+        const { provider, settings } = await launchIsolated("thread-isolated-codex-mcp", { permissions: "allow-edits-unattended" }, { tools: resolved.tools })
+
+        expect(String(settings.launchArgs)).toContain('mcp_servers.vitehub-invocation.tools={"mcp_docs_search"={approval_mode="approve"}}')
+        expect(provider.startSession).toHaveBeenCalledWith(expect.objectContaining({ approvalPolicy: "never", runtimeMode: "auto-accept-edits" }))
+      }
+      finally {
+        await resolved.close()
+      }
+    })
   })
 
   it("keeps named credential profiles under the ViteHub data root", async () => {

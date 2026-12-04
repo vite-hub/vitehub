@@ -41,6 +41,15 @@ export interface CodexDriverOptions<TOutput = unknown> extends AgentProviderDriv
   credentials?: AgentProviderCredentialResolver
   /** A gateway with a `codex` URL, such as `cliproxy()` or `openrouter()`, or `chatgpt()`. */
   gateway?: AiGateway<{ routes: "codex" }> | ChatGPTGateway
+  /**
+   * Run Codex in a private Home for each Invocation, for evals and other runs that must not depend on the host.
+   * Codex then reads no host `~/.codex` config, sign-in, MCP servers, plugins, or Skills, and no `~/.agents/skills`.
+   * It also turns off plugins, remote plugins, apps, browser use, computer use, image generation, and the bundled
+   * Skills. Sign in with `credentials` or `gateway`. `driver.env.HOME`, `driver.env.CODEX_HOME`, and
+   * `providerSettings.homePath` still apply. A Sandbox run already has its own Home, so there it only turns off the
+   * features. Defaults to `false`.
+   */
+  isolated?: boolean
   /** Advanced Codex runtime settings passed to the provider runtime. */
   providerSettings?: Record<string, unknown>
   reasoningEffort?: CodexReasoningEffort
@@ -164,6 +173,7 @@ export interface AgentModelDriver<
    * host, including Cloudflare Workers. For another gateway, set `model: languageModel(gateway, id)`.
    */
   gateway?: ChatGPTGateway
+  isolated?: never
   launch?: never
   maxRetries?: number
   model: AgentModelResolver<TRuntimeConfig>
@@ -197,6 +207,7 @@ export interface AgentRunDriver<
   instructions?: never
   kind?: never
   gateway?: never
+  isolated?: never
   launch?: never
   model?: never
   output?: SingleAttemptAgentOutputDefinition<TOutput>
@@ -263,6 +274,7 @@ export interface AgentAskDriver<
   gateway?: AiGateway<{ ask: true }>
   instructions?: never
   kind?: never
+  isolated?: never
   launch?: never
   model?: never
   permissionMode?: never

@@ -10,7 +10,7 @@ import type { ChatGPTGateway } from "@vite-hub/gateways"
 import { copyProviderCallbackMetadata, providerCallbackMetadata, withProviderCallbackMetadata } from "./internal/provider-callback-metadata.ts"
 import { protectGeneratedProviderGitFiles, unmergedProviderGitFiles } from "./internal/generated-provider-git-files.ts"
 import { preparedProviderCheckoutHead } from "./internal/prepared-provider-checkout.ts"
-import { codexConfigArg, codexDeveloperInstructionsArg, codexDeveloperInstructionsMaxBytes, codexLaunchArgs } from "./internal/codex-launch-args.ts"
+import { codexConfigArg, codexDeveloperInstructionsArg, codexDeveloperInstructionsMaxBytes, codexIsolatedLaunchArgs, codexLaunchArgs } from "./internal/codex-launch-args.ts"
 import { agentDriverGatewayReplacesHome, agentDriverSessionModel, materializeAgentDriverGatewayHome, resolveAgentDriverGateway, withAgentDriverGatewayEnvironment, withAgentDriverGatewayModel } from "./internal/agent-gateway.ts"
 import type { ResolvedAgentDriverGateway } from "./internal/agent-gateway.ts"
 import { emulatedGateway, resolveModelEmulation } from "./internal/agent-emulation.ts"
@@ -138,6 +138,8 @@ export interface ProviderAgentAdapterOptions<
   /** LLM proxy or gateway for model requests. It replaces `credentials`. */
   gateway?: AiGateway | ChatGPTGateway
   instructions?: AgentAdapterInstructions<TRuntimeConfig>
+  /** Codex only. Run Codex in a private Home and turn off the host features. See `CodexDriverOptions.isolated`. */
+  isolated?: boolean
   launch?: AgentProviderLaunchResolver<TRuntimeConfig>
   model?: string
   permissions?: AgentProviderPermissions
@@ -3091,6 +3093,11 @@ async function startProviderDriver<
       ))
   let emulatedCodexHome: string | undefined
   let gateway: ResolvedAgentDriverGateway | undefined
+  const isolatedHome = options.provider === "codex" && options.isolated && temporaryRoot ? join(temporaryRoot.root, "home") : undefined
+  const isolatedCodexHome = isolatedHome && !state.codexCredentialHome && configuredEnvironmentOverrides?.CODEX_HOME === undefined && options.providerSettings?.homePath === undefined
+    ? join(isolatedHome, ".codex")
+    : undefined
+  if (isolatedHome) await mkdir(isolatedCodexHome ?? isolatedHome, { mode: 0o700, recursive: true })
   if (emulated) {
     if (!temporaryRoot) throw agentDiagnostics.AGENT_MODELS_EMULATE_SANDBOX_UNSUPPORTED()
     emulatedCodexHome = join(temporaryRoot.root, "codex-home")
@@ -3179,6 +3186,8 @@ async function startProviderDriver<
   }
   state.providerRuntimeEnvironment = providerEnvironment({
     ...(!state.codexCredentialHome ? inheritedHomeEnvironment(options.provider) : {}),
+    ...(isolatedHome ? { HOME: isolatedHome } : {}),
+    ...(isolatedCodexHome ? { CODEX_HOME: isolatedCodexHome } : {}),
     ...(temporaryRoot ? { TEMP: temporaryRoot.path, TMP: temporaryRoot.path, TMPDIR: temporaryRoot.path } : {}),
     ...providerEnvironmentOverrides,
     ...capabilityEnvironment,
@@ -3227,7 +3236,8 @@ async function startProviderDriver<
     }
     const requiredEnvironment = Object.freeze([
       "VITEHUB_BROWSER_ACTIVE",
-      ...(state.codexCredentialHome || emulatedCodexHome ? ["CODEX_HOME"] : []),
+      ...(state.codexCredentialHome || emulatedCodexHome || isolatedCodexHome ? ["CODEX_HOME"] : []),
+      ...(isolatedHome ? ["HOME"] : []),
       ...(Object.keys(context.tools || {}).length ? ["VITEHUB_MCP_BEARER_TOKEN"] : []),
       ...Object.keys(gateway?.environment || {}),
     ])
@@ -3443,6 +3453,7 @@ async function startProviderDriver<
     ...(providerSkillDirectory && providerHarnessProfile(options.provider).skills?.extra.kind === "added-directory" ? [`--add-dir ${JSON.stringify(providerSkillDirectory)}`] : []),
     composedEnvironmentLaunchArgs,
     generatedLaunchArgs,
+    ...(options.provider === "codex" && options.isolated ? [codexIsolatedLaunchArgs] : []),
     ...(codexDeveloperInstructions === undefined ? [] : [codexDeveloperInstructionsArg(codexDeveloperInstructions)]),
     gateway?.launchArgs,
     ...(gateway?.chatgpt ? [
@@ -3479,6 +3490,7 @@ async function startProviderDriver<
   const settings = Object.fromEntries(Object.entries({
     ...options.providerSettings,
     binaryPath: providerLauncher || providerExecutable,
+    ...(isolatedCodexHome ? { homePath: isolatedCodexHome } : {}),
     ...(state.codexCredentialHome ? { homePath: state.codexCredentialHome.homePath } : {}),
     ...(chatgptHome ? { homePath: chatgptHome } : {}),
     ...(emulatedCodexHome ? { homePath: emulatedCodexHome, shadowHomePath: undefined } : {}),
