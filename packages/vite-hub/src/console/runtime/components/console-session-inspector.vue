@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { AgentInvocationInspector, invocationActivities, type AgentInvocationView } from "./invocation";
-import type { DropdownMenuItem, TabsItem } from "@nuxt/ui";
+import type { TabsItem } from "@nuxt/ui";
 import { Button } from "@ui-sdk/vue/button";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/vue/tabs";
 import { useElementSize } from "@vueuse/core";
@@ -14,6 +14,10 @@ import { useConsoleWordWrap } from "./console-wrap";
 import { consoleBytes } from "../client/format";
 import { requestConsole } from "../client/request";
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
+import ConsoleEmpty from "./console-empty.vue";
+import ConsoleMenu from "./console-menu.vue";
+import type { ConsoleMenuItem } from "./console-overlay";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 const ConsoleFileTree = defineAsyncComponent(() => import("./console-lazy-views").then(module => module.FileTree));
 const ConsolePatchDiff = defineAsyncComponent(() => import("./console-lazy-views").then(module => module.PatchDiff));
@@ -176,7 +180,7 @@ const surfaceItems = computed<InspectorSurfaceItem[]>(() => [
 const activeSurfaceExists = computed(() =>
   surfaceItems.value.some((item) => String(item.value) === activeSurface.value),
 );
-const launcherItems = computed<DropdownMenuItem[]>(() =>
+const launcherItems = computed<ConsoleMenuItem[]>(() =>
   inspectorViews.value.map((view) => ({
     icon: viewMeta[view].icon,
     label: viewMeta[view].label,
@@ -609,7 +613,7 @@ function message(error: unknown) {
             </div>
           </TabsList>
         </Tabs>
-        <UDropdownMenu
+        <ConsoleMenu
           :items="launcherItems"
           :content="{ align: 'start', side: 'bottom', sideOffset: 6 }"
         >
@@ -622,13 +626,13 @@ function message(error: unknown) {
           >
             <Icon name="i-lucide-plus" data-slot="leadingIcon" />
           </Button>
-        </UDropdownMenu>
+        </ConsoleMenu>
       </div>
       <div class="session-inspector__actions">
-        <UTooltip
+        <ConsoleTooltip
           v-if="props.maximizable"
           :text="props.maximized ? 'Restore panel size' : 'Maximize panel'"
-          ><Button
+        ><Button
             data-part="session-inspector-maximize"
             class="session-inspector__icon-button"
             :aria-label="props.maximized ? 'Restore panel size' : 'Maximize panel'"
@@ -639,10 +643,12 @@ function message(error: unknown) {
             @click="emit('toggleMaximized')"
           >
             <Icon :name="props.maximized ? 'i-lucide-minimize-2' : 'i-lucide-maximize-2'" data-slot="leadingIcon" />
-          </Button></UTooltip>
+          </Button></ConsoleTooltip>
         <!-- The session header holds the details toggle. A maximized panel hides that header, so it needs its own. -->
-        <UTooltip v-if="props.maximized" text="Close session details"
-          ><Button
+        <ConsoleTooltip
+          v-if="props.maximized"
+          text="Close session details"
+        ><Button
             class="session-inspector__icon-button"
             aria-label="Close session details"
             data-variant="ghost"
@@ -651,11 +657,11 @@ function message(error: unknown) {
             @click="emit('close')"
           >
             <Icon name="i-lucide-panel-right" data-slot="leadingIcon" />
-          </Button></UTooltip>
+          </Button></ConsoleTooltip>
       </div>
     </header>
 
-    <UEmpty
+    <ConsoleEmpty
       v-if="!props.view && !activeSurfaceExists"
       variant="naked"
       class="session-inspector__empty"
@@ -677,7 +683,7 @@ function message(error: unknown) {
           </Button>
         </div>
       </template>
-    </UEmpty>
+    </ConsoleEmpty>
 
     <AgentCapabilityInspector v-else-if="tab === 'capabilities'" :invocation="invocation" @select-activity="emit('focusActivity', $event)" />
 
@@ -733,7 +739,7 @@ function message(error: unknown) {
         aria-label="Diff turns"
         class="session-inspector__diff-turns"
       />
-      <UEmpty v-if="!diffs.length" icon="i-lucide-git-compare-arrows" title="No code changes" description="Changes made during this run will appear here." />
+      <ConsoleEmpty v-if="!diffs.length" icon="i-lucide-git-compare-arrows" title="No code changes" description="Changes made during this run will appear here." />
       <div v-else class="session-inspector__diff-list">
         <section v-for="(diff, index) in diffs" v-show="activeDiffTurn === 'all' || activeDiffTurn === index" :key="diff.id" class="session-inspector__diff-turn">
           <label class="session-inspector__diff-select">
@@ -756,7 +762,7 @@ function message(error: unknown) {
           ></template
         >
         <div class="session-inspector__workspace-actions">
-          <UTooltip v-if="selectedChange && workspace?.base" :text="diffOpen ? 'Show the whole file' : `Show changes since ${workspace.base.ref}`">
+          <ConsoleTooltip v-if="selectedChange && workspace?.base" :text="diffOpen ? 'Show the whole file' : `Show changes since ${workspace.base.ref}`">
             <Button
               :aria-label="diffOpen ? 'Show the whole file' : `Show changes since ${workspace.base.ref}`"
               :aria-pressed="diffOpen"
@@ -767,8 +773,8 @@ function message(error: unknown) {
             >
               <Icon name="i-lucide-git-compare-arrows" data-slot="leadingIcon" />
             </Button>
-          </UTooltip>
-          <UTooltip :text="wrapLines ? 'Disable line wrap' : 'Enable line wrap'">
+          </ConsoleTooltip>
+          <ConsoleTooltip :text="wrapLines ? 'Disable line wrap' : 'Enable line wrap'">
             <Button
               :aria-label="wrapLines ? 'Disable line wrap' : 'Enable line wrap'"
               :aria-pressed="wrapLines"
@@ -779,9 +785,10 @@ function message(error: unknown) {
             >
               <Icon name="i-lucide-wrap-text" data-slot="leadingIcon" />
             </Button>
-          </UTooltip>
-          <UTooltip text="Reload Workspace"
-            ><Button
+          </ConsoleTooltip>
+          <ConsoleTooltip
+            text="Reload Workspace"
+          ><Button
               aria-label="Reload Workspace"
               data-variant="ghost"
               data-size="xs"
@@ -789,9 +796,11 @@ function message(error: unknown) {
               @click="loadWorkspace"
             >
               <Icon name="i-lucide-rotate-cw" data-slot="leadingIcon" />
-            </Button></UTooltip>
-          <UTooltip v-if="workspace" :text="treeOpen ? 'Hide file tree' : 'Show file tree'"
-            ><Button
+            </Button></ConsoleTooltip>
+          <ConsoleTooltip
+            v-if="workspace"
+            :text="treeOpen ? 'Hide file tree' : 'Show file tree'"
+          ><Button
               :aria-label="treeOpen ? 'Hide file tree' : 'Show file tree'"
               :aria-pressed="treeOpen"
               data-variant="ghost"
@@ -800,7 +809,7 @@ function message(error: unknown) {
               @click="treeOpen = !treeOpen"
             >
               <Icon name="i-lucide-folder-tree" data-slot="leadingIcon" />
-            </Button></UTooltip>
+            </Button></ConsoleTooltip>
         </div>
       </div>
       <div v-if="workspaceLoading && !selectedPath" class="session-inspector__state">

@@ -9,11 +9,15 @@ import { connectSetup, setupCommand, waitForSetupRestart } from "../client/setup
 import { consoleHostPrompt } from "../client/prompts/add";
 import { consoleFixPrompt } from "../client/prompts/problem";
 import { rememberConsoleSection } from "../sections";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { SetupCatalogFeature, SetupClient, SetupFeatureState, SetupLevel, SetupMissing, SetupPlanDocument, SetupPlanRequest, SetupStatusDocument } from "../client/setup";
 
@@ -271,9 +275,9 @@ onBeforeUnmount(() => events?.abort());
   <UDashboardPanel id="setup" :ui="{ body: 'min-h-0 overflow-hidden p-0 gap-0' }">
     <ConsolePageHeader title="Setup" description="development only" :toggle="false">
       <template #right>
-        <UTooltip text="Read the project again">
+        <ConsoleTooltip text="Read the project again">
           <Button aria-label="Read the project again" data-variant="ghost" data-size="sm" data-square :disabled="(step === 'apply' || step === 'restart') || loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-        </UTooltip>
+        </ConsoleTooltip>
       </template>
     </ConsolePageHeader>
 
@@ -283,22 +287,22 @@ onBeforeUnmount(() => events?.abort());
         <dl class="vitehub-setup__project grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 px-4 py-3 text-xs">
           <dt class="text-muted">Framework</dt>
           <dd class="min-w-0 truncate text-highlighted">
-            <USkeleton v-if="loading && !status" class="h-3.5 w-16" />
+            <div v-if="loading && !status" data-slot="skeleton" aria-hidden="true" class="h-3.5 w-16" />
             <template v-else>{{ frameworkLabel }} <span class="text-dimmed">detected</span></template>
           </dd>
           <dt class="text-muted">Host</dt>
           <dd class="min-w-0 truncate text-highlighted">
-            <USkeleton v-if="loading && !status" class="h-3.5 w-20" />
+            <div v-if="loading && !status" data-slot="skeleton" aria-hidden="true" class="h-3.5 w-20" />
             <template v-else>{{ hostName }} <span class="text-dimmed">{{ hostSource }}</span></template>
           </dd>
           <dt class="text-muted">Config</dt>
           <dd class="min-w-0 truncate font-mono text-highlighted">
-            <USkeleton v-if="loading && !status" class="h-3.5 w-24" />
+            <div v-if="loading && !status" data-slot="skeleton" aria-hidden="true" class="h-3.5 w-24" />
             <template v-else>{{ status?.config.file ?? "none" }}</template>
           </dd>
         </dl>
         <template v-if="loading && !catalog.length">
-          <USkeleton v-for="index in 10" :key="index" class="mx-2 my-1 h-8 rounded-md" />
+          <div v-for="index in 10" :key="index" data-slot="skeleton" aria-hidden="true" class="mx-2 my-1 h-8 rounded-md" />
         </template>
         <section v-for="group in groups" :key="group.id" class="px-2 py-2" :aria-labelledby="`setup-group-${group.id}`">
           <h2 :id="`setup-group-${group.id}`" class="px-2 pb-1 text-[11px] font-medium text-muted">{{ group.label }}</h2>
@@ -319,7 +323,7 @@ onBeforeUnmount(() => events?.abort());
       <section class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Change">
         <div class="min-h-0 flex-1 overflow-y-auto">
           <div v-if="!selected" class="p-6">
-            <UEmpty v-if="!loading" variant="naked" icon="i-lucide-blocks" title="Choose a feature" description="Pick a feature on the left to turn it on or off." />
+            <ConsoleEmpty v-if="!loading" variant="naked" icon="i-lucide-blocks" title="Choose a feature" description="Pick a feature on the left to turn it on or off." />
           </div>
 
           <div v-else class="grid max-w-3xl gap-5 p-6">
@@ -342,7 +346,7 @@ onBeforeUnmount(() => events?.abort());
               <form v-if="selectedSupport?.level !== 'unsupported' || action === 'remove'" class="grid gap-4" @submit.prevent="makePlan">
                 <div v-for="item in fields" :key="item.field" class="grid gap-1.5">
                   <label :for="`setup-option-${item.field}`" class="font-mono text-xs text-highlighted">{{ item.field }}</label>
-                  <USelect
+                  <ConsoleSelect
                     v-if="item.choices?.length"
                     :id="`setup-option-${item.field}`"
                     v-model="values[item.field]"
@@ -351,7 +355,7 @@ onBeforeUnmount(() => events?.abort());
                     :items="item.choices.map(choice => typeof choice === 'string' ? choice : { label: choice.name ?? choice.id, value: choice.id })"
                     placeholder="Choose a value"
                   />
-                  <UInput v-else :id="`setup-option-${item.field}`" v-model="values[item.field]" class="w-64" size="sm" placeholder="Value" />
+                  <ConsoleInput v-else :id="`setup-option-${item.field}`" v-model="values[item.field]" class="w-64" size="sm" placeholder="Value" />
                 </div>
                 <UAlert
                   v-if="failure?.error"
@@ -438,9 +442,9 @@ onBeforeUnmount(() => events?.abort());
         <footer class="flex min-h-11 items-center gap-2 border-t border-default px-4 py-2">
           <span class="shrink-0 text-xs text-muted">CLI</span>
           <code class="min-w-0 flex-1 truncate font-mono text-xs text-highlighted" :title="command">{{ command }}</code>
-          <UTooltip text="Copy the command">
+          <ConsoleTooltip text="Copy the command">
             <Button aria-label="Copy the command" data-variant="ghost" data-size="xs" data-square @click="copyCommand"><Icon name="i-lucide-copy" data-slot="leadingIcon" /></Button>
-          </UTooltip>
+          </ConsoleTooltip>
         </footer>
       </section>
     </div>

@@ -1,0 +1,77 @@
+@layer components {
+  /* Decrease, the number, and Increase share one frame. The number turns the frame blue on focus. */
+  [data-slot="number-input"] :is([data-slot="number-input-decrement"], [data-slot="number-input-increment"], [data-slot="number-input-control"]) {
+    background: var(--vh-bg);
+    border-color: var(--vh-border-accented);
+    color: var(--vh-text);
+    height: 2rem;
+  }
+
+  [data-slot="number-input"] :is([data-slot="number-input-decrement"], [data-slot="number-input-increment"]) {
+    border-radius: var(--vh-radius);
+    color: var(--vh-muted);
+    width: 2rem;
+  }
+
+  [data-slot="number-input"] [data-slot="number-input-decrement"] {
+    border-end-end-radius: 0;
+    border-start-end-radius: 0;
+  }
+
+  [data-slot="number-input"] [data-slot="number-input-increment"] {
+    border-end-start-radius: 0;
+    border-start-start-radius: 0;
+  }
+
+  @media (hover: hover) {
+    [data-slot="number-input"] :is([data-slot="number-input-decrement"], [data-slot="number-input-increment"]):hover:not([data-disabled]) {
+      background: var(--vh-bg-muted);
+      color: var(--vh-text);
+    }
+  }
+
+  [data-slot="number-input"] :is([data-slot="number-input-decrement"], [data-slot="number-input-increment"]) > svg {
+    height: 0.875rem;
+    width: 0.875rem;
+  }
+
+  [data-slot="number-input-control"]:focus-visible {
+    border-color: var(--vh-ring);
+    box-shadow: 0 0 0 1px var(--vh-ring);
+    outline: none;
+  }
+
+  [data-slot="number-input"][data-invalid] [data-slot="number-input-control"] {
+    border-color: var(--vh-error);
+    z-index: 1;
+  }
+
+  [data-slot="number-input"][data-invalid] [data-slot="number-input-control"]:focus-visible {
+    box-shadow: 0 0 0 1px var(--vh-error);
+  }
+
+  [data-slot="number-input"][data-size="xs"] :is([data-slot="number-input-decrement"], [data-slot="number-input-increment"], [data-slot="number-input-control"]) {
+    font-size: 0.75rem;
+    height: 1.5rem;
+  }
+
+  [data-slot="number-input"][data-size="xs"] :is([data-slot="number-input-decrement"], [data-slot="number-input-increment"]) {
+    width: 1.5rem;
+  }
+
+  [data-slot="number-input"][data-size="sm"] :is([data-slot="number-input-decrement"], [data-slot="number-input-increment"], [data-slot="number-input-control"]) {
+    height: 1.75rem;
+  }
+
+  [data-slot="number-input"][data-size="sm"] :is([data-slot="number-input-decrement"], [data-slot="number-input-increment"]) {
+    width: 1.75rem;
+  }
+
+  [data-slot="number-input"][data-size="lg"] :is([data-slot="number-input-decrement"], [data-slot="number-input-increment"], [data-slot="number-input-control"]) {
+    height: 2.25rem;
+  }
+
+  [data-slot="number-input"][data-size="lg"] :is([data-slot="number-input-decrement"], [data-slot="number-input-increment"]) {
+    width: 2.25rem;
+  }
+}

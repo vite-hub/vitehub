@@ -26,12 +26,16 @@ import ConsoleComarkComponent from "./console-comark-component.vue";
 import ConsoleMediaDialog from "./console-media-dialog.vue";
 import ConsoleLoading from "./console-loading.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsolePopover from "./console-popover.vue";
 
-import type { DropdownMenuItem, EditorCustomHandlers, EditorToolbarItem } from "@nuxt/ui";
+import type { EditorCustomHandlers, EditorToolbarItem } from "@nuxt/ui";
 import type { Editor, JSONContent } from "@tiptap/vue-3";
 import type { ConsoleMediaItem, ConsoleMediaPicker } from "../client/media";
 import type { ConsoleDocumentComponent } from "../definitions";
 import type * as Y from "yjs";
+import ConsoleMenu from "./console-menu.vue";
+import type { ConsoleMenuItem } from "./console-overlay";
 
 const props = defineProps<{
   active?: boolean;
@@ -404,7 +408,7 @@ function applyLink(): void {
 }
 
 const handleNode = shallowRef<{ node: JSONContent | null, pos: number }>();
-function blockItems(instance: Editor): DropdownMenuItem[][] {
+function blockItems(instance: Editor): ConsoleMenuItem[][] {
   const selected = handleNode.value;
   const type = selected?.node?.type;
   if (!selected || !type) return [];
@@ -421,7 +425,7 @@ function blockItems(instance: Editor): DropdownMenuItem[][] {
       { icon: "i-lucide-arrow-down", kind: "moveDown", label: "Move down", pos },
     ],
     [{ color: "error", icon: "i-lucide-trash-2", kind: "delete", label: "Delete", pos }],
-  ], customHandlers) as DropdownMenuItem[][];
+  ], customHandlers) as ConsoleMenuItem[][];
 }
 
 async function copyLink(instance: Editor, pos: number): Promise<void> {
@@ -479,7 +483,7 @@ watch(editor, (instance) => {
         @keydown.escape="editor.commands.focus()"
       >
         <template #link>
-          <UPopover :open="linkOpen" :portal="false" :content="{ align: 'start', side: 'bottom', sideOffset: 8 }" @update:open="openLink">
+          <ConsolePopover :open="linkOpen" :portal="false" align="start" side="bottom" :side-offset="8" @update:open="openLink">
             <Button
               aria-label="Link"
               :data-variant="(editor.isActive('link')) ? 'soft' : 'ghost'"
@@ -490,12 +494,12 @@ watch(editor, (instance) => {
             </Button>
             <template #content>
               <form class="flex w-72 items-center gap-1 p-1" @submit.prevent="applyLink">
-                <UInput v-model="linkHref" autofocus class="flex-1" variant="none" placeholder="https://vitehub.dev" aria-label="Link URL" />
+                <ConsoleInput v-model="linkHref" autofocus class="flex-1" variant="none" placeholder="https://vitehub.dev" aria-label="Link URL" />
                 <Button aria-label="Apply link" data-variant="ghost" data-size="xs" data-square type="submit"><Icon name="i-lucide-corner-down-left" data-slot="leadingIcon" /></Button>
                 <Button v-if="editor.isActive('link')" aria-label="Remove link" data-variant="ghost" data-size="xs" data-square @click="linkHref = ''; applyLink()"><Icon name="i-lucide-link-2-off" data-slot="leadingIcon" /></Button>
               </form>
             </template>
-          </UPopover>
+          </ConsolePopover>
         </template>
       </UEditorToolbar>
       <UEditorSuggestionMenu :editor="editor" :items="slashItems" :filter-fields="['label', 'keywords']" :limit="24" />
@@ -515,7 +519,7 @@ watch(editor, (instance) => {
         >
           <Icon name="i-lucide-plus" data-slot="leadingIcon" />
         </Button>
-        <UDropdownMenu
+        <ConsoleMenu
           v-slot="{ open }"
           :modal="false"
           :items="blockItems(editor)"
@@ -532,7 +536,7 @@ watch(editor, (instance) => {
           >
             <Icon name="i-lucide-grip-vertical" data-slot="leadingIcon" />
           </Button>
-        </UDropdownMenu>
+        </ConsoleMenu>
       </UEditorDragHandle>
     </template>
     <div v-else class="vitehub-markdown-editor__content text-dimmed">Loading editor…</div>

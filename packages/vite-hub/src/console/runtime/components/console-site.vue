@@ -6,11 +6,17 @@ import { consoleDateTime, consoleInitials, consoleRelativeTime } from "../client
 import { grantSummary, inviteGuest, isSiteAccessProblem, openSite, phoneLink, qrCode, readSiteAccess, revokeInvite, revokeSession, usesConsoleSiteAccess } from "../client/site-access";
 import { useConsoleToast } from "../client/toast";
 import { rememberConsoleSection } from "../sections";
+import ConsoleCheckbox from "./console-checkbox.vue";
 import ConsoleConfirm from "./console-confirm.vue";
+import ConsoleDialog from "./console-dialog.vue";
+import ConsoleField from "./console-field.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleRadioGroup from "./console-radio-group.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { ConsoleRequestError } from "../client/request";
 import type { SiteGrant, SiteInvite, SiteSession } from "../client/site-access";
@@ -248,8 +254,8 @@ onBeforeUnmount(() => {
       </div>
       <ConsoleState v-if="error" :error="error" title="Couldn't load site access" :retry="load" />
       <div v-else-if="loading" class="vitehub-console-page grid gap-3" aria-busy="true">
-        <USkeleton class="h-5 w-40" />
-        <USkeleton v-for="index in 3" :key="index" class="h-14 w-full" />
+        <div data-slot="skeleton" aria-hidden="true" class="h-5 w-40" />
+        <div v-for="index in 3" :key="index" data-slot="skeleton" aria-hidden="true" class="h-14 w-full" />
       </div>
       <div v-else class="vitehub-console-page grid gap-8">
         <p class="text-pretty text-[13px] text-muted">
@@ -268,9 +274,9 @@ onBeforeUnmount(() => {
                 <span class="truncate text-[13px] font-medium text-highlighted">{{ pass.person.name }}</span>
                 <span class="text-pretty text-xs text-dimmed">{{ pass.device }}<template v-if="pass.kind === 'guest'"> · {{ grantSummary(pass.kind, pass.grants, grants) }}</template><span class="whitespace-nowrap sm:hidden"> · {{ lastUsed(pass, true) }}</span></span>
               </span>
-              <UTooltip :text="`Signed in ${consoleDateTime(pass.createdAt)}`">
+              <ConsoleTooltip :text="`Signed in ${consoleDateTime(pass.createdAt)}`">
                 <span class="shrink-0 text-xs tabular-nums text-dimmed max-sm:hidden">Used {{ lastUsed(pass) }}</span>
-              </UTooltip>
+              </ConsoleTooltip>
               <Button :aria-label="`Revoke ${pass.person.name} on ${pass.device}`" data-variant="ghost" data-size="xs" @click="askRevoke({ kind: 'session', session: pass })"><span data-slot="label">Revoke</span></Button>
             </li>
           </ul>
@@ -305,16 +311,16 @@ onBeforeUnmount(() => {
     </main>
   </UDashboardPanel>
 
-  <UModal v-model:open="inviteOpen" :title="invited ? `Invite for ${invited.name}` : 'Invite'" :description="invited ? undefined : 'They get the page tools you pick on the site. They never see the Console.'">
+  <ConsoleDialog v-model:open="inviteOpen" :title="invited ? `Invite for ${invited.name}` : 'Invite'" :description="invited ? undefined : 'They get the page tools you pick on the site. They never see the Console.'">
     <template #body>
       <form v-if="!invited" id="site-invite" class="grid gap-5" @submit.prevent="invite">
         <ConsoleState v-if="inviteError" compact :error="inviteError" title="Couldn't create the invite" />
-        <UFormField label="Name" help="Shown as the author of their comments. They don't type it." required>
-          <UInput v-model="inviteName" class="w-full" autocomplete="off" :maxlength="64" placeholder="Ana from design" autofocus />
-        </UFormField>
+        <ConsoleField label="Name" help="Shown as the author of their comments. They don't type it." required>
+          <ConsoleInput v-model="inviteName" class="w-full" autocomplete="off" :maxlength="64" placeholder="Ana from design" autofocus />
+        </ConsoleField>
         <fieldset class="grid gap-2">
           <legend class="mb-2 text-[13px] font-medium text-highlighted">What they can do</legend>
-          <UCheckbox
+          <ConsoleCheckbox
             v-for="grant in guestGrants"
             :key="grant.id"
             :model-value="inviteGrants.includes(grant.id)"
@@ -322,11 +328,11 @@ onBeforeUnmount(() => {
             :description="grant.description"
             @update:model-value="toggleGrant(grant.id, $event)"
           />
-          <UCheckbox :model-value="false" disabled label="Console" description="Members only." />
+          <ConsoleCheckbox :model-value="false" disabled label="Console" description="Members only." />
         </fieldset>
-        <UFormField label="The link works for">
-          <URadioGroup v-model="inviteDays" :items="dayItems" orientation="horizontal" />
-        </UFormField>
+        <ConsoleField label="The link works for">
+          <ConsoleRadioGroup v-model="inviteDays" :items="dayItems" orientation="horizontal" />
+        </ConsoleField>
       </form>
       <div v-else class="grid justify-items-center gap-4">
         <!-- uqr draws only rects in currentColor from the link, so the markup holds no input of a person. Cameras read dark
@@ -334,7 +340,7 @@ onBeforeUnmount(() => {
         <!-- eslint-disable-next-line vue/no-v-html -->
         <div class="size-48 rounded-lg bg-white p-2 text-black [&>svg]:size-full" role="img" :aria-label="`QR code of the invite link for ${invited.name}`" v-html="qrCode(invited.url)" />
         <div class="flex w-full gap-2">
-          <UInput :model-value="invited.url" readonly class="min-w-0 flex-1 font-mono" aria-label="Invite link" @focus="($event.target as HTMLInputElement).select()" />
+          <ConsoleInput :model-value="invited.url" readonly class="min-w-0 flex-1 font-mono" aria-label="Invite link" @focus="($event.target as HTMLInputElement).select()" />
           <Button data-variant="solid" data-size="sm" @click="copyInvite"><Icon :name="copied ? 'i-lucide-check' : 'i-lucide-copy'" data-slot="leadingIcon" /><span data-slot="label">{{ copied ? 'Copied' : 'Copy' }}</span></Button>
         </div>
         <p class="text-pretty text-center text-xs text-muted">
@@ -345,21 +351,22 @@ onBeforeUnmount(() => {
     <template #footer>
       <div class="flex w-full justify-end gap-2">
         <template v-if="!invited">
-          <Button data-variant="outline" data-size="sm" @click="inviteOpen = false"><span data-slot="label">Cancel</span></Button>
+          <Button data-color="neutral" data-variant="outline" data-size="sm" @click="inviteOpen = false"><span data-slot="label">Cancel</span></Button>
           <Button form="site-invite" data-variant="solid" data-size="sm" type="submit" :disabled="!canInvite || inviting" :aria-busy="inviting || undefined"><Icon v-if="inviting" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Create link</span></Button>
         </template>
         <template v-else>
-          <Button data-variant="outline" data-size="sm" @click="startInvite"><span data-slot="label">Invite another</span></Button>
+          <Button data-color="neutral" data-variant="outline" data-size="sm" @click="startInvite"><span data-slot="label">Invite another</span></Button>
           <Button data-variant="solid" data-size="sm" @click="inviteOpen = false"><span data-slot="label">Done</span></Button>
         </template>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
-  <UModal v-model:open="phoneOpen" title="Link phone" description="Scan the code with the phone's camera. The phone gets the page tools as you.">
+  <ConsoleDialog v-model:open="phoneOpen" title="Link phone" description="Scan the code with the phone's camera. The phone gets the page tools as you.">
     <template #body>
       <div class="grid justify-items-center gap-3">
-        <USkeleton v-if="phoneLoading || !phone" class="size-52" />
+        <p class="sr-only" role="status">{{ phoneLoading || !phone ? 'Creating the QR code…' : '' }}</p>
+        <div v-if="phoneLoading || !phone" data-slot="skeleton" aria-hidden="true" class="size-52" />
         <template v-else-if="phoneLeft > 0">
           <!-- eslint-disable-next-line vue/no-v-html -->
           <div class="size-52 rounded-lg bg-white p-2 text-black [&>svg]:size-full" role="img" aria-label="QR code of the link for your phone" v-html="qrCode(phone.url)" />
@@ -373,7 +380,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
   <ConsoleConfirm
     v-model:open="revokeOpen"

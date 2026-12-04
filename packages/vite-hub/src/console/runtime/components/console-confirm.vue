@@ -1,8 +1,13 @@
 <script setup lang="ts">
-import { Button } from "@ui-sdk/vue/button"
-
+import ConsoleDialog from "./console-dialog.vue"
 import Icon from "./console-icon.vue"
-
+import { Button } from "@ui-sdk/vue/button"
+/**
+ * A dialog that asks before an action that changes data, such as deleting a key or cancelling a run: a title, one
+ * paragraph that says what happens, Cancel, and the action. `destructive` makes the action red and the dialog an
+ * `alertdialog`. The default slot replaces the paragraph when the body needs markup, such as a key in code. The width
+ * comes from the Console's `modal` app config, like every Console dialog.
+ */
 withDefaults(
   defineProps<{
     cancelLabel?: string;
@@ -21,7 +26,7 @@ defineSlots<{ default?: () => unknown }>();
 </script>
 
 <template>
-  <UModal v-model:open="open" :title="title" :content="{ role: destructive ? 'alertdialog' : 'dialog' }">
+  <ConsoleDialog v-model:open="open" :title="title" :role="destructive ? 'alertdialog' : 'dialog'">
     <template v-if="description || $slots.default" #body>
       <div class="grid gap-3 text-pretty text-[13px] text-muted">
         <slot><p>{{ description }}</p></slot>
@@ -43,5 +48,5 @@ defineSlots<{ default?: () => unknown }>();
         </Button>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>

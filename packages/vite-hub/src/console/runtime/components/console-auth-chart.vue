@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import type { AuthConsoleOverview } from "@vite-hub/auth/console";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsoleSection from "./console-section.vue";
 import Icon from "./console-icon.vue";
 
@@ -66,14 +67,14 @@ const dayLabel = (day: string) =>
       <span>{{ dayLabel(days[0]!.day) }}</span
       ><span>{{ dayLabel(days.at(-1)!.day) }}</span>
     </div>
-    <UEmpty
+    <ConsoleEmpty
       v-if="!analytics.totals.signIns && !analytics.totals.signUps"
       variant="naked"
       size="sm"
       icon="i-lucide-chart-column"
       title="No sign-ins or sign-ups in this period"
       description="Each day fills in when people sign in or sign up."
-    />
+     />
     <details class="group text-xs">
       <summary class="inline-flex cursor-pointer items-center gap-1 rounded-md text-muted select-none hover:text-highlighted">
         <Icon name="i-lucide-chevron-right" class="size-3.5 group-open:rotate-90" aria-hidden="true" />
