@@ -4,7 +4,7 @@ import { join } from "node:path"
 
 import { MockLanguageModelV4 } from "ai/test"
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest"
-import { mcpReport, normalizeToolList } from "is-mcp-ok"
+import { mcpBudgetCost, mcpReport, normalizeToolList } from "is-mcp-ok"
 import { z } from "zod"
 
 import { readMcpEvalRun, runMcpEval } from "../src/eval.ts"
@@ -296,7 +296,7 @@ describe("runMcpEval", () => {
     expect(samples.map(sample => sample.calls.map(call => call.result))).toEqual([[searchText, undefined]])
   })
 
-  it("reports the is-mcp-ok findings and tokens of the raw tools/list, and keeps the exit code", async () => {
+  it("reports the is-mcp-ok findings and token budget of the raw tools/list, and keeps the exit code", async () => {
     const dry = join(out, "mcp-ok")
     const report = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: {}, check: () => [{ message: "Own rule." }], argv: ["--dry-run", "--out", dry] })
     await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: { mock: docsModel() }, argv: ["--out", join(out, "model"), "--case", "queue-retries", "--samples", "1"] })
@@ -310,8 +310,9 @@ describe("runMcpEval", () => {
     const found = report.findings.slice(1)
     expect(found.map(finding => [finding.code, finding.tool])).toEqual(expected.diagnostics.toSorted((a, b) => ["info", "warn", "error"].indexOf(b.severity) - ["info", "warn", "error"].indexOf(a.severity)).map(diagnostic => [diagnostic.code, diagnostic.tool]))
     expect(found.every(finding => finding.fix)).toBe(true)
-    expect(size.tokens).toEqual({ total: expected.budget.total + expected.budget.instructions, instructions: expected.budget.instructions, tools: Object.fromEntries(expected.budget.tools.map(tool => [tool.tool, tool.total])) })
+    expect(size.budget).toEqual(expected.budget)
     const summary = await readFile(join(dry, "summary.md"), "utf8")
+    expect(summary).toContain(`is-mcp-ok estimates ${mcpBudgetCost(expected.budget)} Claude tokens for the raw tool list and the server instructions.`)
     expect(summary).toContain(`${found[0]?.code} `)
     expect(summary).toContain("Fix: ")
   })
@@ -376,7 +377,9 @@ describe("runMcpEval", () => {
     baselineTools.delete("toString")
     baselineTools.set("search-docs", size.tools["search-docs"]! + 10)
     baselineTools.set("constructor", 40)
-    await writeFile(baseline, JSON.stringify({ ...size, surface: "0".repeat(64), chars: size.chars + 50 - added, tools: Object.fromEntries(baselineTools) }))
+    const budget = size.budget!
+    const baselineBudget = { ...budget, total: budget.total + 7, tools: budget.tools.map(tool => tool.tool === "search-docs" ? { ...tool, total: tool.total + 7 } : tool) }
+    await writeFile(baseline, JSON.stringify({ ...size, surface: "0".repeat(64), chars: size.chars + 50 - added, tools: Object.fromEntries(baselineTools), budget: baselineBudget }))
     const dry = join(out, "dry")
     const dryModel = docsModel()
     const report = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: { mock: dryModel }, argv: ["--dry-run", "--baseline", baseline, "--out", dry] })
@@ -388,6 +391,11 @@ describe("runMcpEval", () => {
     expect(summary).toContain(`| \`search-docs\` | ${size.tools["search-docs"]} | -10 |`)
     expect(summary).toContain(`| \`toString\` | ${added} | new |`)
     expect(summary).toContain("| `constructor` | removed | -40 |")
+    expect(summary).toContain(`is-mcp-ok estimates ${mcpBudgetCost(budget)} Claude tokens for the raw tool list and the server instructions (-7 against the baseline).`)
+
+    await writeFile(baseline, JSON.stringify({ ...size, budget: undefined }))
+    await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: {}, argv: ["--dry-run", "--baseline", baseline, "--out", dry] })
+    expect(await readFile(join(dry, "summary.md"), "utf8")).toContain(`is-mcp-ok estimates ${mcpBudgetCost(budget)} Claude tokens for the raw tool list and the server instructions.`)
   })
 
   it("reads a version 1 run written before sample timing", async () => {
