@@ -113,7 +113,6 @@ it.each([
     await materializeWorkspaceSources(definition, store)
     const source = normalizeWorkspaceSources(definition.sources)[0]!
     if (legacy) {
-      // Reproduce a restart from the pre-sidecar snapshot format.
       const snapshotKey = sourceSnapshotMetaKey(definition.name, source.key)
       const snapshot = await store.getMeta!(snapshotKey) as Record<string, unknown>
       const configHash = await sha256({
@@ -264,7 +263,6 @@ it.each([3600, 0])("restores legacy materialization ownership with cache maxAge 
     await materializeWorkspaceSources(definition, store)
     expect(getItem).toHaveBeenCalledTimes(1)
 
-    // Reproduce the pre-sidecar snapshot format and its metadata-free files.
     const source = normalizeWorkspaceSources(definition.sources)[0]!
     const configHash = await sha256({
       cache: source.cache, key: source.key, materialize: source.materialize,
@@ -318,7 +316,6 @@ it.each([3600, 0])("converges scoped legacy materialization ownership with cache
     await materializeWorkspaceSources(definition, store)
     expect(getItem).toHaveBeenCalledTimes(2)
 
-    // Reproduce the pre-sidecar snapshot format and its metadata-free files.
     const source = normalizeWorkspaceSources(definition.sources)[0]!
     const configHash = await sha256({
       cache: source.cache, key: source.key, materialize: source.materialize,
@@ -391,7 +388,6 @@ it.each(["enumeration", "item"])("preserves unowned legacy files after failed %s
     const snapshot = await store.getMeta!(snapshotKey) as Record<string, unknown>
     await store.setMeta!(snapshotKey, { ...snapshot, configHash })
     await rm(join(root, ".vitehub/file-metadata"), { recursive: true })
-    // Legacy files predate both inline metadata and the durable ownership index.
     for (const path of keys) await store.setMeta!(`workspace-file-owner:${encodeURIComponent(path)}`, undefined)
     unavailable = true
     for (let attempt = 0; attempt < 2; attempt++) {

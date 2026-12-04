@@ -2,20 +2,12 @@
 import { docsHasRail } from "#docs/navigation"
 
 defineProps<{
-  /** Shows the page panel next to the rail. Outside a section the panel lists every product. */
   panel: boolean
-  /** Shows the rail labels, for the mobile menu where touch has no hover to expand the rail. */
   labeled?: boolean
-  /** Shows the brand, search, and the links row, for wide screens, which have no site header beside the sidebar. */
   head?: boolean
-  /**
-   * On a page with a collapsible sidebar, shows the button that opens or collapses it. Collapsed, a site with the rail
-   * shows the rail alone and a site without it shows a strip. `panel` is then false.
-   */
   collapsible?: boolean
 }>()
 
-// A small site has no rail. The panel lists every section with its pages.
 const config = useDocsConfig()
 const rail = docsHasRail(useDocsManifest(), config.icons, config.groups, config)
 </script>

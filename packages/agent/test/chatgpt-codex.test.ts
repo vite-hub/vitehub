@@ -85,7 +85,6 @@ realCodex("runs a Capability and shell through real Codex without exposing the a
   expect(isolatedHome).toContain("vitehub-provider-launch-")
   expect(isolatedHome).not.toBe(join(test.root, "codex-home"))
   await expect(readdir(isolatedHome!)).rejects.toMatchObject({ code: "ENOENT" })
-  // The native shell gets an empty variable, not a redacted leaked value.
   expect(/VITEHUB_CHATGPT_ACCESS_TOKEN=(?:\\)+n/.test(transcript)).toBe(true)
   expect(transcript).not.toMatch(/test-access-|test-refresh-/)
   expect(JSON.stringify(result)).not.toMatch(/test-access-|test-refresh-/)

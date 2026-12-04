@@ -2,7 +2,6 @@ import { extname } from "node:path"
 
 /** Select the same Sources as Comark's hub before it can return a cached artifact or index result. */
 export function createContentReadScope(knownNames: readonly string[], basePath: string) {
-  // Undefined means all Sources; an empty selection means none. Comark treats an empty name filter as all.
   function names(selected?: string | readonly string[]): readonly string[] | undefined {
     const list = typeof selected === "string" ? [selected] : selected
     if (!list?.length) return undefined
@@ -11,7 +10,6 @@ export function createContentReadScope(knownNames: readonly string[], basePath: 
 
   function key(path: string): readonly string[] | undefined {
     const first = path.replace(/^\/+/, "").split("/")[0]!
-    // Only an instance-prefixed file key takes Comark's fast path; public paths need every manifest.
     return knownNames.includes(first) && extname(path) ? [first] : undefined
   }
 
@@ -44,11 +42,9 @@ export function createContentReadScope(knownNames: readonly string[], basePath: 
         return typeof source === "string" ? names(source) : []
       }
       catch {
-        // Let Comark report malformed routes without loading any Source.
         return []
       }
     }
-    // Navigation and custom plugin routes can read across Sources.
     return undefined
   }
 

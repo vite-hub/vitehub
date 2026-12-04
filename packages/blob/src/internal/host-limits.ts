@@ -1,10 +1,7 @@
 import type { BlobDriverAdapter } from "../types.ts"
 import { blobErrors } from "../error-diagnostics.ts"
 
-// Cloudflare documents the object key length at https://developers.cloudflare.com/r2/platform/limits/.
 const r2KeyBytes = 1024
-// Vercel documents the request body limit of a Function at https://vercel.com/docs/functions/limitations.
-// It names 4.5 MB, so the dev server counts 4,500,000 bytes.
 export const vercelFunctionRequestBodyBytes = 4_500_000
 
 const requestBodyLimitKey = Symbol.for("vitehub.blob.request-body-limit")
@@ -25,10 +22,8 @@ export function getBlobRequestBodyLimit(): number | undefined {
 const encoder = /*#__PURE__*/ new TextEncoder()
 
 function assertR2Key(pathname: string): string {
-  // A UTF-16 code unit is at most 3 UTF-8 bytes, so a short pathname cannot exceed the limit.
   if (pathname.length * 3 <= r2KeyBytes) return pathname
   const bytes = encoder.encode(pathname).byteLength
-  // `blobResult()` returns this Result error unchanged.
   if (bytes > r2KeyBytes) throw blobErrors.BLOB_PATHNAME_TOO_LONG({ bytes, limit: r2KeyBytes })
   return pathname
 }

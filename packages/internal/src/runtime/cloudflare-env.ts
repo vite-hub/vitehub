@@ -25,10 +25,6 @@ const activeEnvStorage = (runtimeGlobal[activeEnvStorageKey] ||= new AsyncLocalS
 
 const globalEnvProbe = Symbol("vitehub.cloudflare.global-env-probe")
 
-/**
- * Under the Nitro Cloudflare dev server, `cloudflare:workers` exports unenv's env proxy, which reads every key from
- * `globalThis.__env__`. Storing that proxy in `__env__` makes it read itself, and the next read overflows the stack.
- */
 function readsGlobalEnv(env: CloudflareWorkerEnv): boolean {
   const scope = globalThis as { __env__?: CloudflareWorkerEnv }
   const owned = Object.hasOwn(scope, "__env__")
@@ -48,14 +44,12 @@ function readsGlobalEnv(env: CloudflareWorkerEnv): boolean {
 
 export function setActiveCloudflareEnv(env: CloudflareWorkerEnv | undefined): void {
   setInstalledCloudflareEnv(env)
-  // Keep the host's bindings in `__env__` when env is a view of `__env__` itself.
   if (!env || !readsGlobalEnv(env)) (globalThis as { __env__?: CloudflareWorkerEnv }).__env__ = env
   try {
     activeEnvStorage.enterWith({ env })
   }
   catch {
     // Cloudflare Workers validates Node builtins but does not implement enterWith().
-    // The request-scoped wrapper still uses AsyncLocalStorage.run() where available.
   }
 }
 

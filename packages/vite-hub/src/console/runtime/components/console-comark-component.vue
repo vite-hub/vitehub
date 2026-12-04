@@ -9,14 +9,6 @@ import type { PropType } from "vue";
 import type { ConsoleDocumentComponent } from "../definitions";
 import Icon from "./console-icon.vue";
 
-/**
- * A Comark component in the body editor, such as `::alert{type="info"}`. Block components show their tag and props in
- * a header above editable Markdown; inline ones show as a labeled chip. The site renders them with its own components,
- * so the editor shows structure, not the final look. `image` and `file` props pick from the Media picker of the section,
- * as `image()` and `file()` fields do, and store the served URL of the file, or its pathname when the store is not served.
- */
-// Runtime props: a type-only `NodeViewProps` needs the SFC compiler to read @tiptap/vue-3 from disk, and the Vite+ dev
-// server gives the compiler no file system.
 const props = defineProps({ ...nodeViewProps, definition: { type: Object as PropType<ConsoleDocumentComponent>, required: true } });
 
 const entries = computed(() => Object.entries(props.definition.props).map(([name, prop]) => {

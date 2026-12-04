@@ -1,8 +1,3 @@
-/**
- * The projects that the Console page opens: the app of an embedded page, or the projects of the team that an `account`
- * Console reads from its server. The page keeps them in memory.
- */
-
 /** The storage key of the project list. */
 export const consoleProjectsStorageKey = "vitehub-console:projects"
 
@@ -45,7 +40,6 @@ const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"])
 export function normalizeProjectUrl(input: string): { target: ConsoleProjectTarget } | { error: string } {
   const value = input.trim()
   if (!value) return { error: "Enter the URL of the app, such as https://app.example.com." }
-  // The URL parser accepts a space in a host and encodes it, so `my app` would become the host `my%20app`.
   if (/\s/.test(value)) return { error: `“${value}” is not a URL. Enter the URL of the app, such as https://app.example.com.` }
   const host = value.split(/[/?#]/, 1)[0]!.replace(/:\d+$/, "")
   const withScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(value) ? value : `${loopbackHosts.has(host) ? "http" : "https"}://${value}`
@@ -58,7 +52,6 @@ export function normalizeProjectUrl(input: string): { target: ConsoleProjectTarg
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") return { error: "Use an https:// URL, such as https://app.example.com." }
   if (url.username || url.password) return { error: "Remove the user name and password from the URL." }
-  // Only a whole `/_vitehub` segment starts the Console, so a mount such as `/_vitehub-app` stays.
   const mount = url.pathname.search(/\/_vitehub(?=\/|$)/)
   const path = mount === -1 ? url.pathname : url.pathname.slice(0, mount)
   const base = path.replace(/\/+$/, "")
@@ -110,7 +103,6 @@ function parseStoredProjects(raw: string | null): StoredProjects {
 }
 
 function newProjectId(): string {
-  // Unlike randomUUID(), getRandomValues() is available on an HTTP page.
   return Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("")
 }
 

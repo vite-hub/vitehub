@@ -1,5 +1,3 @@
-// The hooks that the Nuxt plugin installs for the Vue composables. Its own module, so the plugin sets them without
-// loading the composables: a page that uses no Auth composable and no Auth page guard does not download them.
 import type { AbilityErrorData } from "./ability-error.ts"
 
 /** The members of the Nuxt app that the composables read. */

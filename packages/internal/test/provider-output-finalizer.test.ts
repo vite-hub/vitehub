@@ -32,8 +32,6 @@ type BundledProviderOutput = Pick<typeof import("../src/build/deployment-output.
 const tempDirs: string[] = []
 const execFileAsync = promisify(execFile)
 
-// Owner packages bundle @vite-hub/internal and keep npm packages external. Since #2567 the provider output sources
-// import `vite`, so test bundles import npm packages from this package's node_modules.
 const externalPackages: Rolldown.Plugin = {
   name: "external-packages",
   resolveId(source) {

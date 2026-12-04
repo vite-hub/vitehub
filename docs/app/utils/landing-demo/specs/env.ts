@@ -8,11 +8,11 @@ const spec: CodeResultSpec = {
   "files": [
     {
       "path": "server/api/issues.get.ts",
-      "code": "import { defineEventHandler } from 'h3'\nimport { useServerEnv } from 'vite-hub/env'\n\nexport default defineEventHandler(async () => {\n  const { github } = useServerEnv()\n\n  // A secret stays hidden until you unseal it\n  const token = github.token.unseal()\n  const response = await fetch(\n    'https://api.github.com/issues',\n    { headers: { authorization: `Bearer ${token}` } },\n  )\n  return response.json()\n})"
+      "code": "import { defineEventHandler } from 'nitro/h3'\nimport { useServerEnv } from 'vite-hub/env'\n\nexport default defineEventHandler(async () => {\n  const { github } = useServerEnv()\n\n  // A secret stays hidden until you unseal it\n  const token = github.token.unseal()\n  const response = await fetch(\n    'https://api.github.com/issues',\n    { headers: { authorization: `Bearer ${token}` } },\n  )\n  return response.json()\n})"
     },
     {
       "path": "server/api/publish.post.ts",
-      "code": "import { defineEventHandler } from 'h3'\nimport { useServerEnv } from 'vite-hub/env'\n\nexport default defineEventHandler(() => {\n  // dryRun is a boolean, not the text \"true\"\n  const { dryRun } = useServerEnv()\n  if (dryRun) return { published: false }\n\n  return { published: true }\n})"
+      "code": "import { defineEventHandler } from 'nitro/h3'\nimport { useServerEnv } from 'vite-hub/env'\n\nexport default defineEventHandler(() => {\n  // dryRun is a boolean, not the text \"true\"\n  const { dryRun } = useServerEnv()\n  if (dryRun) return { published: false }\n\n  return { published: true }\n})"
     }
   ],
   "config": {

@@ -4,8 +4,6 @@ import { defineAsyncComponent, ref, watch } from "vue";
 
 import { consoleSearchRequests } from "../client/sidebar";
 
-// The palette carries the command list, fuzzy search, and the search requests, so it loads when search first opens
-// instead of with every Console page. Props and listeners fall through to it.
 const ConsoleSearchPalette = defineAsyncComponent(() => import("./console-search-palette.vue"));
 
 const open = ref(false);
@@ -16,9 +14,7 @@ function show(): void {
   open.value = true;
 }
 
-// The Search row of the sidebar. While search is open, the palette closes it on ⌘K.
 watch(consoleSearchRequests, show);
-// `/` opens search, as in GitHub and Linear. It does not run while a field has focus.
 useShortcut("/", show, { description: "Search the Console" });
 useShortcut("mod+k", show, { allowInInput: true, description: "Search the Console" });
 </script>

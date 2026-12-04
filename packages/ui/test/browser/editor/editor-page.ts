@@ -1,6 +1,3 @@
-// The editor parts on one page: a `MarkdownEditor` (bubble toolbar, "/" menu, drag handle, always the ui-sdk parts) and
-// an editor whose drag handle opens a block menu, as the Console's does. `nuxt-ui/` mounts the block menu with Nuxt UI's
-// parts, `ui-sdk/` with `uiSdkComponents`; `editor.browser.mjs` drives both the same way. Each editor shows its Markdown in an `<output>`.
 import { EditorContent } from "@tiptap/vue-3";
 import { useComarkEditor } from "comark-ui/editor/vue";
 import { computed, defineComponent, h, provide, ref, shallowRef, type Component } from "vue";
@@ -33,7 +30,6 @@ const BlockMenuEditor = defineComponent({
       return h("div", { class: "fixture" }, [
         h(EditorContent, { class: "vh-markdown-editor-content", editor: current }),
         h(UEditorDragHandle, { editor: current, onNodeChange: (node: { pos: number }) => (block.value = node) }, {
-          // While the menu is open, the handle stays on its block, as the Console's does.
           default: ({ onClick, ui }: { onClick: () => void, ui: { handle: () => string } }) => h(UDropdownMenu, {
             items,
             "onUpdate:open": (open: boolean) => current.chain().setMeta("lockDragHandle", open).run(),

@@ -12,9 +12,6 @@ import { collectViteHubCliContribution } from "../src/cli.ts"
 const execFileAsync = promisify(execFile)
 const playgroundDir = resolve(import.meta.dirname, "../../../playground/vite")
 const repoRoot = resolve(playgroundDir, "../..")
-// The repository pins its own Vite+. A global `vp` of another version fails
-// `vp pack` after it has emptied `dist/`.
-// Launch its Node entry directly so Windows needs no shell for a .cmd shim.
 const vp = join(repoRoot, "node_modules", "vite-plus", "bin", "vp")
 const workspacePackages = ["runtime", "shell", "source", "sandbox", "workspace", "agent", "auth", "blob", "cli", "database", "env", "kv", "queue", "schedule", "workflow"] as const
 const tempDirs: string[] = []
@@ -34,8 +31,6 @@ async function createWorkspaceTempDir(prefix: string) {
   }
   const rootDir = await mkdtemp(join(baseDir, prefix))
   tempDirs.push(rootDir)
-  // Provider output keeps a copy of the app's source root: the nearest folder with .git or pnpm-workspace.yaml.
-  // Without this file, every build copies the whole repository.
   await writeFile(join(rootDir, "pnpm-workspace.yaml"), "packages: []\n")
   return rootDir
 }
@@ -110,8 +105,6 @@ async function withEnv<T>(env: Record<string, string>, callback: () => Promise<T
   }
 }
 
-// Sends one Vercel Queue v2beta delivery (binary mode, payload in the body) to a built consumer
-// function in a child process, and returns the marker stages that the consumer reported back.
 async function deliverVercelQueueMessage(consumerFile: string, topic: string, consumer: string, marker: string): Promise<string[]> {
   const script = `
 import { createServer } from "node:http"
@@ -150,7 +143,6 @@ await Promise.race([response, delivery.promise])
 console.log(JSON.stringify(markers))
 process.exit(0)
 `
-  // Verify the handler's marker without waiting for the SDK to acknowledge the message with Vercel.
   const { stdout } = await execFileAsync(process.execPath, ["--input-type=module", "-e", script], {
     env: { ...process.env, CONSUMER_FILE: consumerFile, QUEUE_CONSUMER: consumer, QUEUE_MARKER: marker, QUEUE_TOPIC: topic, VERCEL_REGION: "iad1" },
     maxBuffer: execMaxBuffer,
@@ -163,7 +155,6 @@ afterAll(async () => {
   await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
-// One run builds each package of the shared dependency graph once.
 beforeAll(async () => {
   await execFileAsync(process.execPath, [vp, "run", "--cache", ...workspacePackages.flatMap(name => ["--filter", `@vite-hub/${name}...`]), "build"], {
     cwd: repoRoot,

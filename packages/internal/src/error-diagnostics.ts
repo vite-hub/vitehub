@@ -4,8 +4,6 @@ const dynamicError = {
   why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
 }
 
-// Each code identifies one ViteHub failure site. Keep published codes stable.
-// Retired codes. Do not reuse them: INTERNAL_B0002 to INTERNAL_B0014, INTERNAL_B0023, INTERNAL_B0024, INTERNAL_B0030, INTERNAL_B0033, INTERNAL_B0034, INTERNAL_B0036 to INTERNAL_B0038, INTERNAL_B0041, INTERNAL_B0042, INTERNAL_B0044, INTERNAL_B0045, and INTERNAL_R0003.
 export const internalErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/development/diagnostics",
   codes: {

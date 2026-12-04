@@ -41,7 +41,6 @@ describe("primitive rail", () => {
     expect(kv?.querySelector("svg")?.getAttribute("data-icon")).toBe("kv");
     expect(kv?.querySelector(".vh-primitive-rail__label")?.textContent).toBe("KV");
     expect(root.querySelector('a[href="/docs/queue"]')?.getAttribute("aria-label")).toBe("Queue");
-    // A plain item is a button that does not submit a surrounding form, and its slot replaces the icon.
     const retry = root.querySelector('button[aria-label="Retry"]');
     expect(retry?.getAttribute("type")).toBe("button");
     expect(retry?.querySelector("i")?.textContent).toBe("retry");

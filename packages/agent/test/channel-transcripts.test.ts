@@ -1,7 +1,8 @@
 import type { Adapter, Thread } from "chat"
 import { describe, expect, it, vi } from "vitest"
 
-import { postChatErrorFallback, recordTranscriptsOfThread } from "../src/server/routes.ts"
+import { postChatErrorFallback } from "../src/server/chat-delivery.ts"
+import { recordTranscriptsOfThread } from "../src/server/chat-transcripts.ts"
 
 describe("thread transcript ownership", () => {
   it("accepts an on-time fallback when recording takes past the delivery deadline", async () => {
@@ -47,7 +48,7 @@ describe("thread transcript ownership", () => {
       postMessage: async () => ({ id: "sent" }),
       editMessage: async () => ({ id: "edited" }),
       stream: async (_threadId: string, chunks: AsyncIterable<unknown>) => {
-        for await (const _chunk of chunks) { /* Consume the adapter's stream. */ }
+        for await (const _chunk of chunks) {  }
         return { id: "streamed" }
       },
     }

@@ -117,8 +117,6 @@ export function url<TResponse = unknown, TOutput = TResponse>(input: FetchSource
 
 function createFetchSource<TResponse = unknown, TOutput = TResponse>(options: FetchSourceOptions<TResponse, TOutput>): WorkspaceSource {
   const callbackReceiver = options
-  // Runtime options are part of the public Source configuration contract and
-  // must not be inherited from an options object's prototype.
   options = normalizeFetchSourceOptions(options)
   const responseType = normalizePublicResponseType(options.responseType || "json")
   const method = normalizeMethod(options.method)
@@ -208,9 +206,6 @@ function normalizeFetchSourceOptions<TResponse, TOutput>(options: FetchSourceOpt
       Object.defineProperty(normalized, key, descriptor)
       continue
     }
-    // Forward accessors to the caller's options object. Defining the original
-    // accessor on `normalized` would change its `this` receiver, while
-    // evaluating it here would change its lazy and repeated-read behavior.
     Object.defineProperty(normalized, key, {
       configurable: descriptor.configurable,
       enumerable: descriptor.enumerable,

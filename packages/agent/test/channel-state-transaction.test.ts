@@ -71,7 +71,6 @@ function createAgent(hooks: Hooks, prefix: { channelState?: string }, run: (cont
     triggers: {
       webhook: defineChannelTrigger({
         tasks: {
-          // A queued task pulls, as a provider that announces changes without sending them does.
           puller: { run: async (context) => { await pullLog(context, hooks) } },
         },
         async invoke(context, { payload }: { payload: Payload }) {
@@ -285,7 +284,6 @@ describe("queued dispatch with order", () => {
     expect(await state.get(orderKey("o1"))).toBe(4)
     expect(await state.get(channelKey("record:o1"))).toEqual({ last: 4, text: "o4" })
 
-    // A new handler, queue and State connection on the same database.
     ;({ post, state } = open())
     const replay = await json(await post({ items: [item(4, "replay"), item(3, "replay"), item(5)], kind: "dispatch" }))
     expect(outcomes(replay)).toEqual(["skipped:stale", "skipped:stale", "queued:"])
@@ -296,7 +294,6 @@ describe("queued dispatch with order", () => {
     expect(await state.get(orderKey("o1"))).toBe(5)
     expect(outcomes(await json(await post({ items: [item(6)], kind: "dispatch" })))).toEqual(["queued:"])
 
-    // The deliveries of one record run one at a time.
     await vi.waitFor(() => expect(runIds.toSorted()).toEqual(["record:o1:1", "record:o1:2", "record:o1:4", "record:o1:5", "record:o1:6"]), { timeout: 15_000 })
   }, 20_000)
 
@@ -323,7 +320,6 @@ describe("context.pull()", () => {
 
     hooks.failSeq = 4
     expect((await post({ kind: "pull" })).status).toBe(500)
-    // Page [1, 2] is saved. Page [3, 4] fails on 4: item 3 is admitted, the cursor stays 3.
     expect(await state.get(channelKey("log-cursor"))).toBe(3)
     expect(hooks.fetches).toEqual([1, 3])
 
@@ -331,7 +327,6 @@ describe("context.pull()", () => {
     hooks.fetches = []
     const result = await json(await post({ kind: "pull" }))
     expect(hooks.fetches).toEqual([3, 5, 7])
-    // Item 3 was admitted before, so its order version is stale now.
     expect(result).toEqual({ cursor: 8, pages: 3, queued: 4, skipped: 1 })
     expect(await state.get(channelKey("log-cursor"))).toBe(8)
   })

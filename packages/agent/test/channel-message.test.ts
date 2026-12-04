@@ -13,7 +13,6 @@ function runtimeContext(traceLog = createTraceEventLog()): AgentRuntimeContext {
   return { memo: vi.fn(), runtime: "unknown" as const, traceLog, waitUntil: vi.fn() } as AgentRuntimeContext
 }
 
-/** Records Invocations like the Console: metadata only, plus Channel delivery content. */
 function consoleInvocations() {
   return defineAgentInvocations({ metadataContent: ["channel.effect.content"], store: createMemoryAgentInvocationStore() })
 }

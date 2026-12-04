@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm"
-import { defineEventHandler, getRouterParam } from "h3"
+import { defineEventHandler, getRouterParam } from "nitro/h3"
 import { useDatabase } from "vite-hub/database"
 
 import { repositories } from "../../../databases/default"

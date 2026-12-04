@@ -364,7 +364,6 @@ const babysitterIntake = channelAdapter("babysitter-github", {
         provider: "github",
         signature: "github",
         secretHeader: "x-hub-signature-256",
-        // A missing secret fails closed: unsigned deliveries must never reach the inbox.
         secret: async (context) => {
           const secret = plainSecret(await channelEnvValue("github", "webhookSecret", context));
           if (!secret) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_ENV_MISSING({ variables: ["VITEHUB_GITHUB_WEBHOOK_SECRET"] });
@@ -385,7 +384,6 @@ const babysitterIntake = channelAdapter("babysitter-github", {
   },
 });
 
-/** A repair workflow. Connections, provider settings and host resources stay in the application. */
 type BabysitterDefinition = AgentDefinition<
   AgentRuntimeConfig,
   unknown,
@@ -433,12 +431,9 @@ function validAuthorAssociationRules(rules: unknown): boolean {
   return [rules.allow, rules.deny].every(list => list === undefined || (Array.isArray(list) && list.every(value => (githubAuthorAssociations as readonly unknown[]).includes(value))));
 }
 
-/** Deployment preview bots. They post status panels that they edit in place, never review findings. */
 const previewBots = ["pkg-pr-new[bot]", "vercel[bot]", "cloudflare-workers-and-pages[bot]", "netlify[bot]"];
 
-/** Authors that a filter without `author` or `authorAssociation` rules selects: people with write access. */
 const defaultAuthorAssociations = ["OWNER", "MEMBER", "COLLABORATOR"];
-/** The label that pauses a PR when neither `lifecycle.labels` nor `filter.labels` is configured. */
 const defaultSkipLabel = "babysitter:skip";
 
 /**
@@ -590,13 +585,11 @@ export const babysitter: BabysitterAgent = defineAgent({
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "filter.authorAssociation", expected: `{ allow, deny } lists of ${githubAuthorAssociations.join(", ")}` });
     }
     resolveBabysitterLifecycleFilter(filter, lifecycle);
-    // Validate merge settings when the Agent is defined, not on the first PR.
     if (resolveBabysitterMerge(merge).mode !== "direct" && repairStackChildren) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_STACK_REPAIR_NEEDS_DIRECT_MERGE();
     }
     const definition = defineAgent({
       description: "Repair selected pull requests and wait for their checks and reviews.",
-      // Signed GitHub deliveries feed the PR inbox. They never start the Agent directly.
       channels: { github: babysitterIntake },
       driver: (driver === "codex" ? codexDriver : claudeCodeDriver)({
         permissions: "allow-edits-unattended",

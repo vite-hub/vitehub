@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
+import { existsSync, readdirSync, statSync } from "node:fs"
 import { relative } from "node:path"
 
 import { normalize, resolve } from "pathe"
@@ -17,7 +17,8 @@ import {
   resolveDefinitionScanRoots,
   sortDefinitions,
 } from "@vite-hub/internal/definition-catalog"
-import { maskLiterals, scanModule } from "@vite-hub/internal/build/scan-module"
+import { maskLiterals, scanModuleText } from "@vite-hub/internal/build/scan-module"
+import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
 
 import type { DiscoveredWorkflowDefinition } from "./types.ts"
 
@@ -131,7 +132,7 @@ function resolveAgentReExport(file: string, source: string, masked: string): str
 }
 
 function maskSourceLiterals(source: string, file: string): string {
-  return maskLiterals(scanModule(source, file))
+  return deriveFromSource("masked-literals", file, source, () => maskLiterals(scanModuleText(source, file)))
 }
 
 function isFolderAgentImplementationTarget(file: string): boolean {
@@ -144,7 +145,7 @@ function isFolderAgentImplementationTarget(file: string): boolean {
 function extractAgentRuntime(file: string, seen = new Set<string>()): { masked?: string, raw?: string } | undefined {
   if (seen.has(file)) return undefined
   seen.add(file)
-  const source = readFileSync(file, "utf8")
+  const source = readSourceText(file)
   const masked = maskSourceLiterals(source, file)
   const start = findAgentObjectStart(source, masked)
   if (start === undefined) {
@@ -163,7 +164,6 @@ function extractAgentRuntime(file: string, seen = new Set<string>()): { masked?:
     }
     else if (depth === 1) {
       const previous = masked.slice(0, index).trimEnd().at(-1)
-      // An Agent with `driver: "external"` has no runtime, as `runtime: false`. Another runtime fails in `defineAgent()`.
       if ((previous === "{" || previous === ",") && /^(?:driver|(["'])driver\1)\s*:\s*(["'`])external\2\s*(?:,|})/.test(source.slice(index))) {
         return { masked: "false", raw: "false" }
       }
@@ -204,7 +204,7 @@ function extractAgentWorkflowName(file: string, fallbackName: string): string | 
   if (/^false(?:\s+as\s+const)?$/.test(runtime.masked || "")) return undefined
   const shorthand = /^([A-Za-z_$][\w$]*)$/.exec(runtime.masked || "")?.[1]
   if (shorthand) {
-    const source = readFileSync(file, "utf8")
+    const source = readSourceText(file)
     const masked = maskSourceLiterals(source, file)
     const declaration = new RegExp(`\\b(?:const|let|var)\\s+${shorthand}\\s*(?::(?:=>|[^=])*?)?=\\s*`).exec(masked)
     if (declaration) {
@@ -296,7 +296,7 @@ function discoverFlatServerAgentWorkflowDefinitions(scanDirs: string[], projectR
   const folderAgentFiles = scanDirs.flatMap(scanDir => findFolderAgentFiles(resolve(scanDir, "agents")))
   const folderAgentDirs = new Set(folderAgentFiles.map(file => normalize(resolve(file, ".."))))
   const folderAgentTargets = new Set(folderAgentFiles.flatMap((file) => {
-    const source = readFileSync(file, "utf8")
+    const source = readSourceText(file)
     const target = resolveAgentReExport(file, source, maskSourceLiterals(source, file))
     const relativeTarget = target && normalize(relative(resolve(file, ".."), target))
     return target && relativeTarget && relativeTarget !== ".." && !relativeTarget.startsWith("../") && isFolderAgentImplementationTarget(target)
@@ -345,7 +345,7 @@ function discoverConfiguredServerAgentWorkflowDefinitions(scanDirs: string[]): D
     const agentsDir = resolve(scanDir, "agents")
     const files = findFolderAgentFiles(agentsDir)
     const targets = new Set(files.flatMap((file) => {
-      const source = readFileSync(file, "utf8")
+      const source = readSourceText(file)
       const target = resolveAgentReExport(file, source, maskSourceLiterals(source, file))
       const relativeTarget = target && normalize(relative(resolve(file, ".."), target))
       return target && relativeTarget && relativeTarget !== ".." && !relativeTarget.startsWith("../") ? [normalize(target)] : []

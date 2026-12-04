@@ -16,7 +16,6 @@ export async function readForgePullRequestThreads(provider: GitHubProvider, repo
   const ref = { forge: provider.forge, instance: provider.instance, repo, kind: 'pull_request' as const, number: String(number) }
   const threads: GitHubReviewThread[] = []
   for await (const thread of provider.threads.reviewThreads(ref, { perPage: 100, signal })) {
-    // forges 0.3.1 omits nested pagination. A full page may hide human feedback.
     const comments = thread.comments.length >= 100 || thread.comments.some(comment => !comment.ref)
       ? await readThreadComments(async (query, variables) => {
         const response = await provider.request<unknown>('POST', '/graphql', {
@@ -130,13 +129,10 @@ export async function hydrateSnapshot(inbox: PullRequestInbox, claim: Claim, rea
   const { snapshot: current } = claim
   const readAll = async () => {
     const snapshot = await readSnapshot(read, current.repository, current.number, readThreads, activityAuthors, signal)
-    // CAS keeps an event received while REST requests ran from being overwritten.
     return await inbox.hydrate(claim, { ...snapshot, refresh: false })
   }
   if (!current.hydrated || current.refresh) return await readAll()
   const patch: SnapshotPatch = {}
-  // Pull request webhooks carry no mergeability; GitHub computes it after the event. Webhooks keep
-  // the evidence lists current, so only the pull request itself needs another read.
   if (current.pr?.mergeable === null || current.pr?.mergeable_state === 'unknown') {
     const [raw] = await read(`repos/${current.repository}/pulls/${current.number}`, '.')
     patch.pr = parsePullRequest(raw)
@@ -149,8 +145,6 @@ export async function hydrateSnapshot(inbox: PullRequestInbox, claim: Claim, rea
 }
 
 export async function reconcileOneSnapshot(inbox: PullRequestInbox, read: ReadGitHubSnapshot, now: number = Date.now(), readThreads?: ReadThreads, activityAuthors: readonly string[] = [], signal?: AbortSignal): Promise<void> {
-  // No more than one PR per minute, and no PR more often than every 15 minutes.
-  // The first probe is delayed because bootstrap/claims already hydrate state.
   const globalKey = 'snapshot-reconcile-next'
   const globalNext = await inbox.metaNumber(globalKey)
   signal?.throwIfAborted()
@@ -166,21 +160,15 @@ export async function reconcileOneSnapshot(inbox: PullRequestInbox, read: ReadGi
   await probeSnapshot(inbox, read, s, now, readThreads, activityAuthors, signal)
 }
 
-/** Reads one PR over REST and ingests it as synthetic deliveries, so missed webhooks are recovered. */
 async function probeSnapshot(inbox: PullRequestInbox, read: ReadGitHubSnapshot, s: Snapshot, now: number, readThreads?: ReadThreads, activityAuthors: readonly string[] = [], signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted()
   await inbox.setMeta(`snapshot-probe:${s.repository}:${s.number}`, now + 15 * 60_000, signal)
   const snapshot = await readSnapshot(read, s.repository, s.number, readThreads, activityAuthors, signal)
   signal?.throwIfAborted()
-  // Apply only if no webhook or claim arrived while this targeted probe ran.
-  // New resolution evidence wakes a waiting PR without repeated full queries
-  // in every agent pass.
   if (snapshot.threads) await inbox.refreshThreads(s, snapshot.threads, signal)
   const ingest = async (event: string, payload: GitHubDelivery) => {
     signal?.throwIfAborted()
     const full = { repository: { full_name: s.repository }, ...payload }
-    // Reviews and comments embed the whole PR, whose updated_at and mergeability change with any
-    // activity. Hash only its number and head so an unchanged review keeps its delivery ID.
     const pr = full.pull_request as { number?: number, head?: { sha?: string } } | undefined
     const identity = event === 'pull_request' || !pr ? full : { ...full, pull_request: { number: pr.number, head: pr.head?.sha } }
     const id = `reconcile:${createHash('sha256').update(JSON.stringify([event, identity])).digest('hex')}`
@@ -193,9 +181,6 @@ async function probeSnapshot(inbox: PullRequestInbox, read: ReadGitHubSnapshot, 
   for (const comment of Object.values(snapshot.reviewComments ?? {})) await ingest('pull_request_review_comment', { action: 'edited', pull_request: snapshot.pr, comment })
   for (const check_run of Object.values(snapshot.checks ?? {})) await ingest('check_run', { action: check_run.status, check_run })
   for (const status of Object.values(snapshot.statuses ?? {}) ) await ingest('status', { ...status, sha: snapshot.pr.head?.sha })
-  // Workflow runs and check suites come only from webhooks, and the check runs read above do not
-  // replace them. A lost `workflow_run.completed` keeps a green PR not merge-ready after every
-  // probe. Read again each one that still runs on the current head.
   for (const [key, item] of Object.entries(s.checks)) {
     const kind = key.slice(0, key.indexOf(':'))
     if ((kind !== 'workflow_run' && kind !== 'check_suite') || item.deleted || item.status === 'completed' || item.head_sha !== snapshot.pr.head?.sha) continue
@@ -253,10 +238,6 @@ export function openPullRequestFingerprint(pr: OpenPullRequest): string {
   })).digest('hex')
 }
 
-/**
- * A PR that change detection marked for a REST probe. `settled` means its checks stopped running or it
- * closed, so the probe can wake a merge or a repair. `markedAt` keeps the first mark time for ordering.
- */
 type PendingChange = { fingerprint: string; retryAt: number; settled?: boolean; markedAt?: number }
 const pendingChangeSchema = v.object({ fingerprint: v.string(), retryAt: v.number(), settled: v.optional(v.boolean()), markedAt: v.optional(v.number()) })
 const runningRollup = new Set(['PENDING', 'EXPECTED'])
@@ -266,9 +247,6 @@ export function openPullRequestChecksSettled(pr: OpenPullRequest): boolean {
   const state = pr.commits.nodes[0]?.commit.statusCheckRollup?.state
   return typeof state === 'string' && !runningRollup.has(state)
 }
-// Webhooks can wake the reconciler concurrently. Keep the expensive open-PR
-// snapshot scan single-flight per inbox so each wake cannot reread every large
-// snapshot row before the durable minute gate is observed.
 const changeDetectionInFlight = new WeakMap<PullRequestInbox, { signal?: AbortSignal }>()
 
 /**
@@ -287,10 +265,6 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
   signal?.throwIfAborted()
   await inbox.setMeta('change-detect-next', now + Math.max(60_000, repositories.length * 1_500), signal)
   signal?.throwIfAborted()
-  // The summary query already contains every tracked PR. Reuse it for both
-  // change detection and the closed-PR sweep instead of issuing one SQLite
-  // read per open PR. On a busy inbox this turns an O(open PRs) sequence of
-  // transactions into one indexed read.
   const tracked = await inbox.summary()
   const trackedKeys = new Set(tracked.map(item => `${item.repository}:${item.number}`))
   for (const repository of repositories.map(r => r.toLowerCase())) {
@@ -312,7 +286,6 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
       if (after !== null && (!after || cursors.has(after))) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_GITHUB_CURSOR_INVALID({ kind: 'open pull request' })
       if (after) cursors.add(after)
     } while (after)
-    // Mark changes only after every page succeeded, so a partial list never looks like closed PRs.
     const mark = async (number: number, fingerprint: string, settled: boolean) => {
       signal?.throwIfAborted()
       const key = `snapshot-changed:${repository}:${number}`
@@ -326,28 +299,20 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
       signal?.throwIfAborted()
       const fingerprint = openPullRequestFingerprint(pr)
       const key = `${repository}:${number}`
-      // The summary is a point-in-time snapshot. A delivery can insert a row
-      // while GraphQL is scanning, so confirm only summary misses before
-      // deciding to bootstrap the PR. Existing rows keep the no-read fast path.
       if (trackedKeys.has(key) || await inbox.get(repository, number)) { await mark(number, fingerprint, openPullRequestChecksSettled(pr)); continue }
       signal?.throwIfAborted()
       if (!allowSeed) continue
-      // A PR that no delivery reported yet. Seeding applies the filter; the claim hydrates it over REST.
       const seeded = await inbox.seed(repository, { number, title: pr.title, state: 'open', draft: pr.isDraft, user: pr.author ? { login: pr.author.login } : null,
         author_association: pr.authorAssociation, html_url: pr.url, updated_at: pr.updatedAt, labels: pr.labels.nodes.map(label => label.name),
         head: { sha: pr.headRefOid, ref: pr.headRefName, repo: pr.headRepository ? { full_name: pr.headRepository.nameWithOwner } : null },
         base: { sha: pr.baseRefOid ?? undefined, ref: pr.baseRefName } }, signal)
       signal?.throwIfAborted()
-      // The seed carries no reviews, so an approval that admits the PR needs the probe to read them.
       if (seeded.status === 'terminal' && inbox.admitApproved && pr.latestReviews.nodes.some(review => v.is(approvedReview, review))) await mark(number, fingerprint, openPullRequestChecksSettled(pr))
       else await inbox.setMeta(`change-fingerprint:${repository}:${number}`, fingerprint, signal)
     }
-    // An inbox PR missing from the open list closed or merged.
     for (const item of tracked) if (item.repository === repository && item.status !== 'terminal' && !open.has(item.number)) await mark(item.number, 'closed', true)
     } catch (error) {
       signal?.throwIfAborted()
-      // A repository failure must not prevent detection for later repositories.
-      // The next interval retries this repository; partial pages are never marked.
       onError?.(repository, error)
     }
   }
@@ -380,7 +345,6 @@ export async function probeChangedSnapshots(inbox: PullRequestInbox, read: ReadG
     const s = await inbox.get(repository, Number(number))
     signal?.throwIfAborted()
     if (!s) { await inbox.deleteMeta(key, signal); continue }
-    // A failed probe retries later, not on every reconcile tick.
     await inbox.setMeta(key, { ...pending, retryAt: now + 2 * 60_000 } satisfies PendingChange, signal)
     probed++
     if (pending.settled) settled++

@@ -1,5 +1,4 @@
 <script setup lang="ts">
-// Picks the framework of every framework tab on the site, like a click on one of those tabs.
 import { frameworks } from "~/utils/framework"
 
 const framework = useFramework()

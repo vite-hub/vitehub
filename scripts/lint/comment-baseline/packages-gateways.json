@@ -1,8 +1,5 @@
 {
   "packages/gateways/src/ask-model.ts": 1,
   "packages/gateways/src/definition.ts": 1,
-  "packages/gateways/src/presets.ts": 2,
-  "packages/gateways/test/ai-sdk-openai-chat.test.ts": 1,
-  "packages/gateways/test/ai-sdk.test.ts": 1,
-  "packages/gateways/test/ask.test.ts": 1
+  "packages/gateways/src/presets.ts": 2
 }

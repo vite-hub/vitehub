@@ -8,8 +8,6 @@ import { promisify } from "node:util"
 import { expect, it } from "vitest"
 
 it("renders share images in an app that does not install @takumi-rs/core", async () => {
-  // A pnpm app installs the docs package and its peers, but not the docs dependencies, such as @takumi-rs/core. Link
-  // this package's dependencies into an app outside it, all but that one.
   const packageModules = join(import.meta.dirname, "../node_modules")
   const root = await mkdtemp(join(import.meta.dirname, "../../../.tmp-og-image-renderer-"))
   try {
@@ -35,8 +33,6 @@ it("renders share images in an app that does not install @takumi-rs/core", async
       "try { await build(nuxt) } finally { await nuxt.close() }",
       "",
     ].join("\n"))
-    // `nuxt build` runs from the app root. pnpm gives the test process a NODE_PATH that resolves every installed
-    // package, and an app has none.
     const env = { ...process.env }
     delete env.NODE_PATH
     await promisify(execFile)(process.execPath, [script], { cwd: root, env, maxBuffer: 64 * 1024 * 1024 })

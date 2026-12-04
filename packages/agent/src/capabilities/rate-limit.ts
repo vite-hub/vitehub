@@ -145,7 +145,6 @@ async function resolveIdentity(
   return resolveAutoIdentity(context, trustedIpHeaders)
 }
 
-/** The fallback Invoker of an unidentified caller is shared by every such caller, so `auto` skips it. */
 function resolveAutoIdentity(context: AgentCapabilityRuntimeContext, trustedIpHeaders: string[] | undefined): { source: string, value: string } {
   if (context.invoker.id && context.invoker.kind !== "anonymous") return { source: "invoker", value: invokerIdentity(context.invoker) }
   const run = resolveRunIdentity(context)

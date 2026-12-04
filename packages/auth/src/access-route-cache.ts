@@ -4,11 +4,6 @@ import { cachedMethods, createCachingRouteRuleFinder, type RouteRuleEntry, type 
 
 import type { ResolvedAuthAccessRoute } from "./types.ts"
 
-/**
- * The rou3 pattern of the paths that the access middleware guards for a route. The middleware matches the path
- * literally, so the pattern escapes every character that rou3 reads as syntax. In rou3, `/**` also matches the path
- * itself.
- */
 function accessRoutePattern(route: string, baseURL: string): string {
   const { path, recursive } = resolveAccessRoutePath(route, baseURL)
   const literal = path.replace(/[\\:(){}*?+]/g, "\\$&")
@@ -23,7 +18,6 @@ function accessRoutePattern(route: string, baseURL: string): string {
 export async function assertNoCachedAccessRoutes(routes: readonly ResolvedAuthAccessRoute[], routeRules: RouteRules, baseURL = "/", publicRoutes: readonly string[] = []): Promise<void> {
   const guards = routes.filter(route => !route.method || cachedMethods.includes(route.method.toUpperCase()))
   if (!guards.length || !Object.keys(routeRules).length) return
-  // Nitro mounts every rule below the base URL, also a rule that already starts with it.
   const base = baseURL.replace(/\/$/, "")
   const [findCachingRule, { compareRoutes }] = await Promise.all([createCachingRouteRuleFinder(routeRules, path => `${base}${path}`), import("rou3")])
   const exceptions = publicRoutes.map(route => accessRoutePattern(route, baseURL))
@@ -31,7 +25,6 @@ export async function assertNoCachedAccessRoutes(routes: readonly ResolvedAuthAc
 
   for (const guard of guards) {
     const method = guard.method?.toUpperCase()
-    // H3 runs a GET handler for HEAD, so a GET guard also guards HEAD.
     const cached = findCachingRule(accessRoutePattern(guard.route, baseURL), { exempt: isPublic, ...method && method !== "GET" ? { methods: [method] } : {} })
     if (!cached) continue
     throw authErrorDiagnostics.AUTH_B0002({

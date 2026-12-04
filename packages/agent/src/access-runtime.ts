@@ -57,7 +57,6 @@ export function grantWorkspaceAccessScope(
 ): void {
   const grant = workspaceAccessScope.issue(scope)
   const granted = workspaceAccessScope.verify(grant)
-  // A pre-existing grant may update its own public copy. A first grant must not replace a caller value.
   const overwrite = workspaceAccessScope.attached(context) !== undefined
   context.set("access", {
     workspaceScope: {

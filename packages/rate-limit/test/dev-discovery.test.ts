@@ -61,7 +61,6 @@ async function project() {
   config.logger.error = message => { errors.push(message) }
   const manifest = async (): Promise<unknown> => JSON.parse(await readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8"))
   const update = async (name: string) => {
-    // SAFETY: This plugin implements the callable hook, and this test supplies the fields that it reads.
     const hook = plugin.handleHotUpdate as (context: unknown) => Promise<void>
     await hook({ file: join(root, "server", name), server: { config } })
   }

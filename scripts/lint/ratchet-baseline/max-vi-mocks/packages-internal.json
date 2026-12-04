@@ -1,0 +1,9 @@
+{
+  "packages/internal/test/deployment-output.test.ts": 3,
+  "packages/internal/test/dev-token.test.ts": 1,
+  "packages/internal/test/provider-output-source-tracing.test.ts": 1,
+  "packages/internal/test/provider-output-sources.test.ts": 1,
+  "packages/internal/test/runtime-package-directory.test.ts": 1,
+  "packages/internal/test/sqlite-wasm-retry.test.ts": 1,
+  "packages/internal/test/vercel-hosted-retry.test.ts": 1
+}

@@ -20,7 +20,6 @@ async function freePort(): Promise<number> {
   return address.port;
 }
 
-/** Starts the built server. Resolves with its output when it exits, or with the response of `/api/ping` when it serves. */
 async function startBuiltServer(instances: string, env: Record<string, string> = {}, projectRoot = root): Promise<{ code: number | null; output: string; response?: Response }> {
   const port = await freePort();
   const server = spawn(process.execPath, [join(projectRoot, ".output/server/index.mjs")], {
@@ -124,7 +123,6 @@ it("lets several instances run the Schedule Process Runtime with leases in a Pos
       root: projectRoot,
     });
     await builder.buildApp();
-    // No server listens here: the boot check reads the configuration and does not connect.
     const result = await startBuiltServer("2", { DATABASE_URL: "postgres://vitehub:vitehub@127.0.0.1:1/vitehub" }, projectRoot);
     expect(result.response?.status, result.output).toBe(200);
     expect(await result.response?.json()).toMatchObject({ instances: 2, problems: [], primitives: expect.arrayContaining([

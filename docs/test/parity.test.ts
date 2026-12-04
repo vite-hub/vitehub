@@ -14,7 +14,6 @@ function directory() {
   return path;
 }
 
-// Exercise the CLI with deterministic HTTP and MCP responses, without a docs build or retry delays.
 const preload = `
 const scenario = process.env.PARITY_SCENARIO;
 const delay = globalThis.setTimeout;
@@ -123,7 +122,6 @@ describe("docs site parity", () => {
       expect(run.snapshot.complete).toBe(false);
       expect(run.snapshot.truncated).toBe(true);
       expect(run.snapshot.failures).toBe(0);
-      // MCP list-pages is a discovery request outside the bounded page queue.
       expect(Object.keys(run.snapshot.entries).length).toBeLessThanOrEqual(8);
       expect(run.snapshot.entries["GET /docs/last"]).toBeUndefined();
     }

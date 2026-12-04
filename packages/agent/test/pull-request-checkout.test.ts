@@ -29,7 +29,6 @@ async function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = cleanEn
   return (await execFileAsync("git", args, { cwd, env })).stdout.trim()
 }
 
-/** A GitHub stand-in: `https://github.com/` resolves to local bare repositories through Git URL rewriting. */
 async function githubFixture() {
   const root = await mkdtemp(join(tmpdir(), "vitehub-pr-checkout-"))
   fixtures.push(root)
@@ -50,7 +49,6 @@ async function githubFixture() {
   await git(seed, ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qam", "feature"])
   const headSha = await git(seed, ["rev-parse", "HEAD"])
   await git(seed, ["push", "-q", bare, "main", "feature", "feature:refs/pull/42/head"])
-  // The same shape as createGitHubHost().access().env: Git config through the environment only.
   const env = {
     GIT_CONFIG_COUNT: "1",
     GIT_CONFIG_KEY_0: `url.file://${remotes}/.insteadOf`,
@@ -310,13 +308,10 @@ describe("pull request checkout", () => {
     }
     const env = cleanEnv(fixture.env)
     const checkout = join(fixture.workspace, "vitehub")
-    // Match createGitHubHost(): origin fetches the base, origin pushes the head,
-    // and the local head branch has an explicit push refspec without an upstream.
     await git(fixture.workspace, ["clone", "-q", "--no-checkout", "https://github.com/vite-hub/vitehub.git", "vitehub"], env)
     await git(checkout, ["fetch", "-q", "--no-tags", `https://github.com/${headRepository}.git`, "refs/heads/feature"], env)
     await git(checkout, ["checkout", "-q", "-B", "feature", "FETCH_HEAD"])
     await git(checkout, ["remote", "set-url", "--push", "origin", `https://github.com/${headRepository}.git`])
-    // Source-only and explicit forms must push to the same verified head branch.
     await git(checkout, ["config", "remote.origin.push", refspec])
     expect(await git(checkout, ["config", "branch.feature.remote"]).catch(() => "")).toBe("")
     expect(await git(checkout, ["remote"])).toBe("origin")

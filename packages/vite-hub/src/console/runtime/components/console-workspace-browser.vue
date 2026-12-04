@@ -16,12 +16,7 @@ import "./console-session.css";
 const ConsoleFileTree = defineAsyncComponent(() => import("./console-lazy-views").then(module => module.FileTree));
 const ConsoleFileDiff = defineAsyncComponent(() => import("./console-lazy-views").then(module => module.FileDiff));
 
-/**
- * Browses one Workspace like the session Workspace: its refs and revisions, the file tree, then the open file. A changed
- * file opens as its diff against `main`. `vitehub workspaces files <name>` reads the same data.
- */
 const props = defineProps<{
-  /** Console route of the `workspaces.files` operation. */
   base: string;
   name: string;
 }>();
@@ -53,7 +48,6 @@ type WorkspaceFile = v.InferOutput<typeof fileSchema>;
 type Change = v.InferOutput<typeof changeSchema>;
 type Revision = v.InferOutput<typeof revisionSchema>;
 
-// The ref, revision, and file live in the URL, so a reload or a shared link opens the same view.
 const { file: selectedPath, ref: selectedRef, revision: selectedRevision } = useConsoleQuery({
   file: querySelection(),
   ref: querySelection({ history: "push" }),
@@ -79,7 +73,6 @@ const historyError = ref<unknown>();
 
 const refs = computed(() => [...(descriptor.value?.history?.refs ?? [])].sort((left, right) =>
   Number(right.name === "main") - Number(left.name === "main") || right.head.createdAt.localeCompare(left.head.createdAt)));
-// A Workspace can hold one ref per run, so a long list gets a filter.
 const refFilter = ref("");
 const visibleRefs = computed(() => {
   const query = refFilter.value.trim().toLowerCase();
@@ -191,7 +184,6 @@ async function loadFile(path: string): Promise<void> {
   try {
     const [loaded, before] = await Promise.all([
       read(current.revision),
-      // An added file has no base, so its diff starts from an empty file.
       current.base && change ? change.status === "added" ? Promise.resolve(undefined) : read(current.base.revision) : Promise.resolve(undefined),
     ]);
     if (fileRequest !== controller) return;

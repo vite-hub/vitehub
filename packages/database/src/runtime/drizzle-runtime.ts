@@ -9,9 +9,7 @@ import { shareRuntimeDatabases } from "./use-database.ts"
 
 interface RuntimeDatabaseModule {
   config?: ResolvedDrizzleDatabaseConfig
-  /** Generated Postgres entries create their database client directly. */
   db?: RuntimeDrizzleDatabase<Record<string, unknown>, AnyRelations>
-  /** Every table of the merged schema, with the relations of the Definition, its Nuxt layers, and contributed tables. */
   relations: AnyRelations
   schema: Record<string, unknown>
 }

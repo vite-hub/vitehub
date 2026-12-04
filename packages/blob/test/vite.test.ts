@@ -32,7 +32,6 @@ async function temporaryDirectory(prefix: string) {
 
 const execFileAsync = promisify(execFile)
 const workspaceRoot = resolve(import.meta.dirname, "../../..")
-/** Mount the generated Fetchable route like Nitro: Standard Context first, then middleware, then the route. */
 async function serveRouteRequest(artifactFile: string, routeBase = "", priorCacheControl?: string, baseURL = "", requestBase = routeBase) {
   routeBase = routeBase.replace(/\/+$/, "").replace(/\[([^\]]+)\]/g, ":$1")
   requestBase = requestBase.replace(/\/+$/, "")
@@ -138,7 +137,7 @@ describe("hubBlob", () => {
       const sibling = createProviderDeploymentOutputGenerationState()
       const catalog = useProviderOutputCatalog(resolvedConfig)
       sibling.capture(context, catalog)
-      // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- SAFETY: hubBlob owns this callable Vite lifecycle hook in the focused test.
+      // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
       ;(plugin.buildStart as unknown as (this: unknown) => void).call(context)
 
       const generation = sibling.get(context)
@@ -158,7 +157,7 @@ describe("hubBlob", () => {
       const resolvedConfig = { build: { outDir: "dist" }, command: "build", nitro: { preset: "vercel" }, plugins: [{ name: "nitro:main" }], root }
       await (plugin.configResolved as (config: unknown) => void | Promise<void>)(resolvedConfig as never)
       const context = { environment: {} }
-      // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- SAFETY: hubBlob owns this callable Vite lifecycle hook in the focused test.
+      // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
       ;(plugin.buildStart as unknown as (this: unknown) => void).call(context)
 
       expect(getProviderRuntimeModule(useProviderOutputCatalog(resolvedConfig), "blob", "vercel")).toBeUndefined()
@@ -498,7 +497,8 @@ describe("hubBlob", () => {
   it.each(["vercel", "netlify-blobs"] as const)("preserves generated default and named %s stores when Nitro installs its plugin", async (driver) => {
     const root = await temporaryDirectory("vitehub-blob-nitro-replay-")
     try {
-      const store = (name: string) => driver === "netlify-blobs" ? { driver, name } : { driver }
+      vi.stubEnv("ASSETS_BLOB_TOKEN", "assets-token")
+      const store = (name: string) => driver === "netlify-blobs" ? { driver, name } : { driver, ...(name === "assets" ? { token: "assets-token" } : {}) }
       const plugin = hubBlob({ stores: { default: store("default"), assets: store("assets") } })
       await (plugin.configResolved as (config: unknown) => void | Promise<void>)({
         build: { outDir: "dist" },
@@ -533,6 +533,7 @@ describe("hubBlob", () => {
       expect(stdout.trim()).toBe("preserved")
     }
     finally {
+      vi.unstubAllEnvs()
       await rm(root, { force: true, recursive: true })
     }
   })
@@ -625,8 +626,7 @@ describe("hubBlob", () => {
     const plugin = hubBlob({
       stores: {
         default: { binding: "ASSETS", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
-        assets: { binding: "ASSETS", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
-        assetsAlias: { binding: "ASSETS", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
+        media: { binding: "MEDIA", bucketName: "media", driver: "cloudflare" },
       },
     })
     const config = (typeof plugin.config === "function" ? plugin.config : plugin.config!.handler) as unknown as (config: Record<string, unknown>, env: { command: "build" | "serve" }) => unknown
@@ -636,6 +636,7 @@ describe("hubBlob", () => {
     config(userConfig, { command: "build" })
     expect(userConfig).toHaveProperty("nitro.cloudflare.wrangler.r2_buckets", [
       { binding: "ASSETS", bucket_name: "assets", jurisdiction: "eu" },
+      { binding: "MEDIA", bucket_name: "media" },
     ])
     expect(userConfig).toHaveProperty("nitro.handlers", [{
       handler: resolve(root, ".vitehub/nitro/blob/middleware.ts"),
@@ -647,8 +648,7 @@ describe("hubBlob", () => {
       [VITEHUB_FEATURES]: { blob: {
         stores: {
           default: { binding: "ASSETS", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
-          assets: { binding: "ASSETS", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
-          assetsAlias: { binding: "ASSETS", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
+          media: { binding: "MEDIA", bucketName: "media", driver: "cloudflare" },
         },
       } },
       build: { outDir: "dist" },
@@ -670,6 +670,7 @@ describe("hubBlob", () => {
 
     expect(resolved).toHaveProperty("nitro.cloudflare.wrangler.r2_buckets", [
       { binding: "ASSETS", bucket_name: "assets", jurisdiction: "eu", preview_bucket_name: "assets-preview" },
+      { binding: "MEDIA", bucket_name: "media" },
     ])
     expect(resolved).toHaveProperty("nitro.cloudflare.wrangler.routes", ["example.com/*"])
     expect(resolved).toHaveProperty("nitro.cloudflare.wrangler.compatibility_flags", ["custom", "nodejs_compat"])
@@ -734,7 +735,6 @@ describe("hubBlob", () => {
       await (plugin.configResolved as (config: unknown) => Promise<void>)(config)
       const middleware = join(root, ".vitehub/nitro/blob/middleware.ts")
       const nitroEntry = fileURLToPath(import.meta.resolve("nitro"))
-      // The generated middleware imports the Blob runtime state by file path.
       const runtimeState = join(import.meta.dirname, "../dist/runtime/state.js")
       const result = await bundle({
         stdin: {
@@ -758,7 +758,6 @@ describe("hubBlob", () => {
                 ? 'export const env = { source: "module" }'
                 : 'export const state = {}; export function setActiveCloudflareEnv(env) { state.env = env }; export function getRequestCloudflareEnv(event) { return event["~standard"].runtime?.cloudflare?.env }',
             }))
-            // Isolate Nitro's public entry and its H3 contract from unrelated runtime internals.
             build.onResolve({ filter: /^\./ }, args => args.importer === nitroEntry ? { path: args.path, external: true } : undefined)
           },
         }],
@@ -778,7 +777,6 @@ describe("hubBlob", () => {
       const app = new H3({
         onRequest(event) {
           event.context.cloudflare = { env }
-          // The ViteHub Nitro plugin sets Standard Context in the `request` hook, before middleware.
           installStandardContext(event)
           handle(event)
         },
@@ -885,7 +883,6 @@ describe("hubBlob", () => {
       const value = { nitro: { preset: "cloudflare-module" }, build: { outDir: "dist" }, plugins: [{ name: "nitro:main" }], root }
 
       config(value, { command: "serve" })
-      // The Nuxt replay passes the resolved config without `command`.
       await configResolved(value as never)
 
       const nitroPlugin = await readFile(join(root, ".vitehub", "nitro", "blob", "plugin.ts"), "utf8")
@@ -1025,7 +1022,6 @@ describe("hubBlob", () => {
     ["serve", 1],
     ["build", 0],
   ] as const)("registers the signed route once for the local fallback of R2 in %s", async (command, count) => {
-    // The `config` hook and `configResolved` both resolve the dev store. The route stays registered once.
     const plugin = hubBlob()
     const configHook = (typeof plugin.config === "function" ? plugin.config : plugin.config!.handler) as unknown as (config: Record<string, unknown>, env: { command: "build" | "serve" }) => unknown
     const config: Record<string, unknown> & { nitro: { handlers?: Array<{ route?: string }>, preset: string } } = {
@@ -1047,7 +1043,6 @@ describe("hubBlob", () => {
     ["the local fallback of R2", "serve", {}, { preset: "cloudflare_module" }, 1],
     ["a hosted Vercel Blob store", "build", { BLOB_READ_WRITE_TOKEN: "secret-token" }, {}, 0],
   ] as const)("registers the signed route in the Nitro instance for %s in %s", async (_name, command, env, nitroConfig, count) => {
-    // Nitro copies its handlers in its own `config` hook. A later change to the Vite config does not reach its router.
     const { nitro }: { nitro: () => unknown } = await import("nitro/vite" as string)
     const root = await temporaryDirectory("vitehub-blob-signed-nitro-")
     await writeFile(join(root, "package.json"), "{}")
@@ -1264,7 +1259,6 @@ describe("hubBlob", () => {
       expect(invalidPath.status).toBe(400)
       expect(invalidPath.headers.getSetCookie()).toEqual(["a=1; Path=/", "b=2; Path=/"])
 
-      // The router keeps the raw catch-all after the baseURL; `serve()` decodes it once.
       const paths: string[] = []
       Reflect.set(globalThis, "__vitehubBlobHeadPaths", paths)
       const withBase = await serveRouteRequest(artifactFile, serveRoute, undefined, baseURL || "/app", requestRoute)
@@ -1274,7 +1268,6 @@ describe("hubBlob", () => {
       expect(emptyPath.status).toBe(404)
       expect(emptyPath.headers.getSetCookie()).toEqual(["a=1; Path=/", "b=2; Path=/"])
 
-      // Outside Nitro, the route keeps the status and headers of the `serve()` Response.
       const { default: route } = await import(pathToFileURL(artifactFile).href) as { default: { fetch: (request: Request) => Promise<Response> } }
       const direct = await route.fetch(new Request(`http://localhost${requestRoute.replace(/\/+$/, "")}/binary.bin`, { headers: { Range: "bytes=1-2" } }))
       expect(direct.status).toBe(206)
@@ -1331,7 +1324,6 @@ describe("hubBlob", () => {
       target: "node24",
     })
     const artifact = await import(pathToFileURL(artifactFile).href) as { default: { fetch: (request: Request) => Promise<Response> } }
-    // An empty middleware CSP must not replace the Blob sandbox either.
     for (const appPolicy of ["default-src 'self'", ""]) {
       const app = new H3({ onRequest: event => installStandardContext(event) })
       app.use((event) => {
@@ -1353,7 +1345,6 @@ describe("hubBlob", () => {
         expect(response.headers.get("content-security-policy"), `${JSON.stringify(appPolicy)} ${method} ${status}`).toBe(pagePolicy)
         await response.body?.cancel()
       }
-      // A type that runs no script keeps only the app policy.
       const photo = await request("photo.png")
       expect(photo.headers.get("content-security-policy")).toBe(appPolicy)
       await photo.body?.cancel()
@@ -1736,7 +1727,6 @@ describe("hubBlob in vite dev", () => {
         configFile: false,
         logLevel: "silent",
         plugins: [
-          // SAFETY: These private keys carry what the `vitehub()` deployment hook resolves for the owner plugin.
           { name: "app-blob-config", config: () => ({ [VITEHUB_FEATURES]: { blob: { remote } }, [VITEHUB_DEPLOYMENT_HOST]: preset }) as UserConfig },
           plugin,
         ],

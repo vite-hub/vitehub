@@ -58,7 +58,6 @@ export type AgentConnectionClientContext = Pick<AgentCapabilityContext, "agentId
 
 export function useAgentConnectionClient(context: AgentConnectionClientContext, name: string, capability: string, options: { rejectApprovals?: boolean } = {}): AgentConnectionClient {
   const connectionRuntime = agentConnectionsRuntime(context, name, capability)
-  // Static tool inspection does not consume credentials. Mint authority only when a tool runs.
   let client: AgentConnectionClient | undefined
   function getClient(): AgentConnectionClient {
     if (client) return client
@@ -69,7 +68,6 @@ export function useAgentConnectionClient(context: AgentConnectionClientContext, 
     const invocationId = optionalString(context.context?.get(agentInvocationTraceIdContextKey))
     const clientOptions: AgentConnectionClientOptions = {
       ...options,
-      // The host resolves the Agent Definition. Env creates its actor context here, never from a caller value.
       access: agentEnvAccess(identity, invocationId ? { invocationId } : {}),
       ...(invocationId ? { invocationId } : {}),
     }

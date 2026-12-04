@@ -8,7 +8,6 @@ type ComarkPlugin = NonNullable<MarkdownProps["plugins"]>[number];
 /** The tag of a mention chip in a rendered message. */
 export const mentionTag = "comment-mention";
 
-/** A character that may stand before the `@` of a mention: the start of the text, a space, or an opening mark. */
 const mentionLead = /[\s([{"'“]/u;
 
 /** The `@…` at the caret: where its `@` sits and the words after it. Names have spaces, so the query may too. */
@@ -110,7 +109,6 @@ export function mentionPlugin(people: readonly MentionName[]): ComarkPlugin {
         pattern.lastIndex = state.pos;
         const match = pattern.exec(state.src);
         if (!match) return false;
-        // The composer keeps a mention whose name changed case, such as `@ben soto`, so the chip matches it too.
         const typed = match[1]!.toLowerCase();
         const person = known.find((entry) => entry.name.toLowerCase() === typed);
         if (!person) return false;

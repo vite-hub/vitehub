@@ -33,8 +33,6 @@ export async function recoverLocalWorkspaceLocks(options: {
     if (!markerName && !quarantineName) continue
     if (markerName && (!entry.isDirectory() || entry.isSymbolicLink()))
       throw workspaceError(`[vitehub] Expected a real Workspace lock marker directory: ${entry.name}.`)
-    // Rename before recursive removal. This makes an interrupted quarantine discoverable
-    // on the next run and prevents a replacement at the original pathname from being followed.
     const source = join(directory, entry.name)
     if (quarantineName) {
       await rm(source, { recursive: true })

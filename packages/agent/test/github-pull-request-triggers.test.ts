@@ -13,7 +13,6 @@ import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 
 const cleanups: Array<() => Promise<void>> = []
 
-/** The Channel delivery journal events of the delivery with this `x-github-delivery`, without timestamps and IDs. */
 async function journal(state: Awaited<ReturnType<typeof stateFile>>, deliveryId: string) {
   const deliveries = await readAgentChannelDeliveries(state)
   const delivery = deliveries.find(item => item.sourceId === deliveryId)
@@ -167,7 +166,6 @@ describe("GitHub pull request triggers", { timeout: 30_000 }, () => {
     const { agent, calls } = reviewerAgent(() => ignored("sent to T3"))
     const { send } = serve(agent, state)
 
-    // The PR author's own review, a PR by someone else, and a review state the trigger does not list.
     await expect((await send("own", "pull_request_review", review(56, { actor: "onmax" }))).json()).resolves.toMatchObject({ reason: "not_command" })
     await send("other-author", "pull_request_review", review(57, { author: "mona" }))
     await send("dismissed", "pull_request_review", review(58, { state: "dismissed" }))

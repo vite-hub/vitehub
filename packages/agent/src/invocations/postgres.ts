@@ -53,7 +53,6 @@ export function postgresAgentInvocationTables(options: { tablePrefix?: string } 
     observation: text("observation").notNull(),
   }, table => [
     index(`${names.observations}_invocation`).on(table.invocationSequence, table.position),
-    // The generated name is longer than the 63 bytes that Postgres keeps.
     foreignKey({ name: `${names.observations}_invocation_fk`, columns: [table.invocationSequence], foreignColumns: [invocations.sequence] }).onDelete("cascade"),
   ])
   return { invocations, observations }

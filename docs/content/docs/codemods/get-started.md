@@ -6,7 +6,7 @@ navigation.order: 2
 icon: i-lucide-rocket
 ---
 
-In this tutorial, you run the codemods on an app, read the report, and finish the manual follow-ups. At the end, the app uses the current ViteHub API.
+In this tutorial, you run the codemods on an app, read the report, and finish the manual follow-ups. At the end, the app runs on ViteHub.
 
 > [!NOTE] Before you start
 > The codemods run on Node.js 22.12 or newer. The migrated app needs Node.js 24.15 or newer for `vite-hub`, and the report says so when your shell runs an older Node.js. Commit your work first so `git diff` shows every edit the codemods make.
@@ -50,7 +50,7 @@ A codemod that adds `vite-hub/nuxt` needs Nitro 3, which runs on Nuxt 4.7 with t
 Pass a codemod name to run only that one:
 
 ```bash [Terminal]
-npx @vite-hub/codemods define-forms --dry-run
+npx @vite-hub/codemods nuxt-better-auth --dry-run
 ```
 
 Run `npx @vite-hub/codemods --help` to list the codemods.
@@ -64,14 +64,8 @@ pnpm build
 pnpm test
 ```
 
-A ViteHub diagnostic that names a former API, such as `DATABASE_LEGACY_CONFIG_FILE`, also names the codemod that fixes it.
-
 ::card-group
   :::card{title="Move from a Nuxt module" icon="i-lucide-package" to="/docs/codemods/nuxt-modules"}
   What each module codemod moves, and what it leaves for you.
-  :::
-
-  :::card{title="Upgrade ViteHub" icon="i-lucide-arrow-up-circle" to="/docs/codemods/upgrade-vitehub"}
-  The renames and moves of each ViteHub API change.
   :::
 ::

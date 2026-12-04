@@ -74,6 +74,33 @@ docker compose up -d --no-build
 
 Compose publishes the Console on `127.0.0.1:3000`. Set `VITEHUB_CONSOLE_PORT` in `.env` to use another port.
 
+### Upgrade a Console with the old admin columns
+
+When a new image first applies `20261204100915_drop_admin_plugin_columns` to an existing database, startup stops with `DATABASE_MIGRATION_DATA_LOSS` unless you accept the loss. This migration removes the old `role`, `banned`, `ban_reason`, and `ban_expires` fields from users and `impersonated_by` from sessions. It keeps the user and session records. A fresh install does not need this step.
+
+For Compose, pull the image, stop the Console, and copy all of `/data` from the stopped container. Keep the backup private. If the copy fails, do not continue.
+
+```sh
+docker compose pull console &&
+docker compose stop console &&
+mkdir -m 700 console-data-backup &&
+docker compose cp console:/data/. ./console-data-backup
+```
+
+Check that the dropped fields are not needed before you continue. The opt-in allows **all** pending migrations to remove data, so review any other pending migrations first. Add `VITEHUB_DATABASE_ALLOW_DATA_LOSS=1` to `.env`, then run:
+
+```sh
+docker compose up -d --no-build --wait --wait-timeout 120 console
+```
+
+When the Console is healthy, remove `VITEHUB_DATABASE_ALLOW_DATA_LOSS` from `.env` and recreate the container to turn the safety check back on:
+
+```sh
+docker compose up -d --no-build --force-recreate --wait --wait-timeout 120 console
+```
+
+If the upgrade fails, stop the Console and remove the setting before you investigate. If you use `docker run` instead of Compose, follow the same sequence: stop the old container, copy `/data` with `docker cp`, use the setting for the first start only, then recreate the container with the same volume and without the setting.
+
 ## Put it behind TLS
 
 Send your domain to `127.0.0.1:3000` (or the port you set) through a TLS proxy, such as Caddy or nginx. The examples set `VITEHUB_TRUST_PROXY=1`, so the Console trusts `X-Forwarded-Proto` and `X-Forwarded-Host` from the proxy. Configure the proxy to set these headers and keep the Console port private.
@@ -221,7 +248,7 @@ The pod runs as the `node` user, which has id `1000`. `fsGroup` lets it write to
    VITEHUB_CONSOLE_KEY_CONSOLE_3F9A12BC=<public key>
    ```
 
-2. Set that variable on the app's server. Set [`console.url` in your app config](/docs/console/get-started#self-host-the-console) to your Console's HTTPS origin. This enables the app's Console endpoint and directs its links and CLI commands to your Console.
+2. Set that key variable on the app's server. To build the app yourself, set [`console.url` in your app config](/docs/console/get-started#self-host-the-console) to your Console's HTTPS origin. To use a prebuilt image, it must already have been built with `console: true` or a `console` options object to enable `/_vitehub/rpc`. If that build does not set `console.url`, set `VITEHUB_CONSOLE_URL` on the app's server to your Console's HTTPS origin. If the build injects the Hosted Comments loader into prerendered pages, it must set `console.url` at build time.
 3. If the app runs on Node, set `publicUrl` in its ViteHub config to the app's own origin, without a path. If the build does not set `publicUrl`, you can set `VITEHUB_PUBLIC_URL` on the app's host instead. Keep an existing setting if it already matches the origin you link.
 4. Deploy the app, then select **Check connection** in the Console.
 

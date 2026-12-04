@@ -1,6 +1,3 @@
-// The Postgres cases run only with a Postgres server, for example:
-// docker run -d --rm -e POSTGRES_PASSWORD=test -p 54329:5432 postgres:17-alpine
-// VITEHUB_TEST_POSTGRES_URL=postgres://postgres:test@127.0.0.1:54329/postgres vitest run test/cli-sql-drop.test.ts
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
@@ -136,7 +133,6 @@ describe("vitehub database sql", () => {
     expect(missing).toMatchObject({ exitCode: 1, stdout: "" })
     expect(missing.stderr).toContain("DATABASE_SQL_FAILED")
     expect(missing.stderr).toContain("local SQLite app.db, which does not exist. Run `vitehub database migrate` to create it.")
-    // A missing file is not created.
     expect(existsSync(join(project.rootDir, "app.db"))).toBe(false)
 
     await seedSqlite(join(project.rootDir, "app.db"), sqliteSeed)
@@ -226,7 +222,6 @@ describe("vitehub database drop", () => {
     const file = join(project.rootDir, "app.db")
     await seedSqlite(file, sqliteSeed)
 
-    // Vitest has no terminal on stdin, so nothing can confirm.
     const refused = await project.run("drop", [])
     expect(refused.exitCode).toBe(1)
     expect(refused.stderr).toContain("DATABASE_DROP_NOT_CONFIRMED")
@@ -320,7 +315,6 @@ describe("vitehub database sql and drop on PGlite", () => {
     const check = new PGlite(dir)
     try {
       expect((await check.query<{ name: string }>(postgresObjects)).rows.map(row => row.name)).toEqual(["schema public"])
-      // The next migrate can create the same schema, type, and tables again.
       await check.exec(postgresSeed)
     }
     finally {
@@ -386,7 +380,6 @@ describe.skipIf(!postgresUrl)("vitehub database sql and drop on Postgres", () =>
     const url = await createDatabase()
     const seed = postgres(url, { max: 1, onnotice: () => {} })
     await seed.unsafe(postgresSeed).simple()
-    // The table of another role stays: drop only drops what the connecting user owns, like the `auth` tables of Supabase.
     await seed.unsafe([
       "DO $$ BEGIN CREATE ROLE vitehub_other_owner; EXCEPTION WHEN duplicate_object THEN NULL; END $$;",
       "CREATE TABLE public.kept (id integer);",

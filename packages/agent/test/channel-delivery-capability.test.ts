@@ -346,7 +346,7 @@ describe("channelDelivery()", () => {
     })
 
     const stream = await streamAgentInline(agent, { memo: vi.fn(), runtime: "unknown", waitUntil: vi.fn() } as never, { prompt: "Write" })
-    for await (const _event of stream as AsyncIterable<unknown>) { /* drain */ }
+    for await (const _event of stream as AsyncIterable<unknown>) {  }
     expect(run).toHaveBeenCalledTimes(2)
     expect(channel.send).toHaveBeenCalledExactlyOnceWith("Morning brief", { recipient: "user:1" })
   })

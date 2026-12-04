@@ -84,7 +84,6 @@ function isOptionsResolver<TOptions>(value: TOptions | ChannelDeliveryOptionsRes
 
 interface ChannelDeliveryState {
   calls: number
-  /** The first `onDelivered` failure. The send itself succeeded. */
   hookFailure?: { deliveryId: string, dryRun: boolean, error: unknown }
   reminders: number
   sent: number
@@ -144,7 +143,6 @@ export function channelDelivery<TOptions, TMessage = string>(options: ChannelDel
     id: `channel-delivery.${name}`,
     metadata: { channel: options.channel.name, maxCalls, required: options.required === true, tool: name, ...(reminder ? { reminder: { instruction: reminderInstruction, turns: reminderTurns } } : {}) },
     async resolve(context) {
-      // Each invocation resolves its own counters and send options.
       const state: ChannelDeliveryState = { calls: 0, reminders: 0, sent: 0 }
       states.set(context.context, state)
       let sendOptions: TOptions
@@ -160,7 +158,6 @@ export function channelDelivery<TOptions, TMessage = string>(options: ChannelDel
           await options.onDelivered(message, receipt, context)
         }
         catch (error) {
-          // The message was delivered. Keep the receipt for the model and fail the Invocation when it finishes.
           state.hookFailure ??= { deliveryId: receipt.deliveryId, dryRun: receipt.dryRun, error }
         }
       }
@@ -181,7 +178,6 @@ export function channelDelivery<TOptions, TMessage = string>(options: ChannelDel
             const text = options.format ? await options.format(message, context) : message
             if (!text.trim()) throw agentDiagnostics.AGENT_CHANNEL_DELIVERY_FORMAT_EMPTY({ name })
             checkLimit()
-            // Count the attempt before sending. A failed send can still have reached the recipient.
             state.calls++
             if (context.input.get().dryRun === true) {
               const runtimeContext = context.runtimeContext
@@ -231,7 +227,6 @@ export function channelDelivery<TOptions, TMessage = string>(options: ChannelDel
       tool: name,
       next(context: AgentInvocationContextStore) {
         const state = states.get(context)
-        // A failed send may have reached its recipient. Remind only after an omission.
         if (!state || state.calls > 0 || state.reminders >= reminderTurns) return
         state.reminders++
         return { instruction: reminderInstruction, turn: state.reminders, turns: reminderTurns }

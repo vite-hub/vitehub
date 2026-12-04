@@ -7,7 +7,6 @@ import { logFailure } from "@vite-hub/internal/runtime/request-log"
 import { blobError, blobHttpError, blobResult } from "./errors.ts"
 import { createUploadHandler, handleBlobMultipartUpload, handleBlobUpload, validateMultipartParts } from "./upload.ts"
 
-// Generated provider runtime modules import the handlers from this entry.
 export { handleBlobMultipartUpload, handleBlobUpload }
 export { createLazyBlobMedia } from "./media/lazy.ts"
 export { blobStoreMode, readonlyBlobStorage } from "./readonly.ts"
@@ -29,7 +28,6 @@ import { blobSizeToBytes } from "./internal/size.ts"
 import { createBlobMedia } from "./media/records.ts"
 import { resolveBlobImages } from "./media/transformers.ts"
 
-// S3, R2, and Vercel Blob all accept part numbers 1 through 10000.
 const maxPartNumber = 10_000
 
 const blobStorageHealthChecks = new WeakMap<BlobStorage, () => Promise<void>>()
@@ -75,12 +73,10 @@ function unsupportedMultipart(driver: BlobDriverAdapter<unknown>): Error {
 }
 
 
-// Reject the decoded pathname before a driver, filesystem, or URL can resolve it elsewhere.
 function normalizePathname(pathname: string, options?: { prefix?: boolean }): string {
   return assertValidPathname(decodePathname(pathname), options)
 }
 
-// `_vitehub/derived/` holds cached variants and `_vitehub/media/` holds media records and crop replacements.
 const reservedNamespaces = ["derived", "media"]
 
 function resolvedParts(pathname: string): string[] {
@@ -92,38 +88,28 @@ function resolvedParts(pathname: string): string[] {
   return parts
 }
 
-// The fs driver keeps metadata, hashes, and multipart parts under `.vitehub/`. Every driver reserves it, so a store
-// behaves the same on every host.
 function isReservedPath(pathname: string): boolean {
   const [first, second] = resolvedParts(pathname).map(part => part.toLowerCase())
   if (first === ".vitehub") return true
   return first === "_vitehub" && (second === undefined || reservedNamespaces.includes(second))
 }
 
-// No object lives under `.vitehub/`: writes there fail on every driver. `_vitehub/media/` holds crop replacements that
-// an app reads, so it is not in this check.
 function isInternalPath(pathname: string): boolean {
   return resolvedParts(pathname)[0]?.toLowerCase() === ".vitehub"
 }
 
 function assertWritablePath(pathname: string) {
   if (isReservedPath(pathname)) {
-    // An H3 `HTTPError`, so a route that writes a client pathname answers 403, like the Blob operations.
     throw blobHttpError(403, blobErrorDiagnostics.BLOB_R0033({ message: "Blob pathname uses a reserved ViteHub namespace: .vitehub, _vitehub/derived, or _vitehub/media." }))
   }
 }
 
-// `access` was a put() option that only Vercel Blob read. Other drivers dropped it and served the object anyway.
 function assertNoPutAccess(options: object) {
   if (Object.hasOwn(options, "access")) {
     throw blobErrorDiagnostics.BLOB_R0045({ message: "`access` is not a Blob put() option. One object cannot be private on its own: the store and `blob.serve` decide who may read it." })
   }
 }
 
-/**
- * An error response keeps the CORS headers of the `headers` option, so a page on another origin can read its status.
- * The other headers describe the object, such as `Cache-Control`, and stay off.
- */
 function blobErrorResponse(request: Request, options: BlobServeResponseOptions, status: 400 | 404 | 405, error: string, allow?: string): Response {
   const headers = new Headers()
   for (const [name, value] of new Headers(options.headers)) {
@@ -144,7 +130,6 @@ async function hashBlob(body: Blob): Promise<string> {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("")
 }
 
-// One driver call deletes at most this many objects, so a large prefix does not open thousands of requests at once.
 const deleteBatchSize = 100
 
 async function derivedCachePrefix(pathname: string): Promise<string> {
@@ -165,7 +150,6 @@ async function readDerived(cache: Blob | null, fingerprint: string): Promise<Blo
   }
 }
 
-// Expects pathname already normalized via normalizePathname.
 function guessContentType(pathname: string): string {
   const filename = pathname.split("/").pop() || ""
   const dotIndex = filename.lastIndexOf(".")
@@ -211,7 +195,6 @@ export interface BlobStorageOptions {
   url?: (pathname: string) => string | undefined | Promise<string | undefined>
 }
 
-/** Only `vite dev` sets `remote: true` on a store, so the dev server warns once per store that writes change real data. */
 function warnRemoteStore(options: { bucketName?: unknown, driver?: unknown, remote?: unknown } | undefined, store: string): void {
   if (options?.remote !== true) return
   const bucket = typeof options.bucketName === "string" && options.bucketName ? ` ${options.bucketName}` : ""
@@ -244,14 +227,11 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       logCacheFailure("derived-cache-cleanup", "Blob derived cache cleanup failed", error, () => console.error("[vitehub/blob] Derived cache cleanup failed", error))
     }
   }
-  // Lists every object first, then deletes, so a provider cursor never skips keys that a delete moved.
   async function deletePrefix(options: BlobDeletePrefixOptions): Promise<Result<BlobDeletePrefixResult, BlobErrorCode>> {
-    // Check after decoding, so `/` or `%2F` cannot become the empty prefix that matches the whole store.
     const normalizedPrefix = typeof options.prefix === "string" ? normalizePathname(options.prefix, { prefix: true }) : ""
     if (!normalizedPrefix) {
       throw blobHttpError(400, blobErrorDiagnostics.BLOB_R0034({ message: "Blob delete({ prefix }) needs a non-empty prefix. Use list() and delete() to empty a whole store." }))
     }
-    // `_vitehub` alone is reserved as a pathname, but as a prefix it also matches app objects such as `_vitehub-notes.txt`.
     const reservedPrefix = resolvedParts(normalizedPrefix).length > 1 && isReservedPath(normalizedPrefix)
     return blobResult("delete", store, async () => {
       const paths: string[] = []
@@ -287,9 +267,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     derivedPrefix: derivedCachePrefix,
     driver,
     images: resolveBlobImages(options.images),
-    // Media checks empty paths itself, so only reject unsafe segments here.
     normalizePathname: pathname => normalizePathname(pathname, { prefix: true }),
-    // Media writes go through the public operations, so they share path checks and derived-cache cleanup.
     storage: {
       copy: (from, to, copyOptions) => storage.copy(from, to, copyOptions),
       delete: deleteObjects,
@@ -299,7 +277,6 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     store,
     ...(options.url ? { url: options.url } : {}),
   })
-  // A driver without a provider copy: read the object, then write it with its content type and custom metadata.
   async function copyByReading(from: string, to: string) {
     const object = await driver.head(from)
     const body = object && await driver.get(from)
@@ -311,7 +288,6 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     media,
     async copy(from, to, options = {}) {
       const source = normalizePathname(from)
-      // The destination follows the rules of put().
       const target = normalizeBlobPath(normalizePathname(to), {})
       assertWritablePath(target)
       const [error, copied] = await blobResult("copy", store, async (): Promise<BlobObject | "conflict" | null> => {
@@ -350,7 +326,6 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       ))
     },
     delete: deleteObjects,
-    // A `.vitehub/` pathname reads as a missing object, as in `serve()`, on every driver.
     async get(pathname: string) {
       const normalizedPathname = normalizePathname(pathname)
       if (isInternalPath(normalizedPathname)) return [undefined, null]
@@ -383,7 +358,6 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       const [error, object] = await blobResult("put", store, async () => condition
         ? driver.putIf!(normalizedPath, body, { ...putOptions, contentType }, condition)
         : driver.put(normalizedPath, body, { ...putOptions, contentType }))
-      // A driver that finds at write time that it cannot check the condition throws, like the check above.
       if (blobErrorDiagnostics.BLOB_PUT_CONDITION_UNSUPPORTED.is(error?.cause)) throw error.cause
       if (error) return [error, undefined]
       if (!object) {
@@ -414,8 +388,6 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       return blobResult("sign", store, () => driver.sign!(normalizedPathname, { ...options, expiresIn }, { store }))
     },
     async serve(request, pathname, options = {}) {
-      // Like a static file server, answer every other method without reading storage, so a POST to a file URL does
-      // not download the file.
       if (request.method !== "GET" && request.method !== "HEAD") {
         return blobErrorResponse(request, options, 405, `Blob serve() answers GET and HEAD, not ${request.method}.`, "GET, HEAD")
       }
@@ -442,7 +414,6 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       throw blobErrorDiagnostics.BLOB_R0026({ message: "Named Blob stores are only available from the @vite-hub/blob runtime export." })
     },
   }
-  // Expects a pathname that `serve()` decoded and checked.
   async function serveRequest(request: Request, normalizedPath: string, options: BlobServeResponseOptions): Promise<Result<Response, BlobErrorCode>> {
     if (options.variant && !options.transform) {
       const [error, plan] = await blobResult("serve", store, () => media.planVariant(normalizedPath, options.variant!))
@@ -451,7 +422,6 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     }
     return serveObject(request, normalizedPath, options)
   }
-  // Starts from the `headers` option, so the headers that `serve()` sets replace it.
   function responseHeaders(options: BlobServeResponseOptions, normalizedPath: string): Headers {
     const headers = new Headers(options.headers)
     headers.set("Cache-Control", options.cacheControl ?? headers.get("Cache-Control") ?? "private, no-cache")
@@ -459,8 +429,6 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     if (disposition) headers.set("Content-Disposition", disposition)
     return headers
   }
-  // The cache lookup applied Blob's range and `If-None-Match` rules using object metadata. Other headers come from this
-  // request's options, like a response that reads storage.
   function keptResponse(kept: Response, options: BlobServeResponseOptions, normalizedPath: string): Response {
     const headers = responseHeaders(options, normalizedPath)
     const etag = kept.headers.get("etag")
@@ -477,9 +445,6 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     headers.set("X-Content-Type-Options", "nosniff")
     return new Response(kept.body, { headers, status: kept.status })
   }
-  // A stored file can have any type that the uploader sent. Serve a type that a browser opens as a page in a CSP
-  // sandbox, so it cannot run script on the app origin. The sandbox is added to a policy from the `headers` option.
-  // Without a type, for example before a transform runs, the response always gets the sandbox.
   function sandboxActiveContent(headers: Headers, options: BlobServeResponseOptions, contentType?: string) {
     if (contentType !== undefined && !isActiveContentType(contentType)) return
     const policy = new Headers(options.headers).get("Content-Security-Policy")
@@ -488,8 +453,6 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
   async function serveObject(request: Request, normalizedPath: string, options: BlobServeResponseOptions): Promise<Result<Response, BlobErrorCode>> {
     for (let attempt = 0; attempt < 3; attempt++) {
       const [error, payload] = await blobResult("serve", store, async () => {
-        // A driver that streams reads the object, or the requested range of it, with its metadata in one call, and
-        // without holding it in memory. A video and every seek in it cost one read and only the bytes sent.
         if (!options.transform && driver.getStream && request.method === "GET") {
           const requested = parseByteRange(request.headers.get("range"))
           let read = await driver.getStream(normalizedPath, { range: requested })
@@ -503,7 +466,6 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
           const etag = object.httpEtag ? `"${await hashCacheKey([object.httpEtag, object.contentType])}"` : undefined
           const headers = responseHeaders(options, normalizedPath)
           if (etag) headers.set("ETag", etag)
-          // A 304 updates the headers that a cache stored, so it carries the sandbox too.
           sandboxActiveContent(headers, options, contentType)
           if (matchesETag(request.headers.get("if-none-match"), etag)) {
             await read.body.cancel()
@@ -511,7 +473,6 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
           }
           const range = selectByteRange(request, etag, object.size)
           if (requested && !range) {
-            // A stale If-Range: send the whole body of the version just read.
             await read.body.cancel()
             read = await driver.getStream(normalizedPath, { etag: object.httpEtag })
             if (read === false) return false
@@ -567,8 +528,6 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
         if (etag) headers.set("ETag", etag)
         if (!options.transform) sandboxActiveContent(headers, options, meta.contentType || guessContentType(normalizedPath))
         if (["GET", "HEAD"].includes(request.method) && matchesETag(request.headers.get("if-none-match"), etag)) {
-          // A 304 replaces the headers that a cache stored. The transform result type is not known here, so a 304 for a
-          // transform always carries the sandbox. The sandbox does not change how an `<img>` shows an image.
           if (options.transform) sandboxActiveContent(headers, options)
           return notModified(headers)
         }
@@ -616,9 +575,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
                 : currentBody && await hashBlob(currentBody) === sourceVersion
               if (current && current.contentType === meta.contentType && sameVersion) {
                 try {
-                  // Replace stale entries even when a provider forbids overwriting objects.
                   if (cached) await driver.delete([key])
-                  // Keep the version and body in one object. Some drivers reject custom metadata.
                   await driver.put(key, new Blob([
                     JSON.stringify({ fingerprint: etag, key: transform.key, type: derived.type }), "\n", derived,
                   ]), {
@@ -661,7 +618,6 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
         headers.set("Content-Length", String(body.size))
         headers.set("Content-Type", contentType)
         sandboxActiveContent(headers, options, contentType)
-        // A HEAD response has the headers of the GET response and no body.
         return new Response(request.method === "HEAD" ? null : body.stream(), { headers, status })
       })
       if (error) return [error, undefined]

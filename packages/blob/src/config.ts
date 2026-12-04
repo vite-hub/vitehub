@@ -28,6 +28,7 @@ import type {
 import type { BlobImagesOptions } from "./media/types.ts"
 import { blobErrorDiagnostics } from "./error-diagnostics.ts"
 import { DEFAULT_BLOB_SERVE_ROUTE } from "./served.ts"
+import { assertSeparateStoreLocations } from "./store-locations.ts"
 
 export { DEFAULT_BLOB_SERVE_ROUTE }
 
@@ -54,17 +55,10 @@ const S3_COMPATIBLE_OPTIONS = (prefix: string): BlobDriverOptions => ({
 })
 
 interface BlobDriverOptions {
-  /** The string options that are not credentials, by option path. */
   options: readonly string[]
-  /** The credential options, by option path, with an example env variable for the `BLOB_C0019` message. */
   secrets: Record<string, string>
 }
 
-/**
- * The string options of each driver. ViteHub writes the resolved config into the server bundle, so it writes only the
- * options in `options`. Every other string option, also one that the driver types do not have, is a credential. Its
- * value must come from an env variable.
- */
 const BLOB_DRIVER_OPTIONS: Record<BlobStoreConfig["driver"], BlobDriverOptions> = {
   azure: {
     options: ["accountName", "container", "endpoint", "publicBaseUrl"],
@@ -85,10 +79,8 @@ const BLOB_DRIVER_OPTIONS: Record<BlobStoreConfig["driver"], BlobDriverOptions> 
   "vercel": { options: ["access"], secrets: { token: "BLOB_READ_WRITE_TOKEN" } },
 }
 
-/** Options that ViteHub sets itself and that hold no credential. */
 const RESOLVED_STORE_OPTIONS = new Set(["driver", "localFallback", "secretEnv"])
 
-/** The R2 HTTP credentials. The binding does not use them, so the R2 driver reads them only when it needs them. */
 const LAZY_R2_SECRETS = new Set(["accessKeyId", "secretAccessKey"])
 
 function withOptionPath(target: Record<string, unknown>, [key, ...rest]: string[], value: string): Record<string, unknown> {
@@ -97,7 +89,6 @@ function withOptionPath(target: Record<string, unknown>, [key, ...rest]: string[
   return { ...target, [key]: rest.length ? withOptionPath(isPlainObject(current) ? current : {}, rest, value) : value }
 }
 
-/** The string and array options of a store, by option path. ViteHub cannot hide a value in an array, so an array is a credential that fails. */
 function readStringOptions(value: Record<string, unknown>, prefix = ""): Array<[string, unknown]> {
   return Object.entries(value).flatMap(([key, option]): Array<[string, unknown]> => {
     if (!prefix && RESOLVED_STORE_OPTIONS.has(key)) return []
@@ -107,7 +98,6 @@ function readStringOptions(value: Record<string, unknown>, prefix = ""): Array<[
   })
 }
 
-/** A URL with a user name, password, or query, such as an Azure endpoint with a SAS token, holds a credential. */
 function isCredentialUrl(value: string): boolean {
   if (!URL.canParse(value)) return false
   const url = new URL(value)
@@ -116,11 +106,6 @@ function isCredentialUrl(value: string): boolean {
 
 const listFormat = new Intl.ListFormat("en", { type: "conjunction" })
 
-/**
- * Replaces each credential option with the mask and records the env variable that holds its value at build time, so
- * the generated output has no secret. The value must be in exactly one env variable: a literal value fails with
- * `BLOB_C0019`, and a value in more than one variable fails with `BLOB_C0020`.
- */
 function hideConfiguredSecrets(
   store: ResolvedBlobStoreConfig,
   env: Record<string, string | undefined>,
@@ -245,10 +230,6 @@ function resolveCloudflareStore(
   )
 }
 
-/**
- * Vercel Blob sets access on each object, and a public object has a public provider URL. So a store is private unless
- * its config sets `access: "public"` or an `access: "public"` serve route serves it.
- */
 function resolveVercelAccess(
   config: Partial<VercelBlobStoreConfig>,
   served: ResolvedBlobModuleOptions["serve"],
@@ -312,10 +293,8 @@ function resolveMinioStore(
   }
 }
 
-/** The NuxtHub names for an S3 bucket. ViteHub infers an `s3` store when the build has the key, the secret, and the bucket. */
 const NUXTHUB_S3_SECRET_ENV = { "credentials.accessKeyId": "S3_ACCESS_KEY_ID", "credentials.secretAccessKey": "S3_SECRET_ACCESS_KEY" }
 
-/** An `s3` store from NuxtHub's `S3_*` variables. The credentials stay in env: the build output has only their names. */
 function resolveS3EnvStore(env: Record<string, string | undefined>): (S3BlobStoreConfig & ResolvedBlobStoreSecrets) | undefined {
   const bucket = readEnv(env, "S3_BUCKET")
   if (!bucket || !readEnv(env, "S3_ACCESS_KEY_ID") || !readEnv(env, "S3_SECRET_ACCESS_KEY")) return
@@ -336,7 +315,6 @@ export function hasS3BlobEnv(env: Record<string, string | undefined>): boolean {
   return resolveS3EnvStore(env) !== undefined
 }
 
-/** NuxtHub's `s3` driver took the credentials at the top level. ViteHub's takes them in `credentials`. */
 function assertS3CredentialsShape(store: S3BlobStoreConfig, path: string): void {
   for (const option of ["accessKeyId", "secretAccessKey", "sessionToken"]) {
     if (!Object.hasOwn(store, option)) continue
@@ -402,7 +380,6 @@ function assertKnownBlobStoreKeys(store: object, driver: BlobStoreConfig["driver
 
 const moduleOptions = ["images", "serve"]
 
-/** Driver names that ViteHub renamed to the host name. `npx @vite-hub/codemods driver-key` moves them. */
 const renamedBlobDrivers = new Map([["cloudflare-r2", "cloudflare"], ["vercel-blob", "vercel"]])
 
 function normalizeServeHeaders(value: unknown): Record<string, string> | undefined {
@@ -519,6 +496,7 @@ function createResolvedConfig(
   images?: ResolvedBlobModuleOptions["images"],
 ): ResolvedBlobModuleOptions {
   const stores = configuredStores && Object.fromEntries(Object.entries(configuredStores).map(([name, store]) => [name, hideConfiguredSecrets(store, env, `blob.stores.${name}`)]))
+  if (stores) assertSeparateStoreLocations(stores, env, MASKED_BLOB_RUNTIME_VALUE)
   const store = stores?.default ?? hideConfiguredSecrets(configuredStore, env, "blob")
   assertServeStore(serve, stores ? { default: store, ...stores } : { default: store })
   const shared = { ...(serve ? { serve } : {}), ...(images === undefined ? {} : { images }) }
@@ -527,7 +505,6 @@ function createResolvedConfig(
     : { store, ...shared }
 }
 
-/** One store config from options that also carry module-level `serve` and `images`. */
 function withoutModuleOptions(store: BlobStoreConfig): BlobStoreConfig {
   const copy = { ...store }
   Reflect.deleteProperty(copy, "serve")
@@ -541,7 +518,6 @@ function hasStoresConfig(options: BlobOptions | undefined): options is BlobStore
   return isPlainObject((options as { stores?: unknown }).stores)
 }
 
-// `BLOB_STORE_ID` marks a project connected to a store through Vercel OIDC.
 export function hasVercelBlobEnv(env: Record<string, string | undefined>): boolean {
   return Boolean(readEnv(env, "BLOB_STORE_ID", "BLOB_READ_WRITE_TOKEN"))
 }
@@ -551,13 +527,6 @@ function readRemote(value: unknown, path: string): boolean | undefined {
   throw blobErrorDiagnostics.BLOB_C0017({ message: `\`${path}\` must be true or false. Received ${JSON.stringify(value)}.` })
 }
 
-/**
- * Applies the `vite dev` switch between the local `fs` store and a hosted store. A Vercel Blob or S3 store that env or the
- * host preset picks becomes the local `fs` store unless it sets `remote: true`. An R2 store keeps a dev runner's R2
- * binding, which is a local emulation, and uses `fs` on the Node runner without one, also with an explicit `driver`.
- * Netlify Blobs keeps the local sandbox of `netlify dev`. Another explicit `driver` is
- * used as configured. Builds ignore `remote`.
- */
 function applyDevelopmentMode(
   resolved: ResolvedBlobStoreConfig,
   options: { dev: boolean, env: Record<string, string | undefined>, inferred: boolean, path: string, remote: boolean | undefined, store?: string },
@@ -633,7 +602,6 @@ export function normalizeBlobOptions(
     return createResolvedConfig(env, applyDevelopmentMode(resolveStore(), mode), undefined, serve, images)
   }
 
-  // NuxtHub checks its `S3_*` variables before the host, so an app that moves from NuxtHub keeps its bucket.
   const s3 = resolveS3EnvStore(env)
   if (s3) {
     return inferred("s3", () => s3)

@@ -62,7 +62,6 @@ it("names both storage options in the fix of two OpenWorkflow stores", async () 
 })
 
 it("names the one-object form in the fix of the removed defineWorkflow(name, handler)", () => {
-  // SAFETY: The test intentionally crosses the public type boundary to verify the removed form.
   expect(() => defineWorkflow("onboard-user" as never, (async () => {}) as never)).toThrow(expect.objectContaining({
     code: "WORKFLOW_C0015",
     fix: expect.stringContaining("defineWorkflow({ handler, native })"),

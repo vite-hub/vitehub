@@ -44,13 +44,11 @@ async function pragmas(path: string) {
   }
 }
 
-/** A journal file with auto_vacuum NONE and about 4 MB of free pages, like a journal created before size retention. */
 async function journalWithFreePages() {
   const directory = await mkdtemp(join(tmpdir(), "vitehub-invocations-compact-"))
   directories.push(directory)
   const path = join(directory, "journal.sqlite")
   const client = createClient({ url: `file:${path}` })
-  // A table that exists before the store opens the file keeps auto_vacuum at NONE.
   await client.executeMultiple("PRAGMA journal_mode = WAL; CREATE TABLE padding (data BLOB);")
   const store = createLibsqlAgentInvocationStore({ maxAge: false, maxRecords: false, url: `file:${path}` })
   for (const id of ["first", "second"]) {
@@ -79,7 +77,6 @@ describe("vitehub agent invocations compact", () => {
     expect(result.after.fileBytes).toBeLessThan(beforeBytes - 3 * 1024 * 1024)
     expect(result.after.fileBytes).toBe(result.after.liveBytes)
     expect(result.reclaimedBytes).toBe(beforeBytes - result.after.fileBytes)
-    // VACUUM needs a temporary copy and a journal of the live data. Both can be on one volume or on two.
     const copyBytes = Math.ceil(result.before.liveBytes * 1.1)
     expect(result.space.volumes.reduce((total: number, volume: { requiredBytes: number }) => total + volume.requiredBytes, 0)).toBe(2 * copyBytes + result.before.walBytes)
     expect(await fileBytes(path)).toBe(result.after.fileBytes)

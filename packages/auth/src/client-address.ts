@@ -7,10 +7,9 @@ import type { Auth } from "better-auth"
  */
 export const clientAddressHeader = "x-vitehub-client-address"
 
-/** The addresses that `handleAuthRequest()` read from the request event, for the Request that it passes to Better Auth. */
 const eventAddresses = new WeakMap<object, string>()
 
-function readString(value: unknown, path: readonly string[]): string | undefined {
+function readStringAtPath(value: unknown, path: readonly string[]): string | undefined {
   let current = value
   for (const key of path) {
     if (current === null || (typeof current !== "object" && typeof current !== "function")) return undefined
@@ -25,7 +24,7 @@ function readString(value: unknown, path: readonly string[]): string | undefined
  * not read.
  */
 export function eventClientAddress(event: unknown): string | undefined {
-  return readString(event, ["~standard", "runtime", "clientAddress"])
+  return readStringAtPath(event, ["~standard", "runtime", "clientAddress"])
 }
 
 /** Remember the host address of a Request that Auth passes to Better Auth. */
@@ -38,15 +37,13 @@ interface RequestInitWithDuplex extends RequestInit {
   duplex?: "half"
 }
 
-/** Return the request with only the host address in {@link clientAddressHeader}. srvx adds that address as `ip`. */
 function addressedRequest(request: Request): Request {
-  const address = eventAddresses.get(request) ?? readString(request, ["ip"])
+  const address = eventAddresses.get(request) ?? readStringAtPath(request, ["ip"])
   const sent = request.headers.get(clientAddressHeader)
   if (sent === (address ?? null)) return request
   const headers = new Headers(request.headers)
   if (address) headers.set(clientAddressHeader, address)
   else headers.delete(clientAddressHeader)
-  // Copy the fields that Better Auth reads. `new Request(request)` fails for a Request of another realm.
   const init: RequestInitWithDuplex = { headers, method: request.method, redirect: request.redirect, signal: request.signal }
   if (request.body) {
     init.body = request.body
@@ -57,7 +54,6 @@ function addressedRequest(request: Request): Request {
 
 type ApiInput = { headers?: ConstructorParameters<typeof Headers>[0], request?: Request } | undefined
 
-/** Headers of an `api` call have no host address, so remove a value that the caller copied from client headers. */
 function withoutClientAddress(input: ApiInput): ApiInput {
   if (!input || typeof input !== "object") return input
   let result = input
@@ -80,7 +76,6 @@ function withoutClientAddress(input: ApiInput): ApiInput {
 export function withClientAddress(auth: Auth): Auth {
   const handler = auth.handler
   const addressedHandler: Auth["handler"] = request => handler(addressedRequest(request))
-  // Better Auth exposes its API as an own data property. Do not invoke provider accessors during setup.
   const originalApi: Auth["api"] | undefined = Object.getOwnPropertyDescriptor(auth, "api")?.value
   if (originalApi) {
     const api = Object.fromEntries(Object.entries(originalApi).map(([name, endpoint]) => [name, Object.assign(

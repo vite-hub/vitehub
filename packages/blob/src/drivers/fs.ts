@@ -29,7 +29,6 @@ function logFsFailure(op: string, message: string, error: unknown, fallback: () 
 
 const uploadIdPattern = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/
 
-// Parts wait under the reserved `.vitehub` directory, which list() and user pathnames never reach.
 function resolveMultipartDir(root: string, uploadId: string) {
   if (!uploadIdPattern.test(uploadId)) {
     throw blobErrorDiagnostics.BLOB_R0032({ message: `Unknown multipart upload: ${uploadId}` })
@@ -51,8 +50,6 @@ const fsBlobMetadataSchema = object({
   customMetadata: optional(record(string(), string())),
 })
 
-// Generation sidecars also record which bytes they describe, so metadata can
-// follow a payload whose inode changed when the data root was copied.
 const fsBlobGenerationSchema = object({
   ...fsBlobMetadataSchema.entries,
   contentHash: optional(string()),
@@ -70,8 +67,6 @@ interface FsBlobEntry {
   uploadedAt: Date
 }
 
-// The cursor holds the last listed key. Keys sort by UTF-16 code unit, so a
-// key added or removed between pages cannot shift the next page.
 const cursorPrefix = "after:"
 
 function encodeCursor(after: string) {
@@ -93,8 +88,6 @@ function compareKeys(left: string, right: string) {
 
 function encodeMetaKey(pathname: string) {
   const encoded = Buffer.from(pathname).toString("base64url")
-  // Reserve five bytes for .json within the usual 255-byte filename limit.
-  // The dot keeps hashed keys distinct from legacy Base64url keys.
   return encoded.length <= 250 ? encoded : `sha256.${createHash("sha256").update(pathname).digest("hex")}`
 }
 
@@ -130,14 +123,11 @@ async function assertNoSymlinkPath(root: string, path: string) {
       if (stats.isSymbolicLink()) {
         throw blobErrorDiagnostics.BLOB_R0005({ message: `Blob pathname crosses a symbolic link: ${path}` })
       }
-      // A multiply-linked regular file may have another name outside root. Reject it
-      // before writes so replacing a blob cannot mutate an external inode.
       if (stats.isFile() && stats.nlink > 1) {
         throw blobErrorDiagnostics.BLOB_R0005({ message: `Blob pathname crosses a hard link: ${path}` })
       }
     }
     catch (error) {
-      // Nothing exists below a missing path or below a file, such as `docs/a.txt` while `docs` is still a file.
       if (isNotFound(error) || isDirectoryError(error)) return
       throw error
     }
@@ -152,13 +142,10 @@ function normalizedPathname(root: string, pathname: string) {
   return relative(root, resolveBlobPath(root, pathname)).split(sep).join("/")
 }
 
-// A pathname that is also a folder, such as `docs` next to `docs/a.txt`, cannot be the file at its path. Its bytes
-// live here instead. Older versions never wrote this folder, so every file that they stored stays at its path.
 function folderObjectPath(root: string, pathname: string) {
   return resolve(root, ".vitehub", "blob-folder-objects", encodeMetaKey(normalizedPathname(root, pathname)))
 }
 
-/** The file that holds the bytes of `pathname`, or null when the store has no such object. */
 async function resolvePayload(root: string, pathname: string): Promise<{ path: string, stats: BigIntStats } | null> {
   const path = resolveBlobPath(root, pathname)
   let stats: BigIntStats | undefined
@@ -167,12 +154,10 @@ async function resolvePayload(root: string, pathname: string): Promise<{ path: s
     stats = await stat(path, { bigint: true })
   }
   catch (error) {
-    // A file at a parent path means no folder, so no object can live below it.
     if (isDirectoryError(error)) return null
     if (!isNotFound(error)) throw error
   }
   if (stats?.isFile()) return { path, stats }
-  // A folder, or a path that a writer moves into a folder right now.
   const folderObject = folderObjectPath(root, pathname)
   await assertNoSymlinkPath(root, folderObject)
   try {
@@ -190,7 +175,6 @@ function ignoreNotFound(error: unknown): undefined {
   throw error
 }
 
-/** The version of the file at `path`, or undefined when no file is there any more. */
 async function currentVersion(path: string): Promise<string | undefined> {
   const stats = await stat(path, { bigint: true }).catch(ignoreNotFound)
   return stats && fileVersion(stats)
@@ -217,13 +201,10 @@ function fileVersion(stats: BigIntStats) {
 }
 
 function generationMetaPrefix(root: string, pathname: string) {
-  // Keep sidecar filenames bounded even for deeply nested Blob keys.
   return `generation-${createHash("sha256").update(normalizedPathname(root, pathname)).digest("hex")}-`
 }
 
 function generationMetaPath(root: string, pathname: string, stats: BigIntStats) {
-  // Inode and birth time survive rename; ctime does not. Deletion pins the
-  // inode until sidecar cleanup finishes, even when birth time is unavailable.
   return resolve(root, ".vitehub", "blob-meta", `${generationMetaPrefix(root, pathname)}${stats.dev}-${stats.ino}-${stats.birthtimeNs}.json`)
 }
 
@@ -248,9 +229,6 @@ function singleMetadata(candidates: FsBlobMetadata[]): FsBlobMetadata | undefine
   return { contentType: first.contentType, customMetadata: first.customMetadata }
 }
 
-// One read of the sidecar directory, grouped by pathname prefix and shared
-// by every key in one operation. A per-key scan makes list() quadratic after
-// a copy, because every key then misses its inode-keyed sidecar.
 type SidecarIndex = () => Promise<Map<string, string[]>>
 
 function sidecarIndex(root: string): SidecarIndex {
@@ -276,11 +254,6 @@ function sidecarIndex(root: string): SidecarIndex {
   })()
 }
 
-// Copying, restoring, or moving the data root gives each payload a new inode,
-// so its generation sidecar name no longer matches. Accept another generation
-// of the same pathname only when it recorded these exact bytes. When several
-// generations recorded these bytes with different metadata, the modification
-// time must also match, or no metadata is applied.
 async function readCopiedMetadata(root: string, pathname: string, path: string, stats: BigIntStats, contentHash: () => Promise<string>, sidecars: SidecarIndex): Promise<FsBlobMetadata | undefined> {
   const directory = resolve(root, ".vitehub", "blob-meta")
   const names = (await sidecars()).get(generationMetaPrefix(root, pathname)) ?? []
@@ -296,15 +269,12 @@ async function readCopiedMetadata(root: string, pathname: string, path: string, 
       throw error
     }
   }))).filter(candidate => candidate?.contentHash !== undefined && candidate.size === Number(stats.size))
-  // Old sidecars without a content hash cannot prove which bytes they describe.
   if (candidates.length === 0) return
   const hash = await contentHash()
   const mtimeNs = String(stats.mtimeNs)
   const matches = candidates.flatMap(candidate => candidate?.contentHash === hash ? [candidate] : [])
   const metadata = singleMetadata(matches) ?? singleMetadata(matches.filter(candidate => candidate.mtimeNs === mtimeNs))
   if (!metadata) return
-  // Skip the re-key when the payload already changed. A write can still land
-  // before the sidecar is published, so readers also check its recorded hash.
   if (fileVersion(stats) === fileVersion(await stat(path, { bigint: true }))) {
     await writeAtomic(root, generationMetaPath(root, pathname, stats), JSON.stringify({ ...metadata, contentHash: hash, mtimeNs, size: Number(stats.size) })).catch((error) => {
       logFsFailure("fs-metadata-rekey", "Blob filesystem metadata re-key failed", error, () => console.error("[vitehub/blob] Filesystem metadata re-key failed", error))
@@ -319,7 +289,6 @@ async function readMetadata(root: string, pathname: string, path: string, stats:
   try {
     const sidecar: unknown = JSON.parse(await readFile(generation, "utf8"))
     const recorded = parse(fsBlobGenerationSchema, sidecar)
-    // An in-place write keeps the inode, so a recorded hash must still match.
     if (recorded.contentHash === undefined || (recorded.size === Number(stats.size) && recorded.contentHash === await contentHash())) {
       return parse(fsBlobMetadataSchema, sidecar)
     }
@@ -329,7 +298,6 @@ async function readMetadata(root: string, pathname: string, path: string, stats:
   }
   const copied = await readCopiedMetadata(root, pathname, path, stats, contentHash, sidecars)
   if (copied) return copied
-  // Existing plain files and legacy sidecars remain readable.
   try {
     const metaPath = resolveMetaPath(root, pathname)
     await assertNoSymlinkPath(root, metaPath)
@@ -342,15 +310,9 @@ async function readMetadata(root: string, pathname: string, path: string, stats:
   }
 }
 
-/** Writes `content` to a new file. A function writes the new file itself, for example with `copyFile()`. */
 type AtomicContent = Uint8Array | string | ((temporary: string) => Promise<void>)
 
-/**
- * Publishes `content` at `path` and returns the path. A function `path` picks the file again when another writer
- * turned it into a folder, so the bytes go to the folder object of the pathname.
- */
 async function writeAtomic(root: string, path: string | (() => Promise<string>), content: AtomicContent, beforePublish?: (temporary: string) => Promise<void>): Promise<string> {
-  // Keep incomplete bytes outside user listings, then publish one complete file.
   const temporary = resolve(root, ".vitehub", "blob-writes", randomUUID())
   await assertNoSymlinkPath(root, temporary)
   await mkdir(dirname(temporary), { recursive: true })
@@ -375,21 +337,17 @@ async function writeAtomic(root: string, path: string | (() => Promise<string>),
   }
 }
 
-/** Moves the file at `path` to the folder object of its pathname, so `path` can become a folder. */
 async function moveToFolderObject(root: string, path: string) {
   const folderObject = folderObjectPath(root, relative(root, path).split(sep).join("/"))
   await assertNoSymlinkPath(root, folderObject)
   await mkdir(dirname(folderObject), { recursive: true })
-  // rename() replaces an older folder object, and readers find the bytes there while `path` is missing.
   await rename(path, folderObject).catch(async (error: unknown) => {
     if (isNotFound(error)) return
-    // Another writer can promote the observed file and create its directory first.
     if (hasCode(error, "ENOTDIR") && (await lstat(path).catch(ignoreNotFound))?.isDirectory()) return
     throw error
   })
 }
 
-/** Creates the folders of `dir`. A file in the way is a pathname such as `docs` next to `docs/a.txt`, so it moves. */
 async function ensureFolders(root: string, dir: string) {
   await mkdir(root, { recursive: true })
   let current = root
@@ -404,7 +362,6 @@ async function ensureFolders(root: string, dir: string) {
         break
       }
       catch (error) {
-        // Another writer created the folder, or wrote the pathname again before mkdir().
         if (!hasCode(error, "EEXIST") || attempt >= 2) throw error
       }
     }
@@ -412,8 +369,6 @@ async function ensureFolders(root: string, dir: string) {
 }
 
 async function removeMetadata(root: string, pathname: string, generation?: BigIntStats) {
-  // Only reclaim a generation observed before unlinking the payload. A prefix
-  // sweep can erase a concurrent writer's prepared (or newly live) metadata.
   if (generation) {
     const path = generationMetaPath(root, pathname, generation)
     await assertNoSymlinkPath(root, path)
@@ -470,7 +425,6 @@ async function readEntry(root: string, pathname: string, sidecars = sidecarIndex
       let contentHash = cached?.fileVersion === version ? cached.contentHash : undefined
       if (!contentHash) {
         const bytes = await readFile(path).catch(ignoreNotFound)
-        // A writer moved the file into the folder objects, or deleted it. Resolve the pathname again.
         if (!bytes || version !== await currentVersion(path)) continue
         contentHash = sha256(bytes)
         await writeHash(root, pathname, { contentHash, fileVersion: version }).catch((error) => {
@@ -502,9 +456,7 @@ async function readDirectory(root: string, dir: string): Promise<Dirent[]> {
     return await readdir(dir, { withFileTypes: true })
   }
   catch (error) {
-    // A child directory can disappear or become a file after its parent was read.
     if (dir !== root && (isNotFound(error) || isDirectoryError(error))) {
-      // Only recover if the store root is still safe and readable as a directory.
       await assertNoSymlinkPath(root, root)
       await readdir(root)
       return []
@@ -516,7 +468,6 @@ async function readDirectory(root: string, dir: string): Promise<Dirent[]> {
 interface ListScope {
   after: string
   folded: boolean
-  /** True when the pathname of a folder also has an object of its own. */
   hasFolderObject: (key: string) => Promise<boolean>
   prefix: string
 }
@@ -541,13 +492,10 @@ interface ListItem {
   key: string
 }
 
-// Directory keys end with "/", so sorting each directory by key gives the
 // global key order. Only directories on the prefix path, after the cursor,
-// and before the page ends are read.
 async function* walkKeys(root: string, scope: ListScope, dir = root, dirKey = ""): AsyncGenerator<ListItem> {
   const children = (await readDirectory(root, dir)).flatMap((entry) => {
     if (dirKey === "" && entry.name === ".vitehub") return []
-    // A folder can also be the pathname of an object. That key sorts as a file, before the keys inside the folder.
     if (entry.isDirectory()) {
       return [
         { directory: false, folderObject: true, key: `${dirKey}${entry.name}`, name: entry.name },
@@ -564,7 +512,6 @@ async function* walkKeys(root: string, scope: ListScope, dir = root, dirKey = ""
     }
     const belowPrefix = child.key.length > scope.prefix.length && child.key.startsWith(scope.prefix)
     if (!belowPrefix && !scope.prefix.startsWith(child.key)) continue
-    // Every key in this directory sorts before the cursor.
     if (child.key < scope.after && !scope.after.startsWith(child.key)) continue
     const path = resolve(dir, child.name)
     if (scope.folded && belowPrefix) {
@@ -601,7 +548,6 @@ async function listKeys(root: string, options: BlobListOptions, after: string): 
   let hasMore = false
 
   for await (const item of items) {
-    // A zero limit is an empty page. A folded listing still reports every folder after the cursor.
     if (selected.length >= limit && (limit > 0 || !folded)) {
       hasMore = true
       break
@@ -612,7 +558,6 @@ async function listKeys(root: string, options: BlobListOptions, after: string): 
   }
 
   const entries = await listEntries(root, selected)
-  // A selected file removed during metadata reads still moves the cursor past its key.
   const last = limit > 0 ? selected.at(-1) ?? after : after
   return {
     blobs: entries.map(toBlobObject),
@@ -622,15 +567,11 @@ async function listKeys(root: string, options: BlobListOptions, after: string): 
   }
 }
 
-// Writes of one file run one at a time in this process, across drivers of the same folder, so `putIf()` checks the
-// object that its write replaces.
 const writes = new Map<string, Promise<unknown>>()
 
 export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdapter<ResolvedFsBlobStoreConfig> {
   const root = resolveRoot(options)
 
-  // Writes the payload to a temporary file, prepares its metadata, then publishes it with one rename.
-  // `write` creates the temporary file and returns the SHA-256 of its bytes.
   async function publish(pathname: string, write: (temporary: string) => Promise<string>, metadata: FsBlobMetadata) {
     const path = resolveBlobPath(root, pathname)
     await assertNoSymlinkPath(root, path)
@@ -638,7 +579,6 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
     await ensureFolders(root, dirname(path))
     let contentHash = ""
     let written: BigIntStats | undefined
-    // A pathname that is a folder keeps its bytes in its folder object.
     const target = async () => (await lstat(path).catch(ignoreNotFound))?.isDirectory() ? folderObjectPath(root, pathname) : path
     const publishedPath = await writeAtomic(root, target, async (temporary) => {
       contentHash = await write(temporary)
@@ -648,8 +588,6 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       await assertNoSymlinkPath(root, metadataPath)
       await mkdir(dirname(metadataPath), { recursive: true })
       await mkdir(dirname(folderObjectPath(root, pathname)), { recursive: true })
-      // Prepare immutable metadata before the only visible publication step:
-      // renaming the payload. Readers select metadata by that payload's inode.
       await writeAtomic(root, metadataPath, JSON.stringify({
         contentType: metadata.contentType,
         customMetadata: metadata.customMetadata,
@@ -658,8 +596,6 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
         size: Number(stats.size),
       }))
     })
-    // Seed the hash cache so the read below does not hash the file again.
-    // Only when the published file is still the one written here.
     const published = await stat(publishedPath, { bigint: true })
     if (written && published.dev === written.dev && published.ino === written.ino && published.size === written.size && published.mtimeNs === written.mtimeNs) {
       await writeHash(root, pathname, { contentHash, fileVersion: fileVersion(published) }).catch((error) => {
@@ -682,7 +618,6 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       complete: parts => oneWriteAtATime(state.pathname, async () => {
         await assertNoSymlinkPath(root, dir)
         const ordered = [...parts].sort((left, right) => left.partNumber - right.partNumber)
-        // Copy each part into the final file in turn, so only one read buffer is in memory.
         const object = await publish(state.pathname, async (temporary) => {
           const contentHash = createHash("sha256")
           const output = await open(temporary, "wx")
@@ -762,7 +697,6 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
     },
     canonicalPathname: pathname => relative(root, resolveBlobPath(root, pathname)).split(sep).join("/"),
     options,
-    // A file has no URL of its own. ViteHub signs a link to its signed route, which checks it and serves the file.
     sign: (pathname, signOptions, { store }) => signFsRequest(store, pathname, signOptions, options.urlBaseUrl),
     async createMultipartUpload(pathname: string, multipartOptions: BlobMultipartOptions) {
       resolveBlobPath(root, pathname)
@@ -800,19 +734,13 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       return multipartUpload(uploadId, state)
     },
     async delete(pathnames) {
-      // Returns false when `path` holds no object.
       async function unpublish(pathname: string, path: string): Promise<boolean> {
         await assertNoSymlinkPath(root, path)
         const generation = await stat(path, { bigint: true }).catch((error) => {
           if (isNotFound(error) || isDirectoryError(error)) return undefined
           throw error
         })
-        // A folder without its own object holds no bytes for this pathname.
         if (!generation?.isFile()) return false
-        // Move the payload out of the public namespace before cleaning its
-        // generation metadata. This preserves the inode for cleanup while
-        // avoiding Windows delete-on-close handles that keep the pathname
-        // unavailable to a concurrent publisher.
         const staging = resolve(root, ".vitehub", "blob-deletes", randomUUID())
         await assertNoSymlinkPath(root, staging)
         await mkdir(dirname(staging), { recursive: true })
@@ -821,8 +749,6 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
             await rename(path, staging)
           }
           catch (error) {
-            // Another delete already moved the payload. It owns metadata
-            // cleanup; touching the pathname now could affect a replacement.
             if (isNotFound(error)) return true
             throw error
           }
@@ -835,7 +761,6 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       }
 
       await Promise.all((Array.isArray(pathnames) ? pathnames : [pathnames]).map(pathname => oneWriteAtATime(pathname, async () => {
-        // A writer that moves `docs` into its folder object holds the bytes in both places for a moment. Delete both.
         const removed = await Promise.all([resolveBlobPath(root, pathname), folderObjectPath(root, pathname)].map(path => unpublish(pathname, path)))
         if (!removed.some(Boolean)) await removeMetadata(root, pathname)
       })))
@@ -892,19 +817,16 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       }
     },
     put: (pathname, body, putOptions = {}) => oneWriteAtATime(pathname, () => put(pathname, body, putOptions)),
-    // The check and the write run in this process only. Another process that writes the same folder can write between them.
     putIf: (pathname, body, putOptions, condition) => oneWriteAtATime(pathname, async () => {
       const current = await readEntry(root, pathname)
       const holds = condition.type === "create" ? !current : current?.contentHash === bareETag(condition.etag)
       return holds ? await put(pathname, body, putOptions) : null
     }),
-    // Copies the file, then writes the metadata of the source for the new file.
     copy: (from, to) => oneWriteAtATime(to, async () => {
       const source = await readEntry(root, from)
       const sourcePath = source && (await resolvePayload(root, from))?.path
       if (!source || !sourcePath) return null
       return publish(to, async (temporary) => {
-        // Preparing destination folders can move an ancestor source into its folder object.
         const payload = await resolvePayload(root, from)
         await copyFile(payload?.path ?? sourcePath, temporary, constants.COPYFILE_EXCL)
         return sha256File(temporary)

@@ -19,7 +19,6 @@ const kvModule = vi.hoisted(() => ({
   },
 }))
 
-// teams() loads the optional @vite-hub/kv through this helper when it sends.
 vi.mock("../src/internal/optional-kv.ts", () => ({ importOptionalKV: async () => kvModule }))
 
 function encode(thread: TeamsThread): string {
@@ -37,7 +36,6 @@ function createAdapter() {
     decodeThreadId: vi.fn(decode),
     encodeThreadId: vi.fn(encode),
     openDM: vi.fn(async (userId: string) => encode({ conversationId: `a:${userId}`, serviceUrl: "https://smba.example" })),
-    // The Teams adapter before chat 4.42 returns the channel ID instead of the root thread ID.
     postChannelMessage: vi.fn(async (channelId: string) => ({ id: String(next++), raw: {}, threadId: channelId })),
     postMessage: vi.fn(async (threadId: string) => ({ id: String(next++), raw: {}, threadId })),
     editMessage: vi.fn(async (threadId: string, messageId: string) => ({ id: messageId, raw: {}, threadId })),
@@ -66,7 +64,6 @@ describe("teams() send", () => {
     expect(adapter.postMessage).toHaveBeenLastCalledWith(encode({ conversationId: "a:29:abc", serviceUrl: "https://smba.example" }), { markdown: "Hi" })
   })
 
-  // Since chat 4.45, the Teams adapter sends `{ adaptiveCard, fallbackText }` as a raw Adaptive Card.
   it("passes a raw Adaptive Card to the adapter as is", async () => {
     const { adapter, connector } = await setup()
     const message = { adaptiveCard: { type: "AdaptiveCard", version: "1.5", body: [{ type: "Badge", text: "Draft" }] }, fallbackText: "Draft" }
@@ -102,7 +99,6 @@ describe("teams() send", () => {
     expect(adapter.postMessage).toHaveBeenCalledOnce()
   })
 
-  // Teams accepts a message whose image URL it cannot load and returns no ID. A retry must not post it again.
   it("stores a message posted without an ID, so a repeated key posts nothing", async () => {
     const { adapter, connector } = await setup()
     adapter.postMessage.mockImplementation(async (threadId: string) => ({ id: "", raw: {}, threadId }))

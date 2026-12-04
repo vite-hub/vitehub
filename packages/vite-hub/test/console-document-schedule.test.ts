@@ -16,7 +16,6 @@ describe("Console document schedules", () => {
 
   it("reads a local date and time as one instant", () => {
     expect(consoleLocalScheduleTime("2026-10-20", "09:00")).toBe(new Date(2026, 9, 20, 9, 0).toISOString())
-    // `UInputTime` values write seconds.
     expect(consoleLocalScheduleTime("2026-10-20", "09:30:00")).toBe(new Date(2026, 9, 20, 9, 30).toISOString())
     expect(consoleLocalScheduleTime("2026-10-20", "")).toBeUndefined()
     expect(consoleLocalScheduleTime("", "09:00")).toBeUndefined()
@@ -26,7 +25,6 @@ describe("Console document schedules", () => {
     const at = new Date(2026, 9, 20, 9, 0).toISOString()
     const setup = { schedule: { message: "Nothing publishes scheduled documents. Add a Schedule Definition that calls `content.publishDue()`.", docs: "https://vitehub.dev/docs/content/scheduling#run-due-schedules" } }
     expect(consoleDocumentScheduleHint({ at, id: "s", status: "overdue" }, setup, "en-US")).toBe("Was due Oct 20, 2026, 9:00 AM. No run has published it yet. Nothing publishes scheduled documents. Add a Schedule Definition that calls content.publishDue().")
-    // With a runner, an overdue schedule means the runner did not fire on this host.
     expect(consoleDocumentScheduleHint({ at, id: "s", status: "overdue" }, {}, "en-US")).toMatch(/No run has published it yet\. Check that the Schedule that publishes scheduled documents runs on this host\.$/)
     expect(consoleDocumentScheduleHint({ at, id: "s", status: "pending" }, setup, "en-US")).toBe("Publishes this draft Oct 20, 2026, 9:00 AM. Saving it again before then makes the schedule fail.")
     expect(consoleDocumentScheduleHint({ at, failure: "A draft changed.", id: "s", status: "failed" }, setup)).toBe("A draft changed. Dismiss it from the menu, then schedule again.")
@@ -42,7 +40,6 @@ describe("Console document schedules", () => {
     expect(parseConsoleDocumentSetup({ access: { message: " " }, schedule: "no" })).toBeUndefined()
     expect(parseConsoleDocumentSetup({ access: { message: "Add `authorize`.", docs: "https://vitehub.dev/docs/content/configure#access" }, other: { message: "x" } }))
       .toEqual({ access: { message: "Add `authorize`.", docs: "https://vitehub.dev/docs/content/configure#access" } })
-    // A hint links only to web documentation.
     expect(parseConsoleDocumentSetup({ schedule: { message: "Fix it.", docs: "javascript:alert(1)" } })).toEqual({ schedule: { message: "Fix it." } })
   })
 

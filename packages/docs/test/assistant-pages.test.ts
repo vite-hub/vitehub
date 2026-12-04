@@ -14,13 +14,11 @@ import type { DocsManifest } from "../src/types.ts"
 
 const fixtures = resolve(import.meta.dirname, "fixtures/content")
 const { state } = vi.hoisted(() => ({ state: {} as { manifest?: DocsManifest, files?: DocsPackedFiles } }))
-// The docs server modules: the manifest and files that the site's Content reads.
 vi.mock("#docs/manifest", () => ({ get default() { return state.manifest } }))
 vi.mock("#docs/files", () => ({ get default() { return state.files } }))
 
 const { docsAssistant } = await import("../src/assistant.ts")
 
-// The merged settings that discovery and the runtime use.
 function workspaceSources(agent: object): WorkspaceDefinition["sources"] {
   return Reflect.get(agent, "__vitehubWorkspaceAgentOptions").workspace.sources
 }
@@ -51,11 +49,9 @@ it("indexes a manifest snapshot once and sees mounted pages from a development r
   expect(await workspace.readFile("pages/docs/kv/ttl.md")).toBe(await readFile(resolve(fixtures, "docs/kv/ttl.md"), "utf8"))
   expect(pages).toHaveBeenCalledTimes(1)
 
-  // A page from another Source and mount, as `docs.sources` adds it: the Workspace path follows the URL, not the file.
   const ttl = manifest.sections.flatMap(section => section.pages).find(page => page.path === "/docs/kv/ttl")!
   state.manifest = { ...manifest, pages: [...manifest.pages, { ...ttl, path: "/docs/zoom/added", file: "guide/added.md", source: "docs-1" }] }
 
-  // A provider Driver materializes the Sources before each turn, as here.
   await workspace.materializeSources?.()
   expect((await workspace.glob("pages/**/*.md")).map(entry => entry.path)).toContain("pages/docs/zoom/added.md")
   expect(await workspace.readFile("pages/docs/zoom/added.md")).toContain("A page that the server read")

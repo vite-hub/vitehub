@@ -16,6 +16,7 @@ export default defineConfig({
       "vitehub/catch-reason": "error",
       "vitehub/no-comments": "error",
       "vitehub-ratchet/max-file-lines": "error",
+      "vitehub-ratchet/max-vi-mocks": "error",
       "vitehub-ratchet/no-local-guards": "error",
       "vitehub-ratchet/no-realm-probes": "error",
     },
@@ -61,6 +62,10 @@ export default defineConfig({
         cache: false,
         command:
           'node node_modules/vite-doctor/dist/cli.mjs . --since "${VITE_DOCTOR_SINCE:-origin/main}" --no-cache --max-warnings 0',
+      },
+      formal: {
+        cache: false,
+        command: "node scripts/formal/tlc.mjs",
       },
       "docs:build": {
         cache: false,

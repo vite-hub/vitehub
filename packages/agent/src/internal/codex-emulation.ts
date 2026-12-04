@@ -14,19 +14,8 @@ import type { AgentProviderCredentialContext, AgentProviderStatus } from "../typ
 import type { ResolvedAgentDriverGateway } from "./agent-gateway.ts"
 import type { ProviderHarness } from "./provider-profiles.ts"
 
-/**
- * Codex features that the emulator rejects or that reach a service other than the emulator. `multi_agent` and
- * `multi_agent_v2` send their tools in a `namespace` tool, which the emulator rejects. `goals` adds goal tools to every
- * request, so the call record shows only the tools of the run. `apps` and `plugins` connect to OpenAI services.
- */
 const disabledCodexFeatures = ["apps", "plugins", "multi_agent", "multi_agent_v2", "goals"] as const
 
-/**
- * A Codex model catalog with one hidden placeholder model. The catalog of Codex gives OpenAI models, such as `gpt-5.5`,
- * a freeform `apply_patch` tool (`"type": "custom"`), which the emulator rejects. With this catalog, every model ID uses
- * the generic model settings of Codex, which send only function tools, and the request keeps the model ID. Codex has
- * no config key that turns off the freeform tool, and it rejects an empty catalog.
- */
 const emulatedCodexModelCatalog = JSON.stringify({
   models: [{
     slug: "vitehub-emulator",
@@ -93,7 +82,6 @@ export function emulatedCodexLaunchArgs(options: { catalogPath: string, cwd: str
     codexConfigArg("web_search", '"disabled"'),
     ...disabledCodexFeatures.map(feature => `--disable ${feature}`),
     codexConfigArg("model_catalog_json", JSON.stringify(options.catalogPath)),
-    // Codex reads no MCP server and no project config, because either one can select another model provider.
     codexConfigArg("mcp_servers", "{}"),
     codexConfigArg("projects", `{${JSON.stringify(options.cwd)}={trust_level="untrusted"}}`),
   ].join(" ")
@@ -116,7 +104,6 @@ export async function emulatedCodexGateway(
   const url = emulatorUrl(context)
   const gateway = emulate(url ? { url } : {})
   const [route] = await Promise.all([
-    // The emulator reads no credential, so the route reads no other Server Env value.
     resolveAiGatewayRoute(gateway, "openai-compatible", { ...context, env: async () => undefined }),
     writeFile(catalogPath, emulatedCodexModelCatalog, { mode: 0o600 }),
   ])

@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest"
 import { languageModel } from "../src/ai-sdk.ts"
 import { ask, defineAiGateway, openai, openrouter } from "../src/index.ts"
 
-// The app installed `@ai-sdk/openai` for OpenAI, and not `@ai-sdk/openai-compatible`.
 vi.mock("@ai-sdk/openai-compatible", () => {
   throw new Error("Cannot find package '@ai-sdk/openai-compatible'")
 })

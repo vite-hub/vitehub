@@ -1,19 +1,12 @@
-/** A failed answer, described for the reader, with the command that fixes it when there is one. */
 export interface DocsAssistantProblem {
-  /** Stable code from the server, such as `AGENT_R1016`, or `unknown`. */
   code: string
   title: string
   detail: string
-  /** A shell command for the site owner, run from the app folder. */
   command?: string
 }
 
 const codePattern = /\b(AGENT_R\d{4}|AGENT_BUDGET_EXCEEDED|RATE_LIMIT_(?:REJECTED|UNAVAILABLE))\b/
 
-/**
- * Maps a chat error to what the panel shows. The ChatGPT plan errors name their fix, so the panel shows the exact
- * command instead of a generic failure. `origin` is the site origin that the CLI connects to.
- */
 export function docsAssistantProblem(error: Error | string, origin: string): DocsAssistantProblem {
   const message = errorText(typeof error === "string" ? error : error.message)
   const code = codePattern.exec(message)?.[1] ?? "unknown"
@@ -45,7 +38,6 @@ export function docsAssistantProblem(error: Error | string, origin: string): Doc
   }
 }
 
-/** A failed chat request carries the response body, such as `{"code":"PROVIDER_UNAVAILABLE","error":"AGENT_R1016: ..."}`. */
 function errorText(message: string): string {
   if (!message.startsWith("{")) return message
   try {

@@ -53,7 +53,6 @@ it("lists static Gmail tools without minting Connection authority", async () => 
 })
 
 it.each([
-  // Without a host identity, the discovered Agent runs with its discovered identity, as its own routes run it.
   { name: undefined, hostName: undefined, runsAs: "discovered-owner" },
   { name: undefined, hostName: "host-alias", runsAs: "host-alias" },
   { name: "definition-owner", hostName: "host-alias", runsAs: "host-alias" },
@@ -120,7 +119,6 @@ describe("Connection access parents from extends", () => {
     const bot = await connectionAgent({ name: "bot" })
     const dev = defineAgent({ extends: bot as never, name: "bot-dev" })
     const canary = defineAgent({ extends: dev as never, name: "bot-canary" })
-    // Discovery names a definition without an explicit name from its file.
     const unnamed = defineAgent({ extends: dev as never })
     markDiscoveredAgentName(bot, "bot")
     markDiscoveredAgentName(dev, "bot-dev")
@@ -137,7 +135,6 @@ describe("Connection access parents from extends", () => {
     const { inheritAgentLayerOptions } = await import("../src/agent-layers.ts")
     const bot = await connectionAgent({ name: "bot" })
     const dev = defineAgent({ extends: bot as never, name: "bot-dev" })
-    // Discovery copies a definition to add Workspace defaults, as the generated registry does.
     const decorated: object = Object.assign({}, dev)
     inheritAgentLayerOptions(dev, decorated)
     markDiscoveredAgentName(decorated, "bot-dev")

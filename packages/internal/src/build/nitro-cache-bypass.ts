@@ -1,15 +1,5 @@
 import { cacheBypassKey } from "../runtime/cache-bypass.ts"
 
-/**
- * Nitro has no global hook that keeps one request out of its cache: `shouldBypassCache` is an option of each cached
- * handler or function, and `cache`/`swr` route rules create theirs internally. This plugin puts a thin module between
- * Nitro and its own cache module, `nitro/dist/runtime/internal/cache.mjs`, so every cached handler, route rule, and cached function consults the checks registered with `addCacheBypass()`.
- * Nitro builds its `cache` route rule with h3's ocache rule handler instead of its cache module, so the plugin also
- * wraps that rule in `dist/runtime/internal/route-rule-handlers.mjs`.
- * A bypassed call runs the handler or function directly: it reads no entry, writes none, and never joins another
- * request's pending render.
- */
-
 const virtualPrefix = "\0vitehub-nitro-cache:"
 const cacheModule = /[\\/]nitro[\\/]dist[\\/]runtime[\\/]internal[\\/]cache\.mjs$/
 const nitroRuntime = /[\\/]nitro[\\/]dist[\\/]runtime[\\/]/
@@ -54,7 +44,6 @@ function seam(flavor: string, path: string): string {
     `}`,
   ]
   if (flavor === "rules") {
-    // h3 skips a rule by calling `next()`, which runs the route handler without the cache.
     lines.push(
       `export const cache = {`,
       `  ...nitroCache.cache,`,
@@ -66,7 +55,6 @@ function seam(flavor: string, path: string): string {
     )
   }
   else {
-    // ocache honors shouldBypassCache by calling the handler with the untouched request and storing nothing.
     lines.push(
       `function withBypass(options) {`,
       `  const own = options?.shouldBypassCache`,
@@ -92,12 +80,10 @@ export function nitroCacheBypass(): NitroCacheBypassPlugin {
       filter: { id: seamImports },
       async handler(source, importer, options = {}) {
         if (!importer || importer.startsWith(virtualPrefix)) return null
-        // Nitro 3 imports its rule handlers from the generated routing module, which is not in its runtime folder.
         const rules = ruleHandlersImport.test(source)
         if (!rules && (!cacheImport.test(source) || !nitroRuntime.test(importer))) return null
         const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
         if (!resolved || resolved.external) return null
-        // Another plugin's nested resolve can reach this hook again and hand back the seam's own id.
         if (resolved.id.startsWith(virtualPrefix)) return resolved.id
         const path = resolved.id.split("?", 1)[0]!
         if (rules) return ruleHandlersModule.test(path) ? `${virtualPrefix}rules:${resolved.id}` : null

@@ -18,7 +18,6 @@ async function app(options?: Parameters<typeof consoleEventsFixture>[0]) {
   return fixture;
 }
 
-/** A signed Console call: no cookie, no bearer header. */
 const signedCall = () => new Request(`${origin}/_vitehub/rpc`, { method: "POST", headers: { origin: "https://console.vitehub.dev" } });
 
 describe("Auth changes for a signed Console person", () => {
@@ -32,7 +31,6 @@ describe("Auth changes for a signed Console person", () => {
     expect(error).toBeUndefined();
     expect(await response?.json()).toEqual({ action: "ban", actor: `user:${fixture.operator.id}`, ok: true, target: fixture.member.id });
     expect((await fixture.store.list({ type: "user.banned" })).events).toEqual([expect.objectContaining({ actor: `user:${fixture.operator.id}`, userId: fixture.member.id })]);
-    // The acting session never reaches the caller.
     expect(response?.headers.get("set-cookie")).toBeNull();
   });
 
@@ -57,7 +55,6 @@ describe("Auth changes for a signed Console person", () => {
 
   it("does not renew the actor's session, whose cookie the caller never gets", async () => {
     const fixture = await app();
-    // A session that Better Auth renews on its next read: issued two days ago, past `updateAge`.
     const expiresAt = Date.now() + 5 * 24 * 60 * 60 * 1000;
     fixture.database.sqlite.prepare("UPDATE session SET expiresAt = ? WHERE userId = ?").run(expiresAt, fixture.operator.id);
     const api = createAuthConsole(fixture.auth, {}, fixture.store, { actor: { email: "operator@example.com" } });
@@ -95,7 +92,6 @@ describe("Auth changes for a signed Console person", () => {
       },
     };
     const fixture = await app({ secondaryStorage });
-    // The stored session keeps the user as it was at sign-in, so the operator signs in again after getting the admin role.
     expect((await fixture.request("sign-in/email", { email: "operator@example.com", password: "passwordpassword" })).status).toBe(200);
     expect([...cache.keys()].some((key) => key.startsWith("active-sessions-"))).toBe(true);
     const api = createAuthConsole(fixture.auth, {}, fixture.store, { actor: { email: "operator@example.com" } });
@@ -119,7 +115,6 @@ describe("Auth changes for a signed Console person", () => {
     const [error, detail] = await api.user(fixture.member.id, signedCall());
     expect(error).toBeUndefined();
     expect(detail?.impersonation).toEqual({ enabled: true });
-    // Without an app account for the person, the target check refuses an administrator.
     const stranger = createAuthConsole(fixture.auth, {}, fixture.store, { actor: { email: "stranger@example.com" }, impersonation: true });
     const [, refused] = await stranger.user(fixture.member.id, signedCall());
     expect(refused?.impersonation).toMatchObject({ enabled: false });
@@ -127,7 +122,6 @@ describe("Auth changes for a signed Console person", () => {
 
   it("says why when the app keeps sessions only in cookies", async () => {
     const context = { adapter: {}, options: {}, internalAdapter: { listSessions: async () => [] } };
-    // SAFETY: A Better Auth instance without a database: the Auth Console reads only these members before it refuses.
     const api = createAuthConsole({ api: {}, $context: Promise.resolve(context) } as unknown as Parameters<typeof createAuthConsole>[0], {}, undefined, { actor: { email: "operator@example.com" } });
     const [error] = await api.execute({ action: "ban", userId: "user-2" }, signedCall());
     expect(error).toMatchObject({ code: "AUTH_CONSOLE_UNAVAILABLE" });

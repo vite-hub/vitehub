@@ -16,7 +16,6 @@ import type { ViteHubContext } from "@vite-hub/runtime"
 
 const origin = "http://site.test"
 
-/** A GitHub sign-in whose signed-in person the test picks. */
 function fakeLogin(user: CommentsUser | null): CommentsGitHubLogin & { handled: string[] } {
   const handled: string[] = []
   return {
@@ -59,7 +58,6 @@ describe("default policy", () => {
     expect(defaultPolicy({ id: "u1", name: "Grace" })).toBe(false)
     expect(defaultPolicy({ id: "u1", name: "Grace" }, { development: true })).toBe(true)
     expect(defaultPolicy({ id: "u1", name: "Grace" }, { console: true })).toBe(true)
-    // GitHub's answer stands on the dev server too.
     expect(defaultPolicy(ada(false), { development: true, console: true })).toBe(false)
   })
 
@@ -176,7 +174,6 @@ describe("createCommentsGitHubLogin", () => {
   function request(path: string) {
     const request = new Request(`${origin}${path}`)
     installRequestStandardContext(request)
-    // SAFETY: the installer above sets the Standard Context on the Request.
     return request as Request & ViteHubContext
   }
 
@@ -201,7 +198,6 @@ describe("createCommentsGitHubLogin", () => {
     expect(location.origin + location.pathname).toBe("https://github.com/login/oauth/authorize")
     expect(location.searchParams.get("client_id")).toBe("client-id")
     expect(location.searchParams.get("redirect_uri")).toBe(`${origin}${base}/_vitehub/comments/auth/callback/github`)
-    // The OAuth state is in a cookie, because there is no database to keep it.
     expect(response.headers.getSetCookie().join("\n")).toContain("vitehub_comments")
     await expect(loginForBase.user(request(`${base}/_vitehub/comments/session`))).resolves.toBeNull()
   })
@@ -215,7 +211,6 @@ describe("createCommentsGitHubLogin", () => {
     const nitroApp = { fetch: async (_request: Request) => {
       const inProcess = new Request("http://localhost/_vitehub/comments/auth/github", { headers: { host: "app.example.com" } })
       installRequestStandardContext(inProcess)
-      // SAFETY: the installer above sets the Standard Context on the Request.
       response = await login.handle(inProcess as Request & ViteHubContext, "/auth/github")
       return new Response()
     } }

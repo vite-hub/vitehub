@@ -72,9 +72,9 @@ describe("Blob resource inspection", () => {
   ])("reports the env variable of a configured Vercel Blob token ahead of environment credentials: %j", (defaultEnv) => {
     const store = { driver: "vercel", token: "configured-secret" } as const
     const env = { ...defaultEnv, MEDIA_BLOB_TOKEN: "configured-secret" }
-    for (const options of [store, { stores: { default: store, media: store } }]) {
+    for (const options of [store, { stores: { default: store } }]) {
       const resources = inspectBlobResources(options, { env })
-      expect(resources).toHaveLength("stores" in options ? 2 : 1)
+      expect(resources).toHaveLength(1)
       for (const resource of resources) {
         expect(resource).toMatchObject({ env: "MEDIA_BLOB_TOKEN", host: "vercel", kind: "vercel-blob-store", source: "env" })
         expect(resource).not.toHaveProperty("id")

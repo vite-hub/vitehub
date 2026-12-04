@@ -39,7 +39,6 @@ interface ParsedEnvCliArgs {
   help: boolean
   json: boolean
   stage?: string
-  /** `env list --url`: ask the running app instead of loading a local stage. */
   url?: string
 }
 
@@ -257,7 +256,6 @@ const appEnvResult = v.looseObject({
   ok: v.boolean(),
 })
 
-/** `env list --url`: the `env.inspect` operation of the running app, such as a deployment. Values are never returned. */
 async function listAppEnv(url: string, json: boolean, context: ViteHubCliContext): Promise<number> {
   const message = appUrlError(url)
   if (message) return writeCliFailure(json, context, { message })

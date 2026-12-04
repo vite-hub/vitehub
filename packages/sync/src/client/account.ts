@@ -1,4 +1,3 @@
-// The account of the signed-in user, so a write queued before the first pull already belongs to it.
 import { accountOf } from "../canonical.ts"
 
 let known: string | null = null

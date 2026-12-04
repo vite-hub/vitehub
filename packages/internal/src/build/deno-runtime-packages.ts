@@ -96,15 +96,11 @@ export function denoServerPackagesPlugin(onPackages: (packages: DenoServerPackag
           ...(info?.dynamicallyImportedIds ?? []).map(importedId => ({ importedId, static: false })),
         ]
         for (const { importedId, static: isStatic } of imports) {
-          // Module graph edges can outlive tree-shaken statements, including unused dynamic imports.
           if (!(isStatic ? staticImports : dynamicImports).has(importedId)) continue
           if (packageNameFromSpecifier(importedId)) {
             externalImports.push({ importer: id, required: isStatic, specifier: importedId })
             continue
           }
-          // Nitro can keep an external as its resolved file, such as `file:///app/node_modules/sharp/dist/index.mjs`.
-          // Resolve the package by name from that file, so pnpm selects the same installation.
-          // Rollup marks externals with `isExternal`; Rolldown gives them no code.
           const importedInfo = this.getModuleInfo(importedId)
           if (importedInfo && !importedInfo.isExternal && importedInfo.code !== null) continue
           const file = importedId.startsWith("file:") ? fileURLToPath(importedId) : importedId
@@ -123,7 +119,6 @@ function literalString(node: Node | undefined): string | undefined {
     : node?.type === "TemplateLiteral" && node.expressions.length === 0 ? node.quasis[0]?.value.cooked ?? undefined : undefined
 }
 
-/** Reads a createRequire base without running application code. Unknown bases must not fall back to the source module. */
 function createRequireBase(node: Node | undefined, id: string): string | undefined {
   const literal = literalString(node)
   if (literal !== undefined) return literal
@@ -156,8 +151,6 @@ function collectCreateRequirePackageImports(chunk: ServerBundleChunk): DenoExter
     }
     return module
   }
-  // Re-exported factories use the chunk's imported binding. Dynamic node:module
-  // imports can also introduce factories in individual rendered modules.
   for (const { id, source } of renderedModules) {
     if (!source.includes("createRequire")) continue
     for (const factory of collectCreateRequireFactories(maskInertImportText(readModule(id, source)))) factories.add(factory)
@@ -180,8 +173,6 @@ function collectCreateRequirePackageImports(chunk: ServerBundleChunk): DenoExter
     }
     catch { return }
   }
-  // Bindings are shared across the rendered chunk, but import.meta.url must use
-  // the module that constructs the require alias, even when another module calls it.
   for (const { id, source } of renderedModules) {
     if (!mentionsFactory(source)) continue
     const module = readModule(id, source)
@@ -193,13 +184,10 @@ function collectCreateRequirePackageImports(chunk: ServerBundleChunk): DenoExter
   }
   const aliasNames = [...aliases.keys()]
   for (const { id, source } of renderedModules) {
-    // Alias calls have no graph edges. Parse only fragments mentioning a known
-    // factory or alias, and only rendered code so removed calls cannot affect staging.
     if (!mentionsFactory(source) && !aliasNames.some(name => source.includes(name))) continue
     const module = readModule(id, source)
     walk(module.program, (node) => {
       if (node.type !== "CallExpression") return
-      // Rolldown may inline a single-use alias as createRequire(base)("package").
       const importer = node.callee.type === "Identifier" ? aliases.get(node.callee.name) : factoryBase(node.callee, module)
       const specifier = literalString(node.arguments[0])
       if (importer && specifier && packageNameFromSpecifier(specifier)) imports.push({ importer, required: false, specifier })
@@ -459,7 +447,6 @@ function findLiteralDynamicImports(source: string): LiteralDynamicImport[] {
   return imports
 }
 
-/** True for a call whose first argument names a module: `require()`, `require.resolve()`, `import.meta.resolve()`, and require aliases. */
 function isModuleRequestCall(node: CallExpression | NewExpression, packageCallNames: ReadonlySet<string>): boolean {
   const callee = node.callee
   if (node.type === "NewExpression") return callee.type === "Identifier" && callee.name === "URL"
@@ -470,10 +457,6 @@ function isModuleRequestCall(node: CallExpression | NewExpression, packageCallNa
   return callee.object.type === "MetaProperty" && callee.object.meta.name === "import" && callee.object.property.name === "meta"
 }
 
-/**
- * Masks comments and literals that cannot name a module, so the import patterns below only match executable code.
- * Module specifiers stay visible. A masked literal ends with `0`, so the code around it still reads an operand.
- */
 function maskInertImportText(module: ScannedModule, packageCallNames: ReadonlySet<string> = new Set()): string {
   const { source } = module
   const output = source.split("")
@@ -496,16 +479,10 @@ function maskInertImportText(module: ScannedModule, packageCallNames: ReadonlySe
   walk(module.program, (node) => {
     if (node.type === "TemplateLiteral") {
       const staticModuleSpecifier = specifiers.has(node) && node.expressions.length === 0
-      // Keep a static module template fully intact so the package regex can
-      // read its specifier, including escaped characters.
       if (staticModuleSpecifier) return false
-      // Keep the `${` and `}` delimiters and the code between them. The closing backtick reads as an operand.
-      // Output parses as JavaScript, whose template element spans hold only the text, without the delimiters.
       for (const quasi of node.quasis) mask(quasi.start, quasi.end, false)
       output[node.start] = " "
       output[node.end - 1] = "0"
-      // Dynamic templates still need their expression children visited so
-      // nested literals are masked too.
       return undefined
     }
     if (node.type === "Literal" && (typeof node.value === "string" || "regex" in node) && !specifiers.has(node)) mask(node.start, node.end, true)
@@ -579,7 +556,6 @@ function addRuntimePackage(packages: Map<string, RuntimePackage>, runtimePackage
   })
 }
 
-/** Resolves the server's external imports from their importers, and the Deno-compatible platform binaries of bundled packages. */
 async function addServerRuntimePackages(
   serverPackages: DenoServerPackages,
   rootDir: string,
@@ -603,8 +579,6 @@ async function addServerRuntimePackages(
     if (packageJsonPath) recordRuntimePackageResolution(packageJsonPaths, name, packageJsonPath)
     addRuntimePackage(packages, { name, optional: !required, packageJsonPath })
   }
-  // Bundled code loads platform binaries through computed requires, such as libsql's `@libsql/${target}`.
-  // Stage only the optional dependencies that declare a platform Deno can run, never the bundled package itself.
   for (const packageDir of serverPackages.bundledPackageDirs) {
     let packageJson: RuntimePackageJson
     try {
@@ -687,8 +661,6 @@ function parseRuntimePackageJson(source: string): RuntimePackageJson {
   }
 }
 
-// Only Deno output copies runtime packages, so other builds and dev servers do not load semver. The `semver` entry loads
-// every one of its 47 modules. These two load a handful.
 async function loadSemver() {
   const [{ default: satisfies }, { default: validRange }] = await Promise.all([
     import("semver/functions/satisfies.js"),
@@ -838,7 +810,6 @@ async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, 
 }
 
 function supportsDenoRuntime(packageJson: RuntimePackageJson): boolean {
-  // napi-rs binaries such as `@libsql/linux-x64-musl` omit `libc` and name the C library instead.
   const libc = packageJson.libc ?? (/-(?:linux)?musl/.test(packageJson.name ?? "") ? ["musl"] : undefined)
   return denoRuntimeTargets.some(target =>
     supportsConstraint(packageJson.os, target.os)
@@ -1065,7 +1036,6 @@ async function finalizeStagedDenoDeploymentOutput(
   await addServerRuntimePackages(options.serverPackages, options.rootDir, resolvedPackageJsonPaths, runtimePackages)
   let entrypoint = "server/index.mjs"
   let hasSchedule = false
-  // Schedule output from an earlier build without the Schedule integration is stale. `access()` below then fails with ENOENT, which means "no Schedule output".
   if (options.hasScheduleIntegration === false) await rm(scheduleSource, { force: true })
   try {
     await access(scheduleSource)
@@ -1123,7 +1093,6 @@ async function finalizeStagedDenoDeploymentOutput(
         })
       }
       else {
-        // Without a project-root `main.ts`, register the Schedules before the server starts.
         await writeFile(temporaryApplicationOutput, defaultDenoApplicationEntry, "utf8")
       }
       const applicationBundle = await readFile(temporaryApplicationOutput, "utf8")
@@ -1187,7 +1156,6 @@ async function finalizeStagedDenoDeploymentOutput(
     tasks: { start: `deno run ${hasSchedule ? "--unstable-cron " : ""}-A ./${entrypoint}` },
   }
   if (hasNodeTypes) denoConfig.compilerOptions = { types: ["./node_modules/@types/node/index.d.ts"] }
-  // Existing apps may retain this entrypoint; keep its import opaque to Deno's type checker.
   await writeFile(
     join(serverDir, "index.ts"),
     'await import("./index." + "mjs")\n',

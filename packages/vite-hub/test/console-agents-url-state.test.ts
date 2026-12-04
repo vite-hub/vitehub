@@ -42,7 +42,6 @@ afterEach(() => {
 })
 
 async function mountAgents(path: string) {
-  // Nothing loads, so the page keeps the route of the test.
   mocks.request.mockImplementation(() => new Promise(() => {}))
   const router = createRouter({
     history: createMemoryHistory(),
@@ -64,7 +63,6 @@ async function mountAgents(path: string) {
   const instance = app.mount({})
   unmount = () => app.unmount()
   await nextTick()
-  // SAFETY: the test reads and writes the setup state of the page it mounts.
   return { push, router, state: (instance.$ as unknown as { setupState: AgentsState }).setupState }
 }
 

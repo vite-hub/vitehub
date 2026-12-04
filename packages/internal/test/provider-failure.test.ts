@@ -23,7 +23,6 @@ describe("classifyProviderFailure", () => {
   })
 
   it("reads a Cloudflare code in the table of its product", () => {
-    // 10014 means a duplicate title in KV and a malformed checksum in R2. Both come with 400.
     expect(classifyProviderFailure({ host: "cloudflare", product: "kv" }, { codes: [10014], status: 400 })).toBe("conflict")
     expect(classifyProviderFailure({ host: "cloudflare", product: "r2" }, { codes: [10014], status: 400 })).toBe("invalid")
     expect(classifyProviderFailure({ host: "cloudflare" }, { codes: [10014], status: 400 })).toBe("invalid")
@@ -43,7 +42,6 @@ describe("classifyProviderFailure", () => {
     expect(classifyProviderFailure({ host: "vercel" }, { codes: ["rate_limited"], status: 400 })).toBe("throttled")
     expect(classifyProviderFailure({ host: "vercel" }, { codes: ["not_modified"], status: 400 })).toBe("conflict")
     expect(classifyProviderFailure({ host: "vercel" }, { codes: ["invalid_connection_type"], status: 400 })).toBe("invalid")
-    // A Cloudflare number is not a Vercel code.
     expect(classifyProviderFailure({ host: "vercel" }, { codes: [10014], status: 400 })).toBe("invalid")
   })
 
@@ -109,7 +107,6 @@ describe("provision request failure kind", () => {
   })
 
   it("classifies a Cloudflare KV duplicate title as a conflict", async () => {
-    // Shape seen in https://github.com/cloudflare/workers-sdk/issues/14284
     const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({
       errors: [{ code: 10014, message: "a namespace with this account ID and title already exists" }],
       messages: [],
@@ -135,7 +132,6 @@ describe("provision request failure kind", () => {
   })
 
   it("classifies a Vercel error by its code before its status", async () => {
-    // https://vercel.com/docs/rest-api/errors#rate-limited
     const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({
       error: { code: "rate_limited", limit: { remaining: 0, reset: 1571432075, resetMs: 1571432075563, total: 6 }, message: "The rate limit of 6 exceeded" },
     }, { status: 400 }))

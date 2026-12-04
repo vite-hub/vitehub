@@ -72,7 +72,6 @@ export function filterConsoleCommandGroups<Item extends ConsoleSearchableCommand
   const matches = query
     ? new Fuse(searchable, {
         ignoreLocation: true,
-        // Label, description, and suffix count twice as much as keywords, as in the Nuxt UI palette.
         keys: [
           { name: ["item", "label"], weight: 2 },
           { name: ["item", "description"], weight: 2 },
@@ -90,7 +89,6 @@ export function filterConsoleCommandGroups<Item extends ConsoleSearchableCommand
     return items.length ? { ...group, items } : undefined;
   };
   if (options.preserveGroupOrder) return groups.flatMap(group => shown(group) ?? []);
-  // The group of the best match first. A group that search does not filter keeps its place after the groups before it.
   const result = [...byGroup.keys()].flatMap(id => shown(groups.find(group => group.id === id)!) ?? []);
   for (const [index, group] of groups.entries()) {
     const entry = group.ignoreFilter ? shown(group) : undefined;

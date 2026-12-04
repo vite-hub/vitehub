@@ -128,7 +128,7 @@ export default async function optimize({ width, height }: ImageInput) {
 Create `server/api/image-optimizer.post.ts` to send input to the Sandbox and return its result.
 
 ```ts [server/api/image-optimizer.post.ts]
-import { defineEventHandler, readBody } from 'h3'
+import { defineEventHandler, readBody } from 'nitro/h3'
 import { toResponse } from 'vite-hub/runtime'
 import { runSandboxTask } from 'vite-hub/sandbox/task'
 

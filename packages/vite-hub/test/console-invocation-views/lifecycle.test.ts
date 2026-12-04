@@ -34,11 +34,9 @@ describe("Agent Invocation lifecycle rows", () => {
       expect(wrapper.get(".vh-invocation-capabilities__summary").text()).toContain("Configured Agent with 2 capabilities");
       const system = wrapper.get('[data-kind="system"]');
       expect(system.get(".vh-invocation-event__suffix").text()).toBe("claude-sonnet-4-5 · 1 tool");
-      // The summary only opens the row; the separate button opens the Agent inspector.
       await system.get("summary").trigger("click");
       expect(wrapper.emitted("inspect")).toBeUndefined();
       await system.get(".vh-invocation-event__inspect").trigger("click");
-      // A delivery with an inspect target is one button.
       const target = wrapper.get('[data-kind="delivery"] .vh-invocation-event__summary');
       expect(target.element.tagName).toBe("BUTTON");
       await target.trigger("click");

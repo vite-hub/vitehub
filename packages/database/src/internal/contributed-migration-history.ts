@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "pathe"
 
 import { listD1Migrations } from "./d1-migrations.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 type MigratedTables = Map<string, Set<string>>
 type MigrationHistory = { migrationsDir: string, missingSql: string[], order: Array<string | undefined> }
@@ -30,10 +31,6 @@ export function readContributedMigrationHistory(migrationsDir: string, d1: boole
     ? listD1Migrations(migrationsDir).map(file => file.source === join(migrationsDir, file.name) ? undefined : file.tag)
     : [...folders, ...(entries.some(entry => entry.isFile() && entry.name.endsWith(".sql")) ? [undefined] : [])]
   return { migrationsDir, missingSql, order }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function snapshotAt(dir: string, tag: string): Record<string, unknown> | undefined {

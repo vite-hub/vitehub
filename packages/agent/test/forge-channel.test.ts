@@ -21,7 +21,6 @@ function fakeProvider() {
 describe("Forge Channel core", () => {
   it("delivers replies, updates, reviews and statuses through the shared verbs", async () => {
     const provider = fakeProvider()
-    // The fake uses compound ids. This Channel target uses native numeric ids.
     const [seeded] = [...provider.store.repos.get("acme/app")!.threads.values()]
     seeded!.comments[0]!.ref.id = "1"
     const effects = forgeDeliveryEffects({ provider: async () => provider, target: () => target, statusContext: "Agent", reactions: "id" })

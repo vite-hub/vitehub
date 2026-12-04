@@ -30,7 +30,6 @@ describe("Cloudflare KV list({ limit })", () => {
   it("asks the binding for at most 1000 keys and pages the rest", async () => {
     const keys = Array.from({ length: 1500 }, (_, index) => `key-${String(index).padStart(4, "0")}`)
     const namespace = createNamespace(keys)
-    // SAFETY: The Cloudflare storage factory supplies the RuntimeStorage list method.
     const storage = createCloudflareKVStorage({ binding: "KV", driver: "cloudflare" }) as RuntimeStorage
 
     const first = await runWithActiveCloudflareEnv({ KV: namespace }, () => listKVKeys(page => storage.listKeys(page), { limit: 5000 }))

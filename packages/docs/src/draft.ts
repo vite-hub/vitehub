@@ -43,7 +43,6 @@ export async function docsDraftResponse(
   const published = findDocsPage(manifest, normalized)
   const section = published?.section ?? (normalized === manifest.root?.path ? null : docsSectionForPath(manifest, normalized))
   const result = docsPageSchema.safeParse(docsFrontmatter(draft.data))
-  // A draft whose fields do not validate yet shows its body under the published title.
   const at = { id: published?.page.id ?? pageId(manifest, normalized, section?.path), path: normalized, file: `${draft.id}.md` }
   const page: DocsPage | undefined = result.success ? docsPageOf(result.data, at) : published?.page
   if (!page) return null
@@ -54,14 +53,12 @@ async function readDraft(content: DocsContentRuntime, path: string): Promise<Doc
   const frame = content.preview.frame()
   if (frame) {
     const document = await content.collection(frame.collection).get(frame.id)
-    // The frame signs one document. Other pages that the frame page loads stay published.
     return typeof document?.url === "string" && normalizeDocsPath(document.url) === path ? document : null
   }
   const found = await content.resolve(path)
   return found ? await content.collection(found.collection).get(found.id) : null
 }
 
-/** The id that the manifest gives a page at `path`: its path inside its section, `index` for an overview or the root. */
 function pageId(manifest: DocsManifest, path: string, section: string | undefined): string {
   if (path === manifest.root?.path) return "index"
   if (!section) return ""

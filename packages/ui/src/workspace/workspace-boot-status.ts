@@ -15,7 +15,6 @@ const checklist: readonly { stage: ChecklistStage, label: string }[] = [
   { label: "Start dev server", stage: "starting" },
 ];
 
-/** The install hint shows after this many milliseconds. */
 const slowInstallMs = 20_000;
 
 export interface BootStepView {

@@ -20,7 +20,6 @@ function onChange(event: Event) {
   target.value = "";
 }
 
-// Convert the raw files to AI SDK file parts only when the message is sent.
 async function send() {
   const parts = await attachments.toFileParts();
   messages.value = [...messages.value, `Sent ${parts.length} file part(s): ${parts.map((part) => part.mediaType).join(", ")}`];

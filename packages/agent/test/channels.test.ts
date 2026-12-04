@@ -74,7 +74,6 @@ function githubPullRequestPayload(action = "opened", senderType = "User") {
   }
 }
 
-// A pull request Workspace needs the head SHA, so tests without their own fetch get it here.
 async function githubPullRequestApi(input: string | URL | Request): Promise<Response> {
   const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url)
   if (url.hostname === "api.github.test" && /^\/repos\/[^/]+\/[^/]+\/pulls\/\d+$/.test(url.pathname)) {
@@ -175,7 +174,6 @@ describe("agent channels", () => {
       expect(stored?.body).toContain("https://console.test/invocations/run-2")
       expect(stored?.body).toContain("<summary>Final answers</summary>")
       expect(stored?.body).toContain("Review complete.")
-      // The previous run's answer moves to "Final answers" instead of reading as the current result.
       expect(stored?.body).not.toContain("Latest result")
       expect(stored?.body).toContain("In progress\n\nThe agent is working. Open the current session for live details.")
       expect(stored?.body).toContain("<relative-time datetime=")
@@ -183,7 +181,6 @@ describe("agent channels", () => {
       expect(stored?.body).toContain("[View session](<https://console.test/invocations/run-1>)")
       expect(stored?.body.match(/vitehub-agent-activity:/g)).toHaveLength(1)
 
-      // A large answer archive must not hide the newest answer while a run is active.
       const longAnswer = "Previous answer. ".repeat(140)
       for (let index = 0; index < 40; index++) {
         await update(context(`history-${index}`, "completed", "reviewer", longAnswer) as never)
@@ -191,31 +188,26 @@ describe("agent channels", () => {
       await update(context("history-running", "running") as never)
       expect(stored?.body).toContain("Previous answer.")
 
-      // Agent identity keeps equal provider run IDs as separate activity sessions.
       await update(context("run-2", "completed") as never)
       await update(context("run-2", "running", "writer") as never)
       expect(stored?.body).toContain("| Running |")
 
-      // A failed initial projection must not mark the run stale for its retry.
       failNextCommentsGet = true
       await expect(update(context("retry-run", "running") as never)).rejects.toThrow("GitHub unavailable")
       await update(context("retry-run", "running") as never)
       expect(stored?.body).toContain("https://console.test/invocations/retry-run")
 
-      // A cached managed comment remains reusable after newer replies push it outside the listing window.
       hideStoredFromList = true
       await update(context("cached-run", "running") as never)
       expect(methods.filter(method => method === "POST")).toHaveLength(1)
       expect(stored?.body).toContain("https://console.test/invocations/cached-run")
       hideStoredFromList = false
 
-      // A deleted cached comment must be rediscovered as missing and recreated.
       deleteStored()
       await update(context("replacement-run", "running") as never)
       expect(methods.filter(method => method === "POST")).toHaveLength(2)
       expect(stored?.body).toContain("https://console.test/invocations/replacement-run")
 
-      // Rebuild the stale-run history after deleting the comment that stored it.
       await update(context("run-1", "running") as never)
 
       const largeActivity = context("run-3", "running")
@@ -233,7 +225,6 @@ describe("agent channels", () => {
       expect(stored?.body).toBe(currentBody)
       expect(stored?.body).toContain("https://console.test/invocations/run-14")
 
-      // Keep an active run stale even after bounded serialized tombstones evict it.
       await update(context("long-running", "running") as never)
       for (let index = 0; index <= 100; index++) {
         await update(context(`newer-${index}`, "completed") as never)
@@ -1073,14 +1064,14 @@ describe("agent channels", () => {
     expect(() => pullRequest.read({ context: { get: () => undefined } })).toThrow("requires pull request invocation context")
   })
 
-  it("configures pull request workspaces with portal, root, custom, and disabled policies", async () => {
+  it("configures pull request workspaces with repository, root, custom, and disabled policies", async () => {
     const { github } = await import("../src/channels.ts")
     const pullRequestContext = {
       pullRequest: {
         apiUrl: "https://api.github.test/repos/acme/app/pulls/42",
         head: { ref: "feature", sha: "a".repeat(40) },
         number: 42,
-        source: { mount: "portal", ref: "refs/pull/42/head", repo: "acme/app" },
+        source: { mount: "app", ref: "refs/pull/42/head", repo: "acme/app" },
       },
       repository: { fullName: "acme/app", name: "app", owner: "acme" },
       run: { messageId: "99", origin: "github-pull-request-comment", runId: "github:acme/app#42:comment:99", threadId: "pr-42" },
@@ -1110,15 +1101,14 @@ describe("agent channels", () => {
     if (!contribution) throw new Error("Missing default pull request Workspace source.")
     expect(contribution.sources?.vitehubGitHubPullRequest).toMatchObject({
       materialize: "lazy",
-      mount: { path: "portal" },
+      mount: { path: "app" },
     })
     expect(contribution.sources).not.toHaveProperty("github")
-    for (const workspace of [true, {}] as const) {
-      const rootChannel = github({ pullRequest: { workspace } })
-      const rootWorkspace = rootChannel.capabilities?.find(capability => capability.id === "github-pull-request-workspace")?.workspace
-      if (typeof rootWorkspace !== "function") throw new Error("Missing root pull request Workspace contribution.")
-      await expect(rootWorkspace(context as never)).resolves.toMatchObject({
-        sources: { vitehubGitHubPullRequest: { mount: { path: "" } } },
+    for (const [workspace, path] of [[true, ""], [{}, "app"]] as const) {
+      const channelWorkspace = github({ pullRequest: { workspace } }).capabilities?.find(capability => capability.id === "github-pull-request-workspace")?.workspace
+      if (typeof channelWorkspace !== "function") throw new Error("Missing pull request Workspace contribution.")
+      await expect(channelWorkspace(context as never)).resolves.toMatchObject({
+        sources: { vitehubGitHubPullRequest: { mount: { path } } },
       })
     }
 
@@ -1519,7 +1509,7 @@ describe("agent channels", () => {
     })
     expect(result.input.prompt).toBe([
       "Work on PR #42 in acme/app, specifically this comment https://github.test/acme/app/pull/42#issuecomment-99.",
-      "The repository checkout is mounted at `portal/`; work inside that checkout.",
+      "The repository checkout is mounted at `app/`; work inside that checkout.",
       "Verify the checkout state before making changes.",
       "",
       "Follow the scope of the request. For review-only requests, report findings without making changes.",
@@ -1594,7 +1584,6 @@ describe("agent channels", () => {
     if (result instanceof Response) throw new Error("Expected GitHub webhook invocation.")
     expect(result.input.prompt).toContain(location)
     expect(result.input.prompt).toContain("The pull request head is commit head-sha on branch feature.")
-    // The Skill is installed only with the pull request Workspace.
     expect(result.input.prompt).toContain(workspace === false
       ? "- Resolve merge conflicts. Keep the intent of both sides, run the checks, and finish the merge or rebase. Do not abort it."
       : "- Resolve merge conflicts with the vitehub-resolving-merge-conflicts skill.")
@@ -2107,7 +2096,6 @@ describe("agent channels", () => {
     online = false
     const failure = { code: "AGENT_R0370", message: expect.stringMatching(/loading acme\/app#42 failed: .*ECONNRESET.*GitHub App token request timed out/) }
     await expect(invoke(undefined)).rejects.toMatchObject(failure)
-    // An already admitted delivery reloads metadata on replay; route coverage tests the queue retry.
     await expect(invoke(undefined, accepted)).rejects.toMatchObject(failure)
 
     const bestEffort = await invoke(false)
@@ -2174,7 +2162,7 @@ describe("agent channels", () => {
           files: [{ filename: "src/app.ts", status: "modified" }],
           head: { ref: "feature", repo: "acme/fork", sha: "head-sha" },
           number: 42,
-          source: { mount: "portal", ref: "refs/pull/42/head", repo: "acme/app" },
+          source: { mount: "app", ref: "refs/pull/42/head", repo: "acme/app" },
         },
       })
       expect(fetcher.mock.calls.map(([url]) => String(url))).not.toContain("https://api.github.test/app/installations/123/access_tokens")

@@ -231,12 +231,10 @@ describe("vitehub database export", () => {
     expect(dump.startsWith("PRAGMA defer_foreign_keys=TRUE;\nCREATE TABLE notes")).toBe(true)
     expect(dump).toContain("INSERT INTO \"notes\" (\"id\",\"title\",\"score\",\"data\") VALUES(1,'it''s \"quoted\"',1.0,X'00FF');")
     expect(dump).not.toMatch(/^(?:BEGIN TRANSACTION|COMMIT);$/m)
-    // Triggers come after the data, so restoring the rows does not fire them again.
     expect(dump.indexOf("CREATE TRIGGER")).toBeGreaterThan(dump.lastIndexOf("INSERT INTO \"notes\""))
 
     const restored = join(project.rootDir, "restored.db")
     const client = createClient({ url: `file:${restored}` })
-    // A transaction keeps the restore fast. The dump has none, like `wrangler d1 export`.
     await client.executeMultiple(`BEGIN;\n${dump}COMMIT;`)
     client.close()
     const expected = await readAll(`file:${source}`)
@@ -351,7 +349,6 @@ describe("vitehub database export", () => {
     })
     const env = { CLOUDFLARE_ACCOUNT_ID: "account-1", CLOUDFLARE_API_TOKEN: "cf-secret-token" }
 
-    // A native D1 binding reads the local file without --remote.
     await expect(project.run([], { env, fetch: request as typeof fetch })).resolves.toMatchObject({ exitCode: 1, stderr: expect.stringContaining("The local SQLite file does not exist") })
     expect(request).not.toHaveBeenCalled()
 
@@ -422,11 +419,9 @@ describe("vitehub database export", () => {
       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1202)
       INSERT INTO search (rowid, title) SELECT 42 + i, 'searchable ' || i FROM n;
     `)
-    // The mocked proxy answers like the D1 raw endpoint: rows as arrays.
     const request = vi.fn(async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       const { sql } = JSON.parse(String(init!.body)) as { sql: string }
       const result = await client.execute(sql)
-      // Rowid tables remain paged; fallback tables need a single consistent query.
       const fallback = /FROM "(?:tags|search)"/.test(sql)
       if (result.rows.length > 500 && (limited || !fallback)) throw new Error("Proxy query response exceeds the row limit")
       const rows = result.rows.map(row => Array.from(result.columns, (_, index) => row[index]))

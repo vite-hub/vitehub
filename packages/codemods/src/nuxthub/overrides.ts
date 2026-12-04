@@ -3,18 +3,14 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import type { FollowUp } from "../types.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 const scopeFix = "vite-hub/nuxt imports h3 2, so Nuxt cannot load it while every package gets h3 1 (ERR_PACKAGE_PATH_NOT_EXPORTED). Scope the override to the package that needs h3 1, for example `'nuxt-csurf>h3': 1.15.11`."
 
-/** An h3 1 range or version, such as `1.15.11`, `^1.15.0`, or `~1`. */
 const h3One = /^[\^~]?1(?:\.|$)/
 
 function lineAt(code: string, index: number): number {
   return code.slice(0, index).split("\n").length
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 /** Finds overrides that pin h3 1 for every package, in pnpm-workspace.yaml and in package.json. */

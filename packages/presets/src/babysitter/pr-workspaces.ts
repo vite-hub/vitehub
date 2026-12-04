@@ -89,7 +89,6 @@ export function validWarmWorkspaces(value: unknown): value is boolean | Babysitt
     && (value.minFreePercent === undefined || (value.minFreePercent as number) <= 100);
 }
 
-/** `owner+name+number`: GitHub names never contain `+`, so an entry name maps back to one PR. */
 function entryName(repository: string, number: number): string {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository) || !Number.isSafeInteger(number) || number < 1) {
     throw invariantError("the Babysitter inbox claims only pull requests of owner/name repositories")
@@ -145,7 +144,6 @@ async function writeRecord(directory: string, record: StoredRecord): Promise<voi
   await rename(temporary, path);
 }
 
-/** Disk use of a directory, counting hard-linked files once, on its own filesystem. */
 async function diskUsage(directory: string): Promise<number> {
   const { stdout } = await exec("du", ["-sk", "--one-file-system", "--", directory], { maxBuffer: 1024 * 1024 });
   return Number(stdout.split(/\s/)[0]) * 1024;
@@ -202,7 +200,6 @@ export function createPullRequestWorkspaces(options: {
       const owner = await readFile(path, "utf8").catch(() => undefined);
       if (owner === undefined) continue;
       const info = await lstat(path).catch(() => undefined);
-      // An empty lock belongs to a process between open and write; it is stale only when old.
       const stale = owner === "" ? !info || now() - info.mtimeMs > 60_000 : !alive(Number(owner)) || (Number(owner) === process.pid && !held.has(name));
       if (!stale) return false;
       await rm(path, { force: true });
@@ -267,8 +264,6 @@ export function createPullRequestWorkspaces(options: {
         const existed = Boolean((await lstat(work).catch(() => undefined))?.isDirectory());
         const stored = await readRecord(directory);
         const previous = stored && stored.repository.toLowerCase() === repository.toLowerCase() && stored.number === number ? stored : undefined;
-        // The pass may leave the tree half-written. Until it records its result, a crash or kill must
-        // leave a failed record behind, so the next pass resets the tree.
         if (previous) await writeRecord(directory, { ...previous, ok: false, resumable: false });
         await mkdir(checkout, { recursive: true });
         await mkdir(work, { recursive: true });
@@ -300,7 +295,6 @@ export function createPullRequestWorkspaces(options: {
       sweeping ??= (async () => {
         const removed: { name: string; reason: string }[] = [];
         const kept: { name: string; bytes: number; usedAt: number }[] = [];
-        // A pass resumes only in a kept entry, so a removed entry's session can never continue.
         const deleteSession = async (record: StoredRecord | undefined) => {
           if (record?.session) await options.deleteSession?.(record.repository, record.number, record.session);
         };
@@ -350,7 +344,6 @@ export function createPullRequestWorkspaces(options: {
           const release = await tryLock(entry.name);
           if (!release) continue;
           let gone = false;
-          // A pass may have recorded a newer session since the first loop read the entry.
           let record: StoredRecord | undefined;
           try {
             record = await readRecord(join(root, entry.name));

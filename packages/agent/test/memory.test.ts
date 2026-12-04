@@ -418,7 +418,6 @@ describe("agent memory capability", () => {
   it("rejects store retention, which memory() does not apply", async () => {
     const { memory } = await import("../src/capabilities.ts")
     const adapter = { create: vi.fn(), kind: "test" }
-    // Untyped JS config can still pass the removed option.
     const stores = { agent: { adapter, retention: { hardDelete: true }, scope: { agent: "support" } } } as never
     expect(() => memory({ stores })).toThrow(/Memory store "agent" sets retention/)
   })

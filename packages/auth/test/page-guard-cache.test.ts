@@ -14,7 +14,6 @@ type Page = { path: string, alias?: string[], meta?: Record<string, unknown>, ch
 type Hook = (...args: never[]) => unknown
 type NuxtOptions = { rootDir: string, ssr?: boolean, router?: { options?: { sensitive?: boolean } }, experimental?: { extraPageMetaExtractionKeys?: string[] } }
 
-/** Installs the Auth Nuxt module, then runs the Nuxt and Nitro hooks of a build with these pages and route rules. */
 async function buildNuxt(pages: Page[], routeRules: RouteRules, auth?: AuthNuxtModuleOptions["auth"], options: NuxtOptions = { rootDir: "/tmp/vitehub-auth-nuxt" }): Promise<NuxtOptions> {
   const nuxtHooks = new Map<string, Hook[]>()
   const nuxt = {
@@ -83,10 +82,7 @@ describe("Nuxt page guard with cache route rules", () => {
 
   it("does not check a page that Nuxt renders only in the browser", async () => {
     await expect(buildNuxt(pages, { "/**": { swr: 60, prerender: true } }, undefined, { rootDir: "/tmp/vitehub-auth-nuxt", ssr: false })).resolves.toBeDefined()
-    // Nuxt adds `'/**': { ssr: true }` to the route rules.
     await expect(buildNuxt([{ path: "/dashboard", meta: { auth: "user" }, children: [{ path: "settings" }] }], { "/**": { ssr: true }, "/dashboard/**": { ssr: false, swr: 60 } })).resolves.toBeDefined()
-    // `ssr: false` on `/dashboard` does not cover its payload or `/dashboard/settings`, and `ssr: true` turns server
-    // rendering on again.
     await expect(buildNuxt(pages, { "/dashboard/**": { swr: 60 }, "/dashboard": { ssr: false } })).rejects.toMatchObject({ message: expect.stringContaining("the payload of the page \"/dashboard\"") })
     await expect(buildNuxt(pages, { "/dashboard/**": { swr: 60 }, "/dashboard": { ssr: false }, "/dashboard/_payload.json": { ssr: false } })).rejects.toMatchObject({ message: expect.stringContaining("the page \"/dashboard/settings\"") })
     await expect(buildNuxt(pages, { "/**": { ssr: false, swr: 60 }, "/dashboard/settings": { ssr: true } })).rejects.toMatchObject({ message: expect.stringContaining("the page \"/dashboard/settings\"") })
@@ -103,7 +99,6 @@ describe("Nuxt page guard with cache route rules", () => {
   })
 
   it("fails the build when a route rule turns the cache off on only part of the guarded pages", async () => {
-    // `/dashboard` does not match the guarded `/dashboard/settings`.
     await expect(buildNuxt(pages, { "/dashboard/**": { swr: 60 }, "/dashboard": { cache: false }, "/dashboard/_payload.json": { cache: false } })).rejects.toMatchObject({
       code: "AUTH_GUARDED_PAGE_CACHED",
       message: expect.stringContaining("the page \"/dashboard/settings\""),
@@ -117,10 +112,8 @@ describe("Nuxt page guard with cache route rules", () => {
 
   it("keeps the payload and the HTML of a page apart", async () => {
     const dashboard: Page[] = [{ path: "/dashboard", meta: { auth: "user" } }]
-    // A rule on the payload does not turn off the cache of the page.
     await expect(buildNuxt(dashboard, { "/**": { ssr: true, swr: 60 }, "/dashboard/_payload.json": { cache: false } })).rejects.toMatchObject({ message: expect.stringContaining("Route rule \"/**\" sets `cache` on GET requests to the page \"/dashboard\"") })
     await expect(buildNuxt(dashboard, { "/dashboard": { swr: 60 }, "GET /dashboard/_payload.json": { cache: false } })).rejects.toMatchObject({ message: expect.stringContaining("Route rule \"/dashboard\" sets `cache`") })
-    // A rule on the page does not turn off the cache of the payload.
     await expect(buildNuxt(dashboard, { "/dashboard/**": { swr: 60 }, "/dashboard": { cache: false } })).rejects.toMatchObject({ message: expect.stringContaining("Route rule \"/dashboard/**\"") })
     await expect(buildNuxt(dashboard, { "/dashboard/**": { swr: 60 }, "/dashboard": { cache: false }, "/dashboard/_payload.json": { cache: false } })).resolves.toBeDefined()
   })
@@ -133,11 +126,9 @@ describe("Nuxt page guard with cache route rules", () => {
   })
 
   it("reads the guard of the page that Vue Router selects for a path", async () => {
-    // The empty child page renders `/dashboard`, and its `auth: false` replaces the guard of the parent.
     const indexChild: Page[] = [{ path: "/dashboard", meta: { auth: "user" }, children: [{ path: "", meta: { auth: false } }, { path: "settings" }] }]
     await expect(buildNuxt(indexChild, { "/dashboard": { swr: 60 } })).resolves.toBeDefined()
     await expect(buildNuxt(indexChild, { "/dashboard/settings": { swr: 60 } })).rejects.toMatchObject({ code: "AUTH_GUARDED_PAGE_CACHED" })
-    // Vue Router selects the static `/users/public` before the dynamic `/users/:id()`.
     const staticPage: Page[] = [{ path: "/users/:id()", meta: { auth: "user" } }, { path: "/users/public", meta: { auth: false } }]
     await expect(buildNuxt(staticPage, { "/users/public": { swr: 60 } })).resolves.toBeDefined()
     await expect(buildNuxt(staticPage, { "/users/**": { swr: 60 } })).rejects.toMatchObject({ code: "AUTH_GUARDED_PAGE_CACHED" })
@@ -145,13 +136,11 @@ describe("Nuxt page guard with cache route rules", () => {
 
   it("lets a public page keep a cache only on its own static path and payload", async () => {
     const catchAll: Page[] = [{ path: "/:pathMatch(.*)*", meta: { auth: "user" } }, { path: "/users/user-:id", meta: { auth: false } }, { path: "/about", meta: { auth: false } }]
-    // Vue Router selects the guarded catch-all page for `/users/private`, because `/users/user-:id` does not match it.
     await expect(buildNuxt(catchAll, { "/users/private": { swr: 60 } })).rejects.toMatchObject({
       code: "AUTH_GUARDED_PAGE_CACHED",
       message: expect.stringContaining("Route rule \"/users/private\""),
       fix: expect.stringContaining("use that exact path as the route rule key"),
     })
-    // A public page with a dynamic path does not exempt a rule, also on its own path.
     await expect(buildNuxt(catchAll, { "/users/user-:id": { swr: 60 } })).rejects.toMatchObject({ code: "AUTH_GUARDED_PAGE_CACHED" })
     await expect(buildNuxt(catchAll, { "/about": { swr: 60 }, "/about/_payload.json": { swr: 60 }, "/ABOUT": { isr: 60 } })).resolves.toBeDefined()
     await expect(buildNuxt(catchAll, { "/about/**": { swr: 60 } })).rejects.toMatchObject({ code: "AUTH_GUARDED_PAGE_CACHED" })
@@ -194,17 +183,13 @@ describe("Nuxt page guard of access.pages with cache route rules", () => {
     })
     await expect(check({ "/dashboard/settings": { isr: true } })).rejects.toMatchObject({ message: expect.stringContaining("the page \"/dashboard/:id()\"") })
     await expect(check({ "/login": { swr: 60 } })).rejects.toMatchObject({ message: expect.stringContaining("`access.pages` \"/login\"") })
-    // Nuxt renders the payload of a page with the guard of the page path.
     await expect(check({ "/account/_payload.json": { isr: 60 } }, [{ path: "/account" }], { "/account": "user" })).rejects.toMatchObject({ message: expect.stringContaining("payload of the page \"/account\"") })
   })
 
   it("passes on the pages that access.pages leaves public", async () => {
     await expect(check({ "/blog/**": { swr: 60 } })).resolves.toBeUndefined()
-    // A guest page renders the same for every visitor that has no cookie.
     await expect(check({ "/login": { prerender: true } })).resolves.toBeUndefined()
-    // definePageMeta({ auth }) wins over access.pages.
     await expect(check({ "/dashboard/open": { swr: 60 } })).resolves.toBeUndefined()
-    // `false` of a narrower pattern takes the guard off the paths that a dynamic page renders.
     await expect(check({ "/dashboard/pricing": { swr: 60 } })).resolves.toBeUndefined()
   })
 
@@ -216,28 +201,22 @@ describe("Nuxt page guard of access.pages with cache route rules", () => {
   })
 
   it("counts a guard that covers only some paths of a page", async () => {
-    // `/team/admin` is guarded, and the `/team/:id` page renders it.
     const team: Page[] = [{ path: "/team/:id()" }]
     const admin = { "/team/admin": "user" } as const
     await expect(check({ "/team/admin": { swr: 60 } }, team, admin)).rejects.toMatchObject({ message: expect.stringContaining("`access.pages` \"/team/admin\"") })
     await expect(check({ "/team/admin/_payload.json": { swr: 60 } }, team, admin)).rejects.toMatchObject({ message: expect.stringContaining("payload of the page \"/team/:id()\"") })
     await expect(check({ "/team/other": { swr: 60 } }, team, admin)).resolves.toBeUndefined()
-    // A catch-all page renders the paths of a pattern with `:name`.
     await expect(check({ "/acme/settings": { swr: 60 } }, [{ path: "/:slug(.*)*" }], { "/:org/settings": "user" })).rejects.toMatchObject({ code: "AUTH_GUARDED_PAGE_CACHED" })
-    // The payload of a `false` page renders with the mode of the page path.
     await expect(check({ "/dashboard/pricing/_payload.json": { swr: 60 } })).resolves.toBeUndefined()
   })
 
   it("counts a rule that caches the payload of a guarded path", async () => {
-    // `/team/admin/:file` caches `/team/admin/_payload.json`.
     await expect(check({ "/team/admin/:file": { swr: 60 } }, [{ path: "/team/admin" }], { "/team/admin": "user" })).rejects.toMatchObject({ message: expect.stringContaining("payload of the page \"/team/admin\"") })
-    // A catch-all page renders `/team/admin` and its payload.
     await expect(check({ "/team/admin/_payload.json": { swr: 60 } }, [{ path: "/:slug(.*)*" }], { "/team/admin": "user" })).rejects.toMatchObject({ code: "AUTH_GUARDED_PAGE_CACHED" })
     await expect(check({ "/team/other/_payload.json": { swr: 60 } }, [{ path: "/:slug(.*)*" }], { "/team/admin": "user" })).resolves.toBeUndefined()
   })
 
   it("exempts a payload only when a false key covers the page of the payload", async () => {
-    // Nuxt picks the guard of `/team/_payload.json` from `/team`, which `/team/:file` does not match.
     await expect(check({ "/team/_payload.json": { swr: 60 } }, [{ path: "/team" }], { "/**": "user", "/team/:file": false })).rejects.toMatchObject({ message: expect.stringContaining("payload of the page \"/team\"") })
     await expect(check({ "/team/:file": { swr: 60 } }, [{ path: "/:slug(.*)*" }], { "/**": "user", "/team/:file": false })).rejects.toMatchObject({ code: "AUTH_GUARDED_PAGE_CACHED" })
     await expect(check({ "/team/admin/_payload.json": { swr: 60 } }, [{ path: "/:slug(.*)*" }], { "/**": "user", "/team/admin": false })).resolves.toBeUndefined()
@@ -246,12 +225,10 @@ describe("Nuxt page guard of access.pages with cache route rules", () => {
   it("passes a prerender of a path whose most specific key is 'guest'", async () => {
     const access = { "/dashboard/**": "user", "/dashboard/welcome": "guest" } as const
     await expect(check({ "/dashboard/welcome": { prerender: true } }, [{ path: "/dashboard/welcome" }, { path: "/dashboard/:id()" }], access)).resolves.toBeUndefined()
-    // A prerender renders without a cookie, but a cache keeps the redirect of the first signed-in visitor.
     await expect(check({ "/dashboard/welcome": { swr: 60 } }, [{ path: "/dashboard/:id()" }], access)).rejects.toMatchObject({ code: "AUTH_GUARDED_PAGE_CACHED" })
   })
 
   it("exempts a path only when its `false` key wins over each guarding key, as the guard orders them", async () => {
-    // `/team/:id` wins over `/:org/admin` on `/team/admin`: Nuxt compares the static `team` with `:org` first.
     const access = { "/:org/admin": "user", "/team/:id": false } as const
     await expect(check({ "/team/admin": { swr: 60 } }, [{ path: "/:slug(.*)*" }], access)).resolves.toBeUndefined()
     await expect(check({ "/acme/admin": { swr: 60 } }, [{ path: "/:slug(.*)*" }], access)).rejects.toMatchObject({ code: "AUTH_GUARDED_PAGE_CACHED" })
@@ -271,7 +248,6 @@ describe("Nuxt page guard of access.pages with cache route rules", () => {
 })
 
 describe("Nuxt sign-in page under access.pages", () => {
-  /** Builds a Nuxt app whose server/auth.ts has this `access`. */
   async function build(access: string, pages: Page[]): Promise<NuxtOptions> {
     const rootDir = await mkdtemp(join(tmpdir(), "vitehub-auth-sign-in-page-"))
     try {
@@ -285,7 +261,6 @@ describe("Nuxt sign-in page under access.pages", () => {
   }
 
   it("fails the build when a 'user' key is the most specific key of the sign-in page", async () => {
-    // The guard would send signed-out visitors to `/login`, which then answers 401.
     await expect(build("{ pages: { '/**': 'user' } }", [{ path: "/login" }])).rejects.toMatchObject({
       code: "AUTH_PAGE_ROUTES_INVALID",
       message: expect.stringContaining('"/**": "user", which guards the sign-in page "/login" of `access.signIn`'),

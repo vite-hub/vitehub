@@ -16,7 +16,6 @@ function primitive(context: AgentProviderCredentialContext, connection: string):
   const handle = typeof entry === "object" && entry !== null && "value" in entry ? entry.value : entry
   const parsed = v.safeParse(v.object({ runtime: v.function(), useChatGPTCredential: v.function() }), handle)
   if (!parsed.success) throw agentDiagnostics.AGENT_R1016({ connection, problem: "missing-runtime" })
-  // The host supplies this primitive; validation checks its two runtime-owned methods.
   return parsed.output as ConnectionsAgentPrimitive
 }
 
@@ -36,8 +35,6 @@ export function chatgptCodexLaunchArgs(api: string): string {
 }
 
 export function chatgptCodexGateway(credential: ChatGPTCredential): ResolvedAgentDriverGateway {
-  // Reserve the variable against driver.env overrides. Both the grant and the
-  // relay key stay out of child environments.
   return { environment: { [chatgptTokenEnvironment]: "" }, chatgpt: credential }
 }
 
@@ -76,7 +73,6 @@ export async function inspectChatGPTGateway(gateway: ChatGPTGateway, context: Ag
     reason: ready ? `ChatGPT plan: ${connection.account?.email ?? connection.account?.id ?? gateway.connection}. Token expires ${connection.expiresAt}. Host ${connection.chatgpt?.hostId}.`
       : `Run vitehub connections connect ${gateway.connection} and allow plan usage.`,
   }
-  // A grant without plan usage needs a new sign-in that allows it. Every other state has no usable grant.
   return ready ? status : withProviderStatusError(status, agentDiagnostics.AGENT_R1016({
     connection: gateway.connection,
     problem: connection.status === "connected" ? "scopes" : "sign-in",

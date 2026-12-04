@@ -1,4 +1,3 @@
-// `getAgentInvocationsDatabase()` loads this module on first use, so a server that never queries the journal does not load Drizzle.
 import { createLibsqlDrizzle } from "@vite-hub/database/runtime/libsql-drizzle"
 import { defineRelations } from "drizzle-orm"
 import { d1Codecs } from "drizzle-orm/d1/codecs"
@@ -69,13 +68,8 @@ const d1InvocationSchema: { invocations: typeof d1InvocationsTable } = {
   invocations: d1InvocationsTable,
 }
 
-// Each table, so `db.query.invocations` reads the journal.
 const libsqlInvocationRelations: ExtractTablesWithRelations<EmptyRelations, typeof libsqlInvocationSchema> = defineRelations(libsqlInvocationSchema)
 
-/**
- * Both journals are async SQLite databases with the same columns. Shared reads allow null `search` and `summary`
- * while legacy libSQL rows await backfill. A union of the concrete clients has no callable `select()`.
- */
 type AgentInvocationsClient = SQLiteAsyncDatabase<"async", unknown, typeof libsqlInvocationRelations>
   & Pick<SqliteRemoteDatabase<unknown, typeof libsqlInvocationRelations>, "batch">
 
@@ -105,9 +99,6 @@ export function createLibsqlInvocationsDatabase(client: Client): AgentInvocation
 
 /** Drizzle over the D1 journal. `database` returns the migrated binding of the current Worker request. */
 export function createD1InvocationsDatabase(database: () => Promise<DefaultAgentInvocationsD1Database>): AgentInvocationsDatabase {
-  // Relational reads share the nullable libSQL schema; writes use the D1 schema with required derived columns.
-  // D1 returns `raw()` rows as arrays, and `all()` and batch rows as objects by column name. The proxy driver decodes
-  // no column modes by itself, so it gets the D1 codecs for the JSON columns.
   const rows = async (sql: string, parameters: unknown[], rowMode: "array" | "object" | undefined): Promise<unknown[]> => {
     const statement = (await database()).prepare(sql).bind(...parameters)
     return rowMode === "object" ? (await statement.all()).results ?? [] : await statement.raw()
@@ -117,8 +108,6 @@ export function createD1InvocationsDatabase(database: () => Promise<DefaultAgent
     all: ((sql: string, parameters: unknown[], rowMode?: "array" | "object") => rows(sql, parameters, rowMode)) as Parameters<typeof drizzleRemote>[0]["all"],
     // SAFETY: As for `all`. A missing row is undefined.
     get: (async (sql: string, parameters: unknown[], rowMode?: "array" | "object") => (await rows(sql, parameters, rowMode))[0]) as Parameters<typeof drizzleRemote>[0]["get"],
-    // The D1 contract of the journal has no `run()`; `raw()` runs a write too. A write resolves to `{ rows }`, as the
-    // `sqlite-proxy` callback of Drizzle 0.x did.
     run: async (sql: string, parameters: unknown[]) => ({ rows: await rows(sql, parameters, "array") }),
     batch: async (queries: SqliteProxyBatchItem[]) => {
       const binding = await database()
@@ -130,7 +119,6 @@ export function createD1InvocationsDatabase(database: () => Promise<DefaultAgent
       })
     },
   }, { codecs: d1Codecs, relations: libsqlInvocationRelations })
-  // D1 cannot keep Drizzle's separate BEGIN/query/COMMIT calls in one transaction.
   db.transaction = async () => {
     throw agentDiagnostics.AGENT_R1035({ message: "[vitehub] The D1 Agent Invocation journal does not support db.transaction(). Use db.batch() for atomic writes." })
   }

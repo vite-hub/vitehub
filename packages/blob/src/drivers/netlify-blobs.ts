@@ -223,8 +223,6 @@ function resolveNetlifyConnection(options: NetlifyBlobsStoreConfig): ResolvedNet
   return { context, siteID, token }
 }
 
-// `store.list()` drops `size` and `last_modified`, and the list has no custom metadata, so this reads the list endpoint
-// and fetches metadata per key (https://github.com/netlify/primitives/issues/859).
 function createListPageFetcher(options: NetlifyBlobsStoreConfig, connection: ResolvedNetlifyConnection) {
   const { context, siteID, token } = connection
   const storeName = options.deployScoped
@@ -372,7 +370,6 @@ function toBlobObject(
   }
 }
 
-/** A listed blob, from the list answer only: the pathname, the ETag, and the size and upload time when Netlify sends them. */
 function listedBlobObject(listed: NetlifyListBlob): BlobObject {
   const uploadedAt = listed.uploaded_at ?? listed.uploadedAt ?? listed.last_modified ?? listed.lastModified
   return {
@@ -397,7 +394,6 @@ export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapte
   const store = createStore(options, connection)
   const fetchListPage = createListPageFetcher(options, connection)
   type Condition = { onlyIfMatch: string } | { onlyIfNew: true }
-  // A conditional write that Netlify refuses returns `modified: false`.
   function write(pathname: string, body: BlobPutBody, putOptions: BlobPutOptions): Promise<BlobObject>
   function write(pathname: string, body: BlobPutBody, putOptions: BlobPutOptions, condition: Condition): Promise<BlobObject | null>
   async function write(pathname: string, body: BlobPutBody, putOptions: BlobPutOptions, condition?: Condition): Promise<BlobObject | null> {
@@ -491,7 +487,6 @@ export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapte
         directoriesConsumed = false
       }
       return {
-        // Only what the list answer holds: one request per page. `head()` reads the content type and custom metadata.
         blobs: selected.map(listedBlobObject),
         cursor: hasMore && nextCursor ? encodeCursor(nextCursor) : undefined,
         folders: listOptions.folded ? [...folders] : undefined,
@@ -499,7 +494,6 @@ export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapte
       }
     },
     put: (pathname, body, putOptions = {}) => write(pathname, body, putOptions),
-    // Netlify sends the ETag as it got it, in the `If-Match` header of the write.
     putIf: (pathname, body, putOptions, condition) => write(pathname, body, putOptions, condition.type === "create" ? { onlyIfNew: true } : { onlyIfMatch: condition.etag }),
   }
 }

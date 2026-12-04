@@ -36,7 +36,6 @@ const listDrops = defineMcpTool({
 const origin = "https://app.example.com"
 
 function eventOf(req: Request): H3Event {
-  // SAFETY: The handler reads only `req` and passes the event to the tools.
   return { req, url: new URL(req.url) } as unknown as H3Event
 }
 
@@ -161,7 +160,6 @@ async function nextMessage(reader: ReadableStreamDefaultReader<string>, buffer: 
   const event = buffer.text.slice(0, end)
   buffer.text = buffer.text.slice(end + 2)
   const data = event.split("\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).trim()).join("\n")
-  // SAFETY: The test reads the fields of the message that it asserts.
   return JSON.parse(data) as SseMessage
 }
 

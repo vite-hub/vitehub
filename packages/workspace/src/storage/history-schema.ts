@@ -7,13 +7,11 @@ export interface HistoryManifestFile {
   metadata?: Record<string, unknown>
 }
 
-// One row per Workspace identity. The tombstone fences every ref after deletion.
 const workspaces = sqliteTable("workspace_history_workspaces", {
   workspace: text("workspace").primaryKey(),
   deleted: integer("deleted", { mode: "boolean" }).notNull().default(false),
 })
 
-// Named heads inside one Workspace. Revisions and objects are shared across refs.
 const refs = sqliteTable("workspace_history_refs", {
   workspace: text("workspace").notNull(),
   ref: text("ref").notNull(),
@@ -33,7 +31,6 @@ const revisions = sqliteTable("workspace_history_revisions", {
   files: integer("files").notNull(),
   bytes: integer("bytes").notNull(),
   entries: text("entries", { mode: "json" }).$type<Record<string, HistoryManifestFile>>().notNull(),
-  // False until the ref head moves to this revision. Losing candidates stay false.
   committed: integer("committed", { mode: "boolean" }).notNull().default(false),
 }, table => [
   primaryKey({ columns: [table.workspace, table.id] }),

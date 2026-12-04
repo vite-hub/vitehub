@@ -12,7 +12,6 @@ function invalidMetadata(path: string) {
   return workspaceError(`[vitehub] Invalid Workspace metadata for ${path}. Metadata must contain only JSON-safe plain objects, dense arrays, strings, booleans, null, and finite numbers other than negative zero.`)
 }
 
-// Validate without invoking getters or toJSON hooks that can change ownership.
 function copyJsonValue(path: string, value: unknown, ancestors: Set<object>, normalizeOptional = false): unknown {
   if (value === null || typeof value === "string" || typeof value === "boolean") return value
   if (typeof value === "number" && Number.isFinite(value) && !Object.is(value, -0)) return value

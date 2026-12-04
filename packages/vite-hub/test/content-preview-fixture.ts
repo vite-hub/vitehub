@@ -9,13 +9,8 @@ import { createClient } from "@libsql/client"
 const repositoryRoot = resolve(import.meta.dirname, "../../..")
 const historyMigration = join(repositoryRoot, "packages/workspace/test/fixtures/history.sql")
 
-/** 32 bytes as base64: a production signing key, so preview does not rely on the development fallback. */
 export const contentKey = Buffer.alloc(32, 5).toString("base64")
 
-/**
- * `server/content.ts` for a built app: a real Content runtime over a Blob + Database Workspace with retained history.
- * Blob objects live in memory; the SQLite file comes from CONTENT_FIXTURE_DATABASE.
- */
 export const contentModule = `
 import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
@@ -44,7 +39,6 @@ export default defineContent({
 })
 `
 
-/** Server routes, as `[path, source]`, relative to the server directory. */
 export function contentRoutes(contentImport: string): Array<[string, string]> {
   const page = (delay: number) => `
 import content from ${JSON.stringify(contentImport)}
@@ -80,10 +74,8 @@ export default async event => await content.preview.enable(event)
   ]
 }
 
-/** Route rules that cache the content pages for a minute, served stale while revalidating. */
 export const cachedRouteRules = { "/page": { swr: 60 }, "/slow": { swr: 60 } }
 
-/** Link the packages a fixture app needs: the repository's root packages, the libSQL client, and `extra` packages. */
 export async function linkFixtureModules(root: string, extra: Record<string, string> = {}): Promise<void> {
   const modules = join(root, "node_modules")
   await mkdir(modules, { recursive: true })
@@ -97,7 +89,6 @@ export async function linkFixtureModules(root: string, extra: Record<string, str
   for (const [name, path] of Object.entries(extra)) await symlink(path, join(modules, name), "dir")
 }
 
-/** Create the Workspace history tables in a fresh SQLite file. */
 export async function createHistoryDatabase(path: string): Promise<void> {
   const client = createClient({ url: `file:${path}` })
   try {
@@ -124,7 +115,6 @@ export interface BuiltServer {
   fetch(path: string, init?: RequestInit): Promise<Response>
 }
 
-/** Start `.output/server/index.mjs` and wait until it answers. */
 export async function startBuiltServer(root: string, env: Record<string, string>, options: { port?: number } = {}): Promise<BuiltServer> {
   const port = options.port ?? await freePort()
   let output = ""
@@ -155,10 +145,6 @@ interface PageRead {
   robots: string | null
 }
 
-/**
- * Seed a published and a draft title, then show that preview requests to `cache`/`swr` routes never populate the
- * cache, never receive the cached public response, and never share an in-flight render with a public request.
- */
 export async function expectPreviewBypassesCache(server: BuiltServer, expect: typeof import("vitest").expect): Promise<void> {
   expect((await server.fetch("/seed", { method: "POST" })).status).toBe(200)
   const enabled = await server.fetch("/preview", { method: "POST" })
@@ -172,18 +158,15 @@ export async function expectPreviewBypassesCache(server: BuiltServer, expect: ty
   }
   const privately = { cacheControl: "private, no-store", robots: "noindex, nofollow" }
 
-  // (a) A preview render on a cold cache is not stored: the next public request renders the published title.
   expect(await read("/page", true)).toEqual({ body: { title: "Draft", render: 1 }, ...privately })
   const publicMiss = await read("/page", false)
   expect(publicMiss.body).toEqual({ title: "Published", render: 2 })
   expect(publicMiss.robots).toBeNull()
   expect((await read("/page", false)).body).toEqual({ title: "Published", render: 2 })
 
-  // (b) A preview request renders the draft instead of receiving the cached public page, and leaves that entry alone.
   expect(await read("/page", true)).toEqual({ body: { title: "Draft", render: 3 }, ...privately })
   expect((await read("/page", false)).body).toEqual({ title: "Published", render: 2 })
 
-  // A public request that arrives during a preview render of the same cold key does not join that render.
   const [preview, publicRead] = await Promise.all([
     read("/slow", true),
     new Promise<PageRead>(done => setTimeout(() => done(read("/slow", false)), 50)),
@@ -193,10 +176,6 @@ export async function expectPreviewBypassesCache(server: BuiltServer, expect: ty
   expect((await read("/slow", false)).body).toEqual(publicRead.body)
 }
 
-/**
- * `server/frame-page.ts`, next to `server/content.ts`: the HTML page that frame redirects land on, and the headers each
- * redirect hop answers with, so a browser run sees what every hop read and which cookies it got.
- */
 const framePage = `
 import content from "./content.ts"
 
@@ -213,7 +192,6 @@ export const page = async (cookie, method = "GET", type = null) => {
 export const hopHeaders = async cookie => ({ "x-frame-title": String((await content.collection("posts").get("hello"))?.data.title), "x-seen-cookie": cookie ?? "" })
 `
 
-/** A redirect hop of the cookie checks: its status, its `Location` as a JavaScript expression of `url`, and its cookies. */
 interface FrameHop {
   path: string
   status: number
@@ -221,34 +199,24 @@ interface FrameHop {
   cookies?: string[]
 }
 
-/** Routes that only set cookies, for a browser to visit before a frame posts. */
 const cookieSetters: Array<[string, string[]]> = [
   ["admin/set", ["admin=secret; Path=/admin; HttpOnly"]],
   ["set-root", ["pref=root; Path=/", "gone=1; Path=/"]],
   ["deep/set", ["pref=deep; Path=/deep"]],
 ]
 
-/**
- * The redirect chains of the browser cookie checks. `url` is the request URL, so `new URL(..., url)` makes an absolute
- * `Location` on the same origin, and `localhost` makes one on another origin of the same server.
- */
 const frameHops: FrameHop[] = [
-  // An HttpOnly cookie for /admin: the browser sends it to /admin/frame and never to /echo.
   { path: "admin/frame", status: 302, location: `"/echo"` },
-  // A sign-in, a locale, and an absolute canonical redirect. The session has Path=/; the scoped cookie Path=/admin.
   { path: "sign-in", status: 302, location: `"/locale"`, cookies: ["session=s1; Path=/; HttpOnly; SameSite=Lax", "scoped=1; Path=/admin"] },
   { path: "locale", status: 301, location: `"en/canonical?x=a%20b&flag"` },
   { path: "en/canonical", status: 308, location: `new URL("/echo?lang=en#intro", url).href` },
-  // Two cookies of the same name on different paths.
   { path: "deep/start", status: 303, location: `"/deep/echo"` },
   { path: "deep/out", status: 302, location: `"../echo"` },
-  // Prefix rules and expiry stay with the browser: it refuses __Host-bad, keeps __Host-ok, and deletes gone.
   { path: "prefixes", status: 302, location: `"/echo"`, cookies: ["__Host-bad=1; Secure", "__Host-ok=1; Secure; Path=/", "__Secure-bad=1", "gone=; Path=/; Max-Age=0"] },
   { path: "away-local", status: 302, location: `"http://localhost:" + url.port + "/echo"` },
   { path: "invalid", status: 302, location: `"http://["` },
 ]
 
-/** The page and redirect routes of the browser cookie checks. */
 function cookieRoutes(): Array<[string, string]> {
   const from = (path: string) => "../".repeat(path.split("/").length)
   const page = (path: string) =>
@@ -264,11 +232,6 @@ function cookieRoutes(): Array<[string, string]> {
   ]
 }
 
-/**
- * Routes of preview frame redirects on Nitro 3, as Web responses: a redirect to an HTML page, a sign-in redirect that
- * sets two cookies for a page that needs one, a redirect to another site, a loop, and the browser cookie checks.
- * `/sign` signs posts/hello.
- */
 export function nitro3FrameRoutes(contentImport: string): Array<[string, string]> {
   const html = (code: string) => `new Response(${code}, { headers: { "content-type": "text/html; charset=utf-8" } })`
   const redirect = (location: string) => `export default () => new Response(null, { status: 302, headers: { location: ${JSON.stringify(location)} } })\n`
@@ -287,12 +250,10 @@ export function nitro3FrameRoutes(contentImport: string): Array<[string, string]
   ]
 }
 
-/** The form of a preview frame with "On screen" as the title of posts/hello and an unsaved body. */
 export function frameForm(token: string): string {
   return new URLSearchParams({ "vitehub-content-preview": JSON.stringify({ token, document: { collection: "posts", id: "hello", data: { title: "On screen" }, body: "# On screen\n\nUnsaved body." } }) }).toString()
 }
 
-/** Posts a preview frame form to `path` the way the Console frame does, without following redirects. */
 export async function postFrame(server: BuiltServer, path: string, token: string, headers: Record<string, string> = {}): Promise<Response> {
   const url = new URL(path, `http://127.0.0.1:${server.port}`)
   if (!url.searchParams.has("vitehub-content-preview")) url.searchParams.set("vitehub-content-preview", "")
@@ -304,10 +265,6 @@ export async function postFrame(server: BuiltServer, path: string, token: string
   })
 }
 
-/**
- * Posts a frame form and posts it again to each `307` `Location`, as a browser does, with `cookie` on every request.
- * Returns the `Location` of each hop and the last response.
- */
 export async function followFrame(server: BuiltServer, path: string, token: string, cookie?: string): Promise<{ locations: string[], response: Response }> {
   const locations: string[] = []
   let response = await postFrame(server, path, token, cookie ? { cookie } : {})
@@ -319,12 +276,6 @@ export async function followFrame(server: BuiltServer, path: string, token: stri
   return { locations, response }
 }
 
-/**
- * After `expectPreviewBypassesCache()` seeded posts/hello: a preview frame redirect to the same origin is a private
- * `307` with the next hop, so the browser posts the form again and the last page renders the posted document. The
- * redirect keeps its own cookies for the browser, and the server copies no cookie between hops. A redirect to another
- * site or a loop gets an error page. The same requests outside a frame keep their redirects.
- */
 export async function expectFrameRedirects(server: BuiltServer, expect: typeof import("vitest").expect): Promise<string> {
   const signed: unknown = await (await server.fetch("/sign", { method: "POST" })).json()
   const token = String(Reflect.get(Object(signed), "token"))
@@ -343,7 +294,6 @@ export async function expectFrameRedirects(server: BuiltServer, expect: typeof i
   expect(web.locations).toEqual([`${origin}/web-page?vitehub-content-preview=1`])
   expect(titleOf(await web.response.text())).toBe("On screen")
 
-  // The redirect gives the browser its cookies. The next post carries what the browser sends, and nothing else.
   const login = await postFrame(server, "/login", token, { cookie: "prefs=1" })
   expect(login.status).toBe(307)
   expect(login.headers.get("location")).toBe(`${origin}/account?vitehub-content-preview=1`)
@@ -353,7 +303,6 @@ export async function expectFrameRedirects(server: BuiltServer, expect: typeof i
   expect(titleOf(account)).toBe("On screen")
   expect(account).toContain(`<p id="session">abc123</p><p id="frame">hello</p><p id="cookie">prefs=1; session=abc123</p><p id="method">GET</p><p id="type"></p>`)
 
-  // Outside a frame, the same Cookie header gets the ordinary redirect with its cookies and public headers.
   const outside = await server.fetch("/login", { redirect: "manual", headers: { cookie: "prefs=1" } })
   expect(outside.status).toBe(302)
   expect(outside.headers.get("location")).toBe("/account")
@@ -373,7 +322,6 @@ export async function expectFrameRedirects(server: BuiltServer, expect: typeof i
   expect(loop.response.status).toBe(502)
   expect(await loop.response.text()).toContain("redirects more than 5 times")
 
-  // Frames and ordinary reads of the same pages at once stay apart.
   const reads = await Promise.all(Array.from({ length: 12 }, async (_, index) => index % 2
     ? { frame: false, title: titleOf(await (await server.fetch("/frame-page")).text()) }
     : { frame: true, title: titleOf(await (await followFrame(server, "/go", token)).response.text()) }))
@@ -381,7 +329,6 @@ export async function expectFrameRedirects(server: BuiltServer, expect: typeof i
   return token
 }
 
-/** Sends a frame form of `size` bytes to the server, all at once with its length or in chunks without one. */
 function upload(server: BuiltServer, size: number, chunked: boolean): Promise<{ status?: number, sent: number, closed: boolean, ms: number }> {
   const started = Date.now()
   return new Promise((resolve) => {
@@ -422,11 +369,6 @@ function upload(server: BuiltServer, size: number, chunked: boolean): Promise<{ 
   })
 }
 
-/**
- * Frame forms over 1 MiB on a direct Node server: one with an honest `Content-Length`, and a chunked one without a
- * length. Each gets a 403 or a closed connection within seconds, without the server reading the rest, and the server
- * keeps answering.
- */
 export async function expectBoundedFrameUploads(server: BuiltServer, expect: typeof import("vitest").expect): Promise<void> {
   for (const chunked of [false, true]) {
     const result = await upload(server, 4 * 1024 * 1024, chunked)

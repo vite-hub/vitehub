@@ -657,9 +657,7 @@ describe("Agent telemetry", () => {
       runtime: "unknown",
       waitUntil(task) { tasks.push(Promise.resolve(task)) },
     }, { prompt: "report a problem" })
-    for await (const _event of stream as AsyncIterable<unknown>) {
-      // Consume the invocation so telemetry reaches its terminal export.
-    }
+    for await (const _event of stream as AsyncIterable<unknown>) {}
     await Promise.all(tasks)
 
     const events = telemetry.mock.calls[0]![0].spans

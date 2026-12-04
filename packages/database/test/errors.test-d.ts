@@ -60,6 +60,7 @@ describe("Database error types", () => {
       | "DATABASE_MIGRATION_CONVERSION_FAILED"
       | "DATABASE_MIGRATION_DATA_LOSS"
       | "DATABASE_MIGRATION_FAILED"
+      | "DATABASE_MIGRATIONS_MISSING"
       | "DATABASE_MIGRATION_LEDGER_MISPLACED"
       | "DATABASE_MIGRATION_PARTLY_APPLIED"
       | "DATABASE_MIGRATION_SCHEMA_CONFLICT"
@@ -103,12 +104,11 @@ describe("Database error types", () => {
     expectTypeOf(databaseErrorDiagnostics.DATABASE_NOT_FOUND).parameter(0).toMatchTypeOf<{ database: string }>()
   })
 
-  it("returns only the migration check errors from readMigrationPlan", () => {
-    expectTypeOf<Awaited<ReturnType<typeof readMigrationPlan>>[0]>().toEqualTypeOf<ResultError<"DATABASE_MIGRATION_CHECK_FAILED" | "DATABASE_MIGRATION_LEDGER_MISPLACED" | "DATABASE_MIGRATION_SCHEMA_CONFLICT" | "DATABASE_MIGRATION_SCHEMA_DENIED" | "DATABASE_MIGRATION_SCHEMA_MISSING"> | undefined>()
+  it("returns only the migration check errors and the missing connection from readMigrationPlan", () => {
+    expectTypeOf<Awaited<ReturnType<typeof readMigrationPlan>>[0]>().toEqualTypeOf<ResultError<"DATABASE_MIGRATION_CHECK_FAILED" | "DATABASE_MIGRATION_LEDGER_MISPLACED" | "DATABASE_MIGRATION_SCHEMA_CONFLICT" | "DATABASE_MIGRATION_SCHEMA_DENIED" | "DATABASE_MIGRATION_SCHEMA_MISSING" | "DATABASE_MISSING_CONNECTION"> | undefined>()
   })
 
   it("keeps the raw SQL handle of the Agent capability as a plain promise", () => {
-    // The Agent capability owns the handle contract: `query()` and `exec()` resolve with rows and throw on failure.
     const agentDb = createAgentDatabase({})
     expectTypeOf(agentDb.query).returns.toEqualTypeOf<Promise<unknown>>()
     expectTypeOf(agentDb.database).returns.toEqualTypeOf<AgentDatabaseHandle>()

@@ -9,7 +9,6 @@ import { createAgentUIMessageStreamResponse } from "../src/stream-output.ts"
 
 const chatBody = JSON.stringify({ id: "chat-1", messages: [{ id: "message-1", parts: [{ text: "hello", type: "text" }], role: "user" }] })
 
-/** A UI message stream that sends a recoverable tool error and then fails. */
 function failingParts(): ReadableStream<unknown> {
   let sent = false
   return new ReadableStream({
@@ -115,7 +114,6 @@ describe("Agent chat route errors", () => {
     ["createAgentUIMessageStreamResponse", () => createAgentUIMessageStreamResponse({ stream: failingParts() })],
     ["toAgentUiMessageStreamResponse", () => toAgentUiMessageStreamResponse({ stream: failingParts() })],
   ])("%s ends the response with an error frame when its stream fails", async (_name, encode) => {
-    // The encoder ends the body itself, so the client reads the error and a complete stream.
     const text = await encode().text()
     expect(text.split("\n\n").filter(Boolean)).toEqual([
       `data: ${JSON.stringify({ output: { message: "Not found.", type: "error" }, toolCallId: "call-1", type: "tool-output-available" })}`,

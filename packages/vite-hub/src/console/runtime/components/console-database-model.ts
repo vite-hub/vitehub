@@ -358,7 +358,6 @@ export function consoleDatabaseRowFields(
     return {
       column,
       null: false,
-      // A cut JSON value does not parse, so it shows as the server sent it.
       text: cell.kind === "json" && !cell.truncated ? indentJson(cell.value) : cell.value,
       truncated: cell.truncated === true,
     };

@@ -32,32 +32,19 @@ export type ContentSessionsTable = SQLiteTableWithColumns<{
   schema: undefined
 }>
 
-/**
- * One row per editor session on one document: who has it open, whether they view or edit it, and how long that holds.
- * Times are milliseconds since the epoch from the Database clock, so every host agrees on expiry.
- */
 // SAFETY: ContentSessionsTable mirrors the columns constructed here.
 const contentSessions = sqliteTable("vitehub_content_sessions", {
   workspace: text("workspace").notNull(),
   collection: text("collection").notNull(),
   document: text("document").notNull(),
-  /** A token per browser tab or client, not per user, so two tabs of one user never share a lease. */
   session: text("session").notNull(),
   userId: text("user_id").notNull(),
   userName: text("user_name"),
   userImage: text("user_image"),
-  /**
-   * `edit` while the session holds the edit lease of the document, `live` while a Realtime room holds it for everyone
-   * in the room, otherwise `view`. SQLite stores it as text without a check, so `live` needs no migration.
-   */
   kind: text("kind", { enum: ["view", "edit", "live"] }).notNull(),
-  /** When the session took the edit lease. Null while it views. */
   acquiredAt: integer("acquired_at"),
-  /** The last report of the session. */
   renewedAt: integer("renewed_at").notNull(),
-  /** When the row stops counting: 45 seconds after a report, or 5 minutes after a lease renewal. */
   expiresAt: integer("expires_at").notNull(),
-  /** The last input the session reported. A lease without input for 15 minutes no longer blocks others. */
   lastInputAt: integer("last_input_at"),
 }, table => [
   primaryKey({ columns: [table.workspace, table.collection, table.document, table.session] }),

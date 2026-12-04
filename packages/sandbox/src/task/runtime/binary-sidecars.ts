@@ -1,6 +1,7 @@
 import { deserializeResponse, isSerializedResponse } from '@vite-hub/runtime/internal/response'
 import { isSandboxTaskError, sandboxTaskError } from '../sandbox-task/errors'
 import type { TaskSandbox } from './task-sandbox'
+import { isPlainRecord } from "@vite-hub/internal/object"
 
 export const SANDBOX_VALUE_MARKER = 'vitehub:sandbox-task:value'
 
@@ -14,12 +15,6 @@ type BinaryDescriptor = {
 type ObjectDescriptor = {
   entries: Array<[string, unknown]>
   tag: 'object'
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object') return false
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
 }
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
@@ -271,7 +266,7 @@ export async function decodeSandboxTaskValue(
         items.push(await decode(item, depth + 1))
       return items
     }
-    if (!isPlainObject(entry)) return entry
+    if (!isPlainRecord(entry)) return entry
 
     if (!hasMarker(entry)) {
       assertContainerDepth()
@@ -282,7 +277,7 @@ export async function decodeSandboxTaskValue(
     }
 
     const descriptor = entry[SANDBOX_VALUE_MARKER]
-    if (!isPlainObject(descriptor) || typeof descriptor.tag !== 'string')
+    if (!isPlainRecord(descriptor) || typeof descriptor.tag !== 'string')
       throw serializationError(`Sandbox ${label} contains an invalid binary sidecar descriptor.`, { label })
 
     if (descriptor.tag === 'response') {

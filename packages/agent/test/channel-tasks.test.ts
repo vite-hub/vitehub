@@ -29,7 +29,6 @@ function ticketsAgent(options: {
   prepare?: (invocation: AgentTriggerAcceptedInvocation) => AgentTriggerPrepareResult
   taskPrepare?: (input: { prompt?: unknown, data?: unknown }, invocation: AgentTriggerAcceptedInvocation) => unknown
   delayMs?: number
-  /** Answer without the webhook queue. */
   inline?: boolean
   lazyTarget?: "definition" | "module"
   failed?: (event: AgentTriggerFailedEvent) => void
@@ -50,7 +49,6 @@ function ticketsAgent(options: {
       tickets: channelAdapter("tickets", {
         messages: false,
         triggers: {
-          // The webhook route passes the parsed body as `payload`.
           opened: defineChannelTrigger<{ payload: Ticket }>({
             prepare: options.prepare ? (_context, invocation) => options.prepare!(invocation) : undefined,
             ...(options.failed ? { failed: options.failed } : {}),
@@ -151,7 +149,6 @@ describe("Channel trigger tasks", () => {
 
     await firstServer.send({ id: "2", kind: "triage" })
     expect(firstInvoke).toHaveBeenCalledOnce()
-    // The process stops before the debounced delivery runs.
     await firstServer.stop()
     expect(first.triage).not.toHaveBeenCalled()
 
@@ -220,7 +217,6 @@ describe("Channel trigger tasks", () => {
     })
     const id = await agentInvocationId("ticket-15", "support")
     expect(prepare.mock.calls[0]?.[0].invocation).toEqual({ consoleUrl: hostedConsoleLink("https://agents.example.test", `/agents/support/invocations/${encodeURIComponent(id)}`), id })
-    // The task Agent owns the Invocation of its task. It has no public URL here.
     expect(taskPrepare.mock.calls[0]?.[1].invocation).toEqual({ id: await agentInvocationId("ticket-16", "triage") })
   })
 

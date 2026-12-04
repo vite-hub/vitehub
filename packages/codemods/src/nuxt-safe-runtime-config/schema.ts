@@ -13,12 +13,9 @@ import type { BaseIssue, BaseSchema } from "valibot"
 import type { FieldAccess } from "./field-schema.ts"
 import type { EnvField, EnvFieldKind, Framework, LiteralValue, PlannedFollowUp } from "./fields.ts"
 import type { RuntimeConfigValue } from "./nuxt-config.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 type JsonObject = Record<string, unknown>
-
-function isRecord(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -47,7 +44,6 @@ function zod3OptionalInput(schema: unknown): boolean {
   }
 }
 
-/** Converts supported Zod 3 inputs. Unsupported types and wrappers stay unknown for manual migration. */
 function zod3ToJsonSchema(schema: unknown): JsonObject {
   const definition = zod3Definition(schema)
   if (!definition) return {}
@@ -78,7 +74,6 @@ function zod3ToJsonSchema(schema: unknown): JsonObject {
     case "ZodNativeEnum": {
       const values = definition.values
       if (!isRecord(values)) return {}
-      // Numeric TypeScript enums also contain reverse mappings from numbers to member names.
       return { enum: Object.values(values).filter(value => (typeof value === "string" || typeof value === "number") && typeof values[value] !== "number") }
     }
     case "ZodLiteral": return { const: definition.value }
@@ -109,7 +104,6 @@ function zod3ToJsonSchema(schema: unknown): JsonObject {
   }
 }
 
-/** Zod 4 before 4.2 has no converter on the schema, but the package exports `toJSONSchema()`. Use the app's copy. */
 function zodPackageJsonSchema(schema: unknown, cwd: string | undefined): JsonObject | undefined {
   if (!cwd || !zodDefinition(schema)) return undefined
   try {
@@ -164,7 +158,6 @@ export async function schemaToJsonSchema(schema: unknown, cwd?: string): Promise
   throw codemodError(`Cannot convert the ${vendor} $schema to JSON Schema${nativeError ? `: ${errorText(nativeError)}` : ""}. Zod 3, Zod 4.2 or newer, Valibot 1, and ArkType 2 are supported.`)
 }
 
-// Valibot validations that @valibot/to-json-schema writes as JSON Schema keywords. Other actions are reported.
 const valibotJsonValidations = new Set([
   "base64", "bic", "decimal", "description", "digits", "domain", "email", "emoji", "empty", "ends_with", "entries", "examples", "gt_value",
   "hash", "hex_color", "hexadecimal", "imei", "includes", "integer", "ip", "ipv4", "ipv6", "iso_date", "iso_date_time", "iso_time",
@@ -236,7 +229,6 @@ function zodIssues(schema: unknown, path: string[], issues: SchemaIssues): void 
   }
 }
 
-// Checks that zod3ToJsonSchema writes as JSON Schema keywords. Other checks need follow-ups.
 const zod3JsonChecks = new Set(["url", "email", "uuid", "min", "max", "length", "regex", "int"])
 const zod3TransformChecks = new Set(["trim", "toLowerCase", "toUpperCase"])
 
@@ -249,7 +241,6 @@ function zod3Issues(schema: unknown, path: string[], issues: SchemaIssues): void
     else if (!zod3JsonChecks.has(check.kind)) addIssue(issues, path, `the Zod ${check.kind} check`)
   }
   const type = definition.typeName
-  // Coercion is input behavior, not a JSON Schema check. Report it for every type.
   if (definition.coerce === true) {
     const detail = type === "ZodBoolean"
       ? ', which turned every non-empty value, even "false", into true (Env reads true and false)'
@@ -424,7 +415,6 @@ export interface SchemaPlan {
 }
 
 interface PlanInput {
-  /** The `$schema` itself. Each kept default must pass its field's schema. */
   schema?: unknown
   schemaExports?: boolean
   jsonSchema: JsonObject

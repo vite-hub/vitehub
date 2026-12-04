@@ -12,7 +12,7 @@ const spec: RuleSpec = {
     },
     {
       "path": "server/api/profile.get.ts",
-      "code": "import { defineEventHandler } from 'h3'\nimport { withAuth } from 'vite-hub/auth/server'\n\n// Runs only when the user is signed in\nexport default defineEventHandler(\n  withAuth((_event, { user }) => ({\n    id: user.id,\n    email: user.email,\n  })),\n)"
+      "code": "import { defineEventHandler } from 'nitro/h3'\nimport { withAuth } from 'vite-hub/auth/server'\n\n// Runs only when the user is signed in\nexport default defineEventHandler(\n  withAuth((_event, { user }) => ({\n    id: user.id,\n    email: user.email,\n  })),\n)"
     }
   ],
   "config": {

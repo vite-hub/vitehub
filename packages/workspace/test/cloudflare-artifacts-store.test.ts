@@ -737,7 +737,6 @@ describe("Cloudflare Artifacts workspace store", () => {
       }
       expect((await store.readFile(file.path))?.metadata).toEqual(expected)
       expect((await store.stat(file.path))?.metadata).toEqual(expected)
-      // A later write serializes the entire retained map, including doc.md.
       await store.writeFile("other.txt", { path: "other.txt", content: "other" })
       const sidecar = await filesystem!.promises.readFile("/workspace/.vitehub/files.json")
       expect(JSON.parse(new TextDecoder().decode(sidecar as Uint8Array))[file.path].metadata).toEqual(expected)
@@ -1024,7 +1023,6 @@ describe("Cloudflare Artifacts workspace store", () => {
       await expect(store.readFile("page.md")).resolves.toMatchObject({ content: new TextEncoder().encode("# Remote\n") })
       expect(gitMock.clone).toHaveBeenCalledTimes(2)
 
-      // A Store with staged writes keeps its loaded head until it pushes.
       await store.writeFile("draft.md", { content: "draft", path: "draft.md" })
       remoteHead = "later-commit"
       now += 5_001
@@ -1093,7 +1091,6 @@ describe("Cloudflare Artifacts workspace store", () => {
       const store = await createStore({ create: vi.fn(), get: vi.fn(async () => repo) })
       await store.writeFile("local.md", { content: "local", path: "local.md" })
       await store.setMeta?.("sync-state", { at: 1 })
-      // `undefined` removes the key, also after the staged writes move onto the new head.
       await store.setMeta?.("recovery", { at: 0 })
       await store.setMeta?.("recovery", undefined)
       await expect(store.getMeta?.("recovery")).resolves.toBeUndefined()
@@ -1124,7 +1121,6 @@ describe("Cloudflare Artifacts workspace store", () => {
     const finalCloneStarted = new Promise<void>((resolve) => {
       gitMock.clone.mockImplementation(async (options?: unknown) => {
         cloneCalls++
-        // 1: load, 2: the rebase of the rejected snapshot, 3: the rebase that conflicts on draft.md.
         if (cloneCalls === 4) {
           await new Promise<void>((release) => {
             releaseFinalClone = release

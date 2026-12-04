@@ -256,7 +256,6 @@ describe("types", () => {
     expectTypeOf<Registered["session"]["userId"]>().toEqualTypeOf<string>()
     expectTypeOf<Registered["session"]["impersonatedBy"]>().toEqualTypeOf<string | null | undefined>()
 
-    // Without a generated registry, the user has the fields of Better Auth's core schema.
     expectTypeOf<AuthAuthorization<{}>["user"]["email"]>().toEqualTypeOf<string>()
     // @ts-expect-error A field that no plugin adds is not on the user.
     void ({} as AuthAuthorization<{}>["user"]).team

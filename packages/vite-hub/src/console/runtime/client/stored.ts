@@ -42,12 +42,10 @@ export function readStored<T>(key: string, loader: (context: StoredDataContext) 
   // SAFETY: `run()` returns the value of its function while the scope is active, and the scope is new.
   const read = scope.run(() => useStoredData<T>(key, loader, options))!
   const stored = read.storedAt.value ? read.data.value : undefined
-  // Without a document, as on the server, the read calls no loader. The boot asks on its own then.
   const direct = read.status.value === "idle" ? loader({ signal: new AbortController().signal }) : undefined
   const answer = (): Promise<T> => direct ?? new Promise<T>((resolve, reject) => {
     const stop = scope.run(() => watch(read.status, (status) => {
       if (status === "pending" || status === "idle") return
-      // `watch` runs this before it returns `stop` when the read already answered.
       queueMicrotask(() => stop?.())
       // SAFETY: a read that answered holds the answer of its loader, which is a `T`.
       if (status === "success") resolve(read.data.value as T)

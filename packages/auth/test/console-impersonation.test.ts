@@ -22,7 +22,6 @@ async function data<T>(operation: Promise<Result<T>>): Promise<T> {
   return value;
 }
 
-/** Merge the cookies that a response sets into a Cookie header, as a browser does. */
 function jar(cookie: string, response: Response): string {
   const values = new Map(
     cookie
@@ -39,10 +38,6 @@ function jar(cookie: string, response: Response): string {
   return [...values.values()].join("; ");
 }
 
-/**
- * A local Better Auth app with the admin, OAuth Provider, and JWT plugins, plugins that change how a user signs in, and
- * a durable event log.
- */
 async function app(options: { impersonationSessionDuration?: number } = {}) {
   const database = eventDatabase();
   closers.push(() => database.sqlite.close());
@@ -271,7 +266,6 @@ describe("Console impersonation", () => {
     expect(started.status).toBe(200);
     const impersonating = jar(operator.cookie, started);
     const expiresAt = (await session(impersonating))!.session.expiresAt.getTime();
-    // Without `dont_remember`, Better Auth would refresh this one-hour session to the seven-day default.
     const tokenOnly = impersonating
       .split("; ")
       .filter((pair) => pair.startsWith("better-auth.session_token="))
@@ -292,7 +286,6 @@ describe("Console impersonation", () => {
       expect(response.status, path).toBe(403);
       expect(await response.json(), path).toMatchObject({ code: "IMPERSONATION_FORBIDDEN" });
     }
-    // A profile change keeps the ways the user signs in.
     expect((await request("update-user", { name: "Member (fixed by support)" }, impersonating)).status).toBe(200);
     const own = await request("oauth2/consent", { accept: true }, operator.cookie);
     expect(own.status).not.toBe(403);
@@ -338,7 +331,6 @@ describe("Console impersonation", () => {
       refreshToken: "provider-refresh",
     });
 
-    // The account owner can still use the provider tokens and remove their own linked account.
     const access = await request("get-access-token", { accountId: account.id }, member.cookie);
     expect(access.status).toBe(200);
     expect(await access.json()).toMatchObject({ accessToken: "provider-access" });
@@ -383,7 +375,6 @@ describe("Console impersonation", () => {
     expect(userInfo).not.toHaveBeenCalled();
     expect((await context.internalAdapter.findAccounts(member.id)).find(value => value.id === account.id)).toEqual(before);
 
-    // The account owner's read can still refresh an expired or near-expiry token.
     const own = await accountInfo(member.cookie);
     expect(own.status).toBe(200);
     expect(await own.json()).toMatchObject({ account: { id: account.id }, user: { email: "member@example.com" } });
@@ -410,14 +401,12 @@ describe("Console impersonation", () => {
     const impersonating = jar(operator.cookie, started);
     const newPassword = "permanent-password-for-member";
 
-    // Server actions forward session headers to this API; it has no HTTP route in Better Auth 1.7.7.
     await expect(auth.api.setPassword({
       headers: new Headers({ cookie: impersonating, origin }),
       body: { newPassword },
     })).rejects.toMatchObject({ statusCode: 403, body: { code: "IMPERSONATION_FORBIDDEN" } });
     expect(await context.internalAdapter.findCredentialAccount(member.id)).toBeNull();
 
-    // An ordinary owner session can still add a password and then use it to sign in.
     expect(await auth.api.setPassword({
       headers: new Headers({ cookie: member.cookie, origin }),
       body: { newPassword },

@@ -15,7 +15,6 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
-/** Opens a Definition without `connection` in a new process, queries it twice, and returns what the process printed. */
 async function queryDefinition(env: Record<string, string>, connection?: { url: string }) {
   const cwd = await mkdtemp(join(import.meta.dirname, ".ignored-url-variable-"))
   tempDirs.push(cwd)
@@ -32,7 +31,6 @@ async function queryDefinition(env: Record<string, string>, connection?: { url: 
 it.each(["TURSO_DATABASE_URL", "LIBSQL_URL", "DATABASE_URL"])("warns once when %s is set and the Definition has no connection", async (variable) => {
   const { cwd, stderr } = await queryDefinition({ [variable]: "libsql://example.invalid" })
 
-  // The Definition still runs on the local file. ViteHub does not read the variable on its own.
   expect(existsSync(join(cwd, ".vitehub/data/database/sqlite.db"))).toBe(true)
   expect(stderr.match(/DATABASE_URL_VARIABLE_IGNORED/g)).toHaveLength(1)
   expect(stderr).toContain(`connection: { url: process.env.${variable}`)

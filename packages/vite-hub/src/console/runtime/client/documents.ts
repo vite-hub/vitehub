@@ -6,8 +6,6 @@ import { openSiteAction } from "./site-link"
 import type { ConsoleDocumentCollection, ConsoleDocumentSetup } from "../definitions"
 import type { ConsoleFieldIssue } from "./schema-form"
 
-// These types mirror the document editor contract in `@vite-hub/internal/console`.
-
 export type ConsoleDocumentState = "draft" | "published" | "changed" | "deleted"
 
 export const consoleDocumentStates: readonly ConsoleDocumentState[] = ["draft", "changed", "published", "deleted"]
@@ -249,7 +247,6 @@ export interface ConsoleDocumentSessions {
 
 export type ConsoleDocumentSessionAction = "acquire" | "release" | "report" | "takeover"
 
-/** The result of each owner document action. */
 interface ConsoleDocumentActionResults {
   get: ConsoleDocument | null
   list: ConsoleDocumentPage
@@ -305,7 +302,6 @@ export interface ConsoleDocumentsClient {
   sessions(options?: { collection?: string, session?: string, signal?: AbortSignal }): Promise<ConsoleDocumentSessions>
 }
 
-/** The actions on one document that read or write it in the locale of a client. */
 const localizedActions: ReadonlySet<keyof ConsoleDocumentActionResults> = new Set(["get", "raw", "remove", "restore", "revisions", "save", "session"])
 
 /**
@@ -484,7 +480,6 @@ export function consoleLocaleName(locale: string): string {
     return localeNames.of(locale) ?? locale
   }
   catch {
-    // `of()` throws on a tag that is well-formed for Content but not for Intl, such as `en-12`.
     return locale
   }
 }
@@ -544,11 +539,6 @@ export function consoleDocumentStateColor(state: ConsoleDocumentState): "error" 
   return ({ changed: "warning", deleted: "error", draft: "neutral", published: "success" } as const)[state]
 }
 
-/**
- * The name of one document of a collection, for buttons and toasts such as `Post deleted`: the owner `singularLabel`, such
- * as `Person` for People. Without it, `Posts` → `Post` and `Stories` → `Story`, and labels that are not a plain one-word
- * plural become `Document`.
- */
 /** A folder where a new document of a collection can go, and the start of the id that puts it there. */
 export interface ConsoleDocumentFolder {
   /** The folder before the first wildcard of a glob, such as `docs/pages/`. "" is the Workspace root. */
@@ -585,8 +575,6 @@ export function consoleSingularLabel(collection: Pick<ConsoleDocumentCollection,
   if (/ies$/i.test(word)) return `${word.slice(0, -3)}y`
   return word.slice(0, -1)
 }
-
-// List view state in the URL: `?q=launch&state=draft&sort=date:desc&filter.category=story`.
 
 /** A state tab, `all`, or `scheduled` for documents with a scheduled publish. */
 export type ConsoleListState = ConsoleDocumentState | "all" | "scheduled"
@@ -633,7 +621,6 @@ export function consoleListQuery(view: ConsoleListView, defaultSort: string): Re
   return query
 }
 
-// The list keeps its view when someone opens a document and comes back.
 const listQueries = new Map<string, Record<string, string>>()
 
 /** Remembers the list query of a collection, so Back from the editor returns to the same tab, sort, and filters. */
@@ -674,7 +661,6 @@ export interface ConsoleRevisionRun {
   revisions: ConsoleDocumentRevision[]
 }
 
-/** Saves further apart than this start a new run, even from the same author. */
 const revisionRunGap = 15 * 60_000
 
 /**
@@ -696,8 +682,6 @@ export function groupConsoleRevisionRuns(revisions: readonly ConsoleDocumentRevi
 
 export type { ConsoleDocumentCollection }
 
-// Document files
-
 export type ConsoleDocumentFormat = "markdown" | "json" | "yaml"
 
 /** Whether documents of a collection have a Markdown body. JSON and YAML documents are fields only. */
@@ -707,7 +691,6 @@ export function consoleDocumentHasBody(collection: Pick<ConsoleDocumentCollectio
 
 const ambiguousYamlScalar = /^(?:true|false|yes|no|on|off|y|n|null|~|[-+]?(?:\d[\d_]*(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?|0x[\da-f]+|0o[0-7]+|[-+]?\.inf|\.nan)$/i
 
-/** Whether a string can be written as a plain YAML scalar and read back as the same string. */
 function isPlainYamlString(value: string): boolean {
   return Boolean(value)
     && value.trim() === value
@@ -717,7 +700,6 @@ function isPlainYamlString(value: string): boolean {
     && !ambiguousYamlScalar.test(value)
 }
 
-/** A YAML scalar. Strings that would read back differently are quoted as JSON, which YAML also reads. */
 function yamlScalar(value: unknown): string {
   if (value === null || value === undefined) return "null"
   if (String(value) === value) return isPlainYamlString(value) ? value : JSON.stringify(value)
@@ -730,7 +712,6 @@ function yamlLines(value: unknown, indent: string): string[] {
     return value.flatMap((entry) => {
       const nested = yamlBlock(entry, `${indent}  `)
       if (!nested) return [`${indent}- ${yamlScalar(entry)}`]
-      // The first key of an object item shares the dash line.
       return Array.isArray(entry) ? [`${indent}-`, ...nested] : [`${indent}- ${nested[0]!.trimStart()}`, ...nested.slice(1)]
     })
   }
@@ -742,7 +723,6 @@ function yamlLines(value: unknown, indent: string): string[] {
   })
 }
 
-/** Block lines for a non-empty object or list, or undefined for a value that fits on its key's line. */
 function yamlBlock(value: unknown, indent: string): string[] | undefined {
   if (Array.isArray(value)) return value.length ? yamlLines(value, indent) : undefined
   const object = record(value)
@@ -757,12 +737,9 @@ export function consoleDocumentText(version: { body: string, data: Record<string
   if (format === "json") return `${JSON.stringify(version.data, null, 2)}\n`
   const fields = Object.keys(version.data).length ? `${yamlLines(version.data, "").join("\n")}\n` : ""
   if (format === "yaml") return fields || "{}\n"
-  // Compare bodies by content, not by a trailing newline that the rich editor drops.
   const body = version.body.endsWith("\n") ? version.body : `${version.body}\n`
   return `${fields ? `---\n${fields}---\n\n` : ""}${body}`
 }
-
-// SEO
 
 /** The `x-vitehub-seo` hint of a `seo()` field: lengths that search results and social cards show. */
 export interface ConsoleSeoHint {

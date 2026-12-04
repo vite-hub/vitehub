@@ -29,7 +29,6 @@ export async function updateRuntimePackageDirectory(options: {
     try {
       await rename(options.directory, previousDirectory)
       movedPreviousOutput = true
-      // Retain the only previous output if restoring it later fails.
       cleanupStagingRoot = false
     }
     catch (error) {

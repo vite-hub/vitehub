@@ -61,7 +61,6 @@ interface ConsoleKVSearchItem {
   store: string
 }
 
-/** A document editor section that the user may open, with what search needs from it. */
 interface ConsoleDocumentSearchSection {
   collections: ConsoleDocumentCollection[]
   details: ConsoleContributedSection
@@ -76,7 +75,6 @@ interface ConsoleDocumentSearchItem {
   title: string
 }
 
-/** Extra words that find an item, such as `images` for Media (cmdk keyword aliases). */
 const pageKeywords: Readonly<Record<string, readonly string[]>> = {
   "document-dashboard": ["home", "overview", "stats", "activity", "scheduled", "schedule"],
   "document-settings": ["settings", "site", "config", "configuration", "preferences", "singleton"],
@@ -94,10 +92,8 @@ declare global {
 }
 
 const props = defineProps<{
-  /** Commands of the current page. Search lists them first, in an "Actions" group. */
   actions?: ConsoleCommand[]
   agentNames?: string[]
-  /** Agent names that appear only in invocation history. Search lists them apart from the Agents. */
   historicalAgentNames?: string[]
   agentsBase: string
   definitionsBase: string
@@ -107,9 +103,7 @@ const props = defineProps<{
 }>()
 const route = useRoute()
 const router = useRouter()
-// The standalone Console provides its appearance. Without it, search has no theme actions.
 const appearance = inject(consoleAppearanceKey, undefined)
-// console-search.vue mounts the palette open, the first time search opens.
 const open = defineModel<boolean>("open", { default: false })
 const searchTerm = ref("")
 const debouncedSearchTerm = ref("")
@@ -128,7 +122,6 @@ let sessionRequest: AbortController | undefined
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 const emit = defineEmits<{ changed: []; selectPage: []; selectSession: [] }>()
 const toast = useConsoleToast()
-// Document actions live next to the section list, as `/_vitehub/api/documents`.
 const documentsBase = props.sectionsBase.replace(/\/sections$/, "/documents")
 const documentSections = ref<ConsoleDocumentSearchSection[]>([])
 const documentResults = ref<ConsoleDocumentSearchItem[]>([])
@@ -204,7 +197,6 @@ function documentRoute(item: Pick<ConsoleDocumentSearchItem, "collection" | "id"
   }
 }
 
-/** ⌘ Enter or Ctrl Enter, and ⌘-click, open the item in a new tab. */
 function opensNewTab(event?: Event): boolean {
   const original: unknown = event instanceof CustomEvent ? Reflect.get(Object(event.detail), "originalEvent") : event
   return original instanceof KeyboardEvent || original instanceof MouseEvent ? original.metaKey || original.ctrlKey : false
@@ -231,7 +223,6 @@ function documentItem(item: ConsoleDocumentSearchItem): ConsoleCommand {
   }
 }
 
-// With no query, the Content group shows recently changed documents from the overview.
 const recentDocumentItems = computed<ConsoleDocumentSearchItem[]>(() => {
   const seen = new Set<string>()
   return documentSections.value.flatMap(section => (section.overview?.activity ?? []).flatMap((entry) => {
@@ -289,7 +280,6 @@ const contentActions = computed<ConsoleCommand[]>(() => [
       }, event),
     }
   })),
-  // A nested page lists what would publish, so the reader reviews it before confirming. Backspace goes back.
   ...(pendingPublish.value.length
     ? [{
         children: [
@@ -345,7 +335,6 @@ const themeActions = computed<ConsoleCommand[]>(() => appearance
     ]
   : [])
 
-// An `account` Console switches between the projects of the team.
 const projects = useConsoleProjects()
 const projectActions = computed<ConsoleCommand[]>(() => projects.mode !== "embedded"
   ? [{
@@ -368,8 +357,6 @@ const projectActions = computed<ConsoleCommand[]>(() => projects.mode !== "embed
     }]
   : [])
 
-// "Add primitive" opens the dialog at its list. With a query, "Set up <Primitive>" opens it at one primitive, so
-// search finds a primitive that the app does not use yet.
 const addPrimitiveItems = computed<ConsoleCommand[]>(() => {
   if (!installedNavigation.value) return []
   const add = (choice?: ConsoleSectionId) => {
@@ -391,13 +378,11 @@ const addPrimitiveItems = computed<ConsoleCommand[]>(() => {
   ]
 })
 
-/** Pages and collections of the document editor sections, after their section in the Go to group. */
 function documentSectionItems(section: ConsoleSectionId): ConsoleCommand[] {
   const entry = documentSections.value.find(candidate => candidate.details.id === section)
   const details = installedNavigation.value?.contributions[section]
   if (!details) return []
   return [
-    // The Settings page shows once the section has a singleton.
     ...(details.pages ?? []).filter(page => page.view.kind !== "document-settings" || entry?.collections.some(collection => collection.kind === "singleton")).map(page => ({
       icon: page.icon,
       keywords: [...pageKeywords[page.view.kind] ?? []],
@@ -434,7 +419,6 @@ const groups = computed<ConsoleCommandGroup[]>(() => [
         label: "Search status",
       }]
     : []),
-  // With a query, document matches lead: finding a document is what search is for most often.
   ...(debouncedSearchTerm.value && documentSections.value.length
     ? [documentGroup.value]
     : []),
@@ -451,7 +435,6 @@ const groups = computed<ConsoleCommandGroup[]>(() => [
         label: "Overview",
         onSelect: () => selectPage("vitehub-console"),
       },
-      // Sections follow the sidebar order.
       ...groupConsoleSections(sections.value.map(id => ({ id }))).flat().flatMap(({ id: section }) => {
         const details = resolveConsoleSectionDetails(installedNavigation.value, section)
         const shortcut = consoleSectionShortcut(section)
@@ -526,7 +509,6 @@ const groups = computed<ConsoleCommandGroup[]>(() => [
       ]
     : []),
 ])
-// Server-side matches, so the palette does not filter them again.
 const documentGroup = computed<ConsoleCommandGroup>(() => ({
   id: "documents",
   ignoreFilter: true,
@@ -553,7 +535,6 @@ function errorMessage(error: unknown): string | undefined {
       : undefined;
 }
 
-// Reads like a row of the session list: `Done`, then `5m ago` within a day or a date such as `Aug 30`.
 function itemDescription(item: ConsoleSearchItem): string {
   const age = recentTimestamp(item.updatedAt, Date.now());
   return [item.agentName, invocationStatusLabel(item.status), age === "now" ? "just now" : age, item.excerpt ? undefined : item.context]
@@ -567,7 +548,6 @@ function strings(value: unknown): string[] {
     : []
 }
 
-/** Loads the collections and the overview of each document editor section, for its pages, actions, and recent documents. */
 async function loadDocumentSections(installed: ConsoleSectionId[], signal: AbortSignal): Promise<void> {
   const sections = installed.flatMap((section) => {
     const details = installedNavigation.value?.contributions[section]
@@ -577,7 +557,6 @@ async function loadDocumentSections(installed: ConsoleSectionId[], signal: Abort
     const client = createConsoleDocumentsClient(documentsBase, details.id)
     const [content, overview] = await Promise.all([
       requestConsole(props.definitionsBase, { query: { section: details.id }, signal }).then(value => parseConsoleSectionContent(value, details.id)),
-      // Search still works when the overview fails; it only loses recent documents and Publish all changes.
       client.overview({ activity: 10 }).catch(() => undefined),
     ])
     const entry: ConsoleDocumentSearchSection = { collections: content?.kind === "document-editor" ? [...content.collections] : [], details }
@@ -786,7 +765,6 @@ watch(open, async (value) => {
   else if (!searchChanged) await sessionSearch.refresh()
 }, { immediate: true });
 
-// The palette filters with the ranking of the Nuxt UI palette it replaced: 100 ms after typing stops, at most 12 matches.
 const filterTerm = ref(searchTerm.value)
 let filterTimer: ReturnType<typeof setTimeout> | undefined
 watch(searchTerm, (value) => {
@@ -798,12 +776,9 @@ watch(searchTerm, (value) => {
 })
 
 const command = createCommandController()
-// The stack of nested pages, by the value of the command that opened each one. Closing search drops it.
 const pages = ref<string[]>([])
-// An element inside the dialog: the ⌘K shortcut that closes search belongs to the dialog through it.
 const inputRow = useTemplateRef<HTMLElement>("inputRow")
 
-/** Gives each command a value that stays the same while the query filters it, and finds a command by its value. */
 const commandValues = computed(() => {
   const values = new Map<ConsoleCommand, string>()
   const commands = new Map<string, ConsoleCommand>()
@@ -828,7 +803,6 @@ const shownGroups = computed<ConsoleCommandGroup[]>(() => {
 const shownCommands = computed(() => shownGroups.value.flatMap(group => group.items))
 const placeholder = computed(() => currentPage.value?.placeholder ?? "Search the Console…")
 
-// New results highlight their first command, as the palette did before, so Enter runs the best match.
 watch(shownGroups, () => {
   void nextTick(() => {
     const first = shownCommands.value.find(item => !item.disabled)
@@ -836,7 +810,6 @@ watch(shownGroups, () => {
   })
 })
 
-/** Runs a command with the click or key press, so ⌘-click opens a page in a new tab, then closes search. */
 function runCommand(value: string, details: CommandActionDetails): void {
   const item = commandValues.value.commands.get(value)
   if (!item || item.disabled || item.children?.length) return
@@ -845,8 +818,6 @@ function runCommand(value: string, details: CommandActionDetails): void {
   searchTerm.value = ""
 }
 
-// Escape closes search at once, with or without a query, as before. Leaving a page clears the query and does not
-// bring back the one typed on the page before.
 function onQueryChange(_query: string, details: { reason: CommandQueryChangeReason, cancel: () => void }): void {
   if (details.reason === "escape-key") {
     details.cancel()
@@ -867,7 +838,6 @@ function back(): void {
   command.focus()
 }
 
-// Home and End move the highlight to the first and the last command, as in the palette before.
 function onInputKeydown(event: KeyboardEvent): void {
   if ((event.key !== "Home" && event.key !== "End") || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
   const enabled = shownCommands.value.filter(item => !item.disabled)
@@ -877,10 +847,8 @@ function onInputKeydown(event: KeyboardEvent): void {
   command.setValue(valueOf(target))
 }
 
-// The page shortcut of console-search.vue opens search. While search is open, ⌘K or Ctrl K closes it.
 useShortcut("mod+k", () => { open.value = false }, () => ({ allowInInput: true, layer: inputRow.value }))
 
-// Focus goes back to where it was when search opened, such as the Search row.
 let returnFocus: Element | null = null
 watch(open, (value) => {
   if (value) returnFocus = "document" in globalThis ? document.activeElement : null
@@ -888,10 +856,6 @@ watch(open, (value) => {
 }, { flush: "sync", immediate: true })
 const finalFocus = () => (returnFocus instanceof HTMLElement && returnFocus.isConnected ? returnFocus : undefined)
 
-/**
- * The command list runs Enter without its modifiers, so ⌘ Enter and Ctrl Enter click the highlighted command with that
- * modifier. The command then opens its page in a new tab.
- */
 function openHighlightedInNewTab(event: KeyboardEvent): void {
   if (!open.value || event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.isComposing) return
   const highlighted = inputRow.value?.closest('[data-slot="command"]')?.querySelector('[role="option"][data-highlighted]')
@@ -901,12 +865,10 @@ function openHighlightedInNewTab(event: KeyboardEvent): void {
   highlighted.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: event.ctrlKey, metaKey: event.metaKey }))
 }
 
-// The keys of the rows and the footer, drawn like Nuxt UI's Kbd in the palette before.
 const kbdClass = "inline-flex items-center justify-center rounded-sm border-0 bg-default px-1 py-0 font-sans text-xs font-medium text-default uppercase ring ring-inset ring-accented"
 const footerKbdClass = [kbdClass, "h-4 min-w-[16px]"]
 const { text: modKey } = useShortcutHint("mod")
 
-// Server rendering and component tests mount search without a window.
 const browserWindow = (): Window | undefined => ("window" in globalThis ? window : undefined)
 
 onMounted(() => {

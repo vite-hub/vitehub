@@ -62,7 +62,6 @@ describe("mergeDatabaseRelations", () => {
 
     expect(Object.keys(result).toSorted()).toEqual(["comments", "posts", "users"])
     expect(Object.keys(result.posts!.relations).toSorted()).toEqual(["author", "comments"])
-    // The application comes last, so its `posts.author` replaces the contributed one.
     expect(result.posts!.relations.author).toBe(app.posts.relations.author)
     expect(result.comments!.relations.post).toBe(contributed.comments.relations.post)
     expect(result.users!.table).toBe(users)
@@ -101,7 +100,6 @@ describe("mergeDatabaseRelations", () => {
     expect(merged.users!.relations.posts).toBe(app.relations.users.relations.posts)
     expect(merged.posts!.relations.author).toBe(app.relations.posts.relations.author)
 
-    // All surviving fields come from the app; retain its concrete graph type after the dynamic merge.
     const db = createDefinitionRuntime({ connection: { url: await tempDatabaseUrl() }, name: "default", relations: merged as typeof app.relations, schema: mergedSchema })
     await seed(db)
     await db.run(sql`ALTER TABLE users ADD COLUMN email TEXT`)
@@ -126,6 +124,20 @@ describe("mergeDatabaseRelations", () => {
     expect(() => mergeDatabaseRelations("default", { posts, users: replacement }, [base, app])).toThrow(expect.objectContaining({
       code: "DATABASE_INVALID_RELATIONS",
       why: "The relations of the database \"default\" name the table \"users\", but the merged schema holds another table object for that key. A later Nuxt layer replaced the table.",
+    }))
+  })
+
+  it("names the plugin tables when a relation holds a copy of a table that a plugin adds", () => {
+    const copy = sqliteTable("users", { id: integer("id").primaryKey(), name: text("name").notNull() })
+    const part = defineRelationsPart({ posts, users: copy }, r => ({ posts: { author: r.one.users({ from: r.posts.authorId, to: r.users.id }) } }))
+
+    expect(() => mergeDatabaseRelations("default", { posts, users }, [part], [{ users }])).toThrow(expect.objectContaining({
+      code: "DATABASE_INVALID_RELATIONS",
+      fix: "Pass `defineRelations()` the table object that the plugin exports, not a copy that you build.",
+      why: "The relation \"posts.author\" of the database \"default\" targets the table \"users\", but a plugin adds that table to the database, and the relations hold another table object for that key.",
+    }))
+    expect(() => mergeDatabaseRelations("default", { posts, users }, [part], [{ posts }])).toThrow(expect.objectContaining({
+      why: "The relation \"posts.author\" of the database \"default\" targets the table \"users\", but the merged schema holds another table object for that key. A later Nuxt layer replaced the table.",
     }))
   })
 
@@ -155,7 +167,6 @@ describe("mergeDatabaseRelations", () => {
     expect(Object.hasOwn(merged.posts!.relations, "__proto__")).toBe(true)
     expect(merged.posts!.relations["__proto__"]).toBe(part.posts.relations["__proto__"])
 
-    // The merged graph also includes the target table omitted by the partial graph.
     const db = createDefinitionRuntime({ connection: { url: await tempDatabaseUrl() }, name: "default", relations: merged as MergeDatabaseRelations<typeof schema, [typeof part]>, schema })
     await seed(db)
     await expect(db.query.posts!.findMany({ columns: { title: true }, orderBy: { id: "asc" }, where: { ["__proto__"]: { name: "Ada" } } })).resolves.toEqual([
@@ -217,7 +228,6 @@ async function writeProjectFile(rootDir: string, path: string, contents: string[
 
 describe("relations of contributed tables", () => {
   it("merges the relations of a contribution and of the app into the generated schema", async () => {
-    // Inside the package so the fixture resolves this package's drizzle-orm.
     const rootDir = await mkdtemp(join(import.meta.dirname, ".relations-"))
     tempDirs.push(rootDir)
     const tags = await writeProjectFile(rootDir, "vendor/tags.ts", [

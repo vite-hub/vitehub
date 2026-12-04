@@ -136,13 +136,11 @@ export function createDatabaseAuthEventStore(options: { db: EnvDatabase, retenti
 
   return {
     async append(input) {
-      // Valibot removes unknown fields, including accidental tokens in metadata.
       const event = v.parse(eventSchema, input)
       event.time = new Date(event.time).toISOString()
       await initialize()
       await db.run(sql`INSERT INTO vitehub_auth_events (id, type, time, actor, user_id, method, payload) VALUES (${event.id}, ${event.type}, ${event.time}, ${event.actor}, ${event.userId}, ${event.metadata.method ?? null}, ${JSON.stringify(event)}) ON CONFLICT (id) DO NOTHING`)
       if (retention) {
-        // Like Connections activity, cleanup follows each append and can retry on the next write.
         await db.run(sql`DELETE FROM vitehub_auth_events WHERE time < ${cutoff()} OR (time, id) <= (SELECT time, id FROM vitehub_auth_events ORDER BY time DESC, id DESC LIMIT 1 OFFSET ${retention.maxRecords})`)
       }
     },
@@ -165,7 +163,6 @@ export function createDatabaseAuthEventStore(options: { db: EnvDatabase, retenti
     async aggregate(window) {
       const { from, to } = parseAuthEventWindow(window)
       await initialize()
-      // One statement gives daily counts, full-window distinct users and methods one snapshot.
       const where = sql`${visible()} AND time >= ${from} AND time < ${to} AND type IN ('user.signed_up', 'user.signed_in')`
       const counts = sql`SUM(CASE WHEN type = 'user.signed_up' THEN 1 ELSE 0 END) AS signUps, SUM(CASE WHEN type = 'user.signed_in' THEN 1 ELSE 0 END) AS signIns, COUNT(DISTINCT CASE WHEN type = 'user.signed_in' THEN user_id END) AS activeUsers`
       const rows = await db.all(sql`SELECT substr(time, 1, 10) AS day, ${counts}, NULL AS method, NULL AS count FROM vitehub_auth_events WHERE ${where} GROUP BY day

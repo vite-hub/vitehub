@@ -15,11 +15,6 @@ const migration = await readFile(new URL("../../workspace/test/fixtures/history.
 const sessionsMigration = await readFile(new URL("./fixtures/sessions.sql", import.meta.url), "utf8")
 let workspaces = 0
 
-/**
- * Register a Workspace on the Blob + Database Store over libSQL, as the Workspace history tests use.
- * Content and the Content Agent Capability tests share it. `cleanup` receives the disposers to run after the test.
- * `sessions` also creates the `content.sessions` table, for edit leases.
- */
 export async function historyWorkspace(cleanup: Array<() => Promise<void> | void>, options: { sessions?: boolean, wrap?: (store: ReturnType<typeof createBlobDatabaseWorkspaceStore>) => void } = {}): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "vitehub-content-"))
   cleanup.push(() => rm(root, { recursive: true, force: true }))

@@ -24,6 +24,8 @@ import { createTraceEventLog, getViteHubErrorShape } from "@vite-hub/runtime"
 import { traceEventsToOpenTelemetrySpans } from "@vite-hub/runtime/internal/trace"
 import { github } from "@vite-hub/workspace"
 
+const exitAfterMinute = "setTimeout(()=>process.exit(),60000);"
+
 const providerRuntimes = vi.hoisted(() => [] as Array<Record<string, unknown>>)
 const durableProviderSessionCursors = vi.hoisted(() => new Map<string, Map<string, unknown>>())
 interface MockProviderSessionStore {
@@ -69,7 +71,6 @@ const resolveInstalledProviderExecutable = vi.hoisted(() => vi.fn<(provider: "cl
 
 vi.mock("@t3tools/provider-runtime", () => ({ createProviderRuntime, createSqliteProviderRuntimeSessionStore }))
 vi.mock("../src/internal/provider-runtime-packages.ts", () => ({ resolveInstalledProviderExecutable }))
-// Launch failure tests expect one attempt. The retry test sets short delays.
 const providerLaunchRetry = vi.hoisted(() => ({ delaysMs: [] as number[] }))
 vi.mock("../src/internal/provider-launch-retry.ts", async importOriginal => ({
   ...await importOriginal<typeof import("../src/internal/provider-launch-retry.ts")>(),
@@ -100,10 +101,8 @@ import { finalizeUiMessageStreamOutput } from "../src/stream-output.ts"
 import { codexDocsAnswer } from "./fixtures/codex-docs-answer.ts"
 import { applyAgentToolPolicies, withAgentToolStepReporting, withJsonCompatibleToolOutputs } from "../src/tool-runtime.ts"
 
-/** The `developer_instructions` value of the last Codex launch, as Codex parses it. */
 function launchedCodexDeveloperInstructions(): string | undefined {
   const [, value] = /-c "developer_instructions=((?:[^"\\]|\\.)*)"/.exec(String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs)) ?? []
-  // The runtime unescapes these characters inside a double-quoted argument. Codex parses the result as TOML.
   return value === undefined ? undefined : JSON.parse(value.replace(/\\(["\\$`])/g, "$1"))
 }
 
@@ -142,7 +141,6 @@ function runtime(threadId: string, events: unknown[], options: {
     startSession: vi.fn(async (input: { mcp?: typeof mcp, skillRoots?: readonly string[] }) => {
       mcp = input.mcp
       await options.onStartSession?.(input)
-      // Model the launcher's consumption of the private thread configuration.
       if (mcp?.endpoint === "http://127.0.0.1/vitehub-chatgpt-configuration") {
         const configuration = JSON.parse(mcp.authorizationHeader).mcp
         mcp = configuration ? { endpoint: configuration.url, authorizationHeader: configuration.http_headers.Authorization } : undefined
@@ -363,7 +361,6 @@ describe("Provider Agent Driver", () => {
         try {
           let pids: { pid: number, launcher: number } | undefined
           await vi.waitFor(async () => { pids = JSON.parse(await readFile(ready, "utf8")) })
-          // A separate command with a cleared environment can inspect both same-UID processes.
           const peer = spawnSync(process.execPath, ["-e", `for (const pid of process.argv.slice(1)) process.stdout.write(require("node:fs").readFileSync("/proc/" + pid + "/environ"))`, String(pids!.pid), String(pids!.launcher)], {
             env: { PATH: process.env.PATH, VITEHUB_CHATGPT_ACCESS_TOKEN: "" }, encoding: "utf8",
           })
@@ -590,7 +587,6 @@ describe("Provider Agent Driver", () => {
   it("scopes the Agent forge access environment to the pull request when the managed checkout is disabled", async () => {
     const threadId = "thread-github-environment-no-checkout"
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
-    // Multi-installation GitHub Apps can only resolve credentials for a repository.
     const access = vi.fn(async (_context: unknown, scope: { repository: string }) => ({ token: scope.repository === "contributor/portal" ? "fork-token" : "installation-token" }))
     const base = context(threadId)
     base.context.set("pullRequest", {
@@ -614,10 +610,8 @@ describe("Provider Agent Driver", () => {
   it("scopes the Agent forge access environment to the pull request from the Babysitter input context", async () => {
     const threadId = "thread-babysitter-github-environment"
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
-    // Multi-installation GitHub Apps can only resolve credentials for a repository.
     const access = vi.fn(async (_context: unknown, scope: { repository: string }) => ({ token: scope.repository === "contributor/portal" ? "fork-token" : "installation-token" }))
     const base = context(threadId)
-    // Babysitter passes these flat fields directly as the Agent input context.
     base.context.set("preparedCheckout", "/caller/prepared-checkout")
     base.context.set("pullRequestHead", "a".repeat(40))
     base.context.set("pullRequestNumber", 42)
@@ -695,7 +689,6 @@ describe("Provider Agent Driver", () => {
     expect(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs || "").not.toContain("allow_login_shell")
   })
 
-  // An SSH runner's login shell reads /etc/profile, which sets PATH again on Debian and drops Codex's apply_patch folder.
   it.each([
     ["a launch", { launch: () => ({ command: "ssh", args: ["runner"] }) }],
     ["driver.env PATH", { env: { PATH: "/app/node_modules/.bin:/usr/bin:/bin" } }],
@@ -721,7 +714,6 @@ describe("Provider Agent Driver", () => {
 
     expect(createProviderRuntime.mock.lastCall?.[0].environment).not.toHaveProperty("AGENT_BROWSER_SESSION")
     expect(createProviderRuntime.mock.lastCall?.[0].environment?.PATH).not.toContain("/managed/bin")
-    // Only the launch turns off login shells here, not the primary browser PATH.
     if (customLaunch) expect(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs).toContain("allow_login_shell=false")
     else expect(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs || "").not.toContain("allow_login_shell")
     expect(launch).toHaveBeenCalledTimes(customLaunch ? 1 : 0)
@@ -783,7 +775,6 @@ describe("Provider Agent Driver", () => {
     const options = createProviderRuntime.mock.lastCall?.[0]
     expect(options?.environment).toMatchObject({ PROVIDER_SELECTED: "selected", VITEHUB_GATEWAY_API_KEY: "proxy-key", VITEHUB_GATEWAY_HEADER_0: "client-id" })
     const launchArgs = String(options?.settings?.launchArgs)
-    // Codex applies later overrides last, so the gateway follows providerSettings.launchArgs.
     expect(launchArgs.indexOf('model_provider=\\"vitehub\\"')).toBeGreaterThan(launchArgs.indexOf('model_provider=\\"other\\"'))
     expect(launchArgs).toContain('model_providers.vitehub.base_url=\\"https://proxy.example/v1\\"')
     expect(launchArgs).not.toContain("proxy-key")
@@ -792,7 +783,6 @@ describe("Provider Agent Driver", () => {
   it.each(["codex", "claude-code"] as const)("resolves %s gateway secrets with invocation purpose", async (provider) => {
     const threadId = "thread-gateway-purpose"
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
-    // The Agent passes its credential context to gateway resolvers, with the Invocation purpose.
     const apiKey = vi.fn((context: AiGatewayContext) => Reflect.get(context, "purpose") === "invocation" ? "proxy-key" : undefined)
     const header = vi.fn((context: AiGatewayContext) => Reflect.get(context, "purpose") === "invocation" ? "client-id" : undefined)
     await createProviderAgentAdapter({
@@ -1013,7 +1003,6 @@ describe("Provider Agent Driver", () => {
   })
 
   it.each(["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS"])("rejects resolved driver.env.%s that the gateway owns", async (variable) => {
-    // The invocation fails before it starts a provider runtime, so queue none.
     const threadId = "thread-gateway-conflict"
     await expect(createProviderAgentAdapter({
       env: async () => ({ [variable]: "https://other.example" }),
@@ -1308,8 +1297,8 @@ describe("Provider Agent Driver", () => {
     const threadId = "thread-launch-process-group"
     const heartbeatPath = join(tmpdir(), `vitehub-launch-heartbeat-${crypto.randomUUID()}`)
     const wrapperPidPath = join(tmpdir(), `vitehub-launch-wrapper-${crypto.randomUUID()}`)
-    const descendant = `const{writeFileSync}=require("node:fs");process.on("SIGTERM",()=>{});setInterval(()=>writeFileSync(process.argv[1],String(Date.now())),20)`
-    const wrapper = `const{spawn}=require("node:child_process");const{writeFileSync}=require("node:fs");writeFileSync(process.env.WRAPPER_PID_PATH,String(process.pid));spawn(process.execPath,["-e",${JSON.stringify(descendant)},process.env.HEARTBEAT_PATH],{stdio:"ignore"});process.on("SIGTERM",()=>process.exit(0));setInterval(()=>{},1000)`
+    const descendant = `const{writeFileSync}=require("node:fs");process.on("SIGTERM",()=>{});${exitAfterMinute}setInterval(()=>writeFileSync(process.argv[1],String(Date.now())),20)`
+    const wrapper = `const{spawn}=require("node:child_process");const{writeFileSync}=require("node:fs");writeFileSync(process.env.WRAPPER_PID_PATH,String(process.pid));spawn(process.execPath,["-e",${JSON.stringify(descendant)},process.env.HEARTBEAT_PATH],{stdio:"ignore"});process.on("SIGTERM",()=>process.exit(0));${exitAfterMinute}setInterval(()=>{},1000)`
     let wrapperPid: number | undefined
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
       async onStartSession() {
@@ -1354,7 +1343,6 @@ describe("Provider Agent Driver", () => {
     let leftover: number | undefined
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
       async onSendTurn() {
-        // A tool command that starts a new session, like a hung `pnpm exec` that Codex gave up on.
         const environment = createProviderRuntime.mock.lastCall?.[0].environment
         const tool = spawn("sh", ["-c", "setsid sh -c 'echo $$; exec sleep 600 >/dev/null' &"], { env: environment, stdio: ["ignore", "pipe", "ignore"] })
         let output = ""
@@ -1362,7 +1350,6 @@ describe("Provider Agent Driver", () => {
         leftover = Number(output.trim())
       },
     })
-    // A killed orphan can stay a zombie until its new parent reaps it.
     const running = (pid: number) => readFile(`/proc/${pid}/stat`, "utf8").then(stat => !/\) Z /.test(stat), () => false)
     try {
       await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
@@ -1699,7 +1686,6 @@ describe("Provider Agent Driver", () => {
     expect(await durableStore.get(persistedThreadId)).toEqual({
       __vitehubProviderSessionCursor: "ready",
       provider: "codex",
-      // #2636 records the digest of the Codex developer instructions that started the session.
       instructions: expect.stringMatching(/^[0-9a-f]{64}$/),
       value: "durable-cursor",
     })
@@ -1719,7 +1705,6 @@ describe("Provider Agent Driver", () => {
     expect(await durableStore.get(persistedThreadId)).toEqual({
       __vitehubProviderSessionCursor: "ready",
       provider: "codex",
-      // #2636 records the digest of the Codex developer instructions that started the session.
       instructions: expect.stringMatching(/^[0-9a-f]{64}$/),
       value: "durable-cursor",
     })
@@ -1778,7 +1763,6 @@ describe("Provider Agent Driver", () => {
     expect(await durableStore.get(persistedThreadId)).toEqual({
       __vitehubProviderSessionCursor: "ready",
       provider: "codex",
-      // #2636 records the digest of the Codex developer instructions that started the session.
       instructions: expect.stringMatching(/^[0-9a-f]{64}$/),
       value: "recovered-cursor",
     })
@@ -1818,7 +1802,6 @@ describe("Provider Agent Driver", () => {
         onStartSession: async () => { overlap() },
       }),
     ]
-    // Start the second call after the first owns its mock runtime, while its turn is still active.
     const first = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(context("thread-session-first") as never)
     await firstStarted
     await Promise.all([
@@ -1935,7 +1918,6 @@ describe("Provider Agent Driver", () => {
     const expected = [settingsArgs, environmentArgs,
       ...(managed ? ['-c "cli_auth_credentials_store=\\"file\\""'] : []),
     ].join(" ")
-    // The pinned runtime selects this environment value before settings.launchArgs.
     expect(runtimeOptions.environment?.T3CODE_CODEX_LAUNCH_ARGS).toBe(expected)
     expect(runtimeOptions.settings?.launchArgs).toBe(expected)
     if (managed) expect(runtimeOptions.settings?.homePath).toEqual(expect.any(String))
@@ -2661,7 +2643,6 @@ cli_auth_credentials_store = "keyring"
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
       onStartSession: async () => {
         environment = createProviderRuntime.mock.lastCall?.[0].environment
-        // A provider command leaves a fixture and a Node.js compile cache entry.
         await mkdir(join(environment!.TMPDIR!, "node-compile-cache"), { recursive: true })
         await writeFile(join(environment!.TMPDIR!, "node-compile-cache", "entry"), "cache")
       },
@@ -2739,7 +2720,6 @@ cli_auth_credentials_store = "keyring"
       startedAt: "stale process identity",
     })}\n`, { mode: 0o600 })
     await mkdir(join(stale, "tmp", "vitehub-fixture"), { recursive: true })
-    // Without an owner record, ViteHub cannot prove that the root is unused.
     const unknown = await mkdtemp(join(tmpdir(), "vitehub-provider-tmp-"))
     try {
       const threadId = "thread-scavenge-private-tmpdir"
@@ -3514,7 +3494,6 @@ cli_auth_credentials_store = "keyring"
 
   it("keeps spawned sub-agent messages out of the final answer", async () => {
     const threadId = "thread-sub-agent-messages"
-    // The runtime reports a spawned sub-agent under the parent turn. Its raw notification keeps the sub-agent turn.
     const delta = (itemId: string, turnId: string, text: string) => event("content.delta", threadId, { delta: text, streamKind: "assistant_text" }, {
       itemId,
       raw: { method: "item/agentMessage/delta", payload: { delta: text, itemId, threadId: turnId === "turn-1" ? "provider-root" : "provider-child", turnId }, source: "codex.app-server.notification" },
@@ -4355,7 +4334,6 @@ cli_auth_credentials_store = "keyring"
       input: '<message role="user">\nhello\n{"mediaType":"image/png","name":"diagram.png","type":"image"}\n</message>\n<message role="assistant">\n{"input":{"path":"notes.txt"},"toolCallId":"call-1","toolName":"read_file","type":"tool-call"}\n</message>\n<message role="tool">\n{"output":{"text":"first answer"},"toolCallId":"call-1","toolName":"read_file","type":"tool-result"}\n</message>\n<message role="assistant">\n{"context":"kept"}\nhttps://example.com/notes\n</message>\n<message role="user">\n{"mediaType":"image/jpeg","name":"second.jpg","type":"image"}\n</message>\n<message role="user">\ncontinue\n</message>',
       threadId,
     }))
-    // The new native thread has not seen the earlier images, so they are sent again.
     expect(second.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
       attachments: [
         expect.objectContaining({ mimeType: "image/png", name: "diagram.png", sizeBytes: 3 }),
@@ -4561,7 +4539,6 @@ cli_auth_credentials_store = "keyring"
         {
           id: "m-1",
           parts: [
-            // Chat message selection left this message's second image out (`triggerHistory.maxImages`).
             { data: { modelText: "[msg 1 · photo · photo (not shown)]", omittedAttachments: [{ id: "attachment-2", mediaType: "image/png", name: "older.png", reason: "max-images" }] }, id: "message-header", type: "data-chat-message-header" },
             { fetchData: async () => new Uint8Array([1, 2, 3]), id: "attachment-1", mediaType: "image/png", name: "screenshot.png", type: "image" },
           ],
@@ -4585,7 +4562,6 @@ cli_auth_credentials_store = "keyring"
     const [record, ...others] = traceLog.entries().filter(entry => entry.name === "agent.input.attachments")
     expect(others).toEqual([])
     const directory = provider.attachmentsDirectory
-    // The message, part and file name identify each image. The staging path is not recorded.
     expect(record?.attributes?.["input.attachments.sent"]).toEqual([
       { bytes: 3, mediaType: "image/png", messageId: "m-1", name: "screenshot.png", origin: "history", partId: "attachment-1" },
       { bytes: 2, mediaType: "image/png", messageId: "m-4", name: "current.png", origin: "current", partId: "attachment-1" },
@@ -4702,7 +4678,6 @@ cli_auth_credentials_store = "keyring"
       "input.attachments.sent": [],
       "input.attachments.skipped": [{ bytes: 2, mediaType: "image/heic", messageId: "m-1", name: "photo.heic", origin: "current", partId: "attachment-1", reason: "not-inline" }],
     })
-    // The provider still gets the file, so the model can read it from the saved path.
     expect(provider.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ attachments: [expect.objectContaining({ mimeType: "image/heic", name: "photo.heic" })] }))
     await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
@@ -5499,7 +5474,6 @@ cli_auth_credentials_store = "keyring"
         expect(instructions).toContain(`"id": "${checkoutSha}"`)
         expect(instructions).toContain('"root": ""')
         expect(instructions).not.toContain('"root": "docs"')
-        // The checkout keeps only its own Skills. Codex reads the others from one folder outside it.
         await expect(readdir(join(root, "portal"))).resolves.toEqual(expect.arrayContaining([".codex", ".git"]))
         await expect(access(join(root, "portal", ".agents"))).rejects.toMatchObject({ code: "ENOENT" })
         await expect(access(join(root, "portal", ".claude"))).rejects.toMatchObject({ code: "ENOENT" })
@@ -5510,7 +5484,6 @@ cli_auth_credentials_store = "keyring"
         await expect(readdir(skillRoot!)).resolves.toEqual(expect.arrayContaining(["outer-only", "own-review"]))
         await expect(access(join(skillRoot!, "agent-browser"))).rejects.toMatchObject({ code: "ENOENT" })
         await expect(readFile(join(skillRoot!, "outer-only/SKILL.md"), "utf8")).resolves.toBe("# Outer Only\n")
-        // The Agent's own Skill comes from the invocation context, not the Workspace store.
         await expect(readFile(join(skillRoot!, "own-review/SKILL.md"), "utf8")).resolves.toBe("# Own Review\n")
         await expect(access(join(root, ".agents/skills/own-review"))).rejects.toMatchObject({ code: "ENOENT" })
       },
@@ -5835,7 +5808,7 @@ cli_auth_credentials_store = "keyring"
       async onSendTurn() {
         const controller = new AbortController()
         const startedAt = performance.now()
-        const execution = host!.exec(process.execPath, ["-e", "const{spawn}=require('node:child_process');spawn(process.execPath,['-e',\"process.on('SIGTERM',()=>{});setInterval(()=>{},1000)\"],{stdio:'ignore'});process.on('SIGTERM',()=>process.exit(0));setInterval(()=>{},1000)"], { signal: controller.signal })
+        const execution = host!.exec(process.execPath, ["-e", `const{spawn}=require('node:child_process');spawn(process.execPath,['-e',"process.on('SIGTERM',()=>{});${exitAfterMinute}setInterval(()=>{},1000)"],{stdio:'ignore'});process.on('SIGTERM',()=>process.exit(0));${exitAfterMinute}setInterval(()=>{},1000)`], { signal: controller.signal })
         setTimeout(() => controller.abort(), 50)
         await expect(execution).rejects.toMatchObject({ name: "AbortError" })
         expect(performance.now() - startedAt).toBeGreaterThanOrEqual(250)
@@ -5869,7 +5842,7 @@ cli_auth_credentials_store = "keyring"
 
   it("reaps Workspace process groups after successful commands", async () => {
     const heartbeatFile = `/tmp/vitehub-provider-success-descendant-${crypto.randomUUID()}`
-    const descendant = `const fs=require('node:fs');const file=${JSON.stringify(heartbeatFile)};process.on('SIGTERM',()=>{});setInterval(()=>fs.writeFileSync(file,String(Date.now())),20)`
+    const descendant = `const fs=require('node:fs');const file=${JSON.stringify(heartbeatFile)};process.on('SIGTERM',()=>{});${exitAfterMinute}setInterval(()=>fs.writeFileSync(file,String(Date.now())),20)`
     const command = `const{spawn}=require('node:child_process');const{existsSync}=require('node:fs');spawn(process.execPath,['-e',${JSON.stringify(descendant)}],{stdio:['ignore','inherit','inherit']}).unref();const wait=()=>existsSync(${JSON.stringify(heartbeatFile)})?process.exit(0):setTimeout(wait,5);wait()`
 
     await expect(localWorkspaceHost().exec(process.execPath, ["-e", command])).resolves.toMatchObject({ code: 0 })
@@ -5957,7 +5930,7 @@ cli_auth_credentials_store = "keyring"
       import { setTimeout as delay } from 'node:timers/promises'
       import { localWorkspaceHost } from './src/provider-agent.ts'
       const controller = new AbortController()
-      localWorkspaceHost().exec(process.execPath, ['-e', "const{spawn}=require('node:child_process');spawn(process.execPath,['-e',\\"const{writeFileSync}=require('node:fs');process.on('SIGTERM',()=>{});setInterval(()=>writeFileSync(process.argv[1],String(Date.now())),20)\\",process.argv[1]],{stdio:'ignore'});process.on('SIGTERM',()=>process.exit(0));setInterval(()=>{},1000)", process.env.HEARTBEAT_FILE], { signal: controller.signal })
+      localWorkspaceHost().exec(process.execPath, ['-e', "const{spawn}=require('node:child_process');spawn(process.execPath,['-e',\\"const{writeFileSync}=require('node:fs');process.on('SIGTERM',()=>{});${exitAfterMinute}setInterval(()=>writeFileSync(process.argv[1],String(Date.now())),20)\\",process.argv[1]],{stdio:'ignore'});process.on('SIGTERM',()=>process.exit(0));${exitAfterMinute}setInterval(()=>{},1000)", process.env.HEARTBEAT_FILE], { signal: controller.signal })
         .then(() => { throw new Error('expected abort') }, async () => {
           const stoppedAt = readFileSync(process.env.HEARTBEAT_FILE, 'utf8')
           await delay(100)
@@ -5974,7 +5947,6 @@ cli_auth_credentials_store = "keyring"
       cwd: new URL("..", import.meta.url),
       encoding: "utf8",
       env: { ...process.env, HEARTBEAT_FILE: heartbeatFile },
-      // Includes a cold TypeScript module load before the heartbeat starts.
       timeout: 15_000,
     })
 
@@ -6105,8 +6077,6 @@ cli_auth_credentials_store = "keyring"
   })
 
   it("keeps Codex driver instructions in a prompt prefix that is identical across invocations", async () => {
-    // Codex renders AGENTS.md under "# AGENTS.md instructions for <cwd>". Each
-    // invocation has its own root, so that header must not carry the instructions.
     const invocations: Array<{ agents: string, launchArgs: string, root: string }> = []
     for (const index of [1, 2]) {
       const threadId = `thread-codex-stable-prefix-${index}`
@@ -6180,14 +6150,12 @@ cli_auth_credentials_store = "keyring"
     expect(unchanged.startSession).toHaveBeenCalledWith(expect.objectContaining({ resumeCursor: "cursor-1" }))
     expect(unchanged.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ input: "continue" }))
 
-    // Codex would keep rendering the old developer instructions in a resumed thread.
     instructions = "changed instructions"
     const changed = turn("cursor-3")
     await generate()
     expect(changed.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
     expect(changed.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ input: expect.stringContaining("previous answer") }))
 
-    // A cursor stored before developer instructions belongs to a thread that read AGENTS.md.
     await durableStore.set(persistedThreadId, { __vitehubProviderSessionCursor: "ready", value: "legacy-cursor" })
     const legacy = turn("cursor-4")
     await generate()
@@ -6717,7 +6685,6 @@ cli_auth_credentials_store = "keyring"
       workspaceDefinition: {
         name: "docs",
         sources: {
-          // Raw inferred options exercise provenance normalization without constructing an unsafe GitHub Source.
           docs: { repo: "vite-hub/vitehub", root: sourceRoot },
           ...(overlappingMount === undefined ? {} : {
             other: { mount: overlappingMount, source: github({ repo: "owner/other" }) },
@@ -6891,7 +6858,6 @@ cli_auth_credentials_store = "keyring"
     expect(session.diff).toHaveBeenCalledOnce()
     expect(session.commit).not.toHaveBeenCalled()
     expect(session.close).toHaveBeenCalledOnce()
-    // The private Skill folder lasts one Invocation.
     await expect(access(skillRoots![0]!)).rejects.toMatchObject({ code: "ENOENT" })
   })
 
@@ -6913,7 +6879,6 @@ cli_auth_credentials_store = "keyring"
     let root = ""
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
       async onStartSession(input) {
-        // Codex reads the Workspace Skill natively, so the colocated Skill is not added.
         expect(input.skillRoots).toBeUndefined()
         await expect(readdir(root)).resolves.toEqual([".agents"])
         await expect(readFile(join(root, skillPath), "utf8")).resolves.toBe("# Explicit Source\n")
@@ -6979,17 +6944,14 @@ cli_auth_credentials_store = "keyring"
         expect(skillRoot.startsWith(`${root}/`)).toBe(false)
         const names = (await readdir(skillRoot)).sort()
         if (provider === "codex") {
-          // Codex reads `.agents/skills` and `.codex/skills` in its working directory.
           expect(names).toEqual(["legacy"])
           await expect(readFile(join(skillRoot, "legacy/SKILL.md"), "utf8")).resolves.toBe("# Legacy\n")
         }
         else {
-          // Claude Code reads only `.claude/skills`. The first root wins a name collision.
           expect(names).toEqual(["canonical", "collision", "gmail"])
           await expect(readFile(join(skillRoot, "collision/SKILL.md"), "utf8")).resolves.toBe("# Canonical collision\n")
           await expect(readFile(join(skillRoot, "gmail/SKILL.md"), "utf8")).resolves.toBe("# Gmail\n")
         }
-        // The Workspace keeps exactly the Skills it had.
         entries = [
           ...(await readdir(root)).sort(),
           ...(await Promise.all([".agents", ".claude", ".codex"].map(async directory => (await readdir(join(root, directory, "skills"))).sort().join(",")))),
@@ -7203,7 +7165,6 @@ cli_auth_credentials_store = "keyring"
     expect(session.diff).not.toHaveBeenCalled()
     expect(session.commit).not.toHaveBeenCalled()
     expect(workspace.startSession).toHaveBeenCalledWith(expect.objectContaining({ writeBack: false }))
-    // The Driver owns and removes its temporary root, so the Session must not restore it on close.
     expect(workspace.startSession).toHaveBeenCalledWith(expect.objectContaining({
       disposableTarget: true,
       target: expect.stringMatching(/\/vitehub-provider-[^/]+$/),
@@ -7511,7 +7472,6 @@ cli_auth_credentials_store = "keyring"
       }) as never)
 
       const rejected = expect(result).rejects.toMatchObject({ name: "TimeoutError" })
-      // Finish filesystem setup before advancing the turn's deadline.
       await turnStarted
       await vi.advanceTimersByTimeAsync(250)
       await rejected
@@ -7544,7 +7504,6 @@ cli_auth_credentials_store = "keyring"
       const stream = await adapter.stream!(context(threadId) as never)
       const result = collect(stream)
 
-      // Let filesystem setup finish before advancing the cleanup deadline.
       await closeStarted
       expect(provider.close).toHaveBeenCalledOnce()
       const runtimeCall = createProviderRuntime.mock.lastCall
@@ -7585,7 +7544,6 @@ cli_auth_credentials_store = "keyring"
       }
       const result = createProviderAgentAdapter(options).generate(context(threadId) as never)
 
-      // Let filesystem setup finish before advancing the cleanup deadline.
       await closeStarted
       expect(provider.close).toHaveBeenCalledOnce()
       await vi.advanceTimersByTimeAsync(10_000)

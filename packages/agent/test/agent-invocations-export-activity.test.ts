@@ -28,7 +28,6 @@ afterEach(async () => {
   await Promise.all(directories.splice(0).map(directory => rm(directory, { force: true, recursive: true })))
 })
 
-/** Observations as the journal records them: the stream events go through the Agent stream tracer. */
 async function traced(events: StreamEvent[]) {
   const traceLog = createTraceEventLog({ content: "content" })
   const tracer = createAgentStreamEventTracer({ context: createAgentInvocationContextStore(), runtime: { traceLog } } as AgentTraceContext)
@@ -40,7 +39,6 @@ async function traced(events: StreamEvent[]) {
 const failingScript = "pnpm vitest run test/sync.test.ts"
 const longOutput = `${"x".repeat(5000)}\nFAIL test/sync.test.ts > keeps the cursor\n`
 
-/** Stream events in the shape that `providerEvent` makes from Codex app-server items. */
 function codexEvents(): StreamEvent[] {
   const command = (id: string, script: string) => ({ item: { command: `/bin/bash -lc '${script}'`, commandActions: [], cwd: "/workspace", id, status: "inProgress", type: "commandExecution" } })
   return [
@@ -57,7 +55,6 @@ function codexEvents(): StreamEvent[] {
   ]
 }
 
-/** Stream events of a model Driver: AI SDK tool calls with JSON input and output. */
 function modelEvents(): StreamEvent[] {
   return [
     { id: "call_1", input: { query: "sync cursor" }, name: "searchDocs", type: "tool-call" },

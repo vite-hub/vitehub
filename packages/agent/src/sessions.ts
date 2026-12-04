@@ -1,11 +1,3 @@
-// Provider session files as Agent Invocations.
-//
-// A coding agent that runs outside the app (Codex or Claude Code on a laptop, in CI, on a runner) writes its own
-// session file. `readCodexSession()` and `readClaudeCodeSession()` read that file into one provider-neutral
-// `AgentSession`. `importAgentSession()` writes it to an Agent Invocation store as a finished Invocation with the
-// session's own timestamps, so the Console shows it like a session that ran in the app: messages, thinking, commands
-// with their output, file changes as diffs, and usage.
-
 import { isRecord } from "@vite-hub/internal/object"
 import type { TraceEventLogEntry } from "@vite-hub/runtime"
 
@@ -184,10 +176,6 @@ function addedFileDiff(content: string): string {
   return `@@ -0,0 +1,${lines.length} @@\n${lines.map(line => `+${line}`).join("\n")}\n`
 }
 
-/**
- * Codex `apply_patch` text to file changes with unified diff hunks. The patch format has no line numbers, so each hunk
- * starts at line 1. The Console renders only the hunks.
- */
 function applyPatchChanges(patch: string, cwd: string | undefined): FileChange[] {
   const changes: { kind: string, path: string, movePath?: string, hunks: string[] }[] = []
   let current: (typeof changes)[number] | undefined
@@ -239,11 +227,8 @@ function commandOf(step: AgentSessionTool): string {
   return string(record(step.input).command) ?? ""
 }
 
-// Codex
-
 const codexShellTools = new Set(["container.exec", "exec_command", "local_shell", "shell"])
 
-/** Codex command output: a text block with the exit code, or JSON with `output` and `metadata.exit_code`. */
 function codexCommandOutput(raw: unknown): { output: string, exitCode?: number, durationMs?: number } {
   const value = parseJson(raw)
   if (isRecord(value)) {
@@ -355,7 +340,6 @@ export function readCodexSession(text: string): AgentSession {
     }
     if (line.type !== "response_item") continue
     if (payload.type === "message" && payload.role === "user") {
-      // `codex exec` writes no `user_message` event. Codex adds context as user messages that start with a tag.
       const userText = partsText(list(payload.content)).join("")
       if (userText.trim() && !userText.trimStart().startsWith("<")) session.prompt ??= userText
       continue
@@ -402,13 +386,10 @@ export function readCodexSession(text: string): AgentSession {
       })
     }
   }
-  // A tool call without output stays pending. Drop the parsed patch so it does not leak into the session shape.
   for (const step of tools.values()) delete step.changes
   session.text ??= session.steps.findLast((step): step is AgentSessionMessage => step.type === "message" && step.phase === "final")?.text
   return session
 }
-
-// Claude Code
 
 const claudeFileTools = new Set(["Edit", "MultiEdit", "NotebookEdit", "Write"])
 
@@ -472,7 +453,6 @@ function finishClaudeTool(step: AgentSessionTool, block: JsonRecord, result: unk
 export function readClaudeCodeSession(text: string): AgentSession {
   const session: AgentSession = { provider: "claude-code", status: "completed", steps: [], usage: emptyUsage() }
   const tools = new Map<string, AgentSessionTool>()
-  // Claude Code writes one line per content block, and each repeats the message usage. Count each message once.
   const usageByMessage = new Map<string, JsonRecord>()
   for (const line of parseLines(text)) {
     if (line.isSidechain === true || (line.type !== "user" && line.type !== "assistant")) continue
@@ -529,7 +509,6 @@ export function readClaudeCodeSession(text: string): AgentSession {
     session.usage.outputTokens += output
     session.usage.totalTokens += input + output
   }
-  // Claude Code does not mark the answer. The last assistant text is the answer.
   const final = session.steps.findLast((step): step is AgentSessionMessage => step.type === "message" && step.phase === "commentary")
   if (final) {
     final.phase = "final"
@@ -849,8 +828,6 @@ export function readAgentSession(provider: AgentSessionProvider, text: string): 
   if (provider === "claude-code") return readClaudeCodeSession(text)
   throw agentDiagnostics.AGENT_R1040({ provider, known: agentSessionProviders.some(known => known === provider) })
 }
-
-// Invocation
 
 async function sha256(value: string): Promise<string> {
   const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))

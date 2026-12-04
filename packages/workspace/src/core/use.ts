@@ -257,7 +257,6 @@ function createLazyWorkspace(name: WorkspaceLookupName, definition?: WorkspaceDe
   let workspacePromise: Promise<Workspace> | undefined
 
   async function resolveWorkspace() {
-    // A failed resolution lets the next call try again.
     workspacePromise ||= (definition ? Promise.resolve(createWorkspace(definition, options)) : useRegisteredWorkspace(name, options)).catch((error: unknown) => {
       workspacePromise = undefined
       throw error
@@ -294,9 +293,6 @@ function createLazyWorkspace(name: WorkspaceLookupName, definition?: WorkspaceDe
       }
       catch (error) {
         if (abortSignal?.aborted) {
-          // The caller that started synchronization owns its abort fence. Wait
-          // for accepted mutations to settle before allowing that caller to
-          // discard this facade and restart against the same Store.
           if (abortSignal === currentAbortSignal) await current.catch(() => {})
           throw error
         }
@@ -339,7 +335,6 @@ function createLazyWorkspace(name: WorkspaceLookupName, definition?: WorkspaceDe
         const history = requireWorkspaceHistory(await resolveWorkspace())
         validateHistoryMessage(options.message)
         const ref = normalizeHistoryRef(options.ref)
-        // Reject a stale head before build Sources synchronize.
         const head = await history.head({ ref })
         if ((head?.id ?? null) !== options.ifHead) rejectHistoryHead(options, historyConflict(ref, options.ifHead, head?.id ?? null))
         return await requireWorkspaceHistory(await resolveSyncedWorkspace()).commit(options)
@@ -587,7 +582,6 @@ export function createReadonlyFs<Name extends WorkspaceLookupName>(
       return await createHostedWorkspaceSession(overlay, { ...options, host: options.host })
     },
   }, getWorkspaceSourceRequestExecution(workspace))
-  // The read-only view has no Store writes.
   attachWorkspaceMetadataTarget(readonlyFs, async () => {
     const metadata = await ignoreMissingWorkspace(async () => await resolveWorkspaceMetadataTarget(workspace))
     if (!metadata && !assets) return

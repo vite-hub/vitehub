@@ -32,7 +32,6 @@ describe("database request stats", () => {
     const { database } = set.mock.calls[0]![0] as { database: { calls: number, maxConcurrent: number, ms: number } }
     expect(database.calls).toBe(5)
     expect(database.maxConcurrent).toBe(3)
-    // Three waits in a row: two alone and one for the three together, not five.
     expect(database.ms).toBeGreaterThanOrEqual(55)
     expect(database.ms).toBeLessThan(95)
   })
@@ -109,7 +108,6 @@ describe("database request stats", () => {
       prepare: (query: string) => new Statement(query),
       batch: async (statements: unknown[]) => {
         batched.push(...statements)
-        // Like D1, the batch only takes the binding's own statements.
         expect(statements.every(statement => statement instanceof Statement)).toBe(true)
         return statements.map(() => ({ results: [] }))
       },
@@ -128,7 +126,6 @@ describe("database request stats", () => {
 
   it("counts a postgres.js query once, when it runs, also inside a transaction", async () => {
     const run = vi.fn()
-    // postgres.js queries are promises that start when they are first awaited.
     const query = (_sql: string) => {
       // eslint-disable-next-line unicorn/no-thenable -- a postgres.js query is a thenable that runs on its first then()
       const pending = { values: () => pending, then: (resolve: (value: unknown) => void) => { run(); resolve([]) } }

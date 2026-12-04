@@ -42,7 +42,7 @@ export default defineSchedule({
 The route uses Valibot to validate the request body (`pnpm add valibot`):
 
 ```ts [server/api/reminders.post.ts]
-import { defineEventHandler, readValidatedBody } from 'h3'
+import { defineEventHandler, readValidatedBody } from 'nitro/h3'
 import { object, parse, string } from 'valibot'
 import { startSchedule } from 'vite-hub/schedule'
 
@@ -116,7 +116,7 @@ KV failed. `error.cause` has the KV error.
 `runSchedule(name)` runs one Static Schedule Definition immediately. It reads the Static Schedule Definitions that ViteHub discovered. A Definition with `manual: false` cannot run this way. Each call creates a new Schedule Run with a `srun_manual_` id, so a manual run never collides with a cron occurrence.
 
 ```ts [server/api/reports/run.post.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { runSchedule } from 'vite-hub/schedule'
 
 export default defineEventHandler(async () => {

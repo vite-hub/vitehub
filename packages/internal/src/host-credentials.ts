@@ -39,7 +39,6 @@ type EnvCredentials = Omit<Extract<HostCredentials, { ok: true }>, "ok" | "host"
 
 const missingFixes: Record<CredentialHost, { missing: readonly string[], fix: string }> = {
   cloudflare: { missing: ["CLOUDFLARE_API_TOKEN"], fix: "Install Wrangler in the project and run `npx wrangler login`, or set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID." },
-  // Vercel and Netlify have no documented command that prints the login token, so only env vars work.
   vercel: { missing: ["VERCEL_TOKEN"], fix: "Set VERCEL_TOKEN to a token from https://vercel.com/account/tokens. Set VERCEL_TEAM_ID for a team." },
   netlify: { missing: ["NETLIFY_AUTH_TOKEN"], fix: "Set NETLIFY_AUTH_TOKEN to a token from https://app.netlify.com/user/applications#personal-access-tokens." },
   deno: { missing: ["DENO_DEPLOY_TOKEN"], fix: "Set DENO_DEPLOY_TOKEN to a token from your Deno Deploy account settings." },
@@ -96,15 +95,12 @@ export async function describeHostCredentials(host: CredentialHost, context: Hos
   return description
 }
 
-// `wrangler auth token --json` prints `{ type: "oauth" | "api_token", token }` or `{ type: "api_key", key, email }`.
-// An API key needs an email header, so only a bearer token counts as a login here.
 async function readWranglerToken(context: HostCredentialsContext): Promise<string | undefined> {
   const value = await runJson(context, "wrangler", ["auth", "token", "--json"])
   if (!isRecord(value) || (value.type !== "oauth" && value.type !== "api_token")) return
   return typeof value.token === "string" ? trimmed(value.token) : undefined
 }
 
-// `wrangler whoami --json` lists the accounts of the login. Only one account is an unambiguous choice.
 async function readWranglerAccountId(context: HostCredentialsContext): Promise<string | undefined> {
   const value = await runJson(context, "wrangler", ["whoami", "--json"])
   if (!isRecord(value) || value.loggedIn !== true || !Array.isArray(value.accounts) || value.accounts.length !== 1) return
@@ -112,13 +108,11 @@ async function readWranglerAccountId(context: HostCredentialsContext): Promise<s
   return isRecord(account) && typeof account.id === "string" ? trimmed(account.id) : undefined
 }
 
-// A CLI that is not installed, exits non-zero, or prints something else means "not logged in".
 async function runJson(context: HostCredentialsContext, command: string, args: readonly string[]): Promise<unknown> {
   const run = context.run ?? runHostCli
   let result: HostCliRunResult
   let cwd: string | undefined
   try {
-    // Keep the activated profile in the caller's directory while isolating project env and config files.
     const local = command === "wrangler" ? localWrangler(context.cwd) : undefined
     cwd = await mkdtemp(join(context.cwd ?? process.cwd(), ".vitehub-wrangler-auth-"))
     await writeFile(join(cwd, ".env"), "")
@@ -141,12 +135,10 @@ async function runJson(context: HostCredentialsContext, command: string, args: r
   }
 }
 
-/** Resolve a project dependency before changing cwd, as package-manager invocations do. */
 function localWrangler(cwd: string | undefined): string | undefined {
   if (!cwd) return
   const require = createRequire(join(resolve(cwd), "package.json"))
   let directory = resolve(cwd)
-  // Explicit node_modules paths include hoisted dependencies and symlinks, but never NODE_PATH copies.
   while (true) {
     try {
       const manifest = require.resolve(join(directory, "node_modules", "wrangler", "package.json"))
@@ -167,7 +159,6 @@ export const runHostCli: HostCliRun = (command, args, options) => new Promise((r
   const child = spawn(command, [...args], {
     cwd: options.cwd,
     env: options.env,
-    // Windows needs a shell for PATH shims, but the absolute Node executable runs directly.
     shell: process.platform === "win32" && command !== process.execPath,
     stdio: ["ignore", "pipe", "ignore"],
     timeout: HOST_CLI_TIMEOUT_MS,

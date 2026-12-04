@@ -33,14 +33,12 @@ export default defineConfig({
         "src/vite.ts",
       ],
       exports: {
-        // Generated code imports these modules by path. They are not public API.
         exclude: ["operations", "runtime/client-request-plugin", "runtime/console"],
         customExports: normalizePackageExports,
         inlinedDependencies: false,
       },
     },
     {
-      // The page tools loader at `/_vitehub/page/assets/loader.js`. It has its own build, so it shares no chunk with the overlay.
       alias: { "@vite-hub/ui/motion/core": motionCore },
       deps: { alwaysBundle: [/./], onlyBundle: false },
       dts: false,

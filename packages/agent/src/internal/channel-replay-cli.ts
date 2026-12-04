@@ -33,12 +33,10 @@ interface ParsedChannelReplayArgs {
   url?: string
 }
 
-/** The running Vite Development Server, or the deployed app that the `channels.replay` operation runs on. */
 type ReplayTarget =
   | { remote: false, headers: Headers, url: string }
   | { remote: true, url: string }
 
-/** Items per request. A small batch keeps each request within host time limits and reports progress often. */
 const replayBatchSize = 10
 const valueOptions = new Set(["--agent", "--channel", "--cursor", "--filter", "--label", "--query", "--limit", "--url"])
 
@@ -139,7 +137,6 @@ function baseUrl(value: string, label: string): URL {
   return url
 }
 
-/** `--url` is the app. A known dev server uses the guarded dev route. Without `--url`, the dev server of the project, never a guessed port. */
 function replayTarget(parsed: ParsedChannelReplayArgs, context: ChannelReplayCliContext): ReplayTarget {
   const app = parsed.url ? baseUrl(parsed.url, "--url") : undefined
   const consolePath = app && /(?:^|\/)_vitehub(?:\/|$)/.exec(app.pathname)
@@ -151,12 +148,10 @@ function replayTarget(parsed: ParsedChannelReplayArgs, context: ChannelReplayCli
   return { headers, remote: false, url: new URL(agentInvocationStreamRoute, server).href }
 }
 
-/** Time limit of one replay request. One request runs at most 10 Agent invocations. */
 const replayTimeout = 15 * 60_000
 
 async function sendReplay(target: ReplayTarget, agent: string, replay: Record<string, unknown>, context: ChannelReplayCliContext, fetchImpl: typeof fetch): Promise<Record<string, unknown>> {
   if (target.remote) {
-    // A deployed app runs the replay as the `channels.replay` operation on its Console RPC.
     const result = await callOperation({ env: context.env, fetch: fetchImpl, timeout: replayTimeout, url: target.url }, "channels.replay", { agent, ...replay })
     if (!result.ok) {
       if (result.status === 401 || result.status === 403) throw cliError(`Console authentication failed with HTTP ${result.status}: ${result.message} ${result.fix ?? operationCredentialHint}`)

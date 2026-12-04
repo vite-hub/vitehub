@@ -1,9 +1,3 @@
-// Measure the built docs Worker: bundle bytes, Worker start time, cold and
-// warm page latency, and workerd peak memory. Plain Node, no dependencies
-// beyond the wrangler that docs already installs.
-//
-//   node docs/scripts/bench-worker.mjs run [--server docs/.output/server] [--out result.json]
-//   node docs/scripts/bench-worker.mjs compare base.json branch.json
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -13,9 +7,6 @@ import { dirname, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { gzipSync } from "node:zlib";
 
-// Fixed list so two runs measure the same work: HTML pages of different
-// sizes, a diagnostics page, a 404 that the Worker renders, and the agent
-// endpoints, some of which read the whole corpus.
 const pages = [
   "/",
   "/docs",
@@ -39,7 +30,6 @@ const pages = [
   "/openapi.json",
 ];
 
-// Cold p95 above this ratio is a regression (plan oracle O4).
 const coldRegression = 1.5;
 
 const defaults = { server: "docs/.output/server", port: 4813, startup: 10, cold: 10, warmup: 2, warm: 10 };
@@ -74,13 +64,11 @@ function summary(values) {
   return { n: values.length, p50: percentile(values, 50), p95: percentile(values, 95), min: values.length ? round(Math.min(...values)) : null, max: values.length ? round(Math.max(...values)) : null };
 }
 
-/** Bundle the Worker the way `wrangler deploy` uploads it, offline. */
 function bundle(server, outdir) {
   const result = spawnSync(process.execPath, [wranglerBin, "deploy", "--dry-run", "--config", join(server, "wrangler.json"), "--outdir", outdir], { env: quietEnv, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   if (result.status !== 0) throw new Error(`wrangler deploy --dry-run failed:\n${result.stdout}${result.stderr}`);
   const upload = /Total Upload: ([\d.]+) KiB \/ gzip: ([\d.]+) KiB/.exec(result.stdout);
   if (!upload) throw new Error(`No upload size in Wrangler's report:\n${result.stdout}`);
-  // Wrangler copies the D1 migrations of the Database next to the modules. They are not modules.
   const modules = readdirSync(outdir, { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile() && entry.name !== "README.md" && !entry.name.endsWith(".map"))
     .map((entry) => {
@@ -94,7 +82,6 @@ function bundle(server, outdir) {
   const assetFiles = assets ? readdirSync(assets, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()) : [];
   return {
     bytes: modules.reduce((total, module) => total + module.bytes, 0),
-    // Wrangler compresses all modules together and rounds its report to 0.01 KiB.
     gzip: Math.round(Number(upload[2]) * 1024),
     wranglerUploadKiB: Number(upload[1]),
     wranglerGzipKiB: Number(upload[2]),
@@ -105,7 +92,6 @@ function bundle(server, outdir) {
 
 const moduleTypes = { ".js": "esModule", ".mjs": "esModule", ".cjs": "commonJsModule", ".wasm": "wasm", ".txt": "text", ".html": "text", ".bin": "data" };
 
-// Embed paths are relative to the config file, which sits next to the modules.
 function workerdConfig(worker, port) {
   const modules = worker.modules.map(module => `(name = ${JSON.stringify(module.name)}, ${module.type} = embed ${JSON.stringify(module.file)})`).join(", ");
   return `using Workerd = import "/workerd/workerd.capnp";
@@ -116,22 +102,15 @@ const config :Workerd.Config = (
 `;
 }
 
-/**
- * Time from spawning workerd until its control-pipe listen event, emitted
- * after module compilation and top-level initialization. TCP binds earlier.
- * No request is sent. The empty Worker run removes process start from the number.
- */
 async function startup(server, outdir, samples, port) {
   const workerd = createRequire(createRequire(wranglerPackage).resolve("miniflare"))("workerd").default;
   const config = JSON.parse(readFileSync(join(server, "wrangler.json"), "utf8"));
   const base = { compatibilityDate: config.compatibility_date, compatibilityFlags: config.compatibility_flags ?? [] };
-  // Wrangler copies the D1 migrations of the Database next to the modules. They are not modules.
   const modules = readdirSync(outdir, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => relative(outdir, join(entry.parentPath, entry.name))).filter(name => name !== "README.md" && !name.endsWith(".map") && !name.endsWith(".capnp") && !name.endsWith(".sql")).map((name) => {
     const type = moduleTypes[name.slice(name.lastIndexOf("."))];
     if (!type) throw new Error(`No module type for ${name} in ${outdir}.`);
     return { name, type, file: name };
   });
-  // The entry module must come first.
   modules.sort((a, b) => Number(b.name === "index.js") - Number(a.name === "index.js"));
   writeFileSync(join(outdir, "empty.mjs.txt"), "export default { fetch() { return new Response('ok') } }");
   const builds = {
@@ -142,7 +121,6 @@ async function startup(server, outdir, samples, port) {
   const times = { empty: [], worker: [] };
   const memory = { empty: [], worker: [] };
   if (!(await portIsFree(port))) throw new Error(`Port ${port} is in use. Pass --port with a free port.`);
-  // Interleave so machine load hits both the same way.
   for (let sample = 0; sample < samples; sample++) {
     for (const name of ["empty", "worker"]) {
       const started = performance.now();
@@ -184,8 +162,6 @@ async function startup(server, outdir, samples, port) {
     emptyReadyMs: summary(times.empty),
     workerReadyMs: summary(times.worker),
     netMs: summary(net),
-    // Peak RSS of a workerd that loaded the Worker and served nothing, minus
-    // the same for the empty Worker: what the loaded bundle holds in memory.
     netPeakBytes: peak(memory.worker) === null ? null : peak(memory.worker) - peak(memory.empty),
   };
 }
@@ -210,7 +186,6 @@ function children(pid) {
   });
 }
 
-/** Peak resident memory of every workerd process under `pid`, in bytes. Linux only. */
 function workerdPeak(pid) {
   if (process.platform !== "linux") return null;
   let peak = 0;
@@ -235,8 +210,6 @@ async function startDev(server, port, state) {
   let stderr = "";
   child.stderr.on("data", (chunk) => { stderr += chunk; });
   const deadline = Date.now() + 120_000;
-  // robots.txt is served from assets without the Worker, so polling it does
-  // not warm the Worker before the first measured request.
   while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error(`wrangler dev exited with ${child.exitCode}:\n${stderr}`);
     const ready = await fetch(`http://127.0.0.1:${port}/robots.txt`).then(response => response.arrayBuffer().then(() => response.ok), () => false);
@@ -278,9 +251,6 @@ async function requests(server, flags) {
   const firstRequest = [];
   const memory = [];
   try {
-    // Cold: a fresh process per sample, and the first request for each page in
-    // it. The order rotates so the first request of a process is a different
-    // page each time.
     for (let sample = 0; sample < flags.cold; sample++) {
       const { child, readyMs } = await startDev(server, flags.port, state);
       try {
@@ -297,7 +267,6 @@ async function requests(server, flags) {
         await stopDev(child, flags.port);
       }
     }
-    // Warm: one process, warmup rounds that are not recorded, then fixed rounds.
     const { child } = await startDev(server, flags.port, state);
     try {
       for (let round = 0; round < flags.warmup; round++) for (const path of pages) await request(flags.port, path);

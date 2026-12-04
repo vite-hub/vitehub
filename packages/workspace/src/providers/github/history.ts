@@ -67,7 +67,6 @@ import type {
 interface GitHubHistoryOptions {
   branch: string
   client: GitHubRepository
-  /** Branch names for the history refs `published` and `draft`. */
   refs?: GitHubWorkspaceRefs
   repository: string
   root: string
@@ -80,7 +79,6 @@ interface GitHubHistoryOptions {
 export const githubHeadCacheMs = 5_000
 
 const metadataTrailer = "Vitehub-Metadata: "
-// Only the last line of the message is a trailer, so a line in the middle of a message is plain text.
 const metadataTrailerPattern = /(?:^|\n\n)Vitehub-Metadata: ([^\n]*)\s*$/
 const reservedTrailerPattern = /^Vitehub-Metadata:/m
 
@@ -90,7 +88,6 @@ export const githubMaxMessageBytes = 16 * 1024
 
 type GitHubCommit = Commit
 
-/** Paths per GitHub file history request. */
 const lastChangedBatch = 100
 const lastChangedHistoryLimit = 100
 
@@ -136,10 +133,6 @@ function isNoHistoryError(error: unknown): boolean {
   return status === 404 || status === 409
 }
 
-/**
- * GitHub answers a compare of two commits without a merge base with 404 "No common ancestor between <base> and <head>."
- * Any other failure, such as a 422 "Validation failed, or the endpoint has been spammed", proves nothing.
- */
 function isUnrelatedHistoryError(error: unknown): boolean {
   for (let current = error; current instanceof Error; current = current.cause) {
     const body = Reflect.get(current, "body")
@@ -149,10 +142,6 @@ function isUnrelatedHistoryError(error: unknown): boolean {
   return false
 }
 
-/**
- * GitHub answers a lookup of a commit that the repository does not have with 422 "No commit found for SHA: <sha>." Any
- * other failure, such as a 422 "Validation failed, or the endpoint has been spammed", proves nothing.
- */
 function isMissingCommitError(error: unknown): boolean {
   const status = githubRequestStatus(error)
   if (status !== 404 && status !== 422) return false
@@ -179,7 +168,6 @@ function pageFromCursor(ref: string, cursor: string | undefined): number {
   return page
 }
 
-/** The page number of the next GitHub page, from the Forge cursor. */
 function nextPage(nextUrl: string | undefined): number | undefined {
   if (!nextUrl) return undefined
   const page = Number(new URL(nextUrl).searchParams.get("page"))
@@ -199,7 +187,6 @@ function mediaType(path: string): string {
   return lookup(path) || "application/octet-stream"
 }
 
-/** The message of a commit without its metadata trailer, and the metadata that the trailer holds. */
 function readCommitMessage(message: string | undefined): { message?: string, metadata?: Record<string, unknown> } {
   if (!message) return {}
   const match = metadataTrailerPattern.exec(message)
@@ -211,7 +198,6 @@ function readCommitMessage(message: string | undefined): { message?: string, met
     if (value !== null && typeof value === "object" && !Array.isArray(value)) metadata = Object.fromEntries(Object.entries(value))
   }
   catch {
-    // A trailer that is not JSON stays in the message, as written by another tool.
     return { message }
   }
   if (!metadata) return { message }
@@ -219,10 +205,6 @@ function readCommitMessage(message: string | undefined): { message?: string, met
   return { ...(text ? { message: text } : {}), metadata }
 }
 
-/**
- * The Git author of a history commit: `metadata.author` with a `name` and an `email`, as Content and the
- * `workspace.commit` operation record the signed-in user. Without both, the account of the token is the author.
- */
 function commitAuthor(metadata: Record<string, unknown> | undefined): WorkspaceAuthor | undefined {
   const author = metadata?.author
   if (!author || typeof author !== "object") return undefined
@@ -245,7 +227,6 @@ function messageWithMetadata(message: string, metadata: Record<string, unknown> 
   return `${message}\n\n${metadataTrailer}${json}`
 }
 
-/** A revision from its commit. Without `entries`, the revision leaves out `files` and `bytes`. */
 function publicRevision(commit: GitHubCommit, ref: string, entries: GitHubHistoryEntry[] | undefined, url?: string, suppliedMetadata?: Record<string, unknown>): WorkspaceRevision {
   const stored = readCommitMessage(commit.message)
   suppliedMetadata ??= stored.metadata
@@ -264,7 +245,6 @@ function publicRevision(commit: GitHubCommit, ref: string, entries: GitHubHistor
   const metadata = Object.keys(authorMetadata).length || commit.url || url || suppliedMetadata
     ? {
         ...suppliedMetadata,
-        // The commit's own author and link win, so a trailer cannot forge them.
         ...authorMetadata,
         ...(commit.url || url ? { url: commit.url || url } : {}),
       }
@@ -315,7 +295,6 @@ function isSupportedHistoryRef(name: string): boolean {
 
 /** A read-through view of GitHub branches and commits using the retained Workspace history contract. */
 export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() => GitHubHistoryOptions)): WorkspaceStoreHistory {
-  // The options resolve on first use, so a Store without a repository or token fails at its first request and not when it is created.
   let resolved: GitHubHistoryOptions | undefined
   const settings = (): GitHubHistoryOptions => resolved ??= typeof input === "function" ? input() : input
   const options = {
@@ -324,9 +303,7 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
     get repository() { return settings().repository },
     get root() { return settings().root },
   }
-  // Resolve the complete repository contract lazily, without maintaining a partial adapter.
   const client = (): GitHubRepository => settings().client
-  // The history ref `published` or `draft` is a branch with another name when `refs` says so.
   const toBranch = (ref: string): string => {
     const refs = options.refs
     return (ref === "published" ? refs?.published : ref === "draft" ? refs?.draft : undefined) ?? ref
@@ -352,10 +329,8 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
     if (refs?.draft === branch) return "draft"
     return branch
   }
-  // Hide a literal alias only when its reported ref resolves to another branch.
   const hiddenBranch = (branch: string): boolean => toBranch(fromBranch(branch)) !== branch
   const heads = new Map<string, { expires: number, head: Promise<string | null> }>()
-  // Commits and trees never change, so they stay until newer ones push them out.
   const commitCache = new BoundedMap<string, GitHubCommit>(2_000)
   const treeCache = new BoundedMap<string, GitHubHistoryEntry[]>(32)
   const commitRefs = new BoundedMap<string, string>(2_000)
@@ -450,7 +425,6 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
     if (cached && cached.expires > Date.now()) return await cached.head
     const head = (async () => {
       try {
-        // The commit of the branch, in one request. A later revision() of this head reads no commit again.
         const commit = await githubRequest(client(), async (provider, repo) => await provider.commits.get({ forge: provider.forge, instance: provider.instance, repo, sha: encodeURIComponent(`heads/${branch}`) }), "commit")
         if (!nonEmptyString(commit.sha)) malformed("commit")
         commitCache.set(commit.sha, commit)
@@ -462,7 +436,6 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
       }
     })()
     heads.set(branch, { expires: Date.now() + githubHeadCacheMs, head })
-    // A failed read is not kept.
     head.catch(() => {
       if (heads.get(branch)?.head === head) heads.delete(branch)
     })
@@ -475,7 +448,6 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
     const head = await readBranchHead(branch)
     if (!head) return false
     if (head.toLowerCase() === id.toLowerCase()) return true
-    // Compare immutable commits so the ancestry proof can be shared through the read cache.
     return await githubRequest(client(), async (provider, repo) => {
       try {
         const compare = (await provider.request<unknown>("GET", `${repoPath(repo)}/compare/${encodeURIComponent(head)}...${encodeURIComponent(id)}`, { query: { per_page: 1 } })).data
@@ -494,28 +466,22 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
       throw workspaceErrorDiagnostics.WORKSPACE_R0070({ message: "[vitehub] History list limit must be an integer from 1 to 100." })
     }
-    // A revision id as the cursor lists the revisions after that one, as the Blob + Database Store does.
     const separator = listOptions.cursor?.lastIndexOf(":after:") ?? -1
     const revisionCursor = separator < 0 ? undefined : listOptions.cursor!.slice(separator + 7)
     if (revisionCursor !== undefined && (listOptions.cursor!.slice(0, separator) !== ref || !revisionCursor)) {
       throw workspaceErrorDiagnostics.WORKSPACE_R0070({ message: `[vitehub] History cursor does not belong to ref "${ref}".` })
     }
     const afterId = revisionCursor ?? (listOptions.cursor && /^[0-9a-f]{40}$/i.test(listOptions.cursor) ? listOptions.cursor : undefined)
-    // A cursor lists the history of its commit. That commit must be a commit of this ref, so a cursor cannot list another
-    // branch, such as the draft branch from a published listing.
     if (afterId !== undefined && !await branchContains(branch, afterId)) {
       throw workspaceErrorDiagnostics.WORKSPACE_R0070({ message: `[vitehub] History cursor does not belong to ref "${ref}".` })
     }
     const page = afterId ? 1 : pageFromCursor(ref, listOptions.cursor)
-    // The first page starts at the head commit, so every page names a commit and its answer never changes.
     const start = afterId ?? (page === 1 ? await readBranchHead(branch) : branch)
     if (!start) return { revisions: [] }
-    // Only the commits that changed this file or folder.
     const gitPath = !listOptions.path ? "" : joinGitPath(options.root, normalizeHistoryPath(listOptions.path))
     let result: Page<Commit>
     try {
       result = await githubRequest(client(), async (provider, repo) => {
-        // A history cursor names a page number. Build the GitHub page URL that the Forge cursor needs for it.
         const cursor = page === 1
           ? undefined
           : { nextUrl: `${provider.baseUrl.replace(/\/+$/, "")}/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/commits?sha=${encodeURIComponent(branch)}&per_page=${limit}&page=${page}${gitPath ? `&path=${encodeURIComponent(gitPath)}` : ""}` }
@@ -526,7 +492,6 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
       if (isNoHistoryError(error)) return { revisions: [] }
       throw error
     }
-    // The listing starts at the cursor's revision, which the caller already has.
     const items = afterId && result.items[0]?.sha === afterId ? result.items.slice(1) : result.items
     const shown = items.slice(0, limit)
     const revisions = shown.map(commit => listedRevision(ref, commit))
@@ -552,9 +517,6 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
     const heads = branches.filter(branch => branch.commit === id)
     let branch = heads.find(branch => branch.name === options.branch) ?? heads[0]
     if (!branch) {
-      // Prefer the default branch for shared ancestry, then the branches of `published` and `draft`, which hold older
-      // draft commits, then the other branches. A branch holds the commit when the commit is the merge base of both. One
-      // compare request per branch, so a long history costs no more than a short one.
       const rank = (name: string) => name === options.branch ? 0 : name === options.refs?.published || name === options.refs?.draft ? 1 : 2
       const ordered = [...branches].sort((left, right) => rank(left.name) - rank(right.name))
       for (const candidate of ordered) {
@@ -564,7 +526,6 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
             return Reflect.get(Object(Reflect.get(Object(compare), "merge_base_commit")), "sha") === id
           }
           catch (error) {
-            // Unrelated histories have no merge base. Another failure must not cache the commit under the fallback ref.
             if (isUnrelatedHistoryError(error)) return false
             throw error
           }
@@ -752,19 +713,13 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
   const commit = async (commitOptions: WorkspaceStoreHistoryCommitOptions): Promise<WorkspaceRevision> => {
     const { branch, ref } = resolveRef(commitOptions.ref)
     if (commitOptions.ifHead !== null && !nonEmptyString(commitOptions.ifHead)) throw workspaceError("[vitehub] History commit requires ifHead to be a revision id or null.")
-    // A branch that does not exist yet starts from the published branch when `refs` names one, else from the default branch.
     const publishedBranch = options.refs?.published
     const state = await readGitHubBranchState({ branch, fork: publishedBranch && publishedBranch !== branch ? publishedBranch : undefined, from: commitOptions.startFrom, repository: client(), root: options.root })
     const actual = state.branchExists ? state.refSha : null
-    // A conflict means the cached head was stale, so the next read asks GitHub.
     if (actual !== commitOptions.ifHead) {
       heads.delete(branch)
       rejectHistoryHead(commitOptions, historyConflict(ref, commitOptions.ifHead, actual))
     }
-    // GitHub stores refs as independent branches, so the cross-ref expectation
-    // cannot be included in the ref update itself. Recheck every expected ref
-    // immediately before constructing the commit rather than silently ignoring
-    // the assertion (which would allow pinned publishes to use stale drafts).
     for (const [expectedRef, expectedHead] of Object.entries(commitOptions.ifHeads ?? {})) {
       const expected = resolveRef(expectedRef)
       const currentHead = await readCurrentHead(client(), expected.branch)
@@ -800,8 +755,6 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
     }
     if (!updates.length && !deletes.length) {
       if (!state.branchExists) throw workspaceError(`[vitehub] GitHub history commit cannot create ref "${ref}" without a file change.`)
-      // Metadata-only commits must persist their trailer, including a reviewed Content publish base.
-      // forgeCommitFiles() uses the Git database for this empty change set.
       if (commitOptions.metadata === undefined) return await revision(ref, state.refSha)
     }
     const commitSha = await commitGitHubChanges({
@@ -815,7 +768,6 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
       remoteModes: new Map([...state.files.values()].map(entry => [entry.path, entry.mode])),
       repository: client(),
     }).catch((error: unknown) => {
-      // The branch moved after the read above, so the cached head is stale too.
       if (isWorkspaceConflict(error)) {
         heads.delete(branch)
         rejectHistoryHead(commitOptions, error)
@@ -852,7 +804,6 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
       const title: unknown = Reflect.get(item, "title")
       const base: unknown = Reflect.get(Object(Reflect.get(item, "base")), "ref")
       const headRef: unknown = Reflect.get(Object(Reflect.get(item, "head")), "ref")
-      // The head filter matches a branch of a fork with the same name too.
       if (!Number.isSafeInteger(number) || !nonEmptyString(url) || !nonEmptyString(base) || headRef !== branch) continue
       if (hiddenBranch(base)) continue
       const baseSha: unknown = Reflect.get(Object(Reflect.get(item, "base")), "sha")
@@ -871,13 +822,11 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
   }
 
   const pullRequests = async (listOptions?: { headPrefix?: string }): Promise<WorkspacePullRequest[]> => {
-    // The branches that start with the prefix come first, so only they cost a pull request lookup.
     const prefix = listOptions?.headPrefix ?? ""
     if (!prefix) throw workspaceError("[vitehub] pullRequests() requires a headPrefix on the GitHub Store.")
     if (!pullRequestCache || pullRequestCache.expires <= Date.now() || pullRequestCache.prefix !== prefix) {
       const value = findPullRequests(prefix)
       pullRequestCache = { expires: Date.now() + githubHeadCacheMs, prefix, value }
-      // A failed read is not kept.
       value.catch(() => {
         if (pullRequestCache?.value === value) pullRequestCache = undefined
       })
@@ -904,13 +853,11 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
         const paths = [...new Set(pullRequest.reservation.paths.map(normalizeHistoryPath))].sort()
         const sha = await readCurrentHead(client(), head.branch)
         if (!sha) throw workspaceError(`[vitehub] Pull request branch does not exist: ${head.ref}.`)
-        // Ref creation is atomic on GitHub. Sorted per-document locks allow disjoint publishes to proceed.
         for (const path of paths) {
           const key = await gitBlobSha(new TextEncoder().encode(JSON.stringify([base.branch, joinGitPath(options.root, path)])))
           const lock = `vitehub/reservations/${key}`
           locks.push(await acquireGitHubPublishReservation(client(), { branch: lock, head: sha, path }))
         }
-        // Recheck without caches while holding the reservations; a different instance may have just opened a PR.
         pullRequestCache = undefined
         const requests = await findPullRequests(pullRequest.reservation.headPrefix)
         const published = await readCurrentHead(client(), base.branch)
@@ -929,8 +876,6 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
         }
       }
       await Promise.all(locks.map(lock => lock.assertOwned()))
-      // Expiry can recover preparation, but cannot fence a request that GitHub has already received.
-      // Persist the attempt before dispatch, and retain it on any ambiguous response.
       for (const lock of locks) await lock.begin(head.branch)
       const deadline = locks.length ? Math.min(...locks.map(lock => lock.expiresAt)) : undefined
       dispatched = true
@@ -948,7 +893,6 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
     catch (error) {
       const status = githubRequestStatus(error)
       uncertain = dispatched && !(status !== undefined && status >= 400 && status < 500 && status !== 408)
-      // A definitive rejection permits cleanup. An unknown outcome must preserve both the branch and the claim.
       if (!uncertain && pullRequest.deleteHeadOnFailure) await deleteBranch(head.branch).catch(() => undefined)
       throw error
     }
@@ -1068,13 +1012,11 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
             details: { from: from.ref, into: into.ref },
           })
         }
-        // A 409 that is not a conflict means another update of the branch won. Try once more.
         if (status === 409 && attempt === 1) continue
         if (status === 404) throw workspaceError(`[vitehub] Cannot merge ${from.ref} into ${into.ref}: a branch does not exist.`, { cause: error })
         throw error
       }
     }
-    // GitHub answers 204 when `into` already has everything in `from`.
     if (response.status === 204) return null
     const sha: unknown = response.data !== null && typeof response.data === "object" ? Reflect.get(response.data, "sha") : undefined
     if (!nonEmptyString(sha)) malformed("merge")
@@ -1095,7 +1037,6 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
     try {
       const prepared = await merge({ ...mergeOptions, into: temporary, message: mergeOptions.message ?? `Merge ${mergeOptions.from} into ${into.ref}` })
       if (!prepared) return null
-      // A branch merge also includes paths outside a rooted Workspace and excluded files. They cannot receive grants.
       const [before, after] = await Promise.all([readFullTree(expected), readFullTree(prepared.id)])
       for (const path of new Set([...before.keys(), ...after.keys()])) {
         const workspacePath = options.root ? (path.startsWith(`${options.root}/`) ? path.slice(options.root.length + 1) : undefined) : path
@@ -1111,7 +1052,6 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
         files[entry.path] = { path: entry.path, content: await view.readFile(entry.path, { encoding: "binary" }), mediaType: entry.mediaType, metadata: entry.metadata }
       }
       return await check({ ref: into.ref, ifHead: expected, files, message: prepared.message, metadata: prepared.metadata }, async checked => {
-        // Validators may normalize bytes or Git modes. Keep their result before publishing the ref.
         const changed = checked.changes !== undefined || !checked.files || Object.keys(checked.files).length !== entries.length
           || (await Promise.all(entries.map(async entry => {
             const file = checked.files?.[entry.path]

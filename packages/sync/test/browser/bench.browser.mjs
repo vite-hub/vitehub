@@ -1,7 +1,3 @@
-// Measures the Sync client with Vue in headless Chromium: 10,000 rows with one child component per row, the real
-// IndexedDB storage, and the fake server inside the page, so no network time is in the numbers. It prints the median
-// of each step over three page loads. Set SYNC_BENCH_OUT to a file path to also write the numbers as JSON.
-// Run: pnpm --filter @vite-hub/sync test:browser
 import { writeFile } from "node:fs/promises"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -44,7 +40,6 @@ test("the Sync bench: 10,000 rows in Vue", { timeout: 600_000 }, async (t) => {
     await page.goto(`${origin}/`)
     await page.waitForFunction(() => window.bench)
     const run = await page.evaluate(() => window.bench.run())
-    // The rows are in IndexedDB now. A new page load paints them before any pull.
     await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 200)))
     await page.reload()
     await page.waitForFunction(() => window.bench)

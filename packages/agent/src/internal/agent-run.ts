@@ -66,8 +66,6 @@ function notLoaded(): never {
   throw invariantError("every Agent entry point imports @vite-hub/agent, which installs the internal Agent runners first")
 }
 
-// The root entry of @vite-hub/agent installs these runners when it loads. Every module that calls them also
-// imports the root entry, so the runners are installed before the first call. They are not public exports.
 export let runAgentInline: RunAgentInline = notLoaded
 export let runAgentWithContext: RunAgentWithContext = notLoaded
 export let streamAgentInline: StreamAgentInline = notLoaded

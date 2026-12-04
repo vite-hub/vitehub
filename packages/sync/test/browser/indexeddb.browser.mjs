@@ -1,8 +1,3 @@
-// Runs the Sync client in headless Chromium against the fake server: the real IndexedDB storage, a reload that keeps
-// the outbox, and two tabs with a real BroadcastChannel. Pages load from routed origins, so no server listens. The
-// localhost origin is a secure context with Web Locks. The other one has neither Web Locks nor crypto.randomUUID(), as
-// an app on a LAN address over HTTP.
-// Run: pnpm --filter @vite-hub/sync test:browser
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -22,7 +17,6 @@ async function bundle(entry) {
   return result.output.find(chunk => chunk.type === "chunk" && chunk.isEntry).code
 }
 
-/** Resolves once `check` passes. */
 async function until(check, timeout = 10_000) {
   const start = Date.now()
   while (!(await check())) {
@@ -65,7 +59,6 @@ const storage = await bundle("../../src/client/indexeddb.ts")
 for (const [origin, secure] of [["http://localhost:4871", true], ["http://sync.test", false]]) {
   test(`the Sync client keeps its rows and outbox in IndexedDB on ${origin}`, { timeout: 120_000 }, async (t) => {
     const server = createFakeSyncServer()
-    // A routed request cannot stream, so this server has no live stream. The bench covers live in the page.
     server.live = false
     const browser = await chromium.launch()
     t.after(() => browser.close())
@@ -143,11 +136,9 @@ for (const [origin, secure] of [["http://localhost:4871", true], ["http://sync.t
         await db.write("/a", { meta: meta(2), put: [["k1", { id: "k1", title: "changed" }], ["k3", { id: "k3" }]], delete: ["k2"] })
         await db.write("/b", { meta: meta(9), reset: true, put: [["x", { id: "x" }]] })
         const { seqs } = await db.write("/a", { add: [{ id: "m1", account: "acc", key: "k1", op: "delete" }, { id: "m2", account: "acc", key: "k3", op: "delete" }] })
-        // An action has a `name` of its own, which the storage keeps.
         const { seqs: [actionSeq] } = await db.write("/b", { add: [{ id: "a1", account: "acc", key: "a1", op: "action", name: "complete", args: { id: "x" } }] })
         const action = await db.readQueue("/b")
         await db.write("/a", { update: [{ seq: seqs[0], id: "m1", account: "acc", key: "k1", op: "delete", error: { code: "SYNC_NOT_FOUND", message: "No." } }], remove: [seqs[1]] })
-        // An update of a write that is gone does not bring it back.
         await db.write("/a", { update: [{ seq: seqs[1], id: "m2", account: "acc", key: "k3", op: "delete", error: { code: "SYNC_NOT_FOUND", message: "No." } }] })
         const a = await db.read("/a")
         const queue = await db.readQueue("/a")
@@ -273,7 +264,6 @@ for (const [origin, secure] of [["http://localhost:4871", true], ["http://sync.t
       await one.evaluate(() => window.todos.refresh())
       await two.waitForFunction(key => window.todos.getState().queued === 0 && window.todos.get(key)?.title === "Rye bread", key)
       assert.equal(server.applied.length - before, 2)
-      // Without Web Locks both tabs may send a write. The server answers the second with `duplicate`.
       if (secure) assert.equal(server.requests.filter(request => request.method === "POST" && request.url.pathname !== syncLiveRoute).flatMap(request => request.body.mutations).filter(mutation => mutation.key === key || mutation.value?.id === key).length, 2)
     })
 
@@ -305,7 +295,6 @@ for (const [origin, secure] of [["http://localhost:4871", true], ["http://sync.t
         window.calls = window.sync.createSync("todos", { where: { listId: "calls" }, interval: false })
         return window.calls.refresh()
       })
-      // The first tab loses the network, so the second tab sends its action.
       await one.evaluate(() => {
         window.down = true
         window.call = window.calls.actions.complete({ id: "x" })
@@ -317,7 +306,6 @@ for (const [origin, secure] of [["http://localhost:4871", true], ["http://sync.t
       await two.evaluate(() => window.calls.refresh())
       await one.waitForFunction(() => window.answer !== undefined)
       assert.deepEqual(await one.evaluate(() => window.answer), { answer: 42 })
-      // The calling tab read the result, so IndexedDB does not keep it.
       const left = await one.evaluate(async () => {
         const db = window.storage.createIndexedDBStorage(() => { throw new Error("no fallback") })
         return [...await db.takeResults([window.call.key])]

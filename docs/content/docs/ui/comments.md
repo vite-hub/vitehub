@@ -561,6 +561,32 @@ The thread of one pin, as a card. With `preview`, it is the read-only hover card
 
 Handlers may return a promise, and the thread waits for it. The reply box clears only after `onReply` succeeds. On failure, the text stays and the error shows. While a reply is sending, the box cannot send again.
 
+The reply draft is the thread's own until you bind it. Use `v-model:reply`, `v-model:mentions`, and `v-model:files` when your app writes or clears the draft, for example to send a pasted comment at once. Clear the models in `onReply` to empty the box before the send finishes. The thread still clears the box after success, but only if the draft did not change while it was sending. Without a model, `defaultReply`, `defaultMentions`, and `defaultFiles` set the first draft.
+
+```vue
+<script setup lang="ts">
+import type { CommentThread as Thread } from "@vite-hub/comments/client";
+
+const { thread } = defineProps<{ thread: Thread }>();
+const draft = ref("");
+const mentions = ref<string[]>([]);
+const files = ref<File[]>([]);
+
+async function reply(body: string, ids: string[], list: File[]) {
+  draft.value = "";
+  mentions.value = [];
+  files.value = [];
+  await sendReply(thread.id, body, ids, list);
+}
+</script>
+
+<template>
+  <CommentThread v-model:reply="draft" v-model:mentions="mentions" v-model:files="files" :thread :on-reply="reply" />
+</template>
+```
+
+`sendReply` is your app's own send function.
+
 #### Props
 
 | Prop | Type | Default | Description |
@@ -581,6 +607,12 @@ Handlers may return a promise, and the thread waits for it. The reply box clears
 | `navigation` | `"close" \| "back"` | `"close"` | `"back"` shows Back at the start of the header instead of Close. Both emit `close`. |
 | `dismissible` | `boolean` | `true` | A click outside the thread closes it. Turn it off in a panel. |
 | `size` | `"sm" \| "md"` | `"md"` | `sm` is a compact thread for a small floating card. See [Sizes](#sizes). |
+| `reply` | `string` | | The text of the reply box. Use `v-model:reply`. Without it, the thread keeps its own draft. |
+| `defaultReply` | `string` | `""` | The first text of the reply box when `reply` is not bound. |
+| `mentions` | `string[]` | | The ids of the people mentioned in the reply box. Use `v-model:mentions`. |
+| `defaultMentions` | `string[]` | `[]` | The first mentions when `mentions` is not bound. |
+| `files` | `File[]` | | The files of the reply box. Use `v-model:files`. |
+| `defaultFiles` | `File[]` | `[]` | The first files when `files` is not bound. |
 | `onReply` | `(body: string, mentions: string[], files: File[]) => void \| Promise<unknown>` | | Sends a reply. |
 | `onEdit` | `(messageId: string, body: string, mentions: string[]) => void \| Promise<unknown>` | | Saves an edited message. |
 | `onDelete` | `(messageId: string) => void \| Promise<unknown>` | | Deletes a message. Deleting the first message deletes the thread, after a confirmation. |
@@ -592,6 +624,9 @@ Handlers may return a promise, and the thread waits for it. The reply box clears
 | Event | Description |
 | --- | --- |
 | `close` | Close or Back was pressed, or the reader clicked outside. |
+| `update:reply` | The text of the reply box changed. |
+| `update:mentions` | The mentions of the reply box changed. |
+| `update:files` | The files of the reply box changed. |
 
 The component ref exposes `close()`. Call it when a parent dialog or panel wants to close the thread. Like the header button, it checks for unsent replies and edits before it emits `close`.
 

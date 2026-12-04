@@ -126,13 +126,11 @@ describe("useSync", () => {
     await write
     const pulls = () => server.requests.filter(request => request.method === "GET")
     expect(pulls().map(request => request.url.searchParams.get("where"))).toEqual([`{"listId":"l1"}`, `{"listId":"l2"}`])
-    // The store of l1 stopped, so it does not pull on events.
     const count = pulls().length
     window.dispatchEvent(new Event("online"))
     await until(() => pulls().length === count + 1)
     await new Promise(resolve => setTimeout(resolve, 10))
     expect(pulls().slice(count).map(request => request.url.searchParams.get("where"))).toEqual([`{"listId":"l2"}`])
-    // A subset seen before shows from storage before its pull.
     server.offline = true
     list.value = "l1"
     await until(() => titles().join() === "In l1")

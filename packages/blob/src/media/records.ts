@@ -1,4 +1,3 @@
-// Media records: per-object metadata stored as JSON sidecars in the same Blob Store, plus folders and image variants.
 import { eventRequest } from "../internal/event-request.ts"
 import { createError } from "nitro/h3"
 
@@ -83,7 +82,6 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
 async function toBytes(body: BlobPutBody): Promise<Uint8Array<ArrayBuffer>> {
   if (isString(body)) return new TextEncoder().encode(body)
   if (body instanceof ArrayBuffer) return new Uint8Array(body)
-  // Copy views, so a view over a shared or larger buffer hashes and stores only its own bytes.
   if (ArrayBuffer.isView(body)) return new Uint8Array(body.buffer, body.byteOffset, body.byteLength).slice()
   if (body instanceof Blob) return new Uint8Array(await body.arrayBuffer())
   // SAFETY: Blob put bodies stream bytes, which is what a Response body reads.
@@ -188,11 +186,9 @@ function assertUpdate(patch: MediaUpdate): void {
 
 function isFresh(record: MediaRecord, object: BlobObject): boolean {
   if (record.hash === undefined || record.contentType !== (object.contentType ?? record.contentType)) return false
-  // Drivers without an ETag cannot prove that a same-sized object is unchanged.
   return Boolean(object.httpEtag && record.etag === object.httpEtag)
 }
 
-/** Keeps editorial fields from a record whose probed fields no longer describe the object. */
 function editorialFields(record: MediaRecord | undefined): Pick<MediaRecord, "alt" | "caption" | "crops" | "focal"> {
   if (!record) return {}
   return {
@@ -245,7 +241,6 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       return [undefined, await operation()]
     }
     catch (cause) {
-      // `unwrap()` and the checks below throw Result errors of the catalog. Return them unchanged.
       if (isBlobResultError(cause)) return [cause, undefined]
       if (cause instanceof Error && "code" in cause && /^BLOB_R00(?:33|35)$/.test(String(cause.code))) throw cause
       return [blobError("BLOB_OPERATION_FAILED", "media", store, { cause }), undefined]
@@ -274,7 +269,6 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     }
   }
 
-  // Some providers forbid overwrites, so a failed write retries after removing the old object.
   async function writeJson(pathname: string, value: unknown): Promise<void> {
     const body = JSON.stringify(value, null, 2)
     try {
@@ -393,7 +387,6 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     return `${mediaCropsPrefix}${owner.slice(0, 32)}/${name}.${hash.slice(0, 12)}${formatExtensions.get(format) ?? ""}`
   }
 
-  // The caller checks for a conflict first, so the copy replaces the destination.
   async function copyObject(from: string, to: string): Promise<BlobObject> {
     return unwrap(await context.storage.copy(from, to, { overwrite: true }))
   }
@@ -433,8 +426,6 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
         crops[name] = { ...crop, replacement: { ...crop.replacement, pathname: path } }
       }
       else {
-        // Do not preserve metadata for bytes that could not be copied. The named crop falls back to transforming
-        // the moved original.
         crops[name] = { aspect: crop.aspect, ...(crop.focal ? { focal: crop.focal } : {}) }
       }
     }
@@ -714,7 +705,6 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       const source = replacement ?? { height: record.height, pathname, width: record.width }
       const geometry = resolveImageGeometry({
         ...(aspect ? { aspect } : {}),
-        // A replacement is already art-directed, so it crops from its center.
         ...(!replacement && (crop?.focal ?? record.focal) ? { focal: crop?.focal ?? record.focal } : {}),
         sizes: images.sizes,
         source: { height: source.height!, width: source.width! },

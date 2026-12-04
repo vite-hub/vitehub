@@ -19,7 +19,6 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-/** Split a page file the way Content does: YAML frontmatter and the body after it. */
 function pageFile(file: string): { data: Record<string, unknown>, body: string } {
   const text = readFileSync(file, "utf8")
   const match = /^---\n([\s\S]*?)\n---\n\n?/.exec(text)
@@ -46,7 +45,6 @@ describe("docsCollection", () => {
 
     expect(pages.length).toBeGreaterThan(300)
     expect(url).toBeInstanceOf(Function)
-    // A document id is its path below the collection folder, without `.md`.
     const mismatches = pages
       .map(page => ({ manifest: page.path, collection: url instanceof Function ? url({ id: page.file.replace(/\.md$/, ""), data: {} }) : undefined }))
       .filter(entry => entry.manifest !== entry.collection)
@@ -90,7 +88,6 @@ describe("docsCollection", () => {
     expect(Object.keys(data).filter(key => key.includes("."))).not.toEqual([])
 
     const seeded = await docs.save("docs/kv/get-started", { data, body }, { ifDigest: null })
-    // The editor sends back the fields it read, with an edited body.
     const read = await docs.get("docs/kv/get-started", { ref: "draft" })
     expect(read?.issues).toBeUndefined()
     expect(read?.data).toEqual(data)

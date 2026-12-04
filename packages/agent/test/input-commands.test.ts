@@ -578,8 +578,6 @@ describe("inputCommands", () => {
     expect(calls).toBe(4_095)
   })
 
-  // This regression executes the full million-command budget. It takes seconds
-  // when each step stays small, so the timeout also catches quadratic growth.
   it("caps cumulative work for numeric fan-out", async () => {
     const { inputCommands } = await import("../src/capabilities.ts")
     const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
@@ -893,8 +891,6 @@ describe("inputCommands", () => {
       },
     })
 
-    // Each removed leaf used to leave its separator, so 4,095 calls grew the
-    // prompt to about 2,000 characters and made every later step slower.
     const resolved = await resolveAgentCapabilities({ capabilities: [capability] }, runtime(), { prompt: "/same 11" })
     expect(resolved.input.prompt).toBe("/same 0")
     expect(longest).toBeLessThanOrEqual(100)

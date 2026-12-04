@@ -2,7 +2,6 @@ import { defineErrors } from "@vite-hub/runtime"
 
 const message = ({ message }: { message: string }) => message
 
-// Keep published codes stable. Each code has a page at https://vitehub.dev/docs/sync/diagnostics/<code>.
 const syncDocs = "https://vitehub.dev/docs/sync/diagnostics"
 
 /** The docs page of a Sync code, such as a wire code that the client got from the server. */

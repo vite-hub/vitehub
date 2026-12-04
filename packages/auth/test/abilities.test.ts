@@ -64,7 +64,6 @@ describe("ability rules", () => {
   it("allows only on true", () => {
     expect(checkAbility(abilities, user, "posts.edit", [{ authorId: "u1", published: false }])).toBeNull()
     expect(checkAbility(defineAbilities({ open: () => false }), user, "open", [])).toEqual({ status: 403 })
-    // A missing return refuses too.
     expect(checkAbility(defineAbilities({ open: (() => undefined) as never }), user, "open", [])).toEqual({ status: 403 })
   })
 
@@ -91,7 +90,6 @@ describe("ability rules", () => {
 
   it("fails on an unknown name and on a rule that returns a Promise", () => {
     expect(() => checkAbility(abilities, user, "posts.missing", [])).toThrow(/AUTH_R0020|no ability named "posts\.missing"/)
-    // An own property only: names from Object.prototype are not rules.
     expect(() => checkAbility(abilities, user, "toString", [])).toThrow(/no ability named/)
     const slow = defineAbilities({ slow: (() => Promise.resolve(true)) as never })
     expect(() => checkAbility(slow, user, "slow", [])).toThrow(/returned a Promise/)

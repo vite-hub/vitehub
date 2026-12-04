@@ -165,10 +165,6 @@ export async function createProcessAgentHost(
   };
 }
 
-/**
- * The provider Driver keys each stored session by `[origin, invoker kind, invoker id, thread]` in the SQLite store of
- * `@t3tools/provider-runtime`, which deletes only by full key. A host knows the thread, not the invoker.
- */
 async function deleteStoredProviderSession(path: string, threadId: string): Promise<void> {
   if (!existsSync(path)) return
   const { DatabaseSync } = await import("node:sqlite")

@@ -19,7 +19,6 @@ const docs = {
   "guide/install.md": "---\ntitle: Install\n---\n# Install\n\nRun the installer.\n",
 }
 
-/** Counts Markdown parses, and keeps what `file:bulk:load` received. */
 function recorder() {
   const record = { parsed: 0, bulk: [] as ContentFile[][] }
   const plugin: ContentPlugin = {
@@ -43,13 +42,11 @@ async function snapshotOf(entries: Record<string, string>) {
 
 const gzip = (text: string) => gzipSync(text).toString("base64")
 
-/** The snapshot as the bundle serves it, counting the shards that load. */
 function served(built: BuiltContentSnapshot, loaded: number[] = []): () => Promise<ContentSnapshot> {
   return async () => ({ index: gzip(built.index), shards: built.shards.map((shard, number) => async () => (loaded.push(number), gzip(shard))) })
 }
 
 afterEach(() => {
-  // A test that registers snapshots and then fails must not leak them into the next defineContent() call.
   registerContentSnapshots({})
 })
 
@@ -65,7 +62,6 @@ describe("Content snapshots", () => {
     expect(await content.navigation()).toEqual(await live.navigation())
     expect((await content.list("docs")).map(item => [item.path, item.data])).toEqual((await live.list("docs")).map(item => [item.path, item.data]))
     expect(record.parsed).toBe(0)
-    // Reads that need no bodies load only the index. A full load gives index plugins every document, bodies included.
     expect(record.bulk).toEqual([])
     expect((await content.handler(new Request("http://localhost/api/content/snapshot/docs.json"))).status).toBe(200)
     expect(record.parsed).toBe(0)
@@ -74,7 +70,6 @@ describe("Content snapshots", () => {
   })
 
   it("lists from the index and reads one shard for get()", async () => {
-    // Bodies of about 400 KB put each document in its own shard.
     const large = Object.fromEntries(["a", "b", "c"].map(name => [`${name}.md`, `---\ntitle: ${name}\n---\n# ${name}\n\n${"word ".repeat(80_000)}\n`]))
     const snapshot = await snapshotOf(large)
     expect(snapshot.shards).toHaveLength(3)
@@ -85,7 +80,6 @@ describe("Content snapshots", () => {
     expect((await content.list("docs")).map(item => item.data.title)).toEqual(["a", "b", "c"])
     expect(await content.navigation()).toHaveLength(3)
     expect(loaded).toEqual([])
-    // Hosts without node:zlib, such as Workers without nodejs_compat, inflate with DecompressionStream.
     const getBuiltinModule = vi.spyOn(process, "getBuiltinModule").mockReturnValue(undefined)
     expect((await content.get("/b"))?.data.title).toBe("b")
     expect(getBuiltinModule).toHaveBeenCalledWith("node:zlib")
@@ -112,7 +106,6 @@ describe("Content snapshots", () => {
           }),
         }
       })
-    // SAFETY: The snapshot reads only its loader and the Source keys; it keeps the origin for refresh() alone.
     const parsed = withContentSnapshot({} as never, load, async () => Object.keys(docs))
 
     await expect(parsed.manifest!()).rejects.toThrow("transient snapshot failure")
@@ -193,7 +186,6 @@ describe("Content snapshots", () => {
     expect(skipped).toEqual({})
     expect(record.parsed).toBe(2)
     expect(record.bulk).toEqual([])
-    // The hook dispatch is restored after the build.
     await content.cache.refresh("docs")
     expect(record.bulk).toHaveLength(1)
   })
@@ -234,7 +226,6 @@ describe("Content snapshot build", () => {
   })
 
   async function fixture(contentModule: string, serverDir = "server") {
-    // Inside the package, so the fixture resolves `@vite-hub/source` and `comark-content` as an app would.
     await mkdir(join(import.meta.dirname, ".vitest-tmp"), { recursive: true })
     root = await mkdtemp(join(import.meta.dirname, ".vitest-tmp/snapshot-app-"))
     await mkdir(join(root, serverDir), { recursive: true })
@@ -277,7 +268,6 @@ describe("Content snapshot build", () => {
 
     const { default: content } = await import(pathToFileURL(join(project, "dist/entry.mjs")).href)
     const live = defineContent({ sources: { docs: files(docs) } })
-    // A live Source lists from a frontmatter-only parse. The snapshot holds full parses, so its entries are not partial.
     expect((await live.list("docs")).map(item => item.meta.partial)).toEqual([true, true])
     expect((await content.list("docs")).map((item: ContentFile) => item.meta.partial)).toEqual([false, false])
     expect(await content.get("/guide/install")).toEqual(await live.get("/guide/install"))
@@ -290,7 +280,6 @@ describe("Content snapshot build", () => {
     const kvModule = join(import.meta.dirname, "../src/kv.ts")
     await writeFile(entry, `export { default } from "./content.ts"\nexport { contentKV } from ${JSON.stringify(kvModule)}\n`)
     const plugin = hubContent({ importBase })
-    // SAFETY: The hook reads only the root, aliases, and plugin names.
     Reflect.apply(plugin.configResolved as (config: object) => void, {}, [{ root: project, [VITEHUB_SERVER_DIRS]: [serverDir], resolve: { alias: [] }, plugins: [{ name: "@vite-hub/kv/vite" }] }])
     const options = { dev: false, rollupConfig: { plugins: [] as RolldownPlugin[] } }
     plugin.nitro.setup({ options })

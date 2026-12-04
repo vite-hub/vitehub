@@ -1,7 +1,6 @@
 import type { Lock } from "chat"
 import type { ViteHubAgentStateDurableObjectNamespace, ViteHubAgentStateDurableObjectStub } from "../../src/state/providers/cloudflare.ts"
 
-/** An in-memory Durable Object namespace for the Cloudflare Agent State. */
 export function createFakeCloudflareStateNamespace(): ViteHubAgentStateDurableObjectNamespace {
   const values = new Map<string, string>()
   const lists = new Map<string, string[]>()

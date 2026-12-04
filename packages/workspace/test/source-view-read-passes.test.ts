@@ -57,7 +57,6 @@ it("checks root startup ownership before it reads file content", async () => {
 
   reset()
   await expect(view.readFile("AGENTS.md")).resolves.toBe("# Instructions")
-  // A Source-owned file still verifies its bytes against the owner digest.
   expect(calls("AGENTS.md")).toEqual(expect.arrayContaining(["getMeta", "stat", "readFile"]))
 })
 

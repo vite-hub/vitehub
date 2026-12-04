@@ -15,11 +15,6 @@ type Axis = "x" | "y";
 interface Line {
   color: string;
   width: number;
-  /**
-   * The element that draws the line, when the line is part of the divider: the divider itself, for its own background
-   * or a pseudo-element, or the thin child that is the line. It hides while the drawn line bends, and a grip or a label
-   * beside it in the divider stays.
-   */
   element?: HTMLElement;
 }
 

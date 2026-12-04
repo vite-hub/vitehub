@@ -49,7 +49,6 @@ async function writeMigrationFolders(dir: string, migrations: Record<string, str
 
 const roots: string[] = []
 
-// The package has drizzle-kit, drizzle-orm, and PGlite in its dependencies, like an app that uses PGlite.
 async function createProject(definition: string[]) {
   const root = await mkdtemp(join(import.meta.dirname, ".pglite-"))
   roots.push(root)
@@ -68,7 +67,6 @@ async function createProject(definition: string[]) {
   return root
 }
 
-/** An environment with no Postgres server: no `DATABASE_URL` and no PG* variables. */
 function serverlessEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env }
   for (const name of ["DATABASE_URL", ...postgresEnvNames]) delete env[name]
@@ -88,12 +86,10 @@ function spawn(command: string, args: string[], options: { cwd?: string, env?: N
 type Hook<T> = { handler: (...args: never[]) => T } | ((...args: never[]) => T)
 
 function callHook<T>(hook: unknown, ...args: unknown[]): T {
-  // SAFETY: The tests call Vite hooks that hubDatabase() returns, with the arguments Vite passes.
   const value = hook as Hook<T>
   return (typeof value === "function" ? value : value.handler)(...(args as never[]))
 }
 
-/** Runs `hubDatabase()` like `vite dev` or `vite build`, and returns the plugin with its CLI. */
 async function startVite(root: string, command: "build" | "serve") {
   const plugin = hubDatabase()
   await callHook(plugin.configResolved, { command, plugins: [], root })
@@ -110,7 +106,6 @@ async function runCli(plugin: ReturnType<typeof hubDatabase>, root: string, feat
   return { exitCode, stderr: text(stderr.write), stdout: text(stdout.write) }
 }
 
-/** Writes the `#vitehub/database/databases` module that `vite dev` loads, and imports it. */
 async function importDevDatabases(plugin: ReturnType<typeof hubDatabase>, root: string) {
   const id = await callHook<string>(plugin.resolveId, "#vitehub/database/databases")
   const code = await callHook<string>(plugin.load, id)
@@ -140,7 +135,6 @@ describe("a Postgres Database without a server in development", () => {
     expect(dryRun).toMatchObject({ exitCode: 0, stderr: "" })
     expect(dryRun.stdout).toContain("[vitehub] Database \"default\" (PGlite .vitehub/data/database/pglite): 1 pending migration.")
     expect(dryRun.stdout).toContain("CREATE TABLE \"notes\"")
-    // The check does not create the folder. `vitehub database migrate` does.
     expect(existsSync(join(root, ".vitehub/data/database/pglite"))).toBe(false)
     await expect(runCli(plugin, root, "migrate")).resolves.toMatchObject({ exitCode: 0, stderr: "" })
 
@@ -148,7 +142,6 @@ describe("a Postgres Database without a server in development", () => {
     const { code, db } = await importDevDatabases(plugin, root)
     expect(code).toContain("const createDevPostgresDatabase = withDevPglite(createPostgresDatabase,")
     expect(code).toContain("db: createDevPostgresDatabase(")
-    // The module loads PGlite, but opens the folder only on the first query.
     expect(info).not.toHaveBeenCalled()
     const database = db as unknown as ReturnType<typeof import("drizzle-orm/pglite").drizzle>
     await database.insert(notes).values({ title: "first" })
@@ -172,7 +165,6 @@ describe("a Postgres Database without a server in development", () => {
       dataDir: join(root, "pglite"),
       migrationsDir: join(root, "migrations"),
     })
-    // postgres.js connects on the first query, so reading the client does not need a server.
     expect(Reflect.get(db, "$client")).toEqual(expect.any(Function))
     expect(existsSync(join(root, "pglite"))).toBe(false)
   })
@@ -207,11 +199,9 @@ describe("a Postgres Database without a server in development", () => {
         await tx.transaction(async nested => nested.select().from(notes))
       })
       await expect(db.execute(sql`select * from missing_table`)).rejects.toThrow()
-      // `db.$client` stays PGlite's own client, so a direct call is not counted.
       await client.query("select 1")
     })
 
-    // create, insert, savepoint, select, release savepoint, and the failed select.
     expect(set).toHaveBeenCalledExactlyOnceWith({ database: { calls: 6, ms: expect.any(Number), maxConcurrent: 1 } })
     await client.close()
   }, 60_000)
@@ -222,7 +212,6 @@ describe("a Postgres Database without a server in development", () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => {})
     const options = { dataDir: join(root, "pglite"), migrationsDir: join(root, "migrations") }
     const definition = { dialect: "postgresql" as const, name: "default", relations: defineRelations({ notes }), schema: { notes } }
-    // A Definition change gives a new module, and so a new database, in the same process.
     const before = createDevPostgresDatabase(definition, { binding: "HYPERDRIVE" }, options)
     await before.execute(sql`create table notes (id serial primary key, title text not null)`)
     await before.insert(notes).values({ title: "before the change" })
@@ -271,23 +260,24 @@ describe("a Postgres Database without a server in development", () => {
     }
   }, 60_000)
 
-  it("names the fix when `vitehub database migrate` cannot load PGlite", async () => {
+  it.each([
+    [undefined, "Set `connection.url`"],
+    ["pglite", 'Remove `driver: "pglite"` and set `connection.url`'],
+  ] as const)("names the fix when `vitehub database migrate` cannot load PGlite with driver %s", async (driver, serverFix) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-pglite-"))
     roots.push(root)
-    // pnpm puts the workspace packages on NODE_PATH, so give the project a PGlite package that does not load.
     await mkdir(join(root, "node_modules/@electric-sql/pglite"), { recursive: true })
     await writeFile(join(root, "node_modules/@electric-sql/pglite/package.json"), "{\"name\":\"@electric-sql/pglite\",\"main\":\"missing.js\"}")
     await mkdir(join(root, "migrations/20260101000000_notes"), { recursive: true })
     await writeFile(join(root, "migrations/20260101000000_notes/migration.sql"), "CREATE TABLE \"notes\" (\"id\" serial PRIMARY KEY NOT NULL);\n")
-    const database = { dialect: "postgresql" as const, generatedSchemaFile: "", migrationsDir: join(root, "migrations"), mode: "default" as const, name: "default", orm: "drizzle" as const }
+    const database = { dialect: "postgresql" as const, driver, generatedSchemaFile: "", migrationsDir: join(root, "migrations"), mode: "default" as const, name: "default", orm: "drizzle" as const }
 
     const [error] = await readMigrationPlan(database, { env: serverlessEnv(), projectRoot: root })
 
     expect(error).toMatchObject({
       code: "DATABASE_MIGRATION_CHECK_FAILED",
-      message: expect.stringContaining("Set `connection.url` to migrate a Postgres server, or install PGlite with `pnpm add -D @electric-sql/pglite`."),
+      message: expect.stringContaining(`${serverFix} to migrate a Postgres server, or install PGlite with \`pnpm add -D @electric-sql/pglite\`.`),
     })
-    // The check fails before Drizzle Kit runs, and creates no folder.
     expect(existsSync(join(root, ".vitehub"))).toBe(false)
   })
 
@@ -303,6 +293,16 @@ describe("a Postgres Database without a server in development", () => {
       fix: expect.stringContaining("pnpm add -D @electric-sql/pglite"),
       message: expect.stringContaining("has no `connection.url` or PG* variables, so development runs it on PGlite"),
     }))
+    expect(existsSync(join(root, "pglite"))).toBe(false)
+  })
+
+  it.each(["drizzle-postgres", "node-postgres"] as const)("has no PGlite fallback with `driver: \"%s\"`, and the first query names the missing connection", async (driver) => {
+    const root = await mkdtemp(join(import.meta.dirname, ".pglite-"))
+    roots.push(root)
+    const options = { dataDir: join(root, "pglite"), migrationsDir: join(root, "migrations") }
+    const db = createDevPostgresDatabase({ dialect: "postgresql", driver, name: "default", relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, options)
+
+    expect(() => db.select().from(notes)).toThrow(expect.objectContaining({ code: "DATABASE_MISSING_CONNECTION" }))
     expect(existsSync(join(root, "pglite"))).toBe(false)
   })
 })
@@ -748,7 +748,6 @@ describe("a Postgres Database on PGlite in app tests", () => {
     await mode.reset()
 
     expect(await db.select().from(notes)).toEqual([])
-    // Test mode never opens the development folder.
     expect(existsSync(join(root, ".vitehub/data/database/pglite"))).toBe(false)
   }, 60_000)
 
@@ -786,7 +785,6 @@ describe("PGlite in a production build", () => {
 
   it("fails a Nuxt build of a Database with `driver: \"pglite\"`", async () => {
     const root = await createProject(["  driver: 'pglite',"])
-    // Nuxt takes the project root from the nearest package.json.
     await writeFile(join(root, "package.json"), "{\"private\":true,\"type\":\"module\"}")
     const hooks: Array<(config: Record<string, unknown>) => Promise<void> | void> = []
     await hubDatabaseNuxt()(undefined, {

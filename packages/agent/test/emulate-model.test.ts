@@ -21,7 +21,6 @@ import type { AgentTelemetry } from "../src/index.ts"
 
 type Rule = NonNullable<AiSeedConfig["rules"]>[number]
 
-// Server Env as hubEnv() generates it, with a required provider key that the app has not set.
 const serverEnv = vi.hoisted(() => ({ registry: undefined as object | undefined }))
 vi.mock("#vitehub/env/server", () => ({
   useServerEnv: () => serverEnv.registry ? resolveServerEnv(serverEnv.registry as never) : {},
@@ -33,7 +32,6 @@ const rules: Rule[] = [
   ...Object.entries(formats).map(([api, format]): Rule => ({ id: `${api}-hello`, match: { format, textContains: "Hello" }, reply: [{ type: "text", text: `Hello from ${api}.` }] })),
 ]
 
-// A credential read fails the test: an emulated run must not read a key or a ChatGPT grant.
 const secretNames = /(?:API_KEY|ACCESS_TOKEN|AUTH_TOKEN)$/
 const credentialRead = (what: string) => new Error(`An emulated run read the credential ${what}.`)
 const originalEnv = process.env
@@ -76,7 +74,6 @@ async function matchedRules(): Promise<unknown[]> {
   return (await calls()).map(call => call.matched?.id ?? call.matched)
 }
 
-/** The diagnostic codes of an error and its causes. */
 function codes(error: unknown): string[] {
   const found: string[] = []
   for (let current: unknown = error; typeof current === "object" && current !== null; current = Reflect.get(current, "cause")) {
@@ -92,7 +89,6 @@ const realGateway = defineAiGateway({
   apiKey: () => { throw credentialRead("gateway apiKey") },
   baseURL: { "claude-code": "https://real.invalid", "openai-compatible": "https://real.invalid/v1" },
 })
-// The ChatGPT plan reads its grant through Connections. Reading the host capability fails the test.
 const host = {
   runtime: "vite" as const,
   memo: <T>(_key: string, create: () => T) => create(),
@@ -193,7 +189,6 @@ describe("VITEHUB_MODELS=emulate", () => {
     const unseeded = await createEmulator({ service: "ai", port: 0 })
     try {
       vi.stubEnv("VITEHUB_EMULATE_URL", unseeded.url)
-      // Strict: the emulator, like OpenAI, rejects a strict JSON schema without `additionalProperties: false`.
       const schema = z.strictObject({ city: z.string() })
       const agent = defineAgent({ runtime: false, driver: { instructions: "Answer briefly.", model: "google/gemini-3-flash", output: { schema } } })
       const [error, result] = await runAgent(agent, { prompt: "Where?" })
