@@ -227,7 +227,7 @@ describe("shadcn/ui parts", () => {
     const restylesNuxtUI = /^\.vh-ws-examples-menu \[data-slot="(group|label|item|itemWrapper|itemTrailing)"\]|^\.vh-typeset(-chat)?[ [>]|^\.vh-image-(overlay|dialog|dialog__action)\b|^(\.dark )?\.vh-primitive-|^\[data-slot="comment-composer"\] \[data-slot="attachment"\]:has\(> \[data-slot="attachment-media"\]\[data-kind="image"\]\) \[data-slot="attachment-actions"\] > button/;
     for (const { body, prelude } of unlayered) {
       if (prelude === ":root" || prelude.startsWith(":where(:root,")) continue;
-      if (prelude === '[data-slot="comment-image-stack-remove"]') continue;
+      if (prelude === ':is([data-slot="comment-image-stack-remove"], [data-part="comment-image-stack-remove"])') continue;
       if (prelude.startsWith("@")) expect(body, prelude).toMatch(/vh-primitive-/);
       else expect(prelude).toMatch(restylesNuxtUI);
     }
