@@ -461,8 +461,9 @@ const plural = (model: string): string => model.endsWith("s") ? model : `${model
 /**
  * The relations of the foreign keys of `tables`, with the names that Better Auth's relations-v2 adapter reads for
  * `advanced.database.joins`. A relation is `one` and named after its table in the singular when it joins on an `id` or
- * a unique column. Otherwise it is `many` and named after its table in the plural. Two foreign keys that give a table
- * the same relation name give it neither relation, because Better Auth cannot join on more than one foreign key.
+ * a unique column. Otherwise it is `many` and named after its table in the plural. When foreign keys give a table the
+ * same relation name twice, the adapter first reads the foreign key of the joined table, so that relation stays. Without
+ * exactly one such key, the table gets neither relation, because Better Auth cannot join on more than one foreign key.
  */
 export function authJoinRelations(tables: Readonly<Record<string, { fields: Readonly<Record<string, { references?: { model: string, field: string }, unique?: boolean }>> }>>): AuthJoinRelation[] {
   const relations = Object.entries(tables).flatMap(([model, table]) => Object.entries(table.fields).flatMap(([field, spec]) => {
@@ -470,9 +471,12 @@ export function authJoinRelations(tables: Readonly<Record<string, { fields: Read
     if (!reference || !Object.hasOwn(tables, reference.model)) return []
     const forwardOne = reference.field === "id" || spec.unique === true
     return [
-      { model, key: forwardOne ? reference.model : plural(reference.model), target: reference.model, many: !forwardOne, from: field, to: reference.field },
-      { model: reference.model, key: spec.unique ? model : plural(model), target: model, many: !spec.unique, from: reference.field, to: field },
+      { model, key: forwardOne ? reference.model : plural(reference.model), target: reference.model, many: !forwardOne, from: field, to: reference.field, reverse: false },
+      { model: reference.model, key: spec.unique ? model : plural(model), target: model, many: !spec.unique, from: reference.field, to: field, reverse: true },
     ]
   }))
-  return relations.filter(relation => relations.filter(other => other.model === relation.model && other.key === relation.key).length === 1)
+  return relations.filter((relation) => {
+    const named = relations.filter(other => other.model === relation.model && other.key === relation.key)
+    return named.length === 1 || (relation.reverse && named.filter(other => other.reverse).length === 1)
+  })
 }

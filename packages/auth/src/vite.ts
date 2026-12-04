@@ -105,12 +105,14 @@ export function authSchemaModule(config: Pick<ResolvedAuthViteConfig, "projectRo
   return resolve(config.projectRoot, generatedAuthSchema)
 }
 
+const columnAccess = (name: string): string => /^[A-Za-z_$][\w$]*$/.test(name) ? `.${name}` : `[${JSON.stringify(name)}]`
+
 function renderAuthRelations(schema: AuthSchemaOptions): string {
   const specs = resolveAuthTableSpecs(schema)
   const relations: Record<string, string[]> = {}
   for (const { model, key, target, many, from, to } of authJoinRelations(specs)) {
     if (Object.hasOwn(specs[model]?.fields ?? {}, key)) continue
-    (relations[model] ??= []).push(`    ${key}: r.${many ? "many" : "one"}.${target}({ from: r.${model}.${from}, to: r.${target}.${to} }),`)
+    (relations[model] ??= []).push(`    ${key}: r.${many ? "many" : "one"}.${target}({ from: r.${model}${columnAccess(from)}, to: r.${target}${columnAccess(to)} }),`)
   }
   return `r => ({\n${Object.entries(relations).map(([model, entries]) => `  ${model}: {\n${entries.join("\n")}\n  },`).join("\n")}\n})`
 }
