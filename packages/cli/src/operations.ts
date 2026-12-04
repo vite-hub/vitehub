@@ -13,6 +13,7 @@ import { cliErrorDiagnostics } from "./error-diagnostics.ts"
 import type { ViteHubCliCommandNamespace, ViteHubCliConsoleRoute, ViteHubCliContext, ViteHubCliFeature } from "@vite-hub/internal/cli"
 import type { AnyOperation, OperationFailure } from "@vite-hub/internal/operations"
 import type { OperationModuleResolution } from "@vite-hub/internal/operations-vite"
+import { isRecordOrFunction } from "@vite-hub/internal/object"
 
 type JsonSchema = Record<string, unknown>
 
@@ -59,19 +60,15 @@ function camel(flag: string): string {
   return flag.replace(/-([a-z])/g, (_match, letter: string) => letter.toUpperCase())
 }
 
-function isObject(value: unknown): value is JsonSchema {
-  return value !== null && Object(value) === value && !Array.isArray(value)
-}
-
 const scalarTypes: ReadonlySet<string> = new Set(["boolean", "integer", "number", "string"])
 
 function readType(schema: unknown): { alternatives: FlagType[], item?: FlagType, nullable: boolean, type: FlagType } {
-  if (!isObject(schema)) return { alternatives: [], nullable: false, type: "json" }
+  if (!isRecordOrFunction(schema)) return { alternatives: [], nullable: false, type: "json" }
   const options = Array.isArray(schema.anyOf) ? schema.anyOf : Array.isArray(schema.oneOf) ? schema.oneOf : undefined
   if (options) {
     const parts = options.map(readType)
-    const nulls = options.filter(option => isObject(option) && option.type === "null").length
-    const present = parts.filter((_part, index) => !(isObject(options[index]) && (options[index] as JsonSchema).type === "null"))
+    const nulls = options.filter(option => isRecordOrFunction(option) && option.type === "null").length
+    const present = parts.filter((_part, index) => !(isRecordOrFunction(options[index]) && (options[index] as JsonSchema).type === "null"))
     const nullable = nulls > 0 || parts.some(part => part.nullable)
     if (present.length === 1) return { ...present[0]!, nullable }
     const scalars = present.map(part => part.type)
@@ -98,10 +95,10 @@ function readType(schema: unknown): { alternatives: FlagType[], item?: FlagType,
 
 function flagsOf(operation: AnyOperation): Flag[] {
   const schema = operationInputJsonSchema(operation)
-  const shapes = (Array.isArray(schema.anyOf) ? schema.anyOf : [schema]).filter(isObject)
-  const properties = new Map(shapes.flatMap(shape => isObject(shape.properties) ? Object.entries(shape.properties) : []))
+  const shapes = (Array.isArray(schema.anyOf) ? schema.anyOf : [schema]).filter(isRecordOrFunction)
+  const properties = new Map(shapes.flatMap(shape => isRecordOrFunction(shape.properties) ? Object.entries(shape.properties) : []))
   return [...properties].map(([key, property]): Flag => {
-    const description = isObject(property) ? property.description : undefined
+    const description = isRecordOrFunction(property) ? property.description : undefined
     const required = shapes.every(shape => Array.isArray(shape.required) && shape.required.includes(key))
     return { ...readType(property), key, required, ...(typeof description === "string" ? { description } : {}) }
   })
@@ -225,7 +222,7 @@ function readWholeInput(raw: string, cwd: string): Record<string, unknown> {
     }
   }
   const value = parseJson(text, "input")
-  if (!isObject(value)) throw usageError("--input must be a JSON object.")
+  if (!isRecordOrFunction(value)) throw usageError("--input must be a JSON object.")
   return value
 }
 

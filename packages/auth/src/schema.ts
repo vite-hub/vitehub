@@ -330,11 +330,19 @@ const postgresDialect = (uuidIds: boolean): Dialect<PgColumn, AuthPostgresTable>
   table: (name, columns, extras) => pgTable(name, { id: uuidIds ? uuid("id").defaultRandom().primaryKey() : pgText("id").primaryKey(), ...columns } as never, table => extras(table as unknown as Record<string, PgColumn>) as never) as unknown as AuthPostgresTable,
 })
 
+declare global {
+  namespace ViteHub {
+    interface AuthRegistry {}
+  }
+}
+
+type RegisteredAuthSchema<TExport extends string, TCore> = ViteHub.AuthRegistry extends { schema: { readonly [K in TExport]: infer TSchema } } ? TSchema : TCore
+
 // SAFETY: `buildTables()` builds each table of `authTableSpecs` with the columns that `AuthSqliteSchema` types.
-export const authSqliteSchema: AuthSqliteSchema = buildTables(sqliteDialect, authTableSpecs) as unknown as AuthSqliteSchema
+export const authSqliteSchema: RegisteredAuthSchema<"authSqliteSchema", AuthSqliteSchema> = buildTables(sqliteDialect, authTableSpecs) as unknown as RegisteredAuthSchema<"authSqliteSchema", AuthSqliteSchema>
 
 // SAFETY: `buildTables()` builds each table of `authTableSpecs` with the columns that `AuthPostgresSchema` types.
-export const authPostgresSchema: AuthPostgresSchema = buildTables(postgresDialect(false), authTableSpecs) as unknown as AuthPostgresSchema
+export const authPostgresSchema: RegisteredAuthSchema<"authPostgresSchema", AuthPostgresSchema> = buildTables(postgresDialect(false), authTableSpecs) as unknown as RegisteredAuthSchema<"authPostgresSchema", AuthPostgresSchema>
 
 /**
  * The Better Auth tables for SQLite, libSQL, and Cloudflare D1, with the plugins and additional fields of `options`. The

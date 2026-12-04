@@ -1,4 +1,5 @@
 import { invariantError } from "@vite-hub/internal/invariant"
+import { isPlainRecord } from "@vite-hub/internal/object"
 import { runtimeErrorDiagnostics } from "../error-diagnostics.ts"
 
 export { runtimeErrorDiagnostics }
@@ -56,11 +57,6 @@ export function isNativeError(value: unknown): value is Error {
   catch {
     return false
   }
-}
-
-function isPlainRecord(value: object): boolean {
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
 }
 
 function captureResponseChecks() {

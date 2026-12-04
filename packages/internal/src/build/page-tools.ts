@@ -47,7 +47,7 @@ export interface ViteHubPageToolsBase {
   mount: string
 }
 
-function readString(value: unknown, key: string): string | undefined {
+function readStringField(value: unknown, key: string): string | undefined {
   const field: unknown = value !== null && typeof value === "object" ? Reflect.get(value, key) : undefined
   return typeof field === "string" ? field : undefined
 }
@@ -60,8 +60,8 @@ function readString(value: unknown, key: string): string | undefined {
  */
 export function viteHubPageToolsBase(config: unknown, env: Record<string, string | undefined> = process.env): ViteHubPageToolsBase {
   const define: unknown = config !== null && typeof config === "object" ? Reflect.get(config, "define") : undefined
-  const defined = readString(define, "__VITEHUB_APP_BASE_URL__")
-  const viteBase = readString(config, "base")
+  const defined = readStringField(define, "__VITEHUB_APP_BASE_URL__")
+  const viteBase = readStringField(config, "base")
   let appBase = viteBase?.startsWith("/") && !viteBase.startsWith("//") ? viteBase : undefined
   if (defined) {
     try {
@@ -70,9 +70,9 @@ export function viteHubPageToolsBase(config: unknown, env: Record<string, string
     }
     catch {}
   }
-  const base = viteHubBasePath(readString(config, VITEHUB_APP_BASE_URL) ?? appBase)
+  const base = viteHubBasePath(readStringField(config, VITEHUB_APP_BASE_URL) ?? appBase)
   const nitro: unknown = config !== null && typeof config === "object" ? Reflect.get(config, "nitro") : undefined
-  const nitroBase = viteHubBasePath(readString(nitro, "baseURL") ?? env.NITRO_APP_BASE_URL)
+  const nitroBase = viteHubBasePath(readStringField(nitro, "baseURL") ?? env.NITRO_APP_BASE_URL)
   return { base, mount: nitroBase && (base === nitroBase || base.startsWith(`${nitroBase}/`)) ? base.slice(nitroBase.length) : base }
 }
 

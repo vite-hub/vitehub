@@ -4,6 +4,7 @@
 // actions of every table that references it, so the rows of the app that reference `user` or `organization` go too.
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { isRecord } from "@vite-hub/internal/object"
 
 export interface AuthExistingColumn {
   notNull: boolean
@@ -56,10 +57,6 @@ interface SnapshotEntity {
   onDelete?: unknown
   onUpdate?: unknown
   nameExplicit?: unknown
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function strings(value: unknown): string[] {

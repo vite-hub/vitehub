@@ -102,6 +102,8 @@ export interface GitHubPullRequestOperationsOptions {
   restrictCommentMentions?: boolean
   /** Host-owned prefix that correlates comment webhooks with this worker's activity. */
   commentPrefix?: string
+  /** Wrap the validated metadata PATCH at the point it is sent. */
+  sendMetadata?: (update: { title?: string; body?: string }, send: () => Promise<void>) => Promise<void>
   /** Host-owned checkout push, already bound to its source branch and expected-head lease. */
   push?: () => Promise<string>
   /** Host-owned report of dependency inputs that changed since the last install. */
@@ -583,7 +585,9 @@ export function createGitHubPullRequestOperations(
         if (rechecked.pullRequest.body !== current.pullRequest.body) throw presetsErrorDiagnostics.PRESETS_PULL_REQUEST_BODY_CHANGED()
       }
       const { provider, pullRequest } = await forge()
-      await provider.threads.update(pullRequest, update, { signal })
+      const send = async () => { await provider.threads.update(pullRequest, update, { signal }) }
+      if (options.sendMetadata) await options.sendMetadata(update, send)
+      else await send()
     },
     async checkDependencies() {
       return await options.checkDependencies?.() ?? { current: true, changedInputs: [], reason: "This worker has no host dependency install." }
