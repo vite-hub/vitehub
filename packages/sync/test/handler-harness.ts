@@ -54,8 +54,10 @@ export async function createHarness<TTable, TRow, TArgs, TInputs>(options: {
   const client = createClient({ url: ":memory:" })
   await client.executeMultiple(`${[...syncTables, ...options.ddl].join(";\n")};`)
   const parameters: number[] = []
+  const sqls: string[] = []
   let calls = 0
   const record = (statement: InStatement) => {
+    sqls.push(typeof statement === "string" ? statement : statement.sql)
     if (typeof statement === "string") parameters.push(0)
     else parameters.push(Array.isArray(statement.args) ? statement.args.length : Object.keys(statement.args ?? {}).length)
   }
@@ -142,7 +144,7 @@ export async function createHarness<TTable, TRow, TArgs, TInputs>(options: {
     return { response, abort: () => controller.abort() }
   }
 
-  return { client, db, clock, services, parameters, calls: () => calls, call, pull, start, push, live, liveCall }
+  return { client, db, clock, services, parameters, sqls, calls: () => calls, call, pull, start, push, live, liveCall }
 }
 
 /** One event of a live stream, as the client parses it. */
