@@ -97,6 +97,7 @@ vi.mock("@vite-hub/internal/build/deployment-plan-output", async importOriginal 
   finalizeDeploymentPlanOutput: integrationMocks.finalizeDeploymentPlanOutput,
 }))
 vi.mock("@vite-hub/auth/vite", () => ({
+  discoverAuthExtensions: () => [],
   discoverProjectAuthDefinition: () => undefined,
   hubAuth: integrationMocks.hubAuth,
   resolveAuthViteConfig: integrationMocks.resolveAuthViteConfig,

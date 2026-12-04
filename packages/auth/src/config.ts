@@ -1,3 +1,7 @@
+/*
+ * Resolves the active Auth Definition and extensions without running app code.
+ * Supplies the resolved configuration to the Vite and Nuxt integrations.
+ */
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { dirname, relative, resolve } from "node:path"
 
@@ -19,7 +23,8 @@ import type {
   ResolvedAuthViteConfig,
 } from "./types.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
-import { assertAuthDatabaseIdStrategy, authDatabaseAdditionalFieldsError, authDatabasePlacementError, authDatabaseSchemaError } from "./database-options.ts"
+import { hasObjectProperty, objectLiteral, readAdditionalField, readAuthAdditionalFields, readObjectEntries, readObjectPropertyValue, readStaticBooleanLiteral } from "./config-fields.ts"
+import { assertAuthDatabaseIdStrategy, authDatabasePlacementError } from "./database-options.ts"
 import { resolveAuthTableSpecs } from "./table-specs.ts"
 
 import type { AuthSchemaOptions, AuthSchemaPlugin, AuthTableField } from "./table-specs.ts"
@@ -437,65 +442,6 @@ function readDefinitionSchemaPlugins(definition: ScannedModule, scan: ScanContex
   return { plugins, pluginFields }
 }
 
-const authFieldTypes: ReadonlySet<string> = new Set(["boolean", "date", "json", "number", "number[]", "string", "string[]"])
-
-function readStaticBooleanOption(field: ObjectExpression, key: string, label: string, fail: (detail: string) => Error): boolean | undefined {
-  if (!hasObjectProperty(field, key)) return
-  const value = readStaticBooleanLiteral(readObjectPropertyValue(field, key))
-  if (value === undefined) throw fail(`${label}.${key} must be \`true\` or \`false\``)
-  return value
-}
-
-/** One additional field, read from its object literal: the parts that shape the column. */
-function readAdditionalField(value: Expression | undefined, key: string, label: string, fail: (detail: string) => Error = authDatabaseAdditionalFieldsError): AuthTableField {
-  const field = objectLiteral(value && unwrapExpression(value))
-  if (!field) throw fail(`${label} must be an inline object, such as \`{ type: "string", required: false }\``)
-  const typeValue = readObjectPropertyValue(field, "type")
-  const unwrappedType = typeValue && unwrapExpression(typeValue)
-  // A list of values, such as `["en", "es"]`, is a string column. Better Auth checks the value.
-  const type = unwrappedType?.type === "ArrayExpression" ? "string" : staticString(unwrappedType)
-  if (!type || !authFieldTypes.has(type)) throw fail(`${label}.type must be one of ${[...authFieldTypes].map(name => `"${name}"`).join(", ")}, or a list of strings`)
-  const fieldName = readObjectPropertyValue(field, "fieldName")
-  if (fieldName && staticString(fieldName) !== key) throw authDatabaseSchemaError(`${label}.fieldName cannot rename the column`)
-  const spec: AuthTableField = { type: type as AuthTableField["type"] }
-  if (readStaticBooleanOption(field, "required", label, fail)) spec.required = true
-  if (readStaticBooleanOption(field, "unique", label, fail)) spec.unique = true
-  if (readStaticBooleanOption(field, "index", label, fail)) spec.index = true
-  if (readStaticBooleanOption(field, "bigint", label, fail)) spec.bigint = true
-  // A function or a computed default stays in Better Auth, which sets the value when it writes the row.
-  const defaultValue = readObjectPropertyValue(field, "defaultValue")
-  const staticDefault = defaultValue && staticValue(defaultValue)
-  if (typeof staticDefault === "string" || typeof staticDefault === "number" || typeof staticDefault === "boolean") spec.defaultValue = staticDefault
-  const references = readObjectPropertyValue(field, "references")
-  if (references) {
-    const reference = staticValue(references)
-    const model = typeof reference === "object" && reference !== null && !Array.isArray(reference) ? reference.model : undefined
-    const target = typeof reference === "object" && reference !== null && !Array.isArray(reference) ? reference.field : undefined
-    const onDelete = typeof reference === "object" && reference !== null && !Array.isArray(reference) ? reference.onDelete ?? "cascade" : undefined
-    if (typeof model !== "string" || typeof target !== "string" || (onDelete !== "cascade" && onDelete !== "set null")) {
-      throw fail(`${label}.references must be an inline object, such as \`{ model: "user", field: "id", onDelete: "cascade" }\``)
-    }
-    spec.references = { model, field: target, onDelete }
-  }
-  return spec
-}
-
-/** The `additionalFields` of each core model, which `authDatabase()` adds as columns. */
-function readAuthAdditionalFields(body: ObjectExpression | undefined): AuthSchemaOptions["additionalFields"] {
-  const result: NonNullable<AuthSchemaOptions["additionalFields"]> = {}
-  for (const model of authCoreModels) {
-    const config = objectLiteral(readObjectPropertyValue(body, model))
-    const value = readObjectPropertyValue(config, "additionalFields")
-    if (!value) continue
-    const fields = objectLiteral(unwrapExpression(value))
-    if (!fields) throw authDatabaseAdditionalFieldsError(`${model}.additionalFields must be an inline object literal, so the Auth Vite plugin can add its columns`)
-    const entries = readObjectEntries(fields)
-    if (entries.some(entry => !entry.key)) throw authDatabaseAdditionalFieldsError(`${model}.additionalFields must use static keys`)
-    if (entries.length) result[model] = Object.fromEntries(entries.map(entry => [entry.key, readAdditionalField(entry.value, entry.key, `${model}.additionalFields.${entry.key}`)]))
-  }
-  return Object.keys(result).length ? result : undefined
-}
-
 function readReturnedObject(callback: Expression): ObjectExpression | undefined {
   if (callback.type !== "ArrowFunctionExpression") return
   if (callback.body.type !== "BlockStatement") {
@@ -589,32 +535,6 @@ function assertAuthDatabasePlacement(options: Expression, body: ObjectExpression
   const database = objectLiteral(readObjectPropertyValue(advanced, "database"))
   const generateId = readObjectPropertyValue(database, "generateId")
   if (generateId) assertAuthDatabaseIdStrategy(staticValue(generateId))
-}
-
-/** Object entries. `key` is empty for spread and computed keys. `value` is undefined for methods and accessors. */
-function readObjectEntries(body: ObjectExpression | undefined): Array<{ key: string; value: Expression | undefined }> {
-  if (!body) return []
-  return objectProperties(body).map(property => ({
-    key: property.computed ? "" : property.key ?? "",
-    value: property.node.type === "Property" && property.node.kind === "init" && !property.node.method ? property.value : undefined,
-  }))
-}
-
-function readObjectPropertyValue(body: ObjectExpression | undefined, property: string): Expression | undefined {
-  return readObjectEntries(body).findLast(entry => entry.key === property)?.value
-}
-
-function hasObjectProperty(body: ObjectExpression | undefined, property: string): boolean {
-  return readObjectEntries(body).some(entry => entry.key === property)
-}
-
-function objectLiteral(value: Expression | undefined): ObjectExpression | undefined {
-  return value?.type === "ObjectExpression" ? value : undefined
-}
-
-function readStaticBooleanLiteral(expression: Expression | undefined): boolean | undefined {
-  const value = expression && staticValue(expression)
-  return typeof value === "boolean" ? value : undefined
 }
 
 function readStaticStringProperty(body: ObjectExpression | undefined, property: string, label: string): string | undefined {
