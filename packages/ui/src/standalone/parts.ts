@@ -1,4 +1,4 @@
-import { cloneVNode, defineComponent, h, onBeforeUnmount, ref, Teleport, watch } from "vue";
+import { cloneVNode, defineComponent, h, onBeforeUnmount, type PropType, ref, Teleport, watch } from "vue";
 import { icons } from "virtual:vitehub-ui-icons";
 
 
@@ -66,7 +66,7 @@ export const ViteHubModal = defineComponent({
   inheritAttrs: false,
   props: {
     title: { type: String },
-    ui: { default: () => ({}), type: Object },
+    ui: { default: () => ({}), type: Object as PropType<{ overlay?: string, content?: string }> },
   },
   setup(props, { slots }) {
     const open = ref(false);
@@ -88,7 +88,7 @@ export const ViteHubModal = defineComponent({
       open.value = false;
     });
     return () => {
-      const ui = props.ui as { overlay?: string, content?: string };
+      const ui = props.ui;
       return [
         h("span", { "data-slot": "standalone-modal-trigger", onClick: () => (open.value = true), ref: trigger }, slots.default?.()),
         open.value && trigger.value
