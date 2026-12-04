@@ -589,10 +589,14 @@ function assertAuthDatabasePlacement(options: Expression, body: ObjectExpression
     const unconditional = options.body.body.some(statement => statement.type === "ReturnStatement" && statement.argument && unwrapExpression(statement.argument) === body)
     if (returns !== 1 || !unconditional) throw authDatabasePlacementError()
   }
+  assertAuthDatabaseIdStrategy(readAuthGenerateId(body))
+}
+
+function readAuthGenerateId(body: ObjectExpression | undefined): unknown {
   const advanced = objectLiteral(readObjectPropertyValue(body, "advanced"))
   const database = objectLiteral(readObjectPropertyValue(advanced, "database"))
   const generateId = readObjectPropertyValue(database, "generateId")
-  if (generateId) assertAuthDatabaseIdStrategy(staticValue(generateId))
+  return generateId && staticValue(generateId)
 }
 
 /** Object entries. `key` is empty for spread and computed keys. `value` is undefined for methods and accessors. */
@@ -832,14 +836,15 @@ function readAuthTablesConfig(definition: DefinitionObjectBody, rootDir: string)
     throw authErrorDiagnostics.AUTH_C0052({ message: "`authDatabase()` takes the Database name as one inline string literal, such as `authDatabase(\"content\")`, or no argument for the `default` Database." })
   }
   const additionalFields = readAuthAdditionalFields(body)
-  const schema: AuthSchemaOptions = { ...(plugins.length ? { plugins } : {}), ...(additionalFields ? { additionalFields } : {}) }
+  const uuidIds = readAuthGenerateId(body) === "uuid"
+  const schema: AuthSchemaOptions = { ...(plugins.length ? { plugins } : {}), ...(additionalFields ? { additionalFields } : {}), ...(uuidIds ? { generateId: "uuid" } : {}) }
   // Report a field that a plugin or a core table already has with another type now, not when the schema loads.
   const specs = resolveAuthTableSpecs(schema)
   for (const { plugin, file, fields } of pluginFields) {
     const missing = fields.filter(({ model, field }) => Object.hasOwn(specs, model) && !Object.hasOwn(specs[model]!.fields, field)).map(({ model, field }) => `${model}.${field}`)
     if (missing.length) throw authErrorDiagnostics.AUTH_PLUGIN_FIELD_NOT_IN_SCHEMA({ plugin, file: relative(rootDir, file), fields: missing })
   }
-  return plugins.length || additionalFields ? { database: name, schema } : { database: name }
+  return plugins.length || additionalFields || uuidIds ? { database: name, schema } : { database: name }
 }
 
 function assertAppKeepsLayerTables(app: { handler: string, tables: ResolvedAuthViteConfig["tables"] }, rootDir: string, serverDirs: readonly string[] | undefined, layers: LayerRootsByAlias): void {

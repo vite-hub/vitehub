@@ -50,7 +50,6 @@ async function runWithWarnings({ capabilities = [], driver }: { capabilities?: A
     driver,
   })
   const tasks: Promise<unknown>[] = []
-  // SAFETY: The tests pass ordinary and hosted AI SDK tools, which runAgent accepts as invocation tools.
   const result = await runAgentWithContext(agent, { memo: <T>(_key: string, create: () => T) => create(), runtime: "unknown", waitUntil(task) { tasks.push(Promise.resolve(task)) } }, { prompt }, options as never)
   await Promise.all(tasks)
   const exported = telemetry.mock.calls[0]![0]

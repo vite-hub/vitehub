@@ -56,7 +56,6 @@ async function run(args: string[], env: NodeJS.ProcessEnv = {}, sleep: (millisec
   const stdout = stream()
   const stderr = stream()
   const fetch = vi.fn()
-  // SAFETY: The mock only proves that a journal file read sends no request.
   const exitCode = await runAgentInvocationsCli(args, { env, ...(rootDir ? { rootDir } : {}), stderr, stdout }, { fetch: fetch as unknown as typeof globalThis.fetch, sleep })
   expect(fetch).not.toHaveBeenCalled()
   return { exitCode, stderr: stderr.output(), stdout: stdout.output() }

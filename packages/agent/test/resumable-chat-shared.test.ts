@@ -47,7 +47,6 @@ function createChatRequests() {
 
 function sharedHandler(invocations: AgentInvocationsSetting, run: (context: AgentRunContext) => Response | Promise<Response>): Handler {
   return createChannelChatRouteHandler(
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     defineAgent({ capabilities: [defineChatCapability()], driver: { run }, invocations }) as never,
     {
       admission: { authenticate: ({ request }) => request.headers.get("x-user") || false },

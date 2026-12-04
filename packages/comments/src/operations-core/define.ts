@@ -124,6 +124,11 @@ export interface CommentMessageEvent {
   message: CommentMessage
   /** The people that the message mentions. */
   mentions: CommentUser[]
+  /**
+   * Keeps `promise` running after the answer, so slow work such as a webhook does not make the writer wait. It uses
+   * the host's `waitUntil` where there is one. A rejection is logged and never fails the comment.
+   */
+  waitUntil: (promise: Promise<unknown>) => void
 }
 
 /** A file to attach, after Comments checked its size and type. */
@@ -177,7 +182,10 @@ export interface CommentsDefinition {
    * answer, through `waitUntil` where the host has it. A failure is logged and never fails the comment.
    */
   onMention?: (event: CommentMentionEvent) => void | Promise<void>
-  /** Runs after each new thread and each reply saves, before the answer. Errors are logged, not returned. */
+  /**
+   * Runs after each new thread and each reply saves, before the answer. Give slow work to `event.waitUntil()` so the
+   * answer does not wait for it. Errors are logged, not returned.
+   */
   onComment?: (event: CommentMessageEvent) => void | Promise<void>
   /**
    * Stores an uploaded file and returns its key, which messages keep in `attachments`. Without it, Comments stores the
