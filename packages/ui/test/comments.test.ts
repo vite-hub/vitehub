@@ -1043,10 +1043,31 @@ describe("thread actions", () => {
   it("sends the draft of the models with its mentions and files", async () => {
     const file = new File(["x"], "shot.png", { type: "image/png" });
     const onReply = vi.fn();
-    const { wrapper } = modelThread(onReply, { files: [file], mentions: ["ben"], reply: "See @Ben Soto" });
+    const { files, mentions, reply, wrapper } = modelThread(onReply, { files: [file], mentions: ["ben"], reply: "See @Ben Soto" });
     await wrapper.get("textarea").trigger("keydown", { key: "Enter" });
     await flushPromises();
     expect(onReply).toHaveBeenCalledWith("See @Ben Soto", ["ben"], [file]);
+    expect(reply.value).toBe("");
+    expect(mentions.value).toEqual([]);
+    expect(files.value).toEqual([]);
+  });
+
+  it.each(["files", "mentions"])("keeps in-place changes to bound %s while a reply is being sent", async (model) => {
+    const request = pending();
+    const onReply = vi.fn().mockReturnValue(request.promise);
+    const { files, mentions, reply, wrapper } = modelThread(onReply, { files: [], mentions: ["ben"], reply: "See @Ben Soto" });
+    const nextFile = new File(["x"], "next.png", { type: "image/png" });
+    await wrapper.get("textarea").trigger("keydown", { key: "Enter" });
+    expect(onReply).toHaveBeenCalledWith("See @Ben Soto", ["ben"], []);
+
+    if (model === "files") files.value.push(nextFile);
+    else mentions.value.splice(0, 1, "ana");
+    request.finish();
+    await flushPromises();
+
+    expect(files.value).toEqual(model === "files" ? [nextFile] : []);
+    expect(mentions.value).toEqual(model === "mentions" ? ["ana"] : ["ben"]);
+    expect(reply.value).toBe("See @Ben Soto");
   });
 
   it("starts an unbound thread from defaultReply and clears it after onReply succeeds", async () => {

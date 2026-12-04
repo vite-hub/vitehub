@@ -468,9 +468,19 @@ export const CommentThread = defineComponent({
       const submitted = reply.value;
       const submittedMentions = mentions.value;
       const submittedFiles = files.value;
+      const mentionSnapshot = [...submittedMentions];
+      const fileSnapshot = [...submittedFiles];
       try {
         await props.onReply(submit.body, [...submit.mentions], [...submit.files]);
-        if (reply.value === submitted && mentions.value === submittedMentions && files.value === submittedFiles) {
+        if (
+          reply.value === submitted &&
+          mentions.value === submittedMentions &&
+          files.value === submittedFiles &&
+          submittedMentions.length === mentionSnapshot.length &&
+          mentionSnapshot.every((id, index) => id === submittedMentions[index]) &&
+          submittedFiles.length === fileSnapshot.length &&
+          fileSnapshot.every((file, index) => file === submittedFiles[index])
+        ) {
           reply.value = "";
           mentions.value = [];
           files.value = [];
