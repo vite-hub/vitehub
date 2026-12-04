@@ -8,6 +8,8 @@ import {
 } from "@vite-hub/comments/client";
 import { createMemoryTransport } from "@vite-hub/comments/testing";
 import { createRpcTransport } from "@vite-hub/comments/rpc";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { defineComponent, h, ref, Teleport, type Component } from "vue";
@@ -425,6 +427,18 @@ describe("composer attachments", () => {
     await wrapper.get("[data-slot=comment-image-stack-toggle]").trigger("click");
     await wrapper.get("button[aria-label='Remove shot.png']").trigger("click");
     expect(wrapper.emitted("update:files")?.at(-1)).toEqual([[notes]]);
+  });
+
+  it("renders the stack's Remove button with the attribute that the stylesheet selects", async () => {
+    const wrapper = keep(mount(CommentComposer, { attachTo: document.body, props: { autofocus: false, files: [shot, notes] } }));
+    await vi.waitFor(() => expect(wrapper.find("button[aria-label='Remove shot.png']").exists()).toBe(true));
+    const remove = wrapper.get("button[aria-label='Remove shot.png']").element;
+    expect(remove.getAttribute("data-slot")).toBe("button");
+    expect(remove.getAttribute("data-part")).toBe("comment-image-stack-remove");
+    const css = readFileSync(resolve(import.meta.dirname, "../registry/comments/comments.css"), "utf8");
+    const hidden = /& (:is\(\[data-slot="comment-image-stack-remove"\][^{]*\)) \{[^}]*visibility: hidden;/.exec(css)?.[1];
+    expect(hidden).toBeDefined();
+    expect(remove.matches(hidden!)).toBe(true);
   });
 
   it("has no file button when attachments is off, or while editing", () => {

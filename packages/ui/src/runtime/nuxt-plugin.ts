@@ -1,13 +1,14 @@
 import { defineNuxtPlugin, useAppConfig, useRuntimeConfig, useState } from "#app";
 import { provideRelativeNow } from "../headless/relative-time.ts";
 import { createViteHubUI, type ViteHubUIIconOptions, type ViteHubUIOptions } from "../config.ts";
+import { nuxtIconComponents } from "../internal/nuxt-icon.ts";
 import { startRelativeClock } from "../internal/relative-now.ts";
 
 const viteHubUIPlugin: unknown = defineNuxtPlugin((nuxtApp) => {
   const options = useRuntimeConfig().public.viteHubUI as ViteHubUIOptions | undefined;
   const appConfig = useAppConfig();
   const icons = () => ({ ...iconsIn(appConfig, "ui"), ...iconsIn(appConfig, "viteHubUI") });
-  nuxtApp.vueApp.use(createViteHubUI({ ...options, icons }));
+  nuxtApp.vueApp.use(createViteHubUI({ ...options, components: nuxtIconComponents(nuxtApp.vueApp), icons }));
   const now = useState("vite-hub-ui:now", () => Date.now());
   provideRelativeNow(now, nuxtApp.vueApp);
   if (import.meta.client) nuxtApp.hooks.hookOnce("app:suspense:resolve", () => void startRelativeClock(now));

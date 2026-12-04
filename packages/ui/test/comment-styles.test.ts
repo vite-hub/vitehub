@@ -5,6 +5,7 @@ const stylesheet = [
   await readFile(new URL("../styles.css", import.meta.url), "utf8"),
   await readFile(new URL("../registry/comments/comments.css", import.meta.url), "utf8"),
 ].join("\n");
+const removeButton = String.raw`:is\(\[data-slot="comment-image-stack-remove"\], \[data-part="comment-image-stack-remove"\]\)`;
 const focusRing = await readFile(new URL("../theme-focus-ring.css", import.meta.url), "utf8");
 
 it("gives the thread header and message buttons 44px targets on a touch screen only", () => {
@@ -26,18 +27,18 @@ it("keeps a long thread in the margin inside the screen, its messages scrolling 
 it("stacks the pictures of a comment box, and fans them out as 3.5rem cards with a round Remove badge", () => {
   const card = /\n  \[data-slot="comment-image-stack-card"\] \{([\s\S]*?)\n  \}\n/.exec(stylesheet)?.[1];
   expect(card).toContain("width: 1.75rem;");
-  expect(card).toMatch(/\[data-slot="comment-image-stack-remove"\] \{[^}]*visibility: hidden;/);
+  expect(card).toMatch(new RegExp(`${removeButton} \\{[^}]*visibility: hidden;`));
   const fanned = /\[data-slot="comment-image-stack"\]\[data-fanned="true"\] \[data-slot="comment-image-stack-card"\] \{([\s\S]*?)\n  \}\n/.exec(stylesheet)?.[1];
   expect(fanned).toContain("width: 3.5rem;");
   expect(fanned).toContain("flex: none;");
   expect(stylesheet).toMatch(/\[data-fanned="true"\] \[data-slot="comment-image-stack-cards"\] \{[^}]*&\[data-scrollable="true"\] \{\s*overflow-x: auto;/);
-  expect(fanned).toMatch(/\[data-slot="comment-image-stack-remove"\] \{[^}]*visibility: visible;/);
-  const badge = /\n\[data-slot="comment-image-stack-remove"\] \{([^}]*)/.exec(stylesheet)?.[1];
+  expect(fanned).toMatch(new RegExp(`${removeButton} \\{[^}]*visibility: visible;`));
+  const badge = new RegExp(`\\n${removeButton} \\{([^}]*)`).exec(stylesheet)?.[1];
   expect(badge).toContain("background: var(--vh-highlighted);");
   expect(badge).toContain("color: var(--vh-inverted);");
   expect(badge).toContain("border-radius: 9999px;");
   expect(badge).toContain("width: 1.25rem;");
-  expect(stylesheet.indexOf('\n[data-slot="comment-image-stack-remove"] {')).toBeLessThan(stylesheet.indexOf("@layer components {"));
+  expect(stylesheet.indexOf('\n:is([data-slot="comment-image-stack-remove"], [data-part="comment-image-stack-remove"]) {')).toBeLessThan(stylesheet.indexOf("@layer components {"));
 });
 
 it("draws the sm reply box as a soft field with no divider, and its accented edge only while it has the focus", () => {
