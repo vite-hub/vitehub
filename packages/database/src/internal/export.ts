@@ -9,10 +9,9 @@ import { basename, dirname, join, resolve } from "pathe"
 
 import { resolveConfigValue } from "../config-value.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
-import { localPgliteDir, resolveLocalSqlitePath } from "../runtime/local-path.ts"
-import { runsOnPglite } from "../runtime/postgres-env.ts"
+import { resolveLocalSqlitePath } from "../runtime/local-path.ts"
 import { createD1Query } from "./d1-migrations.ts"
-import { withoutCredentials } from "./migration-plan.ts"
+import { resolvePostgresTarget, withoutCredentials } from "./migration-plan.ts"
 
 import type { ResolvedDrizzleDatabaseConfig } from "../types.ts"
 import type { D1Query } from "./d1-migrations.ts"
@@ -42,9 +41,7 @@ interface ExportOptions {
 /** Resolves the target of `vitehub database export`, `seed`, `sql`, and `drop` with the same connection rules as `vitehub database migrate`. */
 export function resolveExportTarget(database: ResolvedDrizzleDatabaseConfig, { env, projectRoot, remote }: Pick<ExportOptions, "env" | "projectRoot" | "remote">): ExportTarget {
   if (database.dialect === "postgresql") {
-    const url = resolveConfigValue(database.connection?.url, env)?.trim() || undefined
-    if (runsOnPglite(database.driver, url, env)) return { kind: "pglite", path: resolve(projectRoot, localPgliteDir(database.name)) }
-    return { kind: "postgres", url }
+    return resolvePostgresTarget(database, { env, projectRoot })
   }
   const cloudflare = database.cloudflare
   if (cloudflare?.http && typeof cloudflare.http === "object") {
