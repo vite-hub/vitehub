@@ -52,7 +52,8 @@ const readSize = toFetchHandler(async (req: IncomingMessage, res: ServerResponse
   for await (const chunk of req) size += chunk.length
   if (req.url === "/own") res.setHeader("X-Frame-Options", "DENY")
   if (req.url === "/own-head") res.writeHead(200, { "x-frame-options": "DENY" })
-  res.end(JSON.stringify({ size }))
+  if (req.url === "/own-append") res.appendHeader("X-Frame-Options", "DENY")
+  res.end(req.url === "/signal" ? String(req.signal.aborted || req.socket.listenerCount("close")) : JSON.stringify({ size }))
 })
 
 describe("native Node security", () => {
@@ -62,13 +63,21 @@ describe("native Node security", () => {
       expect(small.status).toBe(200)
       expect(JSON.parse(small.body)).toEqual({ size: 8 })
       expect(small.headers["x-frame-options"]).toBe("SAMEORIGIN")
-      for (const path of ["/own", "/own-head"]) {
+      for (const path of ["/own", "/own-head", "/own-append"]) {
         expect((await send(path, { method: "POST", body: "x".repeat(8), length })).headers["x-frame-options"]).toBe("DENY")
       }
       const large = await send("/", { method: "POST", body: "x".repeat(64), length })
       expect(large.status).toBe(413)
       expect(large.headers["x-frame-options"]).toBe("SAMEORIGIN")
       expect(JSON.parse(large.body)).toMatchObject({ data: { code: "VITE_HUB_REQUEST_BODY_TOO_LARGE" } })
+    })
+  })
+
+  it("does not keep a signal listener on the keep-alive socket after a buffered request", async () => {
+    await withServer(readSize, { headers: defaults, maxBodySize: 16 }, async (send) => {
+      const counts = []
+      for (let n = 0; n < 3; n++) counts.push((await send("/signal", { method: "POST", body: "x", length: true })).body)
+      expect(new Set(counts).size).toBe(1)
     })
   })
 

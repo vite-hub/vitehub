@@ -95,6 +95,8 @@ function bufferedNodeRequest(source: NodeServerRequest, body: ArrayBuffer | null
     Object.defineProperties(request, {
       headersDistinct: { get: () => source.headersDistinct },
       trailersDistinct: { get: () => source.trailersDistinct },
+      // Node detaches the parsed request's signal from the keep-alive socket when the response finishes.
+      signal: { get: () => source.signal },
     })
   }
   request.complete = true
@@ -108,7 +110,7 @@ function bufferedNodeRequest(source: NodeServerRequest, body: ArrayBuffer | null
  * every route, middleware, error page, and static file that Nitro serves. A body whose `Content-Length` is over
  * `maxBodySize` gets 413 before any middleware or route runs. A body without `Content-Length` is counted while a route
  * reads it, and the read fails with a 413 `HTTPError` when it passes the limit. On Node, native handlers write to the
- * original response, so it gets the headers before dispatch. With `maxBodySize`, the Node body is checked and buffered
+ * original response, so it gets the missing headers when it sends them. With `maxBodySize`, the Node body is checked and buffered
  * before dispatch, and native handlers read the buffered body.
  */
 export function installSecurity(nitroApp: NitroAppLike, policy: SecurityPolicy): void {
@@ -118,9 +120,15 @@ export function installSecurity(nitroApp: NitroAppLike, policy: SecurityPolicy):
   nitroApp.fetch = async (request: Request, ...rest: unknown[]) => {
     const source = request as ServerRequest
     const node = source.runtime?.node
-    if (node?.res && !node.res.headersSent) {
-      for (const [name, value] of headers) {
-        if (!node.res.hasHeader(name)) node.res.setHeader(name, value)
+    const live = node?.res
+    if (live && headers.length > 0) {
+      // Add the defaults that are still missing when the headers are sent, so a route can set, append, or remove them first.
+      const writeHead = live.writeHead
+      live.writeHead = function (...args: unknown[]) {
+        for (const [name, value] of headers) {
+          if (!live.hasHeader(name)) live.setHeader(name, value)
+        }
+        return Reflect.apply(writeHead, this, args)
       }
     }
     let input = request
@@ -162,8 +170,7 @@ export function installSecurity(nitroApp: NitroAppLike, policy: SecurityPolicy):
     }
     const response: Response = await Reflect.apply(fetch, nitroApp, [input, ...rest])
     if (headers.length === 0) return response
-    const liveResponse = node?.res
-    const headersNeitherResponseSets = liveResponse ? headers.filter(([name]) => !liveResponse.hasHeader(name)) : headers
+    const headersNeitherResponseSets = live ? headers.filter(([name]) => !live.hasHeader(name)) : headers
     return addSecurityHeaders(response, headersNeitherResponseSets)
   }
 }
