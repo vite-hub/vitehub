@@ -20,7 +20,7 @@ describe("database.driver option (#4745)", () => {
     expect(() => assertDatabaseOptionsDriver({ driver: "d1" })).toThrow(expect.objectContaining({
       code: "DATABASE_UNKNOWN_DRIVER",
       why: expect.stringContaining("renamed this driver to \"cloudflare\""),
-      fix: expect.stringContaining("npx @vite-hub/codemods driver-key"),
+      fix: expect.stringContaining("driver: \"cloudflare\""),
     }))
   })
 

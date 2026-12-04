@@ -129,7 +129,7 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
         ? `\`kv.driver\` is ${driver}. ViteHub renamed this driver to "${renamed}", and it does not read ${driver}.`
         : `\`kv.driver\` ${driver} is not a KV driver.`,
       fix: ({ renamed }: { driver: string, renamed?: string }) => renamed
-        ? `Set \`kv: { driver: "${renamed}" }\`, or run \`npx @vite-hub/codemods driver-key\` to rename it in every config file.`
+        ? `Set \`kv: { driver: "${renamed}" }\`.`
         : "Set `kv.driver` to \"cloudflare\", \"database\", \"deno-kv\", \"fs-lite\", \"redis\", or \"upstash\".",
     },
     KV_INVALID_REMOTE: {
@@ -179,7 +179,7 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: ({ drivers, driver, key, stores }: { drivers: readonly string[], driver?: string, key: string, path: string, stores?: true }) => stores
         ? `Move \`${key}\` into a store under \`stores\`, for example \`stores: { default: { driver: "fs-lite" } }\`.`
         : drivers.length && !driver
-          ? `Set \`driver\` to ${drivers.map(name => `"${name}"`).join(" or ")}, which reads \`${key}\`. ViteHub renamed some drivers, so run \`npx @vite-hub/codemods driver-key\` when the config had an old driver name.`
+          ? `Set \`driver\` to ${drivers.map(name => `"${name}"`).join(" or ")}, which reads \`${key}\`. ViteHub renamed some drivers, so replace an old driver name with one of these.`
           : drivers.length
             ? `Remove \`${key}\`, or set \`driver\` to ${drivers.map(name => `"${name}"`).join(" or ")}, which reads it.`
             : `Remove \`${key}\`. A KV store takes \`driver\`, \`remote\`, and the options of its driver.`,

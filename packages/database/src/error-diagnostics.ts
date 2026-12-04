@@ -473,7 +473,7 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ file, name }: { file: string, name: string }) => name === "default"
         ? `"${file}" uses the former Database file layout. The \`default\` Database is now \`server/databases/default.ts\` or \`server/databases/default/index.ts\`, with its migrations in \`server/databases/default/migrations/\`.`
         : `"${file}" uses the former Database file layout. The Database "${name}" is now \`server/databases/${name}.ts\` or \`server/databases/${name}/index.ts\`.`,
-      fix: "Run `npx @vite-hub/codemods define-forms`. It moves `config.ts` to `<name>/index.ts`, moves the migrations of the default Database, and updates the imports.",
+      fix: "Move `config.ts` to `<name>/index.ts`, move the migrations of the default Database to `server/databases/default/migrations/`, and update the imports.",
     },
     DATABASE_MISSING_D1_RESOURCE: {
       why: describeMissingD1Resource,
@@ -538,7 +538,7 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
         ? "`database.driver` is \"d1\". ViteHub renamed this driver to \"cloudflare\", and it does not read \"d1\"."
         : `\`database.driver\` ${driver} is not a Database driver. The only driver of the \`database\` option is "cloudflare".`,
       fix: ({ driver }: { driver: string }) => driver === "\"d1\""
-        ? "Set `database: { driver: \"cloudflare\" }`, or run `npx @vite-hub/codemods driver-key` to rename it in every config file."
+        ? "Set `database: { driver: \"cloudflare\" }`."
         : "Set `database.driver` to \"cloudflare\" for Cloudflare D1, or remove it. On `host: \"cloudflare\"`, ViteHub uses D1 without it. Set Postgres drivers in the Database Definition.",
     },
     DATABASE_WRANGLER_BINDING_CONFLICT: {

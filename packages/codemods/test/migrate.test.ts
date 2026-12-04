@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 
 import { afterAll, describe, expect, it } from "vitest"
 
-import { codemods, detectCodemods, formatMigrationReport, runCli, runCodemod, runMigration, upgradeCodemods } from "../src/index.ts"
+import { codemods, formatMigrationReport, runCli, runCodemod, runMigration } from "../src/index.ts"
 import { scratchFolder } from "../src/migrate.ts"
 import { nuxtSafeRuntimeConfig } from "../src/nuxt-safe-runtime-config/index.ts"
 
@@ -40,15 +40,6 @@ async function cli(args: string[]) {
 afterAll(() => rm(scratch, { recursive: true, force: true }))
 
 describe("migrate", () => {
-  it("reports manual Queue migration even when there are no edits", async () => {
-    const cwd = await app("queue-spread-arguments", {
-      "server/queues/report.ts": "const legacyArgs = [() => {}, { concurrency: 2 }] as const\nexport default defineQueue(...legacyArgs)\n",
-    })
-    const migration = await runMigration({ cwd, dryRun: true })
-    expect(migration.edits).toEqual([])
-    expect(formatMigrationReport(migration)).toContain("Check this Queue call's arguments.")
-  })
-
   it("reports installed NuxtHub dependents through the scratch migration", async () => {
     const cwd = await app("installed-nuxthub-dependent", {
       "nuxt.config.ts": "export default defineNuxtConfig({ modules: ['@nuxthub/core'] })\n",
@@ -210,19 +201,6 @@ describe("migrate", () => {
     expect(formatMigrationReport(migration)).toContain(`Nothing to migrate in ${directory}. No codemod applies.\nChecked: ${codemods.map(codemod => codemod.name).join(", ")}.`)
   })
 
-  it("migrates a plain Node app that has no nuxt.config", async () => {
-    const directory = await app("plain-node", {
-      "package.json": '{"type":"module","dependencies":{"vite-hub":"0.0.9"}}\n',
-      "vite.config.ts": "import { vitehub } from 'vite-hub'\nexport default { plugins: [vitehub({ preset: 'node' })] }\n",
-      "src/job.ts": "import { runQueue } from 'vite-hub/queue'\nexport const job = () => runQueue('mail', {})\n",
-    })
-    const result = await cli([directory])
-    expect(result).toMatchObject({ code: 0, stderr: "" })
-    expect(result.stdout).toContain("2 codemods apply to")
-    expect(await readFile(join(directory, "vite.config.ts"), "utf8")).toContain("vitehub({ host: 'node' })")
-    expect(await readFile(join(directory, "src/job.ts"), "utf8")).toContain("sendQueue('mail', {})")
-  })
-
   it("reports a plain Node app with nothing to migrate and exits with 0", async () => {
     const files = { "package.json": '{"dependencies":{"vue":"^3.5.0"}}\n', "src/index.ts": "export const a = 1\n" }
     const directory = await app("plain-current", files)
@@ -304,65 +282,5 @@ describe("migrate", () => {
     expect(result.stdout).toContain("removed nuxt-safe-runtime-config")
     expect(await readFile(join(directory, "nuxt.config.ts"), "utf8")).not.toContain("nuxt-safe-runtime-config")
     expect(JSON.parse(await readFile(join(directory, "package.json"), "utf8"))).toEqual({ dependencies: {} })
-  })
-})
-
-describe("upgradeCodemods", () => {
-  const fromOtherModules = ["nuxthub", "nuxt-safe-runtime-config", "t3-env", "resend", "nuxt-cron", "nuxt-better-auth", "docus", "nuxt-content"]
-
-  it("holds every codemod that is not a move from another module", () => {
-    expect([...upgradeCodemods.map(codemod => codemod.name), ...fromOtherModules].sort()).toEqual(codemods.map(codemod => codemod.name).sort())
-  })
-
-  it("renames a former driver value in nuxt.config.ts", async () => {
-    const directory = await app("upgrade-driver-value", {
-      "package.json": '{"type":"module","dependencies":{"vite-hub":"0.1.0"}}\n',
-      "nuxt.config.ts": "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: { host: 'cloudflare', kv: { driver: 'cloudflare-kv-binding', binding: 'KV' } },\n})\n",
-    })
-    const migration = await runMigration({ cwd: directory, codemods: upgradeCodemods })
-    expect(migration.steps.map(step => [step.codemod.name, step.detection.reason, step.error])).toEqual([
-      ["driver-key", "nuxt.config.ts uses a former backend key or driver name", undefined],
-    ])
-    expect(await readFile(join(directory, "nuxt.config.ts"), "utf8")).toContain("kv: { driver: 'cloudflare', binding: 'KV' }")
-    expect(await detectCodemods(directory, upgradeCodemods)).toEqual([])
-  })
-
-  it.each([["default", codemods], ["upgrade", upgradeCodemods]] as const)("renames drivers in options moved by the %s registry", async (name, registry) => {
-    const directory = await app(`${name}-moved-driver`, {
-      "nuxt.config.ts": "export default defineNuxtConfig({ vitehub: {}, vite: { kv: { driver: 'cloudflare-kv-binding', binding: 'KV' } } })\n",
-    })
-    const migration = await runMigration({ cwd: directory, codemods: registry })
-    expect(migration.steps.map(step => [step.codemod.name, step.error])).toEqual([["vitehub-options", undefined], ["driver-key", undefined]])
-    expect(await readFile(join(directory, "nuxt.config.ts"), "utf8")).toContain("kv: { driver: 'cloudflare', binding: 'KV' }")
-  })
-
-  it("detects a driver conflict even when it has no edit", async () => {
-    const directory = await app("driver-conflict", {
-      "nuxt.config.ts": "export default defineNuxtConfig({ vitehub: { queue: { provider: 'cloudflare', driver: 'cloudflare' } } })\n",
-    })
-    const migration = await runMigration({ cwd: directory, codemods: upgradeCodemods })
-    expect(migration.edits).toEqual([])
-    expect(formatMigrationReport(migration)).toContain("`queue` sets both `provider` and `driver`. Keep one `driver`.")
-  })
-
-  it("keeps a computed queue driver key static", async () => {
-    const directory = await app("computed-driver-key", {
-      "nuxt.config.ts": "export default defineNuxtConfig({ vitehub: { queue: { ['provider']: 'cloudflare' } } })\n",
-    })
-    await runMigration({ cwd: directory, codemods: upgradeCodemods })
-    expect(await readFile(join(directory, "nuxt.config.ts"), "utf8")).toContain("queue: { ['driver']: 'cloudflare' }")
-  })
-
-  it("runs the codemods that touch the same code in a working order", async () => {
-    const directory = await app("upgrade-order", {
-      "package.json": '{"type":"module","dependencies":{"vite-hub":"0.0.9"}}\n',
-      "vite.config.ts": "import { vitehub } from 'vite-hub'\nexport default { agent: { providers: { state: { provider: 'sqlite' } } }, plugins: [vitehub({ preset: 'node' })] }\n",
-      "server/api/secret.ts": "import { useServerEnv } from '#vitehub/env/server'\nimport { defineEnvSecret } from 'vite-hub/env/secret'\nexport default () => [useServerEnv(), defineEnvSecret]\n",
-    })
-    const migration = await runMigration({ cwd: directory, codemods: upgradeCodemods })
-    expect(migration.steps.filter(step => step.error)).toEqual([])
-    expect(await readFile(join(directory, "vite.config.ts"), "utf8")).toBe("import { vitehub } from 'vite-hub'\nexport default { plugins: [vitehub({\n  host: 'node',\n  agent: { providers: { state: { driver: 'sqlite' } } },\n})] }\n")
-    expect(await readFile(join(directory, "server/api/secret.ts"), "utf8")).toBe("import { useServerEnv, defineEnvSecret } from 'vite-hub/env'\nexport default () => [useServerEnv(), defineEnvSecret]\n")
-    expect(await detectCodemods(directory, upgradeCodemods)).toEqual([])
   })
 })

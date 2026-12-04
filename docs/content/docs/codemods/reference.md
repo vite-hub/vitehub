@@ -40,7 +40,7 @@ When a codemod adds `vite-hub/nuxt`, the command reads the `nuxt` range in `pack
 | Allows Nuxt 4.7 and no earlier version, such as `^4.7.0` or `>=4.7.0 <6` | Makes sure that `package.json` lists `nitro` at `^3.0.261103-rc`, the range that Nuxt 4.7 builds the server with. It adds `nitro` to `dependencies` when no section lists it. It replaces a `nitro` range outside `^3.0.261103-rc`, such as `2.2.28` or `3.0.261102-rc`, also one that a pnpm `catalog:` sets. The report notes each change. |
 | Allows a version before 4.7, such as `^4.2.0` or `>=4.6.0` | Stops before it writes anything, also with `--dry-run` (`CODEMODS_NUXT_UNSUPPORTED`). With `--nuxt-nightly`, it sets `nuxt` to `npm:nuxt-nightly@5x` in `package.json` first, and the report notes the change. |
 
-The command never changes the Nuxt version without `--nuxt-nightly`. The upgrade codemods that `vitehub migrate` runs do not add `vite-hub/nuxt`, so they do not check the Nuxt version.
+The command never changes the Nuxt version without `--nuxt-nightly`.
 
 If a codemod would edit a symbolic link or a file inside a linked directory, it stops without its edits. This applies with or without a codemod name, and also with `--dry-run`. Replace the link with a local file or directory before you retry.
 
@@ -68,7 +68,7 @@ console.log(formatMigrationReport(migration))
 | `detectCodemods(cwd, candidates?)` | The codemods that apply to the app, each with the reason. |
 | `formatReport(run)`, `formatMigrationReport(migration, nextSteps?)` | The text report that the CLI prints. `nextSteps` adds steps after those of the codemods. |
 | `formatDiff({ edits })` | The edits as unified diffs. |
-| `codemods`, `upgradeCodemods`, `findCodemod(name)` | Every codemod, the ones that `vitehub migrate` runs, and one by name. |
+| `codemods`, `findCodemod(name)` | Every codemod, and one by name. |
 | `runCli(argv)` | Runs the CLI with the arguments after the binary name, and resolves with the exit code. |
 | `isCodemodError(error)` | Whether the error is a codemod that cannot migrate the app. |
 
