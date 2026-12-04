@@ -854,7 +854,7 @@ describe("Auth tables in the app Database", () => {
     const { tables } = await contributions(root)
     expect(tables).toMatchObject([{
       database: "default",
-      definition: { export: "authSqliteSchema", module: "vite-hub/auth/schema" },
+      definition: { export: "authSqliteSchema", module: join(root, ".vitehub", "auth", "schema.ts") },
       dialect: "sqlite",
       name: "auth",
       plugin: "@vite-hub/auth/vite",
@@ -924,14 +924,31 @@ describe("Auth tables in the app Database", () => {
     expect(tables).toMatchObject([{ database: "default", definition: { export: "authSqliteSchema", module } }])
     expect(tables[0]!.tables).toMatchObject({ apikey: "apikey", subscription: "subscription", twoFactor: "two_factor", user: "user" })
     const source = await readFile(module, "utf8")
-    expect(source).toContain("from \"vite-hub/auth/schema\"")
+    expect(source).not.toContain("vite-hub/auth/schema\"")
+    expect(source).toMatch(/^export \* from ".+\/schema\.[jt]s"$/m)
     expect(source).toContain("\"plugins\":[\"apiKey\",\"stripe\",\"twoFactor\"]")
     expect(source).toContain("\"login\":{\"type\":\"string\"}")
 
-    // Without the plugins and fields, the contribution uses the package tables again.
     await writeAuthDatabase(root, "authDatabase()")
-    expect((await contributions(root)).tables).toMatchObject([{ definition: { module: "vite-hub/auth/schema" } }])
-    await expect(readFile(module, "utf8")).rejects.toThrow()
+    expect((await contributions(root)).tables).toMatchObject([{ definition: { module } }])
+    expect(await readFile(module, "utf8")).toContain("createAuthSqliteSchema({})")
+  })
+
+  it("resolves the Auth schema specifiers to the tables that Auth adds", async () => {
+    const root = await createTempProject()
+    await writeAuthDatabase(root, "authDatabase()")
+    const module = join(root, ".vitehub", "auth", "schema.ts")
+    const resolved = await resolveConfig({ configFile: false, plugins: [hubAuth(undefined, { importBase: "vite-hub/auth" })], root }, "build")
+    expect(resolved.resolve.alias).toEqual(expect.arrayContaining([
+      { find: "@vite-hub/auth/schema", replacement: module },
+      { find: "vite-hub/auth/schema", replacement: module },
+    ]))
+    expect(await readFile(join(root, ".vitehub", "types", "auth.d.ts"), "utf8")).toContain("schema: typeof import(\"../auth/schema.js\")")
+
+    const other = await createTempProject()
+    await writeFile(join(other, "server.auth.ts"), "import { defineAuth } from 'vite-hub/auth'\nexport default defineAuth({ emailAndPassword: { enabled: true } })\n")
+    const plain = await resolveConfig({ configFile: false, plugins: [hubAuth(undefined, { importBase: "vite-hub/auth" })], root: other }, "build")
+    expect(plain.resolve.alias.map(entry => entry.find)).not.toContain("vite-hub/auth/schema")
   })
 
   it("adds tables from used helper exports in the files that Vite selects", async () => {

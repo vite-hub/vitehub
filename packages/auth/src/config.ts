@@ -950,6 +950,7 @@ export function resolveAuthViteConfig(
     basePath,
     ...(components ? { components } : {}),
     definition,
+    projectRoot,
     rootDir,
     route: readAuthRouteConfig(body),
     sources: [definitionObject, ...extensions].map(source => summarizeAuthSource(source, projectRoot)),

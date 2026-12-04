@@ -1036,6 +1036,7 @@ describe("Agent invocation console", () => {
       access: { routes: [] },
       basePath: "/api/auth",
       definition: { handler: "/server/auth.ts", name: "default", source: "server-auth" },
+      projectRoot: root,
       rootDir: root,
       route: "/api/auth",
       sources: [{ file: "/server/auth.ts", name: "server/auth.ts", plugins: [], fields: [] }],

@@ -303,6 +303,8 @@ export interface ResolvedAuthViteConfig {
   /** `true` when the static Definition sets no `database` or `preset`, so only a development server can run it. */
   implicitMemory?: true
   definition: DiscoveredAuthDefinition
+  /** The project root for generated Auth files, independent of the Definition discovery root. */
+  projectRoot: string
   /**
    * The resolved source list: the Auth Definition first, then each `server/auth.extend.ts` in merge order, with the
    * plugins and fields that the file adds.

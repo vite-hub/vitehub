@@ -486,12 +486,20 @@ describe("Auth client options of Nuxt layers", () => {
     })).rejects.toMatchObject({ code: "AUTH_LAYER_DEFINITION_REPLACED", why: expect.stringContaining("user.role") })
 
     write("server/auth.ts", withAdmin)
-    await resolveConfig({ ...nuxt.options.vite, configFile: false, root: rootDir }, "build")
+    const resolved = await resolveConfig({ ...nuxt.options.vite, configFile: false, root: rootDir }, "build")
+    const schemaModule = join(rootDir, ".vitehub/auth/schema.ts")
+    expect(resolved.resolve.alias).toContainEqual({ find: "vite-hub/auth/schema", replacement: schemaModule })
+    await expect(plugin.vitehub.databases({ root: rootDir, rootDir, projectRoot: rootDir, serverDirs: [serverDir, layerServerDir] })).resolves.toMatchObject([
+      { definition: { module: schemaModule, export: "authSqliteSchema" } },
+    ])
+    expect(readFileSync(schemaModule, "utf8")).toContain('"polarCustomerId":{"type":"string"}')
     expect(plugin.api.getConfig()).toMatchObject({
       sources: [{ file: join(rootDir, "server/auth.ts") }, { file: layerExtension }],
       tables: { schema: { additionalFields: { user: { polarCustomerId: { type: "string" } } } } },
     })
     const types = readFileSync(join(rootDir, ".vitehub/types/auth.d.ts"), "utf8")
+    expect(types).toContain("ExtendedAuthDefinition<")
+    expect(types).toContain('schema: typeof import("../auth/schema.js")')
     expect(types).toContain("frontend/auth.client.extend.js")
     expect(types).toContain("layers/accounts/ui/auth.client.extend.js")
     const appClient = write("frontend/auth.client.ts", ["export default {}"])
