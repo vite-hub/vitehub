@@ -173,6 +173,8 @@ interface CommentActor {
   id: string
   name?: string                   // the comment parts show the Agent in place of `author`: "Claude (Ana Ruiz)"
   image?: string                  // the Agent's logo, its avatar in the comment parts
+  via?: string                    // the client the Agent signed in through, shown as "via Executor"
+  url?: string                    // an HTTP or HTTPS session link for `via` in full threads; previews show plain text
 }
 
 interface CommentSubject {

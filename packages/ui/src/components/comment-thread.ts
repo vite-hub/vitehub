@@ -98,14 +98,20 @@ function reason(error: unknown): string {
 
 const fileName = (key: string) => key.split(/[/\\]/).at(-1) || key;
 
-function attachmentHref(value: string | undefined): string | undefined {
+function linkHref(value: string | undefined, protocols: string[]): string | undefined {
   if (!value) return undefined;
   try {
-    const { protocol } = new URL(value, "https://vitehub.invalid");
-    return protocol === "http:" || protocol === "https:" || protocol === "blob:" ? value : undefined;
+    return protocols.includes(new URL(value, "https://vitehub.invalid").protocol) ? value : undefined;
   } catch {
     return undefined;
   }
+}
+
+function viaOf({ actor }: CommentMessage, compact: boolean): VNode | null {
+  if (!actor?.via) return null;
+  const href = compact ? undefined : linkHref(actor.url, ["http:", "https:"]);
+  const text = `via ${actor.via}`;
+  return h("span", { "data-slot": "comment-reply-via" }, href ? h("a", { href, rel: "noreferrer", target: "_blank" }, text) : text);
 }
 
 // Shows the attachments of a message: images as a mosaic that opens full size, and other files as chips. An attachment
@@ -117,7 +123,7 @@ function attachmentList(message: CommentMessage, url: CommentAttachmentUrl | und
     const link = typeof found === "string" ? { url: found } : found;
     const name = link?.name || fileName(key);
     const extension = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase();
-    const href = attachmentHref(link?.url);
+    const href = linkHref(link?.url, ["http:", "https:", "blob:"]);
     const image = href !== undefined && (link?.type ? link.type.startsWith("image/") : extension === undefined || imageExtensions.has(extension));
     return { href, image, key, name };
   });
@@ -277,6 +283,7 @@ export const CommentReply = defineComponent({
             h("div", { "data-slot": "comment-reply-header" }, [
               h(AvatarStack, { "aria-hidden": "true", people: [writerPerson(message)], size: "sm" }),
               h("span", { "data-agent": message.actor ? "true" : undefined, "data-slot": "comment-reply-author" }, writerName(message)),
+              viaOf(message, props.compact),
               h(RelativeTime, { at: message.createdAt, "data-slot": "comment-reply-time" }),
               message.editedAt ? h("span", { "data-slot": "comment-reply-edited" }, "edited") : null,
             ]),

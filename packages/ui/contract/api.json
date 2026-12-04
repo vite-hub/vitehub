@@ -2361,7 +2361,8 @@
         "comment-reply-footer",
         "comment-reply-header",
         "comment-reply-status",
-        "comment-reply-time"
+        "comment-reply-time",
+        "comment-reply-via"
       ],
       "rootDataSlots": [
         "comment-reply"

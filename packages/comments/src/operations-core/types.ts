@@ -17,6 +17,10 @@ export interface CommentActor {
   name?: string
   /** The agent's logo. */
   image?: string
+  /** The client the agent signed in through, such as `Executor` for Claude Code that replies through Executor. */
+  via?: string
+  /** A link to the agent's session. Interfaces link it only when it is `http:` or `https:`. */
+  url?: string
 }
 
 export type CommentStatus = "open" | "resolved"

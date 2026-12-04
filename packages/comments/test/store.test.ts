@@ -353,3 +353,12 @@ describe.each(["batch", "statements"] as const)("people search with %s reads", (
     }
   })
 })
+
+it("keeps the client and the session link of the agent that replies", async () => {
+  const { store } = await countedStore()
+  const actor = { id: "claude-code", name: "Claude Code", url: "https://claude.ai/code/session-1", via: "Executor" }
+  const started = await store.createThread(thread("First"))
+  const reply = await store.addMessage(started.id, { ...message("Reply"), actor })
+  expect(reply.messages.at(-1)?.actor).toEqual(actor)
+  expect((await store.getById(started.id))?.messages.at(-1)?.actor).toEqual(actor)
+})

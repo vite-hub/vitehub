@@ -557,6 +557,33 @@ describe("posted messages", () => {
     expect(wrapper.findAll("[data-slot=comment-reply] > [data-slot=avatar-stack]")).toHaveLength(0);
   });
 
+  it("names the client an agent came through after the writer, with a link to its session", () => {
+    const actor = { id: "claude-code", name: "Claude Code", url: "https://claude.ai/code/session-1", via: "Executor" };
+    const wrapper = keep(mount(CommentThread, { global, props: { thread: thread(1, { messages: [message("m1", { actor })] }) } }));
+    const header = wrapper.get("[data-slot=comment-reply-header]");
+    expect(header.findAll(":scope > [data-slot]").map(part => part.attributes("data-slot"))).toEqual(["avatar-stack", "comment-reply-author", "comment-reply-via", "comment-reply-time"]);
+    expect(header.get("[data-slot=comment-reply-author]").text()).toBe("Claude Code (Ana Ruiz)");
+    const link = header.get("[data-slot=comment-reply-via] > a");
+    expect(link.text()).toBe("via Executor");
+    expect(link.attributes("href")).toBe("https://claude.ai/code/session-1");
+  });
+
+  it("shows the client as plain text when the session link is not http or https", () => {
+    const actor = { id: "claude-code", url: "javascript:alert(1)", via: "Executor" };
+    const wrapper = keep(mount(CommentReply, { global, props: { message: message("m1", { actor }) } }));
+    const via = wrapper.get("[data-slot=comment-reply-via]");
+    expect(via.text()).toBe("via Executor");
+    expect(via.find("a").exists()).toBe(false);
+  });
+
+  it("shows the client as plain text in a pin preview even with a session URL", () => {
+    const actor = { id: "claude-code", url: "https://claude.ai/code/session-1", via: "Executor" };
+    const wrapper = keep(mount(CommentThread, { global, props: { preview: true, thread: thread(1, { messages: [message("m1", { actor })] }) } }));
+    const via = wrapper.get("[data-slot=comment-reply-via]");
+    expect(via.text()).toBe("via Executor");
+    expect(via.find("a").exists()).toBe(false);
+  });
+
   it("names files without a link when there is no attachmentUrl", () => {
     const wrapper = keep(mount(CommentReply, { global, props: { message: message("m1", { attachments: ["shots/a.png"] }) } }));
     expect(wrapper.find("[data-slot=comment-reply-images]").exists()).toBe(false);
