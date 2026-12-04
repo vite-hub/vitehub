@@ -438,10 +438,14 @@ function assertAuthDatabasePlacement(options: Expression, body: ObjectExpression
     const unconditional = options.body.body.some(statement => statement.type === "ReturnStatement" && statement.argument && unwrapExpression(statement.argument) === body)
     if (returns !== 1 || !unconditional) throw authDatabasePlacementError()
   }
+  assertAuthDatabaseIdStrategy(readAuthGenerateId(body))
+}
+
+function readAuthGenerateId(body: ObjectExpression | undefined): unknown {
   const advanced = objectLiteral(readObjectPropertyValue(body, "advanced"))
   const database = objectLiteral(readObjectPropertyValue(advanced, "database"))
   const generateId = readObjectPropertyValue(database, "generateId")
-  if (generateId) assertAuthDatabaseIdStrategy(staticValue(generateId))
+  return generateId && staticValue(generateId)
 }
 
 /** Object entries. `key` is empty for spread and computed keys. `value` is undefined for methods and accessors. */
@@ -681,8 +685,9 @@ function readAuthTablesConfig(definition: DefinitionObjectBody): ResolvedAuthVit
     throw authErrorDiagnostics.AUTH_C0052({ message: "`authDatabase()` takes the Database name as one inline string literal, such as `authDatabase(\"content\")`, or no argument for the `default` Database." })
   }
   const additionalFields = readAuthAdditionalFields(body)
-  const schema: AuthSchemaOptions = { ...(plugins.length ? { plugins } : {}), ...(additionalFields ? { additionalFields } : {}) }
-  if (!plugins.length && !additionalFields) return { database: name }
+  const uuidIds = readAuthGenerateId(body) === "uuid"
+  const schema: AuthSchemaOptions = { ...(plugins.length ? { plugins } : {}), ...(additionalFields ? { additionalFields } : {}), ...(uuidIds ? { generateId: "uuid" } : {}) }
+  if (!plugins.length && !additionalFields && !uuidIds) return { database: name }
   // Report a field that a plugin or a core table already has with another type now, not when the schema loads.
   resolveAuthTableSpecs(schema)
   return { database: name, schema }

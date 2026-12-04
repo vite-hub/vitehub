@@ -70,7 +70,7 @@ function main() {
   for (const [directory, files] of groups) {
     const manifest = JSON.parse(readFileSync(join(root, directory, "package.json"), "utf8"))
     for (const name of packageBuilds(manifest.scripts?.test)) runVp(vp, ["run", "--cache", "-t", `${name}#build`], root)
-    runVp(vp, ["test", "run", ...files], join(root, directory))
+    runVp(vp, ["test", "run", "--no-file-parallelism", ...files], join(root, directory))
   }
 }
 
