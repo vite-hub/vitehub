@@ -138,7 +138,7 @@ describe("hubBlob", () => {
       const sibling = createProviderDeploymentOutputGenerationState()
       const catalog = useProviderOutputCatalog(resolvedConfig)
       sibling.capture(context, catalog)
-      // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- SAFETY: hubBlob owns this callable Vite lifecycle hook in the focused test.
+      // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
       ;(plugin.buildStart as unknown as (this: unknown) => void).call(context)
 
       const generation = sibling.get(context)
@@ -158,7 +158,7 @@ describe("hubBlob", () => {
       const resolvedConfig = { build: { outDir: "dist" }, command: "build", nitro: { preset: "vercel" }, plugins: [{ name: "nitro:main" }], root }
       await (plugin.configResolved as (config: unknown) => void | Promise<void>)(resolvedConfig as never)
       const context = { environment: {} }
-      // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- SAFETY: hubBlob owns this callable Vite lifecycle hook in the focused test.
+      // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
       ;(plugin.buildStart as unknown as (this: unknown) => void).call(context)
 
       expect(getProviderRuntimeModule(useProviderOutputCatalog(resolvedConfig), "blob", "vercel")).toBeUndefined()
@@ -1738,7 +1738,6 @@ describe("hubBlob in vite dev", () => {
         configFile: false,
         logLevel: "silent",
         plugins: [
-          // SAFETY: These private keys carry what the `vitehub()` deployment hook resolves for the owner plugin.
           { name: "app-blob-config", config: () => ({ [VITEHUB_FEATURES]: { blob: { remote } }, [VITEHUB_DEPLOYMENT_HOST]: preset }) as UserConfig },
           plugin,
         ],

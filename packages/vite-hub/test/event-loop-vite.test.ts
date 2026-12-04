@@ -7,7 +7,6 @@ import { isIncludedNitroPlugin } from "../src/nitro-plugin.ts"
 import type { Plugin, PluginOption } from "vite"
 
 function pluginNames(plugins: PluginOption[]): string[] {
-  // SAFETY: vitehub() returns concrete plugins, and the included Nitro plugins as one nested list.
   return (plugins.flat() as Plugin[]).filter(plugin => !isIncludedNitroPlugin(plugin)).map(plugin => plugin.name)
 }
 
@@ -21,7 +20,6 @@ describe("event loop warning", () => {
   })
 
   it.each([0, 99, 1.5, Number.NaN, "5000"])("fails the build for afterMs %s", (afterMs) => {
-    // SAFETY: the test passes values a JavaScript config could hold.
     expect(() => renderEventLoopPlugin({ afterMs: afterMs as number })).toThrow(/must be a whole number of milliseconds of 100 or more/)
   })
 

@@ -31,7 +31,6 @@ it("throws chunkParameters() argument errors with their code and fix", () => {
 })
 
 /** A D1 HTTP Database with no Cloudflare credentials in the environment. */
-// SAFETY: The migration plan reads only these fields of a resolved Database config.
 const d1Http = { cloudflare: { binding: "DB", databaseId: "db-uuid", http: true }, dialect: "sqlite", migrationsDir: "migrations", name: "default" } as ResolvedDrizzleDatabaseConfig
 
 it("reports missing D1 HTTP credentials of `vitehub database migrate` with the code of the step", async () => {

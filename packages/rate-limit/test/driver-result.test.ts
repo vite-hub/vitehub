@@ -92,7 +92,6 @@ describe("custom Rate Limit drivers", () => {
   })
 
   it("rejects the old null tuples with a fix that names the Result shape", async () => {
-    // SAFETY: The test sends the tuples that the contract no longer accepts.
     const driver = { capabilities, consume: () => [null, { allowed: true }], name: "legacy", peek: () => [null, { used: 0 }], reset: () => [null] } as never
     const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
     await expect(limiter.consume({ key: "user" })).rejects.toMatchObject({ code: "RATE_LIMIT_R0044", fix: expect.stringContaining("`[undefined, result]`") })

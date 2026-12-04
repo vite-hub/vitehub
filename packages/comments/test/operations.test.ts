@@ -636,7 +636,6 @@ it.each(["admin", "stranger"])("identifies %s through the standalone CLI operati
   const authorize = vi.fn(({ user }: { user: CommentsUser | null }) => user?.role === "admin")
   const identify = vi.fn(({ event }: CommentsIdentifyContext) => event["~standard"].req.headers.get("x-person") === "admin" ? identified : null)
   const comments = defineComments({ identify, authorize })
-  // SAFETY: The libSQL Drizzle database implements the batch contract that ViteHub Databases expose.
   installComments(comments, { database: drizzle({ client }) as unknown as CommentsDatabase })
   const handler = createStandaloneOperationHandler([{ operations: commentsOperations, plugin: "comments" }], "/project")
   // `ip` is the loopback peer address that srvx reports for `vite dev`.
@@ -666,7 +665,6 @@ it("gives authorize the user that identify builds for the request, not the Conso
       return (user as DropUser | null)?.identity?.role === "admin"
     },
   })
-  // SAFETY: The libSQL Drizzle database implements the batch contract that ViteHub Databases expose.
   installComments(comments, { database: drizzle({ client }) as unknown as CommentsDatabase })
   const request = new Request("http://site.test/_vitehub/rpc", { headers: { "x-person": "admin" } })
   const context = { access: { mode: "auth", sections: "all" }, surface: "console", user: { id: "admin", name: "Admin" }, request, event: new H3Event(request) } satisfies OperationContext

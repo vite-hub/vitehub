@@ -11,6 +11,8 @@ import postgres from "postgres"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { createCloudflareD1HttpResolver } from "../../database/src/runtime/d1-http.ts"
+import { createDrizzleSqliteAdapter } from "../../database/src/runtime/drizzle-adapter.ts"
+import { createLibsqlDrizzle } from "../../database/src/runtime/libsql-drizzle.ts"
 import { normalizeKVOptions } from "../src/config.ts"
 import { kvResult } from "../src/errors.ts"
 import { kvTable } from "../src/runtime/database.ts"
@@ -44,7 +46,7 @@ function track(storage: RuntimeStorage): RuntimeStorage {
 const postgresConnectionUrl = Symbol.for("vitehub.database.postgres.connection-url")
 const postgresDatabase = (client: object, url = "postgres://localhost/app") => ({ $client: client, [postgresConnectionUrl]: () => url })
 
-const databaseStores = (count: number, client: () => object, database: (client: object) => object = client => ({ $client: client })) => {
+const databaseStores = <Client extends object>(count: number, client: () => Client, database: (client: Client) => object = client => ({ $client: client })) => {
   const namespace = `test-${randomUUID()}`
   const store: ResolvedKVStoreConfig = { driver: "database", database: "default", namespace }
   return Promise.all(Array.from({ length: count }, async () => {
@@ -70,7 +72,11 @@ const targets: Target[] = [
         const client = createClient({ url })
         cleanups.push(async () => client.close())
         return client
-      })
+      }, client => createDrizzleSqliteAdapter({ name: "default", connection: { url } }, {}, {
+        libsql: { createClient: () => client, drizzle: createLibsqlDrizzle },
+        missingConnection: "a libSQL URL",
+        requireRemoteUrl: false,
+      }))
     },
   },
   {

@@ -392,7 +392,6 @@ describe("createCrabboxRuntime", () => {
     }, {})).rejects.toThrow("Sandbox requirements must be non-empty commands");
     await expect(resolveSandbox({
       runtime: createCrabboxRuntime(),
-      // SAFETY: this deliberately supplies an invalid runtime value to exercise validation.
       requires: [null as never],
       cwd: workspace,
     }, {})).rejects.toThrow("Sandbox requirements must be commands or direct command checks");
@@ -637,7 +636,6 @@ describe("createCrabboxRuntime", () => {
           }
         }
         expect(failure).toBeInstanceOf(Error);
-        // SAFETY: the preceding assertion verifies the captured value is an Error.
         expect((failure as Error).message).toContain("Crabbox state lease was lost");
         await expect(session.destroy?.()).rejects.toThrow("Crabbox state lease was lost");
         const remaining = await readdir(stateRoot);
@@ -1145,7 +1143,6 @@ describe("createCrabboxRuntime", () => {
             cwd: workspace,
       }, {})
       const sessionHost = sandboxProvider(sandbox)
-      // SAFETY: this test configures a failing requirement, so session creation rejects with Error.
       const failure = await sessionHost.createSession().catch((error: unknown) => error as Error) as Error
       expect(failure.message).toContain('Sandbox requirement "GitHub CLI" failed: exit code 1')
       expect(failure.message).toContain("token=[redacted] not logged in")

@@ -117,7 +117,6 @@ describe("Netlify scheduled functions in a Nitro build", () => {
       expect(config).not.toBeNull()
       const nitro = await createNitro({
         ...nitroOptions,
-        // SAFETY: createScheduleNitroConfig() returns Nitro module paths and plugin paths.
         modules: [...config!.modules as NonNullable<NitroConfig["modules"]>, laterWriter],
         plugins: [...config!.plugins as string[], ...nitroOptions.plugins!],
       })
@@ -179,7 +178,6 @@ describe("Netlify scheduled functions in a Nitro build", () => {
       compatibilityDate: "2026-10-01",
       dev: command === "serve",
       logLevel: 0,
-      // SAFETY: createScheduleNitroConfig() returns Nitro module paths.
       modules: config!.modules as NitroConfig["modules"],
       preset,
       rootDir: root,

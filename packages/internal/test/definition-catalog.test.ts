@@ -143,7 +143,6 @@ describe("createRuntimeRegistryContents", () => {
     await mkdir(join(root, ".vitehub", owner), { recursive: true })
     await writeFile(registryFile, contents, "utf8")
     const generated = await import(`${pathToFileURL(registryFile).href}?owner=${owner}`)
-    // SAFETY: The generated fixture above exports this exact registry contract.
     const registry = generated.default as Record<string, () => Promise<{ default: string }>>
     expect(Object.hasOwn(registry, owner)).toBe(true)
     await expect(registry[owner]!()).resolves.toMatchObject({ default: owner })
@@ -167,7 +166,6 @@ describe("writeRuntimeRegistryFiles", () => {
     })
 
     const plugin = await import(pathToFileURL(pluginFile).href)
-    // SAFETY: The plugin above re-exports the generated registry.
     const registry = plugin.default as Record<string, () => Promise<{ default: string }>>
     await expect(registry.welcome!()).resolves.toMatchObject({ default: "welcome" })
   })
@@ -184,7 +182,6 @@ describe("writeRuntimeRegistryFile", () => {
     await writeRuntimeRegistryFile(registryFile, [{ handler, name: "cleanup" }])
 
     const generated = await import(pathToFileURL(registryFile).href)
-    // SAFETY: The generated registry maps each Definition name to its handler import.
     const registry = generated.default as Record<string, () => Promise<{ default: string }>>
     await expect(registry.cleanup!()).resolves.toMatchObject({ default: "cleanup" })
   })

@@ -29,7 +29,6 @@ import { cloudflareRequest } from "./cloudflare-request.ts"
 function hookHandler<T>(hook: unknown): T {
   const handler = hook && typeof hook === "object" && "handler" in hook ? hook.handler : hook
   if (typeof handler !== "function") throw new TypeError("Expected a Vite hook.")
-  // SAFETY: Each test passes the argument subset that the hook reads.
   return handler as T
 }
 
@@ -805,7 +804,6 @@ describe("Vite plugin", () => {
     expect(serverModule).toContain(`from "../../server/env/provider.mjs"`)
     expect(serverModule).toContain(`from "@example/env-provider"`)
 
-    // SAFETY: This test invokes the plugin's Vite load hook with its public string-id contract.
     const virtualModule = await hookHandler<(id: string) => string>(plugin.load)("\0#vitehub/env/server")
     expect(virtualModule).toContain(`from "/D:/shared/provider.mjs"`)
     expect(virtualModule).toContain(`from "/@fs///server/share/provider.mjs"`)
@@ -915,7 +913,6 @@ describe("Vite plugin", () => {
       const configResult = await configHook(userConfig, { command: "serve", mode: "development" })
       await configResolvedHook({
         ...userConfig,
-        // SAFETY: this config hook returns the private state marker consumed by configResolved.
         ...configResult as object,
         logger: { info: vi.fn() },
       })

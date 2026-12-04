@@ -40,7 +40,6 @@ describe("createConnectionsHandler", () => {
       return "user:local" as const;
     });
     const handler = createConnectionsHandler({ actor, runtime: () => createTestRuntime().runtime });
-    // SAFETY: Miniflare implements the Web Request API with its host's Fetch types.
     const response = await handler.fetch(request as unknown as Request);
     expect(response.status).toBe(200);
     expect(actor).toHaveBeenCalledWith(request);
@@ -224,7 +223,6 @@ describe("createConnectionsHandler", () => {
     }
     const handler = createConnectionsHandler({ actor: () => "user:local", runtime: () => test.runtime })
     const response = await handler.fetch(post({ action: "approvals", name: "mail", status: "pending" }))
-    // SAFETY: The local handler serializes the approval list from the real test store.
     const result = await response.json() as { approvals: Array<{ id: string }>, nextCursor: string }
     expect(result.approvals).toHaveLength(100)
     expect(result.nextCursor).toBe("approval-1")
