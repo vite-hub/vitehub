@@ -53,7 +53,8 @@ Room errors happen after the WebSocket opens, so the server closes the connectio
 - Document state and awareness state (who is here, and their cursors) are each at most 8 MiB per room.
 - One peer can own at most 1,024 awareness clients.
 - One process keeps at most 128 active rooms, also when Node instances share rooms.
-- When Node instances share rooms, presence can be late in two cases. A browser that reconnects can miss the people who were already there for up to about 15 s. When the claim message of a browser that moved to another instance arrives late, the other instances can hide that browser until it reconnects, or show its old presence for up to about 30 s.
+- A browser that reconnects can miss the people who were already there for up to about 15 s ([#6257](https://github.com/vite-hub/vitehub/issues/6257)).
+- When Node instances share rooms and the claim message of a browser that moved to another instance arrives late, the other instances can hide that browser until it reconnects, or show its old presence for up to about 30 s.
 
 ## See refusals and failures in logs
 
