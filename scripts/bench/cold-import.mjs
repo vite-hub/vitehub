@@ -3,8 +3,8 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } 
 import { writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
-import { join, relative } from "node:path"
-import { fileURLToPath, pathToFileURL } from "node:url"
+import { join, relative, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 
 import { fingerprint, repoRoot, summarize } from "./lib.mjs"
@@ -44,12 +44,6 @@ process.once("SIGTERM", () => {
 })
 `
 
-function exportTarget(raw) {
-  if (typeof raw === "string") return raw
-  const target = raw.import ?? raw.default ?? raw.node
-  return typeof target === "string" ? target : target?.import ?? target?.default ?? target?.node
-}
-
 function runtimeEntries() {
   return readdirSync(join(repoRoot, "packages"), { withFileTypes: true }).flatMap((dir) => {
     const root = join(repoRoot, "packages", dir.name)
@@ -57,10 +51,9 @@ function runtimeEntries() {
     if (!dir.isDirectory() || !existsSync(manifestPath)) return []
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8"))
     if (manifest.private || manifest.name === "@vite-hub/cli") return []
-    return Object.entries(manifest.exports ?? {}).flatMap(([subpath, raw]) => {
-      const target = exportTarget(raw)
-      if (!target || STATIC_TARGET.test(target) || subpath === "./package.json" || NOT_RUNTIME.test(subpath)) return []
-      return [{ file: join(root, target), packageName: manifest.name, specifier: subpath === "." ? manifest.name : `${manifest.name}${subpath.slice(1)}` }]
+    return Object.keys(manifest.exports ?? {}).flatMap((subpath) => {
+      if (subpath.includes("*") || subpath === "./package.json" || NOT_RUNTIME.test(subpath)) return []
+      return [{ root, packageName: manifest.name, specifier: subpath === "." ? manifest.name : `${manifest.name}${subpath.slice(1)}` }]
     })
   })
 }
@@ -120,16 +113,23 @@ async function countModules(task) {
 }
 
 async function measureEntry(entry, runs) {
-  const args = ["--input-type=module", "-e", importer, pathToFileURL(entry.file).href]
-  const warm = await run(args)
+  const options = { cwd: entry.root }
+  const resolution = await run(["--input-type=module", "-e", "console.log(import.meta.resolve(process.argv[1]))", entry.specifier], options)
+  if (resolution.code !== 0) throw new Error(`Could not resolve ${entry.specifier}:\n${resolution.stderr}`)
+  const file = fileURLToPath(resolution.stdout.trim())
+  if (STATIC_TARGET.test(file)) return undefined
+  if (!existsSync(file)) throw new Error(`${relative(repoRoot, file)} does not exist. Build the packages first: vp run build`)
+
+  const args = ["--input-type=module", "-e", importer, entry.specifier]
+  const warm = await run(args, options)
   if (warm.code !== 0) return { error: warm.stderr.split("\n").find(line => /Error/.test(line))?.trim() ?? `exit ${warm.code}`, specifier: entry.specifier }
   const samples = []
   for (let index = 0; index < runs; index++) {
-    const result = await run(args)
+    const result = await run(args, options)
     if (result.code !== 0) throw new Error(`${entry.specifier} exited with ${result.code} on run ${index + 1}:\n${result.stderr}`)
     samples.push(JSON.parse(result.stdout).ms)
   }
-  return { specifier: entry.specifier, ...summarize(samples), ...await countModules(nodeArgs => run([...nodeArgs, ...args])), samples: samples.map(Math.round) }
+  return { specifier: entry.specifier, ...summarize(samples), ...await countModules(nodeArgs => run([...nodeArgs, ...args], options)), samples: samples.map(Math.round) }
 }
 
 function freePort() {
@@ -204,7 +204,7 @@ async function main(argv) {
   const machine = fingerprint()
   const results = []
   if (values.server) {
-    const result = await measureServer(join(process.cwd(), values.server), values.path, runs)
+    const result = await measureServer(resolve(values.server), values.path, runs)
     console.error(`${result.file} ${result.path} -> ${result.status}  median ${result.median} ms  min ${result.min} ms  p95 ${result.p95} ms  modules ${result.modules}  ${Math.round(result.bytes / 1024)} KB`)
     results.push(result)
   }
@@ -212,13 +212,13 @@ async function main(argv) {
     const packages = values.packages?.split(",")
     const specifiers = values.entries?.split(",")
     const entries = runtimeEntries().filter(entry => specifiers ? specifiers.includes(entry.specifier) : packages ? packages.includes(entry.packageName) : entry.packageName !== "vite-hub")
-    if (entries.length === 0) throw new Error("No runtime entry matches --packages or --entries")
     for (const entry of entries) {
-      if (!existsSync(entry.file)) throw new Error(`${relative(repoRoot, entry.file)} does not exist. Build the packages first: vp run build`)
       const result = await measureEntry(entry, runs)
+      if (!result) continue
       console.error(format(result))
       results.push(result)
     }
+    if (results.length === 0) throw new Error("No runtime entry matches --packages or --entries")
   }
   const json = `${JSON.stringify({ machine: { ...machine, loadavgAfter: fingerprint().loadavg }, results }, null, 2)}\n`
   if (values.out) await writeFile(values.out, json)
