@@ -7,6 +7,9 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 vi.mock("../src/console/runtime/components/console-rail.vue", () => ({
   default: defineComponent({ setup: () => () => h("nav", [h("button", "Agents")]) }),
 }))
+vi.mock("../src/console/runtime/components/console-dashboard-navbar.vue", () => ({
+  default: defineComponent({ setup: (_props, { slots }) => () => h("header", slots.title?.()) }),
+}))
 vi.mock("../src/console/runtime/components/console-toaster.vue", () => ({ default: { render: () => null } }))
 vi.mock("../src/console/runtime/components/console-loading.vue", () => ({ default: { render: () => null } }))
 
@@ -15,9 +18,6 @@ import ConsoleFrame from "../src/console/runtime/components/console-frame.vue"
 import ConsolePageHeader from "../src/console/runtime/components/console-page-header.vue"
 
 const { document } = globalThis as unknown as Pick<Window, "document">
-
-const passthrough = defineComponent({ setup: (_props, { slots }) => () => h("div", slots.default?.()) })
-const navbar = defineComponent({ setup: (_props, { slots }) => () => h("header", slots.title?.()) })
 
 async function mount(page: string | Component) {
   const root = document.createElement("div")
@@ -29,10 +29,6 @@ async function mount(page: string | Component) {
   await router.push("/")
   const app = createApp(App as Component)
   app.use(router)
-  app.component("UApp", passthrough)
-  app.component("UDashboardGroup", passthrough)
-  app.component("UDashboardNavbar", navbar)
-  app.component("UButton", passthrough)
   app.mount(root)
   return { app, link: root.querySelector("a")!, root }
 }
