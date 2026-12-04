@@ -272,6 +272,7 @@ describe("ViteHub CLI config loading", () => {
     }))
 
     await expect(loadViteHubCliConfig(root, "serve", undefined, { loadNuxt, resolveViteConfig })).resolves.toEqual({
+      inputs: [],
       plugins: [{ name: "nuxt-vitehub" }],
       root,
       vitehubConfigResolved: true,
@@ -381,6 +382,7 @@ describe("ViteHub CLI config loading", () => {
     }))
 
     await expect(loadViteHubCliConfig(root, "serve", undefined, { loadNuxt, resolveViteConfig })).resolves.toEqual({
+      inputs: [],
       plugins: [{ name: "nuxt-vitehub" }],
       root: join(root, "app"),
       vitehubConfigResolved: true,
@@ -399,6 +401,7 @@ describe("ViteHub CLI config loading", () => {
     const resolveViteConfig = vi.fn(async config => ({ plugins: [], root: String(config.root) }))
 
     await expect(loadViteHubCliConfig(root, "serve", mode, { loadNuxt, resolveViteConfig })).resolves.toEqual({
+      inputs: [],
       plugins: [],
       root,
       vitehubConfigResolved: true,
