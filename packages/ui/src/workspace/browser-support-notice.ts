@@ -21,10 +21,15 @@ export function detectUnsupportedBrowser(userAgent: string): UnsupportedBrowser 
 export const BrowserSupportNotice = defineComponent({
   name: "BrowserSupportNotice",
   props: {
+    /** The support result, such as `workspace.support.value?.supported`. The notice shows only when it is `false`. */
     supported: { default: undefined, type: Boolean as PropType<boolean | undefined> },
+    /** Pass the support check's reason to distinguish page configuration from browser limitations. */
     reason: { default: undefined, type: String },
+    /** Overrides the browser that the notice names. Detected from the user agent by default. */
     browser: { default: undefined, type: String as PropType<UnsupportedBrowser> },
+    /** What the reader can do instead, when the browser is the cause. Defaults to the text for a tutorial. */
     description: { default: "This tutorial still works as text. To edit and run the code next to each step, open this page in Chrome, Edge, or Firefox on a desktop.", type: String },
+    /** The link that Copy link copies. Defaults to the current page. */
     url: { default: undefined, type: String },
   },
   emits: {

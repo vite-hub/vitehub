@@ -20,11 +20,13 @@ export type GitHubOrgMemberErrorCode =
 const githubErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/auth/diagnostics",
   codes: {
+    // Config error. `checkGitHubOrgMember()` throws it, because the code must change.
     AUTH_GITHUB_ORG_REQUIRED: {
       why: "`checkGitHubOrgMember()` got an empty organization login.",
       fix: "Pass the login of the organization, for example `checkGitHubOrgMember(token, \"acme\")`.",
     },
 
+    // Runtime errors. `checkGitHubOrgMember()` returns them as `[error, undefined]`.
     AUTH_GITHUB_NOT_ORG_MEMBER: {
       why: ({ org }: { org: string }) => `The GitHub user is not an active member of \`${org}\`, or the invitation is still pending.`,
       fix: "Deny access. Invite the user to the organization, or ask them to accept the pending invitation.",

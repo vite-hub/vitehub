@@ -7,6 +7,7 @@ export const presetsErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: 'Babysitter filter.repository.allow lists no "owner/name" repository.',
       fix: 'List repositories as "owner/name", or remove filter.repository.allow so the Babysitter serves every repository that its GitHub App can access.',
     },
+    // Labeller errors. The options of an Agent that extends labeller, or the Agent passed to cleanupLabeller(), caused them.
     PRESETS_LABELLER_ACTIONS_INVALID: {
       why: "[vitehub] Labeller actions must be an object.",
       fix: "Set the Labeller actions option to an object keyed by declared label names, such as { Receipts: { archive: true } }, or leave it out.",
@@ -155,6 +156,7 @@ export const presetsErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "GitHub returned an invalid review comment cursor.",
       fix: "Retry the operation to read the thread again. If the cursor is still missing or repeated, check the GitHub API response before resolving the thread.",
     },
+    // GitHub pull request operation errors. The Babysitter agent's tool input, GitHub, or a concurrent push caused them.
     PRESETS_AUTO_MERGE_HEAD_UNCONFIRMED: {
       why: "GitHub did not confirm the expected pull request head.",
       fix: "Read the pull request again. If its head changed, stop this pass; the Babysitter starts a new pass for the new head.",
@@ -304,6 +306,7 @@ export const presetsErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "Babysitter merge.bypassInheritedChecks must map repositories to check names.",
       fix: "Set merge.bypassInheritedChecks to an object whose keys are owner/name repositories and whose values are arrays of non-empty required check names, such as { 'acme/app': ['ci'] }.",
     },
+    // Babysitter errors. The Babysitter options, the runtime options, the agent's tool input, or GitHub caused them.
     PRESETS_BABYSITTER_AGENT_INVALID: {
       why: "Babysitter runtime requires a configured Babysitter Agent Definition.",
       fix: "Pass the Agent Definition that you made with defineAgent({ extends: babysitter, ... }) as agent to createBabysitterRuntime().",
@@ -400,6 +403,7 @@ export const presetsErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: 'Babysitter repairStackChildren requires merge: "direct": only a direct merge stops a stack child from merging into its parent\'s branch.',
       fix: 'Set merge to "direct" or { strategy: "direct" }, or set repairStackChildren to false.',
     },
+    // Babysitter pass and inbox errors. The agent's tool input, the repair Sandbox, the host data directory, or GitHub caused them.
     PRESETS_BABYSITTER_ADMISSION_CHECK_INVALID: {
       why: "Invalid admission.check result. Expected undefined or { reason, detail, retryAt }.",
       fix: "Return undefined from the Babysitter admission.check function, or a pause object with a non-empty reason string, an optional detail string, and an optional retryAt timestamp in milliseconds.",
@@ -521,6 +525,7 @@ export const presetsErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ startLine, totalLines }: { startLine: number, totalLines: number }) => `startLine ${startLine} is past the log's ${totalLines} lines.`,
       fix: "Pick a startLine from the totalLines of an earlier readCheckLogs result, or pass tailLines to read the end of the log.",
     },
+    // GitHub install and host errors. A pull request's dependency files, the GitHub credentials, or a checkout input caused them.
     PRESETS_CHECKOUT_CLEANUP_FAILED: {
       why: ({ checkout }: { checkout: string }) => `[vitehub] Could not locate disposable checkout for cleanup: ${checkout}`,
       fix: "Check that no other process moves or deletes the checkout directory while a pass runs, then remove the directory that the message names.",

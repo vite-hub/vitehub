@@ -52,8 +52,11 @@ export function keepFocus(root: () => HTMLElement | null, pick: (controls: HTMLE
 export const WorkspaceSteps = defineComponent({
   name: "WorkspaceSteps",
   props: {
+    /** The steps of the lesson, in order. */
     steps: { required: true, type: Array as PropType<readonly WorkspaceStep[]> },
+    /** The current step, from 0. Use `v-model:step`. */
     step: { default: undefined, type: Number },
+    /** A heading over the steps in the menu, such as the name of the lesson. */
     label: { default: undefined, type: String },
   },
   emits: {

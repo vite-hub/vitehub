@@ -42,6 +42,7 @@ export type AuthCallerResult<TRegistry = ViteHub.AuthRegistry> =
 const callerErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/auth/diagnostics",
   codes: {
+    // Runtime error. `requireCaller()` returns it as `[error, undefined]`.
     AUTH_SIGNED_OUT: {
       why: "The request has no Auth Session and no MCP access token.",
       fix: "Answer `401`. A person signs in and sends the session cookie. An MCP client sends `Authorization: Bearer <access token>` from `mcpOAuth()`.",

@@ -31,6 +31,10 @@ describe("diagnostic catalogs", () => {
     expect(code("QUEUE_PROVIDER_FAILED").group).toBe("Runtime errors")
   })
 
+  it("keeps the catalog group when its heading is followed by an explanation", () => {
+    expect(code("PRESETS_CHECKOUT_CLEANUP_FAILED").group).toBe("GitHub install and host errors")
+  })
+
   it("reads the `code(why, fix, docs, action)` helper of the Console catalog", () => {
     expect(code("CONSOLE_SIGNATURE_STALE")).toMatchObject({
       pkg: "vite-hub",

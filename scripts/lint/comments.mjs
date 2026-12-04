@@ -16,7 +16,8 @@ const testFile = /(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\.[cm]?[jt]s
 const fixtureFile = /(?:^|\/)(?:fixtures|__fixtures__)\//
 const maxContractLines = 30
 const branchToken = /^(?:else|\?|:|&&|\|\||\?\?)$/
-const catalogGroup = /^\s*[A-Z][\w -]{2,40}(?:errors?|diagnostics?)\.?\s*$/
+const catalogGroup = /^[A-Z][\w -]{2,40}$/
+const catalogGroupSuffix = /(?:errors?|diagnostics?)$/i
 const diagnosticCode = /^["']?[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+["']?$/
 const jsTypes = /@(?:type|satisfies|typedef|import|template|callback|param|returns?|property|this)\s*\{/
 
@@ -124,6 +125,59 @@ function isExported(node) {
   return false
 }
 
+function isCatalogHeading(comment, sourceCode) {
+  if (comment.type !== "Line") return false
+  const heading = comment.value.split(/\.(?:\s|$)/, 1)[0].trim()
+  if (!catalogGroup.test(heading) || !catalogGroupSuffix.test(heading)) return false
+  const code = sourceCode.getTokenAfter(comment)
+  if (!code || !diagnosticCode.test(code.value)) return false
+  const previous = sourceCode.getTokenBefore(code)
+  const firstLine = sourceCode.getCommentsBefore(code).find(candidate =>
+    candidate.type === "Line" && candidate.loc.start.line !== previous?.loc.end.line)
+  return firstLine?.range[0] === comment.range[0]
+}
+
+function vueApiMembers(program) {
+  const factories = new Set()
+  const namespaces = new Set()
+  for (const statement of program.body) {
+    if (statement.type !== "ImportDeclaration" || statement.source.value !== "vue" || statement.importKind === "type") continue
+    for (const specifier of statement.specifiers) {
+      if (specifier.type === "ImportNamespaceSpecifier") namespaces.add(specifier.local.name)
+      if (specifier.type === "ImportSpecifier" && specifier.importKind !== "type" && specifier.imported.name === "defineComponent") factories.add(specifier.local.name)
+    }
+  }
+  if (!factories.size && !namespaces.size) return []
+
+  const members = []
+  const exports = listedExports(program)
+  function collect(call) {
+    if (call?.type !== "CallExpression") return
+    const { callee } = call
+    const factory = callee.type === "Identifier" && factories.has(callee.name)
+    const member = callee.type === "MemberExpression" && !callee.computed && callee.property.name === "defineComponent"
+      && callee.object.type === "Identifier" && namespaces.has(callee.object.name)
+    if (!factory && !member) return
+    const [options] = call.arguments
+    if (options?.type !== "ObjectExpression") return
+    for (const option of options.properties) {
+      if (option.type !== "Property" || option.computed || option.value.type !== "ObjectExpression") continue
+      const name = option.key.name ?? option.key.value
+      if (name === "props" || name === "emits") members.push(...option.value.properties.filter(property => property.type === "Property"))
+    }
+  }
+
+  for (const statement of program.body) {
+    if (statement.type === "ExportDefaultDeclaration") collect(statement.declaration)
+    const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
+    if (declaration?.type !== "VariableDeclaration") continue
+    for (const binding of declaration.declarations) {
+      if (statement.type === "ExportNamedDeclaration" || exports.has(binding.id.name)) collect(binding.init)
+    }
+  }
+  return members
+}
+
 function potentialDoctorNotes(sourceCode, comments) {
   const notes = new Set()
   let previous
@@ -162,6 +216,10 @@ const noComments = defineRule({
 
     function keepApiDoc(node) {
       if (!publicSource || !isExported(node)) return
+      keepLeadingDoc(node)
+    }
+
+    function keepLeadingDoc(node) {
       const pipe = node.parent?.type === "TSUnionType" ? context.sourceCode.getTokenBefore(node) : undefined
       const doc = context.sourceCode.getCommentsBefore(pipe?.value === "|" ? pipe : node)
         .findLast(comment => !directive.test(comment.value) && !safetyLine.test(comment.value))
@@ -219,6 +277,7 @@ const noComments = defineRule({
       TSNonNullExpression: keepAssertion,
       TSTypeAssertion: keepAssertion,
       "Program:exit"(program) {
+        if (publicSource && !test) vueApiMembers(program).forEach(keepLeadingDoc)
         const comments = context.sourceCode.getAllComments()
         const contract = moduleContract(comments, program)
         const notes = safetyNotes(comments)
@@ -228,7 +287,7 @@ const noComments = defineRule({
           && !catchReasons.has(comment)
           && !apiDocs.has(comment)
           && !directive.test(comment.value)
-          && !(comment.type === "Line" && catalogGroup.test(comment.value) && diagnosticCode.test(context.sourceCode.getTokenAfter(comment)?.value ?? ""))
+          && !isCatalogHeading(comment, context.sourceCode)
           && !(comment.type === "Block" && jsTypes.test(comment.value)))
         const allowed = baseline[file] ?? 0
         if (banned.length <= allowed) return

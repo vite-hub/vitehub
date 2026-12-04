@@ -24,6 +24,7 @@ export const WorkspaceIssues = defineComponent({
   name: "WorkspaceIssues",
   props: {
     issues: { required: true, type: Array as PropType<readonly WorkspaceIssue[]> },
+    /** The text to show when there are no issues. Without it, the list hides. */
     empty: { default: undefined, type: String },
   },
   emits: {

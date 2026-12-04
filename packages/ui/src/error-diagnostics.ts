@@ -9,6 +9,7 @@ export const uiErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   codes: {
     UI_R0001: { ...dynamicError, fix: "Pick the file again. The browser could not read the file that the message names." },
     UI_R0002: { ...dynamicError, fix: "Use the component that the message names as it says: inside its parent, such as `CommentLayer`, `ChoicesInput`, or `MessageScroller`, or with the props that the message names." },
+    // Named errors. Keep these codes in alphabetical order.
     UI_CLIPBOARD_UNAVAILABLE: {
       why: "The clipboard is not available.",
       fix: "Serve the page over HTTPS or from `localhost`, where the browser gives pages the clipboard API.",

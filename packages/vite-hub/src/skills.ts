@@ -6,6 +6,7 @@ import type { Result } from "@vite-hub/runtime"
 const skillErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/development/diagnostics",
   codes: {
+    // Definition errors. `defineSkill()` and `defineSkills()` throw them.
     SKILL_FILE_MISSING: {
       why: ({ root }: { root: string }) => `The skill${root ? ` in ${JSON.stringify(root)}` : ""} has no \`SKILL.md\`.`,
       fix: "Add a `SKILL.md` file with `name` and `description` in its frontmatter.",
@@ -23,6 +24,7 @@ const skillErrors = /*#__PURE__*/ defineErrors({
       fix: "Give each skill a unique `name` in its frontmatter and folder.",
     },
 
+    // Runtime errors. `skillsMcp()` returns them as `[error, undefined]`.
     SKILL_NOT_FOUND: {
       why: ({ uri }: { uri: string }) => `No skill or skill file at ${uri}.`,
       fix: "Read `skills/list` or `resources/list` for the current URIs, or run `vitehub served-skills list` for the names. A skill that the list function leaves out is not readable.",

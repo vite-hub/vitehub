@@ -110,26 +110,48 @@ export const CommentComposer = defineComponent({
   name: "CommentComposer",
   props: {
     modelValue: { default: "", type: String },
+    /** The ids of the people mentioned so far. */
     mentions: { default: () => [], type: Array as PropType<string[]> },
+    /** The attached files. Use `v-model:files` to clear them after a send. Without it the composer keeps its own list. */
     files: { type: Array as PropType<File[]> },
+    /** Who writes. They are not suggested in the mention menu. */
     user: { type: Object as PropType<CommentUser> },
     // SAFETY: Vue's runtime constructor cannot express this string literal union.
     variant: { default: "comment", type: String as PropType<CommentComposerVariant> },
     placeholder: { type: String },
+    /** A send is running. The box keeps its text and cannot send again. */
     busy: { default: false, type: Boolean },
+    /** Why the last send failed. */
     error: { type: String },
+    /** Focus the box when it appears. */
     autofocus: { default: true, type: Boolean },
+    /** Treat a click outside as a close, or as a shake when there is text. Turn it off when the parent decides. */
     guard: { default: true, type: Boolean },
+    /** People whose names the text may hold, such as the authors of a thread. Only mentions of a person whose `@name` is still in the text are sent. */
     people: { default: () => [], type: Array as PropType<CommentUser[]> },
+    /** The ids of the people in the conversation. The mention menu shows them first. */
     participants: { default: () => [], type: Array as PropType<string[]> },
+    /** Finds people for `@mentions`. Defaults to the comments state of the nearest `CommentLayer` or `CommentPanel`, else to `people`. */
     users: { type: Function as PropType<(query: string) => Promise<CommentUser[]>> },
+    /** Paste, drop, or pick files. An edit never has attachments. */
     attachments: { default: true, type: Boolean },
+    /** The file types to take, as the `accept` of a file input, such as `image/*`. */
     accept: { type: String },
+    /** Send files without text. Default: on for a reply, off for a new comment. */
     allowEmpty: { default: undefined, type: Boolean },
+    /**
+     * `box` is a bordered field. `row` is one line with attach, the text and send, for a box that already sits inside a
+     * card, as the reply box of a thread and the box at the bottom of a panel do.
+     */
     // SAFETY: Vue's runtime constructor cannot express this string literal union.
     layout: { default: "box", type: String as PropType<"box" | "row"> },
+    /** `sm` is a compact box for a small card: a shorter field, smaller buttons, and a focus edge without a halo. */
     // SAFETY: Vue's runtime constructor cannot express this string literal union.
     size: { default: "md", type: String as PropType<CommentComposerSize> },
+    /**
+     * `none` is for a parent that is itself the frame, such as a bubble around a one-line box: the field draws no edge
+     * while it has the focus, so the parent shows the focus instead.
+     */
     // SAFETY: Vue's runtime constructor cannot express this string literal union.
     frame: { default: "field", type: String as PropType<CommentComposerFrame> },
   },

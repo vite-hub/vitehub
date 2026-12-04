@@ -45,6 +45,7 @@ const withFix = (fix: string) => ({ ...dynamicError, fix })
 export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/blob/diagnostics",
   codes: {
+    // Operation errors. The CLI, the Console, and Agents call the `blob.*` operations. `runBlobOperation()` gives each code an HTTP status.
     BLOB_DISABLED: {
       why: "Blob is disabled in this runtime.",
       fix: "Set `blob` in `vitehub()` to `true` or to a Blob config. With `@vite-hub/blob` alone, add `hubBlob()` to the Vite plugins and do not pass `false` to it.",
@@ -95,6 +96,7 @@ export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ limit, size }: { limit: number, size: number }) => `The file is ${size} bytes. The blob operations accept at most ${limit} bytes.`,
       fix: "Upload larger files from the application or with the tools of the provider.",
     },
+    // Option errors. `sign()` and `handleUpload()` throw them before they call the provider or read the request.
     BLOB_SIGN_CONTENT_LENGTH_INVALID: {
       why: "`contentLength` of `blob.sign()` must be a non-negative safe integer in bytes.",
       fix: "Pass the exact size of the file in bytes, such as `blob.sign(pathname, { method: \"PUT\", contentLength: file.size, expiresIn: \"15m\" })`, or omit `contentLength`.",
@@ -113,7 +115,7 @@ export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
         ? `\`${path}.${key}\` is not an option of the \`${driver}\` Blob driver.`
         : `\`${path}.${key}\` is not an option of a Blob store without \`driver\`. ViteHub picks the driver from the host and would ignore it.`,
       fix: ({ drivers, driver, key }: { drivers: readonly string[], driver?: string, key: string, path: string }) => drivers.length && !driver
-        ? `Set \`driver\` to ${drivers.map(name => `"${name}"`).join(" or ")}, which reads \`${key}\`. ViteHub renamed some drivers, so run \`npx @vite-hub/codemods driver-key\` when the config had an old driver name.`
+        ? `Set \`driver\` to ${drivers.map(name => `"${name}"`).join(" or ")}, which reads \`${key}\`. ViteHub renamed some drivers, so replace an old driver name with one of these.`
         : drivers.length
           ? `Remove \`${key}\`, or set \`driver\` to ${drivers.map(name => `"${name}"`).join(" or ")}, which reads it.`
           : `Remove \`${key}\`. A Blob store takes \`driver\`, \`remote\`, and the options of its driver. The top-level \`blob\` object also takes \`serve\`, \`images\`, and \`stores\`.`,
@@ -125,7 +127,7 @@ export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
         ? `\`blob.driver\` is ${driver}. ViteHub renamed this driver to "${renamed}", and it does not read ${driver}.`
         : `\`blob.driver\` ${driver} is not a Blob driver.`,
       fix: ({ renamed }: { driver: string, renamed?: string }) => renamed
-        ? `Set \`blob: { driver: "${renamed}" }\`, or run \`npx @vite-hub/codemods driver-key\` to rename it in every config file.`
+        ? `Set \`blob: { driver: "${renamed}" }\`.`
         : "Set `blob.driver` to a supported driver, for example `\"fs\"`, `\"cloudflare\"`, `\"vercel\"`, `\"netlify-blobs\"`, `\"minio\"`, or `\"s3\"`. Check the spelling.",
     },
     BLOB_C0002: withFix("Set `blob.serve.headers` to an object of header names and string values, for example `{ \"Cache-Control\": \"public, max-age=300\" }`."),

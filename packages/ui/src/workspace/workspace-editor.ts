@@ -6,14 +6,18 @@ import type { WorkspaceCursor } from "./workspace-status.ts";
 export const WorkspaceEditor = defineComponent({
   name: "WorkspaceEditor",
   props: {
+    /** The file path. It picks the language. */
     path: { required: true, type: String },
+    /** The file contents. Use `v-model`. */
     modelValue: { default: "", type: String },
     readonly: { default: false, type: Boolean },
+    /** Whether long lines wrap. Use `v-model:wrap`: Alt+Z toggles it, as in VS Code. */
     wrap: { default: false, type: Boolean },
   },
   emits: {
     "update:modelValue": (value: string) => typeof value === "string",
     "update:wrap": (wrap: boolean) => typeof wrap === "boolean",
+    /** The cursor moved. Give it to `WorkspaceStatus`. */
     cursor: (cursor: WorkspaceCursor) => typeof cursor.line === "number",
   },
   setup(props, { emit, expose }) {

@@ -138,9 +138,15 @@ export const WorkspaceShell = defineComponent({
   name: "WorkspaceShell",
   props: {
     layout: { default: "side", type: String as PropType<WorkspaceLayout> },
+    /** The visible tab. Use `v-model:tab`. */
     tab: { default: undefined, type: String as PropType<WorkspaceTab> },
+    /**
+     * The tabs of the output, in order. Defaults to Preview, Terminal, and Connect, for the slots that are set.
+     */
     tabs: { default: undefined, type: Array as PropType<readonly WorkspaceTabItem[]> },
+    /** The localStorage key for split sizes. `false` keeps them in memory. Defaults to one key per layout. */
     storageKey: { default: undefined, type: [String, Boolean] as PropType<string | false> },
+    /** The accessible name of the workspace region. */
     label: { default: "Workspace", type: String },
     covered: { default: false, type: Boolean },
   },

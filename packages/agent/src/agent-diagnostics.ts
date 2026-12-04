@@ -4057,6 +4057,7 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: ({ name }: { name: string }) => `[vitehub:agent] Tool "${name}" failed with a retryable policy decision.`,
       fix: "Retry the tool when its policy permits execution. Do not bypass the policy.",
     },
+    // Named errors. Keep these codes in alphabetical order.
     AGENT_BROWSER_CACHE_UNTRUSTED: {
       why: ({ path }: { path: string | undefined }) => path === undefined
         ? "[vitehub] Managed browser cache ownership cannot be verified on this host."
@@ -4939,7 +4940,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_WEBHOOK_OPTION_RENAMED: {
       why: ({ registration, from, to }: { registration: string, from: string, to: string }) => `[vitehub] Webhook registration "${registration}" sets ${from}, which is now ${to}.`,
-      fix: "Use the names of Webhooks and Channels: `secret` names the server variable that holds the secret, and `signature` is `\"bearer\"`, `\"github\"`, `\"stripe\"`, `{ type: \"hmac-sha256\" }`, `{ type: \"stripe\", tolerance: \"5m\" }`, or `{ verify }`. `vitehub migrate` renames them.",
+      fix: "Use the names of Webhooks and Channels: `secret` names the server variable that holds the secret, and `signature` is `\"bearer\"`, `\"github\"`, `\"stripe\"`, `{ type: \"hmac-sha256\" }`, `{ type: \"stripe\", tolerance: \"5m\" }`, or `{ verify }`.",
     },
     AGENT_WEBHOOK_REHYDRATION_CHANGED: {
       why: ({ kind, resolved, expected }: { kind: "Agent" | "task", resolved: string, expected: string }) => `[vitehub] Persisted webhook delivery resolved ${kind} "${resolved}" instead of "${expected}".`,
@@ -4975,6 +4976,7 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: "Unable to initialize workspace Git repository",
       fix: "Check that `git` is installed in the Workspace runtime and that the Workspace root can be written.",
     },
+    // Channel and Invocation errors. They replace AGENT_R0930, AGENT_R0931, AGENT_R0940, AGENT_R0946, and AGENT_R1025, one code for each cause. Keep these codes in alphabetical order.
     AGENT_CHANNEL_HISTORY_INVALID: {
       why: ({ kind, detail }: { kind: string, detail: string }) => `[vitehub] channelAdapter("${kind}", { history }) ${detail}`,
       fix: "Pass `history` in `channelAdapter(kind, { history })` as `{ collection, key }` with a Collection from `defineCollection()`, and set `history.trigger` to a trigger of the Channel when it has more than one.",

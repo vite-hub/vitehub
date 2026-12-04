@@ -81,9 +81,13 @@ export const WorkspaceBootStatus = defineComponent({
     online: { default: true, type: Boolean },
   },
   emits: {
+    /** Boot again after `failure.kind` is `boot`. */
     retry: () => true,
+    /** Run the install again after `failure.kind` is `install`. */
     "retry-install": () => true,
+    /** Start the dev server again after `failure.kind` is `server`. */
     restart: () => true,
+    /** Show the terminal output. */
     "show-output": () => true,
   },
   setup(props, { emit }) {

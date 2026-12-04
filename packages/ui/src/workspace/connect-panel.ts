@@ -56,6 +56,7 @@ export const ConnectProviderRow = defineComponent({
   props: {
     provider: { required: true, type: Object as PropType<ConnectProvider> },
     state: { default: undefined, type: Object as PropType<ConnectProviderState> },
+    /** Where the reader learns to deploy a relay. */
     relayUrl: { default: undefined, type: String },
   },
   emits: {
@@ -177,8 +178,10 @@ export const ConnectPanel = defineComponent({
   name: "ConnectPanel",
   props: {
     connect: { required: true, type: Object as PropType<Connect> },
+    /** The state of each provider. A provider without state is `idle`, or `needs-relay` when it needs one. */
     states: { default: () => ({}), type: Object as PropType<Partial<Record<ConnectProviderName, ConnectProviderState>>> },
     relayUrl: { default: undefined, type: String },
+    /** The text when `connect` has no providers. */
     empty: { default: "No accounts needed.", type: String },
   },
   emits: {

@@ -31,6 +31,7 @@ const hoverIntentDelay = 200;
 export const PrimitiveRail = defineComponent({
   name: "PrimitiveRail",
   props: {
+    /** Accessible name of the navigation landmark. */
     label: { required: true, type: String },
   },
   // SAFETY: Vue uses Object as its runtime slots marker. Each slot receives the shared expanded boolean.
@@ -166,12 +167,14 @@ export const PrimitiveRailItem = defineComponent({
       // SAFETY: Vue's runtime constructors are paired with the element name or component union.
       type: [String, Object, Function] as PropType<string | Component>,
     },
+    /** Marks the item as the current page with `aria-current="page"`. */
     current: Boolean,
     icon: {
       required: false,
       // SAFETY: Vue's runtime String constructor is paired with the closed icon name union.
       type: String as PropType<PrimitiveIconName>,
     },
+    /** Visible label and accessible name. The label shows when the rail expands. */
     label: { required: true, type: String },
   },
   setup(props, { slots }) {

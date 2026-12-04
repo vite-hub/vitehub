@@ -207,6 +207,7 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Set `previews: true` in `defineContent()`, with one `github()` Source, so the app serves `/pr/<number>/<path>`.",
       why: () => "[vitehub] content.sources.previewLinks() needs defineContent({ previews: true }): without it, the app serves no /pr/<number> URLs.",
     },
+    // Named errors. Keep these codes in alphabetical order.
     CONTENT_ACCESS_INVALID: {
       fix: "Set `defineContent({ access: \"public\" })` to serve Content to everyone, or remove `access`.",
       why: ({ access }: { access: unknown }) => `[vitehub] defineContent({ access }) must be "public" when it is set, received ${JSON.stringify(access)}.`,

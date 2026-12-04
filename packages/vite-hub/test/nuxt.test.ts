@@ -382,12 +382,12 @@ describe("ViteHub Nuxt integration", () => {
   it.each([
     ["the vitehub key", { vitehub: { preset: "cloudflare" } }, {}],
     ["inline options", {}, { preset: "cloudflare" }],
-  ])("fails on the renamed preset option in %s", async (_, config, inline) => {
+  ])("fails on the unknown preset option in %s", async (_, config, inline) => {
     const application = createNuxt(false)
     Object.assign(application.nuxt.options, config)
     await expect(viteHubNuxtModule(inline as Parameters<typeof viteHubNuxtModule>[0], application.nuxt)).rejects.toMatchObject({
-      code: "VITE_HUB_B0024",
-      message: expect.stringContaining("`preset` in the `vitehub` options of nuxt.config.ts is no longer a ViteHub option."),
+      code: "VITE_HUB_UNKNOWN_OPTION",
+      message: expect.stringContaining("`preset` in the `vitehub` options of nuxt.config.ts is not a ViteHub option."),
     })
     expect(mocks.vitehub).not.toHaveBeenCalled()
   })
@@ -5234,6 +5234,19 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await expect(viteHubNuxtModule(inline, nuxt)).rejects.toMatchObject({
       code: "VITE_HUB_INVALID_OPTION",
       message: expect.stringContaining("must be `false` or an object of options"),
+    })
+  })
+
+  it.each([
+    ["observability.logs", { observability: { logs: false } }],
+    ["logs.evlog", { logs: { evlog: { enabled: false } } }],
+    ["cloudflare.secretsFile", { cloudflare: { vars: true, secretsFile: ".env" } }],
+  ])("rejects the nested option `%s` in Nuxt config", async (key, vitehub) => {
+    const { nuxt } = createNuxt()
+    Object.assign(nuxt.options, { vitehub })
+    await expect(viteHubNuxtModule({ host: "node" }, nuxt)).rejects.toMatchObject({
+      code: "VITE_HUB_UNKNOWN_OPTION",
+      message: expect.stringContaining(`\`${key}\` in the \`vitehub\` options of nuxt.config.ts is not a ViteHub option.`),
     })
   })
 

@@ -3,6 +3,7 @@ import { type Diagnostic, defineDiagnostics } from "nostics"
 const uiDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/agents/diagnostics",
   codes: {
+    // Configuration errors. `defineCatalogEntry()`, `defineCatalog()`, and `checkSpecForm()` throw them.
     AGENT_UI_ENTRY_DUPLICATE: {
       why: ({ entry }: { entry: string }) => `The catalog has two entries named ${entry}.`,
       fix: "Give each entry its own name. To replace a built-in entry, leave the built-in one out of the list that you pass to `defineCatalog()`.",
@@ -19,6 +20,7 @@ const uiDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ entry }: { entry: string }) => `The props schema of ${entry} returned a Promise. Spec validation is synchronous.`,
       fix: "Use a props schema without async refinements or transforms.",
     },
+    // Runtime errors. `validateSpec()` and `specFromText()` return them. Each one goes back to the Agent that wrote the spec.
     AGENT_UI_ACTION_UNKNOWN: {
       why: ({ action, known }: { action: string, known: string }) => `The spec binds the action "${action}". Use one of: ${known}.`,
       fix: "Send an event to the Agent with `{ \"action\": \"event\", \"params\": { \"name\": \"<name>\", \"context\": {} } }`.",

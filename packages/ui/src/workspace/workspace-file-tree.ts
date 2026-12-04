@@ -20,7 +20,9 @@ export const WorkspaceFileTree = defineComponent({
   name: "WorkspaceFileTree",
   props: {
     paths: { required: true, type: Array as PropType<readonly string[]> },
+    /** Paths that differ from the original files, such as `workspace.modified`. A list or a set. */
     edited: { default: () => [], type: [Array, Set] as PropType<readonly string[] | ReadonlySet<string>> },
+    /** The open file. Use `v-model:selected`. */
     selected: { default: undefined, type: String },
     label: { default: "Project files", type: String },
   },

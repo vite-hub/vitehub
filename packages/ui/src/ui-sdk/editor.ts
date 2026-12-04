@@ -95,6 +95,7 @@ export const UEditorToolbar = defineComponent({
     items: { default: () => [], type: Array as PropType<EditorToolbarItem[] | EditorToolbarItem[][]> },
     layout: { default: "fixed", type: String as PropType<"bubble" | "fixed"> },
     size: { default: "sm", type: String },
+    /** For the `bubble` layout, as Tiptap's `BubbleMenu` takes them. */
     appendTo: { default: undefined, type: [Object, Function] as PropType<HTMLElement | (() => HTMLElement)> },
     getReferencedVirtualElement: { default: undefined, type: Function as PropType<() => { getBoundingClientRect: () => DOMRect } | null> },
     options: { default: undefined, type: Object as PropType<Record<string, unknown>> },

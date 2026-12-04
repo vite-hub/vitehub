@@ -4,6 +4,7 @@ import { defineComponent, h } from "vue";
 export const WorkspaceTask = defineComponent({
   name: "WorkspaceTask",
   props: {
+    /** The heading of the box. */
     title: { default: "Try it", type: String },
   },
   setup(props, { slots }) {

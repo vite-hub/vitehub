@@ -37,10 +37,12 @@ function terminalTheme(element: HTMLElement) {
 export const WorkspaceTerminal = defineComponent({
   name: "WorkspaceTerminal",
   props: {
+    /** Output chunks in order. An `offset` preserves incremental writes when old chunks are evicted. Ordinary arrays clear the terminal when replaced. */
     output: { default: () => [], type: Array as PropType<WorkspaceTerminalOutput> },
     label: { default: "Terminal output", type: String },
   },
   emits: {
+    /** Keys that the reader types, for the stdin of a process. */
     input: (data: string) => typeof data === "string",
   },
   setup(props, { emit, expose }) {

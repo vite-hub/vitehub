@@ -1,5 +1,5 @@
 import type { CommentDelivery, CommentMessage, CommentThread as CommentThreadModel, CommentUser } from "@vite-hub/comments/client";
-import { type Component, computed, defineComponent, h, inject, nextTick, type PropType, provide, ref, type Ref, type SlotsType, type VNode } from "vue";
+import { type Component, computed, defineComponent, h, inject, nextTick, type PropType, provide, ref, type Ref, shallowRef, type SlotsType, type VNode } from "vue";
 import { RollNumber } from "./motion.ts";
 import {
   commentThreadPortals,
@@ -144,17 +144,27 @@ export const CommentReply = defineComponent({
   name: "CommentReply",
   props: {
     message: { required: true, type: Object as PropType<CommentMessage> },
+    /** The signed-in user. A mention of them looks different. Defaults to the user of the comments state. */
     user: { type: Object as PropType<CommentUser> },
+    /** The signed-in user may edit this message. */
     editable: { default: false, type: Boolean },
+    /** The signed-in user may delete this message. Defaults to `editable`. */
     deletable: { default: undefined, type: Boolean },
+    /** The message, and its author, show in one line without actions. */
     compact: { default: false, type: Boolean },
+    /** Deleting asks first. Deleting the first message of a thread deletes the whole thread, so a thread sets it there. */
     confirmDelete: { default: false, type: Boolean },
+    /** `sm` sets 14px text and shows Edit and Delete over the end of the name's row. The edit box gets the same size. */
     // SAFETY: Vue's runtime constructor cannot express this string literal union.
     size: { default: "md", type: String as PropType<CommentComposerSize> },
+    /** People whose `@name` the message may hold, so an edit keeps their mentions and the body marks them. */
     people: { default: () => [], type: Array as PropType<CommentUser[]> },
     users: { type: Function as PropType<(query: string) => Promise<CommentUser[]>> },
+    /** Gives the URL of an attachment key. With it, image attachments show as thumbnails. */
     attachmentUrl: { type: Function as PropType<CommentAttachmentUrl> },
+    /** Saves an edit. Gets `(messageId, body, mentions)`. */
     onEdit: { type: Function as PropType<(messageId: string, body: string, mentions: string[]) => Done> },
+    /** Deletes the message. Gets `(messageId)`. */
     onDelete: { type: Function as PropType<(messageId: string) => Done> },
   },
   // SAFETY: Vue uses Object as its runtime slots marker.
@@ -333,34 +343,69 @@ const resolvedMarker = (thread: CommentThreadModel) =>
 
 export { messagesSinceResolved } from "../../registry/comments/status.ts";
 
+function draftModel<T>(bound: () => T | undefined, start: T, update: (value: T) => void) {
+  const local = shallowRef(start);
+  return computed({
+    get: () => bound() ?? local.value,
+    set: (value: T) => {
+      local.value = value;
+      update(value);
+    },
+  });
+}
+
 export const CommentThread = defineComponent({
   name: "CommentThread",
   props: {
     thread: { required: true, type: Object as PropType<CommentThreadModel> },
+    /** The signed-in user. Their messages can be edited and deleted. */
     user: { type: Object as PropType<CommentUser> },
+    /** A read-only card for hovering a pin. */
     preview: { default: false, type: Boolean },
+    /** Keep the full thread readable without reply, edit, delete, or status controls. */
     readOnly: { default: false, type: Boolean },
+    /** What the signed-in user may do: reply, resolve, edit, or delete. Defaults to the `can` of the comments state. */
     can: { type: Function as PropType<CommentCan> },
+    /** Show a reply as being sent, on top of the thread's own tracking. */
     busy: { default: false, type: Boolean },
+    /** An error to show, on top of the ones from the handlers. */
     error: { type: String },
+    /** The thread is no longer on the page, so no pin shows where it was. */
     detached: { default: false, type: Boolean },
+    /** People that messages may mention, on top of the authors of the thread. Their mentions show as chips. */
     people: { default: () => [], type: Array as PropType<CommentUser[]> },
+    /** Finds people for `@mentions`. Defaults to the comments state, searching the people who may be mentioned in this thread. */
     users: { type: Function as PropType<(query: string) => Promise<CommentUser[]>> },
+    /** The reply box takes files. `onReply` gets them. */
     attachments: { default: true, type: Boolean },
+    /** The file types that the reply box takes, such as `image/*`. */
     accept: { type: String },
+    /** Gives the URL of an attachment key. With it, image attachments show as thumbnails. */
     attachmentUrl: { type: Function as PropType<CommentAttachmentUrl> },
+    /** `"back"` shows a Back button at the start of the header instead of Close, for a thread inside a list. Both emit `close`. */
     // SAFETY: Vue's runtime constructor cannot express this string literal union.
     navigation: { default: "close", type: String as PropType<"close" | "back"> },
+    /** A click outside the thread closes it. Turn it off when the thread is part of a panel. */
     dismissible: { default: true, type: Boolean },
+    /** `sm` is a compact thread for a small floating card: 14px text, tighter rows, and a compact reply box. */
     // SAFETY: Vue's runtime constructor cannot express this string literal union.
     size: { default: "md", type: String as PropType<CommentComposerSize> },
+    reply: { type: String },
+    defaultReply: { default: "", type: String },
+    mentions: { type: Array as PropType<string[]> },
+    defaultMentions: { default: () => [], type: Array as PropType<string[]> },
+    files: { type: Array as PropType<File[]> },
+    defaultFiles: { default: () => [], type: Array as PropType<File[]> },
+    /** Sends a reply. Gets `(body, mentions, files)`. */
     onReply: { type: Function as PropType<(body: string, mentions: string[], files: File[]) => Done> },
+    /** Saves an edited message. Gets `(messageId, body, mentions)`. */
     onEdit: { type: Function as PropType<(messageId: string, body: string, mentions: string[]) => Done> },
+    /** Deletes a message. Gets `(messageId)`. Deleting the first message deletes the thread. */
     onDelete: { type: Function as PropType<(messageId: string) => Done> },
     onResolve: { type: Function as PropType<() => Done> },
     onReopen: { type: Function as PropType<() => Done> },
   },
-  emits: ["close"],
+  emits: ["close", "update:reply", "update:mentions", "update:files"],
   // SAFETY: Vue uses Object as its runtime slots marker.
   slots: Object as SlotsType<CommentThreadSlots>,
   setup(props, { emit, expose, slots }) {
@@ -368,9 +413,9 @@ export const CommentThread = defineComponent({
     const icons = useViteHubUIIcons();
     const comments = injectComments();
     const root = ref<HTMLElement | null>(null);
-    const reply = ref("");
-    const mentions = ref<string[]>([]);
-    const files = ref<File[]>([]);
+    const reply = draftModel(() => props.reply, props.defaultReply, (value) => emit("update:reply", value));
+    const mentions = draftModel(() => props.mentions, props.defaultMentions, (value) => emit("update:mentions", value));
+    const files = draftModel(() => props.files, props.defaultFiles, (value) => emit("update:files", value));
     const sending = ref(false);
     const failure = ref<string | undefined>();
     const composer = ref<{ focus: () => void } | null>(null);
@@ -410,9 +455,19 @@ export const CommentThread = defineComponent({
       const submitted = reply.value;
       const submittedMentions = mentions.value;
       const submittedFiles = files.value;
+      const mentionSnapshot = [...submittedMentions];
+      const fileSnapshot = [...submittedFiles];
       try {
         await props.onReply(submit.body, [...submit.mentions], [...submit.files]);
-        if (reply.value === submitted && mentions.value === submittedMentions && files.value === submittedFiles) {
+        if (
+          reply.value === submitted &&
+          mentions.value === submittedMentions &&
+          files.value === submittedFiles &&
+          submittedMentions.length === mentionSnapshot.length &&
+          mentionSnapshot.every((id, index) => id === submittedMentions[index]) &&
+          submittedFiles.length === fileSnapshot.length &&
+          fileSnapshot.every((file, index) => file === submittedFiles[index])
+        ) {
           reply.value = "";
           mentions.value = [];
           files.value = [];

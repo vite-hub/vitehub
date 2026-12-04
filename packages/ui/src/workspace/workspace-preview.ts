@@ -110,9 +110,12 @@ function storedDevice(): WorkspacePreviewDevice {
 export const WorkspacePreview = defineComponent({
   name: "WorkspacePreview",
   props: {
+    /** The preview URL, such as `workspace.previewUrl`. Unset until the dev server is ready. */
     url: { default: undefined, type: String },
+    /** The path that the frame opens. Use `v-model:path`. */
     path: { default: "/", type: String },
     title: { default: "App preview", type: String },
+    /** The width of the page. Use `v-model:device`. Defaults to the last width that the reader picked. */
     device: { default: undefined, type: String as PropType<WorkspacePreviewDevice> },
   },
   emits: {

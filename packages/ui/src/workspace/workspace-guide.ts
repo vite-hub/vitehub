@@ -10,8 +10,11 @@ import { keepFocus, useStepModel, type WorkspaceStep } from "./workspace-steps.t
 export const WorkspaceGuide = defineComponent({
   name: "WorkspaceGuide",
   props: {
+    /** The steps of the lesson, in order. The guide shows the title of the current one. */
     steps: { default: () => [], type: Array as PropType<readonly WorkspaceStep[]> },
+    /** The current step, from 0. Use `v-model:step`. */
     step: { default: undefined, type: Number },
+    /** The title over the text. Defaults to the title of the current step. */
     title: { default: undefined, type: String },
   },
   emits: {

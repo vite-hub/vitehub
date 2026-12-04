@@ -23,6 +23,7 @@ export function provideWorkspaceFileOpener(opener: WorkspaceFileOpener): void {
 export const WorkspaceFileLink = defineComponent({
   name: "WorkspaceFileLink",
   props: {
+    /** The path of the file in the workspace, such as `src/app.vue`. */
     path: { required: true, type: String },
   },
   emits: {

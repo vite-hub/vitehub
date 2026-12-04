@@ -247,7 +247,11 @@ export interface QueueJob<TPayload = unknown> {
   /** Delivery metadata of the provider, when it gives some. */
   metadata?: unknown
   payload: TPayload
-  /** Aborts when ViteHub enforces the attempt's `timeout`. A host can stop the attempt first. Pass it to `fetch()` and other calls. */
+  /**
+   * Aborts when ViteHub enforces the attempt's `timeout` (`QUEUE_JOB_TIMEOUT`), or when the postgres provider finds that
+   * another worker took the job's claim (`QUEUE_CLAIM_LOST`). A host can stop the attempt first. Pass it to `fetch()`
+   * and other calls.
+   */
   signal: AbortSignal
 }
 

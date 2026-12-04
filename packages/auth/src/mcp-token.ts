@@ -13,11 +13,13 @@ import type { Result, ResultError } from "@vite-hub/runtime"
 const mcpErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/auth/diagnostics",
   codes: {
+    // Config errors. They throw because the Auth must change.
     AUTH_MCP_OAUTH_MISSING: {
       why: "The Auth has no MCP OAuth: its plugins do not include `jwt()` and `oauthProvider()` with `resources`.",
       fix: "Add `...mcpOAuth({ resource, loginPage })` from `vite-hub/auth/mcp` to the `plugins` of `defineAuth()`.",
     },
 
+    // Runtime errors. `verifyMcpRequest()` and `deleteUnusedMcpClients()` return them as `[error, undefined]`.
     AUTH_MCP_TOKEN_MISSING: {
       why: "The request has no `Authorization: Bearer` access token.",
       fix: "Answer `401` with `WWW-Authenticate: Bearer resource_metadata=\"…\"`, so the MCP client starts the OAuth flow.",

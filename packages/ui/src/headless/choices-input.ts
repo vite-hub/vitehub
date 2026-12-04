@@ -73,6 +73,7 @@ function usePart(tag: string) {
 export const ChoicesInput = defineComponent({
   name: "ChoicesInput",
   props: {
+    /** The object that `useChoices()` returns. */
     choices: { required: true, type: Object as PropType<ChoicesInputSource> },
   },
   slots: Object as SlotsType<{ default?: (scope: { state: ChoicesInputState }) => VNodeChild; render?: RenderSlot }>,
@@ -87,6 +88,7 @@ export const ChoicesInputField = defineComponent({
   name: "ChoicesInputField",
   inheritAttrs: false,
   props: {
+    /** The accessible name of the input. Default `"Search"`. */
     label: { default: "Search", type: String },
   },
   slots: Object as SlotsType<{ render?: RenderSlot }>,
@@ -144,6 +146,7 @@ export const ChoicesInputField = defineComponent({
 export const ChoicesInputClear = defineComponent({
   name: "ChoicesInputClear",
   props: {
+    /** The accessible name of the button. Default `"Clear"`. */
     label: { default: "Clear", type: String },
   },
   slots: Object as SlotsType<{ default?: () => VNodeChild; render?: RenderSlot }>,

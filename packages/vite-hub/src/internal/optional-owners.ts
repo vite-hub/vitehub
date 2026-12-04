@@ -23,7 +23,6 @@ export type OptionalOwnerPackage
     | "@vite-hub/browser"
     | "@vite-hub/channels"
     | "@vite-hub/cms"
-    | "@vite-hub/codemods"
     | "@vite-hub/comments"
     | "@vite-hub/connections"
     | "@vite-hub/content"
@@ -80,7 +79,6 @@ export const optionalFeaturePackages = {
   "kv": features.kv.packages,
   "markdown-template": ["@vite-hub/markdown-template"],
   "mcp": features.mcp.packages,
-  "migrate": ["@vite-hub/codemods"],
   "presets": ["@vite-hub/presets", "@vite-hub/agent"],
   "queue": features.queue.packages,
   "rateLimit": features.rateLimit.packages,

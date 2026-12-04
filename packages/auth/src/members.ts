@@ -28,6 +28,7 @@ export type MemberEntry =
 const memberErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/auth/diagnostics",
   codes: {
+    // Config errors. Auth throws them when it reads `VITEHUB_MEMBERS`, so every request fails until the host is fixed.
     AUTH_MEMBERS_ENTRY_INVALID: {
       why: ({ entry, reason }: { entry: string, reason: string }) => `\`VITEHUB_MEMBERS\` has the entry \`${entry}\`. ${reason}`,
       fix: "Separate the entries with commas. Write each entry as `github:<account id>`, `<email>`, `@<email domain>`, or `github-org:<organization login>`, for example `VITEHUB_MEMBERS=github:22072217,ada@example.com,@acme.com,github-org:acme`. Run `gh api users/<login> --jq .id` to get a GitHub account id.",
@@ -37,6 +38,7 @@ const memberErrors = /*#__PURE__*/ defineErrors({
       fix: "Set `database: authDatabase()` with `import { authDatabase } from 'vite-hub/auth/database'`, or return another Better Auth adapter. Or unset `VITEHUB_MEMBERS`.",
     },
 
+    // Runtime error. A refused sign-up or sign-in answers `403` with this code. An OAuth sign-in redirects with `?error=AUTH_NOT_MEMBER`.
     AUTH_NOT_MEMBER: {
       why: "`VITEHUB_MEMBERS` does not list this account, its verified email, its email domain, or a GitHub organization that it is an active member of.",
       fix: "Add the person to `VITEHUB_MEMBERS` on the host, for example `github:22072217` or `ada@example.com`, and ask them to sign in again. An email or domain entry matches only an email that the sign-in provider verified.",

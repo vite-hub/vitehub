@@ -1,58 +1,25 @@
 import { mkdtemp, rm } from "node:fs/promises"
+
 import { tmpdir } from "node:os"
+
 import { join } from "node:path"
 
 import { afterEach, expect, it } from "vitest"
 
-import { agentDiagnostics } from "../src/agent-diagnostics.ts"
 import { installChannelsConsoleHost } from "../src/channels-console-host.ts"
+
 import { agentHttpError, toHttpErrorResponse } from "../src/http-error.ts"
+
 import { runConversationsExportCli } from "../src/internal/conversations-cli.ts"
+
 import { agentChannelOperations } from "../src/operations.ts"
 
 import type { OperationContext } from "@vite-hub/internal/operations"
-
-const codes = [
-  "AGENT_CONVERSATIONS_EXPORT_ARGUMENTS_INVALID",
-  "AGENT_CONVERSATIONS_EXPORT_DEV_SERVER_MISSING",
-  "AGENT_CONVERSATIONS_EXPORT_PATH_UNSAFE",
-  "AGENT_CONVERSATIONS_EXPORT_OUTPUT_EXISTS",
-  "AGENT_GMAIL_CERTIFICATES_FAILED",
-  "AGENT_GMAIL_REQUEST_FAILED",
-  "AGENT_GMAIL_TOKEN_REFRESH_FAILED",
-  "AGENT_INVOCATION_CLAIM_CONFLICT",
-  "AGENT_INVOCATION_ID_AMBIGUOUS",
-  "AGENT_CHANNELS_ADAPTER_MISSING",
-  "AGENT_CHANNELS_CURSOR_INVALID",
-  "AGENT_CHANNELS_EXPORT_TOO_LARGE",
-  "AGENT_CHANNELS_FORBIDDEN",
-  "AGENT_CHANNELS_HOST_UNAVAILABLE",
-  "AGENT_CHANNELS_NOT_FOUND",
-  "AGENT_CHANNELS_NO_CONVERSATIONS",
-  "AGENT_CHANNELS_NO_STATUS",
-  "AGENT_CHANNELS_PROVIDER_FAILED",
-  "AGENT_CHANNELS_THREAD_UNKNOWN",
-] as const
-
-const params = { agent: "a", channel: "c", detail: "d", directory: "/tmp/out", method: "GET", need: "all", path: "p", archive: "history", read: "host", problem: "missing", root: "/app", rootDir: "/app", status: 500, thread: "t" } as const
 
 const directories: string[] = []
 afterEach(async () => {
   for (const directory of directories.splice(0)) await rm(directory, { force: true, recursive: true })
   Reflect.deleteProperty(globalThis, Symbol.for("vitehub.agent.channels-console"))
-})
-
-it("gives each code that replaces an Agent error class a fix and its own docs page", () => {
-  for (const code of codes) {
-    const error = code === "AGENT_CHANNELS_FORBIDDEN"
-      ? agentDiagnostics.AGENT_CHANNELS_FORBIDDEN({ problem: "conversations" })
-      : code === "AGENT_CHANNELS_NOT_FOUND"
-        ? agentDiagnostics.AGENT_CHANNELS_NOT_FOUND({ agent: "a", problem: "agent" })
-        : (agentDiagnostics[code] as (input: typeof params) => Error & { fix?: string, docs?: string })(params)
-    expect(error.message, code).toMatch(/\S/)
-    expect(error.fix, code).toMatch(/\S/)
-    expect(error.docs, code).toBe(`https://vitehub.dev/docs/agents/diagnostics/${code.toLowerCase()}`)
-  }
 })
 
 it("prints the fix of a bad conversations export command", async () => {

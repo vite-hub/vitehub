@@ -95,6 +95,7 @@ export const internalErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     INTERNAL_R0009: { ...dynamicError, fix: "Use a Standard Schema whose `validate()` returns `{ value }` or `{ issues }` for the value that the message names." },
     INTERNAL_R0010: { ...dynamicError, fix: "Run the command again. If the error stays, check the Cloudflare API status, because Cloudflare sent a response that ViteHub cannot read." },
     INTERNAL_R0011: { ...dynamicError, fix: "Pass an h3 app, an object with a `fetch(request)` method, or a fetch function as `app`." },
+    // Named errors. Keep these codes in alphabetical order.
     INTERNAL_CONSOLE_KEY_NAME_INVALID: {
       why: ({ name }: { name: string }) => `[vitehub] The Console key name ${JSON.stringify(name)} must be 1 to 64 of A-Z, 0-9, and _.`,
       fix: "Name the Console key with 1 to 64 characters from A-Z, 0-9, and _, such as `CI`. The app reads its public key from `VITEHUB_CONSOLE_KEY_<NAME>`.",

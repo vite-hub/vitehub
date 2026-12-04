@@ -41,9 +41,13 @@ export function workspaceLanguage(path: string): string {
 export const WorkspaceStatus = defineComponent({
   name: "WorkspaceStatus",
   props: {
+    /** The path of the open file. It names the language. */
     path: { required: true, type: String },
+    /** The cursor, from the `cursor` event of `WorkspaceEditor`. */
     cursor: { default: () => ({ column: 1, line: 1 }), type: Object as PropType<WorkspaceCursor> },
+    /** The language name. By default it comes from the file extension. */
     language: { default: undefined, type: String },
+    /** The indentation: a number of spaces, or `"tab"`. */
     indent: { default: 2, type: [Number, String] as PropType<number | "tab"> },
   },
   setup(props, { slots }) {
