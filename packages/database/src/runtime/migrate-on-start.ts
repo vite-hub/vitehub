@@ -2,7 +2,7 @@ import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { applyD1MigrationFiles, readD1LedgerOf } from "../internal/d1-ledger.ts"
-import { hubMigrationsTable, ledgerUpgradeProblem, ledgerUpgradeStatements, matchHubMigrations, matchLedger, matchRenamedRows, numberMigrationFolders, toLedgerRow } from "../internal/migration-ledger.ts"
+import { hubMigrationIdentitiesTable, hubMigrationsTable, ledgerUpgradeProblem, ledgerUpgradeStatements, matchHubMigrations, matchLedger, matchRenamedRows, numberMigrationFolders, toLedgerRow } from "../internal/migration-ledger.ts"
 import { splitSqlStatements, withoutNewTableDataLoss } from "../internal/migration-sql.ts"
 import { createPostgresLedger, defaultLedgerSchema, postgresLedgerTable, quotePostgresName, sqlString } from "../internal/postgres-ledger.ts"
 import { matchSqliteRecordedHistory, quoteSqliteIdentifier, recordedLedgerTables, sqliteMigrationsTable as migrationsTable } from "../internal/sqlite-ledger.ts"
@@ -94,7 +94,7 @@ async function readLedger(client: LibsqlMigrationClient, databases: readonly Sta
   const entries = databases.map(database => database.migrations.map(migration => ({ hash: migration.hash, tag: migration.name, when: migration.when })))
   const migrations = entries.flat()
   const tablesByDatabase = databases.map(database => recordedLedgerTables(database.sqliteHistory?.table))
-  const candidates = [migrationsTable, ...new Set(tablesByDatabase.flat())]
+  const candidates = [migrationsTable, hubMigrationIdentitiesTable, ...new Set(tablesByDatabase.flat())]
   const existing = await client.execute({ args: candidates, sql: `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${candidates.map(() => "?").join(", ")})` })
   const tables = new Set(Array.from(existing.rows, row => String(row.name)))
   const rows = tables.has(migrationsTable) ? Array.from((await client.execute(`SELECT * FROM "${migrationsTable}"`)).rows, row => toLedgerRow({ ...row })) : []
@@ -111,16 +111,19 @@ async function readLedger(client: LibsqlMigrationClient, databases: readonly Sta
     })
   }
   const recorded = new Map<string, string[]>()
-  for (const table of candidates.slice(1)) {
+  for (const table of candidates.slice(2)) {
     if (!tables.has(table)) continue
     const result = await client.execute(`SELECT name FROM ${quoteSqliteIdentifier(table)}`)
     recorded.set(table, Array.from(result.rows, row => String(row.name)))
   }
+  const identities = tables.has(hubMigrationIdentitiesTable)
+    ? new Map(Array.from((await client.execute(`SELECT name, tag FROM ${hubMigrationIdentitiesTable}`)).rows, row => [String(row.name), String(row.tag)] as const))
+    : undefined
   const renamed = matchRenamedRows(rows, migrations, match.applied)
   const known = new Set([...match.applied, ...renamed.keys()])
   const applied = new Set(known)
   for (const [index, database] of databases.entries()) {
-    const adopted = matchSqliteRecordedHistory(entries[index]!, known, tablesByDatabase[index]!.map(table => ({ names: recorded.get(table) ?? [], table })), () => database.sqliteHistory?.files ?? numberMigrationFolders(database.migrations.map(migration => migration.name)))
+    const adopted = matchSqliteRecordedHistory(entries[index]!, known, tablesByDatabase[index]!.map(table => ({ names: recorded.get(table) ?? [], table })), () => database.sqliteHistory?.files ?? numberMigrationFolders(database.migrations.map(migration => migration.name)), database.name, database.sqliteHistory?.table === hubMigrationsTable, identities)
     if ("problem" in adopted) throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: adopted.problem })
     for (const name of adopted.keys()) applied.add(name)
   }
@@ -263,7 +266,7 @@ async function planD1(client: D1HttpClient, database: StartMigrationDatabase, op
     throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: "It uses Cloudflare D1 over HTTP, and the build shipped no D1 migrations for it." })
   }
   const { files } = database.d1
-  const ledger = await readD1LedgerOf(client.query, client.migrationsTable, files, database.migrations.map(migration => ({ hash: migration.hash, tag: migration.name, when: migration.when })))
+  const ledger = await readD1LedgerOf(client.query, database.name, client.migrationsTable, files, database.migrations.map(migration => ({ hash: migration.hash, tag: migration.name, when: migration.when })))
   const pending = files.filter(file => !ledger.applied.has(file.name))
   const checked = withoutNewTableDataLoss(pending, "sqlite")
   if (!options.allowDataLoss) {
@@ -299,7 +302,7 @@ async function applyD1({ batches, client, database, ledger }: D1StartPlan, log: 
   await applyD1MigrationFiles(
     client.query,
     ledger,
-    batches.map(batch => batch.map(file => ({ name: file.name, sql: () => file.sql }))),
+    batches.map(batch => batch.map(file => ({ name: file.name, sql: () => file.sql, tag: file.tag }))),
     name => log(`[vitehub] Database "${database.name}": applied ${tags.get(name)}.`),
     migration => log(`[vitehub] Database "${database.name}": recorded ${migration.tag} from ${migration.from} in ${ledger.table}.`),
   )
@@ -815,7 +818,7 @@ export async function reconcilePostgresHistory(sql: PostgresMigrationSql, databa
     for (const row of Array.from(await sql.unsafe(`select name from ${table} order by name`))) if (typeof row.name === "string") history.set(row.name, [...history.get(row.name) ?? [], table])
   }
   const files = databases.flatMap(({ name, tags }) => numberMigrationFolders(tags).map(file => ({ ...file, database: name })))
-  const match = matchHubMigrations(new Map([...history].sort(([a], [b]) => a < b ? -1 : 1)), files, applied)
+  const match = matchHubMigrations(new Map([...history].sort(([a], [b]) => a < b ? -1 : 1)), files, applied, "postgresql")
   if ("problem" in match) throw databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: databases[0]!.name, problem: match.problem })
   return match
 }

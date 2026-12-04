@@ -95,6 +95,7 @@ export const nameLedgerTables = ["_hub_migrations", "d1_migrations"] as const
 
 /** NuxtHub's ledger. It lists each applied migration by its file name without `.sql`, such as `0000_init`. */
 export const hubMigrationsTable = nameLedgerTables[0]
+export const hubMigrationIdentitiesTable = "__vitehub_d1_migration_identities"
 
 const folderTag = /^\d{14}_(.+)$/
 
@@ -125,8 +126,8 @@ export interface NamedMigration {
   tag: string
 }
 
-function nuxtHubMigrationName(file: string): string {
-  return file.replace(/\.sql$/, "").replace(/\.postgresql$/, "")
+function nuxtHubMigrationName(file: string, dialect: "postgresql" | "sqlite"): string {
+  return file.replace(/\.sql$/, "").replace(dialect === "postgresql" ? /\.postgresql$/ : /\.sqlite$/, "")
 }
 
 function recordedNames({ name, tag }: NamedMigration): string[] {
@@ -195,37 +196,56 @@ export interface HubMigrationsMatch {
 }
 
 /**
- * Matches the names of NuxtHub's `_hub_migrations` to the migrations of a Postgres database that Drizzle's ledger does
- * not list. `history` maps each name to the schema-qualified tables that list it. `files` has the Wrangler names of each
- * migrations folder, from `numberMigrationFolders()`. Returns the problem when a listed migration now has another
- * number, because ViteHub would apply it again.
+ * Matches the names of NuxtHub's `_hub_migrations` to the migrations that the other ledgers do not list. NuxtHub
+ * records a file name without `.sql` and its dialect suffix, and Wrangler, when NuxtHub points it at this table, records
+ * the file name with `.sql`. A name matches the folder of that name, then the folder that keeps the NuxtHub file name,
+ * then the Wrangler name of the same number. When `wranglerTable` is set, Wrangler can also have recorded a `.sql` name
+ * under ViteHub's numbers, so that Wrangler name is a candidate too. `history` maps each name to the schema-qualified
+ * tables that list it. `files` has the Wrangler names of each migrations folder, from `numberMigrationFolders()`. A name
+ * whose candidates are all in `applied` cannot change which SQL runs, so it is skipped. Returns the problem when a name
+ * matches more than one migration, or when a listed migration now has another number, because ViteHub would apply it
+ * again.
  */
-export function matchHubMigrations(history: ReadonlyMap<string, readonly string[]>, files: readonly (NamedMigration & { database: string })[], applied: ReadonlySet<string>): HubMigrationsMatch | { problem: string } {
+export function matchHubMigrations(history: ReadonlyMap<string, readonly string[]>, files: readonly (NamedMigration & { database: string })[], applied: ReadonlySet<string>, dialect: "postgresql" | "sqlite", wranglerTable = false, identities?: ReadonlyMap<string, string>): HubMigrationsMatch | { problem: string } {
   const adopted = new Set<string>()
   const unmatched: string[] = []
   const listed = (name: string) => {
     const tables = history.get(name) ?? []
     return tables.length > 1 ? `The migrations tables ${tables.join(", ")} list ${name}` : `The migrations table ${tables[0] ?? hubMigrationsTable} lists ${name}`
   }
+  for (const [name, tag] of identities ?? []) {
+    if (!history.has(name)) continue
+    const reused = wranglerTable && files.find(file => file.name === name && file.tag !== tag)
+    if (reused) return { problem: `${listed(name)} for ${tag}, but Wrangler now uses that name for ${reused.tag}. Give ${reused.tag} a distinct name in d1-migrations.json before retrying.` }
+    if (!applied.has(tag) && files.some(file => file.tag === tag)) adopted.add(tag)
+  }
+  const known = new Set([...applied, ...adopted])
   for (const name of history.keys()) {
-    const stem = name.replace(/\.sql$/, "")
-    const exact = files.filter(({ tag }) => tag === stem)
+    if (identities?.has(name)) continue
+    const stem = nuxtHubMigrationName(name, dialect)
+    const exact = files.filter(({ tag }) => tag === name.replace(/\.sql$/, ""))
     const preserved = exact.length ? exact : files.filter(({ tag }) => {
       const kept = folderTag.exec(tag)?.[1]
-      return kept !== undefined && nuxtHubMigrationName(kept) === stem
+      return kept !== undefined && nuxtHubMigrationName(kept, dialect) === stem
     })
-    const candidates = preserved.length ? preserved : files.filter(file => file.name === `${stem}.sql`)
+    const nuxtHub = preserved.length ? preserved : files.filter(file => file.name === `${stem}.sql`)
+    const wrangler = wranglerTable && name.endsWith(".sql") ? files.filter(file => file.name === name) : []
+    const candidates = [...new Set([...nuxtHub, ...wrangler])]
+    if (!candidates.length) {
+      unmatched.push(name)
+      continue
+    }
+    if (candidates.every(({ tag }) => known.has(tag))) continue
     if (candidates.length > 1) {
       const folders = candidates.map(({ database, tag }) => `${database}/${tag}`).sort().join(", ")
       return { problem: `${listed(name)}, which matches more than one migration: ${folders}. Verify which SQL ran and give the row its exact migration folder name before retrying.` }
     }
-    const match = candidates[0]
-    if (!match) unmatched.push(name)
-    else if (!applied.has(match.tag)) adopted.add(match.tag)
+    adopted.add(candidates[0]!.tag)
   }
   const renumbered = findRenumbered(unmatched, files, new Set([...applied, ...adopted]))
   if (renumbered) {
     const { moved, name } = renumbered
+    if (dialect === "sqlite") return { problem: `The migrations table ${hubMigrationsTable} lists ${name}, but that migration is now ${moved.name} (${moved.tag}), so ViteHub would apply it again. Restore d1-migrations.json next to the migrations, or set "${moved.tag}": "${name.replace(/\.sql$/, "")}.sql" in it.` }
     const current = moved.name.replace(/\.sql$/, "")
     const tables = history.get(name) ?? [hubMigrationsTable]
     const updates = tables.map(table => `\`UPDATE ${table} SET name = '${moved.tag.replaceAll("'", "''")}' WHERE name = '${name.replaceAll("'", "''")}'\``)

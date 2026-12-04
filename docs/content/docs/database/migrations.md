@@ -73,11 +73,12 @@ A row matches a folder by:
 - its folder name, such as `20261101090000_init`
 - the legacy file name the folder keeps, such as `0000_init.sql` for `20261027095547_0000_init`
 - the SQL hash of a renamed folder in `__drizzle_migrations`
-- on Postgres and PGlite, an unnumbered NuxtHub name: `20261027095547_bootstrap` matches `bootstrap`, and `20261027095547_0001_init.postgresql` matches `0001_init`. These win over folder-order numbers.
+- in `_hub_migrations`, a NuxtHub name that the folder keeps: `20261027095547_bootstrap` matches `bootstrap`. On Postgres and PGlite, `20261027095547_0001_init.postgresql` matches `0001_init`. On SQLite, libSQL, and D1, `20261027095547_0001_init.sqlite` matches `0001_init`, and a `0001_init.sql` row that NuxtHub's Wrangler setup wrote matches as `0001_init`. These win over folder-order numbers.
 
 ViteHub reads `_hub_migrations`, `d1_migrations`, `__drizzle_migrations`, and `cloudflare.migrationsTable`, and records matches in `__drizzle_migrations` or Wrangler's table. On Postgres, it reads `_hub_migrations` only in the first `search_path` schema and in [`migrationsSchema`](/docs/database/postgres#keep-the-migrations-table-in-a-schema).
 
 - A row that matches several folders stops the check.
+- When `cloudflare.migrationsTable` is `_hub_migrations`, ViteHub keeps writing Wrangler file names to that table and records their exact folder names separately. An older row such as `0001_init.sql` may still match different folders as a NuxtHub name and as a Wrangler name. The check stops unless every candidate is already confirmed; another alias alone does not resolve the ambiguity. Verify which SQL ran and rename the ambiguous row to its exact folder name before retrying.
 - A renumbered name fails with `DATABASE_MIGRATION_CHECK_FAILED`. On Postgres, verify which SQL ran, then run the diagnostic's `UPDATE`.
 - A name with no folder does not block. `--dry-run` lists it as `Not in the migrations folder`.
 
