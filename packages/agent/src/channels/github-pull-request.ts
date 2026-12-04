@@ -322,6 +322,7 @@ export function githubPullRequestRunContext(
 ): GitHubPullRequestRunContext {
   const runId = command.deliveryId || `github:${command.repository}#${command.issueNumber}:comment:${command.commentId}`
   const workspace = githubPullRequestWorkspacePolicy(options)
+  const defaultMount = workspace.enabled && command.repo.toLowerCase() === ".agents" ? ".agents-checkout" : command.repo
   const labels = maybeStrings(Array.isArray(payload?.issue?.labels)
     ? payload.issue.labels.map(label => isRuntimeRecord(label) ? maybeString(label.name) : undefined)
     : undefined)
@@ -336,7 +337,7 @@ export function githubPullRequestRunContext(
       number: command.issueNumber,
       source: {
         ...(!workspace.enabled ? { checkout: false } : {}),
-        mount: workspace.enabled ? workspace.mount : command.repo,
+        mount: workspace.mount ?? defaultMount,
         ref: `refs/pull/${command.issueNumber}/head`,
         repo: command.repository,
       },
