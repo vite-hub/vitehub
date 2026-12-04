@@ -1,5 +1,5 @@
 import { computed, defineComponent, h, onMounted, type PropType, ref, type Slots, type VNode, watch } from "vue";
-import { useUIComponent } from "../internal/nuxt-ui.ts";
+import { ViteHubTabs } from "../ui-sdk/components.ts";
 
 /**
  * Where the guide, the code, and the output go.
@@ -199,7 +199,6 @@ export const WorkspaceShell = defineComponent({
     }
 
     const slotProps = () => ({ layout: props.layout, tab: active.value, showTab: select });
-    const UTabs = useUIComponent("UTabs");
 
     function panelContent(name: WorkspaceTab) {
       const custom = slots[`tab-${name}`];
@@ -218,7 +217,7 @@ export const WorkspaceShell = defineComponent({
         role: "tabpanel",
       }, panelContent(name)));
       return h("div", { class: "vh-ws-pane vh-ws-pane--output" }, [
-        h(UTabs, {
+        h(ViteHubTabs, {
           "aria-label": "Workspace panels",
           class: "vh-ws-tab-list",
           content: false,

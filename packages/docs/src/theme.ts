@@ -1,4 +1,4 @@
-import { vitehubTheme } from "@vite-hub/ui/theme"
+import { vitehubTheme } from "./vitehub-theme.ts"
 import { defu } from "defu"
 import { isRecord } from "@vite-hub/internal/object"
 

@@ -7,7 +7,6 @@ import nuxtUI from "@nuxt/ui/vite"
 import vue from "@vitejs/plugin-vue"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
-import { vitehubTheme } from "../../src/theme.ts"
 import { inlineWebCss, scopeStyles } from "../../../kit/scripts/styles.ts"
 import { registrySourceStyles } from "../../registry/source-styles.ts"
 
@@ -33,7 +32,6 @@ const server = await createServer({
   root,
   logLevel: "warn",
   resolve: { alias: {
-    "@vite-hub/ui/theme.css": fileURLToPath(new URL("../../theme.css", import.meta.url)),
     "@vite-hub/kit/styles/default.scoped.css": fileURLToPath(scoped),
     "@vite-hub/kit/styles/tailwind.css": fileURLToPath(new URL("src/styles/tailwind.css", kit)),
   } },
@@ -45,7 +43,7 @@ const server = await createServer({
       })
     } },
     registrySourceStyles(), vue(),
-    nuxtUI({ autoImport: false, colorMode: false, components: false, dts: false, ui: { colors: vitehubTheme.colors } }),
+    nuxtUI({ autoImport: false, colorMode: false, components: false, dts: false }),
   ],
   server: { host: "127.0.0.1", port: 0 },
 })

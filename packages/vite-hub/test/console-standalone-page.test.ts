@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest"
 
 import { consolePageToolColors, consoleStandaloneStyles, consoleThemeColors } from "../src/console/standalone-page.ts"
 
-const themeCss = readFileSync(resolve(import.meta.dirname, "../../ui/theme.css"), "utf8")
+const themeCss = readFileSync(resolve(import.meta.dirname, "../src/console/runtime/client/theme.css"), "utf8")
 const tailwindCss = readFileSync(createRequire(import.meta.url).resolve("tailwindcss/theme.css"), "utf8")
 
 function declarations(css: string): Map<string, string> {
@@ -41,9 +41,11 @@ describe("standalone page tokens", () => {
   })
 
   it("use the Tailwind shades of the theme's status text colors", () => {
-    expect(block(":root").get("--vh-text-error")).toBe("var(--ui-color-error-700)")
+    expect(block(":root").get("--vh-text-error")).toBe("var(--color-red-700)")
+    expect(block(":root.dark").get("--vh-text-error")).toBe("var(--color-red-400)")
     expect(standalone.get("--vh-text-error")).toEqual({ light: tailwind("red-700"), dark: tailwind("red-400") })
-    expect(block(":root").get("--vh-text-warning")).toBe("var(--ui-color-warning-800)")
+    expect(block(":root").get("--vh-text-warning")).toBe("var(--color-amber-800)")
+    expect(block(":root.dark").get("--vh-text-warning")).toBe("var(--color-amber-400)")
     expect(standalone.get("--vh-text-warning")).toEqual({ light: tailwind("amber-800"), dark: tailwind("amber-400") })
   })
 

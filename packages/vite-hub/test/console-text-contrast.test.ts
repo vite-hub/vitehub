@@ -1,7 +1,14 @@
 import { readFileSync } from "node:fs"
+import { createRequire } from "node:module"
 import { describe, expect, it } from "vitest"
 
-const styles = readFileSync(new URL("../../ui/theme.css", import.meta.url), "utf8")
+const styles = readFileSync(new URL("../src/console/runtime/client/theme.css", import.meta.url), "utf8")
+const tailwindCss = readFileSync(createRequire(import.meta.url).resolve("tailwindcss/theme.css"), "utf8")
+
+function palette(name: string): string | undefined {
+  const value = new RegExp(`--${name}:\\s*([^;]+);`).exec(tailwindCss)?.[1]?.trim()
+  return value?.replace(/oklch\(([\d.]+)%/, (_, lightness: string) => `oklch(${Number((Number(lightness) / 100).toFixed(5))}`)
+}
 
 function block(selector: string): string {
   const start = styles.indexOf(`${selector} {`)
@@ -10,7 +17,7 @@ function block(selector: string): string {
 }
 
 function token(css: string, name: string): string {
-  const value = new RegExp(`--${name}:\\s*([^;]+);`).exec(css)?.[1]?.trim()
+  const value = new RegExp(`--${name}:\\s*([^;]+);`).exec(css)?.[1]?.trim() ?? (name.startsWith("color-") ? palette(name) : undefined)
   expect(value, name).toBeDefined()
   const read = /^var\(--([\w-]+)\)$/.exec(value!)?.[1]
     ?? /^var\(--[\w-]+, var\(--([\w-]+)\)\)$/.exec(value!)?.[1]

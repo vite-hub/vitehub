@@ -83,11 +83,11 @@ const { Workspace } = await import("../src/workspace/workspace.ts");
 const { webContainer } = await import("../src/workspace/runners/web-container.ts");
 
 type Item = { label: string, type?: string, disabled?: boolean, onSelect?: () => void };
-const UButton = defineComponent({
+const ButtonStub = defineComponent({
   props: { label: { default: undefined, type: String } },
   setup: (props, { attrs, slots }) => () => h("button", { "aria-label": attrs["aria-label"], type: "button", onClick: attrs.onClick }, slots.default?.() ?? props.label),
 });
-const UDropdownMenu = defineComponent({
+const DropdownMenuStub = defineComponent({
   props: { items: { required: true, type: Array as PropType<Item[][]> } },
   setup: (props, { slots }) => () => h("div", { class: "menu" }, [
     slots.default?.(),
@@ -95,20 +95,19 @@ const UDropdownMenu = defineComponent({
   ]),
 });
 type Tab = { label: string, value: string, badge?: string | number };
-const UTabs = defineComponent({
+const TabsStub = defineComponent({
   props: { items: { required: true, type: Array as PropType<Tab[]> }, modelValue: { default: undefined, type: String } },
   emits: ["update:modelValue"],
   setup: (props, { emit }) => () => h("div", { role: "tablist" }, props.items.map(item =>
     h("button", { "aria-selected": String(item.value === props.modelValue), role: "tab", type: "button", onClick: () => emit("update:modelValue", item.value) }, [item.label, item.badge === undefined ? null : String(item.badge)]))),
 });
-const UModal = defineComponent({
+const ModalStub = defineComponent({
   props: { open: Boolean, title: { default: undefined, type: String } },
   setup: (props, { slots }) => () => props.open ? h("div", { role: "dialog" }, [h("h2", props.title), slots.footer?.()]) : null,
 });
-const UIcon = defineComponent(() => () => h("i"));
+const IconStub = defineComponent(() => () => h("i"));
 const global = {
-  components: { UButton, UDropdownMenu, UIcon, UModal, UTabs },
-  stubs: { WorkspaceEditor: true, WorkspaceFileTree: true, WorkspacePreview: true },
+  stubs: { ViteHubButton: ButtonStub, ViteHubDropdownMenu: DropdownMenuStub, ViteHubIcon: IconStub, ViteHubModal: ModalStub, ViteHubTabs: TabsStub, WorkspaceEditor: true, WorkspaceFileTree: true, WorkspacePreview: true },
 };
 
 function viewport(width: number) {
