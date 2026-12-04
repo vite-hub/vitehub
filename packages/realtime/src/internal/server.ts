@@ -2096,6 +2096,10 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
 
     return {
       open(peer) {
+        if (openRooms.get(room.key) !== room) {
+          peer.close(1013, "The realtime room closed. Connect again.")
+          return
+        }
         if (room.kind === "document") {
           if (clientEpoch && clientEpoch !== room.epoch) {
             peer.send(encodeRealtimeControl({ type: "reset", epoch: room.epoch, reason: "stale" }))
