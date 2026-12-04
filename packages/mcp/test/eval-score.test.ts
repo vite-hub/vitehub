@@ -61,6 +61,7 @@ describe("scoreMcpEvalRun", () => {
     const result = scoreMcpEvalRun([sample({ id: "control", checks: [["finalTextMust:ok", false]] }), sample({ id: "toString" })], budgets)
     expect(result.cases).toEqual([])
     expect(result.samples).toEqual([])
+    expect(result.score).toBeUndefined()
   })
 
   it("means the samples of a case, then the cases", () => {

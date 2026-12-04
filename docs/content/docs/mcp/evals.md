@@ -178,9 +178,9 @@ const { samples } = await readMcpEvalRun('.data/mcp-eval/latest')
 const { score, lost, cases } = scoreMcpEvalRun(samples, budgets)
 ```
 
-`lost` holds the points lost to `answer`, `calls`, `tokens`, and `time`. `cases` and `samples` hold the same for each case and each sample. A passing, scored sample needs `mcpMs`, so `scoreMcpEvalRun` throws for a run saved before the runner timed samples.
+`lost` holds the points lost to `answer`, `calls`, `tokens`, and `time`. `cases` and `samples` hold the same for each case and each sample. If no case was scored, `score` is `undefined` and the summary shows `n/a`. A passing, scored sample needs `mcpMs`, so `scoreMcpEvalRun` throws for a run saved before the runner timed samples.
 
-With `--baseline`, when the folder of the `run.json` also has its `results.jsonl`, the summary adds the score of the baseline and the change for each case.
+With `--baseline`, put the baseline's `results.jsonl` next to the selected baseline file to compare scores. For older runs without a results hash, keep the original `run.json` alongside the samples. If the samples are missing, do not match the baseline, or cannot be scored, the eval still runs without a baseline score. Each case delta requires a matching case ID and hash. The run delta also requires the same set of scored cases on both sides.
 
 ### Run it in CI
 
