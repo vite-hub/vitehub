@@ -91,10 +91,10 @@ export type {
   AgentChannelChatRouteStandardSchemaResultSuccess,
   AgentChannelChatRouteStandardSchemaV1,
   AgentChannelChatRouteTrustedInputField,
-  AgentChannelWebhookRouteOptions,
   AgentDiscordGatewayRouteOptions,
   AgentTelegramPollingRouteOptions,
 } from "./server/routes.ts"
+export type { AgentChannelWebhookRouteOptions } from "./server/route-runtime.ts"
 
 export { createAgentConsoleDelivery } from './server/console-delivery.ts'
 export type { AgentConsoleDelivery } from './server/console-delivery.ts'
