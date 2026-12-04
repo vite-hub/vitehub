@@ -48,7 +48,7 @@ import { repairCapability, repairEnvironment } from "./repair.ts";
 import { changedEvidence } from "./repair-evidence.ts";
 import { createGitHubRequiredCheckPolicyReader, evaluateGitHubRequiredChecks, type GitHubRequiredCheckPolicy } from "../github/index.ts";
 import { approvalReviewers } from "./approval.ts";
-import { directMergeReadiness, feedbackFingerprints, hasHumanComment, headChecksUnreported, liveMergeReadiness, matchesMergeReviewEvidence, resolveBabysitterMerge, snapshotCheckEvidence, mergeReviewEvidenceKey } from "./merge.ts";
+import { directMergeReadiness, feedbackFingerprints, hasHumanComment, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, resolveBabysitterMerge, snapshotCheckEvidence, mergeReviewEvidenceKey } from "./merge.ts";
 import { checksDependencyEvidence, checksStillRunning, conflictOnlyBlockers, createCheckWait, dailyPassExemption, failedConclusions, failureKeys, hasPendingChecks, humanFeedbackExemption, latestCheckSignals, missingRequiredChecks, pushCause, severeReviewSettled, reviewCheckRunning, reviewPushBudgetSpent, reviewPushBudgetWork, wakeReasons, type BabysitterWaitPolicy } from "./wait.ts";
 import { dailyPassResumeAt, nextReviewPushBudget, repairPushAllowance, type ProgressOutcome } from "./inbox/budgets.ts";
 import { createForgeQuota, createProviderQuota, isProviderFailure, isProviderRateLimit } from "./provider-quota.ts";
@@ -1032,6 +1032,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
    */
   async function mergeReadyPullRequest(claim: Claim, owner: Record<string, unknown>, signal: AbortSignal, foldInto?: number): Promise<"merged" | "blocked" | "not-ready"> {
     if (merge.mode !== "direct") return "not-ready";
+    const conventionalTitles = merge.conventionalTitles === true && foldInto === undefined;
     const { snapshot } = claim;
     const { repository, number } = snapshot;
     mergeBlockers.delete(claim);
@@ -1120,7 +1121,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     const heldThreads = await heldOpenThreads(snapshot);
     const readiness = (checked: Snapshot, state: typeof evaluation.state, inheritedCheckIds: readonly number[]) => directMergeReadiness(checked, state, {
       ...waitPolicy, assessedFeedback, reviewedEvidenceKey, automatedReviewSettled: reviewPushBudgetSpent(snapshot, waitPolicy),
-      severeReviewSettled: severeReviewSettled(snapshot, waitPolicy), heldThreads, inheritedCheckIds: new Set(inheritedCheckIds) });
+      severeReviewSettled: severeReviewSettled(snapshot, waitPolicy), heldThreads, inheritedCheckIds: new Set(inheritedCheckIds), conventionalTitles });
     if (!pending && snapshot.pr?.draft === true && evaluation.state !== "failed" && snapshot.pr.mergeable !== false
       && snapshot.pr.mergeable_state !== "dirty" && await markDraftReady(snapshot, owner, signal)) {
       await pullRequestInbox.finish(claim, { text: "Marked the draft ready for review so it can merge.", wait: { ...createCheckWait(snapshot, waitPolicy), retryAt: Date.now() + 120_000 } });
@@ -1177,6 +1178,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         automatedReviewSettled: reviewPushBudgetSpent(snapshot, waitPolicy),
         reviews: liveReviews.map(parseEvidence),
         ...foldInto === undefined ? {} : { foldInto: base },
+        conventionalTitles,
       });
       if (!current.ready) {
         mergeSkipped(current.reason);
@@ -1283,7 +1285,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       }
       mergeStarted = true;
       try {
-        await forgeMerge(provider, pull(number), { method: foldInto === undefined ? merge.method : foldMethod(merge.method, repositorySettings), sha: decision.head, signal, bypassRules: Boolean(inheritedProof) });
+        const method = foldInto === undefined ? merge.method : foldMethod(merge.method, repositorySettings);
+        const title = conventionalTitles && method === "squash" && isRuntimeRecord(live) && hasRuntimeType(live.title, "string") ? { title: `${live.title} (#${number})` } : {};
+        await forgeMerge(provider, pull(number), { method, sha: decision.head, signal, bypassRules: Boolean(inheritedProof), ...title });
       } catch (error) {
         if (!(error instanceof MergeBlockedError) || error.status === 409) throw error;
         if (mergeResultStatus(error) === "enqueued") {
@@ -2138,6 +2142,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         let modelWorkParked = false;
         let modelDispatched = false;
         let providerLimited = false;
+        let foldInto: number | undefined;
+        const titleNeedsRepair = (title: unknown) => merge.mode === "direct" && merge.conventionalTitles === true
+          && foldInto === undefined && !isConventionalTitle(title);
         const parkBlockedModelWork = async () => {
           const currentAdmission = await options.admission?.();
           const retryAt = currentAdmission && !currentAdmission.accepting
@@ -2195,6 +2202,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         const parkSpentReviewPushBudget = async () => {
           if (modelDispatched || pushedHead || reviewPushBudget === false || !reviewPushBudgetSpent(inboxClaim.snapshot, waitPolicy)) return false;
           const work = reviewPushBudgetWork(inboxClaim.snapshot, waitPolicy, await assessedFeedback(inboxClaim.snapshot));
+          if (titleNeedsRepair(inboxClaim.snapshot.pr?.title)) work.push("pull-request-title");
           if (work.length) {
             schedulerEvent("babysitter.review_push_budget.pass", { ...owner, head_sha: inboxClaim.snapshot.pr?.head?.sha, work });
             return false;
@@ -2335,13 +2343,13 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           }
           const retargeted = await retargetMergedStackBase(inboxClaim, passSignal);
           const stackParent = retargeted && "parent" in retargeted ? retargeted.parent : undefined;
+          foldInto = foldStacks && retargeted && "ownsBase" in retargeted && retargeted.ownsBase ? retargeted.parent : undefined;
           const parkOnStackParent = async (parent: number, text: string) => {
             await pullRequestInbox.finish(inboxClaim, { text,
               wait: await externalWait(inboxClaim.snapshot, { kind: "pull-request", repository, number: parent }, "stack-parent") });
             schedulerEvent("babysitter.stack.waiting", { ...owner, parent });
           };
-          if (foldStacks && retargeted && "ownsBase" in retargeted && retargeted.ownsBase
-            && await mergeReadyPullRequest(inboxClaim, owner, passSignal, retargeted.parent) !== "not-ready") return;
+          if (foldInto !== undefined && await mergeReadyPullRequest(inboxClaim, owner, passSignal, foldInto) !== "not-ready") return;
           if (stackParent !== undefined && !repairStackChildren) {
             await parkOnStackParent(stackParent, `Waiting for open parent PR #${stackParent} before repairing its child.`);
             return;
@@ -2364,6 +2372,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               pushWindowRetry = reviewedRetryAt !== undefined;
             }
             if (reviewedRetryAt !== undefined && isRuntimeRecord(assessment)
+              && !titleNeedsRepair(inboxClaim.snapshot.pr?.title)
               && assessment.version === 2
               && assessment.head === inboxClaim.snapshot.pr?.head?.sha
               && matchesMergeReviewEvidence(assessment.evidenceKey, inboxClaim.snapshot, waitPolicy)
@@ -3108,7 +3117,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               const conflictContext = preparedConflicts?.resolved.length ? `\n\n<host-resolved-conflicts>\nThe host resolved and staged these merge conflicts mechanically. Review them instead of redoing them:\n${preparedConflicts.resolved.slice(0, 50).map(({ path, rule }) => `- ${path} (${rule})`).join("\n")}\n${preparedConflicts.remaining.length ? `Still conflicted: ${preparedConflicts.remaining.slice(0, 50).join(", ")}.` : "No conflicted file remains; review the merge, validate it and pass these paths to commitRepair."}\n</host-resolved-conflicts>` : "";
               const inheritedIds = await inheritedBaseFailures(inboxClaim.snapshot, passSignal);
               const attributionContext = inheritedIds.length ? `\n\n<live-base-attribution>\nThe host verified matching CI failures on the live base tip for these current-head check IDs: ${inheritedIds.join(", ")}.\n</live-base-attribution>` : "";
-              const userMessage = `${prompt}${mainRepairContext}${resumeContext}\n\n${snapshotContext}${installContext}${conflictContext}${pushContext}${severityContext}${convergenceContext}${attributionContext}`;
+              const titleContext = titleNeedsRepair(pullRequest.title) ? `\n\n<pull-request-title>\nThis PR merges only when its title is a conventional commit: \`type(scope): summary\` with build, chore, ci, docs, feat, fix, perf, refactor, revert, style or test, lowercase after the colon, and \`!\` before the colon for a breaking change. The current title is not one. Rename it with updatePullRequest before you set reviewedHead. Take the type and scope from the diff and keep the meaning of the summary.\n</pull-request-title>` : "";
+              const userMessage = `${prompt}${mainRepairContext}${resumeContext}\n\n${snapshotContext}${installContext}${conflictContext}${pushContext}${severityContext}${convergenceContext}${attributionContext}${titleContext}`;
               assertPromptFits(userMessage);
               schedulerEvent("babysitter.context.prepared", {
                 repository,
