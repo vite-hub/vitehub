@@ -1,11 +1,7 @@
 // @vitest-environment happy-dom
 import { Window } from "happy-dom"
-import { createApp, defineComponent, h, nextTick, reactive } from "vue"
-import { describe, expect, it, vi } from "vitest"
-
-vi.mock("../src/console/runtime/components/console-icon.vue", () => ({
-  default: defineComponent({ props: { name: String }, setup: props => () => h("i", { "data-icon": props.name }) }),
-}))
+import { createApp, h, nextTick, reactive } from "vue"
+import { describe, expect, it } from "vitest"
 
 import ConsoleDatabaseGrid from "../src/console/runtime/components/console-database-grid.vue"
 
