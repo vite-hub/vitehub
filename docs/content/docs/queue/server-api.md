@@ -45,7 +45,7 @@ export default defineQueue<{ email: string }>({
 | `id` | `string` | The message id. On the local and postgres providers and on Vercel, it is the `messageId` that `sendQueue()` returned. Cloudflare assigns its own id. |
 | `attempts` | `number` | Number of delivery attempts. |
 | `metadata` | `unknown` | Provider delivery metadata, if any. |
-| `signal` | `AbortSignal` | Aborts when ViteHub enforces the Queue Definition's `timeout`. A host can stop the attempt before the signal aborts. |
+| `signal` | `AbortSignal` | Aborts when ViteHub enforces the Queue Definition's `timeout`, or when the postgres provider finds that another worker took the job's claim ([`QUEUE_CLAIM_LOST`](/docs/queue/limits-and-errors#postgres-delivery)). A host can stop the attempt before the signal aborts. |
 
 `sendQueue()` does not return the handler's result.
 
