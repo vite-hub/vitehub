@@ -69,7 +69,6 @@ Available namespaces:
   bundle      Inspect the size of the last production build.
   i18n        Show translation coverage, and move translations to and from PO files.
   choices     List the Choices of the app and run one with a text. Does not load the project config.
-  migrate     Rewrite the app for this ViteHub release. Does not load the project config.
   sandbox     Serve and check an SSH Sandbox runner. Does not load the project config.
   inspect     Inspect discovered Definitions, host resources, and generated Provider Output.
   provision   Idempotently create missing provider resources.
