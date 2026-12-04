@@ -8,6 +8,7 @@ import { messageAwareness } from "../src/protocol.ts"
 import { realtimeRoomKey } from "../src/internal/server.ts"
 import { appendParagraph, createClientAwareness, createMemoryAdapter, createMemoryBusNetwork, createStubEditor, createTestServer, paragraphs, presence, settle } from "./harness.ts"
 
+import type { RealtimeBusMessage } from "../src/bus-protocol.ts"
 import type { MemoryBus } from "./harness.ts"
 
 vi.mock("@vite-hub/auth/server", () => ({
@@ -351,6 +352,42 @@ describe("rooms shared across instances", () => {
     for (const release of held.splice(0)) await release()
     await flush()
     expect(presence(moved).has(onA.doc.clientID)).toBe(false)
+  })
+
+  it("shows a moved client on a third instance when the old claim and removal arrive after the new claim", async () => {
+    const { a, b, busA, memory, network } = twoInstances()
+    const busR = network.bus()
+    const r = createTestServer(definition(memory.adapter), { handler: { bus: () => busR } })
+    const listeners: Array<(message: RealtimeBusMessage) => void | Promise<void>> = []
+    const held: RealtimeBusMessage[] = []
+    const subscribe = busR.subscribe.bind(busR)
+    busR.subscribe = (listener) => {
+      listeners.push(listener)
+      return subscribe(message => message.instance === busA.instance && (message.type === "claim" || message.type === "awareness") ? void held.push(message) : listener(message))
+    }
+    const watcher = await r.connect("page")
+    const onA = await a.connect("page", { clientId: true })
+    await flush()
+    const ada = createClientAwareness(onA)
+    ada.set({ user: { name: "Ada" }, n: 1 })
+    onA.close()
+    const moved = await b.connect("page", { doc: onA.doc, clientId: true })
+    await flush()
+    expect(held.map(message => message.type)).toEqual(["claim", "awareness", "awareness"])
+    for (const message of [held[0]!, held[2]!]) {
+      for (const listener of listeners) await listener(message)
+    }
+    await flush()
+    const hooks = (moved.response as Response & { crossws: { message(peer: object, message: { uint8Array(): Uint8Array }): void } }).crossws
+    for (const n of [2, 3]) {
+      ada.awareness.setLocalState({ user: { name: "Ada" }, n })
+      const encoder = encoding.createEncoder()
+      encoding.writeVarUint(encoder, messageAwareness)
+      encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(ada.awareness, [onA.doc.clientID]))
+      hooks.message(moved.peer, { uint8Array: () => encoding.toUint8Array(encoder) })
+    }
+    await flush()
+    expect(presence(watcher).get(onA.doc.clientID)).toEqual({ user: { name: "Ada" }, n: 3 })
   })
 
   it("keeps unchanged-clock presence when a client hands off before its old socket closes", async () => {

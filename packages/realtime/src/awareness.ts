@@ -97,6 +97,7 @@ function dropForeignAwareness<Peer extends object>(
   owners: ReadonlyMap<number, Peer>,
   peer: Peer,
   awareness: awarenessProtocol.Awareness,
+  movable: (owner: Peer) => boolean,
 ): Uint8Array {
   const decoder = decoding.createDecoder(update)
   const length = decoding.readVarUint(decoder)
@@ -107,7 +108,7 @@ function dropForeignAwareness<Peer extends object>(
     const clock = decoding.readVarUint(decoder)
     const state = decoding.readVarString(decoder)
     const owner = owners.get(client)
-    if (owner === peer || (!owner && state.trim() !== "null" && clock > (awareness.meta.get(client)?.clock ?? -1))) kept.push([client, clock, state])
+    if (owner === peer || ((!owner || movable(owner)) && state.trim() !== "null" && clock > (awareness.meta.get(client)?.clock ?? -1))) kept.push([client, clock, state])
   }
   if (kept.length === length) return update
   const encoder = encoding.createEncoder()
@@ -127,6 +128,8 @@ function dropForeignAwareness<Peer extends object>(
  * Awareness payloads never transfer an existing claim or claim a client from a null echo. The one exception is
  * `reclaim()`: the local peer that claimed a client when it connected takes it back from a remote owner when it
  * sends an awareness update for that client. A late `claim` from the instance that peer left cannot hide it.
+ * A remote update also moves a client from one remote owner to another when its state is not null and its clock is
+ * newer than the clock applied here. A late, older update from the old owner is still dropped by its clock.
  */
 export function createRealtimeAwarenessOwners<Peer extends object>(options: { maxStateBytes?: number } = {}) {
   const owners = new Map<number, Peer>()
@@ -161,7 +164,7 @@ export function createRealtimeAwarenessOwners<Peer extends object>(options: { ma
     },
     apply(awareness: awarenessProtocol.Awareness, peer: Peer, input: Uint8Array, identity?: RealtimeIdentity, remote = false): number[] {
       if (remote) remoteOwners.add(peer)
-      const update = dropForeignAwareness(input, owners, peer, awareness)
+      const update = dropForeignAwareness(input, owners, peer, awareness, owner => remote && transferable(owner))
       const clients = readAwarenessClientIds(update)
       if (!clients.length) return []
       const previous = new Map(clients.flatMap(client => {
