@@ -71,7 +71,7 @@ describe("concurrent Comments mutations", () => {
     expect(updated).toMatchObject({ status: "resolved", resolvedBy: grace, resolvedAt: expect.any(Number) })
     expect(updated?.messages).toHaveLength(2)
     expect(onComment).toHaveBeenCalledTimes(1)
-    expect(onComment).toHaveBeenCalledWith({ thread: expect.objectContaining({ id: thread.id, status: "resolved" }), message: reply, mentions: [] })
+    expect(onComment).toHaveBeenCalledWith({ thread: expect.objectContaining({ id: thread.id, status: "resolved" }), message: reply, mentions: [], waitUntil: expect.any(Function) })
   })
 
   it.each([[false, false], [false, true], [true, false], [true, true]])("rejects a reply when deletion wins, with foreign keys %s and allowResolved %s", async (foreignKeys, allowResolved) => {

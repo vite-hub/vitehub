@@ -601,12 +601,27 @@ describe("the session in the page", () => {
     expect(html).toContain(`Symbol.for(${JSON.stringify(viteHubPageSessionHandoffKey)})`)
   })
 
-  it("leaves the session to the loader when the server's request may lack an input of the session route", async () => {
-    const routeOnly: ViteHubPageTool = { ...pill, allowed: async ({ request }) => request.headers.get("cookie")?.includes("route-only=1") === true }
-    const partial = sessionApp({ tools: [comments, routeOnly] })
-    expect(await (await partial.fetch(navigation("person=ada; vitehub-tools=1"))).text()).toBe(`<html><body>Page${loader}</body></html>`)
-    expect(partial.asked).toHaveLength(1)
+  it("hands a complete session that leaves out the tools and the account this visitor may not use, as the session route answers it", async () => {
+    const app = sessionApp({ tools: [comments, pill, tool("content", ["ada"])] })
+    registerViteHubPageAccount(app, async ({ request }) => request.headers.get("cookie")?.includes("person=ada") ? { name: "Ada", signOut: "/api/auth/sign-out" } : undefined)
+    const html = await (await app.fetch(navigation("person=ben; vitehub-tools=1"))).text()
+    const route = await (await respondViteHubPageSession(app, new Request("http://site.test/_vitehub/page/tools?page=%2Fpricing", { headers: { cookie: "person=ben; vitehub-tools=1" } }))).json()
+    expect(route).toEqual({ tools: [{ id: "comments", label: "COMMENTS", icon: "i-lucide-comments", script: "/comments.js" }] })
+    expect(html).toBe(`<html><body>Page${viteHubPageSessionHandoffScript({ route: "/_vitehub/page/tools", page: "/pricing", session: route }, "n1")}<link rel="modulepreload" href="/comments.js" nonce="n1">${loader}</body></html>`)
+  })
 
+  it.each([
+    ["a visitor check throws", (app: object) => registerViteHubPageTool(app, { ...pill, allowed: async () => { throw new Error("down") } })],
+    ["the account reader throws", (app: object) => registerViteHubPageAccount(app, async () => { throw new Error("down") })],
+  ])("leaves the session to the loader when %s", async (_case, fail) => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const app = sessionApp({ tools: [comments] })
+    fail(app)
+    expect(await (await app.fetch(navigation("person=ada; vitehub-tools=1"))).text()).toBe(`<html><body>Page${loader}</body></html>`)
+    expect(app.asked).toHaveLength(1)
+  })
+
+  it("leaves the session to the loader when the server's request may differ from the browser's", async () => {
     const proxied = sessionApp()
     const request = new Request("http://site.test/pricing", { headers: { accept: "text/html", cookie: "person=ada; vitehub-tools=1", "x-forwarded-proto": "https" } })
     expect(await (await proxied.fetch(request)).text()).toBe(`<html><body>Page${loader}</body></html>`)
@@ -618,6 +633,7 @@ describe("the session in the page", () => {
     ["throws", async () => { throw new Error("down") }],
     ["answers 500", async () => Response.json({}, { status: 500 })],
     ["answers 202", async () => Response.json({ tools: [comments, pill] }, { status: 202 })],
+    ["answers without a completion header", async () => Response.json({ tools: [{ id: "comments", label: "COMMENTS", icon: "i-lucide-comments", script: "/comments.js" }] })],
     ["answers no JSON", async () => new Response("<html>", { headers: { "content-type": "text/html" } })],
   ])("sends the whole page without the session when the session route %s", async (_case, answer) => {
     const app = sessionApp({ answer })
