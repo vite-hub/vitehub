@@ -41,7 +41,7 @@ let pglite: PGlite
 beforeAll(async () => {
   vi.spyOn(Date, "now").mockImplementation(() => clock.now)
   root = await mkdtemp(join(tmpdir(), "vitehub-kv-model-"))
-  libsql = createClient({ url: `file:${join(root, "kv.db")}` })
+  libsql = createClient({ url: ":memory:" })
   pglite = new PGlite()
   cleanups.push(() => rm(root, { force: true, recursive: true }), async () => libsql.close(), () => pglite.close())
 })
@@ -462,7 +462,7 @@ describe("KV keys and values with hostile text", () => {
   }
   const sql = (target: Target) => target.name.startsWith("database")
   it.each(targets.filter(target => !sql(target)).map(target => [target.name, target] as const))("%s keeps a NUL character in a string value", (_name, target) => readNulValue(target))
-  it.fails.each(targets.filter(sql).map(target => [target.name, target] as const))("%s keeps a NUL character in a string value, open gap: SQLite cuts the value and Postgres rejects it", (_name, target) => readNulValue(target))
+  it.fails.each(targets.filter(sql).map(target => [target.name, target] as const))("%s keeps a NUL character in a string value, open gap #6259: SQLite cuts the value and Postgres rejects it", (_name, target) => readNulValue(target))
 
   it.each(targets.map(target => [target.name, target] as const))("%s stores, finds, lists, and deletes each valid key", async (_name, target) => {
     const storage = target.open(randomUUID())
@@ -482,6 +482,40 @@ describe("KV keys and values with hostile text", () => {
       await storage.dispose()
     }
   })
+})
+
+const longKey = (bytes: number) => `k${"x".repeat(bytes - 1)}`
+
+async function roundTrip(target: Target, names: string[]) {
+  const storage = target.open(randomUUID())
+  try {
+    for (const name of names) {
+      await storage.setItem(name, "v")
+      expect(await storage.getItem(name), name.slice(0, 20)).toBe("v")
+    }
+    const listed = (await listKVKeys(options => storage.listKeys(options), {})).keys
+    expect(listed.toSorted()).toEqual(names.map(normalizeKey).toSorted())
+    for (const name of names) {
+      await storage.removeItem(name)
+      expect(await storage.hasItem(name)).toBe(false)
+    }
+  }
+  finally {
+    await storage.dispose()
+  }
+}
+
+const eachTarget = (pick: (target: Target) => boolean) => targets.filter(pick).map(target => [target.name, target] as const)
+const fsBacked = (target: Target) => !target.name.startsWith("database")
+const isPglite = (target: Target) => target.name === "database on PGlite"
+
+describe("KV keys with edge shapes", () => {
+  it.each(eachTarget(() => true))("%s stores keys that end in dots, with the same file name for older keys", (_name, target) => roundTrip(target, ["a..", "...", "a:b..", "a.", "a%2E", "a%2E."]))
+  it.each(eachTarget(() => true))("%s stores a key of 251 bytes", (_name, target) => roundTrip(target, [longKey(251)]))
+  it.each(eachTarget(target => !fsBacked(target)))("%s stores keys of 252 to 600 bytes", (_name, target) => roundTrip(target, [252, 300, 512, 600].map(longKey)))
+  it.fails.each(eachTarget(fsBacked))("%s stores keys of 252 to 512 bytes, open gap: the file name is too long", (_name, target) => roundTrip(target, [252, 300, 512].map(longKey)))
+  it.each(eachTarget(target => !isPglite(target)))("%s lists a key that starts with a BOM", (_name, target) => roundTrip(target, ["\uFEFFa"]))
+  it.fails.each(eachTarget(isPglite))("%s lists a key that starts with a BOM, open gap: the listing drops the BOM", (_name, target) => roundTrip(target, ["\uFEFFa"]))
 })
 
 describe("KV lock", () => {
