@@ -1297,6 +1297,7 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     { code: "ERR_MODULE_NOT_FOUND", message: "Cannot find package '#vitehub/env/server' imported from /app/agent.mjs", missing: true },
     { code: "ERR_PACKAGE_IMPORT_NOT_DEFINED", message: 'Package import specifier "#vitehub/env/server" is not defined in package /app/package.json', missing: true },
     { code: "ERR_LOAD_URL", message: "Failed to load url #vitehub/env/server (resolved id: #vitehub/env/server) in /app/agent.mjs. Does the file exist?", missing: true },
+    { code: undefined, message: 'Missing "#vitehub/env/server" specifier in "@vite-hub/agent" package', missing: true },
     { code: "ERR_LOAD_URL", message: "Failed to load url missing-provider (resolved id: missing-provider) in /app/#vitehub/env/server/generated.mjs. Does the file exist?", missing: false },
   ])("falls back only for the missing generated Env specifier: $message", ({ code, message, missing }) => {
     const stdout = execFileSync(process.execPath, ["--input-type=module", "--eval", `
