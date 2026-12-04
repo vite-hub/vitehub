@@ -17516,7 +17516,9 @@ describe("server helpers", () => {
       title: "bounds a fallback post that never settles and keeps it reserved for retry",
     },
   ] as const)("$title", async ({ boundary, deliveryFailure, firstDeliveryCount, finalDeliveryCount }) => {
-    const { deliverDurableSteerErrorFallbacks, postChatErrorFallback, recordTranscriptsOfThread } = await import("../src/server/routes.ts")
+    const { deliverDurableSteerErrorFallbacks } = await import("../src/server/routes.ts")
+    const { postChatErrorFallback } = await import("../src/server/chat-delivery.ts")
+    const { recordTranscriptsOfThread } = await import("../src/server/chat-transcripts.ts")
     const { createLibsqlAgentState } = await import("../src/state/sqlite.ts")
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-fallback-recovery-"))
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
@@ -17644,7 +17646,7 @@ describe("server helpers", () => {
     { completion: "callback", title: "completes a durable fallback posted by its callback" },
     { completion: "placeholder", title: "completes a durable fallback delivered through its placeholder" },
   ] as const)("$title", async ({ completion }) => {
-    const { postChatErrorFallback } = await import("../src/server/routes.ts")
+    const { postChatErrorFallback } = await import("../src/server/chat-delivery.ts")
     const post = vi.fn(async () => ({ id: "fallback", raw: {}, threadId: "telegram:456" }))
     const edit = vi.fn(async () => undefined)
     const options =
