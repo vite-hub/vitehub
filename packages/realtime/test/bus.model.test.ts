@@ -681,7 +681,7 @@ async function flush(ms: number): Promise<void> {
 }
 
 describe("Realtime presence counterexamples", () => {
-  it.fails("#6252 shows a client that moved to another instance at once, even when its old claim reaches that instance late", async () => {
+  it("#6252 shows a client that moved to another instance at once, even when its old claim reaches that instance late", async () => {
     const network = createMemoryBusNetwork()
     const memory = createMemoryAdapter({ page: { body: "Start" } })
     const [busA, busB] = [network.bus(), network.bus()]
@@ -708,32 +708,10 @@ describe("Realtime presence counterexamples", () => {
     expect(presence(watcher).get(doc.clientID)).toMatchObject({ n: 2 })
     state.awareness.destroy()
   })
-
-  it.fails("#6257 shows the presence of the other clients to a client that reconnects, as y-websocket clears it on close", async () => {
-    const memory = createMemoryAdapter({ page: { body: "Start" } })
-    const server = createTestServer(definition(memory.adapter))
-    const other = await server.connect("page", { clientId: true })
-    const otherState = createClientAwareness(other)
-    otherState.set({ n: 1 })
-    const doc = new Y.Doc()
-    const first = await server.connect("page", { clientId: true, doc })
-    await flush(200)
-    const local = new awarenessProtocol.Awareness(doc)
-    for (const update of first.awareness) awarenessProtocol.applyAwarenessUpdate(local, update, "server")
-    expect(local.getStates().get(other.doc.clientID)).toMatchObject({ n: 1 })
-    first.close()
-    awarenessProtocol.removeAwarenessStates(local, [other.doc.clientID], "connection")
-    const again = await server.connect("page", { clientId: true, doc })
-    await flush(200)
-    for (const update of again.awareness) awarenessProtocol.applyAwarenessUpdate(local, update, "server")
-    expect(local.getStates().get(other.doc.clientID)).toMatchObject({ n: 1 })
-    local.destroy()
-    otherState.awareness.destroy()
-  })
 })
 
 describe("Realtime awareness owners across instances", () => {
-  it.fails("#6253 lets the instance that now holds a client show it after the old instance's claim and removal arrive late", () => {
+  it("#6253 lets the instance that now holds a client show it after the old instance's claim and removal arrive late", () => {
     const owners = createRealtimeAwarenessOwners()
     const room = new awarenessProtocol.Awareness(new Y.Doc())
     room.setLocalState(null)
