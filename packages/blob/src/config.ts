@@ -403,7 +403,7 @@ function assertKnownBlobStoreKeys(store: object, driver: BlobStoreConfig["driver
 
 const moduleOptions = ["images", "serve"]
 
-/** Driver names that ViteHub renamed to the host name. `npx @vite-hub/codemods driver-key` moves them. */
+/** Driver names that ViteHub renamed to the host name. */
 const renamedBlobDrivers = new Map([["cloudflare-r2", "cloudflare"], ["vercel-blob", "vercel"]])
 
 function normalizeServeHeaders(value: unknown): Record<string, string> | undefined {

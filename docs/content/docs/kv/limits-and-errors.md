@@ -143,7 +143,7 @@ In `vitehub()`, set `kv: true` for the default store, `kv: { driver: 'redis' }` 
 
 ### KV_INVALID_DRIVER
 
-`kv.driver` is not `cloudflare`, `database`, `deno-kv`, `fs-lite`, `redis`, or `upstash`. The former `cloudflare-kv-binding` is now `cloudflare`; `npx @vite-hub/codemods driver-key` renames it.
+`kv.driver` is not `cloudflare`, `database`, `deno-kv`, `fs-lite`, `redis`, or `upstash`. The former `cloudflare-kv-binding` is now `cloudflare`. Rename it by hand.
 
 ### KV_INVALID_REMOTE
 

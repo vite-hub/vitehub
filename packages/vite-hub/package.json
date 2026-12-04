@@ -1120,7 +1120,6 @@
     "@vite-hub/channels": "workspace:*",
     "@vite-hub/choices": "workspace:*",
     "@vite-hub/cms": "workspace:*",
-    "@vite-hub/codemods": "workspace:*",
     "@vite-hub/comments": "workspace:*",
     "@vite-hub/connections": "workspace:*",
     "@vite-hub/content": "workspace:*",
@@ -1210,7 +1209,6 @@
     "@vite-hub/channels": "workspace:*",
     "@vite-hub/choices": "workspace:*",
     "@vite-hub/cms": "workspace:*",
-    "@vite-hub/codemods": "workspace:*",
     "@vite-hub/comments": "workspace:*",
     "@vite-hub/connections": "workspace:*",
     "@vite-hub/content": "workspace:*",
@@ -1322,9 +1320,6 @@
       "optional": true
     },
     "@vite-hub/cms": {
-      "optional": true
-    },
-    "@vite-hub/codemods": {
       "optional": true
     },
     "@vite-hub/comments": {

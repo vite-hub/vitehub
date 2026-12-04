@@ -1,6 +1,6 @@
 # Props contract audit
 
-One row for each component family of `api.json`: the API today, the API after its plan unit applies `CONTRACT.md`, and what breaks. The unit column names the plan unit that owns the change. Each break is also a row in `migrations.ts`, so `vitehub migrate` can rewrite it. `test/contract.test.ts` fails when a component of `api.json` is missing from this file.
+One row for each component family of `api.json`: the API today, the API after its plan unit applies `CONTRACT.md`, and what breaks. The unit column names the plan unit that owns the change. Each break is also a row in `migrations.ts`, so the migration page lists it. `test/contract.test.ts` fails when a component of `api.json` is missing from this file.
 
 The registry ships the base items (button, icon, input, field, tooltip, skeleton, empty, alert, badge, card, kbd, sidebar) separately. The report covers package exports, including the registry-backed Status family and CopyButton. PromptInput is still a pilot for the contract.
 
