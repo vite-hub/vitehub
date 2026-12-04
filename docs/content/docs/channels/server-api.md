@@ -285,15 +285,15 @@ ViteHub stores roots and receipts in KV under the channel name, such as `teams:`
 
 Pick a chat app above the page. In an iframe, the page shows only the chat, as here. Opened as its own page, it also shows the app's sidebars.
 
-`@vite-hub/channels` is an optional peer of `vite-hub`. Install it to import `vite-hub/channels/simulator`:
+Install Channels and H3 2 for this standalone route. In a Nitro 3 app, import the H3 helpers from `nitro/h3` instead.
 
 ```bash
-pnpm add @vite-hub/channels
+pnpm add @vite-hub/channels h3@^2.0.8
 ```
 
 ```ts [server/routes/demo/[platform].get.ts]
-import { defineEventHandler, getRouterParam, HTTPError } from 'nitro/h3'
-import { isSimulatorPlatform, renderSimulatorPage, simulatorPlatforms } from 'vite-hub/channels/simulator'
+import { defineEventHandler, getRouterParam, HTTPError } from 'h3'
+import { isSimulatorPlatform, renderSimulatorPage, simulatorPlatforms } from '@vite-hub/channels/simulator'
 
 export default defineEventHandler((event) => {
   const platform = getRouterParam(event, 'platform') ?? ''
