@@ -423,6 +423,18 @@ describe("Rate Limit core", () => {
     await expect(limiter.peek({ key: "user" })).resolves.toMatchObject({ used: 0 })
   })
 
+  it("refunds the original key when the caller reuses the consume input", async () => {
+    const limiter = createRateLimiter({ driver: memoryRateLimitDriver({ now: () => 1 }), limit: 1, window: "1m" })
+    const input = { key: "first" }
+    const first = await limiter.consume(input)
+    input.key = "second"
+    await expect(limiter.consume(input)).resolves.toMatchObject({ allowed: true })
+
+    await expect(first.refund()).resolves.toEqual({ status: "refunded" })
+    await expect(limiter.consume({ key: "first" })).resolves.toMatchObject({ allowed: true })
+    await expect(limiter.consume(input)).resolves.toMatchObject({ allowed: false })
+  })
+
   it("reports refund as unsupported for a driver without refund()", async () => {
     const driver = memoryRateLimitDriver()
     Object.assign(driver, { name: "custom", refund: undefined })

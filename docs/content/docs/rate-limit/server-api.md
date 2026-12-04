@@ -8,7 +8,9 @@ icon: i-lucide-code-2
 
 ## Require a managed rate limit
 
-`requireRateLimit(event, id, options)` resolves when the request is allowed. At build time, ViteHub finds these calls and writes their IDs and policies to Provider Output, the generated host config.
+`requireRateLimit(event, id, options)` returns the decision when the request is allowed. At build time, ViteHub finds these calls and writes their IDs and policies to Provider Output, the generated host config.
+
+If your middleware used to return `requireRateLimit()` directly, await the guard without returning its result. Returning the decision sends it as the response instead of letting the request continue.
 
 ```ts fragment
 await requireRateLimit(event, 'image-upload', {
