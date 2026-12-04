@@ -71,7 +71,7 @@ const maximumConnections = 20
 const maximumPages = 20
 const clientInfo = { name: "vitehub-console", title: "ViteHub Console", version: "1.0.0" }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isObjectInstance(value: unknown): value is Record<string, unknown> {
   return value instanceof Object && !Array.isArray(value)
 }
 
@@ -156,7 +156,7 @@ function jwtClaims(token: string | undefined): Record<string, unknown> | undefin
   try {
     const binary = atob(payload.replaceAll("-", "+").replaceAll("_", "/"))
     const claims: unknown = JSON.parse(new TextDecoder().decode(Uint8Array.from(binary, character => character.charCodeAt(0))))
-    return isRecord(claims) ? claims : undefined
+    return isObjectInstance(claims) ? claims : undefined
   }
   catch {
     return undefined
@@ -186,7 +186,7 @@ async function readIdentity(scope: ConsoleMcpScope, connection: StoredConnection
   if (userinfo) {
     const response = await withTimeout(requestTimeoutMs, scope)(userinfo, { headers: { accept: "application/json", authorization: `Bearer ${tokens.access_token}` } }).catch(() => undefined)
     const claims: unknown = response?.ok ? await response.json().catch(() => undefined) : undefined
-    const identity = identityFrom(isRecord(claims) ? claims : undefined)
+    const identity = identityFrom(isObjectInstance(claims) ? claims : undefined)
     if (identity) return { ...fromIdToken, ...identity }
   }
   return fromIdToken ?? identityFrom(jwtClaims(tokens.access_token))
@@ -266,7 +266,7 @@ function serverInfo(client: Client, protocolVersion: string | undefined): Consol
   const capabilities = client.getServerCapabilities() ?? {}
   const details: Record<string, unknown> = version
   const icons = Array.isArray(details.icons) ? details.icons : []
-  const icon = icons.map(entry => isRecord(entry) ? text(entry.src) : undefined).find(source => source?.startsWith("https://") || source?.startsWith("http://") || source?.startsWith("data:image/"))
+  const icon = icons.map(entry => isObjectInstance(entry) ? text(entry.src) : undefined).find(source => source?.startsWith("https://") || source?.startsWith("http://") || source?.startsWith("data:image/"))
   const info: ConsoleMcpServerInfo = {
     capabilities: {
       completions: Boolean(capabilities.completions),
@@ -491,7 +491,7 @@ async function discoverAppServers(scope: ConsoleMcpScope): Promise<ConsoleMcpCan
   const servers: ConsoleMcpCandidate[] = []
   const response = await withTimeout(5_000, scope)(`${origin}/.well-known/oauth-protected-resource`, { headers: { accept: "application/json" } }).catch(() => undefined)
   const metadata: unknown = response?.ok ? await response.json().catch(() => undefined) : undefined
-  if (isRecord(metadata)) {
+  if (isObjectInstance(metadata)) {
     const resource = text(metadata.resource)
     const url = resource && URL.canParse(resource) ? new URL(resource) : undefined
     if (url && url.origin === origin) {
@@ -727,7 +727,7 @@ export async function listConsoleMcpItems(scope: ConsoleMcpScope, input: { id: s
         for (let page = 0; page < maximumPages; page++) {
           const result = await client.request({ method, params: cursor ? { cursor } : {} }, ResultSchema, { timeout: requestTimeoutMs })
           const values: unknown = Reflect.get(result, field)
-          if (Array.isArray(values)) items.push(...values.filter(isRecord))
+          if (Array.isArray(values)) items.push(...values.filter(isObjectInstance))
           cursor = text(Reflect.get(result, "nextCursor"))
           if (!cursor) break
         }
