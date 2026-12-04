@@ -129,7 +129,7 @@ describe("agent capability runtime", () => {
     const definition = defineWorkspace({ store: { driver: "memory" } })
     registerWorkspace(name, definition)
     const workspace = useWorkspace(name, { mode: "write" })
-    const result = await resolveAgentCapabilities({ capabilities: channel.capabilities }, runtime(), delivery.input, workspace as never, "write", {
+    const result = await resolveAgentCapabilities({ capabilities: [...channel.capabilities] }, runtime(), delivery.input, workspace as never, "write", {
       driverKind: "provider", invocationKind: "run", workspaceDefinition: { ...definition, name },
     })
     try {
