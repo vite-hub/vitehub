@@ -138,6 +138,56 @@ async function assertOneWorkspaceCopy(appDir: string) {
 }
 
 describe.skipIf(process.env.VITEHUB_CONSUMER_CONTRACT !== "1")("published vite-hub consumer contract", () => {
+  it("runs a standalone Agent Eval from packed packages without hoisting", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vite-hub-agent-eval-consumer-"))
+    const appDir = join(root, "app")
+    const packDir = join(root, "packs")
+    const packages = ["vite-hub", "@vite-hub/agent", "@vite-hub/gateways", "@vite-hub/workspace"]
+
+    try {
+      await Promise.all([mkdir(appDir), mkdir(packDir)])
+      const specs = await packWorkspacePackages(packDir, new Set(packages))
+      await Promise.all([
+        writeFile(join(appDir, "package.json"), JSON.stringify({
+          devDependencies: {
+            ...Object.fromEntries(packages.map(name => [name, specs[name]])),
+            "@ai-sdk/mcp": "2.0.103",
+            evalite: "1.0.0-beta.16",
+            vitest: "5.1.0",
+          },
+          private: true,
+          type: "module",
+        })),
+        writeFile(join(appDir, "pnpm-workspace.yaml"), workspaceConfig(specs)),
+        writeFile(join(appDir, "agent.ts"), `
+import { Experimental_StdioMCPTransport } from "@ai-sdk/mcp/mcp-stdio"
+import { defineAgent } from "vite-hub/agent"
+import { cliproxy } from "vite-hub/gateways"
+import { glob } from "vite-hub/workspace"
+
+if ([Experimental_StdioMCPTransport, cliproxy, glob].some(value => typeof value !== "function")) {
+  throw new Error("A standalone Agent dependency is missing its export")
+}
+export default defineAgent({ driver: { run: () => "hello from a packed install" } })
+`),
+        writeFile(join(appDir, "eval.ts"), `
+import { defineEval, textContains } from "vite-hub/agent/eval"
+
+export default defineEval({
+  scenarios: [{ name: "greets", input: { prompt: "Say hello" }, scorers: [textContains("packed install")] }],
+})
+`),
+      ])
+      await installApp(appDir, "--no-strict-peer-dependencies")
+      await run("pnpm", ["exec", "vitehub", "agent", "eval", "eval.ts", "--output", "result.json", "--no-cache"], appDir)
+      const result = JSON.parse(await readFile(join(appDir, "result.json"), "utf8"))
+      expect(result.suites).toEqual([expect.objectContaining({ averageScore: 1, status: "success" })])
+    }
+    finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 120_000)
+
   it("serves the local KV tutorial without installing unstorage in the app", async () => {
     const root = await mkdtemp(join(tmpdir(), "vite-hub-kv-consumer-"))
     const appDir = join(root, "app")

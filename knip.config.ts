@@ -1,5 +1,5 @@
 import { existsSync, globSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, matchesGlob } from "node:path";
 
 import type { KnipConfiguration, WorkspaceProjectConfig } from "knip";
 import * as v from "valibot";
@@ -114,7 +114,6 @@ const packsWithPublint = ["create-vitehub", "forge", "gateways", "presets", "run
 
 const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   agent: {
-    entry: ["test/browser-smoke-cleanup.test.mjs"],
     ignoreDependencies: ["unstorage"],
   },
   auth: { ignoreDependencies: ["@types/node"] },
@@ -132,7 +131,6 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   docs: {
     entry: ["runtime/**/*.{ts,vue,css}"],
     ignoreDependencies: [
-      "@nuxt/fonts",
       "nuxt-agent-discovery",
       "nuxt-og-image",
       "nuxt-site-config",
@@ -146,7 +144,6 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
     ignoreDependencies: [
       "jiti",
       "rolldown",
-      "sharp",
     ],
   },
   presets: { ignoreDependencies: ["@t3tools/provider-runtime"] },
@@ -173,6 +170,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
 function packageWorkspace(name: string): WorkspaceProjectConfig {
   const dir = `packages/${name}`;
   const override = packageOverrides[name] ?? {};
+  const manifestPatterns = manifestEntries(dir);
   const ignoreDependencies = [
     ...bundledInternal[name] ?? [],
     ...packsWithPublint.includes(name) ? ["publint"] : [],
@@ -181,9 +179,10 @@ function packageWorkspace(name: string): WorkspaceProjectConfig {
   return {
     ...override,
     entry: matching(dir, [
-      ...manifestEntries(dir),
+      ...manifestPatterns,
       ...existsSync(join(root, dir, "vite.config.ts")) ? viteConfigEntries(dir).filter(entry =>
-        name !== "vite-hub" || !["src/internal/test-loader.ts", "src/internal/test-server.ts"].includes(entry)) : [],
+        !manifestPatterns.some(pattern => matchesGlob(entry, pattern)) &&
+        (name !== "vite-hub" || !["src/internal/test-loader.ts", "src/internal/test-server.ts"].includes(entry))) : [],
       ...packageEntries,
       ...[override.entry ?? []].flat(),
     ]),
@@ -213,6 +212,7 @@ const config: KnipConfiguration = {
   workspaces: {
     ".": {
       entry: [
+        "doctor.strict.config.mjs",
         "scripts/*.mjs",
         "scripts/bench/*.mjs",
         "scripts/bench-vercel-runtime-packages/*.mjs",

@@ -1,9 +1,9 @@
 /* The stylesheet of the lists page: Tailwind, Nuxt UI, the ViteHub theme, and the styles of the parts. */
 @import "tailwindcss";
 @import "@nuxt/ui";
-@import "../../../theme.css";
+@import "../../../../docs/runtime/theme/vitehub.css";
 @import "../../../styles.css";
-@source "../../../src/theme.ts";
+@source "../../../../docs/src/vitehub-theme.ts";
 @source "./lists.ts";
 @source "../../../../vite-hub/src/console/runtime/components/console-media-uploads.vue";
 

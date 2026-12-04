@@ -3,7 +3,7 @@
  * `:root` and `.dark` blocks after this file. The values are the ViteHub look: neutral grays, black and white primary
  * actions, one blue for focus (`--ring`), a near black page in dark mode, and translucent popovers.
  *
- * The values are the values of `@vite-hub/ui/theme.css`, the tokens of the Console and the docs. `test/tokens.test.ts`
+ * The docs theme of `@vite-hub/docs` (`runtime/theme/vitehub.css`) has the same values for Nuxt UI. `test/tokens.test.ts`
  * fails when the two files disagree.
  *
  * Dark mode applies under `.dark` or `[data-theme="dark"]` on any ancestor, usually `<html>`. Before the app sets one,
@@ -56,7 +56,7 @@
 
   /*
    * The steps and status colors that shadcn has no name for. They keep the names of Nuxt UI (`--ui-*`) and of
-   * `@vite-hub/ui/theme.css` (`--vh-*`), so the Tailwind bridge (`tailwind.css`) reads the same variables with or without
+   * the docs theme (`--vh-*`), so the Tailwind bridge (`tailwind.css`) reads the same variables with or without
    * Nuxt UI. Body text, secondary text, and meta text sit between `--foreground` and `--muted-foreground`.
    */
   --ui-text: oklch(0.371 0 0);

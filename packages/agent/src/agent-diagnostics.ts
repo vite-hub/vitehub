@@ -4464,6 +4464,10 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: "[vitehub] checklistJudge() requires at least one check, and each check id must be unique.",
       fix: "Give checklistJudge() at least one check, and give each check a different id.",
     },
+    AGENT_EVAL_TEST_TIMEOUT_INVALID: {
+      why: ({ value }: { value: string }) => `[vitehub] --test-timeout must be a positive number of milliseconds, not "${value}".`,
+      fix: "Pass the time that one Eval case may take, such as vitehub agent eval --test-timeout 600000.",
+    },
     AGENT_EVAL_VARIANT_REASONING_CONFLICT: {
       why: ({ setting, variant }: { setting: string, variant: string }) => `[vitehub] Agent Evaluation variant "${variant}" sets reasoningEffort, but ${setting} can take precedence over it.`,
       fix: "Remove the named option from driver.execution.callSettings, or remove reasoningEffort from the variant.",

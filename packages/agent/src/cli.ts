@@ -15,6 +15,7 @@ import { readWorkspaceDevToken, workspaceDevTokenHeader } from "@vite-hub/worksp
 import { formatAgentError } from "./agent-error.ts"
 import { createAgentEvalInclude, discoverAgentEvalFiles } from "./discovery.ts"
 import { agentDevLoopDiscoveryFetch, isCompatibleAgentDevServerRoot } from "./internal/agent-dev-loop-cli.ts"
+import { writeAgentEvalUsage } from "./internal/agent-eval-usage.ts"
 import { runAgentInfoCli } from "./internal/agent-info-cli.ts"
 import { runAgentInvocationsCli } from "./internal/agent-invocations-cli.ts"
 import { runAgentStateCli } from "./internal/agent-state-cli.ts"
@@ -79,6 +80,7 @@ interface ParsedEvalArgs {
   noCache?: boolean
   outputPath?: string
   path?: string
+  testTimeout?: number
   threshold?: number
   watch: boolean
 }
@@ -132,26 +134,6 @@ function defaultDevUsagePricing() {
   return devUsagePricing ??= modelsDevPricing({
     fetch: (...args) => globalThis.fetch(...args),
   })
-}
-
-function writeEvalUsage(context: AgentCliContext): void {
-  context.stdout.write([
-    "Usage: vitehub agent eval [path] [--watch] [--threshold <score>] [--output <path>] [--hide-table] [--no-cache]",
-    "",
-    "Runs discovered ViteHub Agent Evals with ViteHub defaults.",
-    "",
-    "Arguments:",
-    "  path         Optional eval file path filter.",
-    "",
-    "Options:",
-    "  --watch              Run Evalite in watch mode.",
-    "  --threshold <score>  Fail when the score is below the threshold.",
-    "  --output <path>      Write Evalite JSON results to a file.",
-    "  --hide-table         Hide Evalite's detailed table output.",
-    "  --no-cache           Disable Evalite model output caching.",
-    "  -h, --help           Show this help.",
-    "",
-  ].join("\n"))
 }
 
 function writeDevUsage(context: AgentCliContext): void {
@@ -548,6 +530,13 @@ function parseEvalArgs(args: string[]): ParsedEvalArgs {
       parsed.threshold = threshold
       continue
     }
+    if (arg === "--test-timeout" || arg.startsWith("--test-timeout=")) {
+      const value = arg === "--test-timeout" ? readOptionValue(args, index++, arg) : arg.slice("--test-timeout=".length)
+      const testTimeout = Number(value)
+      if (!Number.isFinite(testTimeout) || testTimeout <= 0) throw agentDiagnostics.AGENT_EVAL_TEST_TIMEOUT_INVALID({ value })
+      parsed.testTimeout = testTimeout
+      continue
+    }
     if (arg === "--output" || arg === "--outputPath") {
       parsed.outputPath = readOptionValue(args, index, arg)
       index++
@@ -595,12 +584,12 @@ export async function runAgentEvalCli(
   }
   catch (error) {
     context.stderr.write(`${formatRuntimeDiagnosticError(error)}\n`)
-    writeEvalUsage(context)
+    writeAgentEvalUsage(context.stdout)
     return 1
   }
 
   if (parsed.help) {
-    writeEvalUsage(context)
+    writeAgentEvalUsage(context.stdout)
     return 0
   }
 
@@ -620,11 +609,16 @@ export async function runAgentEvalCli(
     scoreThreshold: parsed.threshold ?? resolvedOptions.scoreThreshold,
     server: resolvedOptions.server,
     setupFiles: resolvedOptions.setupFiles,
-    testTimeout: resolvedOptions.testTimeout,
+    testTimeout: parsed.testTimeout ?? resolvedOptions.testTimeout,
     trialCount: resolvedOptions.trialCount,
   })
 
   return result?.exitCode ?? 0
+}
+
+/** `vitehub agent eval` in a directory without a Vite or Nuxt config: default Eval options, Eval files found under `rootDir`. */
+export async function runAgentEvalWithoutConfig(args: string[], context: AgentCliContext): Promise<number> {
+  return await runAgentEvalCli(args, context, undefined, undefined, writeAgentEvaliteConfig, createAgentEvalInclude([context.rootDir]))
 }
 
 const agentDevEndpoint = {
