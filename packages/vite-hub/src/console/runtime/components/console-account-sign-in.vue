@@ -6,7 +6,9 @@ import type { ConsoleSignInMethods } from "../client/account";
 import { acceptConsoleInvitation, linkConsoleGitHub, loadConsoleSignInMethods, signInWithGitHub, signInWithPasskey, signUpWithPasskey } from "../client/account";
 import { consoleSignInReturnPath, consoleSiteLink, finishConsoleSignIn, reloadConsoleAccount, useConsoleProjects } from "../client/project-session";
 import { consoleProjectHost } from "../client/projects";
+import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 
 const props = defineProps<{ invitation?: string }>();
 
@@ -125,9 +127,9 @@ const invitationPath = computed(() => props.invitation ? `/invite/${encodeURICom
     </div>
 
     <form v-else ref="createForm" class="grid gap-2" @submit.prevent="create">
-      <UFormField label="Name" name="name" class="mb-2">
-        <UInput v-model="name" autocomplete="name" required maxlength="100" size="lg" class="w-full" :ui="{ base: 'h-10' }" />
-      </UFormField>
+      <ConsoleField label="Name" class="mb-2">
+        <ConsoleInput v-model="name" autocomplete="name" required maxlength="100" size="lg" class="w-full" input-class="h-10" />
+      </ConsoleField>
       <Button class="h-10 w-full justify-center" data-variant="solid" data-size="lg" type="submit" :disabled="(!name.trim()) || (busy === 'create')" :aria-busy="(busy === 'create') || undefined"><Icon v-if="busy === 'create'" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-key-round" data-slot="leadingIcon" /><span data-slot="label">Create passkey</span></Button>
       <button type="button" class="vitehub-account-sign-in__link" @click="back">Back</button>
     </form>

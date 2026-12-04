@@ -4,12 +4,19 @@ import { Button } from "@ui-sdk/vue/button";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 
 import { consoleMcpAccount, consoleMcpPromptSchema, consoleMcpToolHints, requestConsoleMcp } from "../client/mcp-client";
+import ConsoleEmpty from "./console-empty.vue";
+import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 import ConsoleMcpContent from "./console-mcp-content.vue";
 import ConsoleSchemaForm from "./console-schema-form.vue";
 import ConsoleState from "./console-state.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { ConsoleMcpConnection, ConsoleMcpListKind, ConsoleMcpOutcome } from "../mcp-client";
+import ConsoleBadge from "./console-badge.vue";
+import ConsoleAvatar from "./console-avatar.vue";
+import ConsoleKbd from "./console-kbd.vue";
 
 const props = defineProps<{
   connection: ConsoleMcpConnection;
@@ -172,25 +179,25 @@ onBeforeUnmount(() => request?.abort());
       :aria-label="`${connection.label} ${nouns[kind]}`"
     >
       <div class="flex items-center gap-2 border-b border-default px-3 py-2">
-        <UInput
+        <ConsoleInput
           v-model="filter"
           class="min-w-0 flex-1"
           icon="i-lucide-search"
           :placeholder="`Filter ${nouns[kind]}…`"
           :aria-label="`Filter ${nouns[kind]}`"
         />
-        <UTooltip :text="`Reload ${nouns[kind]}`">
+        <ConsoleTooltip :text="`Reload ${nouns[kind]}`">
           <Button :aria-label="`Reload ${nouns[kind]}`" data-variant="ghost" data-size="sm" data-square :disabled="loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-        </UTooltip>
+        </ConsoleTooltip>
       </div>
       <div class="min-h-0 flex-1 overflow-y-auto p-2" :aria-busy="loading">
         <ConsoleState v-if="error" compact :error="error" :title="`Couldn't load the ${nouns[kind]}`" :retry="load" />
         <template v-else-if="loading && !items.length && !templates.length">
-          <USkeleton v-for="index in 6" :key="index" class="mb-1 h-11 w-full rounded-md" />
+          <div v-for="index in 6" :key="index" data-slot="skeleton" aria-hidden="true" class="mb-1 h-11 w-full rounded-md" />
         </template>
-        <UEmpty v-else-if="!items.length && !templates.length" variant="naked" size="xs" icon="i-lucide-inbox" :title="`No ${nouns[kind]}`" :description="`This server lists no ${nouns[kind]}.`" />
+        <ConsoleEmpty v-else-if="!items.length && !templates.length" variant="naked" size="xs" icon="i-lucide-inbox" :title="`No ${nouns[kind]}`" :description="`This server lists no ${nouns[kind]}.`" />
         <template v-else>
-          <UEmpty
+          <ConsoleEmpty
             v-if="!visibleItems.length && !visibleTemplates.length"
             variant="naked"
             size="xs"
@@ -198,7 +205,7 @@ onBeforeUnmount(() => request?.abort());
             :title="`No ${nouns[kind]} match “${filter}”`"
             description="Try another name."
             :actions="[{ label: 'Clear filter', variant: 'ghost', onClick: clearFilter }]"
-          />
+           />
           <ul class="grid gap-px">
             <li v-for="item in visibleItems" :key="keyOf(item)">
               <button
@@ -240,7 +247,7 @@ onBeforeUnmount(() => request?.abort());
           <Button class="-ms-2 w-fit lg:hidden" data-variant="ghost" data-size="xs" @click="selected = undefined"><Icon name="i-lucide-arrow-left" data-slot="leadingIcon" /><span data-slot="label">{{ `All ${nouns[kind]}` }}</span></Button>
           <div class="flex flex-wrap items-center gap-2">
             <h3 class="min-w-0 break-all font-mono text-sm font-semibold text-highlighted">{{ text(current.name) || text(current.uriTemplate) }}</h3>
-            <UBadge v-for="hint in consoleMcpToolHints(current)" :key="hint.label" :color="hint.tone" size="sm" :label="hint.label" />
+            <ConsoleBadge v-for="hint in consoleMcpToolHints(current)" :key="hint.label" :color="hint.tone" size="sm" :label="hint.label" />
             <span v-if="text(current.mimeType)" class="font-mono text-xs text-dimmed">{{ text(current.mimeType) }}</span>
           </div>
           <p v-if="text(current.title) && text(current.title) !== text(current.name)" class="text-[13px] font-medium text-default">{{ text(current.title) }}</p>
@@ -253,13 +260,13 @@ onBeforeUnmount(() => request?.abort());
           <ConsoleSchemaForm v-if="schema && hasArguments" v-model="values" :schema="schema" unfolded @submit="run" />
           <p v-else class="text-[13px] text-dimmed">This {{ kind === "tools" ? "tool" : "prompt" }} takes no arguments.</p>
         </section>
-        <UFormField v-else-if="isTemplate" label="URI" description="Fill in the variables of the template." class="grid gap-1">
-          <UInput v-model="templateUri" class="w-full font-mono" spellcheck="false" autocomplete="off" />
-        </UFormField>
+        <ConsoleField v-else-if="isTemplate" label="URI" description="Fill in the variables of the template." class="grid gap-1">
+          <ConsoleInput v-model="templateUri" class="w-full font-mono" spellcheck="false" autocomplete="off" />
+        </ConsoleField>
 
         <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
           <Button data-variant="solid" data-size="sm" :disabled="(isTemplate && !templateUri.trim()) || running" :aria-busy="running || undefined" @click="run"><Icon v-if="running" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-play" data-slot="leadingIcon" /><span data-slot="label">{{ action }}</span></Button>
-          <span class="hidden text-xs text-dimmed sm:inline"><UKbd value="meta" size="sm" /> <UKbd value="enter" size="sm" /></span>
+          <span class="hidden text-xs text-dimmed sm:inline"><ConsoleKbd value="meta" size="sm" /> <ConsoleKbd value="enter" size="sm" /></span>
           <div v-if="peers.length > 1" class="flex min-w-0 flex-wrap items-center gap-1.5 sm:ms-auto" role="group" aria-label="Run as">
             <span class="text-xs text-dimmed">Run as</span>
             <Button
@@ -271,7 +278,7 @@ onBeforeUnmount(() => request?.abort());
               data-size="xs"
               @click="toggleRunAs(peer.id)"
             >
-              <UAvatar :src="peer.identity?.picture" :alt="consoleMcpAccount(peer).primary" :text="consoleInitials(consoleMcpAccount(peer).primary)" size="3xs" />
+              <ConsoleAvatar :src="peer.identity?.picture" :alt="consoleMcpAccount(peer).primary" :text="consoleInitials(consoleMcpAccount(peer).primary)" size="3xs" />
               <span class="max-w-32 truncate">{{ consoleMcpAccount(peer).primary }}</span>
             </Button>
           </div>
@@ -280,13 +287,13 @@ onBeforeUnmount(() => request?.abort());
         <div v-if="shownResults.length" class="grid gap-3" :class="shownResults.length > 1 ? '@3xl:grid-cols-2' : ''" aria-live="polite">
           <article v-for="{ connection: peer, result } in shownResults" :key="peer.id" class="grid min-w-0 content-start gap-3 rounded-lg border border-default p-3">
             <header v-if="shownResults.length > 1" class="flex min-w-0 items-center gap-2">
-              <UAvatar :src="peer.identity?.picture" :alt="consoleMcpAccount(peer).primary" :text="consoleInitials(consoleMcpAccount(peer).primary)" size="2xs" />
+              <ConsoleAvatar :src="peer.identity?.picture" :alt="consoleMcpAccount(peer).primary" :text="consoleInitials(consoleMcpAccount(peer).primary)" size="2xs" />
               <span class="truncate text-[13px] font-medium text-highlighted">{{ consoleMcpAccount(peer).primary }}</span>
               <span v-if="consoleMcpAccount(peer).secondary" class="truncate text-xs text-dimmed">{{ consoleMcpAccount(peer).secondary }}</span>
             </header>
             <div v-if="result.pending" class="grid gap-2" role="status" aria-label="Waiting for the server">
-              <USkeleton class="h-5 w-24" />
-              <USkeleton class="h-20 w-full" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-5 w-24" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-20 w-full" />
             </div>
             <ConsoleState v-else-if="result.error" compact :error="result.error" title="The request failed" />
             <ConsoleMcpContent v-else-if="result.outcome" :outcome="result.outcome" />

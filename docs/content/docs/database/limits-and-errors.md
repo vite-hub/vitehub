@@ -115,6 +115,8 @@ Code read the Default Database, but the runtime has none. If the app has only Na
 
 The database has no connection at runtime. `error.why` lists what it needs: a D1 binding, a Hyperdrive binding, D1 HTTP config, a `connection.url`, or for Postgres outside Cloudflare, PG* variables such as `PGHOST`. On Cloudflare, add the binding to the Worker config. On other hosts, set `connection.url`, or the PG* variables for Postgres.
 
+A Postgres Database with `driver: "postgres-js"`, `"drizzle-postgres"`, or `"node-postgres"` has no PGlite fallback, so it throws this error in development and in the CLI too.
+
 ### DATABASE_MISSING_D1_HTTP_CONFIG
 
 The database uses D1 HTTP, and a runtime value is missing: `cloudflare.databaseId`, `cloudflare.http.url` and `cloudflare.http.authToken`, or `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` when `cloudflare.http` is `true`.
@@ -227,7 +229,7 @@ The Definition sets `drizzle`. Drizzle 1.0 has no `casing` option on the databas
 
 ### DATABASE_INVALID_DRIVER
 
-`driver` of a Postgres Definition is not `node-postgres` or `pglite`. The build reads it from the source, so write a string literal. Remove `driver` to connect with postgres.js.
+`driver` of a Postgres Definition is not `postgres-js`, `drizzle-postgres`, `node-postgres`, or `pglite`. The build reads it from the source, so write a string literal. Remove `driver` to connect with postgres.js and fall back to PGlite without a connection.
 
 ### DATABASE_INVALID_NAME
 

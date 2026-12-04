@@ -78,7 +78,7 @@ function postgresCreateFunction(driver: DevPostgresDriver, dev: boolean) {
 }
 
 /**
- * The imports of the Postgres runtime: postgres.js for the Postgres Databases without `driver`, node-postgres for
+ * The imports of the Postgres runtime: postgres.js for the Postgres Databases without `driver` or with `postgres-js`, node-postgres for
  * `driver: "node-postgres"`, and Drizzle's own driver for `driver: "drizzle-postgres"`. An app imports only the
  * drivers that its Definitions use. In development, PGlite loads on demand, so evaluating the bundled registry stays
  * synchronous.

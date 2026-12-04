@@ -4,9 +4,12 @@ import { computed, ref, watch } from "vue";
 
 import { consoleErrorMessage } from "../client/documents";
 import { consoleFolderName } from "../client/media-library";
+import ConsoleField from "./console-field.vue";
 
 import type { ConsoleMediaClient } from "../client/media-library";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
+import ConsoleInput from "./console-input.vue";
 
 const props = defineProps<{
   client: ConsoleMediaClient;
@@ -99,12 +102,12 @@ defineExpose({
 </script>
 
 <template>
-  <UModal v-model:open="open" :title="title">
+  <ConsoleDialog v-model:open="open" :title="title">
     <template #body>
       <form id="vitehub-media-move" class="grid gap-3" @submit.prevent="confirm">
-        <UFormField v-if="props.name !== undefined" label="Name">
-          <UInput v-model="name" class="w-full font-mono" autocomplete="off" autofocus />
-        </UFormField>
+        <ConsoleField v-if="props.name !== undefined" label="Name">
+          <ConsoleInput v-model="name" class="w-full font-mono" autocomplete="off" autofocus />
+        </ConsoleField>
         <div class="grid gap-1">
           <span class="text-xs text-muted">Folder</span>
           <div class="max-h-72 overflow-y-auto rounded-lg border border-default p-1" role="tree" aria-label="Destination folder">
@@ -150,5 +153,5 @@ defineExpose({
         <Button form="vitehub-media-move" data-variant="solid" data-size="sm" type="submit" :disabled="unchanged || busy" :aria-busy="busy || undefined"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">{{ props.name !== undefined && selected === folder ? 'Rename' : 'Move' }}</span></Button>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>

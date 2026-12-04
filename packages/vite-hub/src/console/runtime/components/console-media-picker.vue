@@ -7,10 +7,12 @@ import { consoleMediaAccepts, consoleFolderName, rememberedConsoleMediaFolder } 
 import { useConsoleMediaUploads } from "../client/media-uploads";
 import { useConsoleToast } from "../client/toast";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 import ConsoleMediaBrowser from "./console-media-browser.vue";
 
 import type { ConsoleMediaItem, ConsoleMediaRequest } from "../client/media";
 import type { ConsoleMediaAccess, ConsoleMediaClient, ConsoleMediaFile } from "../client/media-library";
+import ConsoleDialog from "./console-dialog.vue";
 
 const props = defineProps<{
   client: ConsoleMediaClient;
@@ -135,7 +137,7 @@ defineExpose({ pick });
 </script>
 
 <template>
-  <UModal
+  <ConsoleDialog
     :open="open"
     :title="title"
     :description="request?.kind === 'file' ? 'Pick a file from the library, or upload one.' : 'Pick from the library, or drop images here to upload them.'"
@@ -160,7 +162,7 @@ defineExpose({ pick });
     <template #footer>
       <div class="flex w-full flex-wrap items-center gap-3">
         <template v-if="one && one.contentType.startsWith('image/')">
-          <UInput
+          <ConsoleInput
             v-model="alt"
             class="min-w-0 flex-1"
             :disabled="!access.write && Boolean(one.alt)"
@@ -178,5 +180,5 @@ defineExpose({ pick });
         </div>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>

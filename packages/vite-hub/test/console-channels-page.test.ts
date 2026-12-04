@@ -81,7 +81,6 @@ function deferred<T>() {
 
 const passthrough = defineComponent({ setup: (_props, { slots }) => () => h("div", [slots.default?.(), slots.right?.(), slots.body?.()]) })
 const findButton = (host: HTMLElement, label: string) => [...host.querySelectorAll("[data-slot=button]")].find(button => buttonLabel(button) === label) ?? null
-const badge = defineComponent({ props: { label: String }, setup: props => () => h("span", { "data-badge": "" }, props.label) })
 
 async function mountPage(query: Record<string, string> = { agent: "support", channel: "telegram", thread: "telegram:1" }, ready = "[data-slot=message], li") {
   const router = createRouter({
@@ -94,8 +93,6 @@ async function mountPage(query: Record<string, string> = { agent: "support", cha
   document.body.append(host)
   const app = createApp(() => h(ConsoleChannels, { agentsBase: "/api/a", channelsBase: "/api/c/channels", definitionsBase: "/api/d", kvBase: "/api/k", searchBase: "/api/s", sectionsBase: "/api/sec" }))
   app.use(router)
-  for (const name of ["ConsoleFrame", "ConsoleSearch", "ConsolePageHeader", "UDashboardPanel", "UAlert", "UEmpty", "USkeleton", "UTooltip", "UIcon", "UInput"]) app.component(name, passthrough)
-  app.component("UBadge", badge)
   app.mount(host)
   unmounts.push(() => app.unmount())
   await vi.waitFor(() => expect(host.querySelector(ready)).not.toBeNull())
@@ -124,7 +121,7 @@ describe("Channels page", () => {
     const { host, router } = await mountPage({ agent: "support", channel: "slack" }, "iframe")
     const nav = host.querySelector("nav[aria-label='Channels and threads']")!
     const rows = [...nav.querySelectorAll(":scope > div > button")]
-    expect(rows.map(row => row.querySelector("[data-badge]")?.textContent ?? null)).toEqual(["Simulated", null, "Simulated"])
+    expect(rows.map(row => row.querySelector("[data-slot=base]")?.textContent ?? null)).toEqual(["Simulated", null, "Simulated"])
     expect(nav.textContent).toContain("telegram · provider window")
     expect(nav.textContent).not.toContain("slack · provider window")
     expect(nav.textContent).not.toContain("discord · provider window")
@@ -163,7 +160,7 @@ describe("Channels page", () => {
     await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("/api/c/channels/deliveries", expect.objectContaining({ query: { channel: "builds" } })))
     ;(nav.querySelectorAll(":scope > div > button")[2] as unknown as { click(): void }).click()
     await vi.waitFor(() => expect(router.currentRoute.value.query).toEqual({ channel: "alerts" }))
-    await vi.waitFor(() => expect(host.querySelector('[title="Send-only Channel"]')).not.toBeNull())
+    await vi.waitFor(() => expect([...host.querySelectorAll('[data-slot="empty-title"]')].map(title => title.textContent)).toContain("Send-only Channel"))
     expect(nav.isConnected).toBe(true)
     expect(mocks.request).not.toHaveBeenCalledWith("/api/c/channels/deliveries", expect.objectContaining({ query: { channel: "alerts" } }))
   })

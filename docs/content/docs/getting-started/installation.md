@@ -28,6 +28,8 @@ pnpm create vitehub@latest
 
 It asks for the folder, the framework, the host, and the features. Then it shows the files that it writes and asks you to confirm. With npm, run `npm create vitehub@latest`. Both run [`vitehub init`](/docs/cli/project#create-a-project).
 
+To start from a full app instead, choose the Dashboard, Agent, or Jobs template, or pass it as a flag: `pnpm create vitehub@latest my-agent --template agent`.
+
 For the app that the tutorials use, choose Vite and no features. It includes `server/api/health.get.ts`, so go to [Check that it works](#check-that-it-works).
 
 ## Set up the app by hand

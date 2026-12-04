@@ -3,7 +3,6 @@ import { Button } from "@ui-sdk/vue/button";
 import { useMediaQuery } from "@vueuse/core";
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 
-import type { DropdownMenuItem } from "@nuxt/ui";
 import { useCopy } from "@vite-hub/ui";
 
 import type { ConsoleAccountAppStatus, ConsoleAccountCheck, ConsoleAccountProject } from "../client/account";
@@ -20,8 +19,13 @@ import ConsoleAccountSnippet from "./console-account-snippet.vue";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
 import ConsoleAppLogo from "./console-app-logo.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleMenu from "./console-menu.vue";
+import type { ConsoleMenuItem } from "./console-overlay";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{
   status: Record<string, ConsoleAccountAppStatus>;
@@ -104,11 +108,11 @@ function commentLabel(row: AppRow): string {
   return open === undefined ? `Comment on ${row.identity.name}` : `Comment on ${row.identity.name}, ${open} open`;
 }
 
-function appActions(row: AppRow): DropdownMenuItem[][] {
+function appActions(row: AppRow): ConsoleMenuItem[][] {
   const { app } = row;
   const comments = commentsOf(row);
-  const copy: DropdownMenuItem = { icon: "i-lucide-copy", label: app.publicKey === null ? "Copy site URL" : "Copy the /_vitehub link", onSelect: () => void copySiteEntry(app) };
-  const open: DropdownMenuItem[] = phone.value
+  const copy: ConsoleMenuItem = { icon: "i-lucide-copy", label: app.publicKey === null ? "Copy site URL" : "Copy the /_vitehub link", onSelect: () => void copySiteEntry(app) };
+  const open: ConsoleMenuItem[] = phone.value
     ? [
         { icon: "i-lucide-external-link", label: "Visit", to: siteEntry(app), target: "_blank" },
         ...(comments ? [{ icon: "i-lucide-message-square-plus", label: comments.open ? `Comment (${comments.open} open)` : "Comment", to: comments.url, target: "_blank" }] : []),
@@ -199,7 +203,7 @@ async function link(): Promise<void> {
       <Teleport v-if="manage" defer to="#vitehub-account-actions">
         <Button data-variant="solid" data-size="sm" @click="projects.linkOpen.value = true"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Link app</span></Button>
       </Teleport>
-      <UInput v-if="apps.length >= 8 || query" v-model="filter" type="search" icon="i-lucide-search" placeholder="Filter apps" aria-label="Filter apps" class="w-full sm:w-64" />
+      <ConsoleInput v-if="apps.length >= 8 || query" v-model="filter" type="search" icon="i-lucide-search" placeholder="Filter apps" aria-label="Filter apps" class="w-full sm:w-64" />
       <div v-if="shownRows.length" class="overflow-x-auto rounded-lg border border-default">
         <table class="vitehub-apps">
           <thead>
@@ -249,24 +253,24 @@ async function link(): Promise<void> {
               <td>
                 <span class="vitehub-apps__actions">
                   <span v-if="!phone" class="vitehub-apps__hover">
-                    <UTooltip v-if="commentsOf(row)" :text="commentLabel(row)">
+                    <ConsoleTooltip v-if="commentsOf(row)" :text="commentLabel(row)">
                       <a data-slot="button" data-size="sm" data-variant="ghost" :href="commentsOf(row)?.url" target="_blank" rel="noreferrer" :aria-label="commentLabel(row)">
                         <Icon name="i-lucide-message-square-plus" data-slot="leadingIcon" />
                         <span v-if="commentsOf(row)?.open" class="vitehub-apps__count">{{ commentsOf(row)?.open }}</span>
                       </a>
-                    </UTooltip>
+                    </ConsoleTooltip>
                     <a data-slot="button" data-size="sm" data-variant="ghost" :href="siteEntry(row.app)" target="_blank" rel="noopener" :aria-label="`Visit ${row.identity.host}`"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Visit</span></a>
                   </span>
-                  <UDropdownMenu :items="appActions(row)" :content="{ align: 'end' }">
-                    <Button class="justify-center pointer-coarse:size-11" :aria-label="`More actions for ${row.identity.name}`" data-variant="ghost" data-size="sm" data-square><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
-                  </UDropdownMenu>
+                  <ConsoleMenu :items="appActions(row)" :content="{ align: 'end' }">
+                    <Button data-variant="ghost" data-size="sm" class="justify-center pointer-coarse:size-11" :aria-label="`More actions for ${row.identity.name}`"><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
+                  </ConsoleMenu>
                 </span>
               </td>
             </tr>
           </tbody>
         </table>
       </div>
-      <UEmpty
+      <ConsoleEmpty
         v-else
         variant="naked"
         class="py-16"
@@ -274,7 +278,7 @@ async function link(): Promise<void> {
         title="No matching apps"
         :description="`No app name or address contains “${filter.trim()}”.`"
         :actions="[{ label: 'Clear filter', color: 'neutral', variant: 'outline', onClick: () => { filter = ''; } }]"
-      />
+       />
       <ConsoleAccountUnlink v-if="unlinking" v-model:open="unlinkOpen" :project-id="unlinking.id" :name="name(unlinking)" />
       <ConsoleAccountRename v-if="renaming" v-model:open="renameOpen" :project-id="renaming.id" :label="renaming.label" :reported="reportedName(renaming)" />
     </section>
@@ -301,10 +305,10 @@ async function link(): Promise<void> {
                 <form class="grid gap-3" @submit.prevent="link">
                   <div class="grid gap-1.5">
                     <label for="vitehub-home-link-url" class="text-[13px] font-medium text-highlighted">{{ kind === 'site' ? 'Site URL' : 'App URL' }}</label>
-                    <UInput id="vitehub-home-link-url" v-model="url" type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" required :aria-invalid="problem ? true : undefined" :aria-describedby="problem ? 'vitehub-home-link-problem' : undefined" class="w-full" :ui="{ base: 'pointer-coarse:h-11' }" />
+                    <ConsoleInput id="vitehub-home-link-url" v-model="url" type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" required :aria-invalid="problem ? true : undefined" :aria-describedby="problem ? 'vitehub-home-link-problem' : undefined" class="w-full" input-class="pointer-coarse:h-11" />
                     <p v-if="problem" id="vitehub-home-link-problem" role="alert" class="text-[13px] text-error">{{ problem }}</p>
                   </div>
-                  <Button class="justify-center justify-self-start max-sm:w-full pointer-coarse:h-11" data-variant="solid" data-size="sm" type="submit" :disabled="busy" :aria-busy="busy || undefined"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-link" data-slot="leadingIcon" /><span data-slot="label">{{ kind === 'site' ? 'Register site' : 'Link app' }}</span></Button>
+                  <Button data-variant="solid" data-size="sm" type="submit" class="justify-center justify-self-start max-sm:w-full pointer-coarse:h-11" :disabled="busy" :aria-busy="busy || undefined"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-link" data-slot="leadingIcon" /><span data-slot="label">{{ kind === 'site' ? 'Register site' : 'Link app' }}</span></Button>
                 </form>
               </div>
             </template>
@@ -600,7 +604,7 @@ a.vitehub-account-list__row:hover {
   }
 
   .vitehub-apps tbody tr:is(:hover, :focus-within) .vitehub-apps__hover,
-  .vitehub-apps__hover:has([data-state="open"]) {
+  .vitehub-apps__hover:has([data-open]) {
     opacity: 1;
   }
 }

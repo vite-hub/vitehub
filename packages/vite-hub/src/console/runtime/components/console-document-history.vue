@@ -5,10 +5,13 @@ import { computed, ref } from "vue";
 
 import { consoleErrorMessage, consoleRevisionLabel as label, consoleRevisionTone as tone, groupConsoleRevisionRuns } from "../client/documents";
 import { consoleInitials, dayLabel } from "../client/format";
+import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 
 import type { ConsoleDocumentRevision, ConsoleRevisionRun } from "../client/documents";
+import ConsoleAvatar from "./console-avatar.vue";
+import ConsoleAlert from "./console-alert.vue";
 
 const props = defineProps<{
   cursor?: string;
@@ -51,11 +54,12 @@ function toggle(run: ConsoleRevisionRun): void {
 
 <template>
   <div class="grid gap-4">
-    <UAlert v-if="error" color="error" title="Couldn't load history" :description="consoleErrorMessage(error)" />
+    <p class="sr-only" role="status">{{ !error && loading && !revisions.length ? 'Loading revision history…' : '' }}</p>
+    <ConsoleAlert v-if="error" color="error" title="Couldn't load history" :description="consoleErrorMessage(error)" />
     <div v-else-if="loading && !revisions.length" class="grid gap-1">
-      <USkeleton v-for="index in 4" :key="index" class="h-10" />
+      <div v-for="index in 4" :key="index" data-slot="skeleton" aria-hidden="true" class="h-10" />
     </div>
-    <UEmpty v-else-if="!revisions.length" variant="naked" size="sm" icon="i-lucide-history" title="No versions yet" description="Saves and publishes show here." />
+    <ConsoleEmpty v-else-if="!revisions.length" variant="naked" size="sm" icon="i-lucide-history" title="No versions yet" description="Saves and publishes show here." />
     <template v-else>
       <section v-for="day in days" :key="day.label" :aria-label="day.label">
         <h3 class="px-2 pb-1 text-xs font-medium text-muted">{{ day.label }}</h3>
@@ -74,7 +78,7 @@ function toggle(run: ConsoleRevisionRun): void {
                     <span v-if="run.revisions.length > 1" class="shrink-0 text-xs text-muted tabular-nums">· {{ run.revisions.length }} edits</span>
                   </span>
                   <span v-if="run.revisions[0]!.author" class="flex min-w-0 items-center gap-1.5 text-xs text-muted">
-                    <UAvatar :text="consoleInitials(run.revisions[0]!.author)" :alt="run.revisions[0]!.author" size="3xs" class="shrink-0" />
+                    <ConsoleAvatar :text="consoleInitials(run.revisions[0]!.author)" :alt="run.revisions[0]!.author" size="3xs" class="shrink-0" />
                     <span class="truncate">{{ run.revisions[0]!.author }}</span>
                   </span>
                 </span>

@@ -8,6 +8,7 @@ import { useConsoleToast } from "../client/toast";
 
 import type { ConsoleMediaDetails, ConsoleMediaReference } from "../client/media";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 
 const props = defineProps<{
   accept?: readonly string[];
@@ -131,7 +132,7 @@ const meta = computed(() => {
         <Button :aria-label="`Remove ${label.toLowerCase()}`" data-variant="ghost" data-size="xs" data-square @click="model = undefined"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
       </span>
     </div>
-    <UInput
+    <ConsoleInput
       v-if="kind === 'image' && picker.updateAlt && !missing"
       v-model="alt"
       class="w-full"

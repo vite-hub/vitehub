@@ -65,8 +65,8 @@ it("clears Workspace revision, ref, and file when choosing another Definition an
     },
     global: { plugins: [router], stubs: {
       ConsoleFrame: { template: "<div><slot /></div>" },
-      UDashboardSidebar: { template: "<aside><slot :collapsed='false' /></aside>" },
-      UTooltip: { template: "<slot />" },
+      ConsoleDashboardSidebar: { template: "<aside><slot :collapsed='false' /></aside>" },
+      ConsoleTooltip: { template: "<slot />" },
     } },
   })
   try {

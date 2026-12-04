@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import ConsoleAlert from "./console-alert.vue";
 import { Button } from "@ui-sdk/vue/button"
 
+import ConsoleEmpty from "./console-empty.vue"
 import Icon from "./console-icon.vue"
 
 defineProps<{ compact?: boolean; retrying?: boolean }>();
@@ -9,7 +11,7 @@ defineEmits<{ retry: []; openSessions: [] }>();
 
 <template>
   <div v-if="compact" class="shrink-0 border-b border-default px-5 py-3">
-    <UAlert
+    <ConsoleAlert
       role="alert"
       color="warning"
       icon="i-lucide-wifi-off"
@@ -30,13 +32,13 @@ defineEmits<{ retry: []; openSessions: [] }>();
     >
       <Icon name="i-lucide-menu" data-slot="leadingIcon" />
     </Button>
-    <UEmpty
+    <ConsoleEmpty
       variant="naked"
       icon="i-lucide-wifi-off"
       title="Unable to connect"
       description="The agent server may be restarting or offline. Try reconnecting in a moment."
       :actions="[{ label: retrying ? 'Reconnecting…' : 'Reconnect', icon: 'i-lucide-refresh-cw', variant: 'outline', size: 'xs', disabled: retrying, onClick: () => $emit('retry') }]"
       class="min-h-0 flex-1"
-    />
+     />
   </div>
 </template>

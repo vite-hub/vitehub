@@ -384,9 +384,9 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     DATABASE_INVALID_DRIVER: {
       why: ({ file }: { file?: string }) => file
-        ? `The Database Definition "${file}" must set \`driver\` to the string literal "drizzle-postgres", "node-postgres", or "pglite".`
-        : "`defineDatabase().driver` must be `drizzle-postgres`, `node-postgres`, or `pglite`.",
-      fix: "Set `driver: 'drizzle-postgres'`, `driver: 'node-postgres'`, or `driver: 'pglite'` as a string literal, or remove `driver` to connect with postgres.js.",
+        ? `The Database Definition "${file}" must set \`driver\` to the string literal "postgres-js", "drizzle-postgres", "node-postgres", or "pglite".`
+        : "`defineDatabase().driver` must be `postgres-js`, `drizzle-postgres`, `node-postgres`, or `pglite`.",
+      fix: "Set `driver: 'postgres-js'`, `driver: 'drizzle-postgres'`, `driver: 'node-postgres'`, or `driver: 'pglite'` as a string literal, or remove `driver` to connect with postgres.js and fall back to PGlite without a connection.",
     },
     DATABASE_INVALID_MIGRATIONS_SCHEMA: {
       why: ({ file }: { file?: string }) => file
@@ -436,7 +436,7 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     DATABASE_DRIVER_HOST_UNSUPPORTED: {
       why: ({ databases }: { databases: readonly string[] }) => `These Postgres Databases set \`driver: "drizzle-postgres"\`: ${quoteList(databases)}. The build targets Cloudflare, and Drizzle's Postgres driver cannot connect from Cloudflare Workers yet (https://github.com/drizzle-team/drizzle-orm/issues/6735).`,
-      fix: "Remove `driver: \"drizzle-postgres\"` to use postgres.js, which works on Cloudflare, or deploy to a Node host.",
+      fix: "Set `driver: \"postgres-js\"` to use postgres.js, which works on Cloudflare and has no PGlite fallback, or deploy to a Node host.",
     },
     DATABASE_DUPLICATE_DEFINITION: {
       why: ({ database, files }: { database: string, files: readonly string[] }) => `${database === "default" ? "Only one default Database Definition is allowed." : `Only one definition is allowed for the database "${database}".`}${fileList(files)}`,

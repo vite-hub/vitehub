@@ -3,6 +3,7 @@ import { onMounted, useTemplateRef, watch } from "vue";
 
 import { consoleSidebarOpen } from "../client/sidebar";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{
   label: string;
@@ -31,7 +32,7 @@ watch(() => props.current, reveal, { flush: "post" });
 </script>
 
 <template>
-  <UTooltip :text="label" :kbds="shortcut ? [...shortcut] : undefined" :content="{ side: 'right', sideOffset: 10 }" :disabled="consoleSidebarOpen">
+  <ConsoleTooltip :text="label" :kbds="shortcut ? [...shortcut] : undefined" side="right" :side-offset="10" :disabled="consoleSidebarOpen">
     <component
       :is="href ? 'a' : 'button'"
       ref="row"
@@ -49,5 +50,5 @@ watch(() => props.current, reveal, { flush: "post" });
       <span v-if="badge !== undefined" class="vitehub-sidebar__badge">{{ badge }}<span v-if="badgeLabel" class="sr-only"> {{ badgeLabel }}</span></span>
       <slot name="trailing" />
     </component>
-  </UTooltip>
+  </ConsoleTooltip>
 </template>

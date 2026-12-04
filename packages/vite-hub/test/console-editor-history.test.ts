@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest"
 import type { Editor } from "@tiptap/core"
 import type { DefineComponent } from "vue"
 
-vi.mock("@nuxt/ui/utils/editor", () => ({ createHandlers: () => ({}), mapEditorItems: () => [] }))
 vi.mock("../src/console/runtime/components/console-comark-component.vue", () => ({ default: {} }))
 vi.mock("../src/console/runtime/components/console-media-dialog.vue", () => ({ default: {} }))
 
