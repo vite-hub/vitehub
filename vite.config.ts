@@ -63,6 +63,11 @@ export default defineConfig({
         command:
           'node node_modules/vite-doctor/dist/cli.mjs . --since "${VITE_DOCTOR_SINCE:-origin/main}" --no-cache --max-warnings 0',
       },
+      "doctor:strict": {
+        cache: false,
+        command:
+          "node node_modules/vite-doctor/dist/cli.mjs . --config doctor.strict.config.mjs --no-cache --max-warnings 0 --baseline doctor-baseline.json --new-only",
+      },
       formal: {
         cache: false,
         command: "node scripts/formal/tlc.mjs",

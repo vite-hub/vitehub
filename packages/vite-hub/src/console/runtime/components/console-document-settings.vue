@@ -15,6 +15,7 @@ import type { ConsoleDocumentCollection } from "../definitions";
 import ConsoleSection from "./console-section.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleAlert from "./console-alert.vue";
 
 const props = defineProps<{
   error?: unknown;
@@ -59,7 +60,8 @@ function editorRoute(name: string) {
       :docs="consoleEmptyDocs('singletons')"
     />
     <div v-else class="vitehub-console-page grid gap-2">
-      <UAlert
+      <p class="sr-only" role="status">{{ !error && firstLoad ? 'Loading singletons…' : '' }}</p>
+      <ConsoleAlert
         v-if="error"
         color="error"
         icon="i-lucide-cloud-off"
@@ -68,7 +70,7 @@ function editorRoute(name: string) {
         :actions="[{ label: 'Try again', icon: 'i-lucide-refresh-cw', variant: 'outline', onClick: () => emit('reload') }]"
       />
       <div v-else-if="firstLoad" class="grid gap-px">
-        <USkeleton v-for="index in 2" :key="index" class="h-14" />
+        <div v-for="index in 2" :key="index" data-slot="skeleton" aria-hidden="true" class="h-14" />
       </div>
       <ConsoleSection v-else title="Singletons" :count="singletons.length" description="Each is one document at a fixed path. It saves as a draft and publishes like any other document.">
         <!-- The list does not clip its rows, so the focus ring around a row stays visible. The end rows take its corners. -->

@@ -1,0 +1,10 @@
+/*
+ * Console skeletons outside a `.ui-sdk` scope root: a `div` with `data-slot="skeleton"` and `aria-hidden="true"`. The
+ * classes are the ones that Nuxt UI's `USkeleton` drew with the `vitehubTheme` app config, so the Console looks the
+ * same. The rules sit in `components`, so classes on the skeleton, such as `rounded-full`, still win.
+ */
+@layer components {
+  [data-slot="skeleton"]:not(.ui-sdk *) {
+    @apply animate-pulse rounded-md bg-elevated;
+  }
+}

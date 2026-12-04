@@ -40,7 +40,12 @@ import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleSection from "./console-section.vue";
+import ConsoleSelect from "./console-select.vue";
 import ConsoleState from "./console-state.vue";
+import ConsoleDialog from "./console-dialog.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleTabs from "./console-tabs.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
 const props = defineProps<{
   definitionsBase: string;
@@ -253,13 +258,13 @@ onBeforeUnmount(() => {
 
 <template>
   <ConsoleSearch :agents-base="`${apiBase}/agents`" :definitions-base="definitionsBase" :kv-base="`${apiBase}/kv`" :search-base="`${apiBase}/search`" :sections-base="sectionsBase" />
-  <UDashboardPanel :id="`console-${details.id}`">
+  <ConsoleDashboardPanel :id="`console-${details.id}`">
     <template #header>
       <ConsolePageHeader :title="details.label" :toggle="false">
         <template #right>
-          <UTooltip text="Refresh">
+          <ConsoleTooltip text="Refresh">
             <Button aria-label="Refresh" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-          </UTooltip>
+          </ConsoleTooltip>
         </template>
       </ConsolePageHeader>
     </template>
@@ -267,8 +272,8 @@ onBeforeUnmount(() => {
       <div class="flex flex-1 flex-col">
         <ConsoleState v-if="error" :error="error" title="Couldn't load the webhooks" :retry="load" />
         <div v-else-if="loading" class="mx-auto grid w-full max-w-5xl gap-3 p-6" aria-busy="true">
-          <USkeleton class="h-5 w-40" />
-          <USkeleton v-for="index in 3" :key="index" class="h-14 w-full" />
+          <div data-slot="skeleton" aria-hidden="true" class="h-5 w-40" />
+          <div v-for="index in 3" :key="index" data-slot="skeleton" aria-hidden="true" class="h-14 w-full" />
         </div>
         <ConsoleState
           v-else-if="!webhooks.length && memberEndpoints === undefined && !memberEndpointsError"
@@ -351,7 +356,7 @@ onBeforeUnmount(() => {
                     </span>
                   </span>
                 </span>
-                <UTooltip v-if="!readOnly" :text="webhook.urlSet && webhook.secretSet ? 'Send a test delivery now, without the debounce' : 'Set the URL and secret in Env first'">
+                <ConsoleTooltip v-if="!readOnly" :text="webhook.urlSet && webhook.secretSet ? 'Send a test delivery now, without the debounce' : 'Set the URL and secret in Env first'">
                   <Button
                     :aria-label="`Send a test to ${webhook.name}`"
                     data-variant="ghost"
@@ -364,7 +369,7 @@ onBeforeUnmount(() => {
                     <Icon v-else name="i-lucide-send" data-slot="leadingIcon" />
                     <span data-slot="label">Send test</span>
                   </Button>
-                </UTooltip>
+                </ConsoleTooltip>
               </li>
             </ul>
           </ConsoleSection>
@@ -391,15 +396,15 @@ onBeforeUnmount(() => {
             <template #actions>
               <div class="flex flex-wrap items-center gap-2">
                 <template v-if="memberList.length">
-                  <USelect :model-value="ownerFilter ?? 'all'" :items="ownerItems" aria-label="Owner" class="min-w-32" @update:model-value="chooseOwner" />
-                  <USelect :model-value="webhookFilter ?? 'all'" :items="endpointItems" aria-label="Endpoint" class="min-w-36" @update:model-value="chooseEndpoint" />
+                  <ConsoleSelect :model-value="ownerFilter ?? 'all'" :items="ownerItems" aria-label="Owner" class="min-w-32" @update:model-value="chooseOwner" />
+                  <ConsoleSelect :model-value="webhookFilter ?? 'all'" :items="endpointItems" aria-label="Endpoint" class="min-w-36" @update:model-value="chooseEndpoint" />
                 </template>
-                <UTabs :model-value="filter" :items="filterItems" :content="false" size="xs" class="w-max" aria-label="Delivery state" @update:model-value="chooseFilter" />
+                <ConsoleTabs :model-value="filter" :items="filterItems" size="xs" class="w-max" aria-label="Delivery state" @update:model-value="chooseFilter" />
               </div>
             </template>
             <ConsoleState v-if="deliveriesError" compact :error="deliveriesError" title="Couldn't load the deliveries" :retry="loadLog" />
             <div v-else-if="deliveriesLoading && !deliveries.length" aria-busy="true">
-              <USkeleton v-for="index in 3" :key="index" class="my-1 h-12 w-full" />
+              <div v-for="index in 3" :key="index" data-slot="skeleton" aria-hidden="true" class="my-1 h-12 w-full" />
             </div>
             <ul v-else-if="deliveries.length" class="divide-y divide-default overflow-hidden rounded-lg border border-default">
               <li v-for="entry in deliveries" :key="entry.id" class="relative flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2.5 hover:bg-elevated">
@@ -432,7 +437,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </template>
-  </UDashboardPanel>
+  </ConsoleDashboardPanel>
 
   <ConsoleConfirm
     v-model:open="cancelOpen"
@@ -444,11 +449,11 @@ onBeforeUnmount(() => {
     @confirm="confirmCancel"
   />
 
-  <USlideover v-model:open="detailOpen" :title="opened?.event ?? 'Delivery'" :description="openId" :ui="{ content: 'max-w-lg' }">
+  <ConsoleDialog v-model:open="detailOpen" sheet :title="opened?.event ?? 'Delivery'" :description="openId">
     <template #body>
       <ConsoleState v-if="openedError" compact :error="openedError" title="Couldn't load the delivery" :retry="loadOpened" />
       <div v-else-if="!opened" class="grid gap-2" aria-busy="true">
-        <USkeleton v-for="index in 6" :key="index" class="h-4" :class="index % 2 ? 'w-2/3' : 'w-1/2'" />
+        <div v-for="index in 6" :key="index" data-slot="skeleton" aria-hidden="true" class="h-4" :class="index % 2 ? 'w-2/3' : 'w-1/2'" />
       </div>
       <div v-else class="grid gap-4">
         <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 text-xs">
@@ -483,5 +488,5 @@ onBeforeUnmount(() => {
         </section>
       </div>
     </template>
-  </USlideover>
+  </ConsoleDialog>
 </template>

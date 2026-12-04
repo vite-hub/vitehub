@@ -13,13 +13,19 @@ import { consoleClockTime, exactTimestamps } from "../client/format";
 import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
 import { consoleFixPrompt } from "../client/prompts/problem";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import ConsolePropertyList from "./console-property-list.vue";
 import ConsoleSection from "./console-section.vue";
+import ConsoleSelect from "./console-select.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleTabs from "./console-tabs.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
 const props = defineProps<{ logsBase: string; sectionsBase: string }>();
 const apiBase = props.sectionsBase.replace(/\/sections$/, "");
@@ -201,16 +207,16 @@ onBeforeUnmount(() => {
 
 <template>
     <DefineViewTabs>
-      <UTabs v-model="mode" :items="modeItems" :content="false" aria-label="Log view" />
+      <ConsoleTabs v-model="mode" :items="modeItems" aria-label="Log view" />
     </DefineViewTabs>
     <ConsoleSearch :agents-base="`${apiBase}/agents`" :definitions-base="`${apiBase}/definitions`" :kv-base="`${apiBase}/kv`" :search-base="`${apiBase}/search`" :sections-base="sectionsBase" />
-    <UDashboardPanel id="logs">
+    <ConsoleDashboardPanel id="logs">
       <ConsolePageHeader title="Logs" :toggle="false">
         <template v-if="!phone" #tabs>
           <ViewTabs />
         </template>
         <template #right>
-          <UTooltip text="Refresh logs">
+          <ConsoleTooltip text="Refresh logs">
             <Button
               aria-label="Refresh logs"
               data-variant="ghost"
@@ -223,7 +229,7 @@ onBeforeUnmount(() => {
               <Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" />
               <Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" />
             </Button>
-          </UTooltip>
+          </ConsoleTooltip>
           <Button
             data-variant="ghost"
             data-size="sm"
@@ -239,7 +245,7 @@ onBeforeUnmount(() => {
         <template v-if="phone" #tabs>
           <ViewTabs />
         </template>
-        <UInput
+        <ConsoleInput
           v-model="text"
           icon="i-lucide-search"
           class="min-w-24 flex-1 max-w-80"
@@ -247,7 +253,7 @@ onBeforeUnmount(() => {
           aria-label="Search logs"
           :disabled="!!source && !source.filters.includes('text')"
         />
-        <USelect
+        <ConsoleSelect
           v-model="level"
           :items="levels"
           aria-label="Log level"
@@ -279,7 +285,7 @@ onBeforeUnmount(() => {
           <p v-if="loading && !entries.length" role="status" class="p-6 text-sm text-muted">
             Loading events…
           </p>
-          <UEmpty
+          <ConsoleEmpty
             v-else-if="!entries.length"
             role="status"
             variant="naked"
@@ -288,7 +294,7 @@ onBeforeUnmount(() => {
             :title="text || level !== 'all' ? 'No events match these filters' : 'No events yet'"
             :description="text || level !== 'all' ? 'Change the search or the level.' : 'Events show here when the application logs them.'"
             :actions="text || level !== 'all' ? [{ label: 'Clear filters', variant: 'ghost', onClick: clearFilters }] : undefined"
-          />
+           />
           <div v-bind="containerProps" class="min-h-0 flex-1 overflow-auto">
             <!-- The inset keeps the hover fill off the edges; data-focus-inset keeps the focus ring inside the scroller. -->
             <div v-bind="wrapperProps" class="px-1">
@@ -377,7 +383,7 @@ onBeforeUnmount(() => {
               <pre class="whitespace-pre-wrap break-all font-mono text-xs leading-4.5">{{ structuredData }}</pre>
             </ConsoleSection>
           </div>
-          <UEmpty v-else variant="naked" size="sm" icon="i-lucide-mouse-pointer-click" title="No event selected" description="Select an event to inspect its data." />
+          <ConsoleEmpty v-else variant="naked" size="sm" icon="i-lucide-mouse-pointer-click" title="No event selected" description="Select an event to inspect its data." />
         </DefineDetails>
         <aside
           aria-label="Event details"
@@ -393,7 +399,7 @@ onBeforeUnmount(() => {
         <span>{{ retention }}</span
         ><span v-if="dropped">{{ dropped }} dropped or evicted</span>
       </footer>
-    </UDashboardPanel>
+    </ConsoleDashboardPanel>
     <Dialog v-model:open="detailOpen">
       <DialogBackdrop class="fixed inset-0 bg-black/40 dark:bg-black/60" />
       <DialogContent class="fixed inset-y-0 end-0 start-auto m-0 flex h-dvh max-h-none w-[min(100vw-2rem,28rem)] max-w-none flex-col overflow-hidden border-0 border-s border-default bg-default p-0 text-sm text-default shadow-(--vh-shadow-dialog)">

@@ -1,6 +1,45 @@
+import { agentDiagnostics } from "../agent-diagnostics.ts"
+
 /** One Codex `-c key=value` override. `value` is a TOML value, such as `"text"` or `{ a = "b" }`. */
 export function codexConfigArg(key: string, value: string): string {
   return `-c "${`${key}=${value}`.replace(/["\\$`]/g, "\\$&")}"`
+}
+
+const isolatedFeatures = new Set(["plugins", "remote_plugin", "apps", "browser_use", "computer_use", "image_generation"])
+
+/** Keep caller arguments, then disable isolated features with config overrides for Codex version compatibility. */
+export function withCodexIsolation(launchArgs: string | undefined): string {
+  const tokens: string[] = []
+  let token = ""
+  let quoted = false
+  let quote: "'" | '"' | undefined
+  const input = launchArgs ?? ""
+  for (let index = 0; index < input.length; index++) {
+    const part = input.charAt(index)
+    const next = input[index + 1]
+    if (part === "\\" && next !== undefined && (quote === '"' ? /["\\$`]/.test(next) : !quote && /[\s'"]/.test(next))) {
+      token += next
+      index++
+      continue
+    }
+    if (quote) {
+      if (part === quote) quote = undefined
+      else token += part
+    }
+    else if (part === '"' || part === "'") { quote = part; quoted = true }
+    else if (/[ \t\n\r\f\v]/.test(part)) {
+      if (token || quoted) tokens.push(token)
+      token = ""
+      quoted = false
+    }
+    else token += part
+  }
+  if (token || quoted) tokens.push(token)
+  if (quote || launchArgs?.endsWith("\\") || tokens.includes("--") || tokens.some((arg, index) => {
+    const feature = arg === "--enable" ? tokens[index + 1] : arg.startsWith("--enable=") ? arg.slice("--enable=".length) : undefined
+    return feature !== undefined && isolatedFeatures.has(feature)
+  })) throw agentDiagnostics.AGENT_CODEX_ISOLATION_LAUNCH_ARGS()
+  return [launchArgs, ...Array.from(isolatedFeatures, feature => codexConfigArg(`features.${feature}`, "false")), codexConfigArg("skills.bundled.enabled", "false")].filter(Boolean).join(" ")
 }
 
 export function codexLaunchArgs(options: { reasoningEffort?: string, reasoningSummary?: string }): string | undefined {

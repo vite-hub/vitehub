@@ -1,0 +1,40 @@
+/* One box per case, with room for rings, shadows, and the open popups under the part. */
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: "Geist Variable", sans-serif;
+  font-size: 14px;
+}
+
+.cases {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+}
+
+.case {
+  padding: 12px;
+}
+
+.probes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 24px;
+  padding: 16px 8px 320px;
+}
+
+.probe {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 16rem;
+}
+
+.probe output {
+  font-family: "Geist Mono Variable", monospace;
+  font-size: 12px;
+}

@@ -70,6 +70,10 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "The queue name is not a valid Queue Definition name.",
       fix: "Pass the name of a Queue Definition. `vitehub queue list` shows them.",
     },
+    QUEUE_JOBS_CURSOR_INVALID: {
+      why: "The cursor is not one that `vitehub queue jobs list` returned.",
+      fix: "Pass the `cursor` of the previous page, unchanged, or leave it out to read the newest jobs.",
+    },
     QUEUE_JOBS_UNAVAILABLE: {
       why: ({ driver }: { driver: string }) => `The ${driver} queue driver does not let the app read its jobs. Only the local and postgres drivers store jobs that ViteHub can list.`,
       fix: "Run the app with its dev server (`nuxt dev` or `vite dev`), which runs every job in the dev server, or on a Node server with the local or postgres driver. Read hosted jobs in the Cloudflare or Vercel dashboard.",

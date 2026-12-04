@@ -549,6 +549,20 @@ process.exit(result.status ?? 1)
 })
 
 describe("invocation preflight", () => {
+  it.skipIf(process.platform === "win32")("does not gate a public isolated run on the host account", async () => {
+    const { codexDriver, defineAgent, defineCapability, runAgent } = await import("../src/index.ts")
+    inspectProvider.mockResolvedValue({ ...ready(), auth: { status: "unauthenticated" } })
+    const prepare = vi.fn(() => { throw new Error("reached isolated capability preparation") })
+    const agent = defineAgent({ runtime: false, driver: codexDriver({ isolated: true }), capabilities: [defineCapability({
+      id: "isolated-preparation", prepare,
+    })] })
+
+    await runAgent(agent, { prompt: "hello" })
+
+    expect(prepare).toHaveBeenCalledTimes(1)
+    expect(inspectProvider).not.toHaveBeenCalled()
+  })
+
   it.each([false, true])("preserves caller signal telemetry with journal cancellation and a provider timeout: %s", async (supplied) => {
     const { codexDriver, defineAgent, defineCapability } = await import("../src/index.ts")
     const { runAgentInline } = await import("../src/internal/agent-run.ts")

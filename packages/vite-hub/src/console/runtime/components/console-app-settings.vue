@@ -26,6 +26,7 @@ import ConsoleSettings from "./console-settings.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import ConsoleSettingsValue from "./console-settings-value.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
 const props = defineProps<{ sectionsBase: string }>();
 
@@ -125,7 +126,7 @@ onBeforeUnmount(() => unsubscribe?.());
 </script>
 
 <template>
-  <UDashboardPanel id="console-app-settings">
+  <ConsoleDashboardPanel id="console-app-settings">
     <template #header>
       <ConsolePageHeader title="Settings" :toggle="false" />
     </template>
@@ -178,8 +179,8 @@ onBeforeUnmount(() => unsubscribe?.());
             <ConsoleSettingsCard title="Primitives">
               <template v-if="!navigation && !navigationFailed">
                 <div v-for="index in 3" :key="index" class="vitehub-app-settings__row" aria-hidden="true">
-                  <USkeleton class="size-4 shrink-0 rounded-sm" />
-                  <USkeleton class="h-3 w-24" />
+                  <div data-slot="skeleton" aria-hidden="true" class="size-4 shrink-0 rounded-sm" />
+                  <div data-slot="skeleton" aria-hidden="true" class="h-3 w-24" />
                 </div>
               </template>
               <div v-else-if="navigationFailed" class="vitehub-app-settings__row">
@@ -231,7 +232,7 @@ onBeforeUnmount(() => unsubscribe?.());
 
             <ConsoleSettingsCard title="Connection check" description="The Console server calls the app with a signed request.">
               <p class="flex min-h-8 items-center gap-2 text-sm text-highlighted" role="status">
-                <USkeleton v-if="checking || (!check && !checkFailed)" class="h-3 w-48" />
+                <div v-if="checking || (!check && !checkFailed)" data-slot="skeleton" aria-hidden="true" class="h-3 w-48" />
                 <template v-else-if="checkFailed">
                   <Status tone="error" />
                   The Console server did not answer.
@@ -263,7 +264,7 @@ onBeforeUnmount(() => unsubscribe?.());
         </ConsoleSettings>
       </main>
     </template>
-  </UDashboardPanel>
+  </ConsoleDashboardPanel>
 </template>
 
 <style>

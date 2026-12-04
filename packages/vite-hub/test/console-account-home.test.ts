@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { Window } from "happy-dom"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createApp, defineComponent, h, nextTick, shallowRef } from "vue"
+import { createApp, defineComponent, nextTick, shallowRef } from "vue"
 
 import type { ConsoleAccount, ConsoleAccountProject } from "../src/console/runtime/client/account"
 import { consoleProjectHost } from "../src/console/runtime/client/projects"
@@ -21,24 +21,14 @@ vi.mock("../src/console/runtime/client/project-session", () => ({
 }))
 
 const account = shallowRef<ConsoleAccount>()
-const { document, Event, HTMLInputElement } = new Window()
+const { document, Event } = new Window()
 let app: ReturnType<typeof createApp> | undefined
 
 function mount(projects: ConsoleAccountProject[]) {
   account.value = { user: { id: "user", name: "Ada", email: "ada@example.com" }, hasEmail: true, teams: [], roles: ["member"], projects }
   const root = document.createElement("div")
   app = createApp(ConsoleAccountHome, { status: {} })
-  app.component("UInput", defineComponent({
-    props: { modelValue: String },
-    emits: ["update:modelValue"],
-    setup: (props, { emit }) => () => h("input", {
-      value: props.modelValue,
-      onInput: (event: Event) => {
-        if (event.target instanceof HTMLInputElement) emit("update:modelValue", event.target.value)
-      },
-    }),
-  }))
-  for (const name of ["UButton", "UCheckbox", "UDropdownMenu", "UEmpty", "UTooltip"]) {
+  for (const name of ["UCheckbox", "UDropdownMenu"]) {
     app.component(name, defineComponent({ render: () => null }))
   }
   app.mount(root)

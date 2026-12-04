@@ -78,23 +78,21 @@ const collection: ConsoleDocumentCollection = {
 }
 const shared: ConsoleDocument = { body: "Saved by the room", collection: "posts", data: { title: "Shared" }, digest: "room-1", id: "hello", path: "posts/hello.md", revision: "r1", state: "changed", updatedAt: null }
 
-const UDropdownMenu = defineComponent({
-  name: "UDropdownMenu",
+const ConsoleMenu = defineComponent({
+  name: "ConsoleMenu",
   props: { items: { type: Array, default: () => [] } },
   setup: (_props, { slots }) => () => h("div", slots.default?.()),
 })
 const stubs = {
   ConsolePageHeader: { template: "<header><slot name='right' /></header>" },
-  UAlert: { props: ["title", "description"], template: "<div>{{ title }}<slot name='description'>{{ description }}</slot><slot name='actions' /></div>" },
+  ConsoleAlert: { props: ["title", "description"], template: "<div>{{ title }}<slot name='description'>{{ description }}</slot><slot name='actions' /></div>" },
   Status: { props: ["label"], template: "<span><slot>{{ label }}</slot></span>" },
   StatusIndicator: { template: "<span />" },
   StatusLabel: { template: "<span><slot /></span>" },
   Button: ButtonStub,
-  UDropdownMenu,
-  UModal: true,
-  UTooltip: { template: "<slot />" },
-  UFieldGroup: { template: "<slot />" },
-  UEmpty: true, UFormField: true, UInputDate: true, UInputTime: true,
+  ConsoleMenu,
+  ConsoleDialog: true,
+  ConsoleTooltip: { template: "<slot />" },
 }
 
 const wrappers: Array<{ unmount(): void }> = []
@@ -106,7 +104,7 @@ afterEach(() => {
 })
 
 function chooseLocal(wrapper: ReturnType<typeof shallowMount>): void {
-  const menu = wrapper.findAllComponents(UDropdownMenu).find(item => JSON.stringify(item.props("items")).includes("Local only"))!
+  const menu = wrapper.findAllComponents(ConsoleMenu).find(item => JSON.stringify(item.props("items")).includes("Local only"))!
   const items = (menu.props("items") as Array<Array<{ label: string, onUpdateChecked?: () => void }>>).flat()
   items.find(item => item.label === "Local only")!.onUpdateChecked!()
 }
