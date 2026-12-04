@@ -28,6 +28,7 @@ import type { PnpmBuildsChange } from "./install.ts"
 import type { SetupPackageManager, SetupProject } from "./project.ts"
 import type { SetupStack } from "./stack.ts"
 import type { SetupStatus } from "./status.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 const usage = "vitehub init <dir> --host <host> --features <id,id,...> [--option <feature.key=value>]... [--framework vite|nuxt] [--nuxt-nightly] [--pm pnpm|npm|yarn|bun] [--no-install] [--dry-run] --yes [--json]"
 
@@ -93,10 +94,6 @@ export interface SetupInitPlan {
   install: { packages: readonly string[], devPackages: readonly string[], command?: string }
   stack: SetupStack
   nextSteps: readonly string[]
-}
-
-function isRecord(value: JsonValue | undefined): value is { readonly [key: string]: JsonValue } {
-  return !!value && typeof value === "object" && !Array.isArray(value)
 }
 
 function invalid(message: string): Error {

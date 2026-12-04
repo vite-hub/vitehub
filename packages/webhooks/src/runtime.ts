@@ -3,7 +3,7 @@ import { onRunFailed } from "@vite-hub/runtime/internal/run-failed"
 
 import { isWebhookDefinition, resolveWebhooksRetention } from "./define.ts"
 import { webhooksErrors } from "./errors.ts"
-import { memberBodyLabel, readString, sealedMemberBodyPrefix, serverEnv, unsealEndpoint, unsealWebhooksText } from "./sealing.ts"
+import { memberBodyLabel, readTrimmedString, sealedMemberBodyPrefix, serverEnv, unsealEndpoint, unsealWebhooksText } from "./sealing.ts"
 import { resolveWebhookUrl } from "./url-guard.ts"
 
 import type { LookupAddress } from "node:dns"
@@ -185,10 +185,10 @@ type WakeError = ReturnType<typeof webhooksErrors.WEBHOOKS_WAKE_FAILED>
 
 function resolveTarget(name: string, definition: WebhookDefinition): [TargetError, undefined] | [undefined, Target] {
   const env = serverEnv()
-  const url = readString(env, definition.url)
+  const url = readTrimmedString(env, definition.url)
   if (!url) return [webhooksErrors.WEBHOOKS_URL_UNSET({ name: definition.url, webhook: name }), undefined]
   if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol)) return [webhooksErrors.WEBHOOKS_URL_INVALID({ name: definition.url, webhook: name }), undefined]
-  const secret = readString(env, definition.secret)
+  const secret = readTrimmedString(env, definition.secret)
   if (!secret) return [webhooksErrors.WEBHOOKS_SECRET_UNSET({ name: definition.secret, webhook: name }), undefined]
   return [undefined, { url, secret, signature: definition.signature }]
 }
@@ -520,7 +520,7 @@ export function listWebhooks(): WebhookInfo[] {
   const installed = requireInstalled()
   const env = serverEnv()
   return [...installed.webhooks].sort(([left], [right]) => left.localeCompare(right)).map(([name, definition]) => {
-    const url = readString(env, definition.url)
+    const url = readTrimmedString(env, definition.url)
     return {
       name,
       url: definition.url,
@@ -529,7 +529,7 @@ export function listWebhooks(): WebhookInfo[] {
       debounceMs: definition.debounceMs,
       events: definition.events,
       urlSet: url !== undefined,
-      secretSet: readString(env, definition.secret) !== undefined,
+      secretSet: readTrimmedString(env, definition.secret) !== undefined,
       host: url !== undefined && URL.canParse(url) ? new URL(url).host || null : null,
     }
   })

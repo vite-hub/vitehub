@@ -7,6 +7,7 @@ import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec"
 import type { JsonSchema } from "comark-content"
+import { isPlainRecord } from "@vite-hub/internal/object"
 
 /**
  * One frontmatter field: any Standard Schema validator, such as Zod, Valibot, ArkType, or `image()`. Plain Valibot
@@ -775,12 +776,6 @@ export async function validateFields(fields: ContentFields, frontmatter: Record<
     return { issues }
   }
   return { data }
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (value === null || Object(value) !== value || Array.isArray(value)) return false
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === null || Object.getPrototypeOf(prototype) === null
 }
 
 /**

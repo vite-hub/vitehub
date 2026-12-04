@@ -590,6 +590,7 @@ async function installNitroLocalDatabaseRuntime(
     merged(index) ? `schema_${index}` : `definition_${index}.schema`,
     contributedSchemas[index]!.flatMap(({ contribution, relationsVariable }) => contribution.relations ? [relationsVariable] : []),
     layered(definition) ? definition.schemaSources.map((_, sourceIndex) => `schemaSource_${index}_${sourceIndex}`) : [`definition_${index}`],
+    contributedSchemas[index]!.map(({ variable }) => variable),
   )}`)
   const entries = runtime.definitions.map((definition, index) => [
     `  [${JSON.stringify(definition.name)}]: {`,

@@ -69,7 +69,9 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-async function fixture(autoMerge = false, discovered = false, preset: { number?: number; resolveAfterPush?: string; operationInputs?: Record<string, unknown>[]; expectedOperationErrorAt?: number; operationCount?: number; inboxPath?: string; activityBarrier?: Promise<void>; allowOperationAfterAdmission?: boolean; remoteSandbox?: boolean; sandboxCheckout?: boolean; sandbox?: boolean; actionsDenied?: boolean; admission?: () => Promise<Pick<BabysitterAdmissionResult, "accepting" | "hostOnly" | "reason" | "retryAt" | "detail">>; agentName?: string; result?: Record<string, unknown>; merge?: unknown; driver?: string; mergeableState?: string; draft?: boolean; authorAssociation?: string; baseBranchHead?: string; base?: string; parents?: unknown[]; postPushGraceMs?: number; providerRetryDelayMs?: number; mentionAllowlist?: string[]; options?: Record<string, unknown>; driverEnv?: Record<string, string>; gitWorkspace?: boolean; placement?: BabysitterPlacement; workspaces?: PullRequestWorkspaces; repositories?: BabysitterRepositories; hostCapacity?: Parameters<typeof createBabysitterRuntime>[0]["hostCapacity"]; concurrency?: number; workerCapacity?: AgentDriverCapacityOptions } = {}) {
+const testHostLogin = "repair-bot";
+
+async function fixture(autoMerge = false, discovered = false, preset: { number?: number; resolveAfterPush?: string; operationInputs?: Record<string, unknown>[]; expectedOperationErrorAt?: number; operationCount?: number; inboxPath?: string; activityBarrier?: Promise<void>; verifyHostIdentity?: boolean; allowOperationAfterAdmission?: boolean; remoteSandbox?: boolean; sandboxCheckout?: boolean; sandbox?: boolean; actionsDenied?: boolean; admission?: () => Promise<Pick<BabysitterAdmissionResult, "accepting" | "hostOnly" | "reason" | "retryAt" | "detail">>; agentName?: string; result?: Record<string, unknown>; merge?: unknown; driver?: string; mergeableState?: string; draft?: boolean; authorAssociation?: string; baseBranchHead?: string; base?: string; parents?: unknown[]; postPushGraceMs?: number; providerRetryDelayMs?: number; mentionAllowlist?: string[]; options?: Record<string, unknown>; driverEnv?: Record<string, string>; gitWorkspace?: boolean; placement?: BabysitterPlacement; workspaces?: PullRequestWorkspaces; repositories?: BabysitterRepositories; hostCapacity?: Parameters<typeof createBabysitterRuntime>[0]["hostCapacity"]; concurrency?: number; workerCapacity?: AgentDriverCapacityOptions } = {}) {
   const number = preset.number ?? 12;
   // Other open PRs by number, with their mergeable state.
   const others = new Map<number, string>();
@@ -298,7 +300,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     }
   });
   const github: GitHubHost = {
-    identity: () => "repair-bot",
+    identity: () => testHostLogin,
     forge: async () => provider,
     channel: (options) => {
       const channel = githubChannel({ ...options, app: { token: async (_context, scope) => (await github.access(scope)).token } });
@@ -343,7 +345,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
         },
       },
     })] as never,
-    options: { filter: { labels: { allow: ["repair"] } }, merge: (preset.merge ?? (autoMerge ? "auto" : false)) as false, ...(preset.driver ? { driver: preset.driver as "codex" } : {}), ...(preset.mentionAllowlist ? { mentionAllowlist: preset.mentionAllowlist } : {}), ...(placement ? { placement } : {}), ...preset.options },
+    options: { filter: { labels: { allow: ["repair"] } }, merge: (preset.merge ?? (autoMerge ? "auto" : false)) as false, ...(preset.driver ? { driver: preset.driver as "codex" } : {}), ...(preset.mentionAllowlist ? { mentionAllowlist: preset.mentionAllowlist } : {}), ...(placement ? { placement } : {}), ...(preset.verifyHostIdentity ? { status: { comment: false, checkRun: false } } : {}), ...preset.options },
     ...(preset.sandbox ? { sandbox: { runtime: "trusted-host" as const, requires: ["sh"], ...(preset.sandboxCheckout ? { checkout: { remote: "https://github.com/acme/other.git", ref: "main", sha: "d".repeat(40) } } : {}) } } : {}),
     driver: codexDriver({ ...(preset.sandbox || preset.placement ? { providerSettings: { binaryPath: "/bin/true" } } : {}), ...(preset.workerCapacity ? { capacity: preset.workerCapacity } : {}), env: { GH_TOKEN: "must-not-leak", OPENAI_API_KEY: "provider-only", ...preset.driverEnv } }),
   }), "Preserve the documented API contract.");
@@ -354,7 +356,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     inboxPath: preset.inboxPath ?? join(root, "inbox.sqlite"),
     repositories: preset.repositories ?? ["acme/app"],
     concurrency: preset.concurrency ?? 1,
-    activityAuthors: preset.activityBarrier ? ["repair-bot"] : ["vitehub-agent"],
+    activityAuthors: preset.activityBarrier || preset.verifyHostIdentity ? [testHostLogin] : ["vitehub-agent"],
     admission: preset.admission,
     error: errors,
     event: events,
@@ -2344,6 +2346,75 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
+  it.each([
+    ["the pass's own edit", testHostLogin, "Bot", "Own body", false],
+    ["another person's edit", "developer", "User", "Maintainer body", true],
+    ["another person matching the pending edit", "developer", "User", "Own body", true],
+    ["an unverified bot matching the pending edit", "other[bot]", "Bot", "Own body", true],
+  ] as const)("ends the pass after a description edit only when it is not %s", async (_name, login, type, edited, ends) => {
+    const f = await fixture(false, false, { merge: false, verifyHostIdentity: true, operationCount: 2, operationInputs: [{ body: "Own body" }, { title: "Fix value now" }],
+      ...ends ? { expectedOperationErrorAt: 1 } : {} });
+    f.choose("updatePullRequest");
+    const command = f.command.getMockImplementation()!;
+    f.command.mockImplementation(async (args, request) => {
+      const result = await command(args, request);
+      if (args.includes("PATCH") && args.includes("body=Own body")) {
+        await f.runtime.inbox.ingest(`edited-${login}`, "pull_request", { repository: { full_name: "acme/app" }, action: "edited",
+          sender: { login, type }, changes: { body: { from: f.pr().body } }, pull_request: { ...f.pr(), body: edited } });
+      }
+      return result;
+    });
+    try {
+      await f.reconcile();
+      if (ends) {
+        expect(JSON.stringify(f.operationResults[1])).toContain("evidence changed");
+        expect(f.events).toHaveBeenCalledWith("babysitter.pass.evidence_changed", expect.objectContaining({ changes: ["pr.body"] }));
+      } else {
+        expect(f.events).not.toHaveBeenCalledWith("babysitter.pass.evidence_changed", expect.anything());
+        expect(f.command.mock.calls.some(([args]) => args.includes("PATCH") && args.includes("title=Fix value now"))).toBe(true);
+      }
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("refuses the next write when a maintainer restores the first of two descriptions", async () => {
+    const f = await fixture(false, false, { merge: false, verifyHostIdentity: true, operationCount: 3, expectedOperationErrorAt: 2,
+      operationInputs: [{ body: "First body" }, { body: "Second body" }, { title: "Fix value now" }] });
+    f.choose("updatePullRequest");
+    const command = f.command.getMockImplementation()!;
+    const edit = (body: string, login: string, type: string) => f.runtime.inbox.ingest(`edited-${body}-${login}`, "pull_request", {
+      repository: { full_name: "acme/app" }, action: "edited", sender: { login, type }, changes: { body: { from: f.pr().body } }, pull_request: { ...f.pr(), body },
+    });
+    f.command.mockImplementation(async (args, request) => {
+      const result = await command(args, request);
+      if (args.includes("PATCH") && args.includes("body=First body")) await edit("First body", testHostLogin, "Bot");
+      if (args.includes("PATCH") && args.includes("body=Second body")) {
+        await edit("Second body", testHostLogin, "Bot");
+        await edit("First body", "developer", "User");
+      }
+      return result;
+    });
+    try {
+      await f.reconcile();
+      expect(JSON.stringify(f.operationResults[2])).toContain("evidence changed");
+      expect(f.command.mock.calls.some(([args]) => args.includes("PATCH") && args.includes("title=Fix value now"))).toBe(false);
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("starts the model when the generation moves before dispatch but the evidence does not", async () => {
+    const f = await fixture(false, false, { merge: false });
+    const recordModelPass = f.runtime.inbox.recordModelPass.bind(f.runtime.inbox);
+    const record = vi.spyOn(f.runtime.inbox, "recordModelPass").mockImplementationOnce(async (...args) => {
+      await f.runtime.inbox.ingest("base-push", "push", { repository: { full_name: "acme/app" }, ref: "refs/heads/main", after: "c".repeat(40) });
+      return await recordModelPass(...args);
+    });
+    try {
+      await f.reconcile();
+      expect(record).toHaveBeenCalled();
+      expect(f.passes).toHaveLength(1);
+      expect(f.events).not.toHaveBeenCalledWith("babysitter.owner.cancelled", expect.anything());
+    } finally { record.mockRestore(); await f.runtime.inbox.close(); }
+  });
+
   it("gives back the worker slot before the install when the PR changed while the pass waited for it", async () => {
     let workerOpen = false;
     const sample = vi.fn(() => ({ concurrency: workerOpen ? 1 : 0 }));
@@ -2436,6 +2507,37 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       expect(f.passes).toHaveLength(2);
       expect(f.events).toHaveBeenCalledWith("babysitter.daily_pass_budget.exempt", expect.objectContaining({ exemption: "priority-label" }));
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("does not start or charge a pass when its last priority label is removed at dispatch", async () => {
+    const f = await fixture(false, false, { options: { dailyPassBudget: 1, noProgressBudget: false, priorityLabels: ["urgent"] } });
+    try {
+      await f.reconcile();
+      await f.runtime.inbox.ingest("assessment-review", "pull_request_review", {
+        repository: { full_name: "acme/app" }, action: "submitted", pull_request: f.pr(),
+        review: { id: 301, body: "Finding", user: { login: "review-bot[bot]", type: "Bot" }, state: "COMMENTED", commit_id: f.pr().head.sha },
+      });
+      await f.reconcile();
+      const before = (await f.runtime.inbox.get("acme/app", f.pr().number))?.dailyPassBudget;
+      expect(before?.exemptions).toContain(`assessment:${f.pr().head.sha}`);
+      const labelled = { ...f.pr(), labels: [{ name: "repair" }, { name: "urgent" }] };
+      await f.runtime.inbox.ingest("priority", "pull_request", { repository: { full_name: "acme/app" }, action: "labeled", pull_request: labelled });
+      await f.runtime.inbox.ingest("priority-review", "pull_request_review", {
+        repository: { full_name: "acme/app" }, action: "submitted", pull_request: labelled,
+        review: { id: 302, body: "Finding", user: { login: "review-bot[bot]", type: "Bot" }, state: "COMMENTED", commit_id: f.pr().head.sha },
+      });
+      const recordModelPass = f.runtime.inbox.recordModelPass.bind(f.runtime.inbox);
+      const record = vi.spyOn(f.runtime.inbox, "recordModelPass").mockImplementationOnce(async (...args) => {
+        await f.runtime.inbox.ingest("no-priority", "pull_request", { repository: { full_name: "acme/app" }, action: "unlabeled", pull_request: f.pr() });
+        return await recordModelPass(...args);
+      });
+      await f.reconcile();
+      expect(record).toHaveBeenCalled();
+      expect(f.passes).toHaveLength(2);
+      const parked = await f.runtime.inbox.get("acme/app", f.pr().number);
+      expect(parked?.dailyPassBudget).toEqual(before);
+      expect(parked?.wait?.reason).toBe("daily-pass-budget");
     } finally { await f.runtime.inbox.close(); }
   });
 
