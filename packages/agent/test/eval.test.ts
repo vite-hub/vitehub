@@ -638,6 +638,7 @@ describe("agent eval", () => {
     }
     const observation = {
       extensions,
+      messages: [],
       raw: {},
       scenario: "tools",
       text: "Queued for billing.",

@@ -1985,6 +1985,10 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Make vitehub agent eval find at least one eval file and finish a full run, or remove --output.",
     },
+    AGENT_R0413: {
+      ...dynamicError,
+      fix: "Give checklistJudge() at least one check, and give each check a different id.",
+    },
     AGENT_R0421: {
       ...dynamicError,
       fix: "Pass a name to agentWorkflow(), such as agentWorkflow(\"support\"), when you call it outside a discovered Agent.",

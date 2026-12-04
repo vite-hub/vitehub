@@ -98,7 +98,52 @@ scenario.
 | `doesNotLeakSource()` | The response does not appear to contain source code. |
 
 A custom scorer is `{ name, score(observation) }`, where `score` returns
-`{ score, passed?, reason? }`.
+`{ score, passed?, reason?, metadata? }`. The observation has the input
+`messages`, the reply `text`, the `toolSteps`, `usage`, and the `trace`.
+
+## Grade with a judge model
+
+Use `checklistJudge()` when a string or a tool call cannot show that a reply
+is correct. A judge model reads the input, the reply, the tool calls, and your
+context. It marks each check `pass`, `fail`, or `n/a` with evidence. The judge
+does not choose the score:
+
+```ts [server/agents/support.eval.ts] fragment
+import { checklistJudge, defineEval } from 'vite-hub/agent/eval'
+import support from './support'
+
+export default defineEval({
+  agent: support,
+  scenarios: [
+    {
+      name: 'explains billing retries',
+      input: { prompt: 'How many times do you retry a failed payment?' },
+      scorers: [
+        checklistJudge({
+          name: 'correctness',
+          model: 'anthropic/claude-sonnet-4.5',
+          context: 'Reference: three retries, one each day.',
+          checks: [
+            { id: 'C1', text: 'States three retries, as the reference does.' },
+            { id: 'C2', text: 'Invents no retry rule that the reference does not state.' },
+          ],
+        }),
+      ],
+    },
+  ],
+})
+```
+
+The score is passed checks divided by applicable checks. A `n/a` check is
+not applicable. A check that the judge leaves out fails. When every check is
+`n/a`, the score is `0`, so write at least one check that applies to every
+reply. The scorer metadata has each check's `outcome` and `evidence`.
+
+`model` takes the same values as an Agent model: an AI Gateway model id or an
+AI SDK model. Use a model that is stronger than the Agent's model.
+`context` can be a function of the observation, for example to read a
+reference answer from the scenario `metadata`. To score two lists apart, such
+as correctness and tone, add two judges with different names.
 
 ## Test a conversation
 

@@ -25,12 +25,16 @@ import {
 } from "./test.ts"
 import {
   createMessage,
+  getMessageText,
   type Message,
 } from "./messages.ts"
+import type { JSONSchema7 } from "json-schema"
 import type { WorkspaceName } from "@vite-hub/workspace"
 import type { TraceRunView } from "@vite-hub/runtime"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
 import { isProviderHarness } from "./internal/provider-profiles.ts"
+import { materializeAgentModel } from "./internal/agent-model.ts"
+import { loadAiSdk } from "./internal/ai-sdk-runtime.ts"
 
 export interface AgentScore {
   metadata?: unknown
@@ -42,6 +46,8 @@ export interface AgentScore {
 export interface AgentObservation {
   extensions?: AgentFinishExtensions
   finishReason?: unknown
+  /** The messages sent to the Agent, with the Chat History of a `test(t)` conversation. */
+  messages: Message[]
   metadata?: unknown
   raw: unknown
   scenario: string
@@ -358,10 +364,11 @@ async function scoreObservation(observation: AgentObservation, scorers: AgentSco
   }))
 }
 
-function toObservation(result: AgentTestRunResult, scenario: { metadata?: unknown, name: string }, variant: AgentEvalVariant): AgentObservation {
+function toObservation(result: AgentTestRunResult, messages: Message[], scenario: { metadata?: unknown, name: string }, variant: AgentEvalVariant): AgentObservation {
   return {
     ...(result.extensions ? { extensions: result.extensions } : {}),
     finishReason: result.finishReason,
+    messages,
     metadata: scenario.metadata,
     raw: result.raw,
     scenario: scenario.name,
@@ -391,7 +398,7 @@ function normalizeTestSendInput<CALL_OPTIONS>(input: string | AgentRunInput<CALL
   return typeof input === "string" ? { prompt: input } : input
 }
 
-function messagesFromTestInput<CALL_OPTIONS>(input: AgentRunInput<CALL_OPTIONS>): Message[] {
+function messagesFromInput<CALL_OPTIONS>(input: AgentRunInput<CALL_OPTIONS>): Message[] {
   const messages = [...(input.messages || [])]
   if (typeof input.message === "string") {
     messages.push(createMessage({ role: "user", text: input.message }))
@@ -413,7 +420,7 @@ function withTestHistory<CALL_OPTIONS>(
   history: Message[],
 ): AgentRunInput<CALL_OPTIONS> {
   if (!history.length) return input
-  const messages = messagesFromTestInput(input)
+  const messages = messagesFromInput(input)
   if (!messages.length) return input
   const rest = { ...input }
   delete rest.message
@@ -469,8 +476,9 @@ async function runEvalTest<CALL_OPTIONS>(
       const normalizedInput = normalizeTestSendInput(input)
       const runInput = withTestHistory(normalizedInput, history)
       const result = await runner.run(runInput)
-      observation = toObservation(result, testCase, variant)
-      history = appendAssistantMessage(messagesFromTestInput(runInput), result.text)
+      const messages = messagesFromInput(runInput)
+      observation = toObservation(result, messages, testCase, variant)
+      history = appendAssistantMessage(messages, result.text)
       return observation
     },
     textContains(expected) {
@@ -506,7 +514,7 @@ async function runScenario<
     return await runEvalTest(runner, input.scenario, input.variant)
   }
   const result = await runner.run(input.scenario.input)
-  const observation = toObservation(result, input.scenario, input.variant)
+  const observation = toObservation(result, messagesFromInput(input.scenario.input), input.scenario, input.variant)
   return {
     ...observation,
     scores: await scoreObservation(observation, input.scenario.scorers),
@@ -687,6 +695,123 @@ export function staysUnderTokenBudget(limit: number): AgentScorer {
         passed,
         reason: passed ? "Token usage stayed within budget." : "Token usage exceeded budget.",
         score: passed ? 1 : Math.max(0, limit / totalTokens),
+      }
+    },
+  }
+}
+
+export interface ChecklistCheck {
+  id: string
+  text: string
+}
+
+export type ChecklistOutcome = "pass" | "fail" | "n/a"
+
+export interface ChecklistCheckResult extends ChecklistCheck {
+  evidence: string
+  outcome: ChecklistOutcome
+}
+
+export interface ChecklistJudgeOptions {
+  checks: ChecklistCheck[]
+  /** Text the judge reads with the reply, such as a reference answer or facts. A function reads it from the observation. */
+  context?: string | ((observation: AgentObservation) => MaybePromise<string | undefined>)
+  model: AgentModelInput
+  name?: string
+}
+
+function stepItemsText(label: string, items: AgentToolStep["toolCalls"], key: "input" | "output"): string[] {
+  return (items || []).map(item => `- ${label} ${item.toolName ?? item.name ?? "tool"}: ${JSON.stringify(item[key] ?? null)}`)
+}
+
+function toolStepsText(steps: AgentToolStep[]): string {
+  const lines = steps.flatMap(step => [
+    ...stepItemsText("call", step.toolCalls, "input"),
+    ...stepItemsText("result", step.toolResults, "output"),
+    ...stepItemsText("error", step.toolErrors, "output"),
+  ])
+  return lines.join("\n") || "(none)"
+}
+
+function checklistPrompt(observation: AgentObservation, checks: ChecklistCheck[], context: string | undefined): string {
+  const conversation = observation.messages.map(message => `${message.role}: ${getMessageText(message)}`).join("\n\n")
+  return `You grade the reply of an AI Agent against a list of checks.
+
+## Input (the Agent answers the last message)
+
+${conversation || "(none)"}
+${context ? `\n## Context\n\n${context}\n` : ""}
+## The Agent's reply
+
+${observation.text || "(The Agent gave no reply.)"}
+
+## The Agent's tool calls
+
+${toolStepsText(observation.toolSteps)}
+
+## Checks
+
+${checks.map(check => `- ${check.id}: ${check.text}`).join("\n")}
+
+## How to grade
+
+Give an outcome and evidence for every check id. "pass": you saw the check hold. "fail": it does not hold, or you cannot see that it holds. "n/a": the check cannot apply to this reply. Evidence: one or two sentences that quote the reply or the tool calls. Grade substance, not phrasing.`
+}
+
+/**
+ * A scorer where a model marks each check pass, fail, or n/a with evidence. The score is passed checks over applicable
+ * checks, computed here, not by the model. A check that the model leaves out fails. When every check is n/a, the score
+ * is 0, so a judge that applies no check never passes an Eval.
+ */
+export function checklistJudge(options: ChecklistJudgeOptions): AgentScorer {
+  const ids = options.checks.map(check => check.id)
+  if (!ids.length || new Set(ids).size !== ids.length) {
+    throw agentDiagnostics.AGENT_R0413({ message: "[vitehub] checklistJudge() requires at least one check, and each check id must be unique." })
+  }
+  const answer: JSONSchema7 = {
+    additionalProperties: false,
+    properties: {
+      evidence: { type: "string" },
+      outcome: { enum: ["pass", "fail", "n/a"], type: "string" },
+    },
+    required: ["outcome", "evidence"],
+    type: "object",
+  }
+  const schema: JSONSchema7 = {
+    additionalProperties: false,
+    properties: {
+      results: {
+        additionalProperties: false,
+        properties: Object.fromEntries(ids.map(id => [id, answer])),
+        required: ids,
+        type: "object",
+      },
+    },
+    required: ["results"],
+    type: "object",
+  }
+  return {
+    name: options.name || "checklistJudge",
+    async score(observation) {
+      const context = typeof options.context === "function" ? await options.context(observation) : options.context
+      const [model, { generateText, jsonSchema, Output }] = await Promise.all([materializeAgentModel(options.model, {}), loadAiSdk()])
+      const { output } = await generateText({
+        model,
+        output: Output.object({ schema: jsonSchema<{ results?: Partial<Record<string, { evidence: string, outcome: ChecklistOutcome }>> }>(schema) }),
+        prompt: checklistPrompt(observation, options.checks, context),
+      })
+      const checks = options.checks.map((check): ChecklistCheckResult => {
+        const result = output.results?.[check.id]
+        if (!result) return { ...check, evidence: "The judge returned no result for this check.", outcome: "fail" }
+        return { ...check, evidence: result.evidence, outcome: result.outcome === "pass" || result.outcome === "n/a" ? result.outcome : "fail" }
+      })
+      const applicable = checks.filter(check => check.outcome !== "n/a")
+      const passed = applicable.filter(check => check.outcome === "pass").length
+      return {
+        metadata: { applicable: applicable.length, checks, passed },
+        passed: applicable.length > 0 && passed === applicable.length,
+        reason: applicable.length ? `${passed} of ${applicable.length} applicable checks passed.` : "No check applied.",
+        score: applicable.length ? passed / applicable.length : 0,
       }
     },
   }
