@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from "node:fs"
+import { readdirSync, statSync } from "node:fs"
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -17,6 +17,7 @@ import { workspaceAgentPattern, workspaceConfigFileNames, workspaceConfigPattern
 import type { CollectedWorkspaceContribution } from "./contributions.ts"
 
 import type { DefinitionCatalogSource } from "@vite-hub/internal/definition-catalog"
+import { readSourceText } from "@vite-hub/internal/source-files"
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 import { missingDefinitionExportCheck } from "./registry-source.injected.ts"
 
@@ -49,11 +50,11 @@ function stripComments(source: string) {
 }
 
 function isAgentConfig(file: string) {
-  return /\bdefineAgent\s*\(/.test(stripComments(readFileSync(file, "utf8")))
+  return /\bdefineAgent\s*\(/.test(stripComments(readSourceText(file)))
 }
 
 function isWorkspaceAgentDefinition(file: string) {
-  return /\bdefineAgent\s*\(\s*\{[\s\S]*?\bworkspace\s*:/.test(stripComments(readFileSync(file, "utf8")))
+  return /\bdefineAgent\s*\(\s*\{[\s\S]*?\bworkspace\s*:/.test(stripComments(readSourceText(file)))
 }
 
 function collectDirectoriesWithConfig(root: string): Set<string> {
