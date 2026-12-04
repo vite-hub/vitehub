@@ -22401,7 +22401,10 @@ describe("server helpers", () => {
       await expect(responseError).resolves.toMatchObject({
         message: "Chat invocation timed out after 28000ms.",
       })
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", timeoutFallbackText)
+      await vi.waitFor(
+        () => expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", timeoutFallbackText),
+        { interval: 0 },
+      )
 
       await vi.advanceTimersByTimeAsync(2_000)
       expect(adapter.postMessage).not.toHaveBeenCalledWith("telegram:456", "late finish message")
