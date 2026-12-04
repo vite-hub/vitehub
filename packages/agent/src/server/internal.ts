@@ -61,10 +61,10 @@ export type {
   AgentChannelChatRouteStandardSchemaResultSuccess,
   AgentChannelChatRouteStandardSchemaV1,
   AgentChannelChatRouteTrustedInputField,
-  AgentChannelWebhookRouteOptions,
   AgentDiscordGatewayRouteOptions,
   AgentTelegramPollingRouteOptions,
 } from "./routes.ts"
+export type { AgentChannelWebhookRouteOptions } from "./route-runtime.ts"
 
 export { inheritAgentLayerOptions } from "../agent-layers.ts"
 export { decodeColocatedAgentSkills, inspectAgentSkillFiles, withColocatedAgentSkills } from "../internal/colocated-agent-skills.ts"

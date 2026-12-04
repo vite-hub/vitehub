@@ -114,7 +114,7 @@ On a preview, `forge: { provider: "github" }` posts each thread to the pull requ
 
 ## Failures in logs
 
-A failure in `onComment`, `onMention`, or the pull request sync never fails the comment. With the evlog Nitro module registered, Comments logs it with `comments: { hook, step?, thread, code }`: a failed `onComment` on the wide event of the request, the others as their own evlog events. Without evlog, they go to the console. See [Limits and errors](https://vitehub.dev/docs/comments/limits-and-errors#see-hook-and-sync-failures-in-logs).
+A failure in `onComment`, `onMention`, or the pull request sync never fails the comment. With the evlog Nitro module registered, Comments logs it with `comments: { hook, step?, thread, code }`: a failed `onComment` on the wide event of the request, the others as their own evlog events. `onComment` runs before the answer; give slow work to its `waitUntil(promise)`, which keeps the promise running after the answer, and a rejection is logged as its own event with `hook: "onComment"`. Without evlog, they go to the console. See [Limits and errors](https://vitehub.dev/docs/comments/limits-and-errors#see-hook-and-sync-failures-in-logs).
 
 ## Hand comments to an agent
 
