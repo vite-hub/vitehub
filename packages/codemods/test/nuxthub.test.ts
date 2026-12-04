@@ -766,6 +766,37 @@ describe("nuxthub", () => {
       expect(layers[0]?.message).toContain("layers/blog/server/databases/default.ts")
     })
 
+    it("reports the schema and the NuxtHub imports of a layer that extends names by package", async () => {
+      const layer = {
+        "package.json": JSON.stringify({ name: "@acme/layer", main: "./nuxt.config.ts" }),
+        "nuxt.config.ts": "export default defineNuxtConfig({})\n",
+        "server/db/schema.ts": "export const notes = 1\n",
+        "server/api/notes.get.ts": "// The notes route.\nimport { db, schema } from '@nuxthub/db'\n",
+      }
+      const at = (directory: string) => Object.fromEntries(Object.entries(layer).map(([file, code]) => [`${directory}/${file}`, code]))
+      const root = await app("package-layers", {
+        "pnpm-workspace.yaml": "packages:\n  - apps/*\n  - packages/*\n",
+        "apps/web/nuxt.config.ts": "export default defineNuxtConfig({\n  extends: ['@acme/layer', ['@acme/installed', {}], '@acme/missing'],\n  modules: ['@nuxthub/core'],\n  hub: { db: 'sqlite' },\n})\n",
+        "apps/web/package.json": JSON.stringify({ dependencies: { "@nuxthub/core": "0.10.13" } }),
+        ...at("packages/layer"),
+        ...Object.fromEntries(Object.entries(at("apps/web/node_modules/@acme/installed")).map(([file, code]) => [file, code.replace("@acme/layer", "@acme/installed")])),
+      })
+      const cwd = join(root, "apps/web")
+      const expected = [
+        ["../../packages/layer/server/db/schema.ts", undefined, "NuxtHub merged the schema of the layer @acme/layer"],
+        ["../../packages/layer/server/api/notes.get.ts", 2, "The layer @acme/layer uses \"@nuxthub/db\" here"],
+        ["node_modules/@acme/installed/server/db/schema.ts", undefined, "NuxtHub merged the schema of the layer @acme/installed"],
+        ["node_modules/@acme/installed/server/api/notes.get.ts", 2, "The layer @acme/installed uses \"@nuxthub/db\" here"],
+        ["nuxt.config.ts", 2, "The codemod could not find the layer @acme/missing on disk"],
+      ]
+      const found = (followUps: Array<{ file?: string, line?: number, message: string }>) => expected.map(([file, line, message]) => followUps.some(followUp => followUp.file === file && followUp.line === line && followUp.message.startsWith(String(message))))
+      const { result } = await runCodemod("nuxthub", { cwd, dryRun: true })
+      expect(found(result.followUps)).toEqual(expected.map(() => true))
+      expect(result.followUps.find(followUp => followUp.file === expected[0]![0])?.message).toContain("../../packages/layer/server/databases/default.ts")
+      const migration = await runMigration({ cwd, dryRun: true })
+      expect(found(migration.steps.flatMap(step => step.result?.followUps ?? []))).toEqual(expected.map(() => true))
+    })
+
     it("reports where callbacks and the Drizzle casing", async () => {
       const result = await migrate("query-callbacks", {
         "nuxt.config.ts": nuxtConfig("{ dialect: 'sqlite', casing: 'snake_case' }"),

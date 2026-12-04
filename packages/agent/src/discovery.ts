@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs"
+import { readdirSync } from "node:fs"
 import { basename, dirname, extname, isAbsolute, relative, resolve } from "node:path"
 import { transformWithOxc } from "vite"
 
@@ -10,7 +10,8 @@ import {
   mergeDefinitions,
   normalizeSuffixDefinitionName,
 } from "@vite-hub/internal/definition-catalog"
-import { argumentExpression, exportNames, findProperty, moduleTokens, objectProperties, scanModule, staticValue, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
+import { argumentExpression, exportNames, findProperty, moduleTokens, objectProperties, scanModuleText, scanSourceFile, staticValue, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
+import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
 import { flatAgentProjectSourceRoot } from "@vite-hub/internal/build/colocated-agent-files"
 
 import type { CallExpression, Expression, Node, ObjectExpression, Program, ScannedModule } from "@vite-hub/internal/build/scan-module"
@@ -83,13 +84,13 @@ function stripComments(source: string) {
  * identifier escapes are decoded because they name the same bindings at runtime.
  */
 export function tokenizeAgentSource(source: string, file?: string): { tokens: string[], lineBreaks: Set<number> } {
-  return moduleTokens(scanModule(source, file))
+  return moduleTokens(scanModuleText(source, file ?? "module.ts"))
 }
 
 /** The specifiers of the static imports and re-exports that load a value. Type-only ones are left out. */
 export function valueModuleSpecifiers(source: string, file: string): string[] {
   const specifiers: string[] = []
-  for (const statement of scanModule(source, file).program.body) {
+  for (const statement of scanModuleText(source, file).program.body) {
     if (statement.type === "ImportDeclaration") {
       if (statement.importKind === "type") continue
       if (statement.specifiers.length && statement.specifiers.every(specifier => specifier.type === "ImportSpecifier" && specifier.importKind === "type")) continue
@@ -164,7 +165,7 @@ export async function discoverProcessHostAgentNames(definitions: readonly Discov
   function readModule(file: string) {
     const cached = modules.get(file)
     if (cached) return cached
-    const bindings = processHostBindings(scanModule(readFileSync(file, "utf8"), file).program)
+    const bindings = processHostBindings(scanSourceFile(file).program)
     modules.set(file, bindings)
     return bindings
   }
@@ -370,7 +371,7 @@ interface AgentModule {
 
 /** The `defineAgent()` calls of a module, in source order. */
 function readAgentModule(source: string, file: string): AgentModule {
-  const module = scanModule(source, file)
+  const module = scanModuleText(source, file)
   const assigned = assignedNames(module.program)
   const scope: Scope = { bindings: new Map() }
   for (const statement of module.program.body) declareBindings(scope, statement, assigned)
@@ -515,7 +516,7 @@ function chatAdapterCapabilities(value: Expression, scope: Scope): AgentFactoryC
 }
 
 function namedChatAdapterCapabilities(file: string): AgentFactoryCall[] | undefined {
-  const { module, scope } = readAgentModule(readFileSync(file, "utf8"), file)
+  const { module, scope } = readAgentModule(readSourceText(file), file)
   const exported = module.program.body.find(statement => statement.type === "ExportDefaultDeclaration")
   if (!exported || exported.declaration.type === "FunctionDeclaration" || exported.declaration.type === "ClassDeclaration" || exported.declaration.type === "TSInterfaceDeclaration") return
   return chatAdapterCapabilities(exported.declaration, scope)
@@ -633,7 +634,7 @@ function isAgentDefinitionSource(source: string): boolean {
 function isInsideFolderAgent(file: string, folderAgentDirs: Set<string>): boolean {
   const directory = dirname(file)
   if (folderAgentDirs.has(directory) && indexDefinitionPattern.test(basename(file))) return false
-  if (isAgentDefinitionSource(readFileSync(file, "utf8"))) return false
+  if (isAgentDefinitionSource(readSourceText(file))) return false
   for (const agentDir of folderAgentDirs) {
     const path = relative(agentDir, directory)
     if (path === "" || (!path.startsWith("..") && path !== "..")) return true
@@ -674,7 +675,7 @@ function discoverFolderAgentDefinitions(scanDirs: string[]): DiscoveredAgentDefi
       }
 
       if (!entry.isFile() || (!folderAgentPattern.test(basename(file)) && !indexDefinitionPattern.test(basename(file)))) continue
-      const source = readFileSync(file, "utf8")
+      const source = readSourceText(file)
       const agent = normalizeDiscoveredAgentName(relative(agentsRoot, dirname(file)).replace(/\\/g, "/"))
       if (!agent || agent === ".") continue
       const workspace = isWorkspaceAgentDefinition(source, file)
@@ -697,7 +698,7 @@ function discoverFolderAgentDefinitions(scanDirs: string[]): DiscoveredAgentDefi
     return isColocatedAgentResourcePath(path)
   }) ? [definition.handler] : []))
   const nestedHelperIndexes = new Set(candidates.flatMap(definition => indexDefinitionPattern.test(basename(definition.handler))
-    && !isAgentDefinitionSource(readFileSync(definition.handler, "utf8"))
+    && !isAgentDefinitionSource(readSourceText(definition.handler))
     && candidates.some((parent) => {
       if (parent === definition) return false
       const path = relative(dirname(parent.handler), dirname(definition.handler)).replace(/\\/g, "/")
@@ -719,14 +720,14 @@ function discoverFolderAgentDefinitions(scanDirs: string[]): DiscoveredAgentDefi
 export async function assertAgentDefaultExport(definition: Pick<DiscoveredAgentDefinition, "handler" | "name">): Promise<void> {
   const file = definition.handler
   if (/\.c[jt]s$/i.test(file)) return
-  const source = readFileSync(file, "utf8")
+  const source = readSourceText(file)
   if (exportNames(source, file).includes("default")) {
     if (!/\.(?:m)?ts$/i.test(file)) return
-    const { code } = await transformWithOxc(source, file, { sourcemap: false, tsconfig: false })
+    const { code } = await deriveFromSource("agent-oxc-transform", file, source, () => transformWithOxc(source, file, { sourcemap: false, tsconfig: false }))
     if (exportNames(code, file).includes("default")) return
   }
   if (!/\.m[jt]s$/i.test(file)) {
-    const { program } = scanModule(source, file)
+    const { program } = scanModuleText(source, file)
     if (!program.body.some(statement => statement.type === "ImportDeclaration" || statement.type.startsWith("Export"))) {
       let commonJs = false
       walk(program, (node) => {
