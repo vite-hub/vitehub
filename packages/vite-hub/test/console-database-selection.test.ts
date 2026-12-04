@@ -28,7 +28,7 @@ interface DatabaseState {
   tableRows: Array<Record<string, string>>
   rowOpen: boolean
   rowFields: ConsoleDatabaseRowField[]
-  selectRow: (event: Event, row: { index: number }) => void
+  selectRow: (index: number) => void
   setSort: (value: string) => void
   toggleDirection: () => void
   movePage: (delta: -1 | 1) => void
@@ -135,7 +135,7 @@ describe("Console database table selection", () => {
     vi.useFakeTimers()
     const { app, state } = await mountDatabase()
     try {
-      state.selectRow(new Event("click"), { index: 0 })
+      state.selectRow(0)
       expect(state.rowOpen).toBe(true)
       expect(state.rowFields.map(field => field.text)).toEqual(["all:0"])
       mocks.request.mockResolvedValueOnce({
@@ -155,7 +155,7 @@ describe("Console database table selection", () => {
       expect(state.tableRows).toEqual([{ id: "replacement" }])
       expect(state.rowOpen).toBe(false)
       expect(state.rowFields).toEqual([])
-      state.selectRow(new Event("click"), { index: 0 })
+      state.selectRow(0)
       expect(state.rowOpen).toBe(true)
       expect(state.rowFields.map(field => field.text)).toEqual(["replacement"])
     }
