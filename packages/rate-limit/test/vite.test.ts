@@ -504,10 +504,10 @@ describe("hubRateLimit", () => {
     roots.push(root)
     await writeCloudflareDeclaration(root)
     await writeFile(join(root, "tutor.ts"), [
-      'import { refundRateLimit, requireRateLimit } from "@vite-hub/rate-limit"',
+      'import { requireRateLimit } from "@vite-hub/rate-limit"',
       "export async function ask(event) {",
-      '  await requireRateLimit(event, "tutor", { key: "learner", limit: 5, window: "1d" })',
-      '  await refundRateLimit(event, "tutor", { key: "learner", limit: 5, window: "1d" })',
+      '  const decision = await requireRateLimit(event, "tutor", { key: "learner", limit: 5, window: "1d" })',
+      "  await decision.refund()",
       "}",
       "",
     ].join("\n"))

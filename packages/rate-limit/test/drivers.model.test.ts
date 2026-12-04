@@ -7,7 +7,7 @@ import { memoryRateLimitDriver } from "../src/drivers/memory.ts"
 
 import type { Result } from "@vite-hub/runtime"
 import type { RateLimitKVStorage } from "../src/drivers/kv.ts"
-import type { RateLimitDriver, RateLimitDriverInput, RateLimitDriverPeekResult, RateLimitDriverResult } from "../src/types.ts"
+import type { RateLimitDriver, RateLimitDriverInput, RateLimitDriverPeekResult, RateLimitDriverRefundInput, RateLimitDriverResult } from "../src/types.ts"
 
 const keys = ["a", "b"]
 
@@ -15,13 +15,13 @@ type Command =
   | { kind: "advance", ms: number }
   | { kind: "consume", key: number }
   | { kind: "peek", key: number }
-  | { kind: "refund", key: number }
+  | { kind: "refund", pick: number }
   | { kind: "reset", key: number }
 
 const key = fc.nat({ max: keys.length * 2 - 1 })
 const command: fc.Arbitrary<Command> = fc.oneof(
   { arbitrary: fc.record({ kind: fc.constant("consume"), key }), weight: 4 },
-  fc.record({ kind: fc.constant("refund"), key }),
+  { arbitrary: fc.record({ kind: fc.constant("refund"), pick: fc.nat() }), weight: 2 },
   fc.record({ kind: fc.constant("reset"), key }),
   fc.record({ kind: fc.constant("peek"), key }),
   fc.record({ kind: fc.constant("advance"), ms: fc.oneof(fc.nat({ max: 90_000 }), fc.constantFrom(1, 499, 500, 1_000, 1_500, 59_999, 60_000)) }),
@@ -40,7 +40,7 @@ interface Clock {
 interface Driver {
   consume: (input: RateLimitDriverInput) => Promise<RateLimitDriverResult>
   peek: (input: RateLimitDriverInput) => Promise<RateLimitDriverPeekResult>
-  refund: (input: RateLimitDriverInput) => Promise<void>
+  refund: (input: RateLimitDriverRefundInput) => Promise<void>
   reset: (input: RateLimitDriverInput) => Promise<void>
 }
 
@@ -89,8 +89,16 @@ const setups = {
   memory: (clock: Clock, maxEntries: number): Setup => ({ driver: wrap(memoryRateLimitDriver({ maxEntries, now: () => clock.now })), maxEntries, name: "memory" }),
 }
 
+interface Held {
+  entry: Entry
+  key: number
+  name: string
+  token: string
+}
+
 async function play(setup: Setup, clock: Clock, limit: number, windows: [number, number], commands: Command[]): Promise<void> {
   const entries = new Map<string, Entry>()
+  const held: Held[] = []
   const lastRemaining = new Map<string, number>()
   const windowOf = (index: number) => windows[Math.floor(index / keys.length)]!
   const input = (index: number): RateLimitDriverInput => ({ key: keys[index % keys.length]!, limit, name: "model", windowMs: windowOf(index) })
@@ -128,19 +136,21 @@ async function play(setup: Setup, clock: Clock, limit: number, windows: [number,
         }
         entry.count += 1
         entries.set(name, entry)
-        expect(result).toEqual({ allowed: true, remaining: limit - entry.count, resetAt, used: used(entry) })
+        expect(result).toEqual({ allowed: true, refundToken: expect.any(String), remaining: limit - entry.count, resetAt, used: used(entry) })
         expect(entry.count).toBeLessThanOrEqual(limit)
+        held.push({ entry, key: step.key, name, token: result.refundToken! })
         const previous = lastRemaining.get(name)
         if (previous !== undefined) expect(result.remaining).toBeLessThanOrEqual(previous)
         lastRemaining.set(name, result.remaining!)
         break
       }
       case "refund": {
-        const entry = liveEntry(name)
-        if (!entry || entry.count === 0) break
-        await setup.driver.refund(input(step.key))
-        entry.count -= 1
-        lastRemaining.delete(name)
+        if (held.length === 0) break
+        const [request] = held.splice(step.pick % held.length, 1)
+        await setup.driver.refund({ ...input(request!.key), token: request!.token })
+        if (liveEntry(request!.name) !== request!.entry) break
+        request!.entry.count -= 1
+        lastRemaining.delete(request!.name)
         break
       }
       case "reset":
@@ -182,28 +192,33 @@ function scheduledKV(scheduler: fc.Scheduler, log: Event[]): (caller: number) =>
 }
 
 function checkLog(log: Event[], allowed: Map<number, number>, limit: number): void {
-  let held = 0
-  let refunds = 0
-  let lastRemaining: number | undefined
-  let refundsAtLast = 0
+  const held = new Map<string, number>()
+  const refunds = new Map<string, number>()
+  const admitted = new Map<string, number>()
+  const last = new Map<string, { credits: number, remaining: number }>()
+  const credits = new Map<string, number>()
   for (const event of log) {
-    if (event.kind !== "increment") continue
+    if (event.kind === "get" && (event.key.endsWith(":refunds") || event.key.endsWith(":rejected"))) credits.set(`${event.caller}:${event.key}`, event.value)
+    if (event.kind !== "increment" || event.key.endsWith(":rejected") || event.key.endsWith(":generation")) continue
     if (event.key.endsWith(":refunds")) {
-      held -= 1
-      refunds += 1
+      const counter = event.key.slice(0, -":refunds".length)
+      held.set(counter, (held.get(counter) ?? 0) - 1)
+      refunds.set(counter, (refunds.get(counter) ?? 0) + 1)
+      expect(refunds.get(counter)).toBeLessThanOrEqual(admitted.get(counter) ?? 0)
       continue
     }
-    if (event.key.endsWith(":rejected")) continue
     const remaining = allowed.get(event.caller)
     if (remaining === undefined) continue
-    held += 1
-    expect(held).toBeLessThanOrEqual(limit)
-    expect(remaining).toBeLessThanOrEqual(limit - held)
-    if (lastRemaining !== undefined && refunds === refundsAtLast) expect(remaining).toBeLessThanOrEqual(lastRemaining)
-    lastRemaining = remaining
-    refundsAtLast = refunds
+    const count = (held.get(event.key) ?? 0) + 1
+    held.set(event.key, count)
+    admitted.set(event.key, (admitted.get(event.key) ?? 0) + 1)
+    expect(count).toBeLessThanOrEqual(limit)
+    expect(remaining).toBeLessThanOrEqual(limit - count)
+    const previous = last.get(event.key)
+    const read = (credits.get(`${event.caller}:${event.key}:refunds`) ?? 0) + (credits.get(`${event.caller}:${event.key}:rejected`) ?? 0)
+    if (previous && read <= previous.credits) expect(remaining).toBeLessThanOrEqual(previous.remaining)
+    last.set(event.key, { credits: read, remaining })
   }
-  expect(refunds).toBeLessThanOrEqual(allowed.size)
 }
 
 describe("rate limit drivers against KVRateLimit.tla", () => {
@@ -215,7 +230,7 @@ describe("rate limit drivers against KVRateLimit.tla", () => {
           fc.constantFrom<[number, number]>([1_000, 1_000], [1_000, 1_500], [1_500, 60_000], [1_000, 60_000]),
           fc.integer({ min: 1, max: 4 }),
           fc.integer({ min: 1, max: 3e7 }).map(minute => minute * 60_000),
-          fc.array(command, { maxLength: 50 }),
+          fc.array(command, { maxLength: 50, size: "max" }),
           async (limit, windows, maxEntries, start, commands) => {
             const clock = { now: start }
             await play(name === "kv" ? setups.kv(clock) : setups.memory(clock, maxEntries), clock, limit, windows, commands)
@@ -226,13 +241,14 @@ describe("rate limit drivers against KVRateLimit.tla", () => {
     })
   }
 
-  it("kv driver never holds more than limit slots when consume and refund calls interleave", async () => {
+  it("kv driver never holds more than limit slots when consume, refund, and reset calls interleave", async () => {
     await fc.assert(
       fc.asyncProperty(
         fc.scheduler(),
         fc.integer({ min: 1, max: 3 }),
         fc.array(fc.boolean(), { minLength: 2, maxLength: 5 }),
-        async (scheduler, limit, refunds) => {
+        fc.boolean(),
+        async (scheduler, limit, refunds, reset) => {
           const log: Event[] = []
           const storage = scheduledKV(scheduler, log)
           const allowed = new Map<number, number>()
@@ -243,8 +259,9 @@ describe("rate limit drivers against KVRateLimit.tla", () => {
             if (!result.allowed) return
             allowed.set(caller, result.remaining!)
             expect(result.remaining).toBeGreaterThanOrEqual(0)
-            if (refund) await driver.refund(input)
+            if (refund) await driver.refund({ ...input, token: result.refundToken! })
           })
+          if (reset) callers.push(wrap(kvRateLimitDriver({ now: () => 1_000, storage: storage(refunds.length) })).reset(input))
           await scheduler.waitFor(Promise.all(callers))
           checkLog(log, allowed, limit)
         },
@@ -270,25 +287,31 @@ describe("rate limit drivers against KVRateLimit.tla", () => {
     }
     const input: RateLimitDriverInput = { key: "user", limit: 1, windowMs: 60_000 }
     const first = wrap(kvRateLimitDriver({ now: () => clock.now, storage }))
-    await expect(first.consume(input)).resolves.toMatchObject({ allowed: true })
+    const allowed = await first.consume(input)
+    expect(allowed).toMatchObject({ allowed: true })
     const second = wrap(kvRateLimitDriver({ now: () => clock.now, storage: slow })).consume(input)
     await reachedIncrement
-    await first.refund(input)
+    await first.refund({ ...input, token: allowed.refundToken! })
     release()
     await expect(second).resolves.toMatchObject({ allowed: false })
     await expect(first.consume(input)).resolves.toMatchObject({ allowed: true })
   })
 
   for (const name of ["memory", "kv"] as const) {
-    it(`${name} driver gives the refund of a request from before a reset to the counter after it`, async () => {
+    it(`${name} driver ignores a refund from before a reset or a window end`, async () => {
       const clock = { now: 1_000 }
       const { driver } = name === "kv" ? setups.kv(clock) : setups.memory(clock, 10)
       const input: RateLimitDriverInput = { key: "user", limit: 1, windowMs: 60_000 }
-      await expect(driver.consume(input)).resolves.toMatchObject({ allowed: true })
+      const beforeReset = await driver.consume(input)
       await driver.reset(input)
       await expect(driver.consume(input)).resolves.toMatchObject({ allowed: true })
-      await driver.refund(input)
-      await expect(driver.consume(input)).resolves.toMatchObject({ allowed: true })
+      await driver.refund({ ...input, token: beforeReset.refundToken! })
+      await expect(driver.consume(input)).resolves.toMatchObject({ allowed: false })
+      const lastInWindow = await driver.consume({ ...input, key: "other" })
+      clock.now = 60_000
+      await expect(driver.consume({ ...input, key: "other" })).resolves.toMatchObject({ allowed: true })
+      await driver.refund({ ...input, key: "other", token: lastInWindow.refundToken! })
+      await expect(driver.consume({ ...input, key: "other" })).resolves.toMatchObject({ allowed: false })
     })
   }
 })

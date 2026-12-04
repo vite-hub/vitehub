@@ -10,24 +10,24 @@
 (* consume(): read the generation of the current window, read :refunds and *)
 (* :rejected in any order, increment the counter and decide, and when the  *)
 (* request is over the limit, increment :rejected before it returns.       *)
-(* refund(): read the generation of the current window, read :refunds and  *)
-(* :rejected, read the counter, and increment :refunds when                *)
-(* count - refunds - rejected > 0. reset(): increment the generation.      *)
+(* refund(): increment :refunds of the counter key in the token of the    *)
+(* allowed decision. It reads nothing, so a reset or the end of the window *)
+(* can come before it. reset(): increment the generation.                 *)
 (*                                                                         *)
-(* Each caller sends one request and can refund it once. A caller holds a  *)
-(* slot from an allowed decision until its refund ends. A caller that does *)
-(* not refund holds its slot until the window ends.                        *)
+(* Each caller sends one request. An allowed caller can refund it once. A  *)
+(* rejected decision has no token, so it cannot refund. A caller holds a   *)
+(* slot from an allowed decision until its refund lands.                   *)
 (*                                                                         *)
-(* RefundCrosses lets a reset or the end of the window come between a      *)
-(* request and the start of its refund. RefundRejected lets a rejected     *)
-(* caller call refund, which the docs tell callers not to do.              *)
+(* RejectsOnlyWhenFull does not hold, by design: consume() reads :refunds  *)
+(* before its increment, so a refund that lands after that read does not   *)
+(* help it, and the request can be rejected while a slot is free.          *)
 (*                                                                         *)
 (* Not modeled: KV errors and timeouts, keys that expire while an          *)
 (* operation on them is in flight, and clocks that differ between servers. *)
 (***************************************************************************)
 EXTENDS Integers, FiniteSets, TLC
 
-CONSTANTS Callers, Limits, MaxWindow, MaxResets, RefundCrosses, RefundRejected
+CONSTANTS Callers, Limits, MaxWindow, MaxResets
 
 N == Cardinality(Callers)
 Windows == 0..MaxWindow
@@ -35,8 +35,7 @@ Gens == 0..MaxResets
 None == -1
 Max(a, b) == IF a > b THEN a ELSE b
 
-HoldStates == {"holding", "refCredits", "refCount", "refIncr"}
-States == {"idle", "credits", "rejectWrite", "rejected", "released"} \cup HoldStates
+States == {"idle", "credits", "holding", "rejectWrite", "rejected", "released"}
 
 NoResult == [allowed |-> FALSE, remaining |-> None]
 NoCheck == [overstated |-> FALSE, falseReject |-> FALSE, rise |-> FALSE]
@@ -51,19 +50,17 @@ VARIABLES
   pc,         \* pc[c]: where caller c is
   kw, kg,     \* the counter key of the request of c
   rR, rJ,     \* :refunds and :rejected as consume() of c read them
-  fw, fg,     \* the counter key that the refund of c uses
-  fR, fJ,     \* :refunds and :rejected as refund() of c read them
   res,        \* res[c]: the decision of the request of c
   allowedOn,  \* allowedOn[w][g]: allowed decisions on a counter key
   lastRem,    \* lastRem[w][g]: remaining of the last allowed decision
-  refAtRem,   \* refAtRem[w][g]: :refunds when that decision was made
+  seenAtRem,  \* seenAtRem[w][g]: :refunds plus :rejected that decision read
   check       \* what the last step saw, for the step invariants
 
-vars == <<limit, now, gen, cnt, ref, rej, pc, kw, kg, rR, rJ, fw, fg, fR, fJ, res, allowedOn, lastRem, refAtRem, check>>
+vars == <<limit, now, gen, cnt, ref, rej, pc, kw, kg, rR, rJ, res, allowedOn, lastRem, seenAtRem, check>>
 
 Zero == [w \in Windows |-> [g \in Gens |-> 0]]
 
-Held(w, g) == Cardinality({c \in Callers : pc[c] \in HoldStates /\ res[c].allowed /\ kw[c] = w /\ kg[c] = g})
+Held(w, g) == Cardinality({c \in Callers : pc[c] = "holding" /\ kw[c] = w /\ kg[c] = g})
 
 TypeOK ==
   /\ limit \in Limits
@@ -74,9 +71,7 @@ TypeOK ==
   /\ rej \in [Windows -> [Gens -> 0..N]]
   /\ pc \in [Callers -> States]
   /\ kw \in [Callers -> Windows] /\ kg \in [Callers -> Gens]
-  /\ fw \in [Callers -> Windows] /\ fg \in [Callers -> Gens]
   /\ rR \in [Callers -> None..N] /\ rJ \in [Callers -> None..N]
-  /\ fR \in [Callers -> None..N] /\ fJ \in [Callers -> None..N]
 
 Init ==
   /\ limit \in Limits
@@ -85,12 +80,10 @@ Init ==
   /\ cnt = Zero /\ ref = Zero /\ rej = Zero /\ allowedOn = Zero
   /\ pc = [c \in Callers |-> "idle"]
   /\ kw = [c \in Callers |-> 0] /\ kg = [c \in Callers |-> 0]
-  /\ fw = [c \in Callers |-> 0] /\ fg = [c \in Callers |-> 0]
   /\ rR = [c \in Callers |-> None] /\ rJ = [c \in Callers |-> None]
-  /\ fR = [c \in Callers |-> None] /\ fJ = [c \in Callers |-> None]
   /\ res = [c \in Callers |-> NoResult]
   /\ lastRem = [w \in Windows |-> [g \in Gens |-> None]]
-  /\ refAtRem = Zero
+  /\ seenAtRem = Zero
   /\ check = NoCheck
 
 Quiet == check' = NoCheck
@@ -99,13 +92,13 @@ Tick ==
   /\ now < MaxWindow
   /\ now' = now + 1
   /\ Quiet
-  /\ UNCHANGED <<limit, gen, cnt, ref, rej, pc, kw, kg, rR, rJ, fw, fg, fR, fJ, res, allowedOn, lastRem, refAtRem>>
+  /\ UNCHANGED <<limit, gen, cnt, ref, rej, pc, kw, kg, rR, rJ, res, allowedOn, lastRem, seenAtRem>>
 
 Reset ==
   /\ gen[now] < MaxResets
   /\ gen' = [gen EXCEPT ![now] = @ + 1]
   /\ Quiet
-  /\ UNCHANGED <<limit, now, cnt, ref, rej, pc, kw, kg, rR, rJ, fw, fg, fR, fJ, res, allowedOn, lastRem, refAtRem>>
+  /\ UNCHANGED <<limit, now, cnt, ref, rej, pc, kw, kg, rR, rJ, res, allowedOn, lastRem, seenAtRem>>
 
 ConsumeReadGeneration(c) ==
   /\ pc[c] = "idle"
@@ -113,19 +106,19 @@ ConsumeReadGeneration(c) ==
   /\ kw' = [kw EXCEPT ![c] = now]
   /\ kg' = [kg EXCEPT ![c] = gen[now]]
   /\ Quiet
-  /\ UNCHANGED <<limit, now, gen, cnt, ref, rej, rR, rJ, fw, fg, fR, fJ, res, allowedOn, lastRem, refAtRem>>
+  /\ UNCHANGED <<limit, now, gen, cnt, ref, rej, rR, rJ, res, allowedOn, lastRem, seenAtRem>>
 
 ConsumeReadRefunds(c) ==
   /\ pc[c] = "credits" /\ rR[c] = None
   /\ rR' = [rR EXCEPT ![c] = ref[kw[c]][kg[c]]]
   /\ Quiet
-  /\ UNCHANGED <<limit, now, gen, cnt, ref, rej, pc, kw, kg, rJ, fw, fg, fR, fJ, res, allowedOn, lastRem, refAtRem>>
+  /\ UNCHANGED <<limit, now, gen, cnt, ref, rej, pc, kw, kg, rJ, res, allowedOn, lastRem, seenAtRem>>
 
 ConsumeReadRejected(c) ==
   /\ pc[c] = "credits" /\ rJ[c] = None
   /\ rJ' = [rJ EXCEPT ![c] = rej[kw[c]][kg[c]]]
   /\ Quiet
-  /\ UNCHANGED <<limit, now, gen, cnt, ref, rej, pc, kw, kg, rR, fw, fg, fR, fJ, res, allowedOn, lastRem, refAtRem>>
+  /\ UNCHANGED <<limit, now, gen, cnt, ref, rej, pc, kw, kg, rR, res, allowedOn, lastRem, seenAtRem>>
 
 (* count = increment(key); used = max(0, count - refunds);               *)
 (* admitted = max(0, used - rejected); allowed when admitted <= limit.   *)
@@ -144,59 +137,30 @@ ConsumeIncrement(c) ==
             /\ res' = [res EXCEPT ![c] = [allowed |-> TRUE, remaining |-> remaining]]
             /\ allowedOn' = [allowedOn EXCEPT ![w][g] = @ + 1]
             /\ lastRem' = [lastRem EXCEPT ![w][g] = remaining]
-            /\ refAtRem' = [refAtRem EXCEPT ![w][g] = ref[w][g]]
+            /\ seenAtRem' = [seenAtRem EXCEPT ![w][g] = rR[c] + rJ[c]]
             /\ check' = [overstated |-> remaining > limit - (Held(w, g) + 1),
                          falseReject |-> FALSE,
-                         rise |-> lastRem[w][g] /= None /\ refAtRem[w][g] = ref[w][g] /\ remaining > lastRem[w][g]]
+                         rise |-> lastRem[w][g] /= None /\ rR[c] + rJ[c] <= seenAtRem[w][g] /\ remaining > lastRem[w][g]]
        ELSE /\ pc' = [pc EXCEPT ![c] = "rejectWrite"]
             /\ res' = [res EXCEPT ![c] = [allowed |-> FALSE, remaining |-> 0]]
             /\ check' = [NoCheck EXCEPT !.falseReject = Held(w, g) < limit]
-            /\ UNCHANGED <<allowedOn, lastRem, refAtRem>>
-  /\ UNCHANGED <<limit, now, gen, ref, rej, kw, kg, rR, rJ, fw, fg, fR, fJ>>
+            /\ UNCHANGED <<allowedOn, lastRem, seenAtRem>>
+  /\ UNCHANGED <<limit, now, gen, ref, rej, kw, kg, rR, rJ>>
 
 ConsumeWriteRejected(c) ==
   /\ pc[c] = "rejectWrite"
   /\ rej' = [rej EXCEPT ![kw[c]][kg[c]] = @ + 1]
   /\ pc' = [pc EXCEPT ![c] = "rejected"]
   /\ Quiet
-  /\ UNCHANGED <<limit, now, gen, cnt, ref, kw, kg, rR, rJ, fw, fg, fR, fJ, res, allowedOn, lastRem, refAtRem>>
+  /\ UNCHANGED <<limit, now, gen, cnt, ref, kw, kg, rR, rJ, res, allowedOn, lastRem, seenAtRem>>
 
-MayRefund(c) ==
-  \/ pc[c] = "holding" /\ (RefundCrosses \/ (now = kw[c] /\ gen[now] = kg[c]))
-  \/ pc[c] = "rejected" /\ RefundRejected
-
-RefundReadGeneration(c) ==
-  /\ MayRefund(c)
-  /\ pc' = [pc EXCEPT ![c] = "refCredits"]
-  /\ fw' = [fw EXCEPT ![c] = now]
-  /\ fg' = [fg EXCEPT ![c] = gen[now]]
-  /\ Quiet
-  /\ UNCHANGED <<limit, now, gen, cnt, ref, rej, kw, kg, rR, rJ, fR, fJ, res, allowedOn, lastRem, refAtRem>>
-
-RefundReadRefunds(c) ==
-  /\ pc[c] = "refCredits" /\ fR[c] = None
-  /\ fR' = [fR EXCEPT ![c] = ref[fw[c]][fg[c]]]
-  /\ Quiet
-  /\ UNCHANGED <<limit, now, gen, cnt, ref, rej, pc, kw, kg, rR, rJ, fw, fg, fJ, res, allowedOn, lastRem, refAtRem>>
-
-RefundReadRejected(c) ==
-  /\ pc[c] = "refCredits" /\ fJ[c] = None
-  /\ fJ' = [fJ EXCEPT ![c] = rej[fw[c]][fg[c]]]
-  /\ Quiet
-  /\ UNCHANGED <<limit, now, gen, cnt, ref, rej, pc, kw, kg, rR, rJ, fw, fg, fR, res, allowedOn, lastRem, refAtRem>>
-
-RefundReadCount(c) ==
-  /\ pc[c] = "refCredits" /\ fR[c] /= None /\ fJ[c] /= None
-  /\ pc' = [pc EXCEPT ![c] = IF cnt[fw[c]][fg[c]] - fR[c] - fJ[c] <= 0 THEN "released" ELSE "refIncr"]
-  /\ Quiet
-  /\ UNCHANGED <<limit, now, gen, cnt, ref, rej, kw, kg, rR, rJ, fw, fg, fR, fJ, res, allowedOn, lastRem, refAtRem>>
-
-RefundIncrement(c) ==
-  /\ pc[c] = "refIncr"
-  /\ ref' = [ref EXCEPT ![fw[c]][fg[c]] = @ + 1]
+(* refund(): increment :refunds of the key in the token. *)
+Refund(c) ==
+  /\ pc[c] = "holding"
+  /\ ref' = [ref EXCEPT ![kw[c]][kg[c]] = @ + 1]
   /\ pc' = [pc EXCEPT ![c] = "released"]
   /\ Quiet
-  /\ UNCHANGED <<limit, now, gen, cnt, rej, kw, kg, rR, rJ, fw, fg, fR, fJ, res, allowedOn, lastRem, refAtRem>>
+  /\ UNCHANGED <<limit, now, gen, cnt, rej, kw, kg, rR, rJ, res, allowedOn, lastRem, seenAtRem>>
 
 Next ==
   \/ Tick
@@ -207,11 +171,7 @@ Next ==
        \/ ConsumeReadRejected(c)
        \/ ConsumeIncrement(c)
        \/ ConsumeWriteRejected(c)
-       \/ RefundReadGeneration(c)
-       \/ RefundReadRefunds(c)
-       \/ RefundReadRejected(c)
-       \/ RefundReadCount(c)
-       \/ RefundIncrement(c)
+       \/ Refund(c)
 
 Spec == Init /\ [][Next]_vars
 
@@ -233,6 +193,9 @@ RemainingNotOverstated == ~check.overstated
 (* A request is rejected only when its key has no free slot. *)
 RejectsOnlyWhenFull == ~check.falseReject
 
-(* remaining of allowed decisions on a key does not rise without a refund. *)
-RemainingNeverRisesWithoutRefund == ~check.rise
+(* remaining of allowed decisions on a key, in increment order, rises     *)
+(* only when the later decision read more credits. A decision that read  *)
+(* :refunds before a refund landed reports less than the free slots, so  *)
+(* the next one can report more without a new refund.                    *)
+RemainingRisesOnlyWithNewCredits == ~check.rise
 =============================================================================

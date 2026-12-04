@@ -405,18 +405,21 @@ describe("Rate Limit core", () => {
     await expect(limiter.peek({ key: "user" })).resolves.toMatchObject({ resetAt: 8.64e15, status: "known" })
   })
 
-  it("gives back one request of the current window in memory", async () => {
+  it("gives back the request of an allowed decision in memory", async () => {
     let now = 60_001
     const limiter = createRateLimiter({ driver: memoryRateLimitDriver({ now: () => now }), limit: 2, window: "1m" })
 
-    await expect(limiter.refund({ key: "user" })).resolves.toEqual({ status: "refunded" })
+    const first = await limiter.consume({ key: "user" })
     await limiter.consume({ key: "user" })
-    await limiter.consume({ key: "user" })
-    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: false })
-    await expect(limiter.refund({ key: "user" })).resolves.toEqual({ status: "refunded" })
-    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, remaining: 0, used: 2 })
+    const rejected = await limiter.consume({ key: "user" })
+    expect(rejected).toMatchObject({ allowed: false })
+    await expect(rejected.refund()).resolves.toEqual({ reason: "Only a request that the Rate Limiter allowed and counted can be given back.", status: "unsupported" })
+    await expect(first.refund()).resolves.toEqual({ status: "refunded" })
+    await expect(first.refund()).resolves.toEqual({ reason: "This request was already given back.", status: "unsupported" })
+    const last = await limiter.consume({ key: "user" })
+    expect(last).toMatchObject({ allowed: true, remaining: 0, used: 2 })
     now = 120_001
-    await limiter.refund({ key: "user" })
+    await expect(last.refund()).resolves.toEqual({ status: "refunded" })
     await expect(limiter.peek({ key: "user" })).resolves.toMatchObject({ used: 0 })
   })
 
@@ -424,17 +427,30 @@ describe("Rate Limit core", () => {
     const driver = memoryRateLimitDriver()
     Object.assign(driver, { name: "custom", refund: undefined })
     const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
-    await expect(limiter.refund({ key: "user" })).resolves.toEqual({ reason: "The \"custom\" Rate Limit driver cannot give back a request.", status: "unsupported" })
-    await expect(limiter.refund({ key: "" })).rejects.toMatchObject({ code: "RATE_LIMIT_R0038" })
+    const decision = await limiter.consume({ key: "user" })
+    await expect(decision.refund()).resolves.toEqual({ reason: "The \"custom\" Rate Limit driver cannot give back a request.", status: "unsupported" })
+  })
+
+  it("gives the driver the token of the allowed result", async () => {
+    const refund = vi.fn((): [undefined, undefined] => [undefined, undefined])
+    const driver: RateLimitDriver = {
+      capabilities: strictCapabilities,
+      consume: () => [undefined, { allowed: true, refundToken: "window-1" }],
+      name: "custom",
+      refund,
+    }
+    const decision = await createRateLimiter({ driver, limit: 2, name: "api", window: "1m" }).consume({ key: "user" })
+    await expect(decision.refund()).resolves.toEqual({ status: "refunded" })
+    expect(refund).toHaveBeenCalledWith({ key: "user", limit: 2, name: "api", token: "window-1", windowMs: 60_000 })
   })
 
   it("rejects malformed custom refund outcomes and returns driver errors", async () => {
     const driver = memoryRateLimitDriver()
     Object.assign(driver, { refund: () => [undefined, 1] })
-    await expect(createRateLimiter({ driver, limit: 1, window: "1m" }).refund({ key: "user" })).rejects.toMatchObject({ code: "RATE_LIMIT_REFUND_RESULT_INVALID" })
+    await expect((await createRateLimiter({ driver, limit: 1, window: "1m" }).consume({ key: "user" })).refund()).rejects.toMatchObject({ code: "RATE_LIMIT_REFUND_RESULT_INVALID" })
     const cause = new Error("offline")
     Object.assign(driver, { refund: () => [cause, undefined] })
-    await expect(createRateLimiter({ driver, limit: 1, window: "1m" }).refund({ key: "user" })).resolves.toEqual({ cause, status: "unavailable" })
+    await expect((await createRateLimiter({ driver, limit: 1, window: "1m" }).consume({ key: "other" })).refund()).resolves.toEqual({ cause, status: "unavailable" })
   })
 
   it.each([undefined, null, [], Symbol("options")])("classifies malformed limiter options (%s)", (options) => {
