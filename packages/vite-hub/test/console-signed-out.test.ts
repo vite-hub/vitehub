@@ -20,6 +20,16 @@ vi.mock("../src/console/runtime/components/console-frame.vue", () => ({
   default: defineComponent({ setup: (_props, { slots }) => () => h("div", slots.default?.()) }),
 }))
 vi.mock("../src/console/runtime/components/console-search.vue", () => ({ default: defineComponent({ render: () => null }) }))
+vi.mock("../src/console/runtime/components/console-menu.vue", async () => {
+  const { defineComponent, h } = await import("vue")
+  return { default: defineComponent({
+    props: { items: Array },
+    setup: (props, { slots }) => () => h("div", [slots.default?.({ open: false }), ...(props.items ?? []).flat().map((item) => {
+      const action = item as { label?: string, onSelect?: () => void }
+      return action.onSelect ? h("button", { "data-button": action.label, onClick: action.onSelect }, action.label) : null
+    })]),
+  }) }
+})
 
 import { consoleProject, setConsoleProject } from "../src/console/runtime/client/project"
 import { useConsoleProjects } from "../src/console/runtime/client/project-session"
@@ -32,20 +42,8 @@ import { buttonLabel } from "./console-button"
 const slot = defineComponent({ setup: (_props, { slots }) => () => h("div", slots.default?.()) })
 const stubs: Record<string, Component> = {
   UDashboardNavbar: defineComponent({ props: { title: String }, setup: props => () => h("h1", props.title) }),
-  UEmpty: defineComponent({
-    props: { description: String, title: String },
-    setup: (props, { attrs, slots }) => () => h("div", attrs, [h("h2", props.title), slots.description?.() ?? props.description, slots.body?.()]),
-  }),
   UDashboardPanel: defineComponent({ setup: (_props, { slots }) => () => h("div", [slots.header?.(), slots.body?.()]) }),
-  UDropdownMenu: defineComponent({
-    props: { items: Array },
-    setup: (props, { slots }) => () => h("div", [slots.default?.(), ...(props.items ?? []).flat().map((item) => {
-      const action = item as { label?: string, onSelect?: () => void }
-      return action.onSelect ? h("button", { "data-button": action.label, onClick: action.onSelect }, action.label) : null
-    })]),
-  }),
   UIcon: defineComponent({ props: { name: String }, setup: props => () => h("span", { "data-icon": props.name }) }),
-  USkeleton: defineComponent({ setup: () => () => h("div", { "data-skeleton": "" }) }),
   UTooltip: slot,
   RouterLink: defineComponent({
     props: { to: Object },
@@ -181,7 +179,7 @@ describe("Console that the app refuses", () => {
     const base = "/rail/sections"
     const { app, buttons, root } = mount(ConsoleRail, { sectionsBase: base })
     try {
-      await vi.waitFor(() => expect(root.querySelector("[data-skeleton]")).toBeNull())
+      await vi.waitFor(() => expect(root.querySelector("[data-slot=skeleton]")).toBeNull())
       expect(buttons()).not.toContain("Retry loading primitives")
 
       mocks.requestConsole.mockResolvedValue({ sections: ["kv"] })
@@ -195,7 +193,7 @@ describe("Console that the app refuses", () => {
     mocks.requestConsole.mockRejectedValue(new ConsoleRequestError(503))
     const { app, buttons, root } = mount(ConsoleRail, { sectionsBase: "/rail-unavailable/sections" })
     try {
-      await vi.waitFor(() => expect(root.querySelector("[data-skeleton]")).toBeNull())
+      await vi.waitFor(() => expect(root.querySelector("[data-slot=skeleton]")).toBeNull())
       expect(buttons()).toContain("Retry loading primitives")
     }
     finally { app.unmount() }

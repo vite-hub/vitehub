@@ -1,0 +1,71 @@
+@layer components {
+  [data-slot="calendar"] {
+    background: var(--vh-bg);
+    border-color: var(--vh-border);
+    border-radius: calc(var(--vh-radius) * 1.125);
+    color: var(--vh-text);
+    font-size: 0.8125rem;
+    padding: 0.5rem;
+  }
+
+  :is([data-slot="calendar-previous"], [data-slot="calendar-next"]) {
+    align-items: center;
+    background: transparent;
+    border: 0;
+    border-radius: var(--vh-radius);
+    color: var(--vh-muted);
+    display: inline-flex;
+    height: 1.75rem;
+    justify-content: center;
+    padding: 0;
+    width: 1.75rem;
+  }
+
+  @media (hover: hover) {
+    :is([data-slot="calendar-previous"], [data-slot="calendar-next"]):hover:not([data-disabled]) {
+      background: var(--vh-bg-muted);
+      color: var(--vh-text);
+    }
+  }
+
+  :is([data-slot="calendar-previous"], [data-slot="calendar-next"]) > svg {
+    height: 1rem;
+    width: 1rem;
+  }
+
+  [data-slot="calendar-heading"] {
+    font-size: 0.8125rem;
+    font-weight: 500;
+  }
+
+  :is([data-slot="calendar-weekday"], [data-slot="calendar-day"]) {
+    font-size: 0.8125rem;
+    height: 2rem;
+    width: 2rem;
+  }
+
+  [data-slot="calendar-weekday"] {
+    color: var(--vh-muted);
+    font-size: 0.75rem;
+  }
+
+  [data-slot="calendar-day"] {
+    border-radius: calc(var(--vh-radius) * 0.75);
+  }
+
+  @media (hover: hover) {
+    [data-slot="calendar-day"]:hover:not([data-outside], [data-disabled], [data-unavailable], [data-selected]) {
+      background: var(--vh-bg-muted);
+    }
+  }
+
+  [data-slot="calendar-day"][data-selected] {
+    background: var(--vh-primary);
+    color: var(--vh-inverted);
+  }
+
+  :is([data-slot="calendar-day"], [data-slot="calendar-previous"], [data-slot="calendar-next"]):focus-visible {
+    outline: 2px solid var(--vh-ring);
+    outline-offset: 1px;
+  }
+}

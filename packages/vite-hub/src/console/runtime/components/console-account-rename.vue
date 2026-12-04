@@ -3,7 +3,10 @@ import { Button } from "@ui-sdk/vue/button";
 import { ref, watch } from "vue";
 
 import { renameAccountProject } from "../client/project-session";
+import ConsoleDialog from "./console-dialog.vue";
+import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 
 const props = defineProps<{ projectId: string, label: string | null, reported: string }>();
 const open = defineModel<boolean>("open", { required: true });
@@ -35,7 +38,7 @@ async function save(): Promise<void> {
 </script>
 
 <template>
-  <UModal
+  <ConsoleDialog
     v-model:open="open"
     title="Rename app"
     description="Everyone in the team sees this name. The app and its variable do not change."
@@ -45,13 +48,13 @@ async function save(): Promise<void> {
   >
     <template #body>
       <form id="vitehub-account-rename" class="grid gap-4" @submit.prevent="save">
-        <UFormField label="Name" name="label" :help="`Leave it empty to show ${reported}.`" :error="problem">
+        <ConsoleField label="Name" :help="`Leave it empty to show ${reported}.`" :error="problem">
           <!-- Nuxt UI hides the help while an error slot exists, so the slot is there only for an error. -->
           <template v-if="problem" #error="{ error }">
             <span role="alert">{{ error }}</span>
           </template>
-          <UInput v-model="name" :placeholder="reported" class="w-full" autofocus />
-        </UFormField>
+          <ConsoleInput v-model="name" :placeholder="reported" class="w-full" autofocus />
+        </ConsoleField>
       </form>
     </template>
     <template #footer>
@@ -60,5 +63,5 @@ async function save(): Promise<void> {
         <Button form="vitehub-account-rename" data-variant="solid" data-size="sm" type="submit" :disabled="(name.trim() === (label ?? '')) || busy" :aria-busy="busy || undefined"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Save</span></Button>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>

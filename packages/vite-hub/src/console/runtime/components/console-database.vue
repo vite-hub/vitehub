@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import type { TableColumn, TableRow } from "@nuxt/ui";
 import { Button } from "@ui-sdk/vue/button";
 import { CopyButton } from "@vite-hub/ui";
-import { useEventListener, useMediaQuery, useResizeObserver } from "@vueuse/core";
-import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
+import { useMediaQuery } from "@vueuse/core";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import type { ConsoleDatabaseCell } from "./console-database-model";
@@ -12,11 +11,17 @@ import { queryChoice, queryInteger, queryText, useConsoleQuery } from "../client
 import { resolveConsoleRouteName } from "../console-route";
 import { rememberConsoleSection } from "../sections";
 import { consoleDatabaseNumericColumns, consoleDatabaseRequestQuery, consoleDatabaseRowFields, consoleSchemaLayout, consoleSchemaLines, consoleSchemaTableHeight, parseConsoleDatabase } from "./console-database-model";
+import ConsoleDatabaseGrid from "./console-database-grid.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{
   agentsBase: string;
@@ -47,6 +52,10 @@ const database = ref<ReturnType<typeof parseConsoleDatabase>>();
 const loading = ref(true);
 const error = ref<unknown>();
 const openRow = ref<Record<string, ConsoleDatabaseCell>>();
+const openRowIndex = computed(() => {
+  const index = openRow.value ? database.value?.rows.indexOf(openRow.value) ?? -1 : -1;
+  return index < 0 ? undefined : index;
+});
 let request: AbortController | undefined;
 let filterTimer: ReturnType<typeof setTimeout> | undefined;
 const defaultSort = "__vitehub_default__";
@@ -65,44 +74,6 @@ const selectedTable = computed(
     database.value?.tables[0],
 );
 const numericColumns = computed(() => consoleDatabaseNumericColumns(database.value?.rows ?? []));
-const columns = computed<TableColumn<Record<string, string | null>>[]>(() =>
-  (selectedTable.value?.columns ?? []).map((column, index) => ({
-    accessorKey: column.key,
-    header: column.name,
-    ...(numericColumns.value.has(column.key) ? { meta: { class: { td: "text-right tabular-nums", th: "text-right" } } } : {}),
-    cell: ({ getValue, row }) => {
-      const value = getValue<string | null>();
-      const text = value === null ? h("span", { class: "italic text-dimmed" }, "NULL") : h("span", { title: value }, value);
-      if (index > 0) return text;
-      return h("button", {
-        type: "button",
-        class: "group/open inline-flex max-w-full items-center gap-1 rounded-sm text-start text-highlighted",
-        "aria-label": value === null ? "View row" : `View row ${value}`,
-        "data-focus-inset": "",
-        "data-touch-exact": "",
-        onClick: (event: Event) => {
-          event.stopPropagation();
-          openRow.value = database.value?.rows[row.index];
-        },
-      }, [
-        h("span", { class: "truncate" }, [text]),
-        h(Icon, {
-          name: "i-lucide-panel-right-open",
-          class: "size-3.5 shrink-0 text-dimmed opacity-0 group-hover/row:opacity-100 group-focus-visible/open:opacity-100 pointer-coarse:opacity-100",
-          "aria-hidden": "true",
-        }),
-      ]);
-    },
-  })),
-);
-const table = useTemplateRef<{ $el?: HTMLElement }>("table");
-const moreColumns = ref(false);
-function measureColumns(): void {
-  const element = table.value?.$el;
-  moreColumns.value = Boolean(element && element.scrollLeft + element.clientWidth < element.scrollWidth - 1);
-}
-useEventListener(() => table.value?.$el, "scroll", measureColumns, { passive: true });
-useResizeObserver(() => table.value?.$el, measureColumns);
 const tableRows = computed(() =>
   (database.value?.rows ?? []).map((row) =>
     Object.fromEntries(
@@ -301,8 +272,8 @@ async function openSchema(): Promise<void> {
   });
 }
 
-function selectRow(_event: Event, row: TableRow<Record<string, string | null>>): void {
-  openRow.value = database.value?.rows[row.index];
+function selectRow(index: number): void {
+  openRow.value = database.value?.rows[index];
 }
 
 function applyFilter(): void {
@@ -319,6 +290,13 @@ function setSort(value: unknown): void {
   const nextSort = value === defaultSort ? "" : value;
   if (nextSort === sort.value) return;
   sort.value = nextSort;
+  offset.value = 0;
+}
+
+function sortByColumn(column: string, nextDirection: "asc" | "desc"): void {
+  if (column === sort.value && nextDirection === direction.value) return;
+  sort.value = column;
+  direction.value = nextDirection;
   offset.value = 0;
 }
 
@@ -340,7 +318,6 @@ onMounted(() => {
   void loadDatabase();
 });
 watch(filter, applyFilter);
-watch([tableRows, columns], () => void nextTick(measureColumns));
 watch([routeDatabase, routeTable, () => props.view], resetTableState);
 watch([routeDatabase, routeTable, () => props.view, appliedSearch, sort, direction, offset], () => void loadDatabase());
 onBeforeUnmount(() => {
@@ -365,15 +342,15 @@ onBeforeUnmount(() => {
       <template #header="{ collapsed }">
         <div v-if="!collapsed" class="vitehub-console__panel-title">
           <span class="min-w-0 flex-1 truncate">Database</span>
-          <UTooltip text="Refresh">
+          <ConsoleTooltip text="Refresh">
             <Button aria-label="Refresh database" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="loadDatabase"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-          </UTooltip>
+          </ConsoleTooltip>
         </div>
       </template>
 
       <template #default="{ collapsed }">
         <div v-if="!collapsed && database && database.databases.length > 1" class="px-2 pb-2">
-          <USelect
+          <ConsoleSelect
             :model-value="database.database"
             :items="databaseItems"
             class="w-full"
@@ -383,11 +360,11 @@ onBeforeUnmount(() => {
         </div>
         <nav class="vitehub-console__section-nav" :class="{ 'is-collapsed': collapsed }" aria-label="Database tables">
           <template v-if="loading && !database">
-            <USkeleton v-for="index in 5" :key="index" class="my-0.5 h-8 rounded-md" />
+            <div v-for="index in 5" :key="index" data-slot="skeleton" aria-hidden="true" class="my-0.5 h-8 rounded-md" />
           </template>
           <template v-else-if="database">
             <p v-if="!collapsed" class="vitehub-console__section-heading">Tables</p>
-            <UTooltip v-for="table in database.tables" :key="table.name" :text="table.name" :disabled="!collapsed" :content="{ side: 'right' }">
+            <ConsoleTooltip v-for="table in database.tables" :key="table.name" :text="table.name" :disabled="!collapsed" side="right">
               <button
                 type="button"
                 class="vitehub-console__section-link"
@@ -398,8 +375,8 @@ onBeforeUnmount(() => {
                 <Icon name="i-lucide-table" class="vitehub-console__section-icon" aria-hidden="true" />
                 <span v-if="!collapsed" class="min-w-0 flex-1 truncate text-start font-mono text-xs">{{ table.name }}</span>
               </button>
-            </UTooltip>
-            <UEmpty v-if="!collapsed && !database.tables.length" variant="naked" size="xs" icon="i-lucide-table" title="No tables yet" description="Tables show here after a migration creates them." />
+            </ConsoleTooltip>
+            <ConsoleEmpty v-if="!collapsed && !database.tables.length" variant="naked" size="xs" icon="i-lucide-table" title="No tables yet" description="Tables show here after a migration creates them." />
           </template>
         </nav>
       </template>
@@ -425,8 +402,8 @@ onBeforeUnmount(() => {
 
       <ConsoleState v-if="error" :error="error" title="Couldn't load the database" :retry="loadDatabase" />
       <div v-else-if="loading && !database" class="grid content-start gap-2 p-4" aria-busy="true">
-        <USkeleton class="h-8 w-64" />
-        <USkeleton v-for="index in 8" :key="index" class="h-9 w-full" />
+        <div data-slot="skeleton" aria-hidden="true" class="h-8 w-64" />
+        <div v-for="index in 8" :key="index" data-slot="skeleton" aria-hidden="true" class="h-9 w-full" />
       </div>
 
       <main
@@ -434,7 +411,7 @@ onBeforeUnmount(() => {
         class="flex min-h-0 flex-1 flex-col overflow-hidden"
       >
         <ConsolePageToolbar>
-          <UInput
+          <ConsoleInput
             v-model="filter"
             class="w-full sm:w-64"
             @update:model-value="offset = 0"
@@ -443,14 +420,14 @@ onBeforeUnmount(() => {
             aria-label="Filter rows"
           />
           <div class="ms-auto flex items-center gap-1.5">
-            <USelect
+            <ConsoleSelect
               :model-value="sort || defaultSort"
               :items="sortItems"
               class="w-40"
               aria-label="Sort column"
               @update:model-value="setSort"
             />
-            <UTooltip :text="direction === 'asc' ? 'Sort descending' : 'Sort ascending'">
+            <ConsoleTooltip :text="direction === 'asc' ? 'Sort descending' : 'Sort ascending'">
               <Button
                 :aria-label="direction === 'asc' ? 'Sort descending' : 'Sort ascending'"
                 :aria-description="direction === 'asc' ? 'Now ascending' : 'Now descending'"
@@ -461,44 +438,32 @@ onBeforeUnmount(() => {
               >
                 <Icon :name="direction === 'asc' ? 'i-lucide-arrow-up-narrow-wide' : 'i-lucide-arrow-down-wide-narrow'" data-slot="leadingIcon" />
               </Button>
-            </UTooltip>
+            </ConsoleTooltip>
           </div>
         </ConsolePageToolbar>
 
-        <div class="flex min-h-0 flex-1 flex-col">
-          <UTable
-            ref="table"
-            :class="{ 'mask-r-from-[calc(100%-2rem)]': moreColumns }"
-            :columns="columns"
-            :data="tableRows"
-            :loading="loading"
-            sticky="header"
-            :on-select="selectRow"
-            :ui="{
-              root: 'min-h-0 flex-1',
-              base: 'w-max min-w-full',
-              thead: 'bg-default',
-              th: 'whitespace-nowrap border-r border-default font-mono font-normal last:border-r-0',
-              td: 'max-w-72 truncate whitespace-nowrap border-r border-default font-mono text-xs last:border-r-0',
-              tr: 'group/row cursor-pointer border-b border-default hover:bg-elevated',
-              empty: 'h-40 border-r-0 text-center text-muted',
-            }"
-          >
-            <template #empty>
-              {{ stalePage && database.total ? "This page has no rows." : appliedSearch ? `No rows match “${appliedSearch}”.` : "This table has no rows yet." }}
-            </template>
-          </UTable>
-        </div>
+        <ConsoleDatabaseGrid
+          :columns="selectedTable.columns"
+          :direction="direction"
+          :empty-text="stalePage && database.total ? 'This page has no rows.' : appliedSearch ? `No rows match “${appliedSearch}”.` : 'This table has no rows yet.'"
+          :loading="loading"
+          :numeric-columns="numericColumns"
+          :rows="tableRows"
+          :selected="openRowIndex"
+          :sort="sort"
+          @select="selectRow"
+          @sort="sortByColumn"
+        />
         <footer class="flex h-10 shrink-0 items-center gap-3 border-t border-default px-4 text-xs text-muted tabular-nums">
           <span v-if="database.total">{{ stalePage ? 0 : `${pageStart}–${pageEnd}` }} of {{ database.total }} {{ database.total === 1 ? "row" : "rows" }}</span>
           <span v-else>0 rows</span>
           <div v-if="paged" class="ml-auto flex items-center gap-0.5">
-            <UTooltip text="Previous page">
+            <ConsoleTooltip text="Previous page">
               <Button aria-label="Previous page" data-variant="ghost" data-size="xs" data-square :disabled="!canGoBack || loading" @click="movePage(-1)"><Icon name="i-lucide-chevron-left" data-slot="leadingIcon" /></Button>
-            </UTooltip>
-            <UTooltip text="Next page">
+            </ConsoleTooltip>
+            <ConsoleTooltip text="Next page">
               <Button aria-label="Next page" data-variant="ghost" data-size="xs" data-square :disabled="!canGoForward || loading" @click="movePage(1)"><Icon name="i-lucide-chevron-right" data-slot="leadingIcon" /></Button>
-            </UTooltip>
+            </ConsoleTooltip>
           </div>
         </footer>
       </main>
@@ -579,8 +544,9 @@ onBeforeUnmount(() => {
         </div>
       </main>
     </UDashboardPanel>
-    <USlideover
+    <ConsoleDialog
       v-model:open="rowOpen"
+      sheet
       :title="rowTitle"
       :description="selectedTable ? `${selectedTable.name} · ${database?.database}` : undefined"
       :ui="{ content: 'sm:max-w-xl' }"
@@ -602,19 +568,19 @@ onBeforeUnmount(() => {
                 <pre class="whitespace-pre-wrap break-words font-mono text-xs leading-5 text-highlighted">{{ field.text }}</pre>
                 <p v-if="field.truncated" class="text-xs text-muted">The Console shows only the start of this value.</p>
               </div>
-              <UTooltip v-if="!field.null" text="Copy">
+              <ConsoleTooltip v-if="!field.null" text="Copy">
                 <CopyButton
                   class="-my-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
                   :value="field.text"
                   :aria-label="`Copy ${field.column.name}`"
                   size="xs"
                 />
-              </UTooltip>
+              </ConsoleTooltip>
             </dd>
           </div>
         </dl>
       </template>
-    </USlideover>
+    </ConsoleDialog>
 </template>
 
 <style scoped>

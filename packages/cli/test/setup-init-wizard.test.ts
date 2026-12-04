@@ -66,7 +66,7 @@ describe("vitehub init wizard", () => {
     const parent = await createProject()
     const wizard = await runWizard([], parent, { confirm: [true], multiselect: [["kv", "queue"]], select: ["vite", "cloudflare"], text: ["my-app"] })
     expect(wizard.exitCode, wizard.stderr).toBe(0)
-    expect(wizard.asked).toEqual(["Folder of the app", "Framework", "Host", "Features (space to select, enter for none)", "Create the app? (Y/n)"])
+    expect(wizard.asked).toEqual(["Folder of the app", "Start from", "Host", "Features (space to select, enter for none)", "Create the app? (Y/n)"])
 
     const stack = /^Stack: (.+)$/mu.exec(wizard.stdout)?.[1]
     expect(stack).toMatch(/^pnpm dlx vite-hub init my-app --host cloudflare --features kv,queue --framework vite /u)
@@ -81,7 +81,7 @@ describe("vitehub init wizard", () => {
     const parent = await createProject()
     const wizard = await runWizard(["app", "--host", "node"], parent, { confirm: [true], multiselect: [[]], select: ["vite"] })
     expect(wizard.exitCode, wizard.stderr).toBe(0)
-    expect(wizard.asked).toEqual(["Framework", "Features (space to select, enter for none)", "Create the app? (Y/n)"])
+    expect(wizard.asked).toEqual(["Start from", "Features (space to select, enter for none)", "Create the app? (Y/n)"])
   })
 
   it("asks a provider option that has choices, then plans again", async () => {

@@ -38,13 +38,13 @@ const collection: ConsoleDocumentCollection = {
   titleField: "title",
 }
 
-const UModal = defineComponent({
+const ConsoleDialog = defineComponent({
   props: { open: Boolean },
   setup: (props, { slots }) => () => props.open ? h("section", [slots.body?.(), slots.footer?.()]) : null,
 })
 interface MenuItem { label: string, onUpdateChecked?: () => void }
-const UDropdownMenu = defineComponent({
-  name: "UDropdownMenu",
+const ConsoleMenu = defineComponent({
+  name: "ConsoleMenu",
   props: { items: { type: Array, default: () => [] } },
   setup: (_props, { slots }) => () => h("div", slots.default?.()),
 })
@@ -55,11 +55,10 @@ const stubs = {
   StatusIndicator: { template: "<span />" },
   StatusLabel: { template: "<span><slot /></span>" },
   Button: ButtonStub,
-  UModal,
-  UDropdownMenu,
-  UTooltip: { template: "<slot />" },
+  ConsoleDialog,
+  ConsoleMenu,
+  ConsoleTooltip: { template: "<slot />" },
   UFieldGroup: { template: "<slot />" },
-  UEmpty: true, UFormField: true, UInputDate: true, UInputTime: true,
 }
 
 const wrappers: Array<{ unmount(): void }> = []
@@ -138,7 +137,7 @@ async function readOnlyThenLocal() {
   await flushPromises()
   await wrapper.get('section [data-label="Open read-only"]').trigger("click")
   await flushPromises()
-  const menu = wrapper.findAllComponents(UDropdownMenu).find(item => JSON.stringify(item.props("items")).includes("Local only"))!
+  const menu = wrapper.findAllComponents(ConsoleMenu).find(item => JSON.stringify(item.props("items")).includes("Local only"))!
   const items = (menu.props("items") as MenuItem[][]).flat()
   items.find(item => item.label === "Local only")!.onUpdateChecked!()
   await flushPromises()
