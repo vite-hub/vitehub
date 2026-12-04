@@ -62,6 +62,25 @@ describe("vitehub/prefer-vite-hub-imports", () => {
       .map(path => `Import \`vite-hub/${path}\` instead of \`@vite-hub/${path}\`.`).sort())
   })
 
+  it("names vite-hub/server for each H3 import, type-only imports too", async () => {
+    const suggestions = await report({
+      "package.json": app,
+      "server/api/a.ts": "import { defineHandler, HTTPError } from \"h3\"\nexport default defineHandler(() => { throw new HTTPError({ status: 404 }) })\n",
+      "server/api/b.ts": "import { defineHandler } from \"nitro/h3\"\nexport default defineHandler(() => \"ok\")\n",
+      "server/utils/event.ts": "import type { H3Event } from \"h3\"\nexport type Event = H3Event\n",
+      "server/api/c.ts": "import { defineHandler } from \"vite-hub/server\"\nimport { useStorage } from \"nitro/storage\"\nexport default defineHandler(() => useStorage())\n",
+    })
+    expect(suggestions.sort()).toEqual([
+      "Import `vite-hub/server` instead of `h3`.",
+      "Import `vite-hub/server` instead of `h3`.",
+      "Import `vite-hub/server` instead of `nitro/h3`.",
+    ])
+    expect(await report({
+      "package.json": manifest({ dependencies: { h3: "*", nitro: "*" } }),
+      "server/api/a.ts": "import { defineHandler } from \"h3\"\nexport default defineHandler(() => \"ok\")\n",
+    })).toEqual([])
+  })
+
   it("accepts the comment marks stylesheet, which pages read as text", async () => {
     expect(await report({
       "package.json": app,
