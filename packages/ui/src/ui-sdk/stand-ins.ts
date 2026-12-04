@@ -5,7 +5,8 @@ import { iconComponentKey } from "../internal/icon-component.ts";
 import { lucideStroke } from "../internal/icon-shapes.ts";
 import { uiSdkIcons } from "./icons.ts";
 
-const DrawnIcon = defineComponent({
+/** The Lucide icons that the parts draw themselves. Other names draw nothing. */
+export const DrawnIcon = defineComponent({
   name: "ViteHubDrawnIcon",
   inheritAttrs: false,
   props: { name: { default: "", type: String } },

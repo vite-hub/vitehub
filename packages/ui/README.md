@@ -360,7 +360,7 @@ import MyIcon from "./MyIcon.vue";
 app.use(createViteHubUI({ iconComponent: MyIcon }));
 ```
 
-In Nuxt, the module installs the plugin and cannot take a component in `nuxt.config`. Install it again in a plugin with `iconComponent`, for example the `Icon` component of `@nuxt/icon`.
+In Nuxt, the module draws the icons with a `UIcon` that the app registers, else with the `Icon` component of `@nuxt/icon`, else with the Lucide icons that the parts draw.
 
 ### Nuxt UI apps
 
