@@ -1,11 +1,3 @@
-// The motion layer of `@vite-hub/ui/motion` in Chromium. It runs the page `motion/`, which renders every role with
-// Nuxt UI components and with plain elements, and checks the computed `scale` of each press frame by frame.
-//
-// Run: pnpm --filter @vite-hub/ui test:motion
-//
-// Record mode: MOTION_RECORD=<dir> also records each press at ¼× (the spring press, and the 150ms `scale-[.97]` press
-// of the theme before the layer), and writes the frames, one tiled image, one video, and the `scale` of each frame.
-// MOTION_PROTOTYPE=<file> adds the same press from the prototype HTML file, to compare. It needs ffmpeg.
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { mkdirSync, writeFileSync } from "node:fs"
@@ -46,8 +38,6 @@ async function open(query = "", options = {}) {
   const errors = []
   page.on("pageerror", error => errors.push(error.message))
   page.on("console", message => message.type() === "error" && errors.push(message.text()))
-  // The element that a press of `data-test=<id>` squashes: the icon of an icon-only control, or itself, also in the
-  // shadow root of the page.
   await page.addInitScript(() => {
     window.pressTarget = (id) => {
       const element = document.querySelector(`[data-test="${id}"]`) ?? document.querySelector("motion-shadow-button")?.shadowRoot?.querySelector(`[data-test="${id}"]`)
@@ -59,10 +49,6 @@ async function open(query = "", options = {}) {
   return { context, errors, page }
 }
 
-// The checks wait for what the spring writes, never for a fixed time. On a busy machine a frame can take far more than
-// 16ms, and the layer moves each spring by at most 32ms of motion per frame, so wall-clock waits drift from the spring.
-
-/** Waits until the inline `scale` that the press writes on `data-test=<id>` passes `check`, a function of the number. */
 function waitForScale(page, testId, check) {
   return page.waitForFunction(([id, source]) => {
     const value = window.pressTarget(id).style.scale
@@ -70,12 +56,10 @@ function waitForScale(page, testId, check) {
   }, [testId, check.toString()], { timeout: 15_000 })
 }
 
-/** Waits until the press on `data-test=<id>` has settled and removed its `scale`. */
 function waitForRest(page, testId) {
   return page.waitForFunction(id => window.pressTarget(id).style.scale === "", testId, { timeout: 15_000 })
 }
 
-/** Waits for `count` frames of the page, enough for any spring to write its first value. */
 function frames(page, count = 10) {
   return page.evaluate(count => new Promise((resolve) => {
     const next = left => left ? requestAnimationFrame(() => next(left - 1)) : resolve()
@@ -83,7 +67,6 @@ function frames(page, count = 10) {
   }), count)
 }
 
-/** The computed `scale` of the element that a press of `test` squashes: the icon of an icon-only control, or itself. */
 function scaleOf(page, testId) {
   return page.locator(`[data-test="${testId}"]`).evaluate((element) => {
     const target = element.childElementCount === 1 && !element.textContent.trim() ? element.firstElementChild : element
@@ -92,11 +75,6 @@ function scaleOf(page, testId) {
   })
 }
 
-/**
- * Records the `scale` of the pressed element on every frame until `stop()`: the computed number, and the inline value
- * that the layer writes, which is empty only at rest. For each pointer down on it, it records the index of the next frame
- * and the inline `scale` at that moment.
- */
 async function sample(page, testId) {
   await page.evaluate((id) => {
     const target = window.pressTarget(id)
@@ -132,7 +110,6 @@ async function pointerDown(page, testId) {
   await page.mouse.down()
 }
 
-/** The `scale` once the pressed element has squashed, and the `scale` once the press has settled. */
 async function press(page, testId) {
   await pointerDown(page, testId)
   await waitForScale(page, testId, scale => scale < 0.99)
@@ -170,7 +147,6 @@ function settledScale(locator) {
   }))
 }
 
-// A switch grows its knob instead of a press. test/browser/motion-toggle.browser.mjs checks it.
 const roles = ["button", "link", "tab", "radio", "menuitem", "menuitemradio", "menuitemcheckbox", "option", "checkbox"]
 
 describe("press by role", async () => {
@@ -242,7 +218,6 @@ describe("press by role", async () => {
     const { context, errors, page } = await open()
     const trace = await sample(page, "button")
     await pointerDown(page, "button")
-    // UButton sm is 28px high, so the spring settles at a 5% squash.
     await page.waitForFunction(() => window.pressTarget("button").style.scale === "0.95", undefined, { timeout: 15_000 })
     await page.mouse.up()
     await waitForRest(page, "button")
@@ -259,8 +234,6 @@ describe("press by role", async () => {
 
   test("a second press during the spring-back continues from where the spring is, with no reset to rest", async () => {
     const { context, page } = await open()
-    // At ¼× the spring-back lasts about 3s, so each press lands inside it however slow the machine is. Each press waits
-    // for the state of the spring, not for a time.
     await page.locator("[data-test=speed]").click()
     await waitForRest(page, "speed")
     const trace = await sample(page, "button-outline")
@@ -268,13 +241,11 @@ describe("press by role", async () => {
     await pointerDown(page, "button-outline")
     await waitForScale(page, "button-outline", scale => scale < 0.97)
     await page.mouse.up()
-    // The second press comes while the spring moves back toward rest.
     const bottom = await latest()
     await page.waitForFunction(low => window.sampled.at(-1) > low + 0.01 && window.sampled.at(-1) < 0.995, bottom, { timeout: 15_000 })
     await page.mouse.down()
     await waitForScale(page, "button-outline", scale => scale < 0.97)
     await page.mouse.up()
-    // The third press comes while the spring passes rest.
     await waitForScale(page, "button-outline", scale => scale > 1.002)
     await page.mouse.down()
     await waitForScale(page, "button-outline", scale => scale < 0.97)
@@ -286,19 +257,14 @@ describe("press by role", async () => {
 
     assert.equal(downs.length, 3)
     for (const [index, down] of downs.slice(1).entries()) {
-      // The spring was still moving when the press came, so this checks a press during the spring-back.
       assert.notEqual(down.scale, "", `press ${index + 2} came while the spring moved`)
-      // The next frame goes on from the scale at the press, and does not start again from rest.
       const next = values[down.index]
       assert.ok(Math.abs(next - Number(down.scale)) < 0.01, `press ${index + 2}: ${down.scale} at the press, then ${next}`)
     }
-    // A spring that went back to rest between the presses would have cleared its inline `scale`. The computed value can
-    // read 1 where the spring passes rest, so the check reads the inline value.
     const first = inline.findIndex(value => value !== "")
     const last = inline.findLastIndex(value => value !== "")
     assert.ok(first >= 0 && first < downs[1].index && last >= downs[2].index, "the presses squash")
     assert.deepEqual(inline.slice(first, last + 1).filter(value => value === "").length, 0)
-    // At ¼×, one frame moves at most 8ms of the spring, a small part of the 5% squash.
     const steps = values.slice(1).map((value, index) => Math.abs(value - values[index]))
     assert.ok(Math.max(...steps) < 0.015, `the largest step between two frames is ${Math.max(...steps)}`)
   })
@@ -307,7 +273,6 @@ describe("press by role", async () => {
     const { context, page } = await open()
     const trace = await sample(page, "button-icon")
     await pointerDown(page, "button-icon")
-    // The spring settles at a 15% squash of the icon.
     await page.waitForFunction(() => window.pressTarget("button-icon").style.scale === "0.85", undefined, { timeout: 15_000 })
     const { values } = await trace.stop()
     const icon = Math.min(...values)
@@ -341,7 +306,6 @@ describe("press by role", async () => {
       await page.mouse.up()
       assert.equal(down, 1, `${id} stays still`)
     }
-    // A press on a span in a button squashes the button, not the span.
     await pointerDown(page, "inner-span")
     await waitForScale(page, "not-a-control-parent", scale => scale < 0.99)
     assert.equal(await page.locator("[data-test=inner-span]").evaluate(node => getComputedStyle(node).scale), "none")
@@ -356,7 +320,6 @@ describe("press by role", async () => {
     await frames(system.page)
     assert.equal(await scaleOf(system.page, "button"), 1)
     await system.page.mouse.up()
-    // The layer follows a live change of the setting.
     await system.page.emulateMedia({ reducedMotion: "no-preference" })
     const { down } = await press(system.page, "button")
     assert.ok(down < 0.99, "the press comes back when reduced motion turns off")
@@ -392,8 +355,6 @@ describe("press by role", async () => {
 
   test("the ¼× speed makes the press four times slower", async () => {
     const { context, page } = await open()
-    // Measures the time from the release to rest on the clock of the springs: each frame counts its time, up to 32ms,
-    // so a slow frame on a busy machine does not count as motion that the spring never made.
     const timeToRest = async () => {
       await pointerDown(page, "button-outline")
       await page.waitForFunction(() => window.pressTarget("button-outline").style.scale === "0.95", undefined, { timeout: 15_000 })
@@ -419,7 +380,6 @@ describe("press by role", async () => {
     await page.locator("[data-test=speed]").click()
     await waitForRest(page, "speed")
     const slow = await timeToRest()
-    // The 1× press lasts about 30 frames, so one frame more or less at the start or the end moves the ratio by about 0.4.
     assert.ok(slow / real > 3.2 && slow / real < 4.8, `¼× takes ${Math.round(slow)}ms, 1× takes ${Math.round(real)}ms`)
     await context.close()
   })
@@ -595,7 +555,6 @@ if (recordDir) {
         { name: "prototype-icon", url, selector: "#v-toolbar-bar button >> nth=0", prototype: "tactile" },
       )
     }
-    // The first visit can reload the page while Vite optimizes dependencies, so warm it up first.
     const warm = await open()
     await warm.context.close()
     const summary = {}
@@ -604,10 +563,6 @@ if (recordDir) {
   })
 }
 
-/**
- * Presses the element for 120ms of motion time and records it at ¼×: each frame that Chromium paints, and the `scale` of
- * the element on every frame, as motion time in milliseconds.
- */
 async function record({ name, query, url, selector, cssRate, prototype }) {
   const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } })
   const page = await context.newPage()
@@ -616,13 +571,10 @@ async function record({ name, query, url, selector, cssRate, prototype }) {
     await page.goto(`${base}${query}`)
     await page.waitForFunction(() => window.ready, undefined, { timeout: 60_000 })
   }
-  // The screencast sends CSS pixels, so the page draws at twice its size. A transform on the body leaves the layout,
-  // and the heights that the press reads, as they are.
   await page.addStyleTag({ content: "body { transform: scale(2); transform-origin: 0 0 }" })
   const element = page.locator(selector)
   await element.scrollIntoViewIfNeeded()
   if (prototype) {
-    // The section of the element has its own Today/Tactile and 1×/¼× switches.
     await element.evaluate((node, mode) => {
       const section = node.closest("section")
       section.querySelector(`[data-k=mode] [data-v=${mode}]`).click()
@@ -630,7 +582,6 @@ async function record({ name, query, url, selector, cssRate, prototype }) {
     }, prototype)
   }
   else if (cssRate) {
-    // The CSS press of the theme is a transition, so the browser slows it.
     const cdp = await context.newCDPSession(page)
     await cdp.send("Animation.enable")
     await cdp.send("Animation.setPlaybackRate", { playbackRate: 0.25 })
@@ -642,7 +593,6 @@ async function record({ name, query, url, selector, cssRate, prototype }) {
   const box = await element.boundingBox()
   const pad = 20
   const clip = { x: Math.floor(box.x - pad), y: Math.floor(box.y - pad), width: Math.ceil(box.width + 2 * pad), height: Math.ceil(box.height + 2 * pad) }
-  // The trace reads what the press writes: `scale` from the layer, `transform` from CSS and from the prototype.
   await element.evaluate((node) => {
     const target = node.childElementCount === 1 && !node.textContent.trim() ? node.firstElementChild : node
     const values = []
@@ -663,7 +613,6 @@ async function record({ name, query, url, selector, cssRate, prototype }) {
   })
   const dir = join(recordDir, name)
   mkdirSync(dir, { recursive: true })
-  // Chromium's screencast sends a lossless frame each time the page paints, so a busy machine drops no motion.
   const cdp = await context.newCDPSession(page)
   const frames = []
   cdp.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
@@ -675,7 +624,6 @@ async function record({ name, query, url, selector, cssRate, prototype }) {
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 8 })
   await page.waitForTimeout(700)
   await page.mouse.down()
-  // 120ms of motion time is 480ms at ¼×.
   await page.waitForTimeout(480)
   await page.mouse.up()
   await page.waitForTimeout(2800)
@@ -684,7 +632,6 @@ async function record({ name, query, url, selector, cssRate, prototype }) {
   const trace = await page.evaluate(() => window.stopTrace())
   await context.close()
 
-  // Each frame holds until the next one. The crop is the clip, in the pixels of the frame.
   const first = Buffer.from(frames[0].data, "base64")
   const ratio = first.readUInt32BE(16) / viewport.width
   const crop = `crop=${Math.round(clip.width * ratio)}:${Math.round(clip.height * ratio)}:${Math.round(clip.x * ratio)}:${Math.round(clip.y * ratio)}`
@@ -696,7 +643,6 @@ async function record({ name, query, url, selector, cssRate, prototype }) {
   writeFileSync(join(dir, "frames.txt"), `${list}file '${frames.length - 1}.png'\n`)
   const ffmpeg = (...args) => execFileSync("ffmpeg", ["-y", "-loglevel", "error", ...args])
   ffmpeg("-f", "concat", "-i", join(dir, "frames.txt"), "-vf", `${crop},pad=ceil(iw/2)*2:ceil(ih/2)*2:color=white,fps=30,format=yuv420p`, "-c:v", "libx264", "-crf", "18", "-movflags", "+faststart", "-an", join(recordDir, `${name}.mp4`))
-  // The tiled image: 24 frames at even times from the press to the rest, 8 per row.
   ffmpeg("-ss", "0.6", "-i", join(recordDir, `${name}.mp4`), "-vf", "fps=24/2.4,tile=8x3:padding=4:color=white", "-frames:v", "1", join(recordDir, `${name}.png`))
   writeFileSync(join(recordDir, `${name}.trace.json`), `${JSON.stringify(trace)}\n`)
   const values = trace.map(([, value]) => value)

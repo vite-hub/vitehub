@@ -5,9 +5,6 @@ import content from "../content"
 
 import type { DocsDocument } from "@vite-hub/docs"
 
-// The blog, changelog, and authors collections as the pages read them. Every read is `published`, except inside a
-// Console preview, where Content reads the draft on screen.
-
 export interface Author {
   id: string
   name: string
@@ -37,7 +34,6 @@ export interface Release {
   document: DocsDocument
 }
 
-// The parser of the docs pages, so posts and releases get the same code blocks, callouts, and components.
 const parse = createDocsParser()
 
 export async function listAuthors(): Promise<Map<string, Author>> {
@@ -45,8 +41,6 @@ export async function listAuthors(): Promise<Map<string, Author>> {
   return new Map(page.items.map(item => [item.id, { id: item.id, ...item.data }]))
 }
 
-// Illustrations come in a light and a dark file, such as `illustrations/guides-light.svg` and `-dark.svg`. A cover
-// names the light file; the dark one is beside it.
 function cover(pathname: string | undefined): PostSummary["cover"] {
   if (!pathname) return undefined
   const dark = pathname.replace(/-light(\.\w+)$/, "-dark$1")
@@ -87,7 +81,6 @@ export async function getPost(id: string): Promise<(PostSummary & { document: Do
 
 export async function listReleases(limit = 50): Promise<Release[]> {
   const page = await content.collection("changelog").list({ sort: { field: "date", direction: "desc" }, limit })
-  // `list()` leaves out the body, and the changelog page shows every release in full.
   const releases = await Promise.all(page.items.map(item => content.collection("changelog").get(item.id)))
   return Promise.all(releases.filter(release => release !== null).map(async release => ({
     id: release.id,

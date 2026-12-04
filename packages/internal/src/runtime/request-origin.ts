@@ -24,7 +24,6 @@ export function forwardedRequestOrigin(request: Pick<Request, "headers" | "url">
   const forwardedProtocol = firstHeaderValue(request.headers, "x-forwarded-proto")?.toLowerCase()
   const protocol = forwardedProtocol === "http" || forwardedProtocol === "https" ? forwardedProtocol : url.protocol.slice(0, -1)
   const host = firstHeaderValue(request.headers, "x-forwarded-host") ?? url.host
-  // Reject controls before URL parsing can silently strip them.
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001F\s/\\?#@]/.test(host)) return url.origin
   try {
@@ -47,7 +46,6 @@ export function matchesPublicOrigin(request: Pick<Request, "headers" | "url">, o
   return isLoopbackHostname(hostname) || origins.some(origin => new URL(origin).host === host)
 }
 
-/** `localhost`, `[::1]`, or an IPv4 address in `127.0.0.0/8`. URL parsing writes IPv4 addresses as four decimal parts. */
 function isLoopbackHostname(hostname: string): boolean {
   return hostname === "localhost" || hostname === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(hostname)
 }

@@ -60,8 +60,6 @@ describe("agent HTTP response helpers", () => {
   it("preserves branded Responses with a custom observable tag", () => {
     const response = vm.runInNewContext("new Response('ok')", { Response })
     Object.defineProperty(response, Symbol.toStringTag, { value: "Object" })
-    // Node's VM has no separate fetch globals. Simulate the constructor identity
-    // mismatch while retaining the native accessors and the response's slots.
     vi.stubGlobal("Response", new Proxy(Response, {
       get(target, key, receiver) {
         if (key === Symbol.hasInstance) return () => false

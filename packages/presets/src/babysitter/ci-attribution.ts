@@ -32,10 +32,6 @@ export function parseFailedActionOutput(log: string): FailedActionOutput | undef
   };
 }
 
-/**
- * Lines that name what failed: test runner FAIL and × lines, error totals and Actions error annotations.
- * Build-size and pass-count lines differ between any two runs, so they stay out.
- */
 const failureSignaturePatterns = [/^\s*FAIL\s+\S/, /^\s*[×✗]\s+\S/, /^##\[error\]/, /^\s*(?:Type )?Errors\s+\d/, /Unhandled (?:Errors?|Rejection|Source Error)/];
 
 function failureSignatures(output: FailedActionOutput): Set<string> {
@@ -59,10 +55,6 @@ export function sameActionFailure(own: FailedActionOutput | undefined, base: Fai
   return own.step === base.step && [...own.lines].every(line => base.lines.has(line));
 }
 
-/**
- * Log lines that only a runner or the network causes: a lost runner, or a registry, Git or image fetch
- * that failed. Errors a PR can cause, such as test timeouts or a refused local port, are left out.
- */
 const infrastructureFailurePatterns = [
   /The runner has received a shutdown signal/,
   /lost communication with the server/i,
@@ -76,7 +68,6 @@ const infrastructureFailurePatterns = [
   /\bRPC failed; HTTP 5\d\d\b/,
   /toomanyrequests: You have reached your pull rate limit/,
   /net\/http: TLS handshake timeout/,
-  // @actions/tool-cache, which setup actions use to download a tool, after its own retries.
   /^##\[error\]Error: Unexpected HTTP response: 5\d\d$/,
 ];
 
@@ -125,7 +116,6 @@ export interface UnrelatedFailureWait {
  * failure, or no failure. Without it, a pass spends its repair pushes on failures the PR did not cause.
  */
 export function unrelatedFailureWait(causes: readonly FailureCause[], base: string, now = Date.now()): UnrelatedFailureWait | undefined {
-  // A gate job fails because of the other failed jobs in its run, so their causes decide.
   const covered = (gate: FailureCause) => gate.cause === "pr" && gate.gate && causes.some(other => other !== gate && !(other.cause === "pr" && other.gate) && other.runId !== undefined && other.runId === gate.runId);
   const failures = causes.filter(cause => !covered(cause));
   if (!failures.length || failures.some(failure => failure.cause === "pr")) return undefined;
@@ -138,8 +128,6 @@ export function unrelatedFailureWait(causes: readonly FailureCause[], base: stri
     reason: `No repair pass: this PR did not cause its failing checks. ${parts.join(". ")}.`,
     checks: failures.map(failure => failure.name),
     infrastructure: infrastructure.length > 0,
-    // The base has no webhook into this PR, so look again later. A branch the host could not update for
-    // a runner error is tried again once the base moves.
     retryAt: now + (inherited.length ? 15 * 60_000 : 60 * 60_000),
   };
 }

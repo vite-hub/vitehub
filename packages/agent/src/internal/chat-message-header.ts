@@ -1,6 +1,3 @@
-// The header and reply lines that ViteHub adds to each user chat message for the model.
-// Models sometimes copy them at the start of an answer, so the patterns that remove an echo live with the format.
-
 export const chatMessageHeaderPartType = "data-chat-message-header"
 
 /** Reply lines and the user message context. Unlike the header, they also stay on assistant messages. */
@@ -60,18 +57,11 @@ export function formatChatReplyLine(reply: { author: string, media: string[], me
 }
 
 const timePattern = String.raw`(?:${weekdays.join("|")}) \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{2}:\d{2}`
-// A header starts with the send time, or with the message number when the time is unknown.
 const headerPattern = new RegExp(String.raw`^\[(?:${timePattern}|msg [^\s\]]+)(?:${separator}[^\]\n]*)?\][ \t]*`)
 const replyQuotePattern = String.raw`(?:: (?:"[^"\n]*"|\(shown above\)))?`
 const replyMediaPattern = String.raw`(?:${separator}(?:photo|voice|video|file)(?: [^\s"]+)? (?:attached below|\(not shown\)))*`
-// Match only the metadata fields, keeping any answer that follows on the same line.
-// Quotes are not escaped in the prompt; leave ambiguous quoted lines intact.
 const replyLinePattern = new RegExp(String.raw`^${replyLinePrefix}(?:your|bot|[^"\n]+?'s) msg [^\s:"]+(?: \((?:${weekdays.join("|")}) \d{2}:\d{2}\))?${replyQuotePattern}${replyMediaPattern}[ \t]*(?=[^"]*$)`)
 
-/**
- * Find where the answer starts after echoed header and reply lines.
- * Returns undefined when more text is needed to decide.
- */
 function echoedMetadataEnd(text: string, final: boolean): number | undefined {
   let start = 0
   let removed = false
@@ -79,7 +69,6 @@ function echoedMetadataEnd(text: string, final: boolean): number | undefined {
     const newline = text.indexOf("\n", start)
     const line = newline === -1 ? text.slice(start) : text.slice(start, newline)
     const next = newline === -1 ? text.length : newline + 1
-    // An unfinished line that can still become a header or reply line waits for more text.
     if (newline === -1 && !final && (!line.trim() || line.startsWith("[") || line.startsWith("↪"))) return undefined
     if (!line.trim()) {
       start = next
@@ -88,7 +77,6 @@ function echoedMetadataEnd(text: string, final: boolean): number | undefined {
     const metadata = headerPattern.exec(line) ?? replyLinePattern.exec(line)
     if (metadata) {
       removed = true
-      // The model may continue the answer on the metadata line.
       if (line.slice(metadata[0].length).trim()) return start + metadata[0].length
       start = next
       continue

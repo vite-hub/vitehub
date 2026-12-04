@@ -22,7 +22,6 @@ import { agentDiagnostics } from "../agent-diagnostics.ts"
 interface ChannelSyncCliContext {
   cwd: string
   env: NodeJS.ProcessEnv
-  /** The default `--url`, from `vitehub({ publicUrl })`. */
   publicUrl?: string
   rootDir: string
   stderr: { write: (chunk: string | Uint8Array) => unknown }
@@ -280,7 +279,6 @@ export async function channelRegistration(
         : `Channel ${channelId} must declare exactly one webhook registration or select one with --webhook.` })
   }
   const registration = matching[0]!
-  // A string `secret` names the server variable that holds the secret.
   const secretToken = typeof registration.secret === "string" ? serverVariable(registration.secret) : await resolvedChannelValue(registration.secret, context)
   const result: {
     id: string
@@ -327,10 +325,6 @@ function uniqueAgentDefinitions(
   return [...unique.values()]
 }
 
-/**
- * Keep Vite's server plugin lifecycle, but load modules only in a runnable SSR environment.
- * The client container supports Vite's server APIs; Nitro workers and other runtime environments are unused.
- */
 async function createStageModuleLoader(vite: typeof import("vite"), config: ViteStageServerConfig) {
   const nitro = createCliDiscoveryNitroCloser()
   let server: ViteDevServer | undefined
@@ -339,8 +333,6 @@ async function createStageModuleLoader(vite: typeof import("vite"), config: Vite
       name: "vite-hub/channel-stage-server",
       configureServer: { order: "pre", handler: (value) => { server = value } },
     }] }, "serve")
-    // Nitro's server hook requires its worker environment. Keep its config hooks and generated modules,
-    // while Vite runs the remaining plugins' configureServer hooks with a real server.
     for (const plugin of resolved.plugins) {
       if (plugin.name === "nitro:main") delete plugin.configureServer
     }
@@ -496,7 +488,6 @@ export async function runAgentChannelSyncCli(
     if (!parsed.stage) throw agentDiagnostics.AGENT_R0547({ message: "channels sync requires --stage <name>." })
     if (parsed.apply && parsed.dryRun)
       throw agentDiagnostics.AGENT_R0549({ message: "--apply and --dry-run cannot be used together." })
-    // A typed --url needs --confirm-origin for --apply. The configured public URL is already a deliberate choice.
     let origin = parsed.origin ? normalizeOrigin(parsed.origin, "--url") : undefined
     if (parsed.apply && parsed.origin && !parsed.confirmOrigin)
       throw agentDiagnostics.AGENT_R0550({ message: "--apply requires --confirm-origin <https-origin>." })
@@ -520,7 +511,6 @@ export async function runAgentChannelSyncCli(
     )
     if (!targets.length)
       throw agentDiagnostics.AGENT_R0552({ message: "No synchronizable Channels matched the selected Agent and Channel filters." })
-    // Webhook registration and removal depend on the deployment origin. Account resources do not.
     const originTarget = targets.find(target => target.sync.mode !== "account")
     if (originTarget && !origin && context.publicUrl) {
       origin = normalizeOrigin(context.publicUrl, "vitehub({ publicUrl })")

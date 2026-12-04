@@ -1,7 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
 
-// The first run of the published extension loads the discovery of every owner package.
-
 import {
   authRuntimeOptionsRule, awaitAsyncHelpers, checkRateLimitDecision, loadProviderEnv, noAgentConnectionActor, noLiteralCredentials,
   noNestedBlobReferenceSchema, rateLimiterAtModuleScope, unsealSecretEnv,

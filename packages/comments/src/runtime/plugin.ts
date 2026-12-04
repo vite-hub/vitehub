@@ -69,7 +69,6 @@ export function installedComments(): Comments | undefined {
  */
 export function defineCommentsPlugin(options: CommentsPluginOptions): (nitroApp: unknown) => void {
   return (nitroApp) => {
-    // The store, its migrations, and the app's Database load on the first Comments call, not at server startup.
     let warned = false
     let building: Promise<CommentsRuntime> | undefined
     const build = () => building ??= (async () => {
@@ -98,7 +97,6 @@ export function defineCommentsPlugin(options: CommentsPluginOptions): (nitroApp:
     runtimeBuilds.set(options.comments, build)
     installCommentsRuntime(build)
     Reflect.set(globalThis, runtimeKey, options.comments)
-    // Auth `deleteAccount` deletes the messages of the user. An app without a Comments Database has none.
     registerViteHubUserData(nitroApp, {
       owner: "comments",
       tables: [commentsTableNames.vitehubCommentThreads, commentsTableNames.vitehubCommentMessages],
@@ -110,7 +108,6 @@ export function defineCommentsPlugin(options: CommentsPluginOptions): (nitroApp:
     })
 
     if (options.siteVisitor) installViteHubSiteVisitor(options.siteVisitor)
-    // `overlay: false` leaves the page tool out; the API, the operations, and the Console stay.
     if (options.overlay === false) return
     const script = options.overlay
     registerViteHubPageTool(nitroApp, {
@@ -118,13 +115,9 @@ export function defineCommentsPlugin(options: CommentsPluginOptions): (nitroApp:
       label: "Comments",
       icon: "i-lucide-message-square-text",
       script,
-      // Not lazy for readers: as in Drop, selected text gets the Comment bar and comments show on the page as soon as it
-      // loads. `allowed` makes it lazy for people who may only sign in.
-      // A link to a thread, `<page>?comment=<n>`, opens it.
       param: "comment",
       grants: commentsRoleGrants,
       async allowed({ request }) {
-        // In a ViteHub app, the Request of the session route carries the Standard Context of the request.
         installRequestStandardContext(request)
         // SAFETY: the runtime adapter installed this Request's Standard Context before the identity check.
         const event = request as Request & CommentsRequestEvent
@@ -132,12 +125,10 @@ export function defineCommentsPlugin(options: CommentsPluginOptions): (nitroApp:
         const page = new URL(request.url).searchParams.get("page")
         const subject = page ? (await resolveCommentsPage(options.comments, event, request, page)).subject : undefined
         if (await options.comments.can({ user, action: "read", ...(subject ? { subject } : {}) }, gate)) return true
-        // Someone who may only sign in, or switch accounts, gets the button. The overlay loads when they press it.
         return !options.comments.options.identify && options.githubLogin?.configured() && (!user || user.github) ? "lazy" : false
       },
     })
     for (const install of options.pillSegments ?? []) install(nitroApp, { base: options.base, development: options.development === true })
-    // A build shows the overlay only on the origins of `vitehub({ publicUrl })`. A development server shows it on every origin.
     installViteHubPageTools(nitroApp, { base: options.base, origins: options.development === true ? [] : configuredPublicOrigins, sessionHandoff: options.comments.options.pageToolsSessionHandoff === true })
   }
 }

@@ -9,12 +9,10 @@ import type { ContentDevPreviewsResult } from "./results.ts"
 /** The HTML comment that marks the preview comment of a pull request, so a new run updates it instead of adding one. */
 export const contentPreviewCommentMarker = "<!-- vitehub-content-previews -->"
 
-/** A Markdown link text that shows the path as it is. */
 function linkText(path: string): string {
   return path.replace(/[\\[\]`]/g, character => `\\${character}`)
 }
 
-/** What a reader of the pull request needs to know to open the links. Empty for public links. */
 function accessNote(result: ContentDevPreviewsResult, command: string): string {
   switch (result.access) {
     case "token":

@@ -110,7 +110,6 @@ describe("mergeContentDocument", () => {
   })
 
   it.each(["json", "yaml"] as const)("ignores nested mapping order but keeps array order in %s fields", (format) => {
-    // JSON flow mappings are also valid YAML; preserve the chosen side's original bytes.
     const original = '{"nested":{"values":[{"a":1,"b":2,"c":3}]}}'
     const ours = '{"nested":{"values":[{"b":2,"a":1,"c":3}]}}'
     const theirs = '{"nested":{"values":[{"a":1,"c":3,"b":2}]}}'

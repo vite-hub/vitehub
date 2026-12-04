@@ -17,8 +17,6 @@ function root(): Storage {
   return kvState.root
 }
 
-// `nitro/kv` and `nitro/cache` read Nitro's generated modules. These mocks wire them the way a Nitro build does with
-// a `cache` mount: `useKV()` is one unstorage instance, and the cache uses Nitro's `cache.driver: "kv"` adapter.
 vi.mock("nitro/kv", () => ({
   useKV: (base = "") => base ? prefixStorage(root(), base) : root(),
 }))
@@ -27,7 +25,6 @@ vi.mock("nitro/cache", async () => {
   const ocache = await import("ocache")
   const { defineHandler, toResponse } = await import("nitro/h3")
   const storage = (): StorageInterface => ({
-    // SAFETY: Nitro's adapter returns what unstorage parsed. The cache checks the entry shape when it reads it.
     get: <T>(key: string) => root().getItem(key) as Promise<T | null>,
     set: (key, value, opts) => root().setItem(key, JSON.parse(JSON.stringify(value)), opts?.ttl ? { ttl: opts.ttl } : undefined),
   })
@@ -41,7 +38,6 @@ vi.mock("nitro/cache", async () => {
   }
 })
 
-/** A Cloudflare-KV-like driver: string values only, and no key listing. */
 function fakeKV(): Driver {
   const data = new Map<string, string>()
   const noScan = () => {
@@ -60,12 +56,10 @@ function fakeKV(): Driver {
 
 const pending: Promise<unknown>[] = []
 const waitUntil = (promise: Promise<unknown>) => void pending.push(promise)
-/** Waits for the cache writes that ocache runs in the background. */
 async function settle() {
   while (pending.length) await Promise.all(pending.splice(0))
 }
 
-/** Moves the clock, so each step has its own millisecond. */
 function tick(ms = 10) {
   vi.setSystemTime(Date.now() + ms)
 }

@@ -1,9 +1,7 @@
 {
-  "packages/agent/src/agent-output.ts": 4,
   "packages/agent/src/chat-message-input.ts": 1,
-  "packages/agent/src/internal/invocation-cancellation.ts": 2,
   "packages/agent/src/internal/invocation-observation-stream.ts": 2,
-  "packages/agent/src/invocations.ts": 2,
+  "packages/agent/src/invocations.ts": 1,
   "packages/agent/src/messages.ts": 1,
   "packages/agent/src/telemetry.ts": 1
 }

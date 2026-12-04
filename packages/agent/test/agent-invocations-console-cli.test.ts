@@ -28,7 +28,6 @@ interface ConsoleCall {
   url: string
 }
 
-/** A deployed Console that answers RPC calls with `reply`. */
 function deployedConsole(reply: (call: ConsoleCall) => unknown) {
   const calls: ConsoleCall[] = []
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
@@ -119,7 +118,7 @@ describe("vitehub agent invocations with a deployed Console", () => {
   })
 
   it("tails with the Console observation cursor and prints each observation once", async () => {
-    const observation = (sequence: number, name: string) => ({ name, sequence, timestamp: `2026-10-06T10:00:0${sequence}.000Z` })
+    const observation = (sequence: number, name: string) => ({ name, sequence, timestamp: `2026-10-06T10:00:0${sequence}.000Z`, type: "run" })
     const replies = [
       { invocation: summary("ainv_1", "running"), observationCursor: "1-a", observations: [observation(1, "agent.invocation.start")] },
       { appendObservations: true, invocation: summary("ainv_1", "cancelled"), observationCursor: "2-b", observations: [observation(2, "agent.invocation.cancel")] },

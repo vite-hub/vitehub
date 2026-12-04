@@ -6,10 +6,8 @@ export function commentPersonName(person: CommentUser): string {
   return `${person.name ?? person.id}${person.guest ? " (guest)" : ""}`
 }
 
-/** Thousandths of an element box as a percentage, such as `97.3%`. */
 const share = (value: number) => `${Number((value / 10).toFixed(1))}%`
 
-/** What the comment points at, in words: the element, the quoted text, or the part of the element box it marked. */
 function describeAnchor(anchor: CommentThread["anchor"]): string {
   switch (anchor.kind) {
     case "page":
@@ -43,7 +41,6 @@ export function describeCommentThread(thread: CommentThread): string {
   return lines.join("\n")
 }
 
-/** At most `max` characters of `value`, flattened to one line and cut at a word, with `…` when cut. */
 function clip(value: string, max: number): string {
   const flat = value.replace(/\s+/g, " ").trim()
   if (flat.length <= max) return flat
@@ -100,7 +97,6 @@ export function commentThreadSummary(thread: CommentThread): CommentThreadSummar
   }
 }
 
-/** A time to the minute in UTC, in ISO 8601, such as `2026-11-17T09:22Z`. */
 function minute(time: number): string {
   return `${new Date(time).toISOString().slice(0, 16)}Z`
 }

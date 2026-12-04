@@ -11,7 +11,6 @@ import { bindAgentInvocations, createMemoryAgentInvocationStore, defineAgentInvo
 import { runAgentWorkflowDefinition } from "../src/runtime/workflow.ts"
 import { channelMessageRunId, replayChannel } from "../src/channel-replay.ts"
 
-// Recovery Workflows get a handle without `start`, so dispatching recovery fails and the test follows the main run only.
 const recoveryWorkflowPrefix = "vitehub-agent-invocation-recovery-"
 
 afterEach(() => {
@@ -135,7 +134,6 @@ it("records durable replay cancellation observed before provider dispatch", asyn
       ...await import("@vite-hub/workflow"),
       createWorkflow: (name: unknown) => {
         if (String(name).startsWith(recoveryWorkflowPrefix)) return {}
-        // Simulate another process persisting cancellation in the dispatch window.
         cancellationRequested = true
         return { getRun: async (id: string) => [undefined, { id, provider: "openworkflow", status: "unknown" }], start: providerRun }
       },
@@ -169,7 +167,6 @@ it.each([true, false])("recovers an expired Workflow reservation only when no di
   try {
     const reservation = await bindAgentInvocations(invocations, { ...runtime, run: { runId: channelMessageRunId("mailbox", "m1"), annotations: explicit ? pendingAgentInvocationAnnotations({}) : { [pendingAgentInvocationAnnotation]: true } } }, { agentName: "recover-workflow", recoverPending: true })
     expect(reservation?.claimStatus).toBe("owned")
-    // Simulate the reserving process exiting before provider dispatch, leaving its lease to expire.
     await reservation?.handoffClaim()
     expect(await replayChannel(agent, "mailbox", { runtime })).toMatchObject({ failed: 1, processed: 0, skipped: 0 })
     await vi.advanceTimersByTimeAsync(30_001)
@@ -253,7 +250,6 @@ it.each(["queued", "unknown", "unavailable-marker"] as const)("reconciles an acc
     create: async (...args: Parameters<typeof store.create>) => {
       const result = await store.create(...args)
       if (result && !result.created && recovery && initialStatus === "unknown") {
-        // The marker committed after the recovery process read this snapshot.
         const annotations = { ...result.record.annotations }
         delete annotations[workflowDispatchAttemptedAnnotation]
         return { ...result, record: { ...result.record, annotations } }

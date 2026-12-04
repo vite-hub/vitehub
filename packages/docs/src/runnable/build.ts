@@ -16,7 +16,6 @@ export interface RunnableTutorialSource {
   fixture: string
 }
 
-// Generated or installed files. A fixture that was built or run locally has them, and the workspace makes its own.
 const ignoredEntries = new Set(["node_modules", ".output", ".vitehub", ".nitro", ".data", "dist"])
 
 /**
@@ -276,7 +275,6 @@ export async function buildRunnableTutorial(input: {
     }
     return { title, files: stepFiles }
   })
-  // Files that a step writes start in their version on the start page, or do not exist yet.
   for (const step of steps) {
     for (const path of Object.keys(step.files)) {
       const before = codeBlock(start, path)

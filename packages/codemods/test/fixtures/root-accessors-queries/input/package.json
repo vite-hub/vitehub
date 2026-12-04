@@ -1,7 +1,0 @@
-{
-  "name": "notes",
-  "private": true,
-  "dependencies": {
-    "vite-hub": "0.1.0"
-  }
-}

@@ -1,8 +1,0 @@
-{
-  "packages/connections/test/access-mcp.test.ts": 1,
-  "packages/connections/test/api-key.test.ts": 1,
-  "packages/connections/test/cli-entrypoint.test.ts": 1,
-  "packages/connections/test/definition.test.ts": 1,
-  "packages/connections/test/http.test.ts": 2,
-  "packages/connections/test/requests.test.ts": 1
-}

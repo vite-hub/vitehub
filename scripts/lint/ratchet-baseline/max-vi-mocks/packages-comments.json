@@ -1,0 +1,18 @@
+{
+  "packages/comments/test/hosted-changes.test.ts": 1,
+  "packages/comments/test/hosted-frame.test.ts": 1,
+  "packages/comments/test/hosted-outbox.test.ts": 1,
+  "packages/comments/test/hosted-repository.test.ts": 1,
+  "packages/comments/test/overlay-agent-prompt.test.ts": 1,
+  "packages/comments/test/overlay-guest.test.ts": 1,
+  "packages/comments/test/overlay-highlight.test.ts": 2,
+  "packages/comments/test/overlay-page.test.ts": 1,
+  "packages/comments/test/overlay-parallel-load.test.ts": 1,
+  "packages/comments/test/overlay-presence.test.ts": 1,
+  "packages/comments/test/overlay-sign-in.test.ts": 1,
+  "packages/comments/test/overlay-window.test.ts": 1,
+  "packages/comments/test/overlay.test.ts": 1,
+  "packages/comments/test/page-tool.test.ts": 1,
+  "packages/comments/test/realtime.test.ts": 1,
+  "packages/comments/test/runtime-auth-lazy.test.ts": 1
+}

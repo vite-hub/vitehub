@@ -92,7 +92,6 @@ describe("session marker cookie", () => {
       async onResponse(response) {
         const headers = new Headers(response.headers)
         headers.set("x-application-response", "1")
-        // A returned response ends Better Auth's response hook pipeline.
         return { response: new Response(response.body, { headers, status: response.status }) }
       },
     }])
@@ -186,7 +185,6 @@ describe("session marker cookie", () => {
     expect(marker).toBeDefined()
     expect(marker.split(";")[0]).toBe(`${authSessionMarkerCookie}=1`)
     expect(marker).not.toMatch(/httponly/i)
-    // Same attributes as the session cookie, except for HttpOnly.
     for (const attribute of ["Max-Age", "Path", "SameSite", "Secure"]) {
       expect(marker.match(new RegExp(`${attribute}(=[^;]*)?`, "i"))?.[0]).toBe(sessionCookie.match(new RegExp(`${attribute}(=[^;]*)?`, "i"))?.[0])
     }
@@ -206,7 +204,6 @@ describe("session marker cookie", () => {
       baseURL: origin,
       database: memoryAdapter({ account: [], session: [], user: [], verification: [] }),
       secret,
-      // Refresh the session on every read, so get-session sets the session cookie again with the same token.
       session: { expiresIn: 3600, updateAge: 0 },
     })
     const reset = /^vitehub-tools=; Path=\/; Max-Age=0; SameSite=Lax$/

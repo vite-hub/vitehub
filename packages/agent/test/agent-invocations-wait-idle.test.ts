@@ -27,7 +27,6 @@ const app = "https://agent.example.com"
 
 interface ListInput { cursor?: string, limit?: number }
 
-/** The Console of a deployed app. `poll` returns the records for each poll, or a failure. The CLI filters them by status. */
 function appConsole(poll: (index: number) => Summary[] | { cursor?: string, invocations: Summary[] } | "unavailable") {
   const inputs: ListInput[] = []
   let polls = 0

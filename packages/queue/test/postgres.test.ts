@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { resolve } from "node:path"
@@ -6,6 +7,7 @@ import postgres from "postgres"
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineDatabase } from "@vite-hub/database"
+import { registerRunScope } from "@vite-hub/runtime/internal/run-scope"
 import { createNodePostgresDatabase } from "../../database/src/runtime/node-postgres.ts"
 import { createPostgresDatabase } from "../../database/src/runtime/postgres.ts"
 
@@ -270,7 +272,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     }
   })
 
-  it.each(["complete", "retry", "dead"] as const)("does not %s or renew a superseded claim with the same worker ID", async (outcome) => {
+  it.each(["complete", "retry", "dead"] as const)("does not %s a superseded claim with the same worker ID", async (outcome) => {
     const name = table()
     const gate = createGate()
     let started = false
@@ -281,29 +283,86 @@ describe.skipIf(!url)("postgres Queue provider", () => {
         if (outcome === "dead") throw queueUnsupportedOptionsError({ contentType: "json" }, "postgres")
         if (outcome !== "complete") throw new Error("handler failed")
       },
-      lockSeconds: 1,
       table: name,
       workerId: "reused-worker",
     })
-    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {})
     const errors = vi.spyOn(console, "error").mockImplementation(() => {})
     try {
       await consumer.start()
       await createPostgresQueueClient(consumer, "jobs").send({})
       await until(async () => started, value => value)
       await sql!`update ${sql!(name)} set attempts = 2, locked_until = now() + interval '60 seconds'`
-      await new Promise(resolve => setTimeout(resolve, 500))
       gate.resolve()
       await consumer.close()
-      expect(warnings).toHaveBeenCalledWith(expect.stringContaining("lost the claim"))
       const rows = await sql!`select status, attempts, locked_by, locked_until > now() + interval '30 seconds' as held from ${sql!(name)}`
       expect(rows).toEqual([expect.objectContaining({ status: "running", attempts: 2, locked_by: "reused-worker", held: true })])
     }
     finally {
       gate.resolve()
       await consumer.close()
-      warnings.mockRestore()
       errors.mockRestore()
+    }
+  })
+
+  it("aborts a handler whose claim another worker took, and drops its staged writes", async () => {
+    const name = table()
+    const staged = new AsyncLocalStorage<string[]>()
+    const attempts: { outcome?: "committed" | "dropped", writes: string[] }[] = []
+    registerRunScope(async (run) => {
+      const attempt: (typeof attempts)[number] = { writes: [] }
+      attempts.push(attempt)
+      try {
+        await staged.run(attempt.writes, run)
+      }
+      catch (error) {
+        attempt.outcome = "dropped"
+        throw error
+      }
+      attempt.outcome = "committed"
+    })
+    const stalled = createGate()
+    const second = createGate()
+    let first: QueueJob | undefined
+    const w1 = engine({
+      handler: async (job) => {
+        first = job
+        staged.getStore()?.push("w1")
+        await stalled.promise
+      },
+      lockSeconds: 1,
+      table: name,
+      workerId: "w1",
+    })
+    await w1.status()
+    await sql!.unsafe(`create function ${name}_reject_renew() returns trigger language plpgsql as $$
+      begin
+        if new.status = 'running' and new.attempts = old.attempts then
+          raise exception 'renew unavailable';
+        end if;
+        return new;
+      end $$`)
+    await sql!.unsafe(`create trigger reject_renew before update on ${name} for each row execute function ${name}_reject_renew()`)
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      await w1.start()
+      await createPostgresQueueClient(w1, "jobs").send({})
+      await until(async () => first, job => job !== undefined)
+      const w2 = engine({ handler: () => second.promise, table: name, workerId: "w2" })
+      await w2.start()
+      await until(async () => (await sql!`select locked_by from ${sql!(name)}`)[0]?.locked_by, worker => worker === "w2")
+      await sql!.unsafe(`drop function ${name}_reject_renew() cascade`)
+      await until(async () => first!.signal.aborted, aborted => aborted)
+      expect(first!.signal.reason).toMatchObject({ code: "QUEUE_CLAIM_LOST" })
+      const attempt = await until(async () => attempts.find(entry => entry.writes.includes("w1")), entry => entry?.outcome !== undefined)
+      expect(attempt?.outcome).toBe("dropped")
+      const rows = await sql!`select status, attempts, locked_by, last_error from ${sql!(name)}`
+      expect(rows).toEqual([{ status: "running", attempts: 2, locked_by: "w2", last_error: null }])
+    }
+    finally {
+      stalled.resolve()
+      second.resolve()
+      errors.mockRestore()
+      await sql!.unsafe(`drop function if exists ${name}_reject_renew() cascade`)
     }
   })
 
@@ -426,6 +485,26 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     expect(await consumer.job(stuck!.messageId!)).toMatchObject({ attempts: 1, error: { code: "QUEUE_JOB_TIMEOUT" }, state: "pending" })
     expect(aborted).toMatchObject({ code: "QUEUE_JOB_TIMEOUT" })
   }, 20_000)
+
+  it("keeps every dead job until it is retried or cleared", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const name = table()
+    const consumer = engine({
+      handler: () => { throw queueUnsupportedOptionsError({ contentType: "json" }, "postgres") },
+      table: name,
+    })
+    try {
+      const ids = await consumer.enqueue("jobs", Array.from({ length: 105 }, (_, n) => ({ id: `job-${n}`, payload: n })))
+      await consumer.start()
+      await until(() => consumer.status(), status => status.queues.jobs?.pending === 0 && status.queues.jobs.running === 0)
+      expect((await consumer.status()).queues.jobs).toEqual({ dead: 105, pending: 0, running: 0 })
+      expect(await consumer.job(ids[0]!)).toMatchObject({ payload: 0, state: "dead" })
+      expect(await consumer.clear({ state: "dead" })).toBe(105)
+    }
+    finally {
+      log.mockRestore()
+    }
+  })
 
   it("runs jobs on the connection of a Database whose URL comes from another variable", async () => {
     const saved = { DATABASE_URL: process.env.DATABASE_URL, QUEUE_POSTGRES_URL: process.env.QUEUE_POSTGRES_URL }
@@ -922,7 +1001,6 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
         expect(error).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("another database") })
         await expect(tx.execute("select 1")).resolves.toBeDefined()
       })
-      // SAFETY: a JavaScript caller can pass the Database, which is not a transaction, in place of `tx`.
       const [driverError] = await dynamicQueue.send(queue, "no-transaction", { transaction: db as unknown as QueueTransaction })
       expect(driverError).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("not a Drizzle transaction") })
       await expect(dynamicQueue.send(queue, "outside", { delay: "1h" })).resolves.toMatchObject([undefined, { status: "queued" }])

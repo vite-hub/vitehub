@@ -4,10 +4,6 @@ export type FileTreeRow = FileTreeFolderRow | FileTreeFileRow
 
 type Folder = { folders: Map<string, Folder>; files: { name: string; path: string; index: number }[] }
 
-/**
- * Lays out file paths as an editor file tree: folders first, then files, each sorted by name.
- * `index` keeps the position of the path in the input, so callers can map a row back to its file.
- */
 export function buildFileTree(paths: readonly string[]): FileTreeRow[] {
   const root: Folder = { folders: new Map(), files: [] }
   paths.forEach((path, index) => {

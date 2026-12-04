@@ -133,8 +133,6 @@ export function normalizeAgentInvoker(value: unknown, label = "Agent Invoker"): 
   if (email) invoker.email = email
   if (kind) invoker.kind = kind
   if (displayLabel) invoker.label = displayLabel
-  // Preserve descriptor values for Channel ownership comparisons; spreading can
-  // collapse distinct Proxy metadata through its property-read traps.
   if (meta) invoker.meta = Object.defineProperties({}, Object.getOwnPropertyDescriptors(meta))
   return invoker
 }
@@ -271,7 +269,6 @@ export function restoreResolvedAgentInvokerInput<CALL_OPTIONS>(
   input: AgentRunInput<CALL_OPTIONS>,
   provenance?: AgentInvokerInputReplayProvenance,
 ): AgentRunInput<CALL_OPTIONS> {
-  // Older serialized preparations have no caller provenance and remain unavailable for replay.
   const replayProvenance = Object.freeze({
     ...(provenance ?? storedInvokerReplayProvenance(input) ?? { hasContext: true, hasInvoker: true }),
     invoker: input.context?.[agentInvokerContextKey],

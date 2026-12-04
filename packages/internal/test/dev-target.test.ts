@@ -307,11 +307,9 @@ describe("guarded dev endpoint", () => {
   it("derives the request origin from the host header", () => {
     const server = { config: { server: { allowedHosts: ["example.test"], port: 5173 } }, resolvedUrls: { local: ["https://localhost:5173/"] } }
     const req = { headers: { host: "example.test:5173", origin: "https://example.test:5173", [endpoint.header]: "1" }, method: "GET" }
-    // SAFETY: the guard reads only headers and method from the request.
     expect(validateViteHubDevRequest(server, req as unknown as IncomingMessage, { ...endpoint, label: "Test Dev" }).grant?.label).toBe("Test Dev")
   })
 
-  // Node fetch does not send a custom Host header, so these requests use node:http.
   function requestWithHost(url: string, host: string): Promise<[number | undefined, string]> {
     return new Promise((resolve, reject) => {
       const req = request(`${url}${endpoint.route}`, {
@@ -366,7 +364,6 @@ describe("guarded dev endpoint", () => {
 
   it("matches Vite host validation rules", () => {
     const allowed = (host: string | undefined, server: ViteHubDevEndpointServer["config"]["server"] = {}) =>
-      // SAFETY: the host check reads only the host header from the request.
       isViteHubDevHostAllowed({ config: { server } }, { headers: host === undefined ? {} : { host } } as unknown as IncomingMessage)
     expect(allowed(undefined)).toBe(true)
     expect(allowed("localhost")).toBe(true)

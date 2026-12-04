@@ -2,8 +2,6 @@ import { invariant } from "@vite-hub/internal/invariant"
 
 const workflowSpecifier = "@vite-hub/workflow"
 const workflowRuntimeStateSpecifier = "@vite-hub/workflow/runtime/state"
-// Module-level specifiers stay variables in the built output. The bundler inlines a local constant,
-// and then `vite dev` resolves the import eagerly and fails when the app disables Blob or Database.
 const blobSpecifier = "@vite-hub/blob"
 const databaseSpecifier = "@vite-hub/database/runtime/registry"
 
@@ -84,8 +82,6 @@ export async function loadInstalledAgentWorkflowRuntimeStateModule(): Promise<Wo
   }
 }
 
-// Node quotes the missing specifier: "Cannot find package '@vite-hub/workflow' imported from ...".
-// A missing dependency of `@vite-hub/workflow` quotes that dependency instead, so it still fails.
 const missingWorkflowPackage = /'@vite-hub\/workflow(?:\/[^']*)?'/u
 
 function isMissingWorkflowPackage(error: unknown): boolean {

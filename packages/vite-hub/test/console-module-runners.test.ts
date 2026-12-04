@@ -2,10 +2,6 @@ import { afterEach, expect, it, vi } from "vitest"
 
 import type { AgentRuntimeContext } from "@vite-hub/agent"
 
-// A development server runs server code in more than one Vite module runner, such as the `nitro` and `ssr`
-// environments of one Nitro dev worker. Each runner loads its own copy of a module, and all of them share the global
-// object. An Agent and the Console can load in different runners, so they must not keep their state in module scope.
-
 async function moduleRunner<T>(load: () => Promise<T>): Promise<T> {
   vi.resetModules()
   return await load()
@@ -50,7 +46,6 @@ it("shows an Agent invocation from one module runner in the Console of another",
   }))
   expect(consoleRunner.journal).not.toBe(agentRunner.journal)
 
-  // The generated server installs the app-wide journal before Agents run, and the Console runtime loads later.
   agentRunner.journal.installAgentInvocations({ default: "memory" })
   const agent = agentRunner.agent.defineAgent({ driver: { run: () => "from the Agent runner" }, runtime: false })
   consoleRunner.agents.installConsoleAgentDefinitions([{ definition: agent, fallbackName: "support" }], { projectRoot: "/project" })

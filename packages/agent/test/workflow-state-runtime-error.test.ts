@@ -9,7 +9,6 @@ import { hubAgent } from "../src/vite.ts"
 
 const execute = promisify(execFile)
 
-// On Vercel, the generated Workflow registry throws AGENT_R0893 when no State URL is set and AGENT_R0894 for a file: URL.
 it("throws the coded State errors from the Workflow registry of a Vercel build", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-workflow-state-error-"))
   const source = resolve(import.meta.dirname, "../src")

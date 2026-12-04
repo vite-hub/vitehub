@@ -202,11 +202,9 @@ async function mountWebhooks(path = "/webhooks") {
   const instance = app.mount({})
   unmounts.push(() => app.unmount())
   await nextTick()
-  // SAFETY: tests read and write the setup state of the page they mount.
   return { router, state: (instance.$ as unknown as { setupState: WebhooksState }).setupState }
 }
 
-/** Answers each `webhooks.*` read from the lists, and records every call. Without `members`, member endpoints are off. */
 function answer(lists: { deliveries?: ConsoleWebhookDelivery[], members?: ConsoleMemberEndpoint[], pending?: ConsoleWebhookDelivery[], webhooks?: ConsoleWebhook[] }, failures: Record<string, Error> = {}) {
   mocks.operation.mockImplementation(async (operation: string, input: Record<string, unknown>) => {
     if (failures[operation]) throw failures[operation]
@@ -339,7 +337,6 @@ describe("Webhooks page", () => {
     await state.toggleEndpoint({ ...tom, disabledAt: 1 })
     expect(calls("webhooks.enable-endpoint")).toEqual([{ id: "whe_tom" }])
     expect(mocks.toast).not.toHaveBeenCalled()
-    // Admins never create or edit an endpoint.
     expect(mocks.operation.mock.calls.map(([name]) => name).filter(name => !["webhooks.list", "webhooks.pending", "webhooks.deliveries", "webhooks.endpoints", "webhooks.disable-endpoint", "webhooks.enable-endpoint"].includes(name))).toEqual([])
   })
 

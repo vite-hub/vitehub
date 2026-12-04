@@ -177,6 +177,7 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
   const claims = createOccurrenceClaims({
     doneTtlMs: catchUpMs + leaseTtlMs + 2 * minuteMs,
     leases: options.leases ?? createMemoryLeaseStore(),
+    now: options.now,
     owner: getInstanceId(),
     prefix: options.prefix,
     reportError,
@@ -244,13 +245,11 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
             onRunLogged: () => { logged = true },
             scheduledAt: input.scheduledAt,
             waitUntil,
-          }))
-          // The claim of a crashed process can end after the catch-up window. Retry until the window of its done marker ends.
+          }), { scheduledAt: input.scheduledAt })
           if (result === "held") held.set(runId, { scheduleId: input.scheduleId, scheduledAt: input.scheduledAt, startBy: input.scheduledAt.getTime() + catchUpMs + leaseTtlMs + minuteMs })
           else held.delete(runId)
         }
         catch (error) {
-          // Keep the retry window of an earlier held result, so one lease store error does not drop a failover.
           held.set(runId, { ...held.get(runId), scheduleId: input.scheduleId, scheduledAt: input.scheduledAt })
           throw logged ? markLoggedScheduleError(error) : error
         }

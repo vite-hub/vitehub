@@ -357,7 +357,6 @@ describe("icon swap", () => {
     const box = await page.locator("[data-test=copy]").boundingBox()
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     await page.mouse.down()
-    // The spring settles at a 15% squash of the icon.
     await page.waitForFunction(() => document.querySelector("[data-test=copy] > [data-slot=swap-icon]")?.style.scale === "0.85", undefined, { timeout: 15_000 })
     const own = await page.locator("[data-test=copy]").evaluate(element => getComputedStyle(element).scale)
     await page.mouse.up()

@@ -97,6 +97,7 @@ vi.mock("@vite-hub/internal/build/deployment-plan-output", async importOriginal 
   finalizeDeploymentPlanOutput: integrationMocks.finalizeDeploymentPlanOutput,
 }))
 vi.mock("@vite-hub/auth/vite", () => ({
+  discoverAuthExtensions: () => [],
   discoverProjectAuthDefinition: () => undefined,
   hubAuth: integrationMocks.hubAuth,
   resolveAuthViteConfig: integrationMocks.resolveAuthViteConfig,
@@ -154,7 +155,7 @@ import { ownerModules } from "../src/internal/owner-modules.ts"
 import { isIncludedNitroPlugin } from "../src/nitro-plugin.ts"
 import { hostManagedAuthorize } from "./support/console-authorize.ts"
 
-const deniedGeneratedOwnerPackageNames = new Set(["@vite-hub/bundle", "@vite-hub/cli", "@vite-hub/codemods", "@vite-hub/console-client", "@vite-hub/device", "@vite-hub/web-container"])
+const deniedGeneratedOwnerPackageNames = new Set(["@vite-hub/bundle", "@vite-hub/cli", "@vite-hub/console-client", "@vite-hub/device", "@vite-hub/web-container"])
 const generatedOwnerPackageCases = Object.keys({ ...frameworkPackageManifest.dependencies, ...frameworkPackageManifest.peerDependencies })
   .filter(name => name.startsWith("@vite-hub/"))
   .map(name => [name, deniedGeneratedOwnerPackageNames.has(name) ? "deny" : "resolve"] as const)
@@ -168,18 +169,14 @@ function ownerPackageImportSpecifier(name: string): string {
   return `${name}/${subpath.slice(2)}`
 }
 
-// SAFETY: Resolver tests below do not read the Vite plugin context.
 const pluginContext = {} as never
-// SAFETY: Resolver tests below do not read the Vite resolve options.
 const pluginResolveOptions = {} as never
 
 function pluginNames(plugins: PluginOption[]): string[] {
-  // SAFETY: vitehub() returns concrete plugins, and the included Nitro plugins as one nested list.
   return (plugins.flat() as Plugin[]).filter(plugin => !isIncludedNitroPlugin(plugin)).map(plugin => plugin.name)
 }
 
 function appliedPluginNames(plugins: PluginOption[]): string[] {
-  // SAFETY: vitehub() returns concrete plugins, and the included Nitro plugins as one nested list.
   return (plugins.flat() as Plugin[]).filter(plugin => !isIncludedNitroPlugin(plugin)).filter(plugin => plugin.apply === undefined
     || (plugin.apply instanceof Function ? plugin.apply({ root: "/vitehub-test-app-without-content" }, { command: "build", mode: "production" }) : plugin.apply === "build"))
     .map(plugin => plugin.name)
@@ -247,7 +244,6 @@ function providerAliasesFromCall(call: readonly unknown[] | undefined, index = 0
   if (!isStringRecord(aliases)) {
     throw new TypeError("Expected provider import aliases to be a string record.")
   }
-  // SAFETY: The preceding check validates every alias value.
   return aliases as Record<string, string>
 }
 
@@ -273,7 +269,6 @@ type ProviderImportPlugin = Plugin & {
 }
 
 function dependencyPlugin(options: Parameters<typeof vitehub>[0] = { host: "node" }): ProviderImportPlugin {
-  // SAFETY: The test asserts below that the named plugin exists before returning it.
   const plugin = vitehub(options).find(candidate => (candidate as Plugin).name === "vite-hub/dependencies") as ProviderImportPlugin | undefined
   if (!plugin) throw new TypeError("Expected the framework dependency resolver.")
   return plugin
@@ -315,7 +310,6 @@ async function applyDeploymentConfig(
 function dependencyPluginByName(plugins: PluginOption[], name: string): Plugin {
   const plugin = plugins.find(candidate => isRuntimeRecord(candidate) && Reflect.get(candidate, "name") === name)
   if (!plugin) throw new TypeError(`Expected the ${name} plugin.`)
-  // SAFETY: The runtime name check above identifies the concrete Vite plugin in this flat plugin list.
   return plugin as Plugin
 }
 
@@ -330,7 +324,6 @@ describe("vitehub", () => {
       .filter(([path]) => typeof path === "string" && ownerManifestPaths.has(path))
     const { vitehub: freshVitehub } = await import("../src/index.ts")
     const plugins = freshVitehub({ host: "node" })
-    // SAFETY: The named dependency plugin owns the provider-output alias callback.
     const plugin = dependencyPluginByName(plugins, "vite-hub/dependencies") as ProviderImportPlugin
 
     expect(ownerReads()).toHaveLength(0)
@@ -1429,7 +1422,6 @@ describe("vitehub", () => {
 
   it.each(generatedOwnerPackageCases)("classifies generated import %s as %s", async (name, access) => {
     const specifier = ownerPackageImportSpecifier(name)
-    // SAFETY: This resolver does not read the Vite plugin context or resolve options in these cases.
     const resolved = await dependencyResolver().call(pluginContext, specifier, "\0#vitehub/env/server", pluginResolveOptions)
     if (access === "deny") expect(resolved).toBeUndefined()
     else expect(resolved).toBe(fileURLToPath(import.meta.resolve(specifier)))
@@ -1523,7 +1515,6 @@ describe("vitehub", () => {
 
     const upstashPlugins = vitehub({ agent: true, host: "node", kv: { driver: "upstash" }, workflow: true })
     const upstashAliases = providerAliasesFromCall(integrationMocks.hubAgent.mock.calls.at(-1))
-    // SAFETY: The dependency plugin is part of every vitehub() result.
     const dependency = upstashPlugins.find(candidate => (candidate as Plugin).name === "vite-hub/dependencies") as Plugin
     callHook(dependency.configResolved, [{}])
 
@@ -1758,7 +1749,6 @@ describe("vitehub", () => {
     const preset = dependencyPluginByName(plugins, "vite-hub/deployment-host")
     const output = dependencyPluginByName(plugins, "vite-hub/deployment-output")
     await callHook(preset.config, [config, { command: "build", mode: "production" }])
-    // SAFETY: The preset config hook populated Nitro commands and modules above.
     const nitroConfig = config.nitro as { cloudflare?: { deployConfig?: boolean }, commands?: Record<string, unknown>, modules: unknown[] }
     callHook(output.configResolved, [{ command: "build", nitro: nitroConfig }])
     const nitro = {
@@ -1771,7 +1761,6 @@ describe("vitehub", () => {
         rootDir,
       },
     }
-    // SAFETY: The deployment host plugin prepends its Nitro module to the module list.
     const module = nitroConfig.modules[0] as (target: typeof nitro) => void
     module(nitro)
     return { commands: nitro.options.commands, modules: nitroConfig.modules, nitro }
@@ -1853,9 +1842,7 @@ describe("vitehub", () => {
       { host: "cloudflare" },
       { nitro: { hooks: { "prerender:config": existingPrerender } } },
     )
-    // SAFETY: applyDeploymentConfig preserves and returns the configured Nitro hook record.
     const hooks = (config.nitro as { hooks: Record<string, unknown> }).hooks
-    // SAFETY: The fixture installs this exact async prerender hook.
     const prerender = hooks["prerender:config"] as (config: Record<string, unknown>) => Promise<void>
     const prerenderConfig = {
       alias: { existing: "/existing" },
@@ -1880,9 +1867,7 @@ describe("vitehub", () => {
 
   it("aliases every Cloudflare Email runtime import during Nitro prerendering", async () => {
     const config = await applyDeploymentConfig({ host: "cloudflare" })
-    // SAFETY: applyDeploymentConfig installs the Cloudflare prerender hook record.
     const hooks = (config.nitro as { hooks: Record<string, unknown> }).hooks
-    // SAFETY: The deployment plugin installs this exact async prerender hook.
     const prerender = hooks["prerender:config"] as (config: Record<string, unknown>) => Promise<void>
     const prerenderConfig = {
       rollupConfig: { external: ["cloudflare:email", "cloudflare:workers"] },
@@ -1904,9 +1889,7 @@ describe("vitehub", () => {
 
   it("overrides matching regex externals for Cloudflare prerender imports", async () => {
     const config = await applyDeploymentConfig({ host: "cloudflare" })
-    // SAFETY: applyDeploymentConfig installs the Cloudflare prerender hook record.
     const hooks = (config.nitro as { hooks: Record<string, unknown> }).hooks
-    // SAFETY: The deployment plugin installs this exact async prerender hook.
     const prerender = hooks["prerender:config"] as (config: Record<string, unknown>) => Promise<void>
     const prerenderConfig = { rollupConfig: { external: [/^cloudflare:/, /^node:/] } }
 
@@ -1921,7 +1904,6 @@ describe("vitehub", () => {
 
   it("leaves deployment output to the Nitro module matching the active preset", async () => {
     const config = await applyDeploymentConfig({ host: "cloudflare", sandboxTask: true })
-    // SAFETY: applyDeploymentConfig populated Nitro commands and modules for the Sandbox preset.
     const nitroConfig = config.nitro as { commands: Record<string, unknown>, modules: unknown[] }
     const nitro = {
       hooks: { hook: vi.fn() },
@@ -1932,7 +1914,6 @@ describe("vitehub", () => {
         rootDir: "/app",
       },
     }
-    // SAFETY: The deployment host plugin prepends its Nitro module to the module list.
     const module = nitroConfig.modules[0] as (target: typeof nitro) => void
 
     module(nitro)
@@ -2006,7 +1987,6 @@ describe("vitehub", () => {
     const config: Record<string, unknown> = {}
     await callHook(preset.config, [config, { command: "build", mode: "production" }])
     callHook(output.config, [{ resolve: { conditions: ["browser", "launch"] } }, { command: "build", mode: "production" }])
-    // SAFETY: The preset config hook populated Nitro modules for the Deno build above.
     const nitroConfig = config.nitro as { commands: Record<string, unknown>, modules: unknown[] }
     vi.stubEnv("NODE_ENV", "production")
     let resolvedConfig: Awaited<ReturnType<typeof resolveConfig>>
@@ -2024,7 +2004,6 @@ describe("vitehub", () => {
     const nitro = {
       hooks: {
         hook: vi.fn((name: string, callback: (...args: unknown[]) => unknown) => {
-          // SAFETY: Nitro passes the compiled hook no arguments, and this test awaits it.
           if (name === "compiled") compiled = callback as () => Promise<void>
           if (name === "build:config") callback(nitro, { builder: "vite", rolldown: rolldownConfig })
         }),
@@ -2037,7 +2016,6 @@ describe("vitehub", () => {
         rootDir: "/app",
       },
     }
-    // SAFETY: The deployment host plugin prepends its Nitro module to the configured module list.
     const module = nitroConfig.modules[0] as (target: typeof nitro) => void
     module(nitro)
     if (!compiled) throw new TypeError("Expected the Deno output callback.")
@@ -2179,7 +2157,6 @@ describe("vitehub", () => {
     expect(appliedPluginNames(vitehub({ host: "node" }))).not.toContain("@vite-hub/blob/vite")
     expect(pluginNames(vitehub({ host: "node", blob: false }))).not.toContain("@vite-hub/blob/vite")
     expect(pluginNames(vitehub({ host: "deno" }))).not.toContain("@vite-hub/blob/vite")
-    // SAFETY: The explicit Deno preset installs the named deployment plugin.
     const deployment = vitehub({ host: "deno", blob: true }).find(candidate => (candidate as Plugin).name === "vite-hub/deployment-host") as Plugin
     expect(() => callHook(deployment.resolveId, ["vite-hub/blob", "/app/server/api.ts"])).toThrow("cannot provide `blob`")
     expect(() => callHook(deployment.resolveId, [fileURLToPath(import.meta.resolve("vite-hub/blob")), "/app/server/api.ts"])).toThrow("cannot provide `blob`")
@@ -2483,7 +2460,6 @@ describe("vitehub", () => {
     })
     expect(getResolvedFeatureOptions(config, "blob")).toMatchObject({ bucketName: "a".repeat(48) })
     expect(config.nitro).toMatchObject({ cloudflare: { wrangler: { name: "a".repeat(48) } } })
-    // SAFETY: applyDeploymentConfig populated the enabled Queue integration with a string namePrefix.
     expect(getResolvedFeatureOptions<{ namePrefix: string }>(config, "queue")?.namePrefix).toBe(`${"a".repeat(80)}-`)
     expect(getResolvedFeatureOptions(config, "rateLimit")).toMatchObject({ namespace: "a".repeat(80) })
     expect(getResolvedFeatureOptions(config, "sandboxTask")).toMatchObject({ name: `${"a".repeat(48)}-sandbox` })
@@ -2533,7 +2509,6 @@ describe("vitehub", () => {
 
   it("resolves the module export condition in Cloudflare builds", () => {
     const settings = (host: ViteHubOptions["host"]) =>
-      // SAFETY: The explicit host installs the named deployment plugin.
       vitehub({ host }).find(candidate => (candidate as Plugin).name === "vite-hub/deployment-settings") as Plugin
     const nitroOf = (plugin: Plugin, config: Record<string, unknown>, command: "build" | "serve") => {
       callHook(plugin.config, [config, { command, mode: command === "build" ? "production" : "development" }])
@@ -2550,23 +2525,19 @@ describe("vitehub", () => {
     expect(() => vitehub({ host: "deno", schedule: true })).not.toThrow()
     expect(() => vitehub({ host: "deno", agent: { runtime: "deno" } })).toThrow("cannot deploy the Agent Deno runtime")
 
-    // SAFETY: The explicit Deno preset installs the named deployment plugin.
     const unsupported = vitehub({ host: "deno", queue: true }).find(candidate => (candidate as Plugin).name === "vite-hub/deployment-host") as Plugin
     expect(() => callHook(unsupported.config, [{}, { command: "build", mode: "production" }])).toThrow("cannot provide `queue`")
 
-    // SAFETY: The explicit Node preset installs the named deployment plugin.
     const nodeQueue = vitehub({ host: "node", queue: true }).find(candidate => (candidate as Plugin).name === "vite-hub/deployment-host") as Plugin
     const nodeQueueConfig: Record<string, unknown> = {}
     callHook(nodeQueue.config, [nodeQueueConfig, { command: "build", mode: "production" }])
     expect(getResolvedFeatureOptions(nodeQueueConfig, "queue")).toEqual({ driver: undefined })
-    // SAFETY: The explicit Node preset installs the named deployment plugin.
     const postgresQueue = vitehub({ host: "node", queue: { driver: "postgres" } }).find(candidate => (candidate as Plugin).name === "vite-hub/deployment-host") as Plugin
     const postgresQueueConfig: Record<string, unknown> = {}
     callHook(postgresQueue.config, [postgresQueueConfig, { command: "build", mode: "production" }])
     expect(getResolvedFeatureOptions(postgresQueueConfig, "queue")).toEqual({ driver: "postgres" })
 
     const nodePreset = (schedule: ViteHubOptions["schedule"]) =>
-      // SAFETY: The explicit Node preset installs the named deployment plugin.
       vitehub({ host: "node", schedule }).find(candidate => (candidate as Plugin).name === "vite-hub/deployment-host") as Plugin
     expect(() => callHook(nodePreset(true).config, [{}, { command: "build", mode: "production" }])).not.toThrow()
     expect(() => callHook(nodePreset({ providerOutput: "auto" }).config, [{}, { command: "build", mode: "production" }])).not.toThrow()
@@ -2575,7 +2546,6 @@ describe("vitehub", () => {
     expect(() => callHook(nodePreset({ runtime: { driver: "process" }, providerOutput: false }).config, [{}, { command: "build", mode: "production" }])).not.toThrow()
     expect(() => callHook(nodePreset({ providerOutput: false }).config, [{}, { command: "build", mode: "production" }])).not.toThrow()
 
-    // SAFETY: The explicit Vercel preset installs the named deployment plugin.
     const conflicting = vitehub({ host: "vercel" }).find(candidate => (candidate as Plugin).name === "vite-hub/deployment-host") as Plugin
     expect(() => callHook(conflicting.config, [{ nitro: { preset: "netlify" } }, { command: "build", mode: "production" }])).toThrow("conflicts with nitro.preset")
     expect(() => callHook(conflicting.config, [{ nitro: { preset: "vercel-edge" } }, { command: "build", mode: "production" }])).toThrow("conflicts with nitro.preset")
@@ -2603,7 +2573,6 @@ describe("vitehub", () => {
   })
 
   it.each(["nitro", "standalone"] as const)("rejects Node Schedule Provider Output %s even with the Process Runtime", providerOutput => {
-    // SAFETY: The explicit Node preset installs the named deployment plugin.
     const plugin = vitehub({ host: "node", schedule: { providerOutput, runtime: { driver: "process" } } })
       .find(candidate => (candidate as Plugin).name === "vite-hub/deployment-host") as Plugin
     expect(() => callHook(plugin.config, [{}, { command: "build", mode: "production" }])).toThrow(expect.objectContaining({ name: "VITE_HUB_R0137" }))

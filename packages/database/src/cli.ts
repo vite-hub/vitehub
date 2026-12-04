@@ -27,7 +27,6 @@ import { postgresSnapshotDeltas, selectKeptTables } from "./internal/owned-table
 
 import type { OldMigrationsLayout } from "./internal/migrations-layout.ts"
 
-/** Refreshes generated artifacts. `strict` fails when a Database Definition cannot load to list its tables. */
 type ResolvedDBViteConfigProvider = (options: { strict: boolean }) => MaybePromise<ResolvedDBViteConfig | undefined>
 type MaybePromise<T> = Promise<T> | T
 
@@ -213,10 +212,6 @@ async function runExport(args: string[], context: ViteHubCliContext, getConfig?:
   return 0
 }
 
-/**
- * Runs the seed file of each database for `vitehub seed`, which loaded the env files of `--stage` into `options.env` and
- * `process.env`. Returns `undefined` when no database has a seed file and `--database` names none.
- */
 async function runSeed(options: ViteHubCliSeedOptions, context: ViteHubCliContext, getConfig?: ResolvedDBViteConfigProvider, getAlias?: () => Record<string, string> | undefined): Promise<number | undefined> {
   const config = await getConfig?.({ strict: false })
   if (!config?.databaseNames.length) {
@@ -231,7 +226,6 @@ async function runSeed(options: ViteHubCliSeedOptions, context: ViteHubCliContex
   const cwd = context.cwd ?? process.cwd()
   const { findSeedFile, seedDatabase } = await import("./internal/seed.ts")
   const seeds = (options.database ? [options.database] : config.databaseNames).map(name => ({ database: config.databases[name]!, ...findSeedFile(config.databases[name]!, projectRoot) }))
-  // Without `--database`, a database without a seed file has nothing to seed, and `vitehub seed` reports a run that seeds nothing.
   if (!options.database && seeds.every(seed => !seed.exists)) return undefined
   const missing = options.database ? seeds.find(seed => !seed.exists) : undefined
   if (missing) {
@@ -331,12 +325,10 @@ interface TargetArgs {
   stage?: string
 }
 
-/** Parses the target flags of `sql`, `drop`, and `reset`, plus their boolean flags and positionals. */
 function parseTargetArgs(args: string[], flags: readonly string[]): (TargetArgs & { flags: Set<string>, positionals: string[] }) | string {
   const parsed: TargetArgs & { flags: Set<string>, positionals: string[] } = { flags: new Set(), positionals: [], remote: false }
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!
-    // SQL can start with `-`, such as a `-- comment`. Only `-x` or `--name` is an option.
     if (!/^--?[a-z]/i.test(arg)) {
       parsed.positionals.push(arg)
       continue
@@ -359,7 +351,6 @@ function parseTargetArgs(args: string[], flags: readonly string[]): (TargetArgs 
   return parsed
 }
 
-/** Picks the one database of `sql`, `drop`, and `reset` and loads the stage env. Writes the problem and returns undefined on failure. */
 async function resolveCommandTarget(parsed: TargetArgs, context: ViteHubCliContext, getConfig?: ResolvedDBViteConfigProvider) {
   const config = await getConfig?.({ strict: false })
   if (!config?.databaseNames.length) {
@@ -383,7 +374,6 @@ async function resolveCommandTarget(parsed: TargetArgs, context: ViteHubCliConte
   return { config, database, env, projectRoot: config.rootDir }
 }
 
-/** Asks on the terminal through stderr. Only `y` or `yes`, in any case, is a yes. */
 async function askOnTerminal(question: string): Promise<boolean> {
   const { createInterface } = await import("node:readline/promises")
   const terminal = createInterface({ input: process.stdin, output: process.stderr })
@@ -445,7 +435,6 @@ async function runSql(args: string[], context: ViteHubCliContext, getConfig: Res
   }
 }
 
-/** JSON has no bigint or bytes. Bigints become strings, and bytes become hex strings. */
 function jsonValue(_key: string, value: unknown): unknown {
   if (typeof value === "bigint") return value.toString()
   if (value instanceof ArrayBuffer) return Buffer.from(value).toString("hex")
@@ -474,25 +463,21 @@ async function runReset(args: string[], context: ViteHubCliContext, getConfig: R
   }
   const resolved = await resolveCommandTarget(parsed, context, getConfig)
   if (!resolved) return 1
-  const { database, env, projectRoot } = resolved
+  const { config, database, env, projectRoot } = resolved
   const fail = (problem: string, cause?: unknown) => {
     context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_DROP_FAILED({ cause, command: "reset", database: database.name, problem }))}\n`)
     return 1
   }
-  // `migrate` applies the migrations of a D1 binding to its local SQLite file, so it cannot rebuild the deployed database.
   const { resolveExportTarget } = await import("./internal/export.ts")
   if (parsed.remote && !database.cloudflare?.http && resolveExportTarget(database, { env, projectRoot, remote: true }).kind === "d1") {
     return fail(`\`vitehub database migrate\` does not apply migrations to the deployed D1 database of a binding. Run \`vitehub database drop --remote\`, then \`wrangler d1 migrations apply ${database.cloudflare?.databaseName ?? "<database>"} --remote\`.`)
   }
-  // Read the migrations before the drop, so a missing or broken migrations folder does not leave an empty database.
-  if (!await checkMigrationFiles(resolved.config, [database], context, getAlias?.(), "reset")) return 1
-  const dropped = await dropTables("reset", parsed, resolved, context, io)
-  if (dropped !== 0) return dropped
-  // The tables are gone, so a migration that drops a column or deletes rows loses nothing.
-  return await runDrizzleKit("migrate", ["--allow-data-loss"], { ...context, env }, getConfig, database.name, getAlias)
+  return await runDrizzleKit("migrate", ["--allow-data-loss"], { ...context, env }, () => config, {
+    database: database.name,
+    drop: () => dropTables("reset", parsed, resolved, context, io),
+  }, getAlias)
 }
 
-/** Drops every table of the target after the person confirms, or with `--yes`. Returns the exit code. */
 async function dropTables(
   command: "drop" | "reset",
   parsed: TargetArgs & { flags: Set<string> },
@@ -560,7 +545,6 @@ interface DrizzleKitInstall {
   version?: string
 }
 
-/** Finds the drizzle-kit bin file in the dependencies of the project, so the command does not depend on PATH. */
 function resolveDrizzleKitBin(projectRoots: string[]): string | undefined {
   return resolveDrizzleKit(projectRoots)?.bin
 }
@@ -570,7 +554,6 @@ function resolveDrizzleKit(projectRoots: string[]): DrizzleKitInstall | undefine
     const drizzleKit = resolveDrizzleKitFromRoot(projectRoot)
     if (drizzleKit) return drizzleKit
   }
-  // pnpm keeps Kit beside the facade's real directory, outside the application's symlink.
   for (const projectRoot of projectRoots) {
     let facadeManifest: string | undefined
     try {
@@ -615,8 +598,7 @@ async function runDrizzleKit(
   args: string[],
   context: ViteHubCliContext,
   getConfig?: ResolvedDBViteConfigProvider,
-  /** Runs only this database, such as the one that `reset` dropped. */
-  only?: string,
+  reset?: { database: string, drop: () => Promise<number> },
   getAlias?: () => Record<string, string> | undefined,
 ): Promise<number> {
   if (feature === "generate" && args.includes("--non-interactive")) {
@@ -629,10 +611,8 @@ async function runDrizzleKit(
     return 1
   }
   const config = await getConfig?.({ strict: feature === "generate" })
-  // Drizzle Kit 1.0 cannot generate or migrate next to a 0.x journal, so stop before it changes anything.
+  const only = reset?.database
   if (config && !writeOldLayoutDiagnostics(config, context, only, feature)) return 1
-  // Drizzle Kit resolves `out` and the SQLite URL from its working directory, and the Database writes them relative to its
-  // project root. In Nuxt the Vite root is `srcDir` (`app/`), so `context.rootDir` is not the project root.
   const projectRoot = config?.rootDir ?? context.rootDir
   const runs = (config && config.databaseNames.length > 1
     ? config.databaseNames.map(name => ({ configFile: config.generatedDrizzleConfigFilesByDatabase[name]!, database: config.databases?.[name] }))
@@ -641,20 +621,18 @@ async function runDrizzleKit(
 
   if (feature === "migrate") {
     const env = context.env ?? process.env
-    if (config && !await checkMigrationFiles(config, runs.flatMap(run => run.database ?? []), context, getAlias?.(), "migrate")) return 1
-    const pgliteDatabases = runs.flatMap(({ database }) =>
-      database?.dialect === "postgresql" && runsOnPglite(database.driver, resolveConfigValue(database.connection?.url, env), env) ? [database] : [],
-    )
-    if (pgliteDatabases.length && args.some(arg => arg === "--config" || arg.startsWith("--config="))) {
+    if (config && !await checkMigrationFiles(config, runs.flatMap(run => run.database ?? []), context, getAlias?.(), reset ? "reset" : "migrate")) return 1
+    const postgresDatabases = runs.flatMap(({ database }) => database?.dialect === "postgresql" ? [database] : [])
+    const hasPglite = postgresDatabases.some(database => runsOnPglite(database.driver, resolveConfigValue(database.connection?.url, env), env))
+    if (hasPglite && args.some(arg => arg === "--config" || arg.startsWith("--config="))) {
       context.stderr.write("[vitehub] `vitehub database migrate` does not support --config for PGlite. Set the migration options in the Database Definition, or run `drizzle-kit migrate --config <file>` directly.\n")
       return 1
     }
-    for (const database of pgliteDatabases) {
-      if (!await checkPgliteMigrationHistory(database, projectRoot, context)) return 1
+    for (const database of postgresDatabases) {
+      if (!await checkPostgresMigrationHistory(database, projectRoot, context)) return 1
     }
     for (const run of runs) {
       if (!run.database || run.database.dialect !== "sqlite" || run.database.cloudflare?.http) continue
-      // Use the same invocation-time env values and local fallback as the generated Kit config.
       const { database } = run
       const defaultUrl = database.name === "default" ? "file:.vitehub/data/database/sqlite.db" : `file:.vitehub/data/database/${database.name}.sqlite.db`
       run.database = { ...database, connection: {
@@ -665,10 +643,8 @@ async function runDrizzleKit(
   }
   const dryRun = feature === "migrate" && args.includes("--dry-run")
   const allowDataLoss = args.includes("--allow-data-loss")
-  // Databases that already have every migration of their journal. Drizzle Kit would start only to apply nothing.
   const upToDate = new Map<ResolvedDrizzleDatabaseConfig, MigrationPlan>()
   if (feature === "migrate" && (dryRun || !allowDataLoss)) {
-    // Check every Database before the first one changes, so a refusal leaves all of them as they were.
     const { readPostgresMigrationPlans } = await import("./internal/migration-plan.ts")
     const postgresPlans = await readPostgresMigrationPlans(runs.flatMap(({ database }) => database?.dialect === "postgresql"
       ? [{ ...database, migrationsDir: resolve(projectRoot, database.migrationsDir) }]
@@ -688,18 +664,18 @@ async function runDrizzleKit(
     if (dryRun) context.stdout.write("[vitehub] Dry run. No changes were made.\n")
     if (exitCode !== 0 || dryRun) return exitCode
   }
-  // D1 HTTP uses Wrangler's ledger, which Drizzle Kit cannot write, so ViteHub applies those migrations itself.
   const usesD1Http = (database: ResolvedDrizzleDatabaseConfig | undefined): database is ResolvedDrizzleDatabaseConfig =>
     feature === "migrate" && database !== undefined && isD1Http(database)
-  // Postgres and PGlite use ViteHub's migrator, the one that a server runs on start, so both hold the same advisory lock.
   const usesPostgres = (database: ResolvedDrizzleDatabaseConfig | undefined): database is ResolvedDrizzleDatabaseConfig =>
     feature === "migrate" && database?.dialect === "postgresql"
-  // A project with only D1 HTTP and Postgres databases can migrate without Drizzle Kit. Prefer the Database root because the
-  // generated config and working directory belong to it. Fall back to the invoking Vite root for external Database roots.
   const drizzleKitBin = runs.every(run => usesD1Http(run.database) || usesPostgres(run.database)) ? "" : resolveDrizzleKitBin([projectRoot, context.rootDir])
   if (drizzleKitBin === undefined) {
     context.stderr.write(`[vitehub] Cannot find drizzle-kit in the dependencies of ${projectRoot}. Install it, for example with \`pnpm add -D ${formatInstallArgument(installSpecifier("drizzle-kit"))}\`.\n`)
     return 1
+  }
+  if (reset) {
+    const dropped = await reset.drop()
+    if (dropped !== 0) return dropped
   }
   let postgresMigrated = false
   for (const run of runs) {
@@ -710,16 +686,13 @@ async function runDrizzleKit(
       continue
     }
     if (usesPostgres(database)) {
-      // The first Postgres run migrates them all, so Definitions on one Postgres database migrate together.
       if (postgresMigrated) continue
       postgresMigrated = true
       const result = await migratePostgresDatabases(runs.map(run => run.database).filter(usesPostgres), projectRoot, context, allowDataLoss)
       if (result !== 0) return result
       continue
     }
-    // The type guards above narrow `database` to undefined, so read the run's Database.
     if (feature === "migrate" && run.database?.dialect === "sqlite") {
-      // Record the migrations that another ledger lists first, so Drizzle Kit does not run them again.
       const result = await adoptSqliteMigrations(run.database, projectRoot, context)
       if (result !== 0) return result
     }
@@ -736,7 +709,6 @@ async function runDrizzleKit(
     }
     const migrationsDir = run.database?.migrationsDir ? resolve(projectRoot, run.database.migrationsDir) : undefined
     if (feature === "generate" && migrationsDir && run.database?.dialect === "sqlite" && await hasUnrecordedUniques(migrationsDir)) {
-      // A folder that `drizzle-kit up` or an older ViteHub converted still lists each `.unique()` column as an index.
       await recordConvertedUniques(context, { bin: drizzleKitBin, configFile: resolve(projectRoot, configFile), database: run.database.name, migrationsDir, projectRoot })
     }
     if (feature === "generate" && migrationsDir && run.database?.dialect === "postgresql") {
@@ -754,18 +726,15 @@ async function runDrizzleKit(
       orderGeneratedMigrations(migrationsDir, foldersBefore)
     }
     if (schemaSnapshot) {
-      // `usesD1Http()` is false for every generate, but its type guard narrows `database` to undefined after it.
       if (!migrationsDir) {
         context.stderr.write("[vitehub] --schema-snapshot needs a resolved Database config. Run the command in a project that uses `hubDatabase()`.\n")
         return 1
       }
-      // The folder that this generate wrote. Kit can name two SQLite folders with the same second, so the newest name is not reliable.
       const folder = (await listMigrationFolders(migrationsDir)).find(name => !foldersBefore.includes(name))
       const snapshot = await writeSchemaSnapshot(context, { bin: drizzleKitBin, configFile: resolve(projectRoot, configFile), folder, migrationsDir, projectRoot })
       if (snapshot !== 0) return snapshot
     }
     if (feature === "generate" && migrationsDir && run.database) {
-      // Contributed SQL goes after the migrations that Drizzle Kit just wrote, so their order never changes.
       const contributed = config?.migrationContributionsByDatabase?.[run.database.name] ?? []
       if (contributed.length) {
         const { describeContributedMigration, planContributedMigrations, writeContributedMigrations } = await import("./internal/contributed-migrations.ts")
@@ -775,7 +744,6 @@ async function runDrizzleKit(
         })
       }
       if (run.database.dialect === "sqlite" && run.database.cloudflare) {
-        // Keep the Wrangler name of each D1 migration in a committed file, so a later folder cannot renumber it.
         const { recordD1MigrationNames } = await import("./internal/d1-migrations.ts")
         recordD1MigrationNames(migrationsDir)
       }
@@ -784,7 +752,6 @@ async function runDrizzleKit(
   return 0
 }
 
-/** The Databases whose migrations folder has a layout that Drizzle Kit 1.0 cannot read, one entry per folder. */
 function listOldLayoutFolders(config: ResolvedDBViteConfig) {
   const folders = new Map<string, { database: ResolvedDrizzleDatabaseConfig, layout: OldMigrationsLayout }>()
   for (const name of config.databaseNames) {
@@ -838,12 +805,10 @@ async function checkMigrationFiles(config: ResolvedDBViteConfig, databases: Reso
   return complete
 }
 
-/** D1 HTTP applies flat SQL itself, as Wrangler does. Drizzle Kit skips it everywhere else. */
 function isD1Http(database: ResolvedDrizzleDatabaseConfig): boolean {
   return database.dialect === "sqlite" && !!database.cloudflare?.http && database.cloudflare.databaseId !== undefined
 }
 
-/** Writes `DATABASE_MIGRATIONS_OLD_LAYOUT` for each old migrations folder, or for the one of `only`. Returns false when there is one. */
 function writeOldLayoutDiagnostics(config: ResolvedDBViteConfig, context: ViteHubCliContext, only?: string, feature?: "generate" | "migrate"): boolean {
   const folders = listOldLayoutFolders(config)
     .filter(({ database, layout }) => (!only || database.name === only) && !(feature === "migrate" && layout === "flat" && isD1Http(database)))
@@ -854,11 +819,6 @@ function writeOldLayoutDiagnostics(config: ResolvedDBViteConfig, context: ViteHu
   return !folders.length
 }
 
-/**
- * Converts the old migrations folder of each Database to one folder per migration. A clean Drizzle Kit 0.x folder goes
- * through `drizzle-kit up`. Flat `.sql` files that no complete journal covers, such as hand-written Wrangler files, move
- * to folders by ViteHub. Returns the exit code.
- */
 async function runUp(args: string[], context: ViteHubCliContext, getConfig?: ResolvedDBViteConfigProvider): Promise<number> {
   if (args.length) {
     context.stderr.write(`[vitehub] Unknown option: ${args[0]}\n`)
@@ -881,7 +841,6 @@ async function runUp(args: string[], context: ViteHubCliContext, getConfig?: Res
     context.stderr.write(`[vitehub] Cannot find drizzle-kit in the dependencies of ${projectRoot}. Install it, for example with \`pnpm add -D ${formatInstallArgument(installSpecifier("drizzle-kit"))}\`.\n`)
     return 1
   }
-  // Drizzle Kit 0.x has an `up` command too, but it upgrades 0.x snapshots and keeps the journal.
   const major = Number.parseInt(drizzleKit.version ?? "", 10)
   if (!(major >= 1)) {
     context.stderr.write(`[vitehub] \`vitehub database up\` needs drizzle-kit 1.0, and ${projectRoot} has drizzle-kit ${drizzleKit.version ?? "of an unknown version"}. Install the version that ViteHub uses, for example with \`pnpm add -D drizzle-kit@1.0.0-rc.6\`, and run it again.\n`)
@@ -905,7 +864,6 @@ async function runUp(args: string[], context: ViteHubCliContext, getConfig?: Res
       if (result !== 0) return result
       continue
     }
-    // D1 and libSQL folders are SQLite folders. Kit converts the snapshots by dialect, not by driver.
     const dialect = database.dialect === "postgresql" ? "postgresql" : "sqlite"
     const result = await context.spawn(process.execPath, [bin, "up", "--dialect", dialect, "--out", dir], {
       cwd: projectRoot,
@@ -928,10 +886,6 @@ async function runUp(args: string[], context: ViteHubCliContext, getConfig?: Res
   return 0
 }
 
-/**
- * Moves each flat `.sql` file to its own migration folder, with a breakpoint between its statements, and removes a
- * Drizzle Kit 0.x `meta/` folder. The newest folder gets the snapshot of the replayed SQL, not of the Definitions.
- */
 async function convertFlatMigrations(
   context: ViteHubCliContext,
   { bin, configFile, database, dir, projectRoot }: { bin: string, configFile: string, database: ResolvedDrizzleDatabaseConfig, dir: string, projectRoot: string },
@@ -1021,10 +975,6 @@ async function readReplayedSqliteSnapshot(
   }
 }
 
-/**
- * Replays Postgres SQL files on a temporary PGlite folder, and returns the snapshot that `drizzle-kit pull` writes for it.
- * A file with `-- vitehub:no-transaction` runs statement by statement, between batches of transactional migrations.
- */
 async function readReplayedPostgresSnapshot(
   context: ViteHubCliContext,
   { bin, moves, projectRoot }: { bin: string, moves: readonly { file: string, sql: string }[], projectRoot: string },
@@ -1110,7 +1060,6 @@ async function readReplayedPostgresSnapshot(
   }
 }
 
-/** The migration folders of a Drizzle Kit 1.0 migrations directory. */
 async function listMigrationFolders(migrationsDir: string): Promise<string[]> {
   return (await readdir(migrationsDir, { withFileTypes: true }).catch(() => [])).filter(entry => entry.isDirectory()).map(entry => entry.name)
 }
@@ -1131,7 +1080,7 @@ async function hasLinearSnapshotHistory(dir: string): Promise<boolean> {
   return true
 }
 
-async function checkPgliteMigrationHistory(database: ResolvedDrizzleDatabaseConfig, projectRoot: string, context: ViteHubCliContext): Promise<boolean> {
+async function checkPostgresMigrationHistory(database: ResolvedDrizzleDatabaseConfig, projectRoot: string, context: ViteHubCliContext): Promise<boolean> {
   function fail(problem: string) {
     context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: database.name, problem }))}\n`)
     return false
@@ -1156,10 +1105,6 @@ async function checkPgliteMigrationHistory(database: ResolvedDrizzleDatabaseConf
   }
 }
 
-/**
- * The snapshot of the current Database Definitions. Drizzle Kit writes the full snapshot only for a first migration, so
- * it runs once more into an empty directory. Undefined when Drizzle Kit fails, null for an empty schema.
- */
 async function readSchemaSnapshot(
   context: ViteHubCliContext,
   { bin, configFile, projectRoot }: { bin: string, configFile: string, projectRoot: string },
@@ -1185,11 +1130,6 @@ async function readSchemaSnapshot(
   }
 }
 
-/**
- * Drizzle Kit copies the previous snapshot into a custom migration, because it expects SQL that changes only data.
- * For SQL that changes the tables, such as the Comments upgrade, this replaces that copy with the snapshot of the
- * current Database Definitions. The new snapshot keeps its `id` and `prevIds`, so the migration history stays one chain.
- */
 async function writeSchemaSnapshot(
   context: ViteHubCliContext,
   { bin, configFile, folder, migrationsDir, projectRoot }: { bin: string, configFile: string, folder: string | undefined, migrationsDir: string, projectRoot: string },
@@ -1336,9 +1276,7 @@ async function markConvertedCasedUniques(context: ViteHubCliContext, database: s
   if (names.size) context.stdout.write(`[vitehub] Database "${database}": the snapshots mark ${names.size} unique constraint ${names.size === 1 ? "name" : "names"} of Drizzle Kit 0.x as generated, so \`generate\` does not rename ${names.size === 1 ? "it" : "them"}: ${[...names].join(", ")}. The database keeps the names.\n`)
 }
 
-/** Reports whether the newest snapshot of a SQLite folder lists a `.unique()` column of Drizzle Kit 0.x as an index. */
 async function hasUnrecordedUniques(migrationsDir: string): Promise<boolean> {
-  // Contributed SQL folders can have no snapshot, so read the newest folder that has one.
   const file = (await listMigrationFolders(migrationsDir)).sort().reverse().map(folder => join(migrationsDir, folder, "snapshot.json")).find(existsSync)
   if (!file) return false
   const snapshot = JSON.parse(await readFile(file, "utf8")) as Partial<SqliteSnapshot>
@@ -1347,10 +1285,6 @@ async function hasUnrecordedUniques(migrationsDir: string): Promise<boolean> {
   return hasKit0UniqueIndexes({ ddl: snapshot.ddl })
 }
 
-/**
- * After `drizzle-kit up` on a SQLite folder, records the unique indexes that Drizzle Kit 0.x wrote for `.unique()`
- * columns as the UNIQUE constraints of the current Definitions, so the next `generate` does not rebuild these tables.
- */
 async function recordConvertedUniques(
   context: ViteHubCliContext,
   { bin, configFile, database, migrationsDir, projectRoot }: { bin: string, configFile: string, database: string, migrationsDir: string, projectRoot: string },
@@ -1425,7 +1359,6 @@ async function migrateSplitSqliteDatabase(
   }
 }
 
-/** Reads the pending migrations before `migrate` and refuses the ones that lose data. Returns the exit code. */
 async function checkPendingMigrations(
   database: ResolvedDrizzleDatabaseConfig | undefined,
   projectRoot: string,
@@ -1433,8 +1366,6 @@ async function checkPendingMigrations(
   { allowDataLoss, dryRun }: { allowDataLoss: boolean, dryRun: boolean },
   preparedPlan?: MigrationPlanResult,
 ): Promise<{ exitCode: number, plan?: MigrationPlan }> {
-  // Keep the database driver and migration inspector out of config-time imports.
-  // The CLI contributor is loaded while Vite resolves the project config.
   const { readMigrationPlan } = await import("./internal/migration-plan.ts")
   const [error, plan] = preparedPlan ?? (database
     ? await readMigrationPlan({ ...database, migrationsDir: resolve(projectRoot, database.migrationsDir) }, { env: context.env ?? process.env, projectRoot })
@@ -1475,7 +1406,6 @@ function writeAdopted(database: string, migration: AdoptedMigration, context: Vi
   context.stdout.write(`[vitehub] Database "${database}": recorded ${migration.name} as applied, as ${migration.from} lists it.\n`)
 }
 
-/** Records the migrations that another ledger lists in Drizzle's ledger of a SQLite or libSQL database. Returns the exit code. */
 async function adoptSqliteMigrations(database: ResolvedDrizzleDatabaseConfig, projectRoot: string, context: ViteHubCliContext): Promise<number> {
   const { adoptSqliteMigrations: adopt } = await import("./internal/migration-plan.ts")
   const error = await adopt(
@@ -1505,7 +1435,6 @@ async function migratePostgresDatabases(databases: ResolvedDrizzleDatabaseConfig
   return 0
 }
 
-/** libSQL does not create parent directories, so the first `database migrate` needs the local data directory to exist. */
 async function ensureLocalDatabaseDirectory(database: ResolvedDrizzleDatabaseConfig, projectRoot: string, context: ViteHubCliContext) {
   const env = context.env ?? process.env
   if (database.dialect === "postgresql") return
@@ -1517,8 +1446,6 @@ async function ensureLocalDatabaseDirectory(database: ResolvedDrizzleDatabaseCon
   await mkdir(dirname(resolve(projectRoot, path)), { recursive: true })
 }
 
-// drizzle-kit generate catches schema load and diff errors, logs them with console.error, and exits 0.
-// This preload turns a logged Error into a non-zero exit code so `vitehub database generate` cannot report success.
 const drizzleKitFailOnLoggedError = [
   "const logError = console.error",
   "console.error = function (...args) {",
@@ -1532,7 +1459,6 @@ function withDrizzleKitErrorExit(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, NODE_OPTIONS: [env.NODE_OPTIONS, preload].filter(Boolean).join(" ") }
 }
 
-// Drizzle Kit asks rename-or-create questions only when its stdin is a terminal.
 function generateCanAsk(env: NodeJS.ProcessEnv): boolean {
   if (env.CI && env.CI !== "0" && env.CI !== "false") return false
   return !!process.stdin.isTTY
@@ -1558,7 +1484,6 @@ function generateRetry(args: string[]): { command: string, hints: unknown[], hin
 
 const drizzleKitMissingHintsExitCode = 2
 
-// `--explain --output json` writes no migration and prints the unanswered questions as JSON.
 async function readAmbiguousChanges(
   args: string[],
   context: ViteHubCliContext,
@@ -1613,7 +1538,6 @@ async function runDrizzleKitWithConfig(
 export function createDbCliContributor(
   options?: false | Exclude<DatabaseOptions, false>["cli"],
   getConfig?: ResolvedDBViteConfigProvider,
-  /** Import aliases of the host, such as Vite `resolve.alias`, for the seed file. */
   getAlias?: () => Record<string, string> | undefined,
   io: DbCliIo = {},
 ): ViteHubCliContributor | undefined {

@@ -54,7 +54,6 @@ afterAll(async () => {
   await server?.end()
 })
 
-// Each case starts without the keys table. A Postgres database is shared, so the case drops the table first.
 const dialects: [string, () => Promise<IdempotencyDatabase>][] = [
   ["SQLite", async () => drizzleLibsql({ client: createClient({ url: ":memory:" }) })],
   ["PGlite", async () => {
@@ -135,7 +134,6 @@ describe.each(dialects)("runIdempotent() on %s", (_dialect, fresh) => {
     clock.mockReturnValue(now + 10_000)
     expect(await runIdempotent(db, "lesson:day-1", () => "second")).toEqual([undefined, "second"])
 
-    // A call that never finishes holds the key for `timeout` seconds.
     const started = deferred()
     void runIdempotent(db, "crashed", () => {
       started.resolve()
@@ -188,7 +186,6 @@ it("recovers when table and index creation each encounter Postgres catalog conte
   const contended: IdempotencyDatabase = {
     async execute(statement) {
       calls++
-      // Another instance can win table creation, then a different instance can win index creation.
       if (calls === 1 || calls === 3) throw Object.assign(new Error("catalog contention"), { code: "23505" })
       return await db.execute(statement)
     },
@@ -263,7 +260,6 @@ describe("withIdempotency()", () => {
         { id: "mail:welcome:ada@example.com", claim: null, result: "{\"sent\":true}" },
       ])
 
-      // A reset gives the same Database a new, empty backend.
       await mode.reset()
       expect(await withIdempotency("mail:welcome:ada@example.com", fn)).toEqual([undefined, { sent: true }])
       expect(fn).toHaveBeenCalledTimes(2)

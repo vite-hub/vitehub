@@ -67,7 +67,6 @@ describe("/sitemap.xml", () => {
       "https://shop.example.com/blog/hello",
       "https://shop.example.com/products/kettle",
     ])
-    // The Content page keeps its date, though the static page came first.
     expect(xml).toContain("<loc>https://shop.example.com/blog/hello</loc>\n    <lastmod>2026-11-01T00:00:00.000Z</lastmod>")
     expect(xml).toContain("<lastmod>2026-11-10T00:00:00.000Z</lastmod>")
   })

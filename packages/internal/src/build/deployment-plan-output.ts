@@ -45,7 +45,6 @@ export interface DeploymentEnvContext {
  */
 export type DeploymentEnvContribution = (context: DeploymentEnvContext) => readonly DeploymentEnvEntry[]
 
-// A host variable name. Anything else is dropped, since a name with other characters may hold data.
 const hostVariableName = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 
 function deploymentEnvContribution(plugin: unknown): DeploymentEnvContribution | undefined {
@@ -88,14 +87,8 @@ export function mergeDeploymentEnv(entries: readonly DeploymentEnvEntry[]): Depl
 }
 
 interface FinalizeDeploymentPlanOutputOptions {
-  /** The steps of `vitehub deploy` after the upload. Omit it when there are none. */
   deploy?: DeploymentDeployManifest
-  /** The Server Env and primitive names to record. Omit it when the app has no Env plugin and no primitive names. */
   env?: readonly DeploymentEnvEntry[]
-  /**
-   * Vite's resolved `envDir`: an absolute folder, or `false` when Vite loads no env file. The manifest keeps it relative
-   * to its own folder, so `vitehub env push` and `vitehub deploy` read the env files that the app reads.
-   */
   envDir?: string | false
   identity?: {
     name: string
@@ -108,11 +101,8 @@ interface FinalizeDeploymentPlanOutputOptions {
 }
 
 interface ResolvedPlanOutput {
-  /** The Provider Output root that holds `deployment.json`. */
   root: string
-  /** The Nitro server entry, relative to `root`. */
   entry?: string
-  /** Where Nitro wrote its server functions, when that differs from `root`. */
   nitroFunctions?: string
 }
 
@@ -147,7 +137,6 @@ export function describeDeploymentPlanOutput(plan: DeploymentPlan, rootDir: stri
   return entries
 }
 
-// Copy the known fields only, so a caller cannot put a value into the manifest by accident.
 function deploymentEnvEntry(entry: DeploymentEnvEntry): DeploymentEnvEntry {
   const owners = entry.owners?.filter(owner => /^[a-z][a-z0-9-]{0,63}$/.test(owner))
   return {

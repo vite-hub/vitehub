@@ -83,7 +83,6 @@ type NuxtLike = {
   options: Record<string, unknown> & {
     alias?: Record<string, string>
     _layers?: NuxtServerDirOptions["_layers"]
-    /** True for `nuxt prepare`, which loads Nuxt with `dev: false` and writes types without a build. */
     _prepare?: boolean
     buildDir?: string
     dev?: boolean
@@ -239,10 +238,8 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
                 if (eventType === "rename") {
                   watcher.close()
                   contributionWatchers.delete(watchedFile)
-                  // Editors commonly replace files by rename; follow the new inode.
                   setTimeout(() => installContributionWatcher(watchedFile), 0)
                 }
-                // A watcher has no caller to reject to, so a failed refresh is reported and the last runtime stays.
                 refreshLocalRuntime().catch(error => console.warn(`[vitehub] Database runtime refresh failed: ${error instanceof Error ? error.message : String(error)}`))
               })
               contributionWatchers.set(watchedFile, watcher)
@@ -272,17 +269,12 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           contributionWatchers.clear()
         })
       }
-      // Nuxt 5 writes each Nitro alias with its file extension into `tsconfig.server.json`. TypeScript would then read
-      // `db` from the generated runtime module, which is untyped JavaScript. Server code takes the package types instead.
-      // Nuxt keeps a path that a module set first, and a later hook replaces the Nuxt path.
       hook("prepare:types", ({ serverTsConfig }) => {
         if (!serverTsConfig) return
         const paths = ensureRecord(ensureRecord(serverTsConfig, "compilerOptions"), "paths")
         paths[databaseRegistryImport] ??= [databaseRegistryTypes]
       })
       hook("nitro:config", async (config) => {
-        // Vite plugins in the Nuxt config can contribute tables, as they do through `hubDatabase()` in a Vite app. Nuxt
-        // modules add them to `nuxt.options.vite.plugins` during setup, so this hook sees them after every module ran.
         contributions = await collectDatabaseContributions(nuxtOptions.vite?.plugins, {
           projectRoot: root,
           root: resolve(nuxtOptions.srcDir || nuxtOptions.rootDir || root),
@@ -290,9 +282,6 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           serverDirs,
         })
         const provider = resolveNitroHostingProvider(config, nuxtOptions)
-        // `nuxt prepare` writes the same output as the build, so the types match, but it skips the checks that only
-        // a deployable build needs. An app runs it in `postinstall`, before it has D1 resources.
-        // CLI discovery also runs readiness hooks before its Provision Steps can create those resources.
         const building = !nuxtOptions.dev && !nuxtOptions._prepare && !nuxtOptions.vitehubCliDiscovery
         if (building && provider === "cloudflare" && d1?.unresolved && !findNitroConfigD1Binding(config, d1.bindingName)) {
           throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ binding: d1.bindingName, databases: [d1.unresolved.database], options: "database" })
@@ -321,7 +310,6 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
             provisionRoot,
             serverDirs,
           })
-          // Production output has no PGlite.
           const pglite = building && runtime ? pgliteDatabases(runtime) : []
           if (pglite.length) throw databaseErrorDiagnostics.DATABASE_PGLITE_IN_BUILD({ databases: pglite })
           if (building && runtime) await assertContributedTablesGenerated(runtime, { alias: nuxtOptions.alias })
@@ -329,19 +317,14 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           if (runtime) installDrizzlePostgresTransport(config, runtime)
           if (building && provider === "cloudflare") {
             assertDistinctNuxtD1Bindings(runtime, d1, config)
-            // Without a D1 resource, the Vite build removes the hosted runtime and Nitro cannot load the
-            // `@vite-hub/database/runtime/registry` alias. An alias that the app sets does not load that runtime.
             if (runtime && !(isRecord(config.alias) && databaseRegistryImport in config.alias)) assertDefinitionD1Resources(runtime, contributions)
           }
           const d1Only = runtime && usesD1HttpOnly(runtime)
-          // A separate Nuxt Content D1 resource does not make Node's local Databases hosted.
           const runtimeProvider = provider === "vercel" ? "vercel" : provider === "cloudflare" || d1Only || (provider && d1) ? "cloudflare" : provider
-          // A hosted Definition runtime without a remote libSQL URL reaches D1 only, so the build ships no libSQL client.
           if (runtime && (runtimeProvider === "cloudflare" || runtimeProvider === "vercel") && !usesRemoteLibsql(runtime)) {
             const alias = ensureRecord(config, "alias")
             alias["#vitehub/database/definition-runtime"] ??= resolveRuntimeModule(resolve(databaseRuntimeDir, "../.."), "runtime/d1")
           }
-          // `nuxt prepare` runs no Vite build, so generated types must exist on every preset after this hook.
           if (runtime) {
             await writeGeneratedDatabaseArtifacts(runtime, {
               alias: nuxtOptions.alias,
@@ -349,10 +332,8 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
             })
           }
           else {
-            // Keep Nuxt's unconditional type reference valid when no Database Definition exists.
             await removeGeneratedDatabaseTypes(root)
           }
-          // A Node build whose Databases all use D1 over HTTP runs the hosted runtime, and migrates on start like local SQLite.
           const nodeD1Http = runtime && runtimeProvider === "cloudflare" && !provider ? runtime : undefined
           const migrateOnStart = resolveMigrateOnStart(resolvedOptions)
           if (runtime && (runtimeProvider === "cloudflare" || runtimeProvider === "vercel")) {
@@ -366,19 +347,16 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           }
           const host = { hosting: nuxtOptions.nitro?.preset, nitro: config }
           const preset = resolveHostPreset(host)
-          // Without a preset here, a Nitro module checks the detected host before rendering the default plugin.
           const startHost = preset ? resolveHost(host) ?? preset : migrateOnStart?.explicit ? undefined : "node"
           const startDatabases = migrateOnStart ? selectMigrateOnStartDatabases(runtime, migrateOnStart, startHost) : []
           const localStartDatabases = migrateOnStart ? selectLocalStartDatabases(runtime, migrateOnStart, startHost) : []
           const migratesOnStart = startDatabases.length > 0 || localStartDatabases.length > 0
           if (!runtimeProvider) {
-            // Nuxt CLI clears buildDir after nitro:config, before compiling the generated runtime.
             const localRuntime = await installNitroLocalDatabaseRuntime(config, root, provisionRoot, resolve(root, ".vitehub"), runtimeOptions, serverDirs, d1, contributions, migratesOnStart ? runtime : undefined)
             if (migrateOnStart && migratesOnStart && localRuntime) await installNitroMigrateOnStart(config, root, localRuntime, migrateOnStart, startDatabases, { localDatabases: localStartDatabases })
             if (localRuntime && usesPostgres(localRuntime)) installNitroPostgresShutdown(config)
           }
           else if (nodeD1Http && migrateOnStart && migratesOnStart) await installNitroMigrateOnStart(config, root, nodeD1Http, migrateOnStart, startDatabases, { localDatabases: localStartDatabases })
-          // The D1 bindings whose migrations the build copies into the server output.
           const migratedBindings: string[] = []
           const migrationCopies: Array<{ source: string, target: string }> = []
           if (provider === "cloudflare" && runtime) {
@@ -492,7 +470,6 @@ async function installNitroLocalDatabaseRuntime(
   d1?: ResolvedDatabaseNuxtD1Options,
   contributions: CollectedDatabaseContributions = { definitions: [], tables: [], uses: [] },
   resolvedRuntime?: ResolvedDBViteConfig,
-  /** True for `nuxt dev`, where a Definition's `remote` switch applies. */
   dev = false,
 ) {
   const file = resolve(generatedRoot, generatedNitroLocalDatabaseRuntime)
@@ -530,13 +507,11 @@ async function installNitroLocalDatabaseRuntime(
 
   const definitionDefaults = serializeGeneratedRegistry(dev ? { ...runtime.definitionDefaults, dev: true } : runtime.definitionDefaults)
   if (dev) {
-    // Direct Definition imports need these defaults even when the app supplies its own registry.
     await writeFileIfChanged(defaultsFile, `export default ${definitionDefaults}\n`)
     ensureRecord(config, "alias")[databaseDefinitionDefaultsImport] ??= defaultsFile
   }
   if (customRegistry) return runtime
 
-  // Nitro dev keeps running when a Definition needs Nuxt auto-imports to load; collisions are then checked on literal keys.
   const tableNameOptions = {
     alias: isRecord(config.alias)
       ? Object.fromEntries(Object.entries(config.alias).filter((entry): entry is [string, string] => String(entry[1]) === entry[1]))
@@ -557,7 +532,6 @@ async function installNitroLocalDatabaseRuntime(
     assertDistinctLoadedSchemas(definition.name, parts)
   }
 
-  // Nuxt layers and contributed tables add tables to one database, so the runtime uses the merged schema.
   const contributedSchemas = runtime.definitions.map((definition, index) =>
     (runtime.tableContributionsByDatabase[definition.name] ?? []).flatMap((contribution, contributionIndex) =>
       loadedContributionsByDatabase.get(definition.name)?.has(contribution)
@@ -565,7 +539,6 @@ async function installNitroLocalDatabaseRuntime(
         : []))
   const layered = (definition: (typeof runtime.definitions)[number]) => definition.schemaSources.length > 1
   const merged = (index: number) => layered(runtime.definitions[index]!) || contributedSchemas[index]!.length > 0
-  // A Definition that jiti cannot load still runs: Nitro resolves its aliases and Nuxt auto-imports.
   const imports = runtime.definitions.flatMap((definition, index) => [
     `import definition_${index} from ${JSON.stringify(pathToFileURL(definition.handler).href)}`,
     ...layered(definition)
@@ -584,12 +557,12 @@ async function installNitroLocalDatabaseRuntime(
       : [`...definition_${index}.schema`]
     return [`const schema_${index} = { ${[...definitionSchemas, ...contributedSchemas[index]!.map(({ variable }) => `...${variable}`)].join(", ")} }`]
   })
-  // Each database gets the relations of its contributed tables and of each layer, so `db.query` follows them.
   const relations = runtime.definitions.map((definition, index) => `const relations_${index} = ${renderMergedRelations(
     definition.name,
     merged(index) ? `schema_${index}` : `definition_${index}.schema`,
     contributedSchemas[index]!.flatMap(({ contribution, relationsVariable }) => contribution.relations ? [relationsVariable] : []),
     layered(definition) ? definition.schemaSources.map((_, sourceIndex) => `schemaSource_${index}_${sourceIndex}`) : [`definition_${index}`],
+    contributedSchemas[index]!.map(({ variable }) => variable),
   )}`)
   const entries = runtime.definitions.map((definition, index) => [
     `  [${JSON.stringify(definition.name)}]: {`,
@@ -600,7 +573,6 @@ async function installNitroLocalDatabaseRuntime(
     `    schema: ${merged(index) ? `schema_${index}` : `definition_${index}.schema`},`,
     "  },",
   ].join("\n"))
-  // `ensureMigrations()` and the start plugin apply the migrations that this module ships.
   await writeFileIfChanged(migrationsFile, renderShippedMigrationsModule(runtime, resolveMigrateOnStart(options)))
   await writeFileIfChanged(file, renderDatabaseRuntimeModule({
     chunkParametersImport: pathToFileURL(resolve(databaseRuntimeDir, "chunk-parameters.js")).href,
@@ -643,7 +615,6 @@ function resolveNuxtContentModuleDependencies(options: DatabaseNuxtIntegrationOp
     ? undefined
     : resolveDatabaseNuxtD1Options(resolvedOptions, nuxtOptions)
   if (!d1) {
-    // Nuxt resolves every module dependency before it sets up a module, so Content gets this default in any module order.
     const content = resolveNuxtContentDatabaseForBuild(nuxtOptions, resolvedOptions, root, resolve(nuxtOptions.rootDir || process.cwd(), nuxtOptions.vite?.root ?? "."), serverDirs)
     return content ? { "@nuxt/content": { defaults: { database: structuredClone(content.database) } } } : {}
   }
@@ -658,11 +629,9 @@ function resolveNuxtContentModuleDependencies(options: DatabaseNuxtIntegrationOp
 }
 
 function usesDefinitionResources(options: ResolvedDatabaseNuxtIntegrationOptions, config: ResolvedDBViteConfig | undefined) {
-  // An inferred D1 driver does not declare an extra host resource beside discovered Definitions.
   return Boolean(config && (options.defaultD1 || options.binding === undefined && options.databaseId === undefined && options.databaseName === undefined))
 }
 
-/** `vite-hub/nuxt` passes the Database options from its `vitehub` key. A top-level Nuxt `database` key is not read. */
 function resolveDatabaseNuxtOptions(
   options: DatabaseNuxtIntegrationOptions,
   inlineOptions: DatabaseNuxtIntegrationOptions | undefined,
@@ -754,11 +723,6 @@ function mergeNuxtContentConfig(config: Record<string, unknown>, d1: ResolvedDat
   content.database = d1.contentDatabase
 }
 
-/**
- * Maps the default Database to Nuxt Content for a production build that sets no `content.database`. Development is
- * left alone, because Content then queries its local SQLite file. Cloudflare keeps Content's D1 rule: Content holds one
- * database client for the whole Worker, and a Worker cannot reuse a socket across requests.
- */
 function resolveNuxtContentDatabaseForBuild(
   nuxtOptions: NuxtLike["options"],
   options: ResolvedDatabaseNuxtIntegrationOptions,
@@ -768,14 +732,12 @@ function resolveNuxtContentDatabaseForBuild(
 ) {
   if (nuxtOptions.dev || !hasNuxtContentModule(nuxtOptions.modules)) return
   if (resolveHost({ nitro: nuxtOptions.nitro }) === "cloudflare") return
-  // Nuxt merges tuple options separately from dependency defaults in nuxt.options.content.
   if (nuxtOptions.modules?.some(module => Array.isArray(module)
     && module[0] === "@nuxt/content"
     && isRecord(module[1])
     && module[1].database !== undefined)) return
   const content = resolveNuxtContentDatabase(resolveDBViteConfig(options, root, { provisionRoot, serverDirs }))
   const configured = isRecord(nuxtOptions.content) ? nuxtOptions.content.database : undefined
-  // The module dependency default may already have set this same value.
   if (configured !== undefined && JSON.stringify(configured) !== JSON.stringify(content?.database)) return
   return content
 }
@@ -824,7 +786,6 @@ function resolveNitroHostingProvider(config: Record<string, unknown>, nuxtOption
   return host === "node" ? undefined : host
 }
 
-// Nitro resolves the preset, with host autodetection, after this hook. A Nitro module sees the final host.
 function installNitroDrizzlePostgresHostCheck(config: Record<string, unknown>, runtime: ResolvedDBViteConfig) {
   if (!drizzlePostgresDatabases(runtime).length) return
   const modules = Array.isArray(config.modules) ? [...config.modules] : []
@@ -860,7 +821,6 @@ function installNitroVercelDatabase(config: Record<string, unknown>, root: strin
 async function installNitroCloudflareEnvBridge(config: Record<string, unknown>, root: string) {
   const file = resolve(root, generatedNitroDatabaseMiddleware)
   const kit = createNitroServerKit(config)
-  // `/**` runs the middleware for every request. Nuxt 4.7 warns (B9002) about middleware without a route.
   kit.addHandler({ handler: file, middleware: true, route: "/**" }, "start")
   config.handlers = kit.config.handlers
   const rollupConfig = isRecord(config.rollupConfig) ? { ...config.rollupConfig } : {}
@@ -886,11 +846,7 @@ async function installNitroCloudflareEnvBridge(config: Record<string, unknown>, 
   ].join("\n"))
 }
 
-/** Each request's database calls go on its evlog wide event (`database`), on every host and in `nuxt dev`. */
 async function installNitroRequestStats(config: Record<string, unknown>, root: string, provider?: string) {
-  // Nitro's hook receives the resolved options object without Nuxt's preset. Use
-  // the provider resolved before the hook so incidental Cloudflare config on
-  // another preset cannot enable Cloudflare-only compatibility flags.
   if (provider === "cloudflare") {
     const cloudflare = ensureRecord(config, "cloudflare")
     const wrangler = ensureRecord(cloudflare, "wrangler")
@@ -910,10 +866,6 @@ async function installNitroRequestStats(config: Record<string, unknown>, root: s
   ].join("\n"))
 }
 
-/**
- * Applies pending migrations when the Node server or `nuxt dev` starts. `@vite-hub/database/runtime/registry` is the
- * local runtime alias here. `generatedRoot` is the folder of the shipped migrations module.
- */
 async function installNitroMigrateOnStart(config: Record<string, unknown>, root: string, runtime: ResolvedDBViteConfig, settings: MigrateOnStartSettings, databases: string[], { dev = false, generatedRoot = resolve(root, ".vitehub"), localDatabases }: { dev?: boolean, generatedRoot?: string, localDatabases?: string[] } = {}) {
   const file = resolve(root, migrateOnStartPluginFile)
   const renderPlugin = () => renderMigrateOnStartPlugin(runtime, {
@@ -933,7 +885,6 @@ async function installNitroMigrateOnStart(config: Record<string, unknown>, root:
     config.plugins = kit.config.plugins
     return
   }
-  // Nitro resolves the preset, with its host detection, before it runs modules. The default migrates only on Node.
   const modules = Array.isArray(config.modules) ? [...config.modules] : []
   modules.push(async (nitro: { options: { plugins?: string[], preset?: string } }) => {
     if (resolveHost({ nitro: nitro.options }) !== "node") return
@@ -957,14 +908,12 @@ function installNitroPostgresShutdown(config: Record<string, unknown>) {
   config.modules = modules
 }
 
-/** Puts the D1 migrations before the Cloudflare deploy command. Nitro checks the host when it builds. */
 function installNitroMigrateOnDeploy(config: Record<string, unknown>, target: { bindings: string[], config: ResolvedDBViteConfig | undefined }) {
   const modules = Array.isArray(config.modules) ? [...config.modules] : []
   modules.push((nitro: MigrateOnDeployNitro) => installMigrateOnDeploy(nitro, () => target))
   config.modules = modules
 }
 
-/** Tells `@vite-hub/bundle` which packages this build never runs at server startup. */
 function installNitroBundleStartupRule(config: Record<string, unknown>, runtime: ResolvedDBViteConfig) {
   const modules = Array.isArray(config.modules) ? [...config.modules] : []
   modules.push((nitro: {

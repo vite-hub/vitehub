@@ -59,7 +59,6 @@ export const WorkspaceStatus = defineComponent({
           h("span", { "aria-hidden": "true" }, `Ln ${props.cursor.line}, Col ${props.cursor.column}`),
           h("span", { class: "vh-ws-sr-only" }, `Line ${props.cursor.line}, column ${props.cursor.column}`),
         ]),
-        // In a narrow pane these two shorten. The title keeps their full text.
         h("span", { title: language }, language),
         h("span", { title: indent }, indent),
         slots.default ? [h("span", { class: "vh-ws-status-spacer" }), slots.default()] : undefined,

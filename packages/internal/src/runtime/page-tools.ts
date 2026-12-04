@@ -20,6 +20,8 @@ export interface ViteHubPageToolVisitor {
  * the server starts, then calls `installViteHubPageTools(nitroApp)`.
  */
 export interface ViteHubPageTool extends ViteHubPageToolInfo {
+  /** Script URL, read only when the session includes this tool. A getter can use runtime bindings. */
+  script: string
   /**
    * Whether this visitor may use the tool. The session route calls it, and the loader imports only the scripts of
    * allowed tools. It does not replace the access checks of the tool's own API, which must check each call again.
@@ -47,11 +49,9 @@ interface PageToolsState {
   apps: WeakMap<object, object>
   installed: WeakSet<object>
   bases: WeakMap<object, string>
-  // Optional: a copy of this module from an older release may have made the slot without it.
   origins?: WeakMap<object, readonly string[] | (() => readonly string[])>
   grants?: Map<string, ViteHubPageGrant>
   siteVisitor?: ViteHubSiteVisitorReader
-  // Optional: a copy of this module from an older release may have made the slot without it.
   accounts?: WeakMap<object, ViteHubPageAccountReader>
   sessionHandoffs?: WeakSet<object>
 }
@@ -92,16 +92,16 @@ export function registerViteHubPageAccount(nitroApp: unknown, read: ViteHubPageA
   accounts.set(nitroApp, read)
 }
 
-/** The account of a visitor, or `undefined` without a reader, without a session, or when the reader fails. */
-async function readAccount(nitroApp: object, request: Request): Promise<ViteHubPageAccount | undefined> {
+async function readAccount(nitroApp: object, request: Request): Promise<{ account?: ViteHubPageAccount, failed?: true }> {
   const read = state().accounts?.get(nitroApp)
-  if (!read) return undefined
+  if (!read) return {}
   try {
-    return readViteHubPageAccount(await read({ request }))
+    const account = readViteHubPageAccount(await read({ request }))
+    return account ? { account } : {}
   }
   catch (error) {
     console.error("[vitehub] The page tools could not read the signed-in person. The pill shows no account for this request.", error)
-    return undefined
+    return { failed: true }
   }
 }
 
@@ -164,18 +164,15 @@ export function viteHubSiteVisitorReader(): ViteHubSiteVisitorReader | undefined
   return state().siteVisitor
 }
 
-/** Whether the app serves its page tools on the origin of the request. Every origin counts for an app without `origins`. */
 function servesOrigin(nitroApp: object, request: Request): boolean {
   const origins = state().origins?.get(nitroApp) ?? []
   return matchesPublicOrigin(request, typeof origins === "function" ? origins() : origins)
 }
 
-/** The path of a URL below the app base. A path outside the base stays as it is. */
 function pathBelow(base: string, pathname: string): string {
   return base && (pathname === base || pathname.startsWith(`${base}/`)) ? pathname.slice(base.length) || "/" : pathname
 }
 
-/** Whether a URL is an app page that can get the page tools: inside the app base, and not under `/_vitehub` or `/api`. */
 function isPagePath(url: URL, base: string): boolean {
   if (base && url.pathname !== base && !url.pathname.startsWith(`${base}/`)) return false
   const path = pathBelow(base, url.pathname)
@@ -193,14 +190,9 @@ export function hasViteHubPageToolsHint(request: Request, base = ""): boolean {
   return isPagePath(url, viteHubBasePath(base)) && viteHubPageToolsWanted(url.search, request.headers.get("cookie") ?? "")
 }
 
-/**
- * What ViteHub adds to the page of this request: the loader for a request with the hint, the bootstrap for any other
- * page, or nothing when no tool is registered or the path is not a page.
- */
 function pageAddition(nitroApp: object, request: Request, base: string): "loader" | "bootstrap" | undefined {
   const url = new URL(request.url)
   if ((state().tools.get(nitroApp)?.size ?? 0) === 0 || !isPagePath(url, base)) return undefined
-  // The prerenderer asks on a made-up origin. A host serves the prerendered page on the public origin.
   if (!request.headers.has("x-nitro-prerender") && !servesOrigin(nitroApp, request)) return undefined
   return viteHubPageToolsWanted(url.search, request.headers.get("cookie") ?? "") ? "loader" : "bootstrap"
 }
@@ -209,9 +201,12 @@ function loaderTag(base: string, nonce?: string): string {
   return `<script type="module" src="${base}${viteHubPageToolsLoader}"${nonce ? ` nonce="${nonce}"` : ""} ${viteHubPageToolsMarker}></script>`
 }
 
-function sessionResponse(value: ViteHubPageSession | { error: { code: string, why: string } }, init: { status?: number, cookie?: string } = {}): Response {
+const sessionCompleteHeader = "x-vitehub-page-session"
+
+function sessionResponse(value: ViteHubPageSession | { error: { code: string, why: string } }, init: { status?: number, cookie?: string, complete?: boolean } = {}): Response {
   const headers = new Headers({ "cache-control": "private, no-store", "content-type": "application/json; charset=utf-8" })
   if (init.cookie) headers.append("set-cookie", init.cookie)
+  if (init.complete) headers.set(sessionCompleteHeader, "complete")
   return new Response(JSON.stringify(value), { headers, status: init.status ?? 200 })
 }
 
@@ -221,7 +216,8 @@ function sessionResponse(value: ViteHubPageSession | { error: { code: string, wh
  * each tool `script` path gets it. When at least one tool is allowed, the answer also has the `account` of a signed-in
  * visitor, from the reader of `registerViteHubPageAccount()`. An anonymous visitor never gets one. It sets the hint cookie to `1` when at least one tool is allowed, and to `0` when
  * none is, so a signed-in person without access does not ask again on each page. A tool whose check throws is not
- * allowed. Requests from other sites get 403 and run no check. An origin that the app does not serve its page tools on
+ * allowed. The answer has `x-vitehub-page-session: complete` when every check and the account reader answered without
+ * throwing, so a denied tool or a missing account is the decision for this visitor and not a failure. Requests from other sites get 403 and run no check. An origin that the app does not serve its page tools on
  * gets 404.
  */
 export async function respondViteHubPageSession(nitroApp: object, request: Request): Promise<Response> {
@@ -242,18 +238,20 @@ export async function respondViteHubPageSession(nitroApp: object, request: Reque
     }
     catch (error) {
       console.error(`[vitehub] The visitor check of the page tool "${tool.id}" failed. The tool stays off for this request.`, error)
-      return false
+      return null
     }
   }))
   const pathname = new URL(request.url).pathname
   const at = pathname.lastIndexOf(viteHubPageSessionPath)
   const base = at > 0 ? pathname.slice(0, at) : ""
-  const tools = registered
-    .flatMap(({ allowed: _allowed, grants: _grants, ...tool }, index) => checks[index] === true || checks[index] === "lazy"
-      ? [{ ...tool, ...(checks[index] === "lazy" ? { lazy: true } : {}), script: withViteHubBase(base, tool.script) }]
-      : [])
-  const account = tools.length > 0 ? await readAccount(nitroApp, request) : undefined
-  return sessionResponse(account ? { tools, account } : { tools }, { cookie: viteHubPageToolsHintCookie(tools.length > 0) })
+  const tools = registered.flatMap((registeredTool, index) => {
+    const check = checks[index]
+    if (check !== true && check !== "lazy") return []
+    const { allowed: _allowed, grants: _grants, ...tool } = registeredTool
+    return [{ ...tool, ...(check === "lazy" ? { lazy: true } : {}), script: withViteHubBase(base, tool.script) }]
+  })
+  const { account, failed } = tools.length > 0 ? await readAccount(nitroApp, request) : {}
+  return sessionResponse(account ? { tools, account } : { tools }, { cookie: viteHubPageToolsHintCookie(tools.length > 0), complete: !failed && !checks.includes(null) })
 }
 
 /**
@@ -367,12 +365,7 @@ function sessionRequestFor(request: Request, base: string): Request | undefined 
   return inner
 }
 
-function wholeSession(nitroApp: object, session: ViteHubPageSession): boolean {
-  const registered = state().tools.get(nitroApp)?.size ?? 0
-  return registered > 0 && session.tools.length === registered && (!state().accounts?.get(nitroApp) || session.account !== undefined)
-}
-
-function startHandoff(nitroApp: object, send: (request: Request) => Promise<unknown>, request: Request, base: string): PendingHandoff | undefined {
+function startHandoff(send: (request: Request) => Promise<unknown>, request: Request, base: string): PendingHandoff | undefined {
   const inner = sessionRequestFor(request, base)
   if (!inner) return undefined
   const pending: PendingHandoff = {}
@@ -381,23 +374,16 @@ function startHandoff(nitroApp: object, send: (request: Request) => Promise<unkn
   void (async () => {
     try {
       const response = await send(inner)
-      if (!(response instanceof Response) || response.status !== 200) return
+      if (!(response instanceof Response) || response.status !== 200 || response.headers.get(sessionCompleteHeader) !== "complete") return
       const session = readViteHubPageSession(await response.json())
       const open = new URL(inner.url).searchParams.get("open")
-      if (wholeSession(nitroApp, session)) pending.current = { route, page, ...(open ? { open } : {}), session }
+      if (session.tools.length > 0) pending.current = { route, page, ...(open ? { open } : {}), session }
     }
     catch {}
   })()
   return pending
 }
 
-/**
- * Inserts the page tools bootstrap, `viteHubPageToolsInlineScript()`, before `</body>` of an HTML page for a request
- * without the hint, with the response policy's nonce when present. The bootstrap is the same for every visitor, so the
- * page keeps its cache policy. Body validators are removed because they describe the upstream HTML. A page that
- * already has a page tools script, such as a prerendered page, gets no second one. Other responses return unchanged,
- * including compressed HTML and pages without an explicit UTF-8 charset.
- */
 function injectPageToolsBootstrap(response: Response, base = "", policyHeaders?: Headers): Response {
   return transformPage(response, () => viteHubPageToolsInlineScript(base, scriptNonce(policyHeaders ?? response.headers)), false)
 }
@@ -412,7 +398,6 @@ export function injectViteHubPageScript(response: Response, script: (nonce: stri
   return transformPage(response, () => script(scriptNonce(policyHeaders ?? response.headers)), false)
 }
 
-// These describe the upstream body, not the HTML after adding or updating a page tools script.
 const pageBodyHeaders = ["content-length", "etag", "last-modified"]
 const pageConditions = ["if-none-match", "if-modified-since"]
 
@@ -420,15 +405,11 @@ function hasPageConditions(request: Request): boolean {
   return pageConditions.some(name => request.headers.has(name))
 }
 
-/** Whether a request is a page navigation with validators, which must reach the app without them. */
 function revalidatesPage(request: Request): boolean {
   if (request.method !== "GET" && request.method !== "HEAD") return false
-  // Browser navigations explicitly accept HTML. Resource requests with other or wildcard Accept values must
-  // retain their validators: their paths alone cannot tell us whether the response will be transformed.
   return acceptsHtml(request) && hasPageConditions(request)
 }
 
-/** The headers of the Node.js request that srvx keeps under `runtime.node.req`, when there is one. */
 function nodeRequestHeaders(request: Request): Record<string, unknown> | undefined {
   const runtime: unknown = Reflect.get(request, "runtime")
   if (typeof runtime !== "object" || runtime === null) return undefined
@@ -443,16 +424,12 @@ function nodeRequestHeaders(request: Request): Record<string, unknown> | undefin
 
 function withoutPageConditions(request: Request): Request {
   try {
-    // In place: on Node.js, srvx passes its own request class, which `new Request()` cannot copy, and which carries
-    // fields that a copy would lose, such as `ip` and `waitUntil`.
     for (const name of pageConditions) request.headers.delete(name)
-    // srvx keeps a separate header store on the Node request, and Nitro's Node-format routes read that one.
     const nodeHeaders = nodeRequestHeaders(request)
     if (nodeHeaders) for (const name of pageConditions) delete nodeHeaders[name]
     return request
   }
   catch {
-    // The headers of an incoming request on Cloudflare Workers cannot change, and that request is a native one.
     const headers = new Headers(request.headers)
     for (const name of pageConditions) headers.delete(name)
     return new Request(request, { headers })
@@ -463,19 +440,16 @@ function htmlCharset(type: string): string | undefined {
   return /;\s*charset\s*=\s*"?([^";]*)/i.exec(type)?.[1]?.trim()
 }
 
-/** Whether a response is an HTML page that can get a page tools script. It reads the status and type, not the body. */
 function isHtmlPage(response: Response): boolean {
   return response.status === 200 && (response.headers.get("content-type") ?? "").toLowerCase().startsWith("text/html")
 }
 
 function transformPage(response: Response, tag: () => string, personal: boolean, late?: (nonce: string | undefined) => string): Response {
-  // On Node.js, reading `body` makes srvx build a web Response and stream it, so the checks that need no body go first.
   if (!isHtmlPage(response) || !response.body) return response
   const type = response.headers.get("content-type") ?? ""
   const encoding = response.headers.get("content-encoding")
   if (encoding && encoding.toLowerCase() !== "identity") return response
   const charset = htmlCharset(type)
-  // A missing HTTP charset can select a legacy encoding through HTML metadata or browser fallback sniffing.
   if (!/^utf-?8$/i.test(charset ?? "")) return response
   const headers = new Headers(response.headers)
   for (const name of pageBodyHeaders) headers.delete(name)
@@ -509,7 +483,8 @@ export interface ViteHubPageToolsInstallOptions {
  * the request inward, such as the `security` policy of `vite-hub` on Node.js.
  *
  * With `sessionHandoff` enabled, it asks the session route beside the render for a navigation with credentials and puts a
- * whole answer (every tool allowed, the account when the app reads one) in the page. A page that a shared cache may
+ * complete answer with at least one tool in the page: every visitor check and the account reader answered without
+ * throwing, so the tools and the account that it leaves out are the decision for this visitor. A page that a shared cache may
  * store gets none: its headers say so (`public`, `s-maxage`, `Surrogate-Control`, any `*CDN-Cache-Control`), or the
  * route rules that Nitro set on `request.context` have `isr`, `swr`, `cache` or `prerender`, which some presets turn
  * into CDN headers after this point. A request without Nitro's `context.nitro`, such as a copy that another wrapper
@@ -528,7 +503,6 @@ export function installViteHubPageTools(nitroApp: unknown, options: ViteHubPageT
   if (installed.has(nitroApp)) return
   installed.add(nitroApp)
 
-  // The hook gets the `event.req` that the routes get, even when an inner wrapper of `fetch` copied the request.
   const hooks: unknown = Reflect.get(nitroApp, "hooks")
   const hook: unknown = hooks && typeof hooks === "object" ? Reflect.get(hooks, "hook") : undefined
   if (hook instanceof Function) {
@@ -541,18 +515,14 @@ export function installViteHubPageTools(nitroApp: unknown, options: ViteHubPageT
   if (fetch instanceof Function) {
     Reflect.set(nitroApp, "fetch", async (request: Request, ...rest: unknown[]) => {
       const base = state().bases.get(nitroApp) ?? ""
-      // An upstream 304 on a document request could reuse a page cached before this bootstrap was deployed, so a
-      // request with validators is checked before the app answers. Any other request is checked only when the app
-      // answers with an HTML page, so JSON and other responses skip parsing the request URL.
       const conditional = request instanceof Request && hasPageConditions(request)
       const handing = state().sessionHandoffs?.has(nitroApp) === true && request instanceof Request && mayHandOffSession(request)
       const early = conditional || handing ? pageAddition(nitroApp, request, base) : undefined
-      const pending = handing && early === "loader" ? startHandoff(nitroApp, async (inner: Request): Promise<unknown> => {
+      const pending = handing && early === "loader" ? startHandoff(async (inner: Request): Promise<unknown> => {
         state().apps.set(inner, nitroApp)
         return await Reflect.apply(fetch, nitroApp, [inner])
       }, request, base) : undefined
       if (early && revalidatesPage(request)) request = withoutPageConditions(request)
-      // Nitro 3 preserves the Web request as event.req. Each request carries its own app binding.
       if (request instanceof Request) state().apps.set(request, nitroApp)
       const response: unknown = await Reflect.apply(fetch, nitroApp, [request, ...rest])
       if (!(response instanceof Response) || !(request instanceof Request) || !isHtmlPage(response)) return response

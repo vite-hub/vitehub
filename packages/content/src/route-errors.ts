@@ -2,11 +2,6 @@ import { AsyncLocalStorage } from "node:async_hooks"
 
 import type { Logger } from "comark-content"
 
-/**
- * Comark Content's handler answers every thrown error with 500 `internal_error` and only its message, so a coded
- * ViteHub error, such as a GitHub Workspace store without a token, loses its code and fix. Comark still logs the error
- * with the `api` tag, so the logger keeps it for the request that is running.
- */
 const routeFailures = new AsyncLocalStorage<{ error?: Error }>()
 
 function consoleLogger(): Logger {

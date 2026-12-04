@@ -1852,6 +1852,9 @@ importers:
       diff:
         specifier: catalog:runtime
         version: 9.0.0
+      exsolve:
+        specifier: catalog:unjs
+        version: 1.2.0
       jiti:
         specifier: catalog:unjs
         version: 2.7.0
@@ -3488,6 +3491,9 @@ importers:
       '@vite-hub/internal':
         specifier: workspace:*
         version: link:../internal
+      fast-check:
+        specifier: catalog:tooling
+        version: 4.11.0
       postgres:
         specifier: catalog:database
         version: 3.4.9
@@ -3862,6 +3868,9 @@ importers:
       esbuild:
         specifier: catalog:tooling
         version: 0.28.2
+      fast-check:
+        specifier: catalog:tooling
+        version: 4.11.0
       nitro:
         specifier: catalog:unjs
         version: 3.0.261103-rc(patch_hash=d4b68e995415b9e1f6cd2417efc51521b82bc47e4e28b9ec1387c18c11cbf11a)
@@ -4021,6 +4030,9 @@ importers:
       drizzle-orm:
         specifier: catalog:database
         version: 1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.1.5)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.5.0(typescript@6.0.3))(zod@4.6.7)
+      fast-check:
+        specifier: catalog:tooling
+        version: 4.11.0
       happy-dom:
         specifier: 21.0.4
         version: 21.0.4
@@ -4494,9 +4506,6 @@ importers:
       '@vite-hub/cms':
         specifier: workspace:*
         version: link:../cms
-      '@vite-hub/codemods':
-        specifier: workspace:*
-        version: link:../codemods
       '@vite-hub/comments':
         specifier: workspace:*
         version: link:../comments
@@ -4836,6 +4845,9 @@ importers:
       '@vite-hub/internal':
         specifier: workspace:*
         version: link:../internal
+      fast-check:
+        specifier: catalog:tooling
+        version: 4.11.0
       publint:
         specifier: catalog:tooling
         version: 0.3.25
@@ -5307,9 +5319,6 @@ importers:
       evlog:
         specifier: ^2.37.1
         version: 2.37.1(6cb407194e1fca6b45678be2403856f4)
-      h3:
-        specifier: ^2.0.8
-        version: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
       nitro:
         specifier: ^3.0.261103-rc
         version: 3.0.261103-rc(patch_hash=d4b68e995415b9e1f6cd2417efc51521b82bc47e4e28b9ec1387c18c11cbf11a)
@@ -5422,9 +5431,6 @@ importers:
       drizzle-orm:
         specifier: 1.0.0-rc.6
         version: 1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.1.5)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.5.0(typescript@6.0.3))(zod@4.6.7)
-      h3:
-        specifier: ^2.0.8
-        version: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
       nitro:
         specifier: ^3.0.261103-rc
         version: 3.0.261103-rc(patch_hash=d4b68e995415b9e1f6cd2417efc51521b82bc47e4e28b9ec1387c18c11cbf11a)

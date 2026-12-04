@@ -86,7 +86,6 @@ describe("Netlify provider deployment output", () => {
 
     const outfile = join(rootDir, ".netlify", "v1", "functions", "vitehub-agent.mjs")
     const generated = await readFile(outfile, "utf8")
-    // The bundle keeps its `config` function, so the config export goes through an export list, which Netlify reads.
     expect(generated).toContain("const vitehubNetlifyFunctionConfig2 = {")
     expect(generated).toContain("export { vitehubNetlifyFunctionConfig2 as config }")
 

@@ -63,7 +63,6 @@ describe("seo()", () => {
         expect.objectContaining({ path: ["image"], message: expect.stringContaining("absolute URL") }),
       ],
     })
-    // Long values are guidance, not errors.
     expect(await validate(field, { title: "x".repeat(200) })).toEqual({ value: { title: "x".repeat(200) } })
   })
 
@@ -102,7 +101,6 @@ describe("seo()", () => {
         },
       },
     })
-    // Stored SEO round-trips through YAML frontmatter as a nested block.
     const saved = await posts.save("hello", { data: { title: "Hello", seo: { title: "Hello, SEO", image: { pathname: "og/hello.png", contentType: "image/png" } } } })
     expect(saved.data.seo).toEqual({ title: "Hello, SEO", image: { pathname: "og/hello.png", contentType: "image/png" } })
     expect((await posts.raw("hello", { ref: "draft" }))?.text).toBe("---\ntitle: Hello\nseo:\n  title: Hello, SEO\n  image:\n    pathname: og/hello.png\n    contentType: image/png\n---\n")
@@ -134,7 +132,6 @@ describe("document urls", () => {
     expect(await content.collection("notes").save("a", { data: { title: "A" } })).not.toHaveProperty("url")
     expect((await content.collection("posts").list({ ref: "draft" })).items.map(item => item.url)).toEqual(["/blog/news/2026/hello%20world", null])
     expect(content.collections().map(collection => [collection.name, collection.routable])).toEqual([["posts", true], ["pages", true], ["home", true], ["notes", false]])
-    // The Console editor gets the URL for canonical placeholders and previews.
     const actions = createContentConsoleActions({ default: { ...content, can: async () => true } })
     expect(await actions.get({ collection: "home", id: "home" }, { user: null })).toMatchObject({ url: "/" })
     expect(await actions.get({ collection: "notes", id: "a" }, { user: null })).not.toHaveProperty("url")
@@ -180,7 +177,6 @@ describe("contentHead()", () => {
     expect(head.link).toEqual([{ rel: "canonical", href: "https://vitehub.dev/original" }])
     expect(head.script?.[0]?.innerHTML).not.toContain("</script>")
     expect(JSON.parse(head.script![0]!.innerHTML)).toMatchObject({ "@type": "WebPage", name: "</script><script>alert(1)</script>", url: "https://vitehub.dev/original" })
-    // Without a document title, the site title is used as is.
     expect(contentHead(null, { site, defaults }).title).toBe("ViteHub")
     expect(contentHead({ data: { title: "Docs" } }, { titleTemplate: null }).title).toBe("Docs")
     expect(contentHead({ data: { seo: { image: { pathname: "x.png" } } } }, { resolveImage: value => `https://cdn.test/${(value as { pathname: string }).pathname}` }).meta).toContainEqual({ property: "og:image", content: "https://cdn.test/x.png" })
@@ -190,26 +186,22 @@ describe("contentHead()", () => {
     const blobImage = { data: { seo: { image: { pathname: "og/a b.png" } } } }
     const ogImage = (options: Parameters<typeof contentHead>[1] = {}) => contentHead(blobImage, options).meta.find(tag => tag.property === "og:image")?.content
     cleanup.push(() => setServedBlobRoute(undefined))
-    // Without a loaded Blob config, as in the browser, a Blob reference has no URL to guess.
     setServedBlobRoute(undefined)
     expect(ogImage()).toBeUndefined()
     setServedBlobRoute({ route: "/_vitehub/blob", store: "default" })
     expect(ogImage({ site })).toBe("https://vitehub.dev/_vitehub/blob/og/a%20b.png")
     setServedBlobRoute({ route: "/assets/", store: "default", publicBaseUrl: "https://cdn.vitehub.dev/" })
     expect(ogImage()).toBe("https://cdn.vitehub.dev/assets/og/a%20b.png")
-    // `blob.serve` serves one store; references of the `default` store have no URL when another one is served.
     setServedBlobRoute({ route: "/media", store: "media" })
     expect(ogImage()).toBeUndefined()
   })
 
   it("finds the seo() field by its marker and names the page with the title field", async () => {
     const post = { data: { headline: "Launch", meta: { title: "Launch day", description: "Everything that shipped." } } }
-    // Without the collection, a field not named `seo` is not SEO.
     expect(contentHead(post).title).toBeUndefined()
     const collection = { seo: "meta", titleField: "headline" }
     expect(contentHead(post, { collection })).toMatchObject({ title: "Launch day", meta: expect.arrayContaining([{ name: "description", content: "Everything that shipped." }]) })
     expect(contentHead({ data: { headline: "Launch" } }, { collection }).title).toBe("Launch")
-    // The JSON form of a collection, such as one sent to the browser, carries the marker in its schema.
     const workspace = await historyWorkspace()
     const content = defineContent({ workspace, collections: { posts: documents({ path: "posts/*.md", titleField: "headline", fields: { headline: z.string(), meta: seo() } }) }, logger: false })
     cleanup.push(() => content.dispose())
@@ -217,7 +209,6 @@ describe("contentHead()", () => {
     expect(posts).toMatchObject({ seo: "meta", titleField: "headline" })
     expect(contentHead(post, { collection: posts }).title).toBe("Launch day")
     expect(contentHead(post, { collection: JSON.parse(JSON.stringify({ schema: posts.schema })) }).title).toBe("Launch day")
-    // `field` still names the field outright.
     expect(contentHead({ data: { social: { title: "Social" } } }, { collection, field: "social" }).title).toBe("Social")
   })
 
@@ -228,7 +219,6 @@ describe("contentHead()", () => {
     expect(contentHead({ url: "/", data: {} }, { site, markdown: true }).link).toContainEqual({ ...markdown, href: "https://vitehub.dev/index.md" })
     expect(contentHead(post, { site, markdown: { prefix: "/raw" } }).link).toContainEqual({ ...markdown, href: "https://vitehub.dev/raw/blog/hello.md" })
     expect(contentHead(post, { markdown: true }).link).toContainEqual({ ...markdown, href: "/blog/hello.md" })
-    // A document without a URL has no copy, and the link is opt-in.
     expect(contentHead({ data: { title: "Hello" } }, { site, markdown: true }).link).not.toContainEqual(expect.objectContaining({ type: "text/markdown" }))
     expect(contentHead(post, { site }).link).not.toContainEqual(expect.objectContaining({ type: "text/markdown" }))
   })
@@ -330,12 +320,10 @@ describe("sitemap and robots", { timeout: 30_000 }, () => {
     )
     expect(await content.markdown("/blog/headed.md")).toBe("# Own heading\n\nText.\n")
     expect(await content.markdown("/index.md")).toBe("# Home\n")
-    // Unpublished documents, JSON documents, and paths without .md have no copy.
     expect(await content.markdown("/blog/<draft&>.md")).toBeNull()
     expect(await content.markdown("/blog/missing.md")).toBeNull()
     expect(await content.markdown("/blog/guide")).toBeNull()
 
-    // Middleware: it answers .md copies and passes every other request through.
     const app = new H3().use(defineContentMarkdownHandler(content)).all("/**", () => "page")
     const copy = await app.request("https://example.com/blog/guide.md")
     expect(copy.headers.get("content-type")).toBe("text/markdown; charset=utf-8")
@@ -447,7 +435,6 @@ describe("sitemap and robots", { timeout: 30_000 }, () => {
     expect(await (await markdown.request("/blog/hello.md")).text()).toBe("page")
     expect(() => defineContent({ source: { async items() { return [] } }, seo: { markdown: "yes" as unknown as boolean } })).toThrow(/markdown must be true, false, or \{ prefix/)
     expect(() => defineContent({ source: { async items() { return [] } }, seo: { site: "example.com" } })).toThrow(/absolute http\(s\) URL/)
-    // Disallowed paths start with /.
     expect(() => defineContent({ source: { async items() { return [] } }, seo: { robots: { disallow: ["admin"] } } })).toThrow(/disallow/)
   })
 })

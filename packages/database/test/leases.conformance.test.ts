@@ -200,7 +200,7 @@ async function check(backend: Backend, commands: Command[]): Promise<void> {
         const previous = lease.expiresAt
         expect(ok(await lease.renew({ ttl: step.ttl }))).toBe(expected)
         if (expected) {
-          row!.expiresAt = clock.now + step.ttl * 1000
+          row!.expiresAt = Math.max(row!.expiresAt, clock.now + step.ttl * 1000)
           expect(lease.expiresAt.getTime()).toBe(row!.expiresAt)
           crashedAt.delete(lease.id)
           beliefs.set(slot(step.holder, step.key), lease)

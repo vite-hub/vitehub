@@ -34,7 +34,6 @@ function statementSql(statement: unknown): string {
   return statement !== null && typeof statement === "object" && "sql" in statement && typeof statement.sql === "string" ? statement.sql : ""
 }
 
-/** Records the SQL and arguments that the store sends through the client and its transactions. */
 function recordingClient(client: Client, protocol = client.protocol) {
   const statements: unknown[] = []
   const record = (statement: unknown) => {
@@ -138,7 +137,6 @@ describe("SQLite invocation journal", () => {
   it("lists only invocations updated since a timestamp, in sequence order across pages", async () => {
     const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
     const statuses = ["pending", "running", "completed", "failed", "cancelled"] as const
-    // updatedAt runs out of sequence order: a long run keeps an old sequence and gets a new updatedAt.
     for (let index = 0; index < 250; index++) {
       await store.create(invocation(`run-${index}`, { status: statuses[index % statuses.length], updatedAt: at((index * 7919) % 250) }))
     }
@@ -236,7 +234,6 @@ describe("SQLite invocation journal", () => {
     }
     const recordMode = "INSERT INTO schema_modes SELECT synchronous FROM pragma_synchronous"
     const onBorrowedConnection = async <T>(operation: () => Promise<T>) => {
-      // Hold the idle connection so schema creation must borrow another one. Reset that connection to its default.
       const held = await client.transaction("read")
       try {
         await client.execute("PRAGMA synchronous = FULL")
@@ -259,7 +256,6 @@ describe("SQLite invocation journal", () => {
         }
         if (property === "executeMultiple") {
           return async (sql: string) => await onBorrowedConnection(async () => {
-            // Read the effective setting in the same call and on the same connection as the schema statement.
             await target.executeMultiple(`${sql}; ${recordMode}`)
           })
         }
@@ -312,7 +308,6 @@ describe("SQLite invocation journal", () => {
       recording.statements.length = 0
       await store.update("run", { observation: step(sequence), timestamp: at(sequence) })
       const writes = recording.statements.filter(statement => /^\s*(UPDATE|INSERT|DELETE)/.test(statementSql(statement)))
-      // One record row update and one observation row insert. Search text is rebuilt on demand.
       expect(writes.map(statement => statementSql(statement).split(" SET ")[0]!.split(" VALUES ")[0]!.trim())).toEqual([
         "UPDATE vitehub_agent_invocations",
         "INSERT INTO vitehub_agent_invocations_observations (invocation_sequence, observation)",
@@ -320,7 +315,6 @@ describe("SQLite invocation journal", () => {
       expect(statementSql(writes[0])).not.toContain("search = ?")
       writtenPerUpdate.push(writes.reduce<number>((bytes, statement) => bytes + JSON.stringify(statement).length, 0))
     }
-    // The 40th append writes about as much as the first, not 40 times more.
     expect(Math.max(...writtenPerUpdate)).toBeLessThan(writtenPerUpdate[0]! * 1.5)
     const row = (await client.execute("SELECT length(record) AS size, json_array_length(record, '$.observations') AS count FROM vitehub_agent_invocations WHERE id = 'run'")).rows[0]
     expect(row?.count).toBe(0)
@@ -336,7 +330,6 @@ describe("SQLite invocation journal", () => {
     await store.create(invocation("run", { observations: [step(1)] }))
     for (let sequence = 2; sequence <= 5; sequence++) await store.update("run", { observation: step(sequence), timestamp: at(sequence) })
     await store.update("run", { status: "completed", timestamp: at(6) })
-    // Readers of the record column, such as readAgentUsage(), see the complete record.
     const row = (await client.execute(`SELECT status, json_array_length(record, '$.observations') AS count,
       (SELECT count(*) FROM vitehub_agent_invocations_observations) AS rows FROM vitehub_agent_invocations WHERE id = 'run'`)).rows[0]
     expect(row).toMatchObject({ count: 5, rows: 0, status: "completed" })
@@ -359,7 +352,6 @@ describe("SQLite invocation journal", () => {
     expect(await store.listCapabilityIds!("review")).toEqual(["github"])
     expect((await store.list()).invocations.map(entry => entry.id)).toEqual(["other", "run"])
     expect((await store.getSummary("run"))?.updatedAt).toBe(at(2))
-    // A later append makes the search text stale. The next search rebuilds it.
     await store.update("run", { observation: { ...step(3), attributes: { "message.content": "second needle" } }, timestamp: at(3) })
     expect((await store.list({ search: "second needle" })).invocations.map(entry => entry.id)).toEqual(["run"])
   })
@@ -420,12 +412,10 @@ describe("SQLite invocation journal", () => {
     const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
     expect(withoutCursor(await store.get("legacy"))).toEqual(legacy)
     expect((await store.list({ search: "step 2" })).invocations.map(entry => entry.id)).toEqual(["legacy"])
-    // The redundant trigger is replaced by one that does not rewrite the row after each update.
     const triggers = (await client.execute("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE '%capability_ids_update%'")).rows.map(row => row.name)
     expect(triggers).toEqual(["vitehub_agent_invocations_capability_ids_update_v2"])
 
     await store.update("legacy", { observation: step(3), timestamp: at(3) })
-    // Existing observations stay in the record column. The append is a row.
     const row = (await client.execute("SELECT json_array_length(record, '$.observations') AS count FROM vitehub_agent_invocations WHERE id = 'legacy'")).rows[0]
     expect(row?.count).toBe(2)
     expect((await store.get("legacy"))?.observations.map(observation => observation.sequence)).toEqual([1, 2, 3])
@@ -440,13 +430,11 @@ describe("SQLite invocation journal", () => {
     const updates: AgentInvocationStoreUpdateInput[] = [
       { observation: step(3), timestamp: at(3) },
       { appendObservation: appendIdentity("first"), timestamp: at(4) },
-      // A lower sequence goes before existing observations.
       { observation: step(1), timestamp: at(5) },
       { observation: step(3), timestamp: at(6) },
       { appendObservation: appendIdentity("first"), timestamp: at(7) },
       { observation: step(7, { "capability.id": "github" }), timestamp: at(7) },
       { observation: step(8), timestamp: at(8) },
-      // The count limit evicts observations once the record is full.
       { observation: step(9), timestamp: at(9) },
       { observation: step(10), timestamp: at(10) },
       { observation: { ...step(11), name: "agent.invocation.finish" }, timestamp: at(11) },

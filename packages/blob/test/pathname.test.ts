@@ -217,7 +217,6 @@ describe("HTTP routes", () => {
     const nitroRoot = dirname(createRequire(import.meta.url).resolve("nitro/package.json"))
     const { default: onError }: { default: NonNullable<H3Config["onError"]> } = await import(pathToFileURL(join(nitroRoot, "dist/runtime/internal/error/prod.mjs")).href)
     const pathname = (event: H3Event) => getRouterParam(event, "pathname", { decode: false }) || ""
-    // Routes that rethrow the error of a Blob method, as an app route does.
     const nitro = new H3({ onError })
       .get("/files/**:pathname", async (event) => {
         const [error, file] = await storage.get(pathname(event))

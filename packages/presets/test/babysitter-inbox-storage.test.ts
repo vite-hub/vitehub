@@ -80,7 +80,6 @@ it('claims from columns without parsing terminal snapshots and matches pushes by
   await inbox.seed(repository, pr(7))
   await inbox.seed(repository, pr(8, { state: 'closed' }))
   const db = new DatabaseSync(path)
-  // A terminal row is never a claim candidate, so its snapshot is not parsed.
   db.prepare('UPDATE vitehub_babysitter_pull_requests SET value=? WHERE number=8').run('{"broken":true}')
   db.close()
   expect((await inbox.claim(5)).map(claim => claim.snapshot.number)).toEqual([7])
@@ -137,7 +136,6 @@ it('prunes only the delivery payloads that crossed the window since the last pru
   await inbox.ingest('recent', 'issue_comment', comment(2))
   await inbox.pruneDeliveries()
   const db = new DatabaseSync(path)
-  // A payload below the last cutoff can only come from outside the store, so a later prune leaves it.
   db.prepare(`UPDATE vitehub_babysitter_deliveries SET payload='{}' WHERE id='old'`).run()
   now = 3.5 * day
   await inbox.pruneDeliveries()
@@ -178,7 +176,6 @@ it('imports an older inbox file once and converts its waits and leases', async (
   expect(await inbox.meta(`snapshot-probe:${repository}:7`)).toBeUndefined()
   const duplicate = await inbox.ingest('delivery-1', 'issue_comment', { repository: { full_name: repository }, action: 'created', issue: { number: 7, pull_request: {} }, comment: { id: 3, body: 'Again', user: { login: 'human' } } })
   expect(duplicate.duplicate).toBe(true)
-  // Imported snapshot 8 was claimable work with a stale lease; it is claimable again.
   expect((await inbox.claim(5)).map(claim => claim.snapshot.number)).toEqual([8, 9])
   await inbox.close()
 })
@@ -200,7 +197,6 @@ it('finds stack parents in the summary through the refs index instead of every P
   const summary = await inbox.summary()
   expect(summary.find(item => item.number === 2)).toMatchObject({ stackBlocked: true, stackParent: { number: 1 } })
   const [statement, args] = statements.find(([sql]) => sql.includes('AS stack_parent'))!
-  // Ordering by the primary key made SQLite json_extract every PR value in the repository for each PR.
   const plan = (await execute(`EXPLAIN QUERY PLAN ${statement}`, args)).map(row => String(row.detail)).join('\n')
   expect(plan).toMatch(/SEARCH parent USING INDEX vitehub_agent_state_babysitter_pull_requests_refs/)
   await state.disconnect()

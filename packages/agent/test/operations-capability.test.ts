@@ -110,7 +110,6 @@ describe("operations capability", () => {
       const policy = (await tools(operations({ conversations: "all", include: ["conversations.export"], registry, ...(approve ? { approve } : {}) }))).conversations_export!.policy
       return policy instanceof Function ? await policy({ input: {}, name: "conversations_export" }) : policy
     }
-    // The export is a read, and a read needs no approval. Copying a conversation out of the app does.
     expect(await decide(undefined)).toBe("require-approval")
     expect(await decide("destructive")).toBe("require-approval")
     expect(await decide("write")).toBe("require-approval")
@@ -163,7 +162,6 @@ describe("operations capability", () => {
     const resolved = await tools(operations({ include: ["*"], registry }))
     expect(Object.keys(resolved)).toEqual(["demo_lease", "demo_remove", "demo_rename", "demo_whoami"])
     expect(calls).toEqual([{ actor, user: { id: "user_1", name: "Ada" } }])
-    // The operation sees the allowed sections and the user, not "all".
     expect(await resolved.demo_lease!.execute!({} as never, {})).toMatchObject({ sections: ["demo"], surface: "agent" })
     expect(await resolved.demo_whoami!.execute!({} as never, {})).toMatchObject({ user: "user_1" })
   })
@@ -171,7 +169,6 @@ describe("operations capability", () => {
   it("offers a read-only section only its reads and dry runs, and refuses a write that gets through", async () => {
     installOperationSectionResolver(async () => ["demo:read"])
     const resolved = await tools(operations({ include: ["demo.*"], registry }))
-    // `demo_remove` has a `readOnlyWhen` dry run, so it stays; a plain write does not.
     expect(Object.keys(resolved)).toEqual(["demo_remove", "demo_whoami"])
     expect(await resolved.demo_whoami!.execute!({} as never, {})).toMatchObject({ user: "user_1" })
     expect(await resolved.demo_remove!.execute!({ dryRun: true, id: "a" } as never, {})).toEqual({ id: "a" })
@@ -210,7 +207,6 @@ describe("operations capability", () => {
     const registry = createOperationRegistry([{ operations: [sectionless, dynamic] }])
     installOperationSectionResolver(async () => [])
     expect(Object.keys(await tools(operations({ include: ["demo.*"], registry })))).toEqual([])
-    // An admitted user can still use a sectionless operation with an unrelated section grant.
     installOperationSectionResolver(async () => ["other"])
     const resolved = await tools(operations({ include: ["demo.sectionless"], registry }))
     await expect(resolved.demo_sectionless!.execute!({ name: "allowed" } as never, {})).resolves.toEqual({ name: "allowed" })

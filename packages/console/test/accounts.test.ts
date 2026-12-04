@@ -21,7 +21,6 @@ function context(users: Record<string, { id: string, email: string }>) {
     updateUser,
   }
   const logger = { warn: vi.fn() }
-  // SAFETY: The hook reads only these methods of the internal adapter and the logger.
   return { context: { context: { internalAdapter, logger } } as unknown as GenericEndpointContext, updateUser, logger }
 }
 

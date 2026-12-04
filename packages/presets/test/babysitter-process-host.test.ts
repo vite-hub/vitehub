@@ -19,7 +19,6 @@ afterEach(() => {
 
 describe("Babysitter process host", () => {
   it("declares its process host subpath for the Vite plugin", async () => {
-    // An app that installs this package: the Agent plugin reads `vitehub.agent` from its package.json.
     const root = await mkdtemp(join(tmpdir(), "vitehub-presets-traits-"))
     try {
       await mkdir(join(root, "node_modules", "@vite-hub"), { recursive: true })

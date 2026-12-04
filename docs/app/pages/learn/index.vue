@@ -4,7 +4,6 @@ import { buildLearnCatalog, filterQuickstarts, learnMeta } from "~/utils/learn-c
 
 import type { DocsPageResponse } from "@vite-hub/docs";
 
-// Get started lists this page, so it opens in the docs layout with the sidebar.
 definePageMeta({ layout: "docs" });
 
 const title = "Learn ViteHub";

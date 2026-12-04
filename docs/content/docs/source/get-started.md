@@ -82,7 +82,7 @@ This file is loaded by the glob Source.
 Create `server/api/docs.get.ts` to read `intro.md` through the Source.
 
 ```ts [server/api/docs.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useSource } from 'vite-hub/source'
 
 export default defineEventHandler(async () => {

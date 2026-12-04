@@ -7,7 +7,6 @@ import {
 } from "../src/github/required-checks.ts";
 
 const branch = { name: "main", protected: true, protection: { enabled: true, required_status_checks: { enforcement_level: "everyone", contexts: ["CI"], checks: [{ context: "CI", app_id: 42 }] } } };
-/** Branch rules as `provider.repos.branchRules()` returns them from GitHub, with `raw` active rules. */
 const rules = (overrides: Partial<BranchRules> = {}, active: unknown[] = []): BranchRules => ({
   branch: "main",
   requiredChecks: [{ name: "CI", appId: "42" }],
@@ -43,7 +42,6 @@ const run = {
 
 describe("required check policy", () => {
   it("reports the branch rules of the requested branch", async () => {
-    // forges warns with `insufficient_scope` when the credential cannot read the protection endpoint.
     const read = reader(rules({
       requiredChecks: [{ name: "CI", appId: "42" }, { name: "lint" }, { name: "any", appId: "-1" }],
       warnings: [{ code: "insufficient_scope", message: "Classic branch protection is not readable", subject: "protection" }],
@@ -213,7 +211,6 @@ describe("required check evidence", () => {
     expect(state([abandoned])).toBe("pending");
     expect(state([abandoned, finished])).toBe("passed");
     expect(state([{ ...abandoned, head_sha: "old" }])).toBe("passed");
-    // Failures need an assessment from the merge gate, not another wait.
     expect(state([{ ...finished, conclusion: "failure" }])).toBe("passed");
     expect(state([], [{ id: 1, sha: "head", context: "deploy", state: "pending" }])).toBe("pending");
   });

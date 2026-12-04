@@ -18,7 +18,6 @@ interface ResolvedOptions {
   budget: { tokens: number, capacity: { concurrency: number } }
 }
 
-// The merged settings that discovery and the runtime use.
 function resolved(agent: object): ResolvedOptions {
   return Reflect.get(agent, "__vitehubWorkspaceAgentOptions")
 }

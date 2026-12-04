@@ -33,9 +33,7 @@ export function operationCell(item: unknown, column: ConsoleOperationColumn): st
   return column.format === "excerpt" && line.length > excerptLength ? `${line.slice(0, excerptLength - 1)}…` : line
 }
 
-// The page rule of @vite-hub/comments: an app path with no second slash or backslash, whitespace, `?`, or `#`.
 const pagePath = /^\/(?![/\\])[^\s\\?#]*$/
-// An app URL that a server already serialized, such as `/pricing?plan=pro`: one leading slash, no whitespace or `#`.
 const pageHref = /^\/(?![/\\])[^\s\\#]*$/
 
 /**

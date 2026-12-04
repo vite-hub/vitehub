@@ -57,7 +57,6 @@ export function hubComments(options: HubCommentsOptions = {}): CommentsVitePlugi
         return typeof config === "function" ? config.call(this, userConfig, environment) : config?.handler.call(this, userConfig, environment)
       },
     },
-    // The shared page tools marker lets Comments and the Console add one SPA loader together, after other HTML changes.
     transformIndexHtml: {
       order: "post",
       handler(html, context) {
@@ -65,7 +64,6 @@ export function hubComments(options: HubCommentsOptions = {}): CommentsVitePlugi
         return typeof hook === "function" ? hook.call(this, html, context) : hook?.handler.call(this, html, context)
       },
     },
-    // The app may turn the Database off, and the file must export a definition: say so when Vite reads the config.
     async configResolved(resolved) {
       const entry = findCommentsEntry({ projectRoot: projectRoot ?? process.cwd(), ...(serverDirs ? { serverDirs } : {}) })
       if (!entry && !liveOptions.enabled) return
@@ -79,7 +77,6 @@ export function hubComments(options: HubCommentsOptions = {}): CommentsVitePlugi
     },
     vitehub: {
       ...live.vitehub,
-      // An app without server/comments.ts has nothing to comment on, unless `enabled` turns Comments on.
       operations: async () => liveOptions.enabled || findCommentsEntry({ projectRoot: projectRoot ?? process.cwd(), ...(serverDirs ? { serverDirs } : {}) })
         ? [{ export: "commentsOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).commentsOperations, module }]
         : [],

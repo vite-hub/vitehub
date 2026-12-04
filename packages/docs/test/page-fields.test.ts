@@ -28,7 +28,6 @@ const files: Record<string, string> = {
 }
 
 it("shows the eyebrow and tagline, ends the page with its credits, and searches its keywords", async () => {
-  // Inside the package, so the build resolves Tailwind and Nuxt UI as an installed app does.
   const root = await mkdtemp(join(import.meta.dirname, ".tmp-page-fields-"))
   const docs = (await import(pathToFileURL(join(import.meta.dirname, "../dist/nuxt.js")).href)).default as never
   let nuxt: Awaited<ReturnType<typeof loadNuxt>> | undefined
@@ -58,19 +57,16 @@ it("shows the eyebrow and tagline, ends the page with its credits, and searches 
     const annotate = await output("docs/annotate.html")
     const description = /<[^>]+data-slot="description"[^>]*>([\s\S]*?)<\/(?:div|p)>/.exec(annotate)?.[1] ?? ""
     expect(text(description)).toBe("Hand-drawn marks, numbered notes, and arrows on screenshots.")
-    // The description stays the meta description.
     expect(annotate).toMatch(/<meta name="description" content="Marks on screenshots.">/)
     const credits = /<footer class="vh-docs-credits[\s\S]*?<\/footer>/.exec(annotate)?.[0] ?? ""
     expect(text(credits)).toBe("Marks from AnnotationKit and Lucide .")
     expect(credits).toContain('href="https://annotationkit.vercel.app"')
     expect(credits).toContain('href="https://lucide.dev"')
 
-    // A page without a tagline shows its description, and a page without credits has no footer.
     const plain = await output("docs/annotate/plain.html")
     expect(text(/<[^>]+data-slot="description"[^>]*>([\s\S]*?)<\/(?:div|p)>/.exec(plain)?.[1] ?? "")).toBe("A page without a tagline.")
     expect(plain).not.toContain("<footer class=\"vh-docs-credits")
 
-    // A home page draws the app's blocks at full width, the Markdown after them in the docs prose column, then its credits.
     const home = await output("index.html")
     const [hero, prose, heading, footer] = ['<section class="lumen-hero"', '<div class="docs-content vh-docs-home-prose"', "What you get", '<footer class="vh-docs-credits'].map(part => home.indexOf(part))
     expect(hero).toBeGreaterThan(-1)

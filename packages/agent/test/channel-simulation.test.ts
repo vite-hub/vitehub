@@ -47,7 +47,6 @@ function lastUserText({ messages }: AgentRunContext): string {
 const [channelsList, channelsThreads, channelsConversation, conversationsExport, , channelsDeliveries] = agentChannelOperations
 const consoleContext = { access: { mode: "open", sections: "all" }, request: new Request("http://vitehub.local/_vitehub/rpc"), surface: "console", user: null } as const
 
-/** Runs `channels.list` for one Agent named `support`, the way the Console and `vitehub channels list` call it. */
 async function listChannels(channels: Parameters<typeof defineAgent>[0]["channels"]) {
   const agent = defineAgent({ channels, driver: { run: () => "ok" } })
   installChannelsConsoleHost({
@@ -178,7 +177,6 @@ describe("simulated chat Channels", () => {
       const html = await response.text()
       expect(html.match(/<span class="sim-label">/g), channel).toHaveLength(1)
       expect(html, channel).toContain(`<div class="sim-strip"><span class="sim-label">Unofficial <span class="sim-optional">simulator </span>· not affiliated with ${platform}</span>`)
-      // The embed check runs in <head>, before the first paint, so an embedded page never shows its app chrome.
       const head = html.slice(0, html.indexOf("</head>"))
       expect(head, channel).toContain("<script>if(self!==top)document.documentElement.dataset.embed=\"\"</script>")
       expect(html, channel).toContain("[data-embed]")
@@ -186,7 +184,6 @@ describe("simulated chat Channels", () => {
       expect(html, channel).not.toMatch(/<link|<img|\bsrc=|@import|url\(\s*["']?https?:/)
       const script = /<script type="module">([\s\S]*)<\/script>/.exec(html)?.[1] ?? ""
       expect(() => new Script(script), channel).not.toThrow()
-      // The message box grows with CSS, not with a script that sets its height.
       expect(html, channel).toContain("#input { field-sizing: content; min-width: 0; }")
       expect(html, channel).toMatch(/textarea ?\{[^}]*max-height:/)
       expect(html, channel).not.toMatch(/textarea ?\{[^}]*[;{ ]height:/)
@@ -201,7 +198,6 @@ describe("simulated chat Channels", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent)
     const html = await (await handler(new Request("https://example.com/hooks/support/helpdesk/in"), "helpdesk", { agentName: "support" })).text()
-    // The switcher is in the strip with the unofficial label. A narrow screen shows the select instead of the links.
     const strip = /<div class="sim-strip">(.*?)<\/div>/.exec(html)?.[1]
     const links = /<nav class="sim-switch" aria-label="Simulated Channels"><span class="sim-links">(.*?)<\/span>/.exec(strip ?? "")?.[1]
     expect(links).toBe([
@@ -227,7 +223,6 @@ describe("simulated chat Channels", () => {
       expect.objectContaining({ agent: "support", channel: "discord", provider: "discord", simulated: true, simulator: "/_vitehub/agents/support/webhooks/discord" }),
       expect.objectContaining({ agent: "support", channel: "slack", provider: "slack", simulated: true, simulator: "/_vitehub/agents/support/webhooks/slack" }),
     ])
-    // The chat page keeps the messages in browser memory, so the provider window is not a reason to warn.
     for (const channel of result.channels) expect(channel.retention, channel.channel).not.toHaveProperty("warning")
     expect((channelsList.cli || undefined)?.format?.(result)).toBe([
       "AGENT    CHANNEL  PROVIDER             HISTORY          CHAT PAGE",
@@ -296,7 +291,6 @@ describe("simulated chat Channels", () => {
   })
 
   it("reads the threads and conversations of a simulated Channel without the provider window warning", async () => {
-    // The default state keeps no durable transcripts, so a real Channel would warn about the provider window.
     const agent = defineAgent({ channels: { slack: slack() }, driver: { run: context => `echo: ${lastUserText(context)}` } })
     const handler = createChannelWebhookRouteHandler(agent)
     await (await handler(chatRequest("slack", "hi"), "slack", { agentName: "support" })).text()
@@ -441,8 +435,6 @@ describe("simulated chat Channels", () => {
     await adapter.initialize(chat as ChatInstance)
     const first = await adapter.handleWebhook(chatRequest("discord", "first"))
     const second = await adapter.handleWebhook(chatRequest("discord", "second"))
-    // Reply outside the inbound async context, as in a WebContainer after an await.
-    // Completing either request must leave the other's captured context intact.
     for (const index of reverse ? [1, 0] : [0, 1]) {
       await pending[index]!.reply()
       pending[index]!.complete()

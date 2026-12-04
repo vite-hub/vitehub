@@ -20,14 +20,12 @@ export interface ProvisionContext {
   markPlanUnchecked?: () => void
 }
 
-// Non-secret identifiers produced by an applied action, merged into Provision State.
 export interface ProvisionState {
   cloudflare?: Record<string, Record<string, string>>
   vercel?: Record<string, Record<string, string>>
 }
 
 export interface ProvisionResult {
-  // Non-secret identifiers keyed by provider category, e.g. { d1: { primary: "<uuid>" } }.
   ids?: ProvisionState
 }
 
@@ -187,7 +185,6 @@ export function isProvisionRequestError(error: unknown): error is ProvisionReque
   return error instanceof Error && Reflect.get(error, "code") === "INTERNAL_R0013"
 }
 
-// Minimal JSON REST client for provisioning. Uses the provided fetch; no SDK dependency.
 function createJsonClient(source: (path: string) => ProviderFailureSource, baseURL: string, headers: Record<string, string>, fetchImpl: typeof globalThis.fetch, baseQuery?: Record<string, string>): ProvisionRequest {
   return async function request<T>(path: string, options: ProvisionRequestOptions | ParsedProvisionRequestOptions<T> = {}): Promise<unknown> {
     const url = new URL(`${baseURL}${path}`)
@@ -220,7 +217,6 @@ export interface CloudflareProvisionRequest {
   <T>(path: string, options: ParsedProvisionRequestOptions<T>): Promise<CloudflareEnvelope<T>>
 }
 
-// Keep provisioning HTTP local so the CLI does not grow a public CI abstraction.
 export function createCloudflareProvisionClient(config: CloudflareProvisionConfig, fetchImpl: typeof globalThis.fetch = globalThis.fetch): CloudflareProvisionRequest {
   return createCloudflareClient(`https://api.cloudflare.com/client/v4/accounts/${config.accountId}`, config.token, fetchImpl)
 }
@@ -281,7 +277,6 @@ export async function listCloudflarePages<T>(request: CloudflareProvisionRequest
   }
 }
 
-// Minimal Vercel REST client for provisioning. teamId is applied to every request as a query param.
 export function createVercelProvisionClient(config: VercelProvisionConfig, fetchImpl: typeof globalThis.fetch = globalThis.fetch): ProvisionRequest {
   return createJsonClient(
     () => ({ host: "vercel" }),

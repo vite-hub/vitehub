@@ -53,7 +53,6 @@ function matches(pattern: string, name: string): boolean {
 }
 
 function needsApproval(approve: OperationsApproval, operation: Pick<AnyOperation, "kind" | "name">): boolean {
-  // An export copies a whole conversation out of the app, so a person confirms it, as for a write.
   if (operation.name === "conversations.export" && approve !== "never") return true
   if (approve === "all") return true
   if (approve === "never") return false
@@ -67,7 +66,6 @@ export function operationToolName(name: string): string {
   return name.replace(/\./g, "_")
 }
 
-/** The Auth user as an operation user. A value without an id is no user. */
 function operationUser(value: unknown): OperationUser | null {
   return isRuntimeRecord(value) && String(value.id) === value.id ? { ...value, id: value.id } : null
 }
@@ -88,21 +86,16 @@ async function operationTools(context: AgentCapabilityContext, options: { approv
       throw agentDiagnostics.AGENT_R1014({ message: `[vitehub] operations({ include }) names ${JSON.stringify(pattern)}, which matches no operation of this app.` })
     }
   }
-  // The operations see the user that the Invoker stands for. `console.authorize` decides which sections that user may use.
   const user = options.user && context.invoker ? operationUser(await options.user(context.invoker)) : await authUser(context)
   const sections = await installedOperationSectionResolver()?.({ ...(context.invoker ? { actor: context.invoker } : {}), user }) ?? "all"
-  // No sections means the policy denied admission, including sectionless and dynamic operations.
   if (sections !== "all" && sections.length === 0) return {}
   const access = { mode: "agent", sections, ...(user ? { user } : {}) }
   const selected = registry.list()
     .filter(operation => options.include.some(pattern => matches(pattern, operation.name)))
-    // An operation that reads its section from the input is checked again when it runs. A read-only grant keeps the
-    // operations that read, and the ones with a dry run.
     .filter(operation => operationListed(access, operation, { kind: operation.kind, readOnly: operation.readOnlyWhen !== undefined }))
   const tools: AgentToolSet = {}
   for (const operation of selected) {
     const approval: AgentToolPolicyDecision = needsApproval(options.approve, operation) ? "require-approval" : "allow"
-    // Keep an allowed dry run's parsed input until execution. Re-parsing could change a default or transform.
     const parsedInputs = new Map<unknown, Promise<unknown>>()
     tools[operationToolName(operation.name)] = defineInternalTool({
       description: operation.description,
@@ -126,14 +119,12 @@ async function operationTools(context: AgentCapabilityContext, options: { approv
           parsedInputs.delete(input)
         }
         if (result.ok) return result.value
-        // Input, access, and conflict failures are results the model can act on. Server failures stay errors.
         if (result.status < 500) return { error: { code: result.code, ...(result.details ? { details: result.details } : {}), ...(result.fix ? { fix: result.fix } : {}), message: result.message }, ok: false as const }
         throw Object.assign(new Error(result.message), { code: result.code })
       },
       inputSchema: operationInputJsonSchema(operation),
       metadata: { operations: { kind: operation.kind, name: operation.name } },
       name: operationToolName(operation.name),
-      // A call that only reads, such as a dry run, needs no approval.
       policy: approval === "allow" || !operation.readOnlyWhen ? approval : async ({ input }) => {
         const parsed = parseOperationInput(operation, input)
         try {

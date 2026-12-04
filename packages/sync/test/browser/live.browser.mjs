@@ -1,6 +1,3 @@
-// Runs live Sync stores in headless Chromium against the fake server behind a real HTTP/1.1 server, so the browser
-// keeps its limit of six connections for one origin. A routed request cannot stream, so this test has its own server.
-// Run: pnpm --filter @vite-hub/sync test:browser
 import assert from "node:assert/strict"
 import { createServer } from "node:http"
 import { test } from "node:test"
@@ -20,7 +17,6 @@ async function bundle(entry) {
   return result.output.find(chunk => chunk.type === "chunk" && chunk.isEntry).code
 }
 
-/** Resolves once `check` passes. */
 async function until(check, timeout = 10_000) {
   const start = Date.now()
   while (!check()) {
@@ -31,7 +27,6 @@ async function until(check, timeout = 10_000) {
 
 const client = await bundle("../../src/client.ts")
 
-/** An HTTP server for the page, the client bundle, and the fake Sync server, with streamed answers. */
 async function serve(sync) {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://localhost")
@@ -93,8 +88,6 @@ test("live Sync stores share one connection for each tab", { timeout: 120_000 },
     })
     await page.waitForFunction(() => window.lists.every(list => list.getState().live))
     await new Promise(resolve => setTimeout(resolve, 300))
-    // With a stream for each store, the six streams take the six connections of the origin, and the push waits for
-    // the server to end one of them.
     const elapsed = await page.evaluate(async () => {
       const start = performance.now()
       const stalled = new Promise(resolve => setTimeout(() => resolve("stalled"), 5000))
@@ -128,14 +121,12 @@ test("live Sync stores share one connection for each tab", { timeout: 120_000 },
     })
     await two.waitForFunction(() => window.list.getState().live)
     await until(() => sync.streams === 2)
-    // The first tab leads the store that both tabs have. The second tab gets its changes from it.
     assert.equal(await two.evaluate(() => window.todos.getState().live), false)
     sync.write({ id: "a", ownerId: "ada", title: "Both tabs" })
     sync.write({ id: "b", ownerId: "ada", listId: "two", title: "Second tab" })
     await one.waitForFunction(() => window.todos.get("a") !== undefined)
     await two.waitForFunction(() => window.todos.get("a") !== undefined && window.list.get("b") !== undefined)
 
-    // The first tab hides. The second tab takes over the shared store, in its own stream.
     await hide(one)
     await two.waitForFunction(() => window.todos.getState().live)
     await until(() => sync.streams === 1)

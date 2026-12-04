@@ -10,7 +10,7 @@ import {
   shouldSkipViteProviderBuild,
   useProviderOutputCatalog,
 } from "@vite-hub/internal/build/deployment-output"
-import { createNoExternalAddition, getDeploymentHost, getResolvedFeatureOptions, isServerEnvironment, resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
+import { createNoExternalAddition, getDeploymentHost, getResolvedFeatureOptions, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT } from "@vite-hub/internal/build/vite"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { getHostingProvider, resolveHost } from "@vite-hub/internal/hosting"
@@ -58,13 +58,17 @@ type RateLimitConfig = UserConfig | ResolvedConfig
 
 type KVConfigReader = () => { kv: false | { store: { driver: string } } }
 interface KVVitePlugin {
-  api?: { getBuildConfig?: KVConfigReader, getConfig?: KVConfigReader }
+  api?: { getBuildConfig?: KVConfigReader, getConfig?: KVConfigReader, whenConfigResolved?: () => Promise<void> | undefined }
+}
+
+function kvConfigApi(config: ResolvedConfig) {
+  // SAFETY: The plugin name identifies KV, which owns driver selection and this configuration API.
+  const kvPlugin = config.plugins?.find(plugin => plugin.name === "@vite-hub/kv/vite") as KVVitePlugin | undefined
+  return kvPlugin?.api
 }
 
 function kvStoreDriver(config: ResolvedConfig, build = false): string | undefined {
-  // SAFETY: The plugin name identifies KV, which owns driver selection and this configuration API.
-  const kvPlugin = config.plugins?.find(plugin => plugin.name === "@vite-hub/kv/vite") as KVVitePlugin | undefined
-  const api = kvPlugin?.api
+  const api = kvConfigApi(config)
   const kv = (build ? api?.getBuildConfig?.() : undefined)?.kv ?? api?.getConfig?.().kv
   return kv ? kv.store.driver : undefined
 }
@@ -314,6 +318,8 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
       driver = resolveDriver(rateLimit, config.command, resolvedNitroOptions ?? configuredNitro)!
       cloudflareBindings = nitroCloudflare && driver === "cloudflare"
       checkCloudflarePolicies = config.command === "serve" && buildTargetsCloudflare(config, rateLimit, configuredNitro)
+      const nuxtCliDiscovery = Reflect.get(config, VITEHUB_NITRO_CONFIG_CONTEXT) === true && Reflect.get(config, "vitehubCliDiscovery") === true
+      if (nuxtCliDiscovery) await kvConfigApi(config)?.whenConfigResolved?.()
       collectDeclarations()
       if (checkCloudflarePolicies) assertCloudflareRateLimitPolicies(declarations, kvStoreDriver(config, true))
       ;(config as { nitro?: unknown }).nitro = mergeNitroConfig(
@@ -326,7 +332,7 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
         projectRoot,
       )
       await writeRuntimeOutput(config, projectRoot)
-      if (driver !== "kv") {
+      if (driver !== "kv" || nuxtCliDiscovery) {
         assertBuildDriver()
         warnAboutMemory()
       }

@@ -25,7 +25,6 @@ afterEach(() => {
   for (const database of databases.splice(0)) database.close()
 })
 
-/** A real Better Auth on SQLite with `mcpOAuth()`, as an app's `server/auth.ts` defines it. */
 async function setup(options: Partial<McpOAuthOptions> = {}, rateLimit = false, policy?: AuthAccessPolicy, trustedProxyHeaders = false, plugins: BetterAuthPlugin[] = mcpOAuth({ loginPage: "/oauth", resource, ...options })) {
   const database = new DatabaseSync(":memory:")
   databases.push(database)
@@ -43,9 +42,7 @@ async function setup(options: Partial<McpOAuthOptions> = {}, rateLimit = false, 
       nickname: { type: "string", defaultValue: "public", input: false },
     } },
   }))
-  // One instance, as a server keeps it: memory rate limits live in the instance.
   const instance = createAuthForRequest(definition, new Request(resource))
-  // SAFETY: The registered Auth type does not know the endpoints that jwt() and oauthProvider() add at runtime.
   const auth = instance as unknown as McpOAuthAuth
   await (await instance.$context).runMigrations()
   const call = (path: string, init: RequestInit = {}) => instance.handler(new Request(`${app}/api/auth${path}`, init))
@@ -57,7 +54,6 @@ type Setup = Awaited<ReturnType<typeof setup>>
 
 const Url = v.object({ url: v.string() })
 
-/** The browser flow of an MCP client: register, authorize with PKCE, sign in, consent, and exchange the code. */
 async function signInAgent({ call, post }: Setup, email = "ada@example.com", tokenHeaders: Record<string, string> = {}, scope = "openid profile email offline_access", audience = resource, sharedClientId?: string) {
   const signedUp = await post("/sign-up/email", { email, name: "Ada", password: "test-password-123" })
   if (!sharedClientId) expect(signedUp.status).toBe(200)
@@ -141,13 +137,11 @@ describe("mcpOAuth", () => {
     expect((await verifyMcpRequest(mcpRequest(), { auth: auth.auth }))[0]?.code).toBe("AUTH_MCP_TOKEN_MISSING")
     const tampered = `${accessToken.slice(0, -4)}AAAA`
     expect((await verifyMcpRequest(mcpRequest(tampered), { auth: auth.auth }))[0]?.code).toBe("AUTH_MCP_TOKEN_INVALID")
-    // The token opens only its resource: another path of the app is not that resource.
     const [other] = await verifyMcpRequest(mcpRequest(accessToken, `${app}/api/drops`), { auth: auth.auth })
     expect(other?.code).toBe("AUTH_MCP_TOKEN_INVALID")
     expect((await verifyMcpRequest(mcpRequest(accessToken, `${app}/api/drops`), { auth: auth.auth, resource: `${app}/other` }))[0]?.code).toBe("AUTH_MCP_TOKEN_INVALID")
     expect((await verifyMcpRequest(mcpRequest(accessToken, `${app}/api/drops`), { auth: auth.auth, resource }))[0]).toBeUndefined()
     expect((await verifyMcpRequest(mcpRequest(accessToken, `${app}/api/drops`), { auth: auth.auth, resource: [`${app}/other`, resource] }))[0]).toBeUndefined()
-    // The user is read again on each request, so a deleted person loses access while the token is unexpired.
     auth.database.prepare("delete from session").run()
     auth.database.prepare("delete from account").run()
     auth.database.prepare("delete from user").run()
@@ -178,7 +172,6 @@ describe("mcpOAuth", () => {
     const header = Buffer.from(JSON.stringify({ alg: "ES256", jwk: publicKey.export({ format: "jwk" }), typ: "dpop+jwt" })).toString("base64url")
     const payload = Buffer.from(JSON.stringify({ htm: "POST", htu: `${app}/api/auth/oauth2/token`, iat: Math.floor(Date.now() / 1000), jti: randomBytes(16).toString("base64url") })).toString("base64url")
     const signature = sign("sha256", Buffer.from(`${header}.${payload}`), { dsaEncoding: "ieee-p1363", key: privateKey }).toString("base64url")
-    // Even a client registered for bearer tokens can opt into DPoP at the token endpoint.
     const { accessToken } = await signInAgent(auth, "ada@example.com", { DPoP: `${header}.${payload}.${signature}` })
     const claims: unknown = JSON.parse(Buffer.from(accessToken.split(".")[1] ?? "", "base64url").toString())
     expect(claims).toMatchObject({ cnf: { jkt: expect.any(String) } })
@@ -187,7 +180,6 @@ describe("mcpOAuth", () => {
 
   it.each(["signed out", "expired session", "disabled client", "deleted client"])("rejects a token after %s", async (reason) => {
     const auth = await setup()
-    // Without offline_access the grant lasts as long as the person's session.
     const { accessToken, clientId, cookie } = await signInAgent(auth, "ada@example.com", {}, "openid profile email")
     expect((await verifyMcpRequest(mcpRequest(accessToken), { auth: auth.auth }))[0]).toBeUndefined()
     if (reason === "signed out") {
@@ -398,7 +390,6 @@ describe("serveMcpOAuthDiscovery", () => {
   it("throws AUTH_MCP_OAUTH_MISSING for an Auth without mcpOAuth()", async () => {
     const database = new DatabaseSync(":memory:")
     databases.push(database)
-    // SAFETY: The helper reads only `$context` before it throws.
     const auth = createAuthForRequest(defineAuth(() => ({ baseURL: app, database, secret: "test-secret-at-least-32-bytes-long" })), new Request(app)) as unknown as McpOAuthAuth
     await expect(serveMcpOAuthDiscovery(new Request(`${app}/.well-known/oauth-protected-resource`), { auth })).rejects.toMatchObject({ code: "AUTH_MCP_OAUTH_MISSING" })
   })
@@ -470,10 +461,8 @@ describe("requireCaller", () => {
     const { accessToken, cookie } = await signInAgent(auth)
 
     expect((await requireCaller(apiRequest({}), auth.definition))[0]?.code).toBe("AUTH_SIGNED_OUT")
-    // A bearer token is checked as a token, and the cookie next to it does not count.
     const [invalid] = await requireCaller(apiRequest({ authorization: `Bearer ${accessToken.slice(0, -4)}AAAA`, cookie }), auth.definition)
     expect(invalid?.code).toBe("AUTH_MCP_TOKEN_INVALID")
-    // A token of another origin is not a token of this app.
     const other = new Request("https://other.example.com/api/notes", { headers: { authorization: `Bearer ${accessToken}` } })
     expect((await requireCaller(other, auth.definition))[0]?.code).toBe("AUTH_MCP_TOKEN_INVALID")
   })
@@ -524,7 +513,6 @@ describe("requireCaller", () => {
   it("with several resources, accepts on a path outside every resource only the tokens of the first resource", async () => {
     const { auth, mcpToken, notesToken } = await signInToBoth([resource, notes])
 
-    // A resource path matches whole path segments, so `/api/review/notesx` and `/mcpx` are outside every resource.
     for (const path of ["/api/drops", "/api/review", "/api/review/notesx", "/mcpx"]) {
       expect(await callerAt(auth, path, mcpToken)).toBe("agent")
       expect(await callerAt(auth, path, notesToken)).toBe("wrong_resource")
@@ -560,7 +548,6 @@ describe("requireCaller", () => {
     expect(error?.code).toBe("AUTH_SIGNED_OUT")
   })
 
-  /** Better Auth's own OAuth plugins with the `mcpOAuth()` resource, and `bearer()`, as an app adds them without `mcpOAuth()`. */
   const plainProvider = (options: { disableJwtPlugin?: boolean } = {}) => [
     ...(options.disableJwtPlugin ? [] : [jwt()]),
     oauthProvider({
@@ -591,7 +578,6 @@ describe("requireCaller", () => {
 
     expect(error).toBeUndefined()
     expect(caller).toMatchObject({ client: { id: clientId, name: "Claude Code" }, kind: "agent", user: { email: "ada@example.com" } })
-    // A tampered JWT stays an invalid MCP token, and the cookie next to it does not count.
     const { cookie } = await signInAgent(auth, "bob@example.com")
     const [invalid] = await requireCaller(apiRequest({ authorization: `Bearer ${accessToken.slice(0, -4)}AAAA`, cookie }), auth.definition)
     expect(invalid?.code).toBe("AUTH_MCP_TOKEN_INVALID")

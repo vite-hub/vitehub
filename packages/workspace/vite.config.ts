@@ -58,7 +58,6 @@ export default defineConfig({
       exclude: [
         "hosted",
         "hosted-vercel-blob",
-        // Generated code imports these modules by path. They are not public API.
         "operations",
         "runtime/assets",
         "runtime/empty-assets-registry",

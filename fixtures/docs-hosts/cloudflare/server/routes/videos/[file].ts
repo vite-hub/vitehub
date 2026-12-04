@@ -1,4 +1,4 @@
-import { defineEventHandler, getRouterParam } from "h3";
+import { defineEventHandler, getRouterParam } from "nitro/h3";
 import { getHostBinding } from "vite-hub/runtime";
 
 export default defineEventHandler(async (event) => {

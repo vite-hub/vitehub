@@ -11,8 +11,6 @@ export type WorkspaceRegistryModule = {
 export type WorkspaceRegistry = Record<string, () => Promise<WorkspaceRegistryModule>>
 export type WorkspaceRegistryLoader = () => WorkspaceRegistryModule | Promise<WorkspaceRegistryModule>
 
-// The generated Nitro plugin imports this module at server startup, so it must not import the Workspace core.
-// `version` tells the core registry to drop definitions that it loaded from an older registry.
 const workspaceRuntimeRegistryKey = Symbol.for("vitehub.workspace.runtimeRegistry")
 
 interface WorkspaceRuntimeRegistryState {

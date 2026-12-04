@@ -3,20 +3,6 @@ import type { ComarkContent, ContentFile, Manifest, ParsedSource, Source as Coma
 import type { StoredCommit } from "./commit-cache.ts"
 import { parseContentWithoutIndexHooks } from "./source-paths.ts"
 
-/**
- * Build-time snapshots of read-only Content Sources. A ViteHub build parses each `glob()` or `files()` Source once and
- * ships the parsed documents in the server bundle, so a cold server reads them instead of parsing every Markdown file
- * on its first Content request. `vite dev` keeps parsing live.
- *
- * A snapshot is an index and body shards. The index holds the Source keys, Comark's manifest (every document without
- * its body), and the shard of each document. `list()` and `navigation()` read only the index, `get()` reads one shard,
- * and a full load, such as the first search, reads every shard.
- *
- * A `github()` Source gets a commit snapshot instead: the commit that the build resolved for its branch, in the format of
- * the commit cache. Its index names the commit and its one shard holds the commit. The commit cache reads it when the
- * head is that commit, so a cold server downloads no archive.
- */
-
 /** The index of a snapshot. */
 export interface ContentSnapshotIndex {
   /** The keys of the Source definition the snapshot was parsed from. A Source with other keys parses again. */
@@ -77,7 +63,6 @@ export interface ContentCommitSnapshot {
   read: () => Promise<StoredCommit>
 }
 
-/** Bodies per shard, in JSON characters. A `get()` on a cold server parses one shard of about this size. */
 const SHARD_SIZE = 512 * 1024
 
 let registered: Record<string, ContentSnapshotLoader> | undefined
@@ -106,11 +91,9 @@ export function setContentSnapshotTargets(runtime: object, list: ContentSnapshot
 
 /** JSON text gzipped in base64, as the build writes it into the bundle. */
 export async function readSnapshotJson<T>(base64: string): Promise<T> {
-  // Node, Bun, Deno, and Workers with nodejs_compat have node:zlib and node:buffer. On Node they decode about 5 times faster than atob() and DecompressionStream.
   const zlib = globalThis.process?.getBuiltinModule?.("node:zlib")
   const buffer = globalThis.process?.getBuiltinModule?.("node:buffer")
   if (zlib && buffer) return JSON.parse(zlib.gunzipSync(buffer.Buffer.from(base64, "base64")).toString()) as T
-  // A loop, because Uint8Array.from() with a map function takes about 75 ms for 1.5 MB of base64.
   const binary = atob(base64)
   const bytes = new Uint8Array(binary.length)
   for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
@@ -148,7 +131,6 @@ export function withContentSnapshot(origin: ComarkContentSource, load: ContentSn
     }
     return { index, shard }
   })().catch((error: unknown) => {
-    // A failed load lets the next read try again.
     opened = undefined
     throw error
   })

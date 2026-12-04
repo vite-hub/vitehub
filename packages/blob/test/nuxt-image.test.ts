@@ -7,7 +7,6 @@ const { getImage } = blobImageProvider()
 
 describe("Nuxt Image provider", () => {
   it("maps Nuxt Image modifiers to served Blob variant parameters", () => {
-    // Nuxt Image adds a leading slash before it calls the provider.
     const { url } = getImage("/photos/cat.jpg", { modifiers: { fit: "cover", format: "avif", height: 300, quality: 60, width: 400 } })
     expect(url).toBe("/_vitehub/blob/photos/cat.jpg?w=640&h=384&fit=cover&fmt=avif&q=60")
     expect(parseImageVariant(new URL(url, "https://example.com").searchParams)).toEqual({ fit: "cover", format: "avif", height: 384, quality: 60, width: 640 })
@@ -33,7 +32,6 @@ describe("Nuxt Image provider", () => {
   it("uses the configured route, encodes pathnames once, and keeps served URLs", () => {
     expect(getImage("/my photos/a b.jpg", { baseURL: "/files/", modifiers: { width: 16 } }).url).toBe("/files/my%20photos/a%20b.jpg?w=16")
     expect(getImage("/my%20photos/a.jpg", { baseURL: "/files", modifiers: {} }).url).toBe("/files/my%20photos/a.jpg")
-    // The `url` of a media record already points at the route.
     expect(getImage("/files/a.jpg", { baseURL: "/files", modifiers: { width: 640 } }).url).toBe("/files/a.jpg?w=640")
     expect(getImage("https://cdn.example/files/a.jpg?v=2", { baseURL: "https://cdn.example/files", modifiers: { width: 640 } }).url)
       .toBe("https://cdn.example/files/a.jpg?v=2&w=640")

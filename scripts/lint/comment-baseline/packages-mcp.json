@@ -1,8 +1,3 @@
 {
-  "packages/mcp/src/runtime.ts": 1,
-  "packages/mcp/src/vite.ts": 3,
-  "packages/mcp/test/elicitation.test.ts": 2,
-  "packages/mcp/test/eval-run.test.ts": 1,
-  "packages/mcp/test/runtime.test.ts": 3,
-  "packages/mcp/test/vite.test.ts": 3
+  "packages/mcp/src/runtime.ts": 1
 }

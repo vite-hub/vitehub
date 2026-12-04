@@ -16,11 +16,9 @@ vi.mock("../src/console/runtime/components/console-search.vue", () => ({ default
 import Definitions from "../src/console/runtime/components/console-definitions.vue"
 
 const source = readFileSync(new URL("../src/console/runtime/components/console-definitions.vue", import.meta.url), "utf8")
-// Render the actual record detail template without the page's navigation and network lifecycle.
 const start = source.indexOf('<article v-if="selectedRecord"')
 const template = source.slice(start, source.indexOf("</article>", start) + "</article>".length)
 
-// The component's own runStatus(), from a mount that renders nothing.
 async function componentRunStatus(): Promise<unknown> {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/schedules", component: {} }] })
   await router.push("/schedules")
@@ -77,7 +75,6 @@ it.each([
   expect(html).toContain(`data-tone="${tone}"`)
   expect(html).toContain(title)
   expect(html).toContain(description)
-  // A status dot reports the result, and no colored alert replaces it.
   expect(html).not.toMatch(/alert/i)
 })
 

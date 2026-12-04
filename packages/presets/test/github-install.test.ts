@@ -551,7 +551,6 @@ mkdir -p node_modules
     let settled = false;
     queued = installGitHubPullRequestWorkspace(second);
     const observed = queued.then(() => { settled = true; return undefined; }, error => { settled = true; return error; });
-    // Let the real filesystem preflight finish before advancing queue time.
     for (let n = 0; n < 10; n++) await readFile(join(second, "package.json"));
     await vi.advanceTimersByTimeAsync(2 * 60_000 + 1);
     expect(settled).toBe(true);
@@ -1015,8 +1014,6 @@ it("ignores workspace npmrc files during root npm installs but validates root co
 });
 
 it("installs a hook-checksummed pnpm lockfile without the hook and leaves the checkout lockfile alone", async () => {
-  // pnpm records pnpmfileChecksum when a repository has a .pnpmfile.cjs. The host runs with
-  // --ignore-pnpmfile, so the frozen install rejected every such lockfile as out of date.
   const root = await fixture();
   const lockfile = "---\nlockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      pnpm:\n        version: 10.34.6\n---\nlockfileVersion: '9.0'\npnpmfileChecksum: sha256-abc\nimporters: {}\n";
   await writeFile(join(root, "pnpm-lock.yaml"), lockfile);
@@ -1034,7 +1031,6 @@ it("installs a hook-checksummed pnpm lockfile without the hook and leaves the ch
 });
 
 it("names a missing pnpm patch file and does not retry it", async () => {
-  // The manifest names a patch that the PR deleted. Its ENOENT used to retry every five minutes.
   const root = await fixture();
   await writeFile(join(root, "pnpm-workspace.yaml"), "patchedDependencies:\n  left-pad@1.3.0: patches/left-pad@1.3.0.patch\n");
   await expect(installGitHubPullRequestWorkspace(root)).rejects.toMatchObject({

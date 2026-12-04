@@ -13,12 +13,6 @@ import type { McpOAuthAuth } from "./mcp-token.ts"
 export { deleteUnusedMcpClients, mcpTokenInvalidReasons, verifyMcpRequest } from "./mcp-token.ts"
 export type { DeleteUnusedMcpClientsOptions, McpCaller, McpOAuthAuth, McpOAuthErrorCode, McpTokenInvalidData, McpTokenInvalidError, McpTokenInvalidReason, VerifyMcpRequestError, VerifyMcpRequestOptions, VerifyMcpRequestResult } from "./mcp-token.ts"
 
-/**
- * OAuth 2.1 sign-in for an MCP server of the app, with Better Auth as the authorization server. `mcpOAuth()` adds the
- * plugins, `serveMcpOAuthDiscovery()` answers the well-known documents at the origin root, `verifyMcpRequest()` checks the
- * access token of a request, and `deleteUnusedMcpClients()` removes registrations that never signed anyone in.
- */
-
 type OAuthProviderOptions = Parameters<typeof oauthProvider>[0]
 
 /** Options of {@link mcpOAuth}. */
@@ -53,7 +47,6 @@ export type McpOAuthPlugins = [ReturnType<typeof jwt>, ReturnType<typeof oauthPr
 
 const registerPath = "/oauth2/register"
 
-/** Bounds RFC 7591 client metadata without restricting the private-use redirect schemes of native MCP clients. */
 function registrationProblem(body: unknown, maxBytes: number): string | undefined {
   if (!isRecord(body)) return "Client metadata must be an object."
   const redirects = body.redirect_uris
@@ -72,7 +65,6 @@ function metadataError(status: number, description: string): Response {
   return Response.json({ error: "invalid_client_metadata", error_description: description }, { headers: { "cache-control": "no-store" }, status })
 }
 
-/** Reads at most `maxBytes` of the body, so a large registration is refused before Better Auth parses it. */
 async function exceedsBytes(request: Request, maxBytes: number): Promise<boolean> {
   const length = Number(request.headers.get("content-length"))
   if (Number.isFinite(length) && length > maxBytes) return true
@@ -133,7 +125,6 @@ function registrationLimits(options: McpOAuthOptions): BetterAuthPlugin {
 export function mcpOAuth(options: McpOAuthOptions): McpOAuthPlugins {
   const resources = typeof options.resource === "string" ? [options.resource] : [...options.resource]
   return [
-    // By default the plugin signs a token on every session read, which MCP sign-in never uses.
     jwt({ disableSettingJwtHeader: true, ...(options.issuer ? { jwt: { issuer: options.issuer.replace(/\/+$/, "") } } : {}) }),
     oauthProvider({
       allowDynamicClientRegistration: true,
@@ -173,7 +164,6 @@ export interface McpOAuthDiscoveryOptions {
   resourceDocumentation?: string
 }
 
-// The documents are public. MCP clients that run in a browser, such as the MCP Inspector, read them from another origin.
 const discoveryCors = {
   "access-control-allow-headers": "*",
   "access-control-allow-methods": "GET, HEAD, OPTIONS",
@@ -194,7 +184,7 @@ const discoveryDocuments = ["oauth-protected-resource", "oauth-authorization-ser
  * Every answer allows any origin with CORS, and an `OPTIONS` preflight gets `204`, so MCP clients in a browser read them.
  *
  * ```ts [server/middleware/mcp-oauth.ts]
- * import { defineHandler } from "h3"
+ * import { defineHandler } from "nitro/h3"
  * import { serveMcpOAuthDiscovery } from "vite-hub/auth/mcp"
  *
  * export default defineHandler(event => serveMcpOAuthDiscovery(event.req, { resourceName: "My app" }))
@@ -208,7 +198,6 @@ export async function serveMcpOAuthDiscovery(request: Request, options: McpOAuth
   if (request.method !== "GET" && request.method !== "HEAD") return undefined
   const response = await discoveryDocument(request, document, options)
   if (!response) return undefined
-  // A copy, since the headers of a Response that another library made can be immutable.
   const answer = new Response(response.body, response)
   for (const [name, value] of Object.entries(discoveryCors)) answer.headers.set(name, value)
   return answer

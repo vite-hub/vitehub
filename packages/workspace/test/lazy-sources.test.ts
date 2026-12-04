@@ -33,7 +33,6 @@ afterEach(async () => {
   vi.useRealTimers()
   await Promise.all(tempDirs.splice(0).flatMap(path => [
     rm(path, { recursive: true, force: true }),
-    // A local Workspace store writes its metadata next to the root.
     rm(`${path}.meta.json`, { force: true }),
   ]))
 })
@@ -124,7 +123,6 @@ describe("lazy sources", () => {
       validate: "request",
     })
 
-    // SAFETY: The custom Source fixture does not inspect its SourceContext argument.
     await expect(source.getKeys({} as never)).resolves.toEqual(["guides/start.md", "reference/api.md"])
     expect(guideContent).not.toHaveBeenCalled()
     expect(referenceContent).not.toHaveBeenCalled()
@@ -152,7 +150,6 @@ describe("lazy sources", () => {
     await expect(view.stat("docs/guides/start.md")).resolves.toMatchObject({ mediaType: "text/markdown" })
     expect(guideContent).toHaveBeenCalledOnce()
     expect(referenceContent).not.toHaveBeenCalled()
-    // SAFETY: The custom Source fixture does not inspect its SourceContext argument.
     await expect(source.getItem("missing.md", {} as never)).rejects.toThrow("Custom Workspace Source file does not exist")
 
     await expect(view.list("docs", { recursive: true })).resolves.toEqual([
@@ -227,9 +224,7 @@ describe("lazy sources", () => {
     await expect(store.readFile(".agents/skills/review/SKILL.md")).resolves.toMatchObject({
       content: new TextEncoder().encode("# Review\n"),
     })
-    // First startup only lists the Store for the consumer, not for source cleanup.
     expect(list).toHaveBeenCalledExactlyOnceWith(path, { recursive })
-    // Once snapshots contain item paths, refresh only stats those paths.
     list.mockClear()
     await view.materializeSources()
     expect(list).not.toHaveBeenCalled()
@@ -363,7 +358,6 @@ describe("lazy sources", () => {
       keys = []
       await view.materializeSources({ sources: ["instructions"] })
       await expect(store.readFile("AGENTS.md")).resolves.toMatchObject({ content: "user edit" })
-      // Matching old bytes do not restore membership in the current snapshot.
       if (scenario === "restored") await store.writeFile("AGENTS.md", { path: "AGENTS.md", content: "startup" })
     }
 
@@ -521,7 +515,6 @@ describe("lazy sources", () => {
     })
     if (stage === "abort") await expect(materialization).rejects.toThrow("write canceled")
     else await expect(materialization).resolves.toMatchObject({ sources: [{ status: "error", error: "write failed" }] })
-    // Abort rejects the caller before the Source finishes its failure checkpoint.
     await failed
     vi.restoreAllMocks()
     await expect(store.stat("docs/child")).resolves.toBeUndefined()
@@ -674,7 +667,6 @@ describe("lazy sources", () => {
     })
     const initial = { name: "empty-startup-mount", sources: { generated: source("docs/generated") } }
     await createWorkspaceSourceView(initial, store).materializeSources()
-    // A later refresh must retain the original mount ownership.
     await createWorkspaceSourceView(initial, store).materializeSources()
     await expect(store.stat("docs/generated")).resolves.toMatchObject({ type: "directory" })
     if (userFile) await store.writeFile("docs/generated/user.md", { path: "docs/generated/user.md", content: "keep" })
@@ -774,7 +766,6 @@ describe("lazy sources", () => {
     const view = createWorkspaceSourceView(next, store, { reuseStartupSnapshots })
     await expect(view.readFile("docs/generated/file.md")).resolves.toBe("docs/generated")
     await expect(view.readFile("docs/sibling/file.md")).resolves.toBe("docs/sibling")
-    // Ownership must survive both refresh and a persistent Store restart.
     if (root) store = createLocalWorkspaceStore(root)
     await syncWorkspaceDefinition({ name: initial.name, sources: { sibling } }, store)
     await expect(store.stat("docs/generated")).resolves.toBeUndefined()
@@ -874,7 +865,6 @@ describe("lazy sources", () => {
     await store.writeFile("shared.md", { path: "shared.md", content: "shared.md", metadata: { source: "removed", workspaceSourceOwner: "concurrent-startup-removal" } })
     const remove = store.rm.bind(store)
     const removals = vi.spyOn(store, "rm").mockImplementation(async (path, options) => {
-      // Let competing source materializations reach reconciliation before deletion.
       await new Promise(resolve => setTimeout(resolve, 0))
       await remove(path, options)
     })
@@ -2409,7 +2399,6 @@ describe("lazy sources", () => {
     const writeFileStream = store.writeFileStream!.bind(store)
     store.writeFileStream = async (path, file) => {
       const { digest: _, ...result } = await writeFileStream(path, file)
-      // SAFETY: This fixture deliberately removes the required digest to exercise runtime validation.
       return result as Awaited<ReturnType<NonNullable<WorkspaceStore["writeFileStream"]>>>
     }
     const view = createWorkspaceSourceView({

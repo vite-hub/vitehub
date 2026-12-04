@@ -32,7 +32,6 @@ export interface ConsoleMediaUploads {
   retry(id: number): Promise<ConsoleMediaUploadResult | undefined>
 }
 
-/** Uploads at most this many files at once, so a large drop does not stall the server or the browser. */
 const concurrency = 3
 let nextId = 0
 
@@ -105,7 +104,6 @@ export function useConsoleMediaUploads(client: () => ConsoleMediaClient, onUploa
   }
 }
 
-/** Asks the person in the browser. Without a window, nobody can answer, so the upload does not replace. */
 function confirmReplacement(pathname: string): boolean {
   const ask = Reflect.get(globalThis, "confirm")
   return ask instanceof Function ? ask(`${pathname} already exists. Replace it?`) === true : false

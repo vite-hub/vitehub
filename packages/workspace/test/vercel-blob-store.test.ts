@@ -272,7 +272,6 @@ describe("Vercel Blob workspace store", () => {
       await entered
       let completed = false
       const b = second.writeFile(path, { path, content: "B", metadata: { owner: "B" } }).then(() => { completed = true })
-      // Give the second writer a full event-loop turn while A is paused.
       await new Promise(resolve => setTimeout(resolve, 0))
       const completedWhilePaused = completed
       release()
@@ -558,7 +557,6 @@ describe("Vercel Blob workspace store", () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
     const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "********" }, "docs")
-    // The SDK keeps the name "Error", so only the class says that the blob is missing.
     expect(new BlobNotFoundError().name).toBe("Error")
     blobMock.head.mockRejectedValueOnce(new BlobNotFoundError())
     await expect(store.rm("missing.md", { force: true })).resolves.toBeUndefined()
@@ -617,7 +615,6 @@ describe("Vercel Blob workspace store", () => {
       expect.objectContaining({ path: "docs/readme.md", type: "modified" }),
     ])
     expect(await store.getMeta!("loader")).toEqual({ digest: "abc" })
-    // `undefined` removes the key. Uploading it failed, as `JSON.stringify(undefined)` is no body.
     await store.setMeta!("loader", undefined)
     expect(await store.getMeta!("loader")).toBeUndefined()
 

@@ -47,7 +47,6 @@ interface DrizzleSqliteAdapterOptions {
   libsql?: LibsqlClientFactory
   requireRemoteUrl: boolean
   resolveLocalUrl?: (url: string) => string
-  /** What the database needs, for the `why` of `DATABASE_MISSING_CONNECTION`. */
   missingConnection: string
 }
 
@@ -61,7 +60,6 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
   relations: TRelations,
   options: DrizzleSqliteAdapterOptions,
 ) {
-  // By binding, or by D1 session with read replication.
   const d1Instances = new WeakMap<D1DatabaseLike, RuntimeDrizzleDatabase<TSchema, TRelations>>()
   const getD1HttpDb = createCloudflareD1HttpResolver(config, relations)
   let libsqlInstance: RuntimeDrizzleDatabase<TSchema, TRelations> | undefined
@@ -127,9 +125,6 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
       throw error
     }
 
-    // Refreshing credentials is an explicit lifecycle boundary: close the superseded
-    // client after the replacement is ready. Callers must await database work before
-    // changing the credential because libSQL close() aborts operations still in flight.
     libsqlClient?.close()
     libsqlClient = client
     libsqlInstance = instance
@@ -146,7 +141,6 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
       const value = instance[prop as keyof RuntimeDrizzleDatabase<TSchema, TRelations>]
       return typeof value === "function" ? value.bind(instance) : value
     },
-    // Drizzle's `is()` reads the prototype, so `is(db, SQLiteAsyncDatabase)` sees the live database.
     getPrototypeOf: () => Object.getPrototypeOf(getDb()),
   }) as RuntimeDrizzleDatabase<TSchema, TRelations>
 }

@@ -2,7 +2,6 @@
 import { provideWorkspaceFileOpener, WorkspaceFileLink } from "@vite-hub/ui/workspace";
 import { ref } from "vue";
 
-// The workspace gives the opener. Here, the example shows the last path.
 const opened = ref("src/app.vue");
 provideWorkspaceFileOpener({ show: (path) => { opened.value = path; } });
 </script>

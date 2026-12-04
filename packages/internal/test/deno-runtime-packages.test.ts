@@ -33,12 +33,10 @@ const execFile = promisify(execFileCallback)
 
 type FinalizeOptions = Parameters<typeof finalizeDenoDeploymentOutput>[0]
 
-/** Finalizes Deno output for a server bundle that keeps no package external unless the test says so. */
 function finalize(options: Omit<FinalizeOptions, "serverPackages"> & { serverPackages?: DenoServerPackages }): Promise<void> {
   return finalizeDenoDeploymentOutput({ serverPackages: { bundledPackageDirs: [], externalImports: [] }, ...options })
 }
 
-/** Server packages for external imports from one importer; `true` marks a static import. */
 function serverImports(importer: string, imports: Record<string, boolean>, bundledPackageDirs: string[] = []): DenoServerPackages {
   return {
     bundledPackageDirs,
@@ -83,14 +81,11 @@ interface DeployInvocation {
 function parseDeployInvocation(source: string): DeployInvocation {
   const value: unknown = JSON.parse(source)
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a deployment invocation object.")
-  // SAFETY: The preceding runtime validation proves the parsed value is a non-null, non-array object.
   const record = value as Record<string, unknown>
   if (!Array.isArray(record.args) || !record.args.every(argument => typeof argument === "string") || typeof record.cwd !== "string") throw new Error("Expected deployment invocation arguments and cwd.")
-  // SAFETY: The preceding validation proves the required DeployInvocation fields have their declared runtime types.
   return { ...record, args: record.args, cwd: record.cwd } as DeployInvocation
 }
 
-/** Writes a fake `deno` that logs each call and what the stage holds, and fails its first call unless told otherwise. */
 async function writeFakeDeno(bin: string): Promise<void> {
   await mkdir(bin, { recursive: true })
   const fakeDeno = join(bin, "deno")
@@ -114,7 +109,6 @@ process.exit(process.env.VITEHUB_DENO_ALWAYS_FAIL === "1" || attempts === 0 ? 1 
   await chmod(fakeDeno, 0o755)
 }
 
-/** Runs the generated `deploy.mjs` against the fake `deno` and returns its calls. */
 async function runDeployRunner(outputDir: string, env: Record<string, string> = {}): Promise<DeployInvocation[]> {
   const directory = await temporaryDirectory("vitehub-deno-deploy-runner-")
   const invocations = join(directory, "invocations.jsonl")
@@ -179,7 +173,6 @@ loader /* receiver */ . /* call */ import(path)
   })
 
   it("records externals that Nitro keeps as resolved files", () => {
-    // Nitro's externals resolver can keep an external as its resolved file path or file URL, and Rollup marks it `isExternal`.
     const entry = "/app/server/api.ts"
     const sharp = "file:///app/node_modules/.pnpm/sharp@1/node_modules/sharp/dist/index.mjs"
     const lazy = "/app/node_modules/@scope/lazy/index.js"
@@ -1394,10 +1387,8 @@ load("@img/sharp-linux-x64/sharp.node")
     const root = join(workspace, "apps/api")
     const linked = join(workspace, "packages/kit")
     await writeJson(join(root, "package.json"), {})
-    // No `files` list: the whole folder is published, with the folders that tests create and remove.
     await writeJson(join(linked, "package.json"), { main: "index.js", name: "kit", version: "1" })
     await writeFile(join(linked, "index.js"), "export {}\n")
-    // The folder is listed, then removed before it is read: a link to a removed folder stands in for that moment.
     await mkdir(join(linked, "test"), { recursive: true })
     await symlink(join(workspace, "removed-fixture"), join(linked, "test/.content-cms-1"), "dir")
     await mkdir(join(root, "node_modules"), { recursive: true })
@@ -1671,7 +1662,6 @@ load("@img/sharp-linux-x64/sharp.node")
           VITEHUB_DENO_SELF_SIGNAL: "1",
         },
       })).rejects.toThrow()
-      // A signal that ends `deploy create` stops the runner before `deploy .`.
       expect((await readFile(join(root, "signaled-invocations.jsonl"), "utf8")).trim().split("\n")).toHaveLength(1)
 
       await expect(execFile(process.execPath, [join(output, "deploy.mjs")], {

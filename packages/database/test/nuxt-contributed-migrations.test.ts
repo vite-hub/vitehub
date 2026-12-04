@@ -15,7 +15,6 @@ import { inspectDatabaseDefinitions } from "../src/inspect.ts"
 import { writeGeneratedDatabaseArtifacts } from "../src/internal/generated.ts"
 
 const packageRoot = join(import.meta.dirname, "..")
-// The docs app installs Nuxt 5, so the fixture runs the real Nuxt module lifecycle.
 const nuxtPackage = createRequire(new URL("../../../docs/package.json", import.meta.url)).resolve("nuxt/package.json")
 const tempDirs: string[] = []
 
@@ -38,9 +37,7 @@ function spawn(command: string, args: string[], options: { cwd?: string, env?: N
   })
 }
 
-// A Nuxt 5 app with a local module that contributes tables and a folder of SQL migrations through `vitehub.databases`.
 async function createApp() {
-  // Inside the package, so the app resolves drizzle-kit, drizzle-orm, and @libsql/client like a real project.
   const root = await mkdtemp(join(packageRoot, "test/.nuxt-contributed-migrations-"))
   tempDirs.push(root)
   await mkdir(join(root, "node_modules"), { recursive: true })
@@ -134,7 +131,6 @@ it("adds the contributed tables and SQL migrations of a Nuxt module to the defau
   ].join("\n"))
   expect(stdout.write).toHaveBeenCalledWith(expect.stringContaining(`added the migration server/databases/default/migrations/${folders[1]} from 0001_votes.sql`))
 
-  // A second generate finds no schema change and adds no copy of the contributed migration.
   expect(await command("generate").run([], { env, rootDir: root, spawn, stderr, stdout })).toBe(0)
   expect((await readdir(migrationsDir)).sort()).toEqual(folders)
 

@@ -16,8 +16,6 @@ export const defaultWorkspaceHistoryRef = "main"
 
 const historyRefPattern = /^[\w-]+(?:[./][\w-]+)*$/
 
-// A resolved facade forwards its checked commit to the base facade.
-// The base facade checks its rules and Source grants without repeating callbacks.
 const forwardedHistoryCommits = new WeakSet<WorkspaceHistoryCommitOptions>()
 const forwardedHistoryMerges = new WeakMap<WorkspaceMergeOptions, WorkspaceMergeCommit>()
 
@@ -73,7 +71,6 @@ export function createWorkspaceHistoryReader(history: WorkspaceHistoryReader | u
   }
 }
 
-/** The files whose bytes or retained attributes changed from one revision to another. */
 async function diffWorkspaceRevisions(history: Pick<WorkspaceHistoryReader, "open">, options: WorkspaceHistoryDiffOptions): Promise<WorkspaceDiff> {
   const open = async (id: string) => {
     const view = await history.open(id)
@@ -232,7 +229,6 @@ export function createWorkspaceHistory(definition: WorkspaceDefinition, store: W
     const metadata = copyJsonWorkspaceMetadata("history revision", options.metadata)
     const current = await retained.head({ ref })
     if ((current?.id ?? null) !== options.ifHead) rejectHistoryHead(options, historyConflict(ref, options.ifHead, current?.id ?? null))
-    // A missing ref that the Store starts from another ref begins with the files of that ref.
     if (options.startFrom !== undefined && (typeof options.startFrom !== "string" || !options.startFrom || options.ifHead !== null || !store.history?.forksFrom)) {
       throw workspaceError("[vitehub] History commit startFrom needs a revision id, ifHead null, and a Store that starts missing refs from another ref.")
     }
@@ -254,7 +250,6 @@ export function createWorkspaceHistory(definition: WorkspaceDefinition, store: W
     const deleted: string[] = []
     const inputs: WorkspaceWriteInput[] = []
     const grants: WorkspaceSourceWriteGrant[] = []
-    // Find every path that the commit changes first, so each hook sees the whole commit.
     const writes: Array<{ path: string, file: WorkspaceFile | undefined, before: WorkspaceEntry | undefined }> = []
     for (const path of [...candidates].sort()) {
       const put = commit.puts.get(path)
@@ -271,7 +266,6 @@ export function createWorkspaceHistory(definition: WorkspaceDefinition, store: W
     }
     const writeCommit: WorkspaceWriteCommit = Object.freeze({
       ...(options.message === undefined ? {} : { message: options.message }),
-      // A separate copy: a hook cannot change the metadata that the Store records.
       metadata: deepFreeze(copyJsonWorkspaceMetadata("history revision", metadata) ?? {}),
       paths: Object.freeze(writes.map(write => write.path)),
     })
@@ -304,7 +298,6 @@ export function createWorkspaceHistory(definition: WorkspaceDefinition, store: W
         throw error
       }
     }
-    // Keep grant validation and the Store commit on the revision reviewed before write hooks ran.
     const base = { ref, ifHead: options.ifHead, ifHeads: options.ifHeads, onHeadConflict: options.onHeadConflict, startFrom: current ? options.startFrom : startId, message: options.message, metadata }
     const storeOptions: WorkspaceStoreHistoryCommitOptions = commit.mode === "files"
       ? { ...base, files: desired }

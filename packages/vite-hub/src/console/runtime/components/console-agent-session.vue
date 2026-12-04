@@ -28,13 +28,10 @@ const props = defineProps<{
   selectedActivityId?: string;
 }>();
 const emit = defineEmits<{ focusActivity: [activityId: string]; refresh: [] }>();
-/** The Workspace file that the URL names. */
 const selectedPath = defineModel<string | undefined>("selectedPath");
 const tab = defineModel<SurfaceId>("tab", { default: "details" });
 const details = defineModel<"closed" | "open" | "max">("details", { default: "closed" });
-// The launcher has no surface ID. Keep the last URL tab for reopening the panel.
 const launcherOpen = ref(false);
-// The Page surface is this view's own: the URL tab and the session inspector do not know it, so it stays local.
 const pageOpen = ref(false);
 const surface = computed(() => launcherOpen.value ? null : pageOpen.value ? "page" : tab.value);
 watch([tab, details], () => { launcherOpen.value = false; });
@@ -79,7 +76,6 @@ const surfaces = computed<AgentSessionSurface[]>(() => {
   if (props.workspaceBase) items.push({ id: "workspace", label: "Workspace", icon: icon("i-lucide-folder-tree"), shortcut: "w" });
   if (invocation && invocationActivities(invocation).some(activity => activity.patches.length))
     items.push({ id: "diff", label: "Changes", icon: icon("i-lucide-git-compare-arrows"), shortcut: "c" });
-  // What the Agent changed on a person's page through the `page()` Capability.
   if (invocation?.observations.some(observation => observation.name === "agent.page.change"))
     items.push({ id: "page", label: "Page", icon: icon("i-lucide-mouse-pointer-click"), shortcut: "p" });
   items.push({ id: "trace", label: "Trace", icon: icon("i-lucide-list-tree"), shortcut: "t" });
@@ -100,7 +96,6 @@ function inspect(target: "agent" | "workspace", path?: string) {
   else session.value?.openSurface("details");
 }
 
-// Only the Workspace surface follows the URL's file. The other views would load the file for nothing.
 const workspaceModel = computed(() => ({
   selectedPath: selectedPath.value,
   "onUpdate:selectedPath": (path: string | undefined) => (selectedPath.value = path),
@@ -135,14 +130,12 @@ const duration = computed(() => {
 const cost = computed(() => {
   const value = usage.value?.cost;
   if (!value) return;
-  // The label says when the cost is an estimate, so the value is the amount alone, in cents.
   const usd = Number(value.usd);
   return value.usd && Number.isFinite(usd) ? `$${usd >= 0.01 ? usd.toFixed(2) : usd.toPrecision(2)}` : value.display;
 });
 const model = computed(() => configuration.value?.driver?.model?.id);
 const harness = computed(() => invocationBrand(configuration.value?.driver?.kind ?? configuration.value?.driver?.provider));
 const maker = computed(() => invocationModelMaker(model.value));
-// The brand marks are Vue nodes, so the rows take them as small render functions.
 const harnessMark = () => invocationBrandMark(harness.value, "");
 const makerMark = () => invocationBrandMark(maker.value, "");
 const skills = computed(() => configuration.value?.skills ?? []);

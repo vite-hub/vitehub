@@ -10,8 +10,6 @@ export function createWorkspaceGlobMatcher(pattern: string | string[], options: 
     cwd = normalizeSafeWorkspacePath(requestedCwd, { allowEmpty: true })
   }
   catch (error) {
-    // Request source descriptors are exposed under this reserved, canonical path.
-    // Keep all other reserved paths rejected, including nested .git components.
     const reservedCwd = normalizeSafeWorkspacePath(requestedCwd, { allowEmpty: true, allowReserved: true })
     if (reservedCwd !== ".vitehub/sources") throw error
     cwd = reservedCwd

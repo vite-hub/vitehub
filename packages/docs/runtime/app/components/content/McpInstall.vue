@@ -1,7 +1,4 @@
 <script setup lang="ts">
-// `::mcp-install` connects a reader's agent to the docs MCP server. The Client tab lists one `:::mcp-client` per
-// client as a row of logos, and shows the steps of the client the reader picks. The Prompt, MCP URL, and Command tabs
-// come from the site's `mcp` config, so they always name the real server. Raw Markdown keeps every client's steps.
 import { CopyButton } from "@vite-hub/ui"
 import type { VNode } from "vue"
 
@@ -16,7 +13,6 @@ const tabs = [
 ]
 const tab = ref("client")
 
-// Comark wraps children in fragments. A client is any node with a `label` prop.
 function clientNodes(nodes: VNode[]): VNode[] {
   return nodes.flatMap(node => typeof node.type === "symbol" && Array.isArray(node.children)
     ? clientNodes(node.children as VNode[])

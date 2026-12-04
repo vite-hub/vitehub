@@ -29,7 +29,6 @@ async function get(path: string): Promise<{ body: string, tagHeader: string | nu
   return { body: await response.text(), tagHeader: response.headers.get("x-vitehub-cache-tags") }
 }
 
-/** Calls a route until two calls in a row agree, so the background cache write has landed. */
 async function stable(path: string): Promise<string> {
   const deadline = Date.now() + 5000
   let previous = (await get(path)).body
@@ -115,7 +114,6 @@ it("runs tagged functions and handlers again after invalidateTag() in a Nitro bu
   await fetch(`${baseURL}/api/invalidate?tag=post:1`, { method: "POST" })
   expect((await get("/api/posts/1")).body).not.toBe(post1)
   expect(await stable("/api/posts/2")).toBe(post2)
-  // The tag record sits in the same `cache` mount as the entries: fs-lite at .vitehub/data/cache.
   expect(await readdir(join(root, ".vitehub/data/cache/tags"))).toEqual(["post%3A1"])
   expect(await stable("/api/page")).toBe(page)
 

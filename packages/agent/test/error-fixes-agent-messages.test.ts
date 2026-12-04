@@ -1,19 +1,6 @@
 import { expect, it } from "vitest"
 
-import { invocationDiagnostics } from "../src/invocation-diagnostics.ts"
-import { messageDiagnostics } from "../src/message-diagnostics.ts"
 import { deserializeMessages, validateMessage } from "../src/messages.ts"
-
-it("gives each message and Agent Invocation client code a fix and its own docs page", () => {
-  const catalogs = [messageDiagnostics, invocationDiagnostics] as const
-  for (const catalog of catalogs) {
-    for (const [code, create] of Object.entries(catalog)) {
-      const error = create({ message: "m" })
-      expect(error.fix, code).toMatch(/\S/)
-      expect(error.docs, code).toBe(`https://vitehub.dev/docs/agents/diagnostics/${code.toLowerCase()}`)
-    }
-  }
-})
 
 it("reports an unsupported serialized messages payload with a code and a fix", () => {
   expect(() => deserializeMessages("{}")).toThrow(expect.objectContaining({

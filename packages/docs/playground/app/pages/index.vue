@@ -3,19 +3,14 @@ import { useUserSession } from "vite-hub/auth/vue"
 
 import type { DocsPageResponse } from "@vite-hub/docs"
 
-// The landing page. Its title, description, and body are content/index.md, so editors change them in the Console like
-// any page. The hero, the latest release, and the latest posts are this page's own.
 const { data } = await useFetch<DocsPageResponse>("/api/_docs/page/index.json", { key: "docs:/" })
 if (!data.value) throw createError({ statusCode: 404, statusMessage: "Page not found", fatal: true })
 const page = computed(() => data.value!.page)
 
-// The build prerenders this page, and the CMS is not there at build time. The browser reads the latest release and
-// posts after the page loads.
 const { data: releases } = useFetch("/api/changelog", { query: { limit: 1 }, server: false, key: "landing:release" })
 const { data: posts } = useFetch("/api/blog", { query: { limit: 3 }, server: false, key: "landing:posts" })
 const latest = computed(() => releases.value?.[0])
 
-// A signed-in editor goes to the Console; everyone else reads how this site is edited.
 const { loggedIn } = useUserSession()
 
 const install = "pnpm add -g lumen-cli"

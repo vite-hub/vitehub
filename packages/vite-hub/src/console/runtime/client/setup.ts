@@ -134,7 +134,6 @@ export async function connectSetup(route: string): Promise<SetupClient> {
     catch {
       throw new SetupRequestError(response.status, text || `The Setup endpoint answered ${response.status}.`)
     }
-    // A failed command still answers its JSON document, with `error`, `missing`, and `rerun`.
     if (!response.ok && !(value && typeof value === "object" && "error" in value)) throw new SetupRequestError(response.status, text)
     // SAFETY: Setup endpoints answer the `--json` document of their command.
     return value as T

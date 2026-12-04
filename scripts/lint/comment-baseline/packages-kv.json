@@ -1,22 +1,4 @@
 {
-  "packages/kv/src/config.ts": 2,
-  "packages/kv/src/runtime/fs-lite.ts": 1,
-  "packages/kv/src/runtime/preview.ts": 1,
-  "packages/kv/test/clear-prefix.test.ts": 1,
-  "packages/kv/test/clear-round-trips.test.ts": 2,
-  "packages/kv/test/cloudflare-kv.test.ts": 2,
-  "packages/kv/test/cloudflare-limits.test.ts": 7,
-  "packages/kv/test/cloudflare-list-limit.test.ts": 1,
-  "packages/kv/test/config.test.ts": 4,
-  "packages/kv/test/deno-prefix-range.test.ts": 1,
-  "packages/kv/test/dev-remote.test.ts": 7,
-  "packages/kv/test/diagnostic-copy.test.ts": 1,
-  "packages/kv/test/frameworks.test.ts": 7,
-  "packages/kv/test/fs-named-stores.test.ts": 1,
-  "packages/kv/test/list-prefix.test.ts": 1,
-  "packages/kv/test/read-mode.test.ts": 1,
-  "packages/kv/test/runtime.test.ts": 25,
-  "packages/kv/test/upstash-driver.test.ts": 1,
-  "packages/kv/test/vite-database-inference.test.ts": 6,
-  "packages/kv/test/vite-output.test.ts": 9
+  "packages/kv/src/config.ts": 1,
+  "packages/kv/src/runtime/preview.ts": 1
 }

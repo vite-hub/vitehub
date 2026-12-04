@@ -26,7 +26,6 @@ export async function importSandboxCommit(session: SandboxSession, checkout: str
     if (!contents) throw presetsErrorDiagnostics.PRESETS_SANDBOX_BUNDLE_MISSING();
     const bundle = join(temporary, "repair.bundle");
     await writeFile(bundle, contents);
-    // Never let imported Git state run with GitHub credentials or inherited Git overrides.
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:GH_|GITHUB_|GIT_)/i.test(key)));
     env.GIT_CONFIG_GLOBAL = "/dev/null";
     env.GIT_CONFIG_NOSYSTEM = "1";
@@ -35,16 +34,11 @@ export async function importSandboxCommit(session: SandboxSession, checkout: str
     await localGit(["-c", "protocol.file.allow=always", "fetch", "--no-tags", "--", bundle, "HEAD"]);
     if (await localGit(["rev-parse", "FETCH_HEAD"]) !== head) throw presetsErrorDiagnostics.PRESETS_SANDBOX_HEAD_CHANGED();
     await localGit(["merge-base", "--is-ancestor", base, head]);
-    // A broker commit may already include the imported Sandbox ancestor. Never
-    // replace it with that older HEAD, or overwrite a divergent host repair.
     if (await localGit(["merge-base", "--is-ancestor", head, previous]).then(() => true, () => false)) return;
     await localGit(["merge-base", "--is-ancestor", previous, head]);
-    // A two-tree update preserves unrelated host edits and refuses conflicting
-    // local changes. Keep the protected index aligned with the imported parent.
     await localGit(["read-tree", "-u", "-m", previous, head]);
     await localGit(["update-ref", "HEAD", head, previous]);
   } finally {
-    // Cleanup must not hide an import error or prevent publication of an imported commit.
     await rm(temporary, { recursive: true, force: true }).catch(() => {});
     await session.files.remove(remoteBundle, { signal }).catch(() => {});
   }

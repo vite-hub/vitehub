@@ -53,7 +53,6 @@ export interface InstallCommentsOptions {
   tenant?: TenantCommentsStoreOptions
 }
 
-/** The store, after the tables are ready: each method waits for `ready` first. */
 function gated(store: CommentsStore, ready: () => Promise<void>): CommentsStore {
   const wrapped: Partial<Record<keyof CommentsStore, unknown>> = {}
   for (const key of Object.keys(store) as Array<keyof CommentsStore>) {
@@ -92,7 +91,6 @@ export function installComments(comments: Comments, install: InstallCommentsOpti
           identify: async (event: unknown) => {
             // SAFETY: The operation surfaces pass the request of the call: a Request, an H3 event, or an event with Standard Context.
             const requestEvent = event as CommentsRequestEvent
-            // `identify` reads `event["~standard"]`. Set it when Nitro did not, such as for a Request from a test.
             getStandardContext(requestEvent)
             return await identify({ event: requestEvent }) ?? null
           },
@@ -120,7 +118,6 @@ export function installComments(comments: Comments, install: InstallCommentsOpti
     }
   }
   runtimes.set(comments, { runtime, ...(sync ? { sync } : {}) })
-  // The comment operations of the Console, the CLI, and MCP share the runtime.
   if (!install.tenant) installCommentsRuntime(runtime)
   return runtime
 }

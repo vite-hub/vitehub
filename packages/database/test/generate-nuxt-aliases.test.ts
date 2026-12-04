@@ -21,7 +21,6 @@ async function writeModule(file: string, lines: string[]) {
   await writeFile(file, [...lines, ""].join("\n"))
 }
 
-// The app stays inside the repository so that it resolves `@vite-hub/database` and Drizzle.
 async function createNuxtApp() {
   const baseDir = join(import.meta.dirname, "../../../.vitest-tmp")
   await mkdir(baseDir, { recursive: true })
@@ -29,7 +28,6 @@ async function createNuxtApp() {
   tempDirs.push(root)
   const appDir = join(root, "app")
   const layerDir = join(root, "layers/auth")
-  // Nuxt 5 writes a root tsconfig.json with project references only. The paths live in `.nuxt/tsconfig.*.json`.
   await writeModule(join(appDir, "tsconfig.json"), [JSON.stringify({ files: [], references: [{ path: "./.nuxt/tsconfig.app.json" }, { path: "./.nuxt/tsconfig.server.json" }] })])
   await writeModule(join(appDir, "server/tables/posts.ts"), [
     "import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'",
@@ -45,7 +43,6 @@ async function createNuxtApp() {
     "import { users } from '#layers/auth/server/tables/users'",
     "export default defineDatabase({ schema: { posts, users } })",
   ])
-  // Nuxt 5 aliases, as `nuxt.options.alias` lists them.
   const alias = { "#layers/auth": layerDir, "@@": appDir, "~~": appDir, "#build": join(appDir, ".nuxt") }
   return { alias, appDir }
 }
@@ -70,7 +67,6 @@ describe("database generate with Nuxt aliases", () => {
     const config = resolveDBViteConfig(undefined, appDir)!
     const options = { alias: { ...alias, "sqlite-core": "drizzle-orm/sqlite-core" } }
     await writeGeneratedDatabaseArtifacts(config, options)
-    // Rewriting must still read the application config, rather than the generated config.
     await writeGeneratedDatabaseArtifacts(config, options)
     await execFileAsync(process.execPath, [
       join(import.meta.dirname, "../node_modules/drizzle-kit/bin.js"),
@@ -82,7 +78,6 @@ describe("database generate with Nuxt aliases", () => {
     expect(sql.match(/CREATE TABLE `\w+`/g)?.toSorted()).toEqual(["CREATE TABLE `posts`", "CREATE TABLE `users`"])
   }, 60_000)
 
-  // A fresh install runs `nuxt prepare` in `postinstall`, and ViteHub generates before Nuxt writes `.nuxt/tsconfig.json`.
   it("writes the aliases when the app tsconfig extends a .nuxt file that does not exist yet", async () => {
     const { alias, appDir } = await createNuxtApp()
     await writeModule(join(appDir, "tsconfig.json"), [JSON.stringify({ extends: "./.nuxt/tsconfig.json" })])

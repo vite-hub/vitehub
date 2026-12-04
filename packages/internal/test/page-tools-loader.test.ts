@@ -11,7 +11,6 @@ import type { ViteHubPageToolContext, ViteHubPageToolModule } from "../src/runti
 const comments = { id: "comments", label: "Comments", icon: "i-lucide-message-square-text", script: "/comments.js" }
 const consoleTool = { id: "console", label: "Console", icon: "i-lucide-square-terminal", hotkey: "k", script: "/console.js" }
 
-/** Opens `path` on the test page with the hint cookie. */
 function page(path: string) {
   history.replaceState(null, "", path)
   document.cookie = "vitehub-tools=1; Path=/"
@@ -23,7 +22,6 @@ function session(value: unknown, status = 200) {
   return fetch
 }
 
-/** Tool modules by script URL. Each records the context that it got, and draws a button in its segment. */
 function modules(draw: Record<string, boolean> = { comments: true, console: true }) {
   const started: ViteHubPageToolContext[] = []
   const stopped: string[] = []
@@ -50,7 +48,6 @@ function pill() {
   }
 }
 
-/** The pill folds into its hexagon before the tools stop. Happy DOM runs no transition, so that takes one task. */
 async function exited() {
   await new Promise(resolve => setTimeout(resolve))
 }
@@ -67,7 +64,6 @@ function lazyControl(): HTMLButtonElement {
 }
 
 beforeEach(() => {
-  // happy-dom has no layout and no `elementsFromPoint`: by default, nothing of the page is under the pill.
   Object.defineProperty(document, "elementsFromPoint", { configurable: true, writable: true, value: () => [] })
   sessionStorage.clear()
   localStorage.clear()
@@ -281,7 +277,6 @@ describe("loadViteHubPageTools", () => {
     expect(started.map(context => context.bar)).toEqual([...element.querySelectorAll("vitehub-tool")])
     expect(element.shadowRoot!.querySelector("[role=toolbar]")!.getAttribute("aria-label")).toBe("ViteHub tools")
     expect(exit.title).toBe("Turn off ViteHub tools")
-    // A second loader on the same page leaves the pill alone.
     await expect(loadViteHubPageTools({ load })).resolves.toEqual([])
     pill()
   })
@@ -295,7 +290,6 @@ describe("loadViteHubPageTools", () => {
     const { element, segments, exit } = pill()
     expect(tab.parentElement).toBe(element)
     expect(segments).toEqual([["vitehub-tool", "console", false], ["vitehub-tab", "tab", false]])
-    // The tab slot is a sibling of the bar, so the bar's clip and scroll do not cut the tab.
     const slot = element.shadowRoot!.querySelector<HTMLSlotElement>("slot[name=tab]")!
     expect(slot.parentNode).toBe(element.shadowRoot)
     expect(slot.assignedElements()).toEqual([tab])
@@ -368,7 +362,6 @@ describe("loadViteHubPageTools", () => {
     const heading = document.createElement("h2")
     heading.style.position = "sticky"
     heading.style.top = "0"
-    // What a browser computes for an unset bottom. happy-dom leaves it empty.
     heading.style.bottom = "auto"
     const bar = document.createElement("div")
     bar.style.position = "sticky"
@@ -402,7 +395,6 @@ describe("loadViteHubPageTools", () => {
     await loadViteHubPageTools({ load: modules().load })
     const { element } = pill()
     expect(element.hasAttribute("collapsed")).toBe(true)
-    // What a drop of the mark stores, then the pointerup that ends the drag.
     localStorage.setItem("vitehub-tools-dock", JSON.stringify({ edge: "right", at: 40 }))
     document.dispatchEvent(new PointerEvent("pointerup"))
     vi.advanceTimersByTime(250)
@@ -433,7 +425,6 @@ describe("loadViteHubPageTools", () => {
     await loadViteHubPageTools({ load: modules().load })
     const { element } = pill()
     expect(element.hasAttribute("collapsed")).toBe(false)
-    // A chat widget that loads late.
     const menu = document.createElement("button")
     menu.style.position = "fixed"
     vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 400, y: 700, width: 220, height: 56 }))
@@ -449,7 +440,6 @@ describe("loadViteHubPageTools", () => {
     const top = document.createElement("button")
     top.style.position = "fixed"
     document.body.append(top)
-    // A 44px button from 8px to 52px right of the middle.
     vi.spyOn(top, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: innerWidth / 2 + 8, y: innerHeight - 60, width: 44, height: 44 }))
     vi.spyOn(document, "elementsFromPoint").mockImplementation((x: number) => (x >= innerWidth / 2 + 8 && x <= innerWidth / 2 + 52 ? [top, document.body, document.documentElement] : [document.body, document.documentElement]))
     session({ tools: [comments, consoleTool] })
@@ -479,7 +469,6 @@ describe("loadViteHubPageTools", () => {
     menu.hidden = true
     await vi.advanceTimersByTimeAsync(250)
     expect(element.hasAttribute("collapsed")).toBe(false)
-    // A scroll of an inner list, which does not bubble, shows the control without a change of the DOM.
     revealed = true
     list.dispatchEvent(new Event("scroll"))
     await vi.advanceTimersByTimeAsync(250)
@@ -552,7 +541,6 @@ describe("loadViteHubPageTools", () => {
     document.documentElement.setAttribute("data-vitehub-pill", "mark")
     await vi.waitFor(() => expect(element.hasAttribute("collapsed")).toBe(true))
     expect(element.style.getPropertyValue("--at")).toBe("0")
-    // A page that sets the same value again, such as on a client-side navigation, keeps the pill as the person opened it.
     element.shadowRoot!.querySelector<HTMLButtonElement>("button.mark")!.click()
     document.documentElement.setAttribute("data-vitehub-pill", "mark")
     await new Promise(resolve => setTimeout(resolve))
@@ -632,9 +620,9 @@ describe("loadViteHubPageTools", () => {
 
   it.each([
     [false, "top", 200, 10, 100, 5.1],
-    [true, "top", 200, 10, 24 * 10 / 9, 8.2],
+    [true, "top", 200, 10, 20 * 10 / 9, 8.4],
     [false, "left", 10, 200, 100, 11],
-    [true, "left", 10, 200, 24, 16.5],
+    [true, "left", 10, 200, 20, 16.8],
   ] as const)("accounts for asymmetric safe areas when dragging (collapsed: %s, edge: %s)", async (collapsed, edge, x, y, size, expected) => {
     page("/?vitehub")
     if (collapsed) localStorage.setItem("vitehub-tools-collapsed", "1")
@@ -983,14 +971,12 @@ describe("loadViteHubPageTools", () => {
     const { load, stopped } = modules()
     await loadViteHubPageTools({ load })
     if (shown === "off mark") pill().exit.click()
-    // The checks that the pill or the off mark start with run first.
     await vi.advanceTimersByTimeAsync(250)
     expect(document.querySelectorAll(shown === "pill" ? "vitehub-pill" : "vitehub-tools-off")).toHaveLength(1)
     const under = vi.spyOn(document, "elementsFromPoint")
     stopViteHubPageTools()
     expect(document.querySelectorAll("vitehub-pill, vitehub-tools-off")).toHaveLength(0)
     expect(stopped).toEqual(["comments", "console"])
-    // A change of the page starts no check of the pill's place, so no timer outlives the test window.
     document.body.append(document.createElement("div"))
     await vi.advanceTimersByTimeAsync(250)
     expect(under).not.toHaveBeenCalled()
@@ -1005,7 +991,6 @@ describe("loadViteHubPageTools", () => {
     await exited()
     expect(location.pathname + location.search).toBe("/guide?tab=2")
 
-    // The next page: the session route still answers, so only people with access get the mark.
     offMark().element.remove()
     await expect(loadViteHubPageTools({ load })).resolves.toEqual([])
     expect(fetch).toHaveBeenCalledTimes(2)
@@ -1202,7 +1187,6 @@ describe("lazy tools", () => {
     await loadViteHubPageTools({ load })
     expect(document.querySelector("vitehub-window")).toBeNull()
     expect(signals[0]!.aborted).toBe(true)
-    // Eager and lazy tools both keep a retry button, so a failure during page load does not need a reload.
     expect(lazyControl().textContent).toBe("Retry Console")
     lazyControl().click()
     await vi.waitFor(() => expect(document.querySelectorAll("vitehub-window")).toHaveLength(1))
@@ -1331,7 +1315,6 @@ describe("lazy tools", () => {
   })
 })
 
-// A failed network import must not strand the only entry into the editor.
 it("retries a lazy import and honors the editor exit guard", async () => {
   page("/?vitehub")
   session({ tools: [{ ...consoleTool, lazy: true }] })
@@ -1359,8 +1342,6 @@ it("retries a lazy import and honors the editor exit guard", async () => {
 
 describe("the account item", () => {
   const ada = { name: "Ada Lovelace", email: "ada@example.com", via: "console", signOut: "/api/auth/sign-out" }
-  // happy-dom has no popover API. This stands in for the part that the menu uses: a `popovertarget` button toggles its
-  // popover, `beforetoggle` comes first, and `toggle` comes in a later task, as in a browser.
   const shown = new Set<Element>()
   function toggle(element: HTMLElement, open = !shown.has(element)) {
     if (open === shown.has(element)) return
@@ -1384,7 +1365,6 @@ describe("the account item", () => {
     document.addEventListener("click", invoke)
   })
   afterEach(() => {
-    // The tools close the menu as they stop, so they stop while the stand-in is there.
     stopViteHubPageTools()
     document.removeEventListener("click", invoke)
     for (const name of ["showPopover", "hidePopover"]) Reflect.deleteProperty(HTMLElement.prototype, name)
@@ -1572,7 +1552,6 @@ describe("the account item", () => {
     expect(button.querySelector("svg")).not.toBeNull()
     expect(button.getAttribute("aria-label")).toBe("More. Signed in as Ada Lovelace")
     expect([button.getAttribute("aria-haspopup"), button.getAttribute("aria-expanded"), button.getAttribute("aria-controls")]).toEqual(["menu", "false", menu.id])
-    // An auto popover that the button opens: the browser closes it on Escape and on a press outside.
     expect([menu.getAttribute("popover"), button.getAttribute("popovertarget")]).toEqual(["auto", menu.id])
     expect(menu.querySelector(".me")?.textContent).toBe("ALAda Lovelaceada@example.com")
     expect(menu.querySelector(".via")).toBeNull()
@@ -1614,7 +1593,6 @@ describe("the account item", () => {
     await settled()
     expect(shown.has(menu)).toBe(true)
     pill().element.setAttribute("edge", "top")
-    // The pill's observer runs in a microtask, and the close sends its toggle event in a task after that.
     await settled()
     await settled()
     expect(shown.has(menu)).toBe(false)

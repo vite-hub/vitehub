@@ -15,7 +15,6 @@ vi.mock("../src/console/runtime/components/console-session-trace.vue", () => ({ 
 
 import Inspector from "../src/console/runtime/components/console-session-inspector.vue"
 
-// SAFETY: This test runs in happy-dom, whose window is the global scope.
 const { document } = globalThis as unknown as Pick<Window, "document">
 
 const UButton = defineComponent({

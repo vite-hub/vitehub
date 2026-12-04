@@ -10,7 +10,6 @@ import { assertFeaturePackages, hostFeaturePackages, installArguments, installed
 const sha = "52e6aba01356ffd6c5f1d0d6e8dafc3d63788b82"
 
 it("names the matching pkg.pr.new preview of ViteHub packages when vite-hub is a preview", () => {
-  // pnpm pack writes the version into the optional peers. Only the dependencies point at the preview.
   const manifest = {
     dependencies: { "@vite-hub/env": `https://pkg.pr.new/vite-hub/vitehub/@vite-hub/env@${sha}`, "h3": "^2.0.0" },
     peerDependencies: { "@vite-hub/database": "0.1.0" },
@@ -36,7 +35,6 @@ it("tells an Auth app to install the Drizzle release that Auth requires", () => 
 })
 
 it("installs every package that it names, also one that another dependency provides", () => {
-  // The repository installs both packages, as an app does when only drizzle-orm is missing.
   expect(missingFeaturePackagesError(["console agents"]).message).toContain('The console agents feature needs @libsql/client, drizzle-orm. Install them in your app with: pnpm add @libsql/client "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"')
 })
 
@@ -64,7 +62,6 @@ it("names the packages of the Console components", () => {
 
 it("finds installed packages, including one that does not export its manifest", () => {
   expect(isPackageInstalled("@vite-hub/kv")).toBe(true)
-  // drizzle-orm does not export ./package.json.
   expect(isPackageInstalled("drizzle-orm")).toBe(true)
   expect(isPackageInstalled("@vite-hub/not-a-package")).toBe(false)
 })
@@ -73,7 +70,6 @@ describe("unsupportedViteHubPackagesError", () => {
   const versions = (installed: Record<string, string>) => (name: string): string | undefined => installed[name]
 
   it("names each ViteHub package, both versions, and the install that aligns them, including pnpm overrides", () => {
-    // A preview of vite-hub with the ViteHub packages of an earlier preview, as when pnpm `overrides` pin them.
     const preview = {
       dependencies: { "@vite-hub/env": `https://pkg.pr.new/vite-hub/vitehub/@vite-hub/env@${sha}` },
       peerDependencies: { "@vite-hub/agent": "0.1.0 || 0.0.0-preview-52e6aba", "@vite-hub/kv": "0.1.0 || 0.0.0-preview-52e6aba" },
@@ -141,7 +137,6 @@ describe("unsupportedPackageVersionsWarning", () => {
     expect(unsupportedPackageVersionsWarning(["ai", "evlog", "vite"], versionOf, manifest)).toBeUndefined()
     expect(unsupportedPeerPackagesError(["drizzle-orm"], versionOf, manifest)).toBeUndefined()
     expect(unsupportedViteHubPackagesError(["@vite-hub/database"], versionOf, manifest)).toBeUndefined()
-    // `catalog:runtime` is a range of a source checkout, and this manifest has no range for `vite`.
     expect(versionOf.mock.calls.map(([name]) => name)).toEqual(["ai", "drizzle-orm", "@vite-hub/database"])
   })
 })
@@ -151,7 +146,6 @@ describe("unsupportedPeerPackagesError", () => {
   const versions = (installed: Record<string, string>) => (name: string): string | undefined => installed[name]
 
   it("names drizzle-orm 0.x, the supported range, and the quoted install", () => {
-    // pnpm satisfies the optional peer with the 0.44.7 that the lockfile or another dependency has, and only warns.
     expect(unsupportedPeerPackagesError(["ai", "drizzle-orm"], versions({ "ai": "5.0.0", "drizzle-orm": "0.44.7" }), manifest)).toMatchObject({
       code: "VITE_HUB_PEER_VERSION_UNSUPPORTED",
       fix: expect.stringContaining('pnpm add "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"'),
@@ -175,7 +169,6 @@ it("reads the installed version, also of a package that does not export its mani
 })
 
 it("reads the root manifest when a wildcard export maps package.json to a nested file", () => {
-  // The MCP SDK exports `./*` to `./dist/esm/*`, so `@modelcontextprotocol/sdk/package.json` is `{"type":"module"}`.
   const sdk: unknown = JSON.parse(readFileSync(new URL("../node_modules/@modelcontextprotocol/sdk/package.json", import.meta.url), "utf8"))
   const nested: unknown = JSON.parse(readFileSync(fileURLToPath(import.meta.resolve("@modelcontextprotocol/sdk/package.json")), "utf8"))
   expect(nested).not.toHaveProperty("version")
@@ -196,7 +189,6 @@ it("does not warn in a source checkout, where the peer ranges are workspace and 
 describe("assertFeaturePackages version check", () => {
   const viteHubManifestFile = fileURLToPath(new URL("../package.json", import.meta.url))
 
-  /** Loads a fresh copy of the module, which reads `published` as the manifest of `vite-hub`. */
   async function withViteHubManifest(published: () => string) {
     vi.resetModules()
     vi.doMock("node:fs", async (importOriginal) => {
@@ -223,7 +215,6 @@ describe("assertFeaturePackages version check", () => {
       expect(() => assertFeaturePackages(["kv"])).toThrow(expect.objectContaining(error))
       expect(() => assertFeaturePackages(["kv"])).toThrow(expect.objectContaining(error))
       expect(warn).not.toHaveBeenCalled()
-      // The build log shows the fix, which a thrown error alone does not.
       expect(printed).toHaveBeenCalledTimes(2)
       expect(String(printed.mock.calls[0]![0])).toContain("pnpm add @vite-hub/kv@9.9.9")
       expect(String(printed.mock.calls[0]![0])).toContain("pnpm `overrides`")
@@ -315,7 +306,6 @@ describe("assertFeaturePackages version check", () => {
   })
 })
 
-/** Records the lookups of `packageName`. A hidden package fails to resolve, as a package that is not installed. */
 function watchPackage(packageName: string) {
   const watched = { hidden: false, lookups: [] as string[] }
   const hooks = registerHooks({
@@ -386,12 +376,10 @@ it("sees a package that the app installed before a Vite restart", async () => {
   const kv = watchPackage("@vite-hub/kv")
   try {
     kv.hidden = true
-    // The import of `vite-hub` checks the package before Vite loads the app config.
     expect(isPackageInstalled("@vite-hub/kv")).toBe(false)
     startPackageChecks()
     expect(isPackageInstalled("@vite-hub/kv")).toBe(false)
     kv.hidden = false
-    // Vite loads the config of the new server before it closes the old one.
     startPackageChecks()
     expect(isPackageInstalled("@vite-hub/kv")).toBe(true)
   }
@@ -420,7 +408,6 @@ describe("host packages", () => {
 
   it("stops a Vercel Workflow build that misses @vercel/functions with the install command", async () => {
     const { assertFeaturePackages, hostFeaturePackages } = await importOptionalOwners()
-    // `importOptionalOwners()` loads a new catalog, and a catalog guard matches only its own errors.
     const { viteHubErrorDiagnostics } = await import("../src/error-diagnostics.ts")
     const functions = watchPackage("@vercel/functions")
     let error: unknown
@@ -439,7 +426,6 @@ describe("host packages", () => {
   })
 
   it("resolves a host SDK from the owner package that loads it", async () => {
-    // `vite-hub` does not declare `@vercel/queue`. `@vite-hub/queue` does, so pnpm links it there.
     const { assertFeaturePackages, hostFeaturePackages } = await importOptionalOwners()
     expect(() => assertFeaturePackages(["queue"], hostFeaturePackages(["queue"], "vercel", { queue: true }))).not.toThrow()
   })

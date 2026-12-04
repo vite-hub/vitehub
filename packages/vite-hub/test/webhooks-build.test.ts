@@ -115,7 +115,6 @@ describe("Webhooks in a built Nitro 3 app", () => {
     process.chdir(root)
     process.env.PATH = `${join(import.meta.dirname, "../node_modules/.bin")}${delimiter}${path}`
     const port = await freePort()
-    // `console: true` takes signed operation calls, such as `vitehub webhooks endpoints --url` with a CI key.
     const options: ViteHubOptions = { console: true, database: true, host: "node", publicUrl: `http://127.0.0.1:${port}` }
     const ci = await consoleTestKey("CI")
     const generate = await runCli(root, [vitehub(options), sendPlugin], ["database", "generate"])
@@ -158,7 +157,6 @@ describe("Webhooks in a built Nitro 3 app", () => {
         delete process.env.MEMBER_SECRET
       }
 
-      // The app has no `server/webhooks/` files, and the member endpoints still bring the webhooks operations.
       vi.stubEnv(`VITEHUB_CONSOLE_PRIVATE_KEY_${ci.key.name}`, ci.key.privateKey)
       onTestFinished(() => {
         vi.unstubAllEnvs()
@@ -174,7 +172,6 @@ describe("Webhooks in a built Nitro 3 app", () => {
       expect(next.stderr).toBe("")
       expect(next.exitCode).toBe(0)
       expect(JSON.parse(next.stdout)).toEqual([])
-      // A CLI key names no person, so it never owns a member endpoint.
       const redelivered = await cli("redeliver", sent.id)
       expect(redelivered.exitCode).not.toBe(0)
       expect(redelivered.stderr).toContain("WEBHOOKS_DELIVERY_NOT_OWNER")

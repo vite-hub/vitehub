@@ -1,4 +1,4 @@
-import { defineEventHandler, getQuery } from "h3"
+import { defineEventHandler, getQuery } from "nitro/h3"
 import { blob } from "vite-hub/blob"
 
 export default defineEventHandler(async (event) => {

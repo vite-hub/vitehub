@@ -50,7 +50,6 @@ export function getAgentCapabilities(agent: unknown, channelId?: string): AgentC
   return normalizeCapabilities([...(Array.isArray(capabilities) ? capabilities : []), ...(channelCapabilities || [])])
 }
 
-// The Driver kind that defineAgent() stores on each Agent Definition.
 const baseAgentDriverKind = Symbol.for("vitehub.baseAgentDriverKind")
 
 export function getAgentChatOptions(agent: unknown): AgentChatOptions | undefined {
@@ -69,7 +68,6 @@ export function getChannelChatOptions(agent: unknown, channelId: string | undefi
   const channelAgent = channel.driver ? channelDriverAgents(agent).find(found => found.channel === channelId)?.agent : undefined
   const driverKind = channelAgent ? Reflect.get(channelAgent, baseAgentDriverKind) : agentDriverKind
   const merged = isRuntimeRecord(channel.messages) ? { ...options, ...channel.messages } : options
-  // `channels.<name>.transcripts` sets the transcripts of this Channel only.
   return withDriverTriggerHistoryDefaults(
     channel.transcripts === undefined ? merged : { ...merged, transcripts: channel.transcripts as AgentChatOptions["transcripts"] },
     driverKind,
@@ -94,7 +92,6 @@ export async function findAgentWebhookRegistration(
     const target = channelWebhookEventTarget(first.trigger.definition)
     if (!target || !matches.every(match => match.registration.channelId === first.registration.channelId
       && channelWebhookEventTarget(match.trigger.definition)?.webhook === target.webhook)) return undefined
-    // These targets share one adapter registration. Select the event after signature verification.
     return first
   }
   const pathMatches = registrations.filter((match) => webhookRegistrationPathMatches(request, match.registration))
@@ -315,9 +312,7 @@ function withChatStateScope(state: StateAdapter, channelPrefix: string, agentPre
     connect: () => state.connect(),
     delete: (cacheKey) => state.delete(key(cacheKey)),
     dequeue: (threadId) => state.dequeue(key(threadId)),
-    disconnect: async () => {
-      // Scoped views share their backing state with other Channels and process handlers.
-    },
+    disconnect: async () => {},
     enqueue: (threadId, entry, maxSize) => state.enqueue(key(threadId), entry, maxSize),
     extendLock: (value, ttlMs) => state.extendLock(lock(value), ttlMs),
     forceReleaseLock: (threadId) => state.forceReleaseLock(key(threadId)),

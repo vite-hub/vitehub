@@ -98,7 +98,6 @@ const blobEditInputSchema = jsonObjectSchema({
   },
 }, ["operation", "pathname"])
 
-// The Blob primitive decodes a pathname once and drops leading slashes before a driver sees it.
 function decodeBlobPathname(pathname: string): string {
   let decoded: string
   try {
@@ -123,7 +122,6 @@ function blobScope(prefix: string | undefined): string | undefined {
   return scope
 }
 
-/** Checks a pathname as the Blob primitive resolves it, after decoding. */
 function inBlobScope(pathname: string, scope: string): boolean {
   return pathname.startsWith(`${scope}/`) && !hasBlobDotSegment(pathname)
 }
@@ -135,7 +133,6 @@ function assertBlobScope(pathname: string, scope: string | undefined, label: str
   return pathname
 }
 
-/** `put()` removes empty filename segments before joining `options.prefix`. A random suffix only changes the filename. */
 function assertBlobPutScope(pathname: string, putOptions: Record<string, unknown> | undefined, scope: string | undefined): void {
   if (scope === undefined) return
   const putPrefix = putOptions?.prefix
@@ -153,7 +150,6 @@ function blobScopeNote(scope: string | undefined): string {
   return scope === undefined ? "" : ` Every pathname must start with "${scope}/".`
 }
 
-/** Returns the prefix to list. Inside a scope, the prefix defaults to the scope and must stay under it. */
 function scopedBlobListPrefix(prefix: unknown, scope: string | undefined): string {
   if (scope === undefined) return assertString(prefix, "blob_read prefix")
   if (prefix === undefined || prefix === "") return `${scope}/`
@@ -240,7 +236,6 @@ function absoluteBlobArtifactUrl(value: unknown, request: Request | undefined): 
     return new URL(url).href
   }
   catch {
-    // Console RPC uses a synthetic request URL. Keep its Blob URLs relative to the UI host.
     if (request && new URL(request.url).hostname === "vitehub.local") return url
     if (request) return new URL(url, request.url).href
     throw agentDiagnostics.AGENT_R0202({ message: "[vitehub] Blob asset publication returned a relative URL without an Agent request URL." })

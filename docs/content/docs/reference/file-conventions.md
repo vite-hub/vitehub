@@ -15,7 +15,7 @@ A file in the directory convention also turns its feature on, so the app needs n
 | Definition | Directory convention | Suffix convention | Discovery Identity |
 | --- | --- | --- | --- |
 | Agent | `server/agents/<name>.ts`, `server/agents/<name>/agent.ts`, or `server/agents/<name>/index.ts` | `<path>.agent.ts` outside `server/` | Relative file or directory path. |
-| Auth | `server/auth.ts` | `server.auth.ts` | `default`. Only one Auth Definition is allowed. The app's Definition replaces a Nuxt layer's. |
+| Auth | `server/auth.ts` | `server.auth.ts` | `default`. Only one Auth Definition is allowed. The app's Definition replaces a Nuxt layer's, and must keep the tables and columns that the layer Definition adds. `server/auth.extend.ts` adds plugins and `user` fields to the Definition with `extendAuth()`, and `app/auth.client.extend.ts` adds client plugins with `extendAuthClient()`. The app and each Nuxt layer can have them. |
 | Browser | `server/browsers/<path>.ts` | `<path>.browser.ts` | Relative path. |
 | Channel | `server/channels/<path>.ts` | `<path>.channel.ts` | Relative path. |
 | Comments | `server/comments.ts` | None | `comments`. A named `comments` export picks the live-site API. A default export picks [Comment operations](/docs/comments/operations/get-started). Both use `defineComments()`. |
@@ -72,7 +72,7 @@ A define function takes one object with `handler` and the options. The file defa
 | Content | `export default defineContent({ ... })` |
 | Database | `export default defineDatabase({ schema })` in `server/databases/<name>.ts` |
 
-The removed forms fail with a diagnostic that names the new form: `defineQueue(handler)` fails with `QUEUE_INVALID_DEFINITION`, `defineSchedule(cron, handler)` with `SCHEDULE_C0007`, `defineSandboxTask({ run })` with `SANDBOX_TASK_C0014`, `defineWorkflow(name, handler)` with `WORKFLOW_C0015`, a named `content` export with `SOURCE_B0009`, and `server/databases/config.ts` with `DATABASE_LEGACY_CONFIG_FILE`. Use the [`define-forms` codemod](/docs/codemods/upgrade-vitehub#define-forms) to migrate them.
+The removed forms fail with a diagnostic that names the new form: `defineQueue(handler)` fails with `QUEUE_INVALID_DEFINITION`, `defineSchedule(cron, handler)` with `SCHEDULE_C0007`, `defineSandboxTask({ run })` with `SANDBOX_TASK_C0014`, `defineWorkflow(name, handler)` with `WORKFLOW_C0015`, a named `content` export with `SOURCE_B0009`, and `server/databases/config.ts` with `DATABASE_LEGACY_CONFIG_FILE`. Move each one to the new form by hand.
 
 Avoid aggregate named exports for discovered Definitions. The generated Runtime Registry expects one discovered boundary per file convention.
 

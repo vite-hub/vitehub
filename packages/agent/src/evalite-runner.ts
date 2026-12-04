@@ -150,7 +150,6 @@ export async function runAgentEvalite(options: RunAgentEvaliteOptions): Promise<
 
   process.env.EVALITE_REPORT_TRACES = "true"
   type VitestOptions = Parameters<typeof createVitest>[1]
-  // Evalite and Vite+ can resolve separate Vitest type instances, but the reporter runtime contract is the same.
   const reporters = [new EvaliteReporter({
     hideTable: options.hideTable,
     isWatching: options.mode === "watch-for-file-changes" || options.mode === "run-once-and-serve",

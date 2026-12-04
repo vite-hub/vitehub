@@ -17,7 +17,6 @@ function route(fullPath: string, name = "docs-page") {
 
 type Middleware = (to: ReturnType<typeof route>, from: ReturnType<typeof route>) => unknown
 
-// Compile the same client/server constant Nuxt supplies, while keeping the real manifest and navigation helpers.
 function middleware(client = true, ownsApp = true, startLinks: string[] = []) {
   const script = transpileModule(source.replaceAll("import.meta.client", String(client)), {
     compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ESNext },

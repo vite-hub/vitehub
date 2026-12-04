@@ -40,10 +40,8 @@ describe("vitehub({ observability })", () => {
         observability: { service: "support", environment: "production", posthog: { apiKey, host: "https://eu.i.posthog.com" }, evlog: { pretty: false, env: { service: "other", environment: "staging", version: "1.2.3" } }, papercuts: { eventPrefix: "acme.papercut" } },
       }
       const plugin = observabilityPlugin(options)
-      // SAFETY: The Env plugin exposes its declarations through its documented API.
       const envPlugin = findPlugin(options, "@vite-hub/env/vite") as Plugin & EnvVitePlugin
       const config: ObservabilityConfig = { root }
-      // SAFETY: The plugin reads only the root and the ViteHub-owned env and nitro keys, which this fixture supplies.
       const hook = plugin.config as (config: ObservabilityConfig) => Promise<void>
       await hook(config)
       await hook(config)
@@ -121,14 +119,12 @@ describe("vitehub({ observability })", () => {
     { host: "node" as const, agent: { invocations: false as const, runtime: "deno" as const } },
   ])("rejects standalone Agent output: %j", (target) => {
     const plugin = observabilityPlugin({ ...target, observability: { service: "support" } })
-    // SAFETY: The hook reads only the hosting and Agent config supplied through vitehub().
     const hook = plugin.configResolved as (config: {}) => void
     expect(() => hook({})).toThrow("Nitro-hosted Agents")
   })
 
   it("rejects a final config override to standalone Agents", () => {
     const plugin = observabilityPlugin({ host: "node", agent: true, observability: { service: "support" } })
-    // SAFETY: The hook only reads the Nitro config key.
     const hook = plugin.configResolved as (config: { nitro?: { preset: string } }) => void
     expect(() => hook({ nitro: { preset: "netlify" } })).toThrow("Nitro-hosted Agents")
   })

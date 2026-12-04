@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/queue",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Queue primitives and Vite deployment integration for ViteHub.",
   "keywords": [
     "background-jobs",
@@ -82,6 +82,7 @@
     "@vercel/queue": "catalog:vercel",
     "@vite-hub/database": "workspace:*",
     "@vite-hub/internal": "workspace:*",
+    "fast-check": "catalog:tooling",
     "postgres": "catalog:database",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",

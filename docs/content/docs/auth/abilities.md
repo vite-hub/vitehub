@@ -53,7 +53,7 @@ export function findPost(id: string): Post | undefined {
 ```
 
 ```ts [server/api/posts/[id].get.ts]
-import { defineEventHandler, getRouterParam, HTTPError } from 'h3'
+import { defineEventHandler, getRouterParam, HTTPError } from 'nitro/h3'
 import { requireAbility } from 'vite-hub/auth/server'
 import { findPost } from '../../utils/posts'
 

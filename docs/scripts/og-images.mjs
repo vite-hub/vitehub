@@ -1,6 +1,3 @@
-// Renders the social preview image and the README banners with headless Chromium.
-// Run `node docs/scripts/og-images.mjs` after you change the copy or the layout.
-// The docs package does not depend on Playwright, so this script borrows the copy from @vite-hub/browser.
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -48,7 +45,6 @@ const hosts = [
   { name: "Node", icon: "nodedotjs" },
 ];
 
-// The route from the README "Write once, deploy anywhere" section.
 const code = [
   [["k", "import"], ["", " { defineEventHandler } "], ["k", "from"], ["s", ' "h3"'], ["", ";"]],
   [["k", "import"], ["", " { kv } "], ["k", "from"], ["s", ' "vite-hub/kv"'], ["", ";"]],
@@ -68,7 +64,6 @@ function codeHtml() {
     .join("");
 }
 
-// Route rails from the code panel to each host, ending on an endpoint dot.
 function railsSvg() {
   const width = 1000;
   const height = 100;

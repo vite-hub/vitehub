@@ -45,7 +45,6 @@ export interface SyncActionRows<TRow> {
   delete: (key: SyncKey) => void
 }
 
-/** The Drizzle row of a Sync name, as server code reads and writes it. */
 type SyncServerRowOf<TName extends string> = TName extends keyof ViteHubSyncMap ? InferSyncRow<ViteHubSyncMap[TName]> : Record<string, unknown>
 
 /**
@@ -175,11 +174,6 @@ export type InferSyncActions<TDefinition> = TDefinition extends { "~actions"?: i
 export type InferSyncSubsets<TDefinition> = TDefinition extends { "~subsets"?: infer TSubset } ? Exclude<TSubset, undefined> : never
 
 declare global {
-  /**
-   * The Sync definitions of the app, by name. ViteHub writes this map into the generated types as
-   * `"todos": typeof import("../server/sync/todos").default`, so `useSync("todos")` knows the row type. Without the
-   * generated types, every name is accepted with an untyped row.
-   */
   interface ViteHubSyncMap {}
 }
 
@@ -200,7 +194,6 @@ export type SyncActionsOf<TName extends string> = TName extends keyof ViteHubSyn
  * column is accepted.
  */
 export type SyncSubsetOf<TName extends string> = TName extends keyof ViteHubSyncMap
-  // `{}` would take any object, so a definition without `subsets` takes only an empty `where`.
   ? [InferSyncSubsets<ViteHubSyncMap[TName]> & keyof SyncRowOf<TName>] extends [never]
       ? Record<string, never>
       : Partial<Pick<SyncRowOf<TName>, InferSyncSubsets<ViteHubSyncMap[TName]> & keyof SyncRowOf<TName>>>
@@ -213,7 +206,6 @@ export type SyncSubsetOf<TName extends string> = TName extends keyof ViteHubSync
  */
 export type SyncExactWhere<TWhere, TAllowed> = [Exclude<SyncKeysOf<TWhere>, keyof TAllowed>] extends [never] ? unknown : { where: never }
 
-/** The keys of every member of `T`. `keyof` of a union keeps only the keys that all members share. */
 type SyncKeysOf<T> = T extends unknown ? keyof T : never
 
 /** A Sync name of the app, or any string when the map is empty. */

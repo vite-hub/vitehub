@@ -213,8 +213,6 @@ it("reconfigures driver options after discovering instructions", () => {
   expect(getAgentLayerOptions(child)?.driver).toMatchObject({ model: "second", instructions: "Check the repository." })
 })
 
-// A model Driver stores colocated instructions as a Workspace Source. A Provider Driver gets them as
-// Driver instructions instead (#2658), so these discovery-default tests use a model Driver.
 const model = {} as never
 
 it("keeps discovery defaults below reconfigured workspace values", () => {

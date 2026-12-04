@@ -251,7 +251,6 @@ describe("createMotionList", () => {
     motion.measure();
     place(items[1]!, { x: 0, y: 80 });
     motion.play();
-    // Measured while the item still shows at its old place: the list keeps the place without its motion.
     motion.measure();
     tick(5);
     const [, before] = translateOf(items[1]!);
@@ -287,7 +286,6 @@ describe("createMotionList", () => {
     motion.measure();
     place(items[1]!, { x: 0, y: 40 });
     motion.play();
-    // It does not fly in from the corner of the screen.
     expect(items[1]!.style.translate).toBe("");
     expect(items[1]!.style.scale).toBe("0.9000");
     framesUntilIdle();

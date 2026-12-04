@@ -427,10 +427,7 @@ describe("renamed Workspace Store drivers", () => {
       fix: expect.stringContaining(`store: { driver: "${renamed}" }`),
       why: expect.stringContaining(`renamed this driver to "${renamed}"`),
     })
-    // SAFETY: An app config without types passes the former driver name.
     expect(() => normalizeWorkspaceOptions({ store: { driver } } as never, { env: {}, rootDir: "/repo" })).toThrow(expected)
-    // A `root` once made any driver a local Store.
-    // SAFETY: An app config without types passes the former driver name.
     expect(() => normalizeWorkspaceStoreOptions({ driver, root: "content" } as never)).toThrow(expected)
   })
 
@@ -442,14 +439,11 @@ describe("renamed Workspace Store drivers", () => {
       code: "WORKSPACE_RENAMED_STORE_PROVIDER_KEY",
       fix: expect.stringContaining(`store: { driver: "${driver}" }`),
     })
-    // SAFETY: An app config without types still passes the former key. quiver-wiki sets this shape.
     expect(() => normalizeWorkspaceStoreOptions({ provider, root: "/", repository: "acme/wiki" } as never)).toThrow(expected)
-    // SAFETY: An app config without types still passes the former key.
     expect(() => normalizeWorkspaceOptions({ store: { provider } } as never, { env: {}, rootDir: "/repo" })).toThrow(expected)
   })
 
   it("keeps the driver list for a name that was never a driver", () => {
-    // SAFETY: An app config without types passes an unknown driver name.
     expect(() => normalizeWorkspaceStoreOptions({ driver: "s3" } as never)).toThrow(expect.objectContaining({
       code: "WORKSPACE_UNKNOWN_STORE_DRIVER",
       fix: expect.stringContaining("\"vercel\""),

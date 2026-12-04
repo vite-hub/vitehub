@@ -13,8 +13,6 @@ export async function copyClientOutput(clientDir: string, targetDir: string, exc
   if (resolvedClientDir === resolvedTargetDir) {
     return
   }
-  // Exclude only provider directories inside the copied source tree. An output root
-  // can contain the client directory and must not exclude that ancestor.
   const excluded = new Set<string>()
   for (const dir of excludedDirs) {
     const resolved = resolve(dir)

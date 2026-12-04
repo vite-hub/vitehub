@@ -2,11 +2,7 @@ import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { resolveHostCredentials } from "@vite-hub/internal/host-credentials"
 import { getProvisionStatePath, mergeProvisionState, readProvisionState, writeProvisionState } from "@vite-hub/internal/provision-state"
 import { relative } from "pathe"
-import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 import { planProvisionSteps, resolveCloudflareProvisionConfig, resolveVercelProvisionConfig } from "@vite-hub/internal/provision"
-
-import { readSetupLinks } from "./setup/link.ts"
-import { resolveVercelTarget } from "./setup/deploy/vercel.ts"
 
 import type { ViteHubCliCommandNamespace, ViteHubCliContext, ViteHubCliProvision } from "@vite-hub/internal/cli"
 import type { HostCredentials } from "@vite-hub/internal/host-credentials"
@@ -177,7 +173,7 @@ async function resolveHost(command: ProvisionCommand, parsed: ParsedProvisionArg
       link = target.link
     }
     catch (error) {
-      context.stderr.write(`${formatRuntimeDiagnosticError(error)}\n`)
+      context.stderr.write(`${(await import("@vite-hub/runtime")).formatRuntimeDiagnosticError(error)}\n`)
       return { exitCode: 1 }
     }
     if (!isProvisionHost(host)) {
@@ -190,7 +186,7 @@ async function resolveHost(command: ProvisionCommand, parsed: ParsedProvisionArg
     writeUsage(command, context.stderr)
     return { exitCode: 1 }
   }
-  if (parsed.host === "vercel") link = (await readSetupLinks(context.rootDir)).targets.find(target => target.host === "vercel")
+  if (parsed.host === "vercel") link = (await (await import("./setup/link.ts")).readSetupLinks(context.rootDir)).targets.find(target => target.host === "vercel")
   return { host, ...(link ? { link } : {}) }
 }
 
@@ -200,7 +196,7 @@ function hasHostCredentials(host: ProvisionProvider, env: ProvisionFeatureContex
 
 async function withHostCredentials(host: ProvisionProvider, context: ProvisionFeatureContext, projectRoot: string, link?: SetupLink): Promise<ProvisionFeatureContext> {
   const credentials = await resolveHostCredentials(host, { cwd: host === "vercel" ? projectRoot : context.rootDir, env: context.env, ...(context.runHostCli ? { run: context.runHostCli } : {}) })
-  const target = host === "vercel" ? await resolveVercelTarget(projectRoot, context.env, link) : link
+  const target = host === "vercel" ? await (await import("./setup/deploy/vercel.ts")).resolveVercelTarget(projectRoot, context.env, link) : link
   return { ...context, env: provisionHostEnv(context.env, credentials, target) }
 }
 

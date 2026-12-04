@@ -13,10 +13,8 @@ const virtualIcons = "virtual:vitehub-ui-icons";
 const standInSet = "\0vitehub-ui-standalone-components";
 const defaults = resolve(source, "internal/nuxt-ui.ts");
 const uiSdkImport = /\bimport\(\s*["']\.\.\/ui-sdk\/components\.ts["']\s*\)/;
-// The stylesheet imports of the Chat, KaTeX, and WorkspaceTerminal styles.
 const unusedStyles = /@import\s+["'](?:katex\/dist\/katex\.min\.css|comark-chat\/style\.css|@xterm\/xterm\/css\/xterm\.css)["']/;
 
-// The default components that the comment parts render have stand-ins in `nuxt-ui.ts`. The others render nothing.
 const standIns = ["UButton", "UIcon", "UModal", "UTooltip"];
 const empty = ["UDropdownMenu", "UInput", "UTabs"];
 
@@ -78,7 +76,6 @@ export function standaloneUI(): Plugin {
         const require = createRequire(import.meta.url);
         const set = JSON.parse(readFileSync(require.resolve("@iconify-json/lucide/icons.json"), "utf8")) as { aliases?: Record<string, { parent: string }>, icons: Record<string, { body: string }> };
         const bodies = Object.fromEntries(Object.entries(icons).map(([className, name]) => {
-          // Lucide keeps renamed icons, such as `trash-2`, as aliases of the current name.
           const icon = set.icons[name] ?? set.icons[set.aliases?.[name]?.parent ?? ""];
           invariant(icon, `the pinned Lucide set has the icon "${name}" of the fixed icon list`);
           return [className, iconShapes(name, icon.body)];
@@ -87,13 +84,9 @@ export function standaloneUI(): Plugin {
       },
     },
     transform: {
-      // The handler changes only the stylesheet's Chat, KaTeX, and terminal imports and the parts' import of their defaults.
       filter: { code: [unusedStyles, uiSdkImport] },
       handler(code, id) {
-        // An overlay imports the stylesheet with `?inline`.
         if (/[\\/]ui[\\/]styles\.css(?:\?.*)?$/.test(id)) return code.replace(new RegExp(`^${unusedStyles.source}[^;\\n]*;?\\s*$`, "gm"), "");
-        // The parts load their defaults on first render with `import()`. The stand-ins are small, so they come along at
-        // once, and the build does not split the page's bundle around them.
         if (id !== defaults) return undefined;
         const body = code.replace(uiSdkImport, "Promise.resolve(__standIns)");
         return { code: `import * as __standIns from "../ui-sdk/components.ts";\n${body}`, map: null };

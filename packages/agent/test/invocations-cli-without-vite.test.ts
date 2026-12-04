@@ -6,7 +6,6 @@ import { expect, it } from "vitest"
 
 const agentDir = resolve(import.meta.dirname, "..")
 
-/** The bare specifiers that a built module imports statically, through its relative chunks and the ViteHub packages it loads. */
 async function staticPackageImports(entry: string): Promise<Set<string>> {
   const packages = new Set<string>()
   const seen = new Set<string>()
@@ -16,7 +15,6 @@ async function staticPackageImports(entry: string): Promise<Set<string>> {
     if (seen.has(file)) continue
     seen.add(file)
     const source = await readFile(file, "utf8")
-    // Rolldown prints each static import and re-export on one line. `import()` calls do not match.
     for (const [, from, bare] of source.matchAll(/^(?:import|export)\b[^;]*?\bfrom\s*"([^"]+)"|^import\s*"([^"]+)"/gm)) {
       const specifier = from ?? bare!
       if (specifier.startsWith(".")) pending.push(resolve(dirname(file), specifier))
@@ -27,8 +25,6 @@ async function staticPackageImports(entry: string): Promise<Set<string>> {
   return packages
 }
 
-// `vite` is an optional peer. A server that installed only production dependencies has no `vite`, and
-// `vitehub agent invocations` must still read and prune the journal there.
 it.each(["agent-invocations-cli", "agent-state-cli"])("loads the %s entry without the optional vite peer", async (entry) => {
   const imports = await staticPackageImports(resolve(agentDir, `dist/internal/${entry}.js`))
   expect(imports.size).toBeGreaterThan(0)

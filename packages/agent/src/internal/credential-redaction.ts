@@ -1,4 +1,3 @@
-// Recognize established concatenated credential names regardless of case.
 const uppercaseCredentialKeys = [
   "APIKEY", "ACCESSKEY", "PRIVATEKEY", "SECRETKEY", "PUBLICKEY",
   "ACCESSTOKEN", "AUTHTOKEN", "REFRESHTOKEN", "CLIENTSECRET", "SESSIONTOKEN",
@@ -6,7 +5,6 @@ const uppercaseCredentialKeys = [
 ]
 
 function isCredentialKey(key: string): boolean {
-  // Token-count and size limits are ordinary configuration, not secrets.
   if (/^(?:(?:max|min|num|count|limit)tokens?|tokens)$/i.test(key)) return false
   return uppercaseCredentialKeys.includes(key.toUpperCase())
     || /(?:^|[_-])(?:key|secret|token|password|passphrase|auth)$/i.test(key)
@@ -26,7 +24,6 @@ function yamlBlockContext(value: string): { header: string, indent: number } | u
     const parent = /^ *- +/.exec(line)?.[0].length ?? header[1]!.length
     const explicit = /[1-9]/.exec(header[2]!)?.[0]
     const indent = parent + (explicit ? Number(explicit) : 1)
-    // Retain only syntax, never the scalar's text or the original field name.
     block = { header: `${" ".repeat(parent)}x: |${explicit ?? ""}${index === lines.length - 1 ? "" : "\n"}`, indent }
   }
   return block
@@ -43,11 +40,8 @@ function isCredentialAssignment(key: string, prefix: string, precedingText: stri
   const block = yamlBlockContext(precedingText)
   const line = precedingText.split(/\r\n|[\r\n]/).at(-1) ?? ""
   if (block && /^ */.exec(line)![0].length >= block.indent) return false
-  // Authorization headers have already been redacted with their scheme preserved.
   if (/^(?:proxy-)?authorization$/i.test(key)) return false
-  // Generic token/key fields also describe parser tokens and object identifiers.
   if (/^(?:key|token)$/i.test(key)) return false
-  // Quoted fields, YAML line starts, and flow mapping boundaries establish assignments.
   if (/^(?:password|secret)$/i.test(key)) {
     return /["']\s*:\s*$/.test(prefix) || /(?:^|[\r\n]) *(?:- +)?$/.test(precedingText) || /[{,[]\s*$/.test(precedingText)
   }
@@ -73,8 +67,6 @@ function pendingAuthorizationHeader(value: string): string | undefined {
   return ["AUTHORIZATION", "PROXY-AUTHORIZATION", "COOKIE", "SET-COOKIE"].some(header => header.startsWith(name)) ? match[0] : undefined
 }
 
-// An unfinished authority may still turn out to contain userinfo. Once the
-// journal exhausts its buffer, omit that authority until its boundary arrives.
 export function pendingCredentialUri(value: string): { start: number, prefix: string } | undefined {
   const match = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/\\?#@"<>]*$/i.exec(value)
   return match ? { start: match.index, prefix: match[1]! } : undefined
@@ -95,8 +87,6 @@ export function pendingCredentialTextSuffix(value: string): string | undefined {
     ?? /["']?\b(?:proxy-)?authorization["']?\s*:\s*["']?[!#$%&'*+.^_`|~A-Za-z0-9-]*$/i.exec(tail)?.[0]
     ?? pendingAuthorizationHeader(value)
     ?? pendingCompoundAssignment(value)
-    // Permit leading underscores while avoiding matches embedded in larger
-    // hyphenated identifiers (for example `123-api-key`).
     ?? /(?<![A-Za-z0-9-])(?:--)?["']?_*[A-Za-z][A-Za-z0-9_-]*["']?\s*$/.exec(tail)?.[0]
 }
 
@@ -111,8 +101,6 @@ export interface AuthorizationState {
   cookie?: boolean
 }
 
-// Explicit headers can carry multiple comma-separated authentication parameters.
-// Keep them together until the header or its enclosing diagnostic value ends.
 export function consumeAuthorization(value: string, state: AuthorizationState): number {
   for (let index = 0; index < value.length; index++) {
     const character = value[index]!
@@ -128,8 +116,6 @@ export function consumeAuthorization(value: string, state: AuthorizationState): 
 }
 
 function* authorizationValues(value: string) {
-  // Only established scheme names may remain visible. An arbitrary first token
-  // can itself be a schemeless credential, even when more header text follows.
   const headers = /\b(?:proxy-)?authorization["']?[\t ]*:[\t ]*(["']?)[\t ]*(?:(Bearer|Basic|Digest|Token|ApiKey|Negotiate|AWS4-HMAC-SHA256)[\t ]+)?/gi
   const cookies = /\b(?:set-)?cookie["']?[\t ]*:[\t ]*(["']?)/gi
   const matches = [...value.matchAll(headers), ...value.matchAll(cookies)].sort((left, right) => left.index - right.index)
@@ -145,8 +131,6 @@ function* authorizationValues(value: string) {
 export function pendingAuthorizationState(value: string): AuthorizationState | undefined {
   for (const entry of authorizationValues(value)) {
     if (entry.start + entry.length !== value.length) continue
-    // Retain a bounded possible scheme until its separator arrives. A raw token
-    // is redacted on final flush, or enters continuation mode beyond this bound.
     const content = value.slice(entry.start)
     if (!entry.state.cookie && !entry.scheme && content.length < 64 && /^[!#$%&'*+.^_`|~A-Za-z0-9-]*$/.test(content)) continue
     return entry.state
@@ -208,8 +192,6 @@ function assignmentState(source: string, offset: number, prefix: string): Creden
   const line = source.slice(0, offset).split(/\r\n|[\r\n]/).at(-1) ?? ""
   const yamlIndent = /^ *(?:- +)?$/.test(line) && prefix.trimEnd().endsWith(":") ? line.length : undefined
   const yamlFlow = /[{,[]\s*$/.test(source.slice(0, offset)) && prefix.trimEnd().endsWith(":")
-  // A line-start assignment is YAML even when its key is hyphenated.
-  // Diagnostic assignments need surrounding text to distinguish their suffixes.
   return { escaped: false, started: false, ...(/\\+["']\s*:/.test(prefix) ? { serialized: true } : {}), ...(yamlFlow ? { yamlFlow } : {}), ...(yamlIndent === undefined ? {} : { yamlIndent }) }
 }
 
@@ -234,8 +216,6 @@ function redactCredentialAssignments(value: string, precedingText: string): stri
   return result + value.slice(offset)
 }
 
-// Shell assignments concatenate adjacent quoted and unquoted segments.
-// YAML scalar assignments continue through indented lines until their dedent.
 export function consumeCredentialAssignment(value: string, state: CredentialAssignmentState): number {
   let start = 0
   if (!state.started && state.serialized) {
@@ -260,14 +240,10 @@ export function consumeCredentialAssignment(value: string, state: CredentialAssi
       }
       continue
     }
-    // YAML anchors and tags precede the value, including across chunk boundaries.
     if (state.yamlProperty) {
       if (!/\s/.test(character)) continue
       delete state.yamlProperty
     }
-    // An empty assignment must end at a physical line boundary. This applies
-    // to both YAML `key:` fields and shell/configuration `KEY=` forms; never
-    // consume the following line as the empty credential's value.
     if (!state.started && /[\r\n#]/.test(character)) return index
     if (!state.started && /\s/.test(character)) continue
     if (!state.started && state.yamlIndent !== undefined && (character === "&" || character === "!")) {
@@ -283,11 +259,8 @@ export function consumeCredentialAssignment(value: string, state: CredentialAssi
     state.started = true
     if (state.yamlPlain) {
       const plain = state.yamlPlain
-      // Delay whitespace until indentation identifies a continuation or a safe suffix.
-      // Keep this state across journal chunks without retaining credential text.
       if (!state.yamlFlow && plain.line) {
         if (character === " " || character === "\r" || character === "\n") {
-          // Excess blank-line formatting may be dropped, but retain the safe suffix.
           plain.pending = ((plain.pending ?? "") + character).slice(-4096)
           plain.spaces = /[\r\n]/.test(character) ? 0 : Math.min(state.yamlIndent! + 1, (plain.spaces ?? 0) + (character === " " ? 1 : 0))
           continue
@@ -422,7 +395,6 @@ export function pendingCredentialQuote(value: string, precedingText = ""): strin
   return assignment && isCredentialAssignment(assignment[2]!, assignment[1]!, precedingText + value.slice(0, assignment.index)) ? assignment[3]?.[0] : undefined
 }
 
-// Preserve assignment context between bounded journal chunks without retaining values.
 export function credentialTextLineContext(value: string): string {
   const lastLine = value.split(/[\r\n]/).at(-1) ?? ""
   const block = yamlBlockContext(value)

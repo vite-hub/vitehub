@@ -265,8 +265,6 @@ export function isJsonSafe(value: unknown, seen = new Set<object>()): boolean {
   if (!value || typeof value !== "object" || seen.has(value)) return false
   if (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) return false
   seen.add(value)
-  // JSON omits undefined object properties. Optional translated fields must not
-  // discard an authenticated invocation and force the queue to ingest it again.
   const safe = Object.values(value).every((entry) => (!Array.isArray(value) && entry === undefined) || isJsonSafe(entry, seen))
   seen.delete(value)
   return safe
@@ -285,8 +283,6 @@ function migratePersistedForgeContext(input: Record<string, unknown>): Record<st
 export function persistedWebhookInvocation(invocation: { agent?: AgentInput; input: AgentRunInput; run?: unknown; task?: string; requiresPrepare?: boolean }, rehydrate = false): { agentName?: string; input: Record<string, unknown>; run?: unknown; task?: string; requiresPrepare?: true } {
   const input = Object.fromEntries(Object.entries(invocation.input).filter(([key]) => key !== "abortSignal"))
   if (rehydrate && invocation.input.context) {
-    // Rehydration restores definition-owned finish callbacks. Persist the
-    // authenticated logical input, without executable callbacks or credentials.
     input.context = Object.fromEntries(Object.entries(invocation.input.context).filter(([key]) => key !== channelDeliveryFinishEffectsContextKey))
   }
   return {
@@ -298,10 +294,6 @@ export function persistedWebhookInvocation(invocation: { agent?: AgentInput; inp
   }
 }
 
-/**
- * The task of a stored delivery, resolved from the current trigger definition. The stored Agent name
- * must still match the task, so a renamed or replaced task fails instead of running another Agent.
- */
 function queuedWebhookTask(
   trigger: ResolvedAgentTriggerDefinition<ViteAgentRouteRuntimeConfig>,
   saved: NonNullable<AgentWebhookQueueDelivery["invocation"]>,
@@ -315,10 +307,6 @@ function queuedWebhookTask(
   return task
 }
 
-/**
- * The task key of a queued delivery: the stored key, else the declared task that `run.origin` names.
- * Rows stored without a task key, such as rows from before the trigger declared tasks, find their task this way.
- */
 function queuedWebhookTaskKey(
   trigger: Pick<ResolvedAgentTriggerDefinition, "tasks">,
   saved: AgentWebhookQueueDelivery["invocation"],
@@ -448,7 +436,6 @@ export async function steerQueuedWebhookDelivery(
         } catch {}
         if (invalidState) {
           try {
-            // Preserve the no-resubmission decision even if another worker owns the delivery now.
             await state.set(claimKey, "invalid-state")
           } finally {
             stopDeliveryHeartbeat()
@@ -474,8 +461,6 @@ export async function steerQueuedWebhookDelivery(
             .then(async () => {
               let completed: boolean
               try {
-                // Persist any staged Channel State before marking the delivery
-                // complete. A failed commit must leave the delivery retryable.
                 await beforeComplete?.()
                 completed = await state.completeWebhookDelivery(delivery.scope, delivery.deliveryId, steeringLease.leaseToken)
               } catch {
@@ -536,7 +521,6 @@ function webhookDebounce(ownership: { busy?: string, debounce?: unknown }): { de
   return { delayMs: debounce.delayMs, key: debounce.key }
 }
 
-// A debounced delivery is superseded once a later delivery with the same key is queued in its scope.
 async function supersededWebhookDelivery(state: AgentWebhookQueueStateAdapter, delivery: AgentWebhookQueueDelivery): Promise<boolean> {
   if (!delivery.debounceKey) return false
   const queued = await state.queuedWebhookDeliveries(delivery.scope)
@@ -678,18 +662,14 @@ async function notifyQueuedWebhookFailure(
     const context = createRuntimeContext(request, invocation?.run, undefined, handlerOptions.cloudflare, handlerOptions.runtime, handlerOptions.capabilities, identity)
     const match = await runWithRuntimeCloudflareEnv(context, () => findAgentWebhookRegistration(agent, context, request, delivery.webhookId))
     const dispatched = delivery.invocation?.trigger
-    // A queued dispatch item reports to the trigger that admitted it; ordinary
-    // queued webhook rows use the registration trigger.
     const trigger = match?.registration.channelId && typeof dispatched === "string"
       // SAFETY: The owning Agent runtime boundary creates these values with the asserted route contract.
       ? (await runWithRuntimeCloudflareEnv(context, () => resolveAgentTriggers(agent as never, context as never)))[`${match.registration.channelId}.${dispatched}`] ?? match.trigger
       : match?.trigger
-    // A task's own `failed` replaces the trigger's for its deliveries.
     const taskKey = trigger ? queuedWebhookTaskKey(trigger, delivery.invocation, invocation?.run) : undefined
     let taskFailed: unknown
     if (trigger && taskKey !== undefined) {
       try {
-        // Apply the same persisted-Agent identity check used by queued replay.
         const task = queuedWebhookTask(
           trigger,
           { ...(delivery.invocation ?? {}), task: taskKey } as NonNullable<AgentWebhookQueueDelivery["invocation"]>,
@@ -698,13 +678,11 @@ async function notifyQueuedWebhookFailure(
         taskFailed = task?.failed
       }
       catch {
-        // A replaced task Agent cannot receive the failure; use the trigger fallback.
         taskFailed = undefined
       }
     }
     const failed = typeof taskFailed === "function" ? taskFailed : trigger?.definition.failed
     if (typeof failed !== "function") return
-    // The Invocation of a task Agent belongs to that Agent.
     const reference = await runInvocationReference(delivery.invocation?.agentName || invocation?.agentName || routeAgentInvocationName(agent, identity), invocation?.run)
     await failed({
       attempts,
@@ -721,10 +699,6 @@ async function notifyQueuedWebhookFailure(
   }
 }
 
-/**
- * Fails the Invocation of a delivery that the queue gives up on. A queue stop leaves the
- * Invocation open for the retry, so without a retry nothing else finishes it.
- */
 async function failOpenQueuedWebhookInvocation(
   agent: AgentInput<ViteAgentRouteRuntimeContext>,
   handlerOptions: AgentChannelWebhookRouteOptions,
@@ -786,15 +760,11 @@ async function deliverQueuedWebhookFailure(
     ...(publicErrorCode ? { publicErrorCode } : {}),
   }
   if (state.markWebhookDeliveryFailure && state.beginWebhookFailureNotification) {
-    // A notification claim is permanent. If completion failed after dispatch,
-    // recovery only finalizes the durable row and must not call the user hook again.
     if (delivery.failure?.notificationStarted) {
       return await state.completeWebhookDelivery(delivery.scope, delivery.deliveryId, delivery.leaseToken)
     }
     if (!delivery.failure && !await state.markWebhookDeliveryFailure(delivery.scope, delivery.deliveryId, delivery.leaseToken, failure)) return false
     await failOpenQueuedWebhookInvocation(agent, handlerOptions, delivery, error, invocation)
-    // The dispatch marker is permanent, while queue ownership can expire.
-    // Recovery finalizes the failure without repeating a paused callback.
     if (!await state.beginWebhookFailureNotification(delivery.scope, delivery.deliveryId, delivery.leaseToken)) return false
     await notifyQueuedWebhookFailure(agent, handlerOptions, delivery, error, attempts, invocation)
     return await state.completeWebhookDelivery(delivery.scope, delivery.deliveryId, delivery.leaseToken)
@@ -805,10 +775,6 @@ async function deliverQueuedWebhookFailure(
   return true
 }
 
-/**
- * The current trigger of a stored delivery, with the Channel State that the webhook route gave it. A queued dispatch
- * item uses the trigger that admitted it.
- */
 async function queuedWebhookTrigger(
   agent: AgentInput<ViteAgentRouteRuntimeContext>,
   context: ViteAgentRouteRuntimeContext,
@@ -825,7 +791,6 @@ async function queuedWebhookTrigger(
     const triggers = await resolveAgentTriggers(agent as never, context as never)
     return triggers[`${match.registration.channelId}.${dispatched}`] as ResolvedAgentTriggerDefinition<ViteAgentRouteRuntimeConfig> | undefined
   }
-  // Resolve again, so `prepare` and task callbacks see the bound Channel State.
   return (await findAgentWebhookRegistration(agent, context, request, delivery.webhookId))?.trigger
 }
 
@@ -863,7 +828,6 @@ export async function executeQueuedWebhookDelivery(
     return
   }
   if (steeringClaim === "steering") {
-    // An expired lease does not prove that provider submission failed.
     const retryAt = Date.now() + defaultWebhookQueueRetryMs
     await state.retryWebhookDelivery(delivery.scope, delivery.deliveryId, delivery.leaseToken, retryAt, { incrementAttempts: false })
     return retryAt
@@ -946,8 +910,6 @@ export async function executeQueuedWebhookDelivery(
         }
         inspection = undefined
         if (result?.outcome === "available" && result.invocation && ["completed", "failed", "cancelled"].includes(result.invocation.status)) return true
-        // In-process inspect() resolves as a microtask. Wait between inspections so
-        // the loop cannot starve the event loop until the deadline.
         await Promise.race([new Promise(resolve => setTimeout(resolve, webhookLateReconciliationPollMs)), deadline])
       }
     } finally {
@@ -962,7 +924,6 @@ export async function executeQueuedWebhookDelivery(
   let invocationStarted = false
   let handledResponse: Response | undefined
   let handledReason: string | undefined
-  // The Agent of the delivery's task, or the Agent that owns the webhook route.
   let executionAgent: AgentInput<ViteAgentRouteRuntimeContext> = agent
   // SAFETY: The queue persists this value from the asserted route contract.
   let failedInvocation = delivery.invocation as { agentName?: string, input?: AgentRunInput, run?: AgentRunMetadata } | undefined
@@ -1020,12 +981,10 @@ export async function executeQueuedWebhookDelivery(
     if (invocation?.input) {
       invocation = { ...invocation, input: migratePersistedForgeContext(invocation.input as Record<string, unknown>) as AgentRunInput }
     }
-    // Resolve the registration for every replay so persisted invocations receive the same request-scoped Channel State and queue bindings.
     const replayMatch = await Promise.race([runWithRuntimeCloudflareEnv(context, async () => {
       const match = await findAgentWebhookRegistration(agent, context, request, delivery.webhookId)
       if (match?.registration.channelId) {
         bindAgentChannelTriggerState(request, match.registration.channelId, { keyPrefix: `${delivery.scope}channel-state:`, state })
-        // A queued task can call `dispatch({ queue: true })` or `pull()`, as `invoke` can on the webhook route.
         if (hasAgentWebhookQueue(state)) {
           bindAgentChannelTriggerQueue(
             request,
@@ -1038,7 +997,6 @@ export async function executeQueuedWebhookDelivery(
     }), executionTimeout])
     let accepted: ResolvedAgentTriggerInvocation<ViteAgentRouteRuntimeConfig> | undefined
     if (!invocation || delivery.rehydrate) {
-      // A delivery stored without its invocation, or one that rehydrates, calls `invoke` again and needs its registration.
       if (!replayMatch) throw agentDiagnostics.AGENT_R0779({ message: `[vitehub] Persisted webhook registration "${delivery.webhookId}" no longer exists.` })
       const resolved = await Promise.race([runWithRuntimeCloudflareEnv(context, async () => {
         const input = createAgentWebhookTriggerInput(request, replayMatch.registration, delivery.request.body)
@@ -1084,25 +1042,20 @@ export async function executeQueuedWebhookDelivery(
         invocation = undefined
         handledResponse = resolved.response
         handledReason = await Promise.race([handledResponseReason(handledResponse), executionTimeout])
-        // `retryLater(reason)` and other 5xx answers retry the delivery. The error names the reason.
         const retryReason = handledResponse.status >= 500 ? handledReason : undefined
         if (handledResponse.body) await Promise.race([
           handledResponse.body.pipeTo(new WritableStream(), { signal: ownershipAbort.signal }),
           executionTimeout,
         ])
-        // The provider has already received admission, so this queue owns transient retries.
         if (handledResponse.status >= 500) throw agentDiagnostics.AGENT_WEBHOOK_HANDLED_RETRY({ phase: "rehydration", status: handledResponse.status, reason: retryReason })
       }
     }
     else if (delivery.invocation) {
       const saved = delivery.invocation
       const trigger = await Promise.race([runWithRuntimeCloudflareEnv(context, () => queuedWebhookTrigger(agent, context, request, delivery, state)), executionTimeout])
-      // Persisted tasks and prepared deliveries require their current trigger definition.
       if (!trigger && (saved.task !== undefined || saved.requiresPrepare)) {
         throw agentDiagnostics.AGENT_R0779({ message: `[vitehub] Persisted webhook registration "${delivery.webhookId}" no longer exists.` })
       }
-      // The row runs what admission accepted. A row without a stored task key runs the host Agent;
-      // `run.origin` only selects the task `failed` handler for it (see queuedWebhookTaskKey).
       const task = trigger ? queuedWebhookTask(trigger, saved) : undefined
       if (trigger && invocation) {
         accepted = {
@@ -1115,11 +1068,8 @@ export async function executeQueuedWebhookDelivery(
       }
     }
     if (accepted && invocation) {
-      // A task may run another Agent. Apply that Agent's deadline before its
-      // preparation, while retaining the delivery-wide elapsed-time budget.
       executionAgent = accepted.agent ?? agent
       armExecutionTimeout(webhookQueueExecutionTimeout(executionAgent, invocation.input))
-      // `prepare` and a task's `run` see the queue's abort signal, as an Agent Invocation does.
       const abortSignal = accepted.input.abortSignal ? AbortSignal.any([accepted.input.abortSignal, ownershipAbort.signal]) : ownershipAbort.signal
       const prepared = await Promise.race([prepareAgentTriggerInvocation({ ...accepted, input: { ...accepted.input, abortSignal } }, routeAgentInvocationName(agent, routeAgentIdentity(handlerOptions))), executionTimeout])
       if (isResolvedAgentTriggerHandledInvocation(prepared)) {
@@ -1131,7 +1081,6 @@ export async function executeQueuedWebhookDelivery(
           handledResponse.body.pipeTo(new WritableStream(), { signal: ownershipAbort.signal }),
           executionTimeout,
         ])
-        // A 5xx answer such as `retryLater()` retries the delivery. Its reason goes into the error.
         if (handledResponse.status >= 500) throw agentDiagnostics.AGENT_WEBHOOK_HANDLED_RETRY({ phase: "delivery", status: handledResponse.status, reason: retryReason })
       }
       else {
@@ -1163,7 +1112,6 @@ export async function executeQueuedWebhookDelivery(
         executionAgent !== agent ? taskAgentIdentity(executionAgent) : routeAgentIdentity(handlerOptions),
       )
       const deliveryRunContext = channelDelivery ? withAgentChannelDelivery(baseRunContext, channelDelivery) : baseRunContext
-      // A shutdown requeue can keep its attempt count, so every lease may reopen an earlier failed Invocation.
       const runContext = {
         ...deliveryRunContext,
         [queuedAgentInvocation]: { reopenFailed: true, retryPending: delivery.attempts + 1 < maxWebhookQueueAttempts },
@@ -1188,23 +1136,12 @@ export async function executeQueuedWebhookDelivery(
           if (executionTimedOut) {
             const lateFence = webhookFence
             retainWebhookFence = Boolean(lateFence)
-            // A startup that ignores the abort signal can still return a controller after the queue has failed the delivery.
             const lateReconciliation = (async () => {
               try {
-                // Keep the startup promise attached until the provider returns a
-                // controller. Releasing the fence while startup is still running
-                // would allow a same-key delivery to overlap provider work.
-                // Keep the durable fence until startup settles. The reconciliation
-                // deadline applies only after a controller exists and cannot release
-                // same-key work while the provider startup promise is still pending.
                 const controller = await invocationStartup
                 const cancellation = await controller.cancel(error).catch(() => undefined)
                 if (cancellation?.outcome === "invalid-state") return
 
-                // Some workflow providers cannot cancel a run after startup. Keep the late
-                // invocation visible to the concurrency owner and reconcile it until the
-                // provider reports a terminal state. The durable fence prevents another
-                // worker from claiming same-key work while this invocation remains active.
                 const lateCompletion = reconcileLateInvocation(controller)
                 const unregister = delivery.concurrencyKey
                   ? registerActiveAgentInvocation(`${backendId}:${delivery.concurrencyKey}`, controller, lateCompletion, activeInvocationScope)
@@ -1261,10 +1198,6 @@ export async function executeQueuedWebhookDelivery(
                 const cancellation = await controller.cancel(error).catch(() => undefined)
                 if (cancellation?.outcome === "invalid-state") return
 
-                // Some workflow providers cannot cancel a run after startup. Keep the late
-                // invocation visible to the concurrency owner and reconcile it until the
-                // provider reports a terminal state. The durable fence prevents another
-                // worker from claiming same-key work while this invocation remains active.
                 const lateCompletion = reconcileLateInvocation(controller)
                 const lateUnregister = delivery.concurrencyKey
                   ? registerActiveAgentInvocation(`${backendId}:${delivery.concurrencyKey}`, controller, lateCompletion, activeInvocationScope)
@@ -1308,7 +1241,6 @@ export async function executeQueuedWebhookDelivery(
     resolveActiveCompletion?.()
   } catch (error) {
     rejectActiveCompletion?.(error)
-    // A user cancellation is final. A retry would run the cancelled Invocation again.
     if (!executionTimedOut && await queuedWebhookInvocationCancelled(executionAgent, handlerOptions, invocationRunId, error)) {
       await rollbackQueuedDispatchOrder(state, delivery)
       if (await state.completeWebhookDelivery(delivery.scope, delivery.deliveryId, delivery.leaseToken) && channelDelivery) {
@@ -1374,8 +1306,6 @@ export async function executeQueuedWebhookDelivery(
       )
       return retryAt
     }
-    // A failed retry transition means this worker no longer owns the lease.
-    // The worker that reclaimed it owns the eventual terminal evidence.
     if (channelDelivery) detachAgentChannelDelivery(channelDelivery)
   } finally {
     releaseReconcileRun(reconcileSignal)
@@ -1549,7 +1479,6 @@ export function createQueuedChannelDispatch(
           body: JSON.stringify(item.input ?? null),
           deliveryAgentName: context.agentIdentity?.name || agentName,
           invocation,
-          // A terminal failure restores the previous version, so the item can be dispatched again.
           ...(order ? { order: { key: `${webhookState.keyPrefix}order:${triggerId}:${order.key}`, version: order.version, ...(typeof admitted === "number" ? { previous: admitted } : {}) } } : {}),
           ownership: { ...ownership, deliveryId: ownership.deliveryId, concurrencyLimit: ownership.concurrencyLimit },
           registration,

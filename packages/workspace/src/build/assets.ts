@@ -119,9 +119,6 @@ function resolveWorkspaceRawSpecifier(path: string, rootDir: string): string {
   return existsSync(publicPath) ? publicPath : join(rootDir, rootRelativePath)
 }
 
-// One loader serves one discovery or asset pass. The Definitions that it loads share their imported modules, as in one
-// ES module graph, so a helper that many Definitions import compiles and runs once. The next pass creates a new
-// loader, so it sees edited files.
 const passModuleCaches = new WeakMap<Jiti, ModuleCache>()
 
 /** Creates the loader of one pass. Create a new loader for each pass, so that changed modules load again. */
@@ -265,7 +262,6 @@ export async function syncDiscoveredWorkspaceAssetBundles(
   return bundles
 }
 
-/** The build does not read `lazy` and `startup` Sources, so it checks that each one can reach its data after deploy. */
 async function checkDeferredSourceAccess(definition: WorkspaceDefinition): Promise<void> {
   for (const source of normalizeWorkspaceSources(definition.sources)) {
     if (source.materialize !== "lazy" && source.materialize !== "startup") continue
@@ -291,8 +287,6 @@ export async function writeWorkspaceAssetsRegistry(registryFile: string, bundles
     }
   }
 
-  // Rewrite only what changed. A running dev server rebuilds when one of these files is written, even with the same
-  // bytes, and a CLI command that loads the project writes them too.
   const workspaceDirs = new Set(bundles.map(bundle => encodeURIComponent(bundle.name)))
   for (const entry of await readdir(modulesDir, { withFileTypes: true }).catch(() => [])) {
     const entryPath = join(modulesDir, entry.name)

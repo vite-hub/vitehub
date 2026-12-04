@@ -42,7 +42,6 @@ function fieldLine(field: FormField): string {
  */
 export function catalogPrompt(options: CatalogPromptOptions): string {
   const catalog = options.catalog ?? viteHubCatalog
-  // A Form of a form that the surface cannot draw fails validation, so the prompt leaves it out.
   const forms = Object.entries(catalog.forms).filter(([, source]) => !formProblem(source, options.surface))
   const rules = [
     surfaceNotes[options.surface],

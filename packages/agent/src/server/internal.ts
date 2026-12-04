@@ -1,4 +1,3 @@
-// The Console status route and the generated Nitro dev handler of `vitehub agent invocations cancel` still use these.
 export { createError, defineEventHandler } from "nitro/h3"
 
 export {
@@ -61,16 +60,14 @@ export type {
   AgentChannelChatRouteStandardSchemaResultSuccess,
   AgentChannelChatRouteStandardSchemaV1,
   AgentChannelChatRouteTrustedInputField,
-  AgentDiscordGatewayRouteOptions,
-  AgentTelegramPollingRouteOptions,
-} from "./routes.ts"
+} from "./chat-http-route.ts"
+export type { AgentDiscordGatewayRouteOptions, AgentTelegramPollingRouteOptions } from "./routes.ts"
 export type { AgentChannelWebhookRouteOptions } from "./route-runtime.ts"
 
 export { inheritAgentLayerOptions } from "../agent-layers.ts"
 export { decodeColocatedAgentSkills, inspectAgentSkillFiles, withColocatedAgentSkills } from "../internal/colocated-agent-skills.ts"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-// The root entry installs the internal Agent runners that this entry exports.
 import "../index.ts"
 export { runAgentInline, runAgentWithContext, streamAgentInline } from "../internal/agent-run.ts"
 export { opensLibsqlAgentState } from "../internal/agent-state-runtime.ts"

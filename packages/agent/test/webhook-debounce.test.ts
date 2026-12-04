@@ -79,7 +79,6 @@ describe("webhook debounce", () => {
     await send("delivery-1")
     await vi.advanceTimersByTimeAsync(3_000)
     await send("delivery-2")
-    // Since #2659 the admission of delivery-2 finalizes the queued delivery-1 in the same write.
     const scope = (await state.webhookDeliveryScopes())[0] ?? ""
     expect((await state.webhookDeliveries(scope)).map(delivery => delivery.deliveryId)).toEqual(["delivery-2"])
     await vi.advanceTimersByTimeAsync(3_000)

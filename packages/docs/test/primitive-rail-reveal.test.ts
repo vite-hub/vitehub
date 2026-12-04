@@ -11,7 +11,6 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 describe("primitive rail scrolling", () => {
   it("shows the current item on mount and after a change without scrolling the page", async () => {
-    // Lay the rail out as a 100px viewport over a column of 36px items.
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       if (this.classList.contains("vh-primitive-rail__body")) return DOMRect.fromRect({ height: bodyHeight, width: 56, x: 0, y: 0 });
       const body = this.closest(".vh-primitive-rail__body");
@@ -32,14 +31,12 @@ describe("primitive rail scrolling", () => {
     const wrapper = mount(Rail, { attachTo: document.body });
     const body = wrapper.get(".vh-primitive-rail__body").element;
 
-    // Item 8 spans 288 to 324, so the body scrolls until its bottom edge is visible.
     expect(body.scrollTop).toBe(8 * itemHeight + itemHeight - bodyHeight);
 
     current.value = 1;
     await nextTick();
     expect(body.scrollTop).toBe(itemHeight);
 
-    // An item that is already visible does not move the rail.
     current.value = 2;
     await nextTick();
     expect(body.scrollTop).toBe(itemHeight);

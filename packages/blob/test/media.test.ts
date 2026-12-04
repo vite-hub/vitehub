@@ -27,7 +27,6 @@ function request(url = "https://example.test/photo", headers?: Record<string, st
   return new Request(url, { headers })
 }
 
-/** Records every operation and returns a small WebP whose size matches the request. */
 function recordingTransformer(): BlobImageTransformer & { operations: BlobImageOperation[] } {
   const operations: BlobImageOperation[] = []
   const sharpTransformer = createSharpImageTransformer(sharp as never)

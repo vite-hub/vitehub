@@ -278,7 +278,6 @@ describe.skipIf(!adminUrl)("driver: \"node-postgres\" on Postgres", () => {
     const migrationsDir = join(root, "migrations")
     await mkdir(join(migrationsDir, "20260101000000_init"), { recursive: true })
     await writeFile(join(migrationsDir, "20260101000000_init/migration.sql"), "CREATE TABLE \"notes\" (\"id\" integer PRIMARY KEY, \"title\" text NOT NULL);\n")
-    // SAFETY: The migration plan reads only these fields of a resolved Database config.
     const database = { connection: { url }, dialect: "postgresql", driver: "node-postgres", migrationsDir, name: "default" } as ResolvedDrizzleDatabaseConfig
     const { migratePostgresDatabases, readMigrationPlan } = await import("../src/internal/migration-plan.ts")
 

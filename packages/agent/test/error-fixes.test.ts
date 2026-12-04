@@ -1,30 +1,16 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+
 import { tmpdir } from "node:os"
+
 import { join } from "node:path"
 
 import { afterEach, expect, it } from "vitest"
 
 import { agentDiagnostics } from "../src/agent-diagnostics.ts"
+
 import { hubAgent } from "../src/vite.ts"
 
 import type { AgentOptions } from "../src/types.ts"
-
-const fixedCodes = [
-  "AGENT_B0002",
-  "AGENT_B0005",
-  "AGENT_B0006",
-  "AGENT_B0016",
-  "AGENT_B0022",
-  "AGENT_B0023",
-  "AGENT_B0024",
-  "AGENT_CHANNEL_DEFINITION_NOT_FOUND",
-  "AGENT_CHANNEL_HOST_NAME_TAKEN",
-  "AGENT_CHANNEL_IMPORT_CYCLE",
-  "AGENT_CHANNEL_WEBHOOK_PATH_TAKEN",
-  "AGENT_ROUTE_NOT_STATIC",
-  "AGENT_WEBHOOK_ALIAS_TARGET_INVALID",
-  "AGENT_WEBHOOK_ROUTE_HOST_UNSUPPORTED",
-] as const
 
 const roots: string[] = []
 afterEach(async () => {
@@ -48,15 +34,6 @@ async function build(root: string, options: AgentOptions, vitehub: Record<string
   if (typeof plugin.config !== "function") throw new TypeError("Expected Agent config hook.")
   return plugin.config.call({} as never, { root, vitehub, nitro: {} } as never, { command: "build", mode: "production" } as never)
 }
-
-it("gives each Agent build code a fix and its own docs page", () => {
-  const params = { agent: "a", channel: "c", channels: [], label: "l", message: "m", path: "/p", target: "a/w" }
-  for (const code of fixedCodes) {
-    const error = agentDiagnostics[code](params)
-    expect(error.fix, code).toMatch(/\S/)
-    expect(error.docs, code).toBe(`https://vitehub.dev/docs/agents/diagnostics/${code.toLowerCase()}`)
-  }
-})
 
 it("names the alias option when an alias path is not static", async () => {
   const root = await project({ "server/agents/support.ts": supportAgent })

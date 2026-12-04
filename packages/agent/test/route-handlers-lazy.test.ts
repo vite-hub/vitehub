@@ -9,7 +9,6 @@ vi.mock("chat", async (importOriginal) => {
 
 const { defineAgent } = await import("../src/index.ts")
 const { webChat } = await import("../src/channels.ts")
-// Generated host code imports the handlers from this entry when the server starts.
 const handlers = await import("../src/server/internal.ts")
 
 describe("Agent route handlers", () => {

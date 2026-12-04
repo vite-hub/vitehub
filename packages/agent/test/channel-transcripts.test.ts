@@ -48,7 +48,7 @@ describe("thread transcript ownership", () => {
       postMessage: async () => ({ id: "sent" }),
       editMessage: async () => ({ id: "edited" }),
       stream: async (_threadId: string, chunks: AsyncIterable<unknown>) => {
-        for await (const _chunk of chunks) { /* Consume the adapter's stream. */ }
+        for await (const _chunk of chunks) {  }
         return { id: "streamed" }
       },
     }

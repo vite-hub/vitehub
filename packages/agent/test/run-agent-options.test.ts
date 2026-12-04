@@ -83,7 +83,6 @@ it("gives standalone runs the registered host runtime capabilities", async () =>
 })
 
 it("loads the host routes before a standalone run, so a Schedule gets their capabilities", async () => {
-  // The routes load on their first request. Here no request came first, as in a Worker that a cron trigger starts.
   installAgentRegistry({ default: {}, metadata: {}, loadAgentHost: async () => setAgentHostCapabilities({ kv: { name: "host-kv" } }) })
   try {
     await expect(runAgent(capabilityProbeAgent(), { prompt: "Check host" }, { schedule }))

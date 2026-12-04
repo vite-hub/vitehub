@@ -1,25 +1,14 @@
-// A primitive hero shows a `vite.config.ts` written for one host. These helpers rewrite that file for another host:
-// the `host` line, the options of `vitehub({...})` that the host needs, and the imports those options use.
-// Route files never change, which is the point of the picker.
-
-/** The hosts of the hero picker, in display order. Each one is also the value of `host`. */
 export const pickerHosts = ["node", "cloudflare", "vercel", "netlify", "deno"] as const;
 export type PickerHost = (typeof pickerHosts)[number];
 
-/** One option of `vitehub({...})` as a host needs it. */
 export type HostOption = {
-  /** TypeScript source of the value, such as `true`. Lines after the first are indented relative to the option. */
   value: string;
-  /** The comment line above the option, true for this host. It replaces the comment lines that are there. */
   comment?: string;
 };
 
-/** What the config of one host sets. A host without an entry does not support the feature. */
 export type HostConfig = {
   options: Record<string, HostOption>;
-  /** Options that the host does not need. They go away with their comment lines. */
   remove?: readonly string[];
-  /** Import lines that the options use. */
   imports?: readonly string[];
 };
 
@@ -31,13 +20,11 @@ function isPickerHost(value: string): value is PickerHost {
   return (pickerHosts as readonly string[]).includes(value);
 }
 
-/** The host that a config file is written for, read from its `host` line. */
 export function configHost(code: string): PickerHost | undefined {
   const host = code.match(hostPattern)?.[2];
   return host && isPickerHost(host) ? host : undefined;
 }
 
-/** The index of the line where a value that starts on line `start` ends, by bracket depth outside strings and comments. */
 function valueEnd(lines: string[], start: number, column: number): number {
   let depth = 0;
   for (let index = start; index < lines.length; index++) {
@@ -58,10 +45,6 @@ function valueEnd(lines: string[], start: number, column: number): number {
   throw new Error(`The value on line ${start + 1} does not close.`);
 }
 
-/**
- * Finds one option: its comment lines, its first line, and its last line.
- * The option must be on its own line, as in a `vitehub({...})` call written one option a line.
- */
 function findOption(lines: string[], name: string) {
   const pattern = new RegExp(`^(\\s*)${name}: `);
   const start = lines.findIndex((line) => pattern.test(line));
@@ -86,7 +69,6 @@ function removeOption(lines: string[], name: string): string[] {
   return [...lines.slice(0, first), ...lines.slice(end + 1)];
 }
 
-/** Removes the imports that only other hosts use, and adds the missing ones after the last import. */
 function setImports(lines: string[], wanted: readonly string[], known: ReadonlySet<string>): string[] {
   const kept = lines.filter((line) => !known.has(line) || wanted.includes(line));
   const missing = wanted.filter((line) => !kept.includes(line));
@@ -94,12 +76,6 @@ function setImports(lines: string[], wanted: readonly string[], known: ReadonlyS
   return [...kept.slice(0, last + 1), ...missing, ...kept.slice(last + 1)];
 }
 
-/**
- * Rewrites a config file for `host`. It sets the host and the host's options, removes the options it does not
- * need, and keeps every other line.
- * Rewrite the authored code each time, not an earlier result, so the authored host gets the authored code back.
- * Returns `undefined` when the host does not support the feature.
- */
 export function rewriteHostConfig(code: string, configs: HostConfigs, host: PickerHost): string | undefined {
   const config = configs[host];
   if (!config) return undefined;
@@ -111,11 +87,9 @@ export function rewriteHostConfig(code: string, configs: HostConfigs, host: Pick
   return setImports(lines, config.imports ?? [], known).join("\n");
 }
 
-/** Indexes of the lines of `after` that are not in `before`, matched as a longest common subsequence. */
 export function changedLines(before: string, after: string): Set<number> {
   const left = before.split("\n");
   const right = after.split("\n");
-  // lengths[i][j] is the length of the longest common subsequence of left[i..] and right[j..].
   const lengths = Array.from({ length: left.length + 1 }, () => Array.from({ length: right.length + 1 }, () => 0));
   for (let i = left.length - 1; i >= 0; i--) {
     for (let j = right.length - 1; j >= 0; j--) {

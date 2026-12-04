@@ -184,12 +184,10 @@ describe("Agent definition layers", () => {
       name: "bot",
       driver: { run: ({ context }) => { seen.push(context.get("agent.colocatedSkills")); return { text: "ok" } } },
     })
-    // Schedules and other modules can extend a definition before the discovery registry decorates it.
     const development = defineAgent({ extends: base, name: "bot-dev" })
     const changelog = defineAgent({ extends: development, description: "changelog" })
     const review = { content: "# Review", materialize: "startup", mount: "", workspacePath: ".agents/skills/review/SKILL.md" }
     withColocatedAgentSkills(base, { "__vitehubAgentSkill:.agents/skills/review/SKILL.md": review } as never)
-    // Empty discovery decoration must preserve the inherited getter.
     withColocatedAgentSkills(development, undefined)
     const withChangelog = agentWithSkills(changelog, { "customer-changelog": "# Changelog" })
 
@@ -249,7 +247,6 @@ describe("Agent definition layers", () => {
       normalizeWorkspaceSourcesMetadata(agent.sources as never).map(source => [source.key, source.materialize]),
     )
     expect(modes(base)).toEqual({ docs: "startup", pinned: "lazy" })
-    // A provider Agent still fetches the Skill folders of a Source with materialize none.
     expect(modes(child)).toEqual({
       "__vitehubSourceSkills:docs:.agents/skills": "startup",
       "__vitehubSourceSkills:docs:.codex/skills": "startup",

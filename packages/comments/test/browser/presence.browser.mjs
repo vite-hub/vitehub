@@ -1,6 +1,3 @@
-// Mounts the comments overlay from its sources in headless Chromium with a Realtime room that the test fills, and
-// checks the faces in the pill: each person shows once, and the signed-in person once, on the sign-out button.
-// Run: pnpm --filter @vite-hub/comments test:browser
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -13,10 +10,8 @@ const port = Number(process.env.COMMENTS_PRESENCE_BROWSER_PORT ?? 4798)
 const image = `data:image/svg+xml,${encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'><rect width='1' height='1' fill='#c08457'/></svg>")}`
 const maxi = { id: "u1", name: "Maxi", image, color: "#fbbf24" }
 const ada = { id: "u2", name: "Ada", color: "#60a5fa" }
-// Maxi has the page open in two tabs, so the room has two clients for one person.
 const maxiTabs = [{ ...maxi, clientId: 1 }, { ...maxi, clientId: 2 }]
 
-/** The `/session` answer for Maxi, signed in with GitHub or with the site's own account. */
 function session(github) {
   return {
     user: { id: maxi.id, name: maxi.name, image: maxi.image },
@@ -45,7 +40,6 @@ test("each person shows once in the pill", { timeout: 120_000 }, async (t) => {
   const browser = await chromium.launch()
   t.after(() => browser.close())
 
-  /** Opens the page as Maxi with these people in the room, and reads the faces in the pill. */
   async function faces({ github, room }) {
     const page = await browser.newPage({ viewport: { width: 1024, height: 720 } })
     try {

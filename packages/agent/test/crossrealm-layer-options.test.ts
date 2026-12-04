@@ -88,8 +88,6 @@ it("keeps custom Buffer subclasses atomic and clones native foreign Buffers", ()
     // eslint-disable-next-line constructor-super
     constructor(bytes: Uint8Array) {
       const buffer = super(bytes)
-      // Node's Buffer constructor returns a Buffer instance. Restore the
-      // subclass prototype so this test models application-defined subclasses.
       return Object.setPrototypeOf(buffer, new.target.prototype)
     }
   }

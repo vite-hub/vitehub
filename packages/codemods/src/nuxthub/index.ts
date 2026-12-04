@@ -1,28 +1,25 @@
 import packageJson from "../../package.json" with { type: "json" }
-import { detectNuxtModule } from "../shared/detect.ts"
+import { detectNuxtModule, readDependencies } from "../shared/detect.ts"
 import { readNuxtConfig } from "../shared/nuxt-config.ts"
 import { nuxtServerLayout } from "../shared/nuxt-server-layout.ts"
 import { allowsNuxt5 } from "../shared/nuxt-version.ts"
 import { editPackageJson } from "../shared/package-json.ts"
-import { appFeatures, editConfig, moduleName, readDatabaseOptions, readHub } from "./config.ts"
+import { appFeatures, editConfig, hasHubSetting, moduleName, readDatabaseOptions, readHub } from "./config.ts"
 import { findLayerSchemas, movePostgresMigrations, moveSchema } from "./database.ts"
 import { findRedisKVSource } from "./kv-env.ts"
 import { rewriteSources } from "./sources.ts"
 import { findNuxtHubModuleFollowUps } from "./modules.ts"
+import { inspectPackageLayers } from "./package-layers.ts"
 import { findGlobalH3Overrides } from "./overrides.ts"
 import { findWranglerFile, planWrangler, readCloudflareResourceOptions } from "./wrangler.ts"
 
+import type { NuxtConfigFile } from "../shared/nuxt-config.ts"
 import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from "../types.ts"
 import type { Dialect, HubDatabaseOptions } from "./config.ts"
 import type { MigrationsMove, SchemaMove } from "./database.ts"
 
-/**
- * The Drizzle ORM and Kit versions that `@vite-hub/database` accepts. Not `^1.0.0-rc.5`: Drizzle publishes snapshot
- * builds such as `1.0.0-rc.5-ab785fc`, which that range allows and which sort above the release.
- */
 const drizzleRange = "1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"
 
-/** The command that runs a package binary, from the install command. */
 function runner(installCommand: string): string {
   if (installCommand.startsWith("pnpm")) return "pnpm"
   if (installCommand.startsWith("yarn")) return "yarn"
@@ -54,7 +51,6 @@ function dataFollowUps(run: string, input: { database?: DatabasePlan, migrations
         ? { message: `Run \`${run} nuxt build\`, then record the baseline on D1 with \`${run} wrangler d1 migrations apply <database-name> --remote --config .output/server/wrangler.json\`. Check first with \`migrations list\` that only the baseline is pending. For the local SQLite copy, run \`${run} vitehub database migrate\`.` }
         : { message: `Record the baseline with \`${run} vitehub database migrate\`. Run it a second time to check that it applies nothing.` },
     )
-    // NuxtHub applied migrations during the build, except on D1. ViteHub never migrates during the build.
     if (input.database.migrationsDuringBuild && !input.d1) {
       followUps.push(postgres
         ? { message: `NuxtHub applied migrations during the build. After you verify the migration history, you can turn startup migrations back on for your Node server. On other hosts, run \`${run} vitehub database migrate\` before each deploy. See https://vitehub.dev/docs/database/migrations#migrate-when-the-server-starts.` }
@@ -63,7 +59,6 @@ function dataFollowUps(run: string, input: { database?: DatabasePlan, migrations
   }
   if (input.kv) {
     const base = input.cloudflare ? `.vitehub/data/kv-cloudflare/${input.kvBinding}` : ".vitehub/data/kv"
-    // Quote the path because a configured binding may contain shell metacharacters.
     const path = `'${base.replaceAll("'", "'\\''")}'`
     followUps.push({ message: `Copy the local KV data for ${input.cloudflare ? "Node development without a Cloudflare binding" : "the Node fs-lite driver"}: \`mkdir -p ${path} && cp -R .data/kv/. ${path}/\`.${input.cloudflare ? " Binding-backed development (for example workerd) reads the binding instead; import the keys into that development namespace with Wrangler. Repeat the copy if you change vitehub.kv.binding." : ""}` })
   }
@@ -73,8 +68,22 @@ function dataFollowUps(run: string, input: { database?: DatabasePlan, migrations
   return followUps
 }
 
+async function isLayer(cwd: string, config: NuxtConfigFile): Promise<boolean> {
+  if (hasHubSetting(config.root) || (await readDependencies(cwd)).has(moduleName)) return false
+  return (await readDependencies(cwd, ["peerDependencies"])).has(moduleName)
+}
+
 async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<CodemodResult> {
   const config = await readNuxtConfig(cwd)
+  if (await isLayer(cwd, config)) {
+    return {
+      summary: `this folder is a Nuxt layer: ${moduleName} is only a peer dependency and ${config.fileName} has no hub key. Nothing changed.`,
+      edits: [],
+      followUps: [{ message: "Run the codemod in the app that extends this layer. Check its report for the layer's schema. The report lists NuxtHub imports in layers named by package. Check imports in layers named by relative path by hand." }],
+      notes: [],
+      nextSteps: [],
+    }
+  }
   const plan = readHub(config, await findRedisKVSource(cwd, config.fileName, config.code))
   const features = appFeatures(plan)
   const wranglerFile = findWranglerFile(cwd)
@@ -84,11 +93,12 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
 
   let schema: SchemaMove | undefined
   const database: DatabasePlan | undefined = features.database ? { dialect: features.database, ...readDatabaseOptions(config, features.database) } : undefined
+  const packageLayers = await inspectPackageLayers(dependencyRoot, config, database)
   if (database) schema = await moveSchema(cwd, database.dialect, database)
   let migrations: MigrationsMove | undefined
   if (database?.dialect === "postgresql") migrations = await movePostgresMigrations(cwd, schema?.definition === true)
   const skip = new Set([config.fileName, ...(schema?.moved.values() ?? [])])
-  const sources = await rewriteSources({ cwd, features, schema, skip, layout: await nuxtServerLayout(cwd, config) })
+  const sources = await rewriteSources({ cwd, features, schema, skip, packageLayers: packageLayers.directories, layout: await nuxtServerLayout(cwd, config) })
 
   const enabled = (["database", "kv", "blob", "cache"] as const).filter(id => Boolean(features[id]))
   const packageResult = await editPackageJson(cwd, packageJson.version, {
@@ -123,7 +133,7 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
     summary: `moved ${enabled.length ? enabled.join(", ") : "no features"} from hub to vitehub${configResult.host ? ` with host "${configResult.host}"` : ""}, rewrote ${sources.imports} import${sources.imports === 1 ? "" : "s"} and ${sources.calls} KV and Blob call${sources.calls === 1 ? "" : "s"}${schema?.moved.size ? `, and moved the schema to server/databases/default/` : ""}${migrations?.moved ? ` with ${migrations.files} Postgres migration${migrations.files === 1 ? "" : "s"}` : ""}.`,
     edits,
     requiresNitro3: true,
-    followUps: [...configResult.followUps, ...await findGlobalH3Overrides(cwd), ...await findNuxtHubModuleFollowUps(cwd, config, dependencyRoot, database?.dialect === "postgresql"), ...wrangler.followUps, ...(schema?.followUps ?? []), ...databaseCodeFollowUps, ...sources.followUps, ...dataFollowUps(run, { database, migrations, d1: wrangler.d1, kv: features.kv && !configResult.redisKV, blob: features.blob, cloudflare, kvBinding: configResult.written.kv?.binding ?? "KV" })],
+    followUps: [...configResult.followUps, ...await findGlobalH3Overrides(cwd), ...await findNuxtHubModuleFollowUps(cwd, config, dependencyRoot, database?.dialect === "postgresql"), ...wrangler.followUps, ...(schema?.followUps ?? []), ...databaseCodeFollowUps, ...packageLayers.followUps, ...sources.followUps, ...dataFollowUps(run, { database, migrations, d1: wrangler.d1, kv: features.kv && !configResult.redisKV, blob: features.blob, cloudflare, kvBinding: configResult.written.kv?.binding ?? "KV" })],
     notes,
     nextSteps: [
       `Run \`${packageResult.installCommand}\` to install ${packageResult.installs} and remove ${moduleName}.`,

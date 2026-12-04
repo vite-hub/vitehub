@@ -60,7 +60,6 @@ const runnable = {
 }
 const snapshot = { parts: ["first-kv.abc.0.bin"], sha256: "abc" }
 const served = { parts: ["/_tutorials/snapshots/first-kv.abc.0.bin"], sha256: "abc" }
-/** The pages of the docs site, as the docs module lists them from the manifest. */
 const pages: WorkspaceContentPage[] = [{ path: "/docs/kv", layout: "tutorial" }, { path: "/docs/guide", layout: "article" }]
 const content = {
   pages: () => pages,
@@ -85,7 +84,6 @@ describe("docs.runnable", () => {
     expect(examples).toContain("\"snapshotOf\":\"first-kv\"")
     expect(examples).toContain(JSON.stringify(served))
     expect(await templates.get("learn-facts.mjs")!()).toBe("export const learnFacts = {\"/docs/kv\":{\"steps\":1,\"minutes\":5}}\n")
-    // The types import this package by path, because the app may list only `vite-hub`.
     const types = templates.get("types/runnable-tutorials.d.ts")!()
     expect(types).toMatch(/import\("\/[^"]+\/packages\/docs\/(src\/runnable\.ts|dist\/runnable\.js)"\)\.RunnableTutorialData\[\]/)
     expect(types).not.toContain("@vite-hub/docs")
@@ -130,7 +128,6 @@ describe("docs.runnable", () => {
     await setupDocsRunnable(runnable, { nuxt: opted.nuxt, content })
     await opted.hooks.get("app:templates")!()
     await opted.hooks.get("app:templates")!()
-    // Dev calls the hook on each change, and the snapshots build once.
     expect(buildTutorialSnapshots).toHaveBeenCalledOnce()
   })
 

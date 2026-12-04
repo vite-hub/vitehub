@@ -1,8 +1,5 @@
-// `@vite-hub/ui/motion/core`: the motion layer of docs/design/motion.md, where `installMotion` runs only the effects that
-// it is given. A surface with its own bundle, such as the page pill, uses it so that the other effects stay out.
 export { installMotion, isMotionOff } from "./motion/layer.ts";
 export type { InstallMotionOptions, MotionRoot } from "./motion/layer.ts";
-// The built-in effects, one per interaction of docs/design/motion.md, and the list of all of them.
 export { motionEffects } from "./motion/effects/index.ts";
 export { check as checkEffect } from "./motion/effects/check.ts";
 export { disclosure as disclosureEffect } from "./motion/effects/disclosure.ts";
@@ -24,9 +21,6 @@ export { forceReducedMotion, onReducedMotionChange, prefersReducedMotion } from 
 export { createSpring, getMotionSlowFactor, setMotionSlowFactor, springs } from "./motion/spring.ts";
 export type { Spring, SpringFrame, SpringPreset, SpringTarget } from "./motion/spring.ts";
 export type { MotionContentChange } from "./motion/registry.ts";
-// The helpers for what only a component knows: a label, an icon, or a count that changes, a finished action, a list
-// that changes, work that runs, a file drop, a delete that can be undone, a box that refuses an action, and a thing that
-// moves to a new place.
 export { morphText } from "./motion/helpers/text.ts";
 export { swapIcon } from "./motion/helpers/icon.ts";
 export type { IconEnter, IconExit, SwapIconOptions } from "./motion/helpers/icon.ts";

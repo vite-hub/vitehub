@@ -21,10 +21,6 @@ export interface NormalizeRetentionOptions {
 
 /** Formats a normalized fraction as a percentage without binary floating-point artifacts. */
 export function formatRetentionPercentage(fraction: number): `${number}` {
-  // Parsing a decimal percentage and dividing by 100 can leave a binary
-  // approximation (for example, 99.99999% becomes 0.9999998999999999).
-  // Keep the meaningful decimal precision while removing that representation
-  // noise before expanding the value back to a percentage.
   const source = fraction.toPrecision(15).match(/^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i)
   if (!source) return `${fraction * 100}` as `${number}`
   const digits = `${source[1]}${source[2] || ""}`
@@ -39,7 +35,6 @@ export function formatRetentionPercentage(fraction: number): `${number}` {
 const durationUnits: Record<string, number> = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 }
 const sizeUnits: Record<string, number> = { b: 1, kb: 1024, mb: 1024 ** 2, gb: 1024 ** 3, tb: 1024 ** 4 }
 const retentionKeys = new Set(["maxAge", "maxRecords", "maxSize"])
-/** The largest age that still gives a cutoff in the JavaScript Date range. */
 const maximumAgeMs = 8_640_000_000_000_000
 
 /** Parses a duration such as `14d`, `12h`, `30m`, or `1.5h` to milliseconds. Returns undefined for anything else. */

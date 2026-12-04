@@ -19,7 +19,6 @@ type ConsoleInvocationRerun =
   | { available: true, invokerProfileId?: string, prompt: string }
   | { available: false, reason: AgentInvocationRerunUnavailableReason | "invoker-profile-unavailable" | "invocation-not-terminal" }
 
-/** Record actions that Console invoke access allows. */
 interface ConsoleInvocationActions {
   cancel: { available: boolean }
   delete: { available: boolean, reason?: "store-delete-unavailable" }
@@ -45,7 +44,6 @@ function observationCursors(observations: readonly TraceEventLogEntry[], prefixC
   for (let start = 0; start < observations.length;) {
     const end = Math.min(start + observationCursorBatchSize, prefixCount !== undefined && prefixCount > start ? prefixCount : observations.length)
     if (start > 0) hash.update(",")
-    // Hash one JSON array in bounded batches, splitting at the requested prefix.
     hash.update(JSON.stringify(observations.slice(start, end)).slice(1, -1))
     if (end === prefixCount && end < observations.length) prefix = formatObservationCursor(end, hash.copy().update("]").digest("hex"))
     start = end
@@ -68,7 +66,6 @@ function actionError(statusCode: number, statusMessage: string): Error {
   return consoleHttpError(statusCode, viteHubErrorDiagnostics.VITE_HUB_R0046({ message: statusMessage }))
 }
 
-// Console invoke access for the record's Agent allows these actions.
 function invocationActions(invocation: AgentInvocationRecord): ConsoleInvocationActions | undefined {
   const agent = invocation.agentName ? getConsoleAgentDefinition(invocation.agentName) : undefined
   if (!agent) return
@@ -91,7 +88,6 @@ function invocationActions(invocation: AgentInvocationRecord): ConsoleInvocation
 }
 
 function requestedInvocationId(event: ConsoleRequestEvent): string {
-  // Both route and RPC adapters provide an encoded URL; context params can already be decoded.
   const pathId = consoleRequestURL(event).pathname.split("/").at(-1)
   if (!pathId) return ""
   try {
@@ -102,7 +98,6 @@ function requestedInvocationId(event: ConsoleRequestEvent): string {
   }
 }
 
-/** Delete one terminal invocation after the Console checks invoke access for its Agent. */
 async function deleteConsoleInvocationAction(event: ConsoleRequestEvent, body: unknown): Promise<{ id: string, outcome: AgentInvocationDeleteOutcome }> {
   assertConsoleRequest(event, ["POST"])
   const id = requestedInvocationId(event)
@@ -118,7 +113,6 @@ async function deleteConsoleInvocationAction(event: ConsoleRequestEvent, body: u
   return { id, outcome }
 }
 
-/** Request an abort for an invocation, including a stale local execution, after the Console checks invoke access for its Agent. */
 async function cancelConsoleInvocationAction(event: ConsoleRequestEvent, body: unknown): Promise<AgentInvocationCancelResult> {
   assertConsoleRequest(event, ["POST"])
   const id = requestedInvocationId(event)
@@ -185,7 +179,6 @@ export async function getConsoleInvocationDetail(event: ConsoleRequestEvent): Pr
   return detail
 }
 
-// The Console `invocation` operation reads one record with GET and changes it with POST.
 const invocationHandler = async (event: ConsoleRequestEvent): Promise<ConsoleInvocationDetail | Awaited<ReturnType<typeof deleteConsoleInvocation>> | AgentInvocationCancelResult> => {
   assertConsoleRequest(event, ["GET", "POST"])
   if (getStandardContext(event).req.method !== "POST") return getConsoleInvocationDetail(event)

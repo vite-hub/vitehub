@@ -42,7 +42,6 @@ it("records why a trigger result made the webhook route answer with a 5xx", asyn
             async prepare() {},
             invoke() {
               return {
-                // A function cannot be queued, and `prepare` runs from the queued input.
                 input: { context: { load: () => "bytes" }, prompt: "hi" },
                 webhook: { concurrencyKey: "hook", concurrencyLimit: 1, deliveryId: "delivery-1" },
               }
