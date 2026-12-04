@@ -17,7 +17,7 @@ const { values } = parseArgs({
 })
 
 const mode = values.url ? "url" : values.mode
-if (mode === "url" && !values.template) throw new Error("--url needs --template, because one deployment serves one template.")
+if (mode === "url" && (!values.template || values.template.includes(","))) throw new Error("--url needs exactly one --template, because one deployment serves one template.")
 
 const vp = resolve(root, "node_modules/.bin/vp")
 const testJobs = mode !== "url" && (!values.template || values.template.split(",").includes("jobs"))
