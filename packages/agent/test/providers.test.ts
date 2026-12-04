@@ -22361,6 +22361,7 @@ describe("server helpers", () => {
     const { telegram } = await import("../src/channels.ts")
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
     const adapter = createTestChatAdapter()
+    const waitUntilTasks: Promise<unknown>[] = []
     const run = vi.fn(async () => {
       await new Promise((resolve) => setTimeout(resolve, 30_000))
       return { text: "" }
@@ -22390,14 +22391,15 @@ describe("server helpers", () => {
     try {
       const responseError = handler(chatWebhookRequest(91_024), "telegram", {
         cloudflare: { env: {} },
-        waitUntil: () => undefined,
+        waitUntil: (task) => waitUntilTasks.push(task),
       }).catch((error) => error)
       await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { interval: 0 })
-      await vi.advanceTimersByTimeAsync(28_000)
+      vi.advanceTimersByTime(28_000)
 
       await expect(responseError).resolves.toMatchObject({
         message: "Chat invocation timed out after 28000ms.",
       })
+      await Promise.all(waitUntilTasks)
       expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", timeoutFallbackText)
 
       await vi.advanceTimersByTimeAsync(2_000)
