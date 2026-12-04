@@ -28,6 +28,7 @@ it("draws a tool that is on as a checked item, and dots the More button while on
   expect(item("measure").getAttribute("role")).toBe("menuitemcheckbox")
   expect(item("measure").getAttribute("aria-checked")).toBe("false")
   expect(item("measure").querySelector("kbd")?.textContent).toBe("S")
+  expect(item("measure").getAttribute("aria-keyshortcuts")).toBe("S")
   expect(more.hasAttribute("data-on")).toBe(false)
 
   measuring = true

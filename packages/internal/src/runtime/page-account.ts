@@ -191,6 +191,7 @@ export function mountViteHubPageAccount(options: ViteHubPageAccountOptions): Vit
         const { item } = menuItem("", entry.label)
         if (entry.icon) item.prepend(strokeIcon(entry.icon))
         item.dataset.item = entry.id
+        if (entry.keys) item.setAttribute("aria-keyshortcuts", entry.keys)
         if (entry.checked !== undefined) {
           item.setAttribute("role", "menuitemcheckbox")
           item.setAttribute("aria-checked", String(entry.checked))
