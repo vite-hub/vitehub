@@ -26,6 +26,7 @@ import ConsoleSettings from "./console-settings.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import ConsoleSettingsValue from "./console-settings-value.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
 const props = defineProps<{ sectionsBase: string }>();
 
@@ -125,7 +126,7 @@ onBeforeUnmount(() => unsubscribe?.());
 </script>
 
 <template>
-  <UDashboardPanel id="console-app-settings">
+  <ConsoleDashboardPanel id="console-app-settings">
     <template #header>
       <ConsolePageHeader title="Settings" :toggle="false" />
     </template>
@@ -263,7 +264,7 @@ onBeforeUnmount(() => unsubscribe?.());
         </ConsoleSettings>
       </main>
     </template>
-  </UDashboardPanel>
+  </ConsoleDashboardPanel>
 </template>
 
 <style>

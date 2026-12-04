@@ -10,6 +10,7 @@ import { ConsoleRequestError } from "../client/request";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
 import ConsoleSelect from "./console-select.vue";
+import ConsoleAlert from "./console-alert.vue";
 
 interface ConsoleAgentProfile {
   id: string;
@@ -94,7 +95,7 @@ async function submit(message: { text: string; files?: readonly FileUIPart[] }):
         :error="error"
         title="Could not start Agent"
       />
-      <UAlert
+      <ConsoleAlert
         v-else-if="error"
         color="error"
         icon="i-lucide-circle-alert"

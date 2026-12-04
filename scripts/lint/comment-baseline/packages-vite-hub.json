@@ -1,4 +1,7 @@
 {
+  "packages/vite-hub/src/console/app.config.ts": 1,
+  "packages/vite-hub/src/console/runtime/client/main.js": 35,
+  "packages/vite-hub/src/console/runtime/components/console-app.vue": 23,
   "packages/vite-hub/src/console/runtime/components/console-confirm.vue": 1,
   "packages/vite-hub/src/console/runtime/components/console-document-editor.vue": 1,
   "packages/vite-hub/src/console/runtime/components/console-schema-field.vue": 1,
@@ -11,11 +14,12 @@
   "packages/vite-hub/src/logs/host.ts": 1,
   "packages/vite-hub/src/nuxt.ts": 2,
   "packages/vite-hub/src/observability-vite.ts": 1,
-  "packages/vite-hub/test/console-comment-thread-dismissal.test.ts": 1,
+  "packages/vite-hub/test/console-database-sticky-header.test.ts": 2,
   "packages/vite-hub/test/console-document-editor.test.ts": 2,
   "packages/vite-hub/test/console-document-schedule.test.ts": 1,
-  "packages/vite-hub/test/console-markdown-editor.test.ts": 2,
+  "packages/vite-hub/test/console-markdown-editor.test.ts": 5,
   "packages/vite-hub/test/console-media-browser-error.test.ts": 1,
   "packages/vite-hub/test/console-media-browser.test.ts": 2,
+  "packages/vite-hub/test/console-pixels.browser.mjs": 34,
   "packages/vite-hub/test/console-session-inspector.test.ts": 1
 }

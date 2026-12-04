@@ -23,9 +23,6 @@ const Slideover = defineComponent({
   emits: ["update:open"],
   setup: (props, { slots }) => () => props.open ? h("div", slots.content?.()) : null,
 })
-const Button = defineComponent({
-  setup: (_props, { attrs, slots }) => () => h("button", attrs, slots.default?.() ?? String(attrs.label ?? "")),
-})
 const mounted: VueWrapper[] = []
 afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount()
@@ -59,17 +56,15 @@ async function panel(request?: typeof mocks.request, operationView = false) {
       view: { kind: "operation-view", operation: "comments.list", columns: [], notice: "" }, onClose,
     })
   } })
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/comments", component: Page }, { path: "/other", component: { render: () => h("p", "Other section") } }] })
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: "/", name: "vitehub-console", component: { render: () => h("p", "Overview") } },
+    { path: "/comments", component: Page },
+    { path: "/other", component: { render: () => h("p", "Other section") } },
+  ] })
   await router.push("/comments?thread=first")
   const wrapper = mount(defineComponent({ setup: () => () => h(RouterView) }), {
     attachTo: document.body,
-    global: { plugins: [router], stubs: { ConsoleDialog: Slideover }, components: {
-      UButton: Button, Button: ButtonStub,
-      UDashboardPanel: defineComponent({ setup: (_props, { slots }) => () => [slots.header?.(), slots.body?.()] }),
-      UModal: defineComponent({ setup: (_props, { slots }) => () => slots.default?.() }),
-      UIcon: defineComponent({ setup: () => () => h("span") }),
-      UTooltip: defineComponent({ inheritAttrs: false, setup: (_props, { slots }) => () => slots.default?.() }),
-    } },
+    global: { plugins: [router], stubs: { ConsoleDialog: Slideover }, components: { Button: ButtonStub } },
   })
   mounted.push(wrapper)
   await flushPromises()
@@ -79,7 +74,6 @@ async function panel(request?: typeof mocks.request, operationView = false) {
 it("guards slideover dismissal with unsent text and still closes an empty composer", async () => {
   const { wrapper, onClose } = await panel()
   await wrapper.get("textarea").setValue("Unsent reply")
-  // Escape and outside interaction both request this open-state update from the dialog.
   wrapper.getComponent(Slideover).vm.$emit("update:open", false)
   await flushPromises()
   expect(onClose).not.toHaveBeenCalled()

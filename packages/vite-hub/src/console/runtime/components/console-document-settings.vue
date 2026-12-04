@@ -15,6 +15,7 @@ import type { ConsoleDocumentCollection } from "../definitions";
 import ConsoleSection from "./console-section.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleAlert from "./console-alert.vue";
 
 const props = defineProps<{
   error?: unknown;
@@ -60,7 +61,7 @@ function editorRoute(name: string) {
     />
     <div v-else class="vitehub-console-page grid gap-2">
       <p class="sr-only" role="status">{{ !error && firstLoad ? 'Loading singletons…' : '' }}</p>
-      <UAlert
+      <ConsoleAlert
         v-if="error"
         color="error"
         icon="i-lucide-cloud-off"

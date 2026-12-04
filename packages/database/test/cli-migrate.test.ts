@@ -1007,7 +1007,7 @@ describe("vitehub database migrate", () => {
     const project = await createProject()
     Object.assign(project.database, { connection: undefined, dialect: "postgresql" })
 
-    await expect(project.run("migrate", [], {})).resolves.toEqual({ exitCode: 0, stderr: "", stdout: "[vitehub] Database \"default\": migrations are up to date.\n" })
+    await expect(project.run("migrate", [], {})).resolves.toMatchObject({ exitCode: 0, stderr: "", stdout: expect.stringMatching(/migrations are up to date\.\n$/) })
   }, 120_000)
 
   it("migrates PGlite without drizzle-kit", async () => {
@@ -1046,6 +1046,7 @@ describe("vitehub database migrate", () => {
     const migrated = await fresh.run("migrate", [], {})
     expect(migrated).toMatchObject({ exitCode: 0, stderr: "" })
     expect(migrated.stdout).toContain("[vitehub] Database \"default\": applied 20260102000000_drop_issuer.")
+    expect(migrated.stdout).toContain("[vitehub] Database \"default\": no connection found, so this migrates the local PGlite database at .vitehub/data/database/pglite. Set driver: 'postgres-js' to require a connection.")
     await expect(pgliteRows(fresh.rootDir, accountColumns)).resolves.toEqual([{ column_name: "id" }])
 
     const existing = await createProject()
@@ -1062,7 +1063,7 @@ describe("vitehub database migrate", () => {
     await expect(pgliteRows(existing.rootDir, accountColumns)).resolves.toEqual([{ column_name: "id" }])
   }, 120_000)
 
-  it.each(["drizzle-postgres", "node-postgres"] as const)("fails with `driver: \"%s\"` and no URL or PG* variable, and creates no PGlite folder", async (driver) => {
+  it.each(["postgres-js", "drizzle-postgres", "node-postgres"] as const)("fails with `driver: \"%s\"` and no URL or PG* variable, and creates no PGlite folder", async (driver) => {
     const project = await createProject()
     Object.assign(project.database, { connection: undefined, dialect: "postgresql", driver })
     await folder(project.database.migrationsDir, "20260101000000_init", "CREATE TABLE \"notes\" (\"id\" serial PRIMARY KEY NOT NULL);")
@@ -1513,7 +1514,7 @@ describe("vitehub database migrate with an existing migrations table", () => {
 })
 
 describe("readMigrationPlan", () => {
-  it.each(["drizzle-postgres", "node-postgres"] as const)("returns a missing connection result for driver %s", async (driver) => {
+  it.each(["postgres-js", "drizzle-postgres", "node-postgres"] as const)("returns a missing connection result for driver %s", async (driver) => {
     const project = await createProject()
     Object.assign(project.database, { connection: undefined, dialect: "postgresql", driver })
 
