@@ -1,3 +1,4 @@
+import { isRecord } from "@vite-hub/internal/object"
 /** The public docs MCP server: stateless Streamable HTTP, with no sign-in. */
 export const docsMcpUrl = "https://vitehub.dev/mcp"
 
@@ -23,10 +24,6 @@ function messages(body: string, type: string | null): unknown[] {
       .join("\n")
     return data.trim() ? [JSON.parse(data)] : []
   })
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
 }
 
 /** Call one tool of the docs MCP server. A failure is a tool error that says what went wrong, never a throw. */

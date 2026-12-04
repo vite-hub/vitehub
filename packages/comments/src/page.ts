@@ -42,7 +42,6 @@ export function normalizeCommentPage(path: string): string {
 
 /** The Realtime document id of the presence room of a page: `pages/<hash>`, a safe Workspace path for any page. */
 export function commentRoom(page: string): string {
-  // Two FNV-1a passes with different seeds: 64 bits, so page rooms do not collide in practice.
   let a = 0x811C9DC5
   let b = 0x01000193 ^ 0x5BD1E995
   for (let index = 0; index < page.length; index++) {
@@ -56,3 +55,25 @@ export function commentRoom(page: string): string {
 export function commentNoticeRoom(subject: CommentSubject): string {
   return `subjects/${encodeURIComponent(JSON.stringify([subject.kind, subject.id]))}`
 }
+
+/** The notice that tells the open pages of a thread to load their threads again. */
+export const commentsChangeNotice = { type: "comments" } as const
+
+/** Name of the Realtime Definition of the Console that holds the notice rooms of Hosted Comments sites. */
+export const hostedCommentsNoticeDefinition = "hosted-comments"
+
+/**
+ * The notice room of a Hosted Comments project. Each session of the project has its own room, so the server sends a
+ * notice only to the sessions that may still read the project.
+ */
+export function hostedCommentNoticeRoom(projectId: string): string {
+  return `projects/${encodeURIComponent(projectId)}`
+}
+
+/** The notice of a Hosted Comments project that the threads of `subject` changed. */
+export function hostedCommentsChangeNotice(subject: CommentSubject): { type: "comments", subject: CommentSubject } {
+  return { type: "comments", subject: { kind: subject.kind, id: subject.id } }
+}
+
+/** The notice that the session of a Hosted Comments page ended, such as when its pass was revoked. */
+export const hostedCommentsEndedNotice = { type: "ended" } as const

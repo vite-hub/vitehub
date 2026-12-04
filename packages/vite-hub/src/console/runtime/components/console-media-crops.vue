@@ -15,11 +15,6 @@ import ConsoleInput from "./console-input.vue";
 import ConsoleMenu from "./console-menu.vue";
 import ConsoleSelect from "./console-select.vue";
 
-/**
- * Named crops of an image for art direction, such as `mobile` at 4:5 next to the original for wide screens. Each crop
- * cuts the original around the focal point, or serves an uploaded replacement: a separate image made for that size.
- * Sites ask for a crop with `?crop=<name>` on the served URL or `responsiveImage({ crops })`.
- */
 const props = defineProps<{
   client: ConsoleMediaClient;
   disabled?: boolean;
@@ -44,10 +39,6 @@ const nameTaken = computed(() => Boolean(nameValue.value && props.file.crops?.[n
 const canAdd = computed(() => Boolean(nameValue.value) && !nameTaken.value && Boolean(consoleAspectRatio(aspectValue.value)));
 const inputs = ref<Record<string, HTMLInputElement | null>>({});
 
-/**
- * A small variant of the crop from the serve route, which shows the replacement or the focal crop as sites get it.
- * Replacements live in Blob's reserved namespace, so only `?crop=` reaches them.
- */
 function variant(crop: (typeof crops.value)[number]): string | undefined {
   if (!originalUrl.value) return undefined;
   return consoleMediaVariantUrl(originalUrl.value, { crop: crop.name, version: `${props.file.updatedAt}`, width: 256 });

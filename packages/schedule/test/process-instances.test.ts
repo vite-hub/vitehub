@@ -224,14 +224,12 @@ describe("Process Runtime on more than one process", () => {
   it.each([
     { catchUpMs: 0, lateMs: 60_000, runs: 1 },
     { catchUpMs: 60 * 60_000, lateMs: 60_000, runs: 1 },
-    // The done marker of a finished run lasts only `catchUpMs` plus `leaseTtlMs` plus two minutes.
     { catchUpMs: 0, lateMs: 2 * 60_000, runs: 0 },
   ])("runs an occurrence of a crashed process while its done marker can exist (catchUpMs: $catchUpMs, $lateMs ms late)", async ({ catchUpMs, lateMs, runs }) => {
     const leases = createMemoryLeaseStore()
     const scheduleRunStore = createMemoryScheduleRunStore()
     const scheduledAt = minute("2026-11-09T08:00:00.000Z")
     const runId = "srun_static_daily_2026-11-09T08:00:00.000Z"
-    // The crashed process claimed the occurrence, started its run, and stopped. Its claim ends in a later minute.
     await leases.acquire(`vitehub:schedule/schedule/${runId}`, { owner: "crashed", ttl: 0.3 })
     await scheduleRunStore.createRun({ attemptCount: 1, createdAt: scheduledAt, id: runId, scheduleId: "daily", scheduledAt, startedAt: scheduledAt, status: "running", target: "daily", updatedAt: scheduledAt })
     await scheduleRunStore.createAttempt({ createdAt: scheduledAt, id: "satt_crashed", runId, startedAt: scheduledAt, status: "running", updatedAt: scheduledAt })

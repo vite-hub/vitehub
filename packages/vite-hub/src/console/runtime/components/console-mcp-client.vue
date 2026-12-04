@@ -18,10 +18,6 @@ import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { ConsoleMcpConnection, ConsoleMcpOverview } from "../mcp-client";
 
-/**
- * The MCP section: an MCP client in the Console. The sidebar groups connections by server, so the same server can be
- * open as several accounts at once. The URL keeps the selected connection, tab, and item.
- */
 const props = defineProps<{
   agentsBase: string;
   definitionsBase: string;
@@ -55,7 +51,6 @@ function setQuery(next: Record<string, string | undefined>): void {
   void router.replace({ query });
 }
 
-// A connection that the URL names but that no longer exists, such as after a disconnect, falls back to the first one.
 const selected = computed(() => connections.value.find(connection => connection.id === queryValue("connection")) ?? connections.value[0]);
 const peers = computed(() => selected.value ? connections.value.filter(connection => connection.url === selected.value!.url) : []);
 const tab = computed({ get: () => queryValue("tab") ?? "tools", set: (value: string) => setQuery({ item: undefined, tab: value }) });
@@ -90,7 +85,6 @@ function connect(preset?: { another?: boolean, server: string }): void {
   connectOpen.value = true;
 }
 
-/** Keep the list current with the state that a request returned, without loading the whole list again. */
 function update(connection: ConsoleMcpConnection): void {
   if (!overview.value) return;
   const index = overview.value.connections.findIndex(candidate => candidate.id === connection.id);
@@ -111,7 +105,6 @@ function disconnected(id: string): void {
   void load();
 }
 
-/** Status marks differ in shape as well as color: a dot when connected, an icon otherwise. */
 const statusIcons = { "authorizing": "i-lucide-clock-3", "connected": undefined, "failed": "i-lucide-circle-alert", "signed-out": "i-lucide-log-out" } as const;
 const statusText = { error: "text-error", info: "text-info", success: "text-success", warning: "text-warning" } as const;
 

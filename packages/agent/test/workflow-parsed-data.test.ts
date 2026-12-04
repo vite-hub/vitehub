@@ -11,7 +11,6 @@ import { markDiscoveredAgentName } from "../src/internal/discovered-agent-name.t
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
 import { useWorkspace } from "@vite-hub/workspace"
 
-// Recovery Workflows get a handle without `start`, so dispatching recovery fails and the test follows the main run only.
 const recoveryWorkflowPrefix = "vitehub-agent-invocation-recovery-"
 
 vi.mock("@vite-hub/workspace", async (importOriginal) => {
@@ -42,7 +41,6 @@ describe("durable Agent data handoff", () => {
       }),
       workflow: async () => ({
         ...await import("@vite-hub/workflow"),
-        // SAFETY: This fixture supplies the remote dispatch boundary used by the test.
         createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
           start: async (input: AgentWorkflowInvocationPayload) => {
             payload = JSON.parse(JSON.stringify(input))
@@ -76,7 +74,6 @@ describe("durable Agent data handoff", () => {
       expect(start?.attributes).toMatchObject({ "input.hasInvoker": false, "input.hasContext": false, "input.hasResolvedInvoker": true })
       expect(agentInvocationRerunInput(record)).toEqual({ available: false, reason: source === "legacy" ? "replay-metadata-unavailable" : "input-has-invoker" })
     }
-    // Workflow origin and resolved authority independently block replay. Isolate caller-signal provenance.
     const signalRecord = { observations: record.observations.map(observation => observation.name === "agent.invocation.start"
       ? { ...observation, attributes: { ...observation.attributes, "input.hasRunMetadata": false, "input.hasInvoker": false, "input.hasResolvedInvoker": false, "input.hasContext": false } }
       : observation) }
@@ -124,7 +121,6 @@ describe("durable Agent data handoff", () => {
       "input.hasContext": source !== "profile",
       "input.hasResolvedInvoker": false,
     })
-    // Workflow origin remains unavailable independently; isolate the prepared identity contract.
     const identityRecord = { observations: record.observations.map(observation => observation.name === "agent.invocation.start"
       ? { ...observation, attributes: { ...observation.attributes, "input.hasRunMetadata": false } } : observation) }
     expect(agentInvocationRerunInput(identityRecord)).toEqual(source === "profile"
@@ -143,7 +139,6 @@ describe("durable Agent data handoff", () => {
       }),
       workflow: async () => ({
         ...await import("@vite-hub/workflow"),
-        // SAFETY: This fixture supplies the remote dispatch boundary used by the test.
         createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
           start: async (input: unknown) => {
             payload = JSON.parse(JSON.stringify(input))
@@ -160,7 +155,6 @@ describe("durable Agent data handoff", () => {
     expect(payload).not.toHaveProperty("input.abortSignal")
     await runAgentWorkflowDefinition(createAgent(), {
       id: "replay-cancellation-run", name: "replay-cancellation",
-      // SAFETY: The captured payload comes from the Workflow boundary under test.
       payload: payload as never, provider: "openworkflow",
     }, runAgentInline)
     const summary = (await invocations.list({ limit: 10 })).invocations.find(record => record.status === "completed")!
@@ -183,7 +177,6 @@ describe("durable Agent data handoff", () => {
     }
     await runAgentInline(agent, runtime, { prompt: "Direct execution." })
     const directWorkspaceName = vi.mocked(useWorkspace).mock.calls.at(-1)?.[0]
-    // Without a host identity, the discovered Agent runs with its discovered identity, as its own routes run it.
     expect(directWorkspaceName).toBe(hostName ?? "discovered-agent")
     let payload: unknown
     setAgentWorkflowRuntimeLoaders({
@@ -193,7 +186,6 @@ describe("durable Agent data handoff", () => {
       }),
       workflow: async () => ({
         ...await import("@vite-hub/workflow"),
-        // SAFETY: This fixture supplies the remote dispatch boundary used by the test.
         createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
           start: async (input: unknown) => {
             payload = input
@@ -209,10 +201,8 @@ describe("durable Agent data handoff", () => {
 
     expect(payload).toMatchObject({ journalAgentName: hostName ?? "discovered-agent" })
     expect(payload).toMatchObject({ agentIdentity: { name: hostName ?? "discovered-agent" } })
-    // A new Definition represents the worker isolate, which has no Console marker.
     await expect(runAgentWorkflowDefinition(createAgent(), {
       id: "discovered-run", name: "discovered-workflow",
-      // SAFETY: The captured payload comes from the Workflow boundary under test.
       payload: payload as never, provider: "openworkflow",
     }, runAgentInline)).resolves.toBe("completed")
     expect(vi.mocked(useWorkspace).mock.calls.at(-1)?.[0]).toBe(directWorkspaceName)

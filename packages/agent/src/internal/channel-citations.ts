@@ -7,8 +7,6 @@ const citationStart = "\uE200cite\uE202";
 const citationEnd = "\uE201";
 const unavailableCitation = "[source link unavailable]";
 
-// Codex app-server supplies text and search actions, not a citation-ID-to-URL map.
-// Keep ordinary links; label native references without guessing their sources.
 function createCitationFormatter() {
   let pending = "";
   let insideCitation = false;
@@ -81,8 +79,6 @@ export function transformChannelTextStream(
         closed = true;
         cancelRead?.();
         const closing = throwing && iterator.throw ? iterator.throw(error) : iterator.return?.();
-        // Async generators queue return() behind next(). Request cleanup, but let
-        // the delivery timeout finish while the invocation abort closes the source.
         if (pendingRead) void closing?.catch(() => undefined);
         else await closing;
       };
@@ -99,7 +95,6 @@ export function transformChannelTextStream(
           }
           return { done: true, value: undefined };
         },
-        // Forward cancellation immediately, even while the source's next() is stalled.
         async return(): Promise<IteratorResult<string>> {
           await close();
           return { done: true, value: undefined };

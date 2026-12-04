@@ -303,7 +303,7 @@ interface PostgresHandle {
 }
 
 function isSqliteHandle(value: unknown): value is SqliteHandle {
-  return typeof value === "object" && value !== null && typeof Reflect.get(value, "prepare") === "function"
+  return typeof value === "object" && value !== null && "prepare" in value && typeof value.prepare === "function"
 }
 
 function isPostgresHandle(value: unknown): value is PostgresHandle {
@@ -312,8 +312,7 @@ function isPostgresHandle(value: unknown): value is PostgresHandle {
 
 function readRowId(row: unknown): string | undefined {
   if (typeof row !== "object" || row === null) return undefined
-  const id: unknown = Reflect.get(row, "id")
-  return typeof id === "string" ? id : undefined
+  return "id" in row && typeof row.id === "string" ? row.id : undefined
 }
 
 function missingBackendConnection(backend: OpenWorkflowStorageConfig["backend"]): never {
@@ -343,8 +342,7 @@ interface StoredRunIdentity {
 function readStoredRunIdentity(row: unknown): StoredRunIdentity | undefined {
   if (typeof row !== "object" || row === null) return undefined
   const id = readRowId(row)
-  const workflow: unknown = Reflect.get(row, "workflowName")
-  return id !== undefined && typeof workflow === "string" ? { id, workflow } : undefined
+  return id !== undefined && "workflowName" in row && typeof row.workflowName === "string" ? { id, workflow: row.workflowName } : undefined
 }
 
 function createStoredRunLookup(backend: OpenWorkflowBackend, options: OpenWorkflowStorageConfig): OpenWorkflowRuntime["findRuns"] {
@@ -429,13 +427,12 @@ interface FailedStepResult {
 
 function toFailedStepResult(error: unknown): FailedStepResult {
   if (!(error instanceof Error)) return { "~vitehubStepError": { message: String(error), name: "Error" } }
-  const code: unknown = Reflect.get(error, "code")
-  return { "~vitehubStepError": { ...(typeof code === "string" ? { code } : {}), message: error.message, name: error.name } }
+  return { "~vitehubStepError": { ...("code" in error && typeof error.code === "string" ? { code: error.code } : {}), message: error.message, name: error.name } }
 }
 
 function readFailedStepResult(value: unknown): Error | undefined {
-  if (typeof value !== "object" || value === null || !Object.hasOwn(value, "~vitehubStepError")) return undefined
-  const payload: unknown = Reflect.get(value, "~vitehubStepError")
+  if (typeof value !== "object" || value === null || !("~vitehubStepError" in value)) return undefined
+  const payload = value["~vitehubStepError"]
   if (typeof payload !== "object" || payload === null || !("message" in payload) || !("name" in payload)) return undefined
   const { message, name } = payload
   const code = "code" in payload ? payload.code : undefined
@@ -646,7 +643,7 @@ function serializeOpenWorkflowRun<TResult = unknown>(run: OpenWorkflowRun, name:
 }
 
 function toWorkflowRunStepError(error: unknown): WorkflowRunStep["error"] {
-  const message: unknown = typeof error === "object" && error !== null ? Reflect.get(error, "message") : undefined
+  const message = typeof error === "object" && error !== null && "message" in error ? error.message : undefined
   return { message: typeof message === "string" && message ? message : "Workflow step failed." }
 }
 

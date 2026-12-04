@@ -38,7 +38,6 @@ const mentions: unknown[] = []
 let signer: Awaited<ReturnType<typeof signedConsoleAccess>>
 const pending: Promise<unknown>[] = []
 
-/** Installs the runtime of the comment operations with a definition, on a store. */
 function install(comments: Comments, store: CommentsStore, users?: CommentsPeople) {
   installCommentsRuntime({ definition: comments.options, store, ...(users ? { users } : {}) })
 }
@@ -46,13 +45,11 @@ function install(comments: Comments, store: CommentsStore, users?: CommentsPeopl
 async function setup(definition: Comments = defineComments({ authorize: () => true })) {
   const client = createClient({ url: ":memory:" })
   for (const statement of commentsTables) await client.execute(statement)
-  // SAFETY: The test database has the tables of the comments schema.
   const store = createCommentsStore(drizzle({ client: client }) as never)
   install(definition, store)
   return { client, store }
 }
 
-/** Sign a request as the ViteHub Console does for the person in `signedIn`, or as the CLI for nobody. */
 function signed(request: Request): Promise<Request> {
   return signer.sign(request, signedIn)
 }
@@ -139,7 +136,6 @@ describe("comment operations over the Console RPC", () => {
     const authorize = vi.fn(() => true)
     await setup(defineComments({ authorize }))
     const thread = await create()
-    // `create` has no thread yet, so it gets the subject that the thread starts on.
     expect(authorize).toHaveBeenCalledWith({ console: true, development: false, action: "write", subject: page, user: ana })
     await value("comments.resolve", { threadId: thread.id })
     expect(authorize).toHaveBeenLastCalledWith({ console: true, development: false, action: "resolve", subject: page, thread: expect.objectContaining({ id: thread.id }), user: ana })
@@ -159,7 +155,6 @@ describe("comment operations over the Console RPC", () => {
     await setup(defineComments({ authorize: () => true, subjects: [defineCommentSubject({ kind: "drop", scope: id => `drop:${id.split("@")[0]}` })] }))
     const created = await Promise.all(Array.from({ length: 8 }, (_, index) => create(`Comment ${index}`)))
     expect(created.map(thread => thread.n).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
-    // Another scope starts again at 1, and a custom subject picks its own scope.
     const first = await value<CommentThread>("comments.create", { anchor: { kind: "page" }, body: "Review", subject: { id: "abc@v2", kind: "drop" } })
     const second = await value<CommentThread>("comments.create", { anchor: { kind: "page" }, body: "More", subject: { id: "abc@v3", kind: "drop" } })
     expect([first.scope, first.n, second.scope, second.n]).toEqual(["drop:abc", 1, "drop:abc", 2])
@@ -195,7 +190,6 @@ describe("comment operations over the Console RPC", () => {
 
   it("checks mentions against real people named in the text, and announces them after the commit", async () => {
     const { store } = await setup(defineComments({ authorize: () => true, onMention: event => void mentions.push({ mentioned: event.users.map(person => person.id), thread: event.thread.n }) }))
-    // Ben has written a comment, so the store knows him.
     signedIn = ben
     await create("Ben was here")
     signedIn = ana
@@ -218,7 +212,6 @@ describe("comment operations over the Console RPC", () => {
     const replied = await value<CommentThread>("comments.reply", { body: "Reply", threadId: thread.id })
     expect(replied.messages.map(message => message.author.id)).toEqual(["ana", "ben"])
     const reply = replied.messages[1]!
-    // A reply goes back to the thread. A thread of someone else needs the delete action.
     const after = await value<CommentThread | null>("comments.delete", { messageId: reply.id, threadId: thread.id })
     expect(after?.messages).toHaveLength(1)
     await setup(defineComments({ authorize: ({ action }) => action !== "delete" }))
@@ -297,7 +290,6 @@ describe("comments in the CLI, the Console, and the browser transport", () => {
     expect(view).toMatchObject({ kind: "operation-view", operation: "comments.list" })
     if (view.kind !== "operation-view") throw new Error("expected an operation view")
     expect(view.filters?.map(filter => [filter.id, filter.input])).toEqual([["all", {}], ["open", { status: "open" }], ["resolved", { status: "resolved" }], ["mine", { mine: true }], ["mentions", { mentions: true }]])
-    // Every chip is an input of the operation, so the server checks access for each thread.
     const operation = commentsOperations.find(candidate => candidate.name === view.operation)!
     expect(view.filters!.every(filter => Object.keys(filter.input).every(key => ["mentions", "mine", "status"].includes(key)))).toBe(true)
     expect(operation.kind).toBe("read")
@@ -313,14 +305,12 @@ describe("comments in the CLI, the Console, and the browser transport", () => {
     await create("Ana's")
     signedIn = ben
     await create("Ben's")
-    // The view calls the operation of its filter over the RPC, as the signed-in Console user.
     const view = commentsConsoleSection.view
     if (view.kind !== "operation-view") throw new Error("expected an operation view")
     const open = view.filters!.find(filter => filter.id === "open")!
     expect((await value<CommentThread[]>(view.operation, open.input)).map(thread => thread.author.id)).toEqual(["ben"])
     signedIn = ana
     expect((await value<CommentThread[]>(view.operation, open.input)).map(thread => thread.author.id)).toEqual(["ana"])
-    // Without a policy, everyone the Console admits reads every thread.
     await setup(defineComments())
     expect(await value<CommentThread[]>(view.operation, {})).toEqual([])
   })
@@ -339,7 +329,6 @@ describe("comments in the CLI, the Console, and the browser transport", () => {
       expect(body.ok).toBe(true)
       expect(body.value.author).toEqual({ id: "local", name: "You" })
     }
-    // Production never invents a user.
     installConsoleDevelopment("/test/app", false)
     installConsoleAccess({ mode: "open" })
     expect(await failure("comments.create", { anchor: { kind: "page" }, body: "x", subject: page })).toMatchObject({ code: "COMMENTS_R0012", status: 401 })
@@ -393,7 +382,6 @@ describe("the Console section", () => {
 
 const agent = { id: "agent-1", label: "Reviewer" }
 
-/** Runs an operation as an Agent that acts for `ana`, which the RPC cannot do. */
 async function asAgent<T>(name: string, input: unknown, user: CommentUser | null = ana): Promise<{ ok: boolean, value?: T, code?: string }> {
   const registry = createOperationRegistry([{ operations: commentsOperations }])
   const result = await runOperation(registry, name, input, { access: { mode: "open", sections: "all" } as never, actor: agent, surface: "agent", user: user as never })
@@ -434,7 +422,6 @@ describe("who can see and change a thread", () => {
       ["comments.reopen", { threadId: thread.id }],
     ] as const) expect(await failure(name, input), name).toMatchObject({ code: "COMMENTS_R0002", status: 404 })
     expect(await failure("comments.reply", { body: "Hi", threadId: "thread_missing" })).toMatchObject({ code: "COMMENTS_R0002", status: 404 })
-    // get answers null for a hidden thread and for a missing one, by id and by number.
     expect(await value("comments.get", { threadId: thread.id })).toBeNull()
     expect(await value("comments.get", { n: thread.n, scope: thread.scope })).toBeNull()
     signedIn = ana
@@ -463,11 +450,9 @@ describe("who can see and change a thread", () => {
     await setup(defineComments({ authorize: ({ action, actor }) => !actor || action === "read" }))
     const thread = await create("Mine")
     const messageId = thread.messages[0]!.id
-    // The Agent acts for ana, the author, but "authors may edit their own" is for people.
     expect(await asAgent("comments.edit", { body: "Agent edit", messageId, threadId: thread.id })).toMatchObject({ code: "COMMENTS_R0009", ok: false })
     expect(await asAgent("comments.delete", { threadId: thread.id })).toMatchObject({ code: "COMMENTS_R0009", ok: false })
     expect(await asAgent("comments.reply", { body: "Agent reply", threadId: thread.id })).toMatchObject({ code: "COMMENTS_R0009", ok: false })
-    // Ana herself still can.
     expect((await value<CommentThread>("comments.edit", { body: "My edit", messageId, threadId: thread.id })).messages[0]!.body).toBe("My edit")
     await setup(defineComments({ authorize: () => true }))
     const next = await create("Again")
@@ -483,15 +468,12 @@ describe("who can see and change a thread", () => {
     signedIn = ben
     const withReply = await value<CommentThread>("comments.reply", { body: "Reply", threadId: answered.id })
     signedIn = ana
-    // The whole thread, and its first message, are not hers alone any more.
     expect(await failure("comments.delete", { threadId: answered.id })).toMatchObject({ code: "COMMENTS_R0009", status: 403 })
     expect(await failure("comments.delete", { messageId: answered.messages[0]!.id, threadId: answered.id })).toMatchObject({ code: "COMMENTS_R0009" })
-    // She can still delete a reply of her own, and a thread that holds only her messages.
     const own = await value<CommentThread>("comments.reply", { body: "Mine again", threadId: answered.id })
     expect((await value<CommentThread>("comments.delete", { messageId: own.messages.find(message => message.body === "Mine again")!.id, threadId: answered.id })).messages).toHaveLength(2)
     expect(withReply.messages).toHaveLength(2)
     expect(await value("comments.delete", { threadId: alone.id })).toBeNull()
-    // Ben's reply is not hers to delete.
     expect(await failure("comments.delete", { messageId: withReply.messages.find(message => message.body === "Reply")!.id, threadId: answered.id })).toMatchObject({ code: "COMMENTS_R0009" })
   })
 })
@@ -508,16 +490,15 @@ describe("mention suggestions", () => {
     expect(await failure("comments.users", { query: "an" })).toMatchObject({ code: "COMMENTS_R0009", status: 403 })
   })
 
-  it("keeps the Auth adapter's extra fields and more than ten people out", async () => {
+  it("passes compose context to people search and returns at most ten public records", async () => {
     const { store } = await setup()
     const people = Array.from({ length: 30 }, (_, index) => ({ email: `p${index}@example.com`, id: `p${index}`, image: "i.png", name: `Person ${index}` }))
     const users = { byIds: async () => [], search: vi.fn(async () => people) }
     install(defineComments({ authorize: () => true }), store, users)
-    const found = await value<Array<Record<string, unknown>>>("comments.users", { query: "pe", limit: 10 })
+    const found = await value<Array<Record<string, unknown>>>("comments.users", { query: "pe", limit: 10, subject: page })
     expect(found).toHaveLength(10)
     expect(found[0]).toEqual({ id: "p0", image: "i.png", name: "Person 0" })
-    // Twice the limit, so people that canMention leaves out do not shorten the list.
-    expect(users.search).toHaveBeenCalledWith("pe", 20)
+    expect(users.search).toHaveBeenCalledWith("pe", 20, { subject: page, user: expect.objectContaining(ana) })
   })
 
   it("search only authors of threads that the caller can read, and never an orphaned message", async () => {
@@ -551,13 +532,11 @@ describe("onMention", () => {
     }
     install(defineComments({ authorize: readers, onMention: event => void seen.push(event.users.map(person => person.id)) }), store)
     signedIn = ana
-    // Cat may not read the thread, so the message may not mention her.
     expect(await failure("comments.create", { anchor: { kind: "page" }, body: "Look @Ben and @Cat", mentions: ["ben", "cat"], subject: page })).toMatchObject({ code: "COMMENTS_R0007" })
     const thread = await create("Look @Ben", { mentions: ["ben"] })
     await Promise.all(pending.splice(0))
     expect(thread.messages[0]!.mentions).toEqual(["ben"])
     expect(seen).toEqual([["ben"]])
-    // Nobody who may read: the mention fails, and the hook does not run.
     seen.length = 0
     install(defineComments({ authorize: ({ action, user }) => action !== "read" || user?.id === "ana", onMention: event => void seen.push(event.users.map(person => person.id)) }), store)
     expect(await failure("comments.create", { anchor: { kind: "page" }, body: "Only @Ben", mentions: ["ben"], subject: page })).toMatchObject({ code: "COMMENTS_R0007" })
@@ -571,7 +550,6 @@ describe("the comments store", () => {
     const { client, db } = await ready()
     const store = createCommentsStore(db as never)
     await store.createThread(newThread("t1", "m1"))
-    // The message id is taken, so the batch fails as a whole.
     await expect(store.createThread(newThread("t2", "m1"))).rejects.toThrow()
     expect(await count(client, "vitehub_comment_threads")).toBe(1)
     expect(await count(client, "vitehub_comment_messages")).toBe(1)
@@ -582,7 +560,6 @@ describe("the comments store", () => {
     const plain = new Proxy(db, { get: (target, key) => key === "batch" || key === "transaction" ? undefined : Reflect.get(target, key) })
     const store = createCommentsStore(plain as never)
     await store.createThread(newThread("t1", "m1"))
-    // The thread id is taken: the message went in first, the thread fails, and the message goes again.
     await expect(store.createThread(newThread("t1", "m2"))).rejects.toMatchObject({ code: "COMMENTS_R0011" })
     expect(await count(client, "vitehub_comment_messages")).toBe(1)
     expect(await count(client, "vitehub_comment_threads")).toBe(1)
@@ -596,9 +573,7 @@ describe("the comments store", () => {
     await store.deleteThread("t-c")
     numbers.push((await store.createThread(newThread("t-d", "m-d"))).n)
     expect(numbers).toEqual([1, 2, 3, 4])
-    // Deleting a thread deletes its messages, and nobody else's.
     expect(await count(client, "vitehub_comment_messages")).toBe(3)
-    // A scope with threads and no counter row starts after the highest number.
     await client.execute(`insert into vitehub_comment_threads (id, scope, n, subject_kind, subject_id, anchor, status, author_id, created_at, updated_at) values ('old', 'legacy', 7, 'page', '/', '{"kind":"page"}', 'open', 'ana', 1, 1)`)
     expect((await store.createThread(newThread("t-e", "m-e", "legacy"))).n).toBe(8)
   })
@@ -607,11 +582,9 @@ describe("the comments store", () => {
     const { client, db } = await ready()
     const store = createCommentsStore(db as never)
     await store.createThread(newThread("t1", "m1"))
-    // The counter lags the threads: it offers number 2 again.
     await client.execute(`insert into vitehub_comment_threads (id, scope, n, subject_kind, subject_id, anchor, status, author_id, created_at, updated_at) values ('lag', 'site', 2, 'page', '/', '{"kind":"page"}', 'open', 'ana', 1, 1)`)
     expect((await store.createThread(newThread("t2", "m2"))).n).toBe(3)
 
-    // The wrapper's message carries the parameters, which hold user text. Only the driver's own error decides.
     const failing = (cause: unknown) => {
       const calls = { batch: 0 }
       const broken = new Proxy(db, { get: (target, key) => key === "batch" ? async () => { calls.batch++; throw Object.assign(new Error("Failed query: insert ... params: unique constraint, duplicate key"), { cause }) } : Reflect.get(target, key) })
@@ -635,7 +608,6 @@ describe("listing threads", () => {
     await setup()
     const created: CommentThread[] = []
     for (let index = 0; index < 5; index++) created.push(await create(`Thread ${index}`))
-    // Ben was mentioned in the oldest thread only. Ana then answers the second one, which moves it to the top.
     signedIn = ben
     await create("Ben's")
     signedIn = ana
@@ -669,11 +641,9 @@ describe("listing threads", () => {
       return thread.messages[0]!.body.startsWith("show")
     }
     const { store } = await setup(defineComments({ authorize }))
-    // Every other thread is hidden, and the hidden ones are the newest.
     for (let index = 0; index < 40; index++) await store.createThread({ ...newThread(`t${index}`, `m${index}`), body: index % 2 ? "hide" : "show", now: index + 1 })
     const page = await value<CommentThread[]>("comments.list", { limit: 5 })
     expect(page.map(thread => thread.messages[0]!.body)).toEqual(["show", "show", "show", "show", "show"])
-    // Odd indexes are hidden: the newest readable threads are numbers 39, 37, ... (index + 1).
     expect(page.map(thread => thread.n)).toEqual([39, 37, 35, 33, 31])
     expect(peak).toBeLessThanOrEqual(16)
     expect(peak).toBeGreaterThan(1)
@@ -726,7 +696,6 @@ describe("the overlay session", () => {
     expect(await value("comments.session")).toEqual({ canRead: false, canWrite: false, user: ana })
     install(defineComments({ authorize: ({ thread }) => thread!.author.id === "ana" } satisfies DefineCommentsOptions), store)
     expect(await value("comments.session")).toEqual({ canRead: false, canWrite: false, user: ana })
-    // A thread id is accepted, but missing threads and unknown options still fail.
     expect(await failure("comments.session", { threadId: "x" })).toMatchObject({ code: "COMMENTS_R0002", status: 404 })
     expect(await failure("comments.session", { thread: "x" })).toMatchObject({ code: "INTERNAL_R0022" })
   })

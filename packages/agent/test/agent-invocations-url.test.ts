@@ -25,10 +25,6 @@ interface Call {
   url: string
 }
 
-/**
- * A local app. `console` answers the Console RPC at `<app>/_vitehub/rpc`. Without it, the app has no Console, as with a
- * standalone `hubAgent()` dev server, and only the old local endpoints answer.
- */
 function localApp(options: { console?: (operation: string) => unknown, root?: string, serverId?: string } = {}) {
   const calls: Call[] = []
   const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -47,7 +43,6 @@ function localApp(options: { console?: (operation: string) => unknown, root?: st
     if (url.includes("/api/invocations")) return Response.json({ invocations: [] })
     return new Response("<!doctype html><title>App</title>", { headers: { "content-type": "text/html" } })
   })
-  // SAFETY: The mock implements the fetch call shape that the CLI uses.
   return { calls, fetch: fetch as unknown as typeof globalThis.fetch }
 }
 

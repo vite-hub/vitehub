@@ -9,7 +9,6 @@ import { Chat as ChatSFC, chatActivity, type ChatProps } from "../src/components
 const Chat = ChatSFC as DefineComponent<ChatProps>;
 
 afterEach(async () => {
-  // Chat starts async component imports that must finish before the test environment closes.
   await vi.dynamicImportSettled();
 });
 
@@ -48,7 +47,6 @@ describe("chatActivity", () => {
 
 describe("Chat activity line", () => {
   afterEach(async () => {
-    // Chat's lazy component imports must finish before the test environment closes.
     await vi.dynamicImportSettled();
   });
 

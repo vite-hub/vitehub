@@ -44,7 +44,6 @@ function agentWith(
 async function routeFor(agent: ReturnType<typeof agentWith>["agent"]) {
   const stateDir = await mkdtemp(join(tmpdir(), "vitehub-durable-trigger-"))
   const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
-  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
   const handler = createChannelWebhookRouteHandler(agent as never)
   const stop = handler.resume({ agentName: "support", webhookState: state })
   cleanups.push(async () => {
@@ -81,7 +80,6 @@ describe("defineChannelTrigger({ durableState: true })", () => {
     expect((await send()).status).toBe(200)
     await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
     expect(seen).toHaveBeenCalledTimes(2)
-    // Each trigger call gets its own transaction() closure (#2618) over the same State and key prefix.
     const [first, replayed] = [seen.mock.calls[0]![0]!, seen.mock.calls[1]![0]!]
     expect(replayed.state).toBe(first.state)
     expect(replayed.keyPrefix).toBe(first.keyPrefix)
@@ -118,7 +116,6 @@ describe("webhooks.stateScope", () => {
     expect((await send()).status).toBe(200)
     await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
     expect(enqueue.mock.calls[0]![0]).toMatchObject({ scope: "webhook:bot-dev:tickets:tickets:" })
-    // The route and the queue replay both bind the Channel State under the declared scope.
     expect(seen.mock.calls.map(([channelState]) => channelState?.keyPrefix)).toEqual([
       "webhook:bot-dev:tickets:tickets:channel-state:",
       "webhook:bot-dev:tickets:tickets:channel-state:",
@@ -135,7 +132,6 @@ describe("webhooks.stateScope", () => {
   })
 
   it.each(["", " ", "::", 1])("rejects stateScope %j", async (stateScope) => {
-    // SAFETY: The test passes a value that the type rejects, as JavaScript configuration can.
     const { seen, send } = await queuedRoute({ secret: false, stateScope: stateScope as string })
 
     await expect(send()).rejects.toMatchObject({ code: "AGENT_WEBHOOK_STATE_SCOPE_INVALID", message: '[vitehub] Webhook registration "tickets" stateScope must be a non-empty string.' })

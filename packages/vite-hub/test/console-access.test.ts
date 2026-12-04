@@ -437,8 +437,10 @@ describe("generated Console access", () => {
       access: { routes: [{ route: "/**" }] },
       basePath: "/api/auth",
       definition: { handler: "/server/auth.ts", name: "default", source: "server-auth" },
+      projectRoot: "/",
       rootDir: "/",
       route: "/api/auth",
+      sources: [{ file: "/server/auth.ts", name: "server/auth.ts", plugins: [], fields: [] }],
       tables: false,
     }
     const config: { base: string, nitro: { handlers: Array<{ handler: string, meta?: Record<string, unknown>, middleware?: boolean, route: string }> } } = { base, nitro: { handlers: [] } }

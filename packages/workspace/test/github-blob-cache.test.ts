@@ -164,7 +164,6 @@ it.each(["repository", "credentials"])("isolates pending blob failures by %s", a
   release.resolve();
   await Promise.all([rejection, success]);
 
-  // Successful bytes remain reusable even from the scope whose request failed.
   await expect(readGitHubFile(restricted, entry, baseSha)).resolves.toEqual(textBytes("shared"));
   expect([...fake.requests, ...other.requests].filter((request) => request.path.includes("/git/blobs/"))).toHaveLength(2);
 });

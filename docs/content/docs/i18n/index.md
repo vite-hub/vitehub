@@ -29,7 +29,7 @@ const { locale, setLocale } = useLocale()
 ```
 
 ```ts [server/api/greeting.ts]
-import { defineEventHandler, getQuery } from 'h3'
+import { defineEventHandler, getQuery } from 'nitro/h3'
 import { getLocale, plural, t } from 'vite-hub/i18n'
 
 // No event to pass: `t` reads the locale of this request.

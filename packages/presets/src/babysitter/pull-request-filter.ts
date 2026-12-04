@@ -24,10 +24,6 @@ function loginRules(rules: GitHubPullRequestFilterRules | undefined): GitHubPull
   return rules && { ...rules.allow ? { allow: rules.allow.map(githubLoginKey) } : {}, ...rules.deny ? { deny: rules.deny.map(githubLoginKey) } : {} };
 }
 
-/**
- * `author` and `authorAssociation` select the PR's author together: a PR passes when it matches
- * either allow list, and a match on either deny list rejects it. With one of them set, it works alone.
- */
 function authorMatches(value: GitHubPullRequestFilterContext, filter: GitHubPullRequestFilter | undefined): boolean {
   const author = filter?.author;
   const association = filter?.authorAssociation;
@@ -41,7 +37,6 @@ function authorMatches(value: GitHubPullRequestFilterContext, filter: GitHubPull
     association?.allow?.length ? role !== undefined && association.allow.includes(role) : undefined,
   ].filter(result => result !== undefined);
   if (allowed.length) return allowed.includes(true);
-  // Deny-only rules still need the value they check.
   return !(author && login === undefined) && !(association && role === undefined);
 }
 

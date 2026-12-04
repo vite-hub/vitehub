@@ -159,7 +159,6 @@ export default defineAuth({ database: "memory" })` } : {},
   ])("fails when hubDatabase() runs next to vitehub() with $description", async ({ files, options }) => {
     const root = await createProject({ "package.json": "{}\n", ...files })
     vi.spyOn(process, "cwd").mockReturnValue(root)
-    // SAFETY: Both packages use the same Vite API, but pnpm resolves separate peer type instances.
     const databasePlugin = hubDatabase() as unknown as Plugin
     const plugins = [vitehub({ host: "node", env: false, ...options }), databasePlugin]
 

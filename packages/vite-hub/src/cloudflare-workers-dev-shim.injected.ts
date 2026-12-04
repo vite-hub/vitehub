@@ -1,5 +1,3 @@
-// Sources of the `.nuxt/vitehub/cloudflare-*.dev.mjs` stubs that stand in for Cloudflare runtime modules in Node
-// development. They run in the app, not in this package, so their errors stay plain.
 export const cloudflareWorkersDevShimSource: string = [
   "const bindings = () => globalThis.__env__ ?? process.env",
   "const read = key => bindings()[key] ?? process.env[key]",

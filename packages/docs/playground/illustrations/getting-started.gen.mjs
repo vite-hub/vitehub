@@ -1,5 +1,3 @@
-// Getting started: install the binary and compress a first folder.
-//   node illustrations/getting-started.gen.mjs out.svg "Title" --theme light|dark
 import * as I from './iso.mjs';
 import * as L from './props.mjs';
 
@@ -11,18 +9,16 @@ I.init(theme === 'dark' ? 'gsd-' : 'gsl-');
 I.floorDefs();
 const { M, box, rectFoot, castShadow, spill, pool } = I;
 
-// ---------------- layout ----------------
-const LP = { x0: -40, x1: 44, y0: -14, y1: 48, L: 54 };                   // laptop with the install command (hero)
-const PKG = { x0: -110, x1: -66, y0: -6, y1: 38, h: 38 };                  // the binary, in a package box, left
-const FOLD = { x0: -102, x1: -52, y0: -116, y1: -96, h: 36,                // a first folder of photos, back
+const LP = { x0: -40, x1: 44, y0: -14, y1: 48, L: 54 };
+const PKG = { x0: -110, x1: -66, y0: -6, y1: 38, h: 38 };
+const FOLD = { x0: -102, x1: -52, y0: -116, y1: -96, h: 36,
   photos: [{ dx0: 3, dx1: 43, h: 54 }, { dx0: 7, dx1: 47, h: 47 }, { dx0: 2, dx1: 40, h: 41 }] };
-const PH = { x0: 50, x1: 100, y: -50, d: 3, z0: 3, z1: 46 };               // the compressed photo, standing, right
-const BADGE = { x: 98, y: -40, r: 10.5, d: 3.6 };                          // its tick
-const CFG = { x0: 58, x1: 104, y0: 0, y1: 40 };                            // lumen.config.ts, right front
-const TRAY = { x0: 10, x1: 50, y0: 70, y1: 102, n: 3 };                   // the first folder, compressed, front
-const CARD = { x0: -104, x1: -50, y0: 58, y1: 96 };                       // the install command on a terminal card, front left
+const PH = { x0: 50, x1: 100, y: -50, d: 3, z0: 3, z1: 46 };
+const BADGE = { x: 98, y: -40, r: 10.5, d: 3.6 };
+const CFG = { x0: 58, x1: 104, y0: 0, y1: 40 };
+const TRAY = { x0: 10, x1: 50, y0: 70, y1: 102, n: 3 };
+const CARD = { x0: -104, x1: -50, y0: 58, y1: 96 };
 
-// ---------------- floor ----------------
 I.platform();
 castShadow(rectFoot(LP.x0, LP.x1, LP.y0 - 8, LP.y1), 26, 0.62, 0.22);
 castShadow(rectFoot(PKG.x0, PKG.x1, PKG.y0, PKG.y1), PKG.h, 0.62, 0.24);
@@ -41,9 +37,8 @@ castShadow(rectFoot(CARD.x0, CARD.x1, CARD.y0, CARD.y1), 8, 0.7, 0.2);
 spill((CARD.x0 + CARD.x1) / 2, (CARD.y0 + CARD.y1) / 2, 40, 32, 0.5);
 I.flushFloor();
 
-// ---------------- objects, back to front ----------------
 L.folder(FOLD);
-box(PH.x0 - 3, PH.x1 + 3, PH.y - 7, PH.y + 3, 0, 3, M.mid);                // the photo's foot
+box(PH.x0 - 3, PH.x1 + 3, PH.y - 7, PH.y + 3, 0, 3, M.mid);
 I.hatch(L.fLeft(PH.x0 - 3, PH.y + 3.01, 0), 2, PH.x1 - PH.x0 + 4, 0.8, 2.2, 1.6, 'w', I.RIBR, 0.35);
 L.photoStand({ ...PH, mat: M.light, margin: 2.6 });
 L.tickBadge(BADGE);

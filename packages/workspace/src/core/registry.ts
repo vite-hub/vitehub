@@ -41,7 +41,6 @@ function workspaceRegistryState(): WorkspaceRegistryState {
   state.loadingDefinitions ??= new Map()
   state.loadGenerations ??= new Map<string, number>()
   state.scopedDefinitions ??= new Map()
-  // The startup plugin sets the registry without loading this module. Drop what an older registry loaded.
   const { version } = workspaceRuntimeRegistryState()
   if (state.registryVersion !== version) {
     invalidateWorkspaceLoads(state)

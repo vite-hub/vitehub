@@ -8,13 +8,10 @@ import type { AnyRelations } from "drizzle-orm"
 import type { PostgresDatabaseDefinition, RuntimePostgresDatabase } from "../types.ts"
 import type { LocalPostgresDatabase, PostgresDatabaseDefaults, PostgresDriverConnect } from "./postgres-database.ts"
 
-/** Opens a node-postgres pool. `db.$client` is the `pg` Pool. */
 const connectNodePostgres: PostgresDriverConnect = ({ max, relations, url }) => {
-  // Without a URL, `pg` reads PGUSER but needs the postgres.js PGUSERNAME alias mapped explicitly.
   const username = globalThis.process?.env.PGUSERNAME
   const pool = new pg.Pool({ ...url ? { connectionString: url } : username !== undefined ? { user: username } : {}, ...max === undefined ? {} : { max } })
   pool.on("connect", client => client.on("notice", printPostgresWarning))
-  // An idle client that loses its connection emits `error` on the pool. Without a listener, Node stops the process.
   pool.on("error", error => console.error(`[vitehub] Postgres connection error: ${error.message}`))
   return { db: keepOwnClient(drizzle({ client: trackNodePostgresClient(pool), relations }), pool), end: () => pool.end() }
 }

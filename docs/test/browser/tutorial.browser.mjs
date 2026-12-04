@@ -1,12 +1,3 @@
-// Opens the `layout: learn` lessons in headless Chromium against a running docs server, boots the real WebContainer,
-// takes every lesson to its last step, and follows the first Agent lesson in detail: it edits a file and reads the app. It needs network access to StackBlitz. With the snapshots that
-// `nuxt build` (or `TUTORIAL_SNAPSHOTS=1 nuxi dev`) writes, the workspace mounts node_modules and the run takes about a
-// minute. Without them it needs the npm registry, and the first start installs for about four minutes.
-//
-//   pnpm --filter vitehub-docs dev --port 4870
-//   DOCS_URL=http://127.0.0.1:4870 node test/browser/tutorial.browser.mjs
-//
-// Set TUTORIAL_SCREENSHOTS=<dir> to save a screenshot of each state.
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -33,9 +24,7 @@ function containerFrames(page) {
   return page.frames().filter(frame => frame.url().includes("stackblitz") || frame.url().includes("webcontainer-api.io"));
 }
 
-/** Reads `/api/health` from the preview frames. */
 async function readHealth(page) {
-  // The preview origin wraps the app in frames of its own, so read every frame that it serves.
   let health = "";
   for (let attempt = 0; attempt < 120 && !health.includes("\"ok\""); attempt++) {
     await page.waitForTimeout(500);
@@ -113,12 +102,10 @@ test("takes every lesson to its last step", { timeout: 30 * 60_000 }, async (t) 
 test("runs the first Agent tutorial in the browser", { timeout: 20 * 60_000 }, async (t) => {
   const browser = await chromium.launch({ args: ["--headless=new"] });
   t.after(() => browser.close());
-  // The desktop checks share a context, so the later visit finds the snapshot in Cache Storage.
   const desktop = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 
   await t.test("desktop: boots, follows the steps, edits a file, and reads the app", async (step) => {
     const page = await desktop.newPage();
-    // A failed run must not leave its WebContainer running beside the next check.
     step.after(() => page.close().catch(() => {}));
     page.on("pageerror", error => console.log("[page error]", error.message));
     const started = performance.now();
@@ -130,12 +117,10 @@ test("runs the first Agent tutorial in the browser", { timeout: 20 * 60_000 }, a
     await page.locator(".vh-ws-boot").waitFor();
     await shot(page, "desktop-booting");
 
-    // Step 1 shows vite.config.ts: the Agent file of the next step turns Agents on. Solve asks nothing, since nothing was edited.
     await page.getByRole("button", { name: "Solve" }).click();
     await page.locator(".cm-content").filter({ hasText: "plugins: [vitehub()]" }).waitFor();
     await page.getByRole("button", { name: "Next step" }).click();
 
-    // Step 2 creates the Agent. "Show in editor" opens the new file empty; Solve then asks before it replaces the edit.
     await page.locator(".vh-ws-step-nav-count").filter({ hasText: "Step 2 of 4" }).waitFor();
     await page.getByRole("button", { name: "Show in editor" }).first().click();
     await page.locator(".cm-content").click();
@@ -161,7 +146,6 @@ test("runs the first Agent tutorial in the browser", { timeout: 20 * 60_000 }, a
 
     assert.match(await runRequest(page), /Hello, Ada\. This result came from an Agent Invocation\./);
 
-    // Edit the Agent in the editor. The running app picks the change up.
     await page.getByRole("treeitem", { name: "greeting.ts" }).click();
     const point = await page.evaluate(() => {
       const walker = document.createTreeWalker(document.querySelector(".cm-content"), NodeFilter.SHOW_TEXT);
@@ -183,7 +167,6 @@ test("runs the first Agent tutorial in the browser", { timeout: 20 * 60_000 }, a
     await page.locator(".vh-docs-learn-output").filter({ hasText: "Hi, Ada" }).waitFor({ timeout: 60_000 });
     await shot(page, "desktop-edited");
 
-    // Going back with an edit asks before it replaces the files.
     await page.getByRole("button", { name: "Previous step" }).click();
     await page.getByText("You changed 1 file").waitFor();
     await shot(page, "desktop-step-bar");
@@ -212,7 +195,6 @@ test("runs the first Agent tutorial in the browser", { timeout: 20 * 60_000 }, a
     await page.waitForTimeout(3000);
     assert.equal(containerFrames(page).length, 0, "no WebContainer before the tap");
     await shot(page, "tablet");
-    // The server renders the button, so a tap before hydration does nothing. Tap until the workspace mounts.
     for (let attempt = 0; attempt < 15 && await page.locator(".vh-ws-shell").count() === 0; attempt++) {
       await page.getByRole("button", { name: "Open lesson" }).click().catch(() => {});
       await page.waitForTimeout(2000);
@@ -232,7 +214,6 @@ test("runs the first Agent tutorial in the browser", { timeout: 20 * 60_000 }, a
     assert.equal(containerFrames(page).length, 0);
     assert.equal(await page.locator(".vh-ws-shell").count(), 0);
     await shot(page, "mobile");
-    // The zip holds the files of the step that is open.
     const download = page.waitForEvent("download");
     await page.getByRole("button", { name: "Download files" }).click();
     assert.equal((await download).suggestedFilename(), "learn-first-agent.zip");
@@ -240,7 +221,6 @@ test("runs the first Agent tutorial in the browser", { timeout: 20 * 60_000 }, a
   });
 
   await t.test("unsupported browser: an inline notice and the prose at full width", async () => {
-    // Safari sends no credentialless isolation. Strip the headers and use its user agent to get the same page.
     const context = await browser.newContext({
       viewport: { width: 1440, height: 900 },
       userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Safari/605.1.15",

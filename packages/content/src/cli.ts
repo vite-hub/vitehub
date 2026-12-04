@@ -31,6 +31,7 @@ import type {
   ContentDevRevisionsResult,
   ContentDevSaveResult,
   ContentDevSchedulesResult,
+  ContentDevShareResult,
   ContentDevShowResult,
   ContentDevSitemapResult,
   ContentDevStatusResult,
@@ -56,7 +57,7 @@ type ContentCliOption =
   | "status" | "title-template" | "xml" | "yes"
 
 type ContentCliCommandName =
-  | "collections" | "list" | "get" | "status" | "diff" | "revisions" | "edit" | "delete" | "restore"
+  | "collections" | "list" | "get" | "status" | "diff" | "share" | "revisions" | "edit" | "delete" | "restore"
   | "publish" | "schedule" | "scheduled" | "unschedule" | "sitemap" | "previews" | "head" | "advance" | "pin" | "unpin"
   | "check"
 
@@ -64,12 +65,10 @@ interface ContentCliCommand {
   description: string
   name: ContentCliCommandName
   options: readonly ContentCliOption[]
-  /** Positional arguments in order. Optional ones end with `?`. */
   positionals: readonly string[]
 }
 
 interface ParsedContentArgs {
-  /** The action of `previews`. `comment` is the only one. */
   action?: string
   at?: string
   collection?: string
@@ -127,6 +126,7 @@ const contentCommands: readonly ContentCliCommand[] = [
   { description: "Print the stored file of one document, frontmatter included, and its field issues. Omit the id for a singleton.", name: "get", options: ["ref"], positionals: ["collection", "id?"] },
   { description: "Show whether each document is draft, published, changed, or deleted, with field issues and schedules.", name: "status", options: [], positionals: ["collection?", "id?"] },
   { description: "Print a unified diff of one document from published to draft, frontmatter included. Omit the id for a singleton.", name: "diff", options: [], positionals: ["collection", "id?"] },
+  { description: "Print a token-free link to the draft of one document. It opens the Content tool on the published page, or opens the Console preview directly for an unpublished or moved page. The person who opens it must have draft read access. Omit the id for a singleton.", name: "share", options: [], positionals: ["collection", "id?"] },
   { description: "List the revisions that saved, removed, restored, or published one document, newest first.", name: "revisions", options: ["ref", "limit", "cursor"], positionals: ["collection", "id?"] },
   { description: "Edit the draft of one document in $EDITOR, or save it from --file. Fails while someone else holds the edit lease, unless --override-lease.", name: "edit", options: ["file", "if-digest", "message", "override-lease"], positionals: ["collection", "id?"] },
   { description: "Delete one document from the draft. The next publish deletes it from the site. Asks for confirmation unless --yes. Fails while someone else holds the edit lease, unless --override-lease.", name: "delete", options: ["message", "override-lease", "yes"], positionals: ["collection", "id?"] },
@@ -371,7 +371,6 @@ function parseArgs(command: ContentCliCommand, args: readonly string[], env: Nod
   return parsed
 }
 
-/** The request for a read command, or the dry run that plans a publish or schedule. */
 function requestBody(parsed: ParsedContentArgs): ContentDevRequestOptions {
   const body: ContentDevRequestOptions = {}
   if (parsed.collection !== undefined) body.collection = parsed.collection
@@ -392,7 +391,6 @@ function writeFailure(parsed: Pick<ParsedContentArgs, "json">, context: ContentC
   return 1
 }
 
-/** The JSON Schema subset that Content reads: `type`, `properties`, `required`, and `items`, each with its JSON type. */
 function isJsonSchema(value: unknown): value is JsonSchema {
   if (!isRecord(value)) return false
   const { type, properties, required, items } = value
@@ -406,7 +404,6 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`
 }
 
-/** `title: Required`, or `tags.0: Expected string`. A file that is not an object of fields has no field. */
 function issueLines(issues: readonly ContentFieldIssue[], indent = "  "): string[] {
   return issues.map((issue) => {
     const where = [issue.field, ...issue.path].filter(segment => segment !== undefined).join(".")
@@ -447,7 +444,6 @@ function writeCollections(result: ContentDevCollectionsResult, context: ContentC
   context.stdout.write(`${lines.join("\n")}\n`)
 }
 
-/** `2 issues; scheduled 2026-10-20T07:00:00.000Z; es stale`, or an empty string. */
 function statusNotes(status: Pick<ContentDocumentStatus, "issues" | "schedule" | "translations">): string {
   const notes: string[] = []
   if (status.issues) notes.push(plural(status.issues, "issue"))
@@ -523,7 +519,6 @@ function writeSitemap(result: ContentDevSitemapResult, parsed: Pick<ParsedConten
   context.stdout.write(`${result.entries.map(entry => entry.lastmod ? `${entry.loc}  ${entry.lastmod}` : entry.loc).join("\n")}\n`)
 }
 
-/** Print the findings of a check, errors first, and exit 1 when one is an error. */
 function writeCheck(result: ContentCheckResult, parsed: Pick<ParsedContentArgs, "json">, context: ContentCliContext): number {
   if (parsed.json) {
     context.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
@@ -541,7 +536,6 @@ function writeCheck(result: ContentCheckResult, parsed: Pick<ParsedContentArgs, 
   return result.ok ? 0 : 1
 }
 
-/** `vitehub content check --dir`: check a folder of the working tree without a running app. */
 async function runLocalCheck(parsed: ParsedContentArgs, context: ContentCliContext): Promise<number> {
   const { checkContentDirectory } = await import("./check-local.ts")
   let schema: JsonSchema | undefined
@@ -573,7 +567,6 @@ async function runLocalCheck(parsed: ParsedContentArgs, context: ContentCliConte
   }
 }
 
-/** The message, and the code and fix of a diagnostic, of a thrown error. */
 function failureOf(error: unknown): ContentCliFailure {
   const failure: ContentCliFailure = { message: error instanceof Error ? error.message : String(error) }
   if (isRecord(error) && String(error.code) === error.code) failure.code = error.code
@@ -581,7 +574,6 @@ function failureOf(error: unknown): ContentCliFailure {
   return failure
 }
 
-/** The lines of one head: the commit, the pin, the last check, the rejected commit, the last webhook, and the diagnostic. */
 function headLines(head: ContentSourceHead): string[] {
   const lines = [head.source]
   if (!head.live) lines.push(`  Not live: each load reads the latest commit${head.ref ? ` of ${head.ref}` : ""} without validation.`)
@@ -589,7 +581,6 @@ function headLines(head: ContentSourceHead): string[] {
   else lines.push(`  Head:      ${head.sha}${head.ref ? ` on ${head.ref}` : ""}${head.movedAt ? `, moved ${head.movedAt}` : ""}`)
   if (head.pinned) lines.push(`  Pinned:    yes. \`vitehub content unpin ${head.source}\` follows the branch again.`)
   if (head.checkedAt) lines.push(`  Checked:   ${head.checkedAt}`)
-  // CONTENT_R0019 below gives the reason.
   if (head.rejected) lines.push(`  Rejected:  ${head.rejected.sha} at ${head.rejected.at}${head.diagnostic?.code === "CONTENT_R0019" ? "" : `: ${head.rejected.reason}`}`)
   if (head.webhook) {
     const { at, error, id, result, sha } = head.webhook
@@ -610,7 +601,6 @@ function writeHeads(result: ContentDevHeadResult, context: ContentCliContext): v
   context.stdout.write(`${result.heads.map(head => headLines(head).join("\n")).join("\n\n")}\n`)
 }
 
-/** Move a head, print where it went, and exit 1 when it is held back: no token, no KV, a rejected commit, or a rate limit. */
 async function runMove(command: ContentCliCommand, parsed: ParsedContentArgs, context: ContentCliContext, call: ContentDevCall): Promise<number> {
   const source = parsed.source === undefined ? {} : { source: parsed.source }
   const before = command.name === "pin" ? undefined : await call("head", source)
@@ -620,7 +610,6 @@ async function runMove(command: ContentCliCommand, parsed: ParsedContentArgs, co
     : await call(command.name === "unpin" ? "unpin" : "advance", source)
   if (moved.failure) return writeFailure(parsed, context, moved.failure)
   const head = moved.result
-  // A pin is on purpose. Otherwise a diagnostic means the head does not serve the latest commit of the branch.
   const held = !head.live || (command.name !== "pin" && !head.pinned && head.diagnostic !== null)
   if (parsed.json) {
     context.stdout.write(`${JSON.stringify(head, null, 2)}\n`)
@@ -642,7 +631,6 @@ function shortDigest(digest: string | null | undefined): string {
   return digest ? digest.slice(0, shortDigestLength) : "deleted"
 }
 
-/** One line per document. Dry runs show the draft digest that the publish pins, and field issues. */
 function changeLines(documents: ContentDevPublishResult["documents"]): string {
   return documents.map((document) => {
     const line = `  ${document.change.padEnd(6)}  ${document.collection}/${document.id}`
@@ -651,7 +639,6 @@ function changeLines(documents: ContentDevPublishResult["documents"]): string {
   }).join("\n")
 }
 
-/** The documents of a `publish({ expect })` or `schedule()` conflict, from `details.documents`. */
 function changedDocuments(failure: ContentCliFailure): Array<{ actual: string | null, collection: string, expected: string | null, id: string }> {
   const details = isRecord(failure.details) ? failure.details : {}
   if (failure.code !== "WORKSPACE_CONFLICT" || details.ref !== "draft" || !Array.isArray(details.documents)) return []
@@ -663,7 +650,6 @@ function changedDocuments(failure: ContentCliFailure): Array<{ actual: string | 
   })
 }
 
-/** The documents of a `CONTENT_INVALID` from `publish()` or `schedule()`, from `details.documents`. */
 function invalidDocuments(failure: ContentCliFailure): Array<{ collection: string, id: string, issues: ContentFieldIssue[] }> {
   const details = isRecord(failure.details) ? failure.details : {}
   if (failure.code !== "CONTENT_INVALID" || !Array.isArray(details.documents)) return []
@@ -714,13 +700,11 @@ async function defaultConfirm(question: string): Promise<boolean | undefined> {
   }
 }
 
-/** `$VISUAL` or `$EDITOR`, else `vi`, on an interactive terminal. Undefined without one. */
 function defaultEditor(env: NodeJS.ProcessEnv): ((file: string) => Promise<void>) | undefined {
   if (!process.stdin.isTTY || !process.stdout.isTTY) return
   const command = env.VISUAL || env.EDITOR || "vi"
   return async (file) => {
     const { spawn } = await import("node:child_process")
-    // The editor variable may hold arguments, such as `code --wait`, so the shell splits it.
     const child = spawn(`${command} ${JSON.stringify(file)}`, { shell: true, stdio: "inherit" })
     const code = await new Promise<number | null>((resolve, reject) => {
       child.once("error", reject)
@@ -738,7 +722,6 @@ async function readStandardInput(): Promise<string> {
 
 type ContentDevOperation = keyof ContentDevResults
 
-/** The input of a Content operation. The operation validates it. */
 type ContentDevRequestOptions = Record<string, unknown>
 
 interface ContentDevResults {
@@ -757,6 +740,7 @@ interface ContentDevResults {
   save: ContentDevSaveResult
   schedule: ContentSchedule
   schedules: ContentDevSchedulesResult
+  share: ContentDevShareResult
   show: ContentDevShowResult
   sitemap: ContentDevSitemapResult
   status: ContentDevStatusResult
@@ -764,13 +748,11 @@ interface ContentDevResults {
   unschedule: ContentDevUnscheduleResult
 }
 
-/** One call of a `content.*` operation, typed by the result that the operation returns. */
 type ContentDevCall = <TOperation extends ContentDevOperation>(
   operation: TOperation,
   options: ContentDevRequestOptions,
 ) => Promise<{ failure: ContentCliFailure, result?: undefined } | { failure?: undefined, result: ContentDevResults[TOperation] }>
 
-/** Ask before a write, unless `--yes`. Returns an exit code when the user did not confirm. */
 async function confirmWrite(parsed: ParsedContentArgs, context: ContentCliContext, options: ContentCliOptions, action: "Delete" | "Publish" | "Schedule"): Promise<number | undefined> {
   if (parsed.yes) return
   const confirmed = options.confirm ? await options.confirm(`${action}? [y/N] `) : await defaultConfirm(`${action}? [y/N] `)
@@ -782,10 +764,6 @@ async function confirmWrite(parsed: ParsedContentArgs, context: ContentCliContex
   if (!confirmed) return writeFailure(parsed, context, { code: `${code}_CANCELLED`, message: `${action} cancelled.` })
 }
 
-/**
- * Publish or schedule the drafts that a dry run lists. Both pin the listed draft digests: a draft saved after the list
- * fails the write, so exactly what the user confirmed goes out, or nothing.
- */
 async function runPublish(
   command: ContentCliCommand,
   parsed: ParsedContentArgs,
@@ -804,7 +782,6 @@ async function runPublish(
     else context.stdout.write(`Would ${verb} ${plural(pending.documents.length, "document")}${scheduling && parsed.at ? ` at ${parsed.at}` : ""}:\n${changeLines(pending.documents)}\n`)
     return 0
   }
-  // A draft with field issues fails the write anyway, so the command skips the prompt and reports them.
   const invalid = pending.documents.some(document => document.issues)
   if (!invalid) {
     if (!parsed.yes && !parsed.json) {
@@ -844,7 +821,6 @@ async function runPublish(
   return 0
 }
 
-/** The holder of an edit lease, from `CONTENT_LEASE_HELD` details. */
 function leaseHolder(failure: ContentCliFailure): string | undefined {
   if (failure.code !== "CONTENT_LEASE_HELD" || !isRecord(failure.details) || !isRecord(failure.details.holder)) return
   const holder = failure.details.holder
@@ -872,7 +848,6 @@ function writeSaveFailure(parsed: Pick<ParsedContentArgs, "json">, context: Cont
   return 1
 }
 
-/** Edit one draft in an editor, or save it from `--file`. The save honours edit leases unless `--override-lease`. */
 async function runEdit(parsed: ParsedContentArgs, context: ContentCliContext, call: ContentDevCall, options: ContentCliOptions): Promise<number> {
   const target = { collection: parsed.collection!, ...(parsed.id === undefined ? {} : { id: parsed.id }) }
   const save = { ...target, ...(parsed.message === undefined ? {} : { message: parsed.message }), ...(parsed.overrideLease ? { lease: "override" as const } : {}) }
@@ -941,7 +916,6 @@ async function runEdit(parsed: ParsedContentArgs, context: ContentCliContext, ca
   return 0
 }
 
-/** Delete one draft, pinned to the digest that the command read, after the user confirms. */
 async function runRemove(parsed: ParsedContentArgs, context: ContentCliContext, call: ContentDevCall, options: ContentCliOptions): Promise<number> {
   const target = { collection: parsed.collection!, ...(parsed.id === undefined ? {} : { id: parsed.id }) }
   const shown = await call("show", target)
@@ -962,10 +936,8 @@ async function runRemove(parsed: ParsedContentArgs, context: ContentCliContext, 
   return 0
 }
 
-/** Save a document's version from an earlier revision as its draft, pinned to the draft that the command read. */
 async function runRestore(parsed: ParsedContentArgs, context: ContentCliContext, call: ContentDevCall): Promise<number> {
   const target = { collection: parsed.collection!, ...(parsed.id === undefined ? {} : { id: parsed.id }) }
-  // A deleted draft has no digest: the restore then requires that it is still missing.
   const shown = await call("show", { ...target, create: true })
   if (shown.failure) return writeFailure(parsed, context, shown.failure)
   const document = `${shown.result.collection}/${shown.result.id}`
@@ -982,7 +954,6 @@ async function runRestore(parsed: ParsedContentArgs, context: ContentCliContext,
   return 0
 }
 
-/** Print the preview comment of a pull request, or with `--post` create or update it on GitHub. */
 async function runPreviewComment(parsed: ParsedContentArgs, context: ContentCliContext, call: ContentDevCall): Promise<number> {
   const { failure, result } = await call("previews", {
     pr: parsed.pr,
@@ -1015,7 +986,6 @@ async function runPreviewComment(parsed: ParsedContentArgs, context: ContentCliC
   return 0
 }
 
-/** The roots that a dev server may name for this project: the Vite root and the ViteHub project root. */
 function projectRoots(rootDir: string): string[] {
   try {
     return [...new Set([rootDir, resolveViteHubProjectRoot(rootDir)])]
@@ -1048,7 +1018,6 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
   }
   if (command.name === "check" && parsed.dir !== undefined) return await runLocalCheck(parsed, context)
   const roots = parsed.url ? undefined : projectRoots(context.rootDir)
-  // The dev server of this project, never a guessed port. Another project may use 5173.
   if (!parsed.url) {
     const found = findViteHubDevServerUrl(roots ?? [], context.env)
     if (!found) {
@@ -1110,6 +1079,13 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
       if (parsed.json) print({ ...result, diff: patch })
       else if (!patch) context.stderr.write(`No changes: ${result.collection}/${result.id} is published as drafted.\n`)
       else context.stdout.write(patch)
+      return 0
+    }
+    case "share": {
+      const { failure, result } = await call("share", requestBody(parsed))
+      if (failure) return writeFailure(parsed, context, failure)
+      if (parsed.json) print(result)
+      else context.stdout.write(`${result.url}\n`)
       return 0
     }
     case "get": {
@@ -1193,7 +1169,7 @@ export async function runContentCli(args: string[], context: ContentCliContext, 
 export function createContentCliContributor(options: ContentCliOptions = {}): ViteHubCliContributor {
   return {
     namespaces: [{
-      description: "Inspect, edit, delete, restore, publish, and schedule Content documents, check them, show or move the head of github() Sources, and comment preview links on pull requests, in the running dev server or a deployed app.",
+      description: "Inspect, edit, delete, restore, publish, schedule, and share Content documents, check them, show or move the head of github() Sources, and comment preview links on pull requests, in the running dev server or a deployed app.",
       features: contentCommands.map(command => ({
         description: command.description,
         name: command.name,

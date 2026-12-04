@@ -27,7 +27,6 @@ export function toJson(value: unknown): unknown {
     return text === undefined ? undefined : JSON.parse(text)
   }
   catch {
-    // A cycle, or a `toJSON()` that throws: the value has no JSON form.
     return undefined
   }
 }

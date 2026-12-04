@@ -29,7 +29,6 @@ export type IdempotencyDatabase =
 const table = sql.raw("vitehub_idempotency_keys")
 const defaultTtl = 86_400
 const defaultTimeout = 300
-/** Expired keys mean nothing, so a process deletes them at most once per this interval. */
 const sweepInterval = 60_000
 
 const ready = new WeakMap<object, Promise<void>>()
@@ -38,7 +37,6 @@ const swept = new WeakMap<object, number>()
 /** Runs one statement on a Drizzle database and resolves its rows as objects. */
 export async function queryRows(db: IdempotencyDatabase, statement: SQL): Promise<Record<string, unknown>[]> {
   if (db.execute) {
-    // postgres.js resolves the rows. node-postgres and PGlite resolve `{ rows }`.
     const result = await db.execute(statement)
     return (Array.isArray(result) ? result : (result as { rows: Record<string, unknown>[] }).rows)
   }
@@ -50,8 +48,6 @@ function createTable(db: IdempotencyDatabase): Promise<void> {
   if (!promise) {
     promise = (async () => {
       const expiresAt = db.execute ? sql.raw("BIGINT") : sql.raw("INTEGER")
-      // `IF NOT EXISTS` does not serialize Postgres catalog writes. A losing creator retries after the winner commits.
-      // Retry each statement separately: a caller can lose both the table race and the subsequent index race.
       const create = async (statement: SQL) => {
         await queryRows(db, statement).catch(() => queryRows(db, statement))
       }
@@ -64,7 +60,6 @@ function createTable(db: IdempotencyDatabase): Promise<void> {
   return promise
 }
 
-/** Claims the key, or returns the row that holds it. The same claim ID makes a second try safe. */
 async function claimKey(db: IdempotencyDatabase, key: string, claim: string, now: number, lockedUntil: number) {
   const expired = sql`${table}.expires_at <= ${now}`
   const statement = sql`INSERT INTO ${table} (id, claim, result, expires_at) VALUES (${key}, ${claim}, NULL, ${lockedUntil})
@@ -77,8 +72,6 @@ async function claimKey(db: IdempotencyDatabase, key: string, claim: string, now
     return (await queryRows(db, statement))[0]
   }
   catch (error) {
-    // A `vite-hub/test` reset gives the same Database object a new, empty backend, so the table can be gone. Create it
-    // again and try once more; any other error fails the same way again.
     ready.delete(db)
     await createTable(db).catch(() => { throw error })
     return (await queryRows(db, statement))[0]
@@ -138,7 +131,6 @@ export async function runIdempotent<T>(
     stored = value === undefined ? null : JSON.stringify(value)
   }
   catch (error) {
-    // The key is free again, so a retry runs `fn` again. When the delete fails too, the claim ends after `timeout`.
     await queryRows(db, sql`DELETE FROM ${table} WHERE id = ${key} AND claim = ${claim}`).catch(() => {})
     throw error
   }

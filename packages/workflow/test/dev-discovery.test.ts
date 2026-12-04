@@ -29,6 +29,20 @@ function agentSource(workflowName: string) {
 }
 
 describe("Workflow development discovery", () => {
+  it("uses the project root for a flat application Agent Workflow", async () => {
+    const root = await createRoot()
+    const serverDir = join(root, "src/backend")
+    const layerDir = join(root, "layer/server")
+    await writeSource(join(serverDir, "agents/assistant.ts"), agentSource("assistant"))
+    await writeSource(join(serverDir, "agents/support/agent.ts"), agentSource("support"))
+    await writeSource(join(layerDir, "agents/triage.ts"), agentSource("triage"))
+
+    const definitions = discoverWorkflowDevDefinitions(root, [serverDir, layerDir], true)
+    expect(definitions.find(definition => definition.name === "assistant")).toMatchObject({ sourceRootDir: root })
+    expect(definitions.find(definition => definition.name === "support")?.sourceRootDir).toBeUndefined()
+    expect(definitions.find(definition => definition.name === "triage")?.sourceRootDir).toBeUndefined()
+  })
+
   it("ignores Agent Workflows that share a name with a standalone Workflow", async () => {
     const root = await createRoot()
     const handler = join(root, "server/workflows/welcome.ts")

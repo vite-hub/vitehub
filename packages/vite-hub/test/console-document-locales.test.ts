@@ -56,7 +56,6 @@ afterEach(() => {
   setConsoleProject({ origin: "", base: "" })
 })
 
-/** The body of each Console request, by action. */
 function sent(): Array<[unknown, unknown]> {
   return requestConsole.mock.calls.map(([, options]) => [options.query?.action, options.body])
 }
@@ -167,7 +166,6 @@ describe("Editing a translation", () => {
         digest: `${locale}-digest`,
         locale,
         path: `docs/${locale}/guide.json`,
-        // Only a save with the current source digest makes the French translation up to date.
         translations: { es: "current" as const, fr: input.sourceDigest === current.source?.digest ? "current" as const : "stale" as const },
       })),
     }
@@ -195,7 +193,6 @@ describe("Editing a translation", () => {
     setConsoleProject({ origin, base: "" })
     const original = mountEditor(source)
     await flushPromises()
-    // The preview frame shows pages of the Console origin, so a Console on another origin offers no preview.
     expect(original.wrapper.find("button[aria-label='Preview the page']").exists()).toBe(!origin)
     expect(original.wrapper.find("button[aria-label='Preview: open in the app']").exists()).toBe(false)
     original.wrapper.unmount()
@@ -220,7 +217,6 @@ describe("Editing a translation", () => {
       await wrapper.get("textarea").setValue("Guía")
       await vi.advanceTimersByTimeAsync(1_500)
       await flushPromises()
-      // The save records the source version the editor showed, even if the source changed since.
       expect(client.save).toHaveBeenCalledWith("docs", "guide", expect.objectContaining({ data: { title: "Guía" }, ifDigest: null, sourceDigest: "sha256-a" }))
       expect(wrapper.text()).not.toContain("Not translated yet")
       expect(wrapper.get("nav a[aria-current='page']").attributes("aria-label")).toBe("Spanish · Up to date")
@@ -249,7 +245,6 @@ describe("Editing a translation", () => {
       await wrapper.get("textarea").setValue("Mi guía")
       await vi.advanceTimersByTimeAsync(1_500)
       await flushPromises()
-      // An autosave pauses for comparison; the status button opens it.
       await wrapper.get("header [role='status'] button").trigger("click")
       await flushPromises()
       expect(wrapper.getComponent(ConsoleDocumentDiff).props()).toMatchObject({ before: null })

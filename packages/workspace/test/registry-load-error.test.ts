@@ -69,7 +69,6 @@ it("keeps a coded error of the Definition module unchanged", async () => {
 })
 
 it("keeps a coded error from another copy of Nostics unchanged", async () => {
-  // A Definition module can throw the diagnostic of another package, which may bundle its own copy of Nostics.
   const coded = Object.assign(new Error("The Agent is busy."), { code: "AGENT_BUSY", name: "AGENT_BUSY", why: "The Agent is busy.", toJSON: () => ({}) })
   expect(coded).not.toBeInstanceOf(Diagnostic)
   setWorkspaceRegistry({ content: async () => { throw coded } })

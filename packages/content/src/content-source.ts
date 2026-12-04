@@ -122,9 +122,7 @@ export type ContentSourceInput =
 
 const contentSourceFactory = Symbol("vitehub.contentSourceFactory")
 const contentSourceRouteKey = Symbol("vitehub.contentSourceRoute")
-/** Adapters whose input needs an explicit exposure choice. */
 const contentSourceExposureRequired = new WeakSet<ComarkContentSource>()
-/** The `@vite-hub/source` Source definition that each adapter reads. */
 const contentSourceDefinitions = new WeakMap<ComarkContentSource, Source<string, unknown, object>>()
 const typedArrayTag = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype),
@@ -157,8 +155,6 @@ function contentPath(item: ContentSourceItem): string {
 }
 
 function textContent(item: ContentSourceItem): string {
-  // `instanceof` rejects bytes supplied by a Source running in another realm.
-  // The intrinsic tag check keeps the conversion limited to Uint8Array values.
   if (isUint8Array(item.content)) return new TextDecoder().decode(item.content)
   if (item.content !== undefined) return item.content
   if (item.data !== undefined) {
@@ -191,8 +187,6 @@ function isConstructorPrototype(prototype: RuntimeObject): boolean {
   const constructor = prototype.constructor
   return isRuntimeFunction(constructor)
     && Object.getOwnPropertyDescriptor(constructor, "prototype")?.value === prototype
-    // Object constructors have the same native representation across realms.
-    // Exclude their prototypes while allowing classes that extend null.
     && Function.prototype.toString.call(constructor) !== Function.prototype.toString.call(Object)
 }
 
@@ -201,11 +195,6 @@ function hasCallableMethod(value: RuntimeObject, key: string): boolean {
     return isRuntimeFunction(value[key])
   }
 
-  // Native class-based Sources keep their methods on a prototype. Treat a
-  // prototype-backed object as a Source only when its immediate prototype is
-  // an intentional constructor prototype. A plain object supplied through
-  // Object.create({ ... }) has no own constructor and must not inherit a
-  // Source marker from that object (or from any realm's Object.prototype).
   let prototype = Object.getPrototypeOf(value)
   while (prototype && isConstructorPrototype(prototype)) {
     if (Object.hasOwn(prototype, key)) return isRuntimeFunction(value[key])
@@ -304,14 +293,11 @@ function createContentSourceFactory(
       }
 
       let knownReader: { get(key: string): Promise<ContentSourceItem> } | undefined
-      // A path that the last full load saw is read alone. Other paths, such as a new file, load every item.
       async function readKnownItem(path: string) {
         const known = state.latestItems?.get(path)
         if (!known || itemsPromise || options.commits) return
-        // One reader per load keeps every read of a load on one revision.
         knownReader ??= isSourceName(sourceInput) ? useSource(sourceInput) : isSourceDefinition(sourceInput) ? useSource(sourceInput) : undefined
         if (!knownReader) return
-        // A failed read, such as a deleted file, falls back to the full load, which reports real errors.
         try {
           const item = await knownReader.get(known.key)
           if (contentPath(item) !== path) return
@@ -480,7 +466,6 @@ export function createContentInstance(name: string, input: ContentSourceInput, o
   }
   if (!factory) return create(snapshot ? withContentSnapshot(source, snapshot, keys) : source)
 
-  // Each async load retains its own Source reader, including parsers that outlive a failed load.
   const loads = new AsyncLocalStorage<ComarkContentSource>()
   const loaded = new WeakSet<ComarkContentSource>()
   let currentSource = source
@@ -490,7 +475,6 @@ export function createContentInstance(name: string, input: ContentSourceInput, o
     const reader = factory!.create()
     const sequence = ++nextSequence
     const result = await loads.run(reader, run)
-    // Cached reads do not load a reader. Only a successful load can replace this instance's raw Source.
     if (loaded.has(reader) && sequence >= currentSequence) {
       currentSource = reader
       currentSequence = sequence

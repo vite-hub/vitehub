@@ -24,7 +24,6 @@ describe("Auth password hasher", () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => {})
     const options = resolveAuthOptions(defineAuth({ emailAndPassword: { enabled: true } })).providerOptions
     expect(options.emailAndPassword).toEqual({ enabled: true, password: { hash: hashPasswordWithNoble, verify: verifyPasswordWithNoble } })
-    // Plugins such as `username` hash through the same option when email and password sign-in is off.
     expect(resolveAuthOptions(defineAuth({})).providerOptions.emailAndPassword).toEqual({ enabled: false, password: { hash: hashPasswordWithNoble, verify: verifyPasswordWithNoble } })
     expect(info).toHaveBeenCalledOnce()
     expect(info.mock.calls[0]?.[0]).toContain("@noble/hashes")

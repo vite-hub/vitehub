@@ -24,8 +24,6 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
-// The copy stays inside the repository so that the fixture resolves `@vite-hub/database` and Drizzle.
-// It stays outside the package because runtime package staging copies the package directory while other tests build.
 async function createLayeredApp() {
   const baseDir = join(import.meta.dirname, "../../../.vitest-tmp")
   await mkdir(baseDir, { recursive: true })
@@ -34,7 +32,6 @@ async function createLayeredApp() {
   await cp(fixtureDir, root, { recursive: true })
   const appDir = join(root, "app")
   const layerDir = (name: string) => join(root, "layers", name)
-  // Nuxt resolves each layer config and lists the application first, then the layers in `extends` order.
   const options = {
     _layers: [appDir, layerDir("accounts"), layerDir("blog")].map(rootDir => ({
       config: { rootDir, serverDir: join(rootDir, "server"), srcDir: join(rootDir, "app") },
@@ -119,7 +116,6 @@ describe("Database Definitions in Nuxt layers", () => {
       },
       options: { ...app.options, dev: true },
     })
-    // The Vite integration owns generated types and `vitehub database` commands, so it must scan the same layers.
     expect(getResolvedFeatureOptions(app.options.vite, "database")).toMatchObject({ nuxtServerDirs: app.serverDirs, projectRoot: app.appDir })
 
     const nitroConfig: Record<string, unknown> = {}
@@ -150,7 +146,6 @@ describe("Database Definitions in Nuxt layers", () => {
         `export default defineDatabase({ dialect: 'postgresql', schema: { ${table} } })`,
       ])
     }
-    // postgres.js connects on the first query, so the client exists without a server.
     await writeModule(join(app.appDir, "server/databases/default.ts"), [
       "import { defineDatabase } from '@vite-hub/database'",
       "export default defineDatabase({ dialect: 'postgresql', connection: { url: 'postgres://user:password@127.0.0.1:1/app' }, schema: {} })",
@@ -211,7 +206,6 @@ describe("Database Definitions in Nuxt layers", () => {
     if (dev) await writeGeneratedDatabaseArtifacts(resolveDBViteConfig(undefined, app.appDir, { serverDirs: app.serverDirs })!)
     expect(nitroConfig.alias["@vite-hub/database/runtime/registry"]).toBe(join(app.appDir, runtimePath))
 
-    // Nuxt 5 runs module hooks first, then writes each Nitro alias that has no path yet, with its `.mjs` extension.
     const paths: Record<string, string[]> = {}
     for (const hook of hooks["prepare:types"] ?? []) await hook({ references: [], serverTsConfig: { compilerOptions: { paths } } })
     for (const [alias, target] of Object.entries(nitroConfig.alias)) paths[alias] ??= [target]
@@ -235,7 +229,6 @@ describe("Database Definitions in Nuxt layers", () => {
 
   it.each([false, true])("merges layer relations into db.query at runtime and in types (replace users: %s)", async (replaceUsers) => {
     const app = await createLayeredApp()
-    // The blog layer relates its posts to the users of the accounts layer.
     await writeModule(app.layerDefinition("blog"), [
       "import { defineDatabase } from '@vite-hub/database'",
       "import { defineRelationsPart } from 'drizzle-orm'",
@@ -247,7 +240,6 @@ describe("Database Definitions in Nuxt layers", () => {
       "  relations: defineRelationsPart({ posts, users }, r => ({ posts: { author: r.one.users({ from: r.posts.authorId, to: r.users.id }) } })),",
       "})",
     ])
-    // The app adds the reverse relation, and may replace users and every relation that uses it.
     await writeModule(join(app.appDir, "server/databases/default.ts"), [
       "import { defineDatabase } from '@vite-hub/database'",
       "import { defineRelationsPart } from 'drizzle-orm'",
@@ -298,7 +290,6 @@ describe("Database Definitions in Nuxt layers", () => {
       await expect(query.posts!.findFirst({ with: { author: true } })).resolves.toMatchObject({ author: { name: "Ada" } })
     }
 
-    // The Nuxt development runtime merges the same parts in the same order.
     const hooks: Record<string, Array<(value: Record<string, unknown>) => Promise<void> | void>> = {}
     await hubDatabase()(undefined, {
       hook: (name: string, callback: (value: Record<string, unknown>) => Promise<void> | void) => {
@@ -388,7 +379,6 @@ describe("Database Definitions in Nuxt layers", () => {
 
   it("generates the tables of a layer that spreads an imported schema", async () => {
     const app = await createLayeredApp()
-    // A Definition imports its tables from outside `server/databases/`, where every file is a Database.
     const blogDir = dirname(dirname(app.layerDefinition("blog")))
     await writeModule(join(blogDir, "utils", "tables.ts"), [
       "import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'",
@@ -401,7 +391,6 @@ describe("Database Definitions in Nuxt layers", () => {
       "export default defineDatabase({ schema: { ...tables } })",
     ])
 
-    // Source reading cannot list a spread, so only a loaded layer source adds its tables.
     expect((await inspectDatabaseDefinitions({ projectRoot: app.appDir, rootDir: app.appDir, serverDirs: app.serverDirs }))[0]?.fields).toContainEqual({
       label: "Tables",
       value: "users, plus an imported or spread schema",

@@ -1,4 +1,3 @@
-// WorkspaceShell layouts against sections 1 to 3 of the prototype.
 import { sections, sizes } from "../prototype.mjs"
 
 /** @param {import("../../workspace-parts.browser.mjs").Harness} harness */
@@ -35,7 +34,6 @@ export default function ({ test, open, rects, near }) {
       near(got.status.h, sizes.status, "status height")
       near(got.status.y + got.status.h, got.code.y + got.code.h, "status at the bottom of the code")
       near(got.editor.x - got.code.x, sizes.files, "files width")
-      // Side by side, the bottom lines of the two head rows meet.
       if (layout === "side") near(got.head.y + got.head.h, got.tabs.y + got.tabs.h, "head bottoms")
     })
   }

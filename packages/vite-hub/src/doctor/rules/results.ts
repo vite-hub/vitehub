@@ -7,7 +7,6 @@ import { diagnostics } from "../diagnostics.ts"
 
 type HandleKind = "kv" | "blob" | "media" | "email" | "channel" | "queueClient" | "gateway" | "translations"
 
-/** Methods that return `[error, value]` for each Runtime Helper handle. */
 const tupleMethods: Record<HandleKind, Set<string>> = {
   kv: new Set(["clear", "delete", "get", "getAndDelete", "getMany", "has", "increment", "list", "set", "setIfAbsent", "setMany"]),
   blob: new Set(["copy", "createMultipartUpload", "delete", "get", "handleMultipartUpload", "handleUpload", "head", "list", "put", "resumeMultipartUpload", "sign"]),
@@ -19,7 +18,6 @@ const tupleMethods: Record<HandleKind, Set<string>> = {
   translations: new Set(["list", "missing", "save"]),
 }
 
-/** Exports of `vite-hub/gateways` that return an object with `ask()`. */
 const gatewayFactories = new Set(["askWithModel", "cloudflare", "typesafe", "vercel"])
 
 function handleKind(r: Resolver, node: unknown, seen = new Set<unknown>()): HandleKind | undefined {
@@ -51,14 +49,12 @@ function handleKind(r: Resolver, node: unknown, seen = new Set<unknown>()): Hand
     if (called?.module === "i18n/server" && called.path.length === 0 && called.name === "useTranslations") return "translations"
     if (called?.module === "queue" && (called.name === "useQueue" && called.path.length === 0 || called.name === "dynamicQueue" && called.path.join(".") === "use")) return "queueClient"
   }
-  // Follow `const store = kv.store("cache")` to its initializer.
   const binding = r.binding(target)
   if (binding && !binding.origin && isNodeType(binding.declaration, "VariableDeclarator") && isIdentifier(binding.declaration.id)) {
     return handleKind(r, binding.init, seen)
   }
 }
 
-/** A display name such as `kv.get()` when `call` returns an `[error, value]` tuple. */
 function tupleCall(r: Resolver, call: { callee: unknown }): string | undefined {
   const callee = unwrap(call.callee)
   if (isNodeType(callee, "MemberExpression") && callee.computed !== true && isIdentifier(callee.property)) {
@@ -90,7 +86,6 @@ function enclosingFunctionOf(node: AstNode): AstNode | undefined {
 
 type Misuse = "value" | "response" | "dropped"
 
-/** True when a name that holds the tuple is later indexed, such as `result[0]`, or destructured. */
 function readsAsTuple(r: Resolver, target: unknown): boolean {
   if (!isIdentifier(target)) return false
   const own = r.binding(target)
@@ -106,12 +101,10 @@ function readsAsTuple(r: Resolver, target: unknown): boolean {
   return found
 }
 
-/** How the awaited tuple is used, when the use treats it as the value. */
 function misuseOf(r: Resolver, awaited: unknown): Misuse | undefined {
   const { parent, child } = semanticParent(awaited)
   if (!parent) return
   switch (parent.type) {
-    // `await kv.set(key, value)` as a statement: nothing reads the error.
     case "ExpressionStatement":
       return "dropped"
     case "VariableDeclarator":
@@ -131,7 +124,6 @@ function misuseOf(r: Resolver, awaited: unknown): Misuse | undefined {
       return parent.operator === "!" ? "value" : undefined
     case "MemberExpression": {
       if (parent.object !== child) return
-      // `(await kv.get(key))[1]` reads the tuple by index on purpose.
       const property = unwrap(parent.property)
       return parent.computed === true && isNodeType(property, "Literal") && typeof property.value === "number" ? undefined : "value"
     }
@@ -164,8 +156,6 @@ export const destructureResultTuples: DoctorRule = createRule({
         const name = tupleCall(r, node)
         if (!name) return
         const { parent } = semanticParent(node)
-        // A returned promise resolves to the tuple too, so a route handler responds with it. A call without `await` as a
-        // statement drops the tuple too. `void` marks a result that the code ignores on purpose.
         const awaited = parent?.type === "AwaitExpression" ? parent : parent?.type === "ArrowFunctionExpression" || parent?.type === "ReturnStatement" || parent?.type === "ExpressionStatement" ? node : undefined
         if (!awaited) return
         const misuse = misuseOf(r, awaited)

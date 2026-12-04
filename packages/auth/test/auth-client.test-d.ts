@@ -6,13 +6,11 @@ import { authClient, defineAuthClient, useAuthClient, useUserSession, type Regis
 describe("Auth client options types", () => {
   it("gives the default client the endpoints of the client plugins in auth.client.ts", () => {
     const options = defineAuthClient({ plugins: [adminClient(), organizationClient()] })
-    // `.vitehub/types/auth.d.ts` registers `client: typeof import("../../app/auth.client.js").default`.
     type Client = RegisteredAuthClient<{ client: typeof options }>
 
     expectTypeOf<Client>().toEqualTypeOf<VueAuthClient<typeof options>>()
     expectTypeOf<Client["admin"]["listUsers"]>().toBeFunction()
     expectTypeOf<Client["organization"]["create"]>().toBeFunction()
-    // `admin()` on the server adds `role` to the user, and `adminClient()` tells the client.
     expectTypeOf<Client["$Infer"]["Session"]["user"]["role"]>().toEqualTypeOf<string | null | undefined>()
 
     const { client } = useUserSession({} as Client)

@@ -1,4 +1,3 @@
-// WHATWG windows-1252 index for bytes 0x80 to 0x9F. The other bytes map to the same code point.
 const c1 = "€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008DŽ\u008F\u0090‘’“”•–—˜™š›œ\u009DžŸ"
 
 /**

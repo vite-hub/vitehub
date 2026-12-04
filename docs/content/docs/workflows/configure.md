@@ -71,7 +71,7 @@ export default defineWorkflow<{ pullRequest: number }>({
 })
 ```
 
-A run that finds no free place waits before its handler and tries again, first after 1 second and then after up to 60 seconds. A waiting Cloudflare or OpenWorkflow run sleeps durably, so it holds no worker. When a run ends, its place goes to the next run that tries. A run that ends without freeing its place, for example after it was cancelled, loses it at the next try.
+A run that finds no free place waits before its handler and tries again, first after 1 second and then after up to 60 seconds. A waiting Cloudflare or OpenWorkflow run sleeps durably, so it holds no worker. When a run ends, its place goes to the next run that tries. A run that ends without freeing its place, for example after it was cancelled, loses it at the next try. On OpenWorkflow, a step that was running when its run was cancelled can still finish after the next run takes the place, so for a short time more runs than `concurrency` can execute code.
 
 | Driver | How the limit works |
 | --- | --- |

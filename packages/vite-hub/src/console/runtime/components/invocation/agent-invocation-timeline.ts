@@ -97,7 +97,6 @@ export const AgentInvocationTimeline = defineComponent({
               type: "button",
             }, [
               h("span", { "aria-hidden": "true", class: "vh-invocation-timeline__dot" }),
-              // Screen readers hear the owner and the outcome; sighted readers get the dot shape, the ring, and the cross.
               h("span", { "data-slot": "visually-hidden" }, `${item.owner === "vitehub" ? "ViteHub" : "Agent"}${item.activity.status === "failed" ? ", failed" : ""}: `),
               h("span", { class: "vh-invocation-timeline__heading" }, [
                 h("strong", item.title),

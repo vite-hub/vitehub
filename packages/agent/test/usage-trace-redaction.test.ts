@@ -12,7 +12,6 @@ it.each([
 ])("redacts usage metadata before the trace sink receives it: $model", async ({ model, source, expectedModel, expectedSource }) => {
   const context: AgentTraceContext = {
     context: { entries: () => new Map<string, unknown>().entries(), get: vi.fn(), has: vi.fn(), set: vi.fn(), toJSON: () => ({}) },
-    // SAFETY: Usage tracing only forwards the runtime to the mocked sink.
     runtime: {} as AgentTraceContext["runtime"],
     input: {},
     invoker: { id: "usage-trace-test" },
@@ -44,7 +43,6 @@ it.each([
 it("redacts terminal usage metadata without changing provider evidence", async () => {
   const context: AgentTraceContext = {
     context: { entries: () => new Map<string, unknown>().entries(), get: vi.fn(), has: vi.fn(), set: vi.fn(), toJSON: () => ({}) },
-    // SAFETY: Usage tracing only forwards the runtime to the mocked sink.
     runtime: {} as AgentTraceContext["runtime"],
     input: {},
     invoker: { id: "usage-trace-test" },

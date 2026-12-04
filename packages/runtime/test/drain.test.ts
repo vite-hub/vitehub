@@ -25,7 +25,6 @@ describe("vitehub drain", () => {
       })
       server.listen(0, "127.0.0.1", () => process.send(server.address().port))
     `], { stdio: ["ignore", "ignore", "ignore", "ipc"] })
-    // SAFETY: The child sends exactly one numeric listening port from its listen callback.
     const [port] = await once(target, "message") as [number]
     const code = await runDrain([String(target.pid), `http://127.0.0.1:${port}`], output())
 

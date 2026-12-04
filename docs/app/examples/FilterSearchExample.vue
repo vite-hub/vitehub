@@ -9,7 +9,6 @@ interface Selection {
 const suppliers = ["Acme", "Nordic Parts", "Vakuum AG"];
 const selected = ref<Selection["supplier"]>({ exclude: [], include: [] });
 
-// This stands in for your route. A real `resolve` sends the text to the server and returns its selection.
 const input = useChoices<Selection>({
   onSelect: (selection) => {
     selected.value = selection.supplier;

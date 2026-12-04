@@ -13,7 +13,6 @@ afterAll(async () => {
   await Promise.all(roots.map(root => rm(root, { force: true, recursive: true })))
 })
 
-// Bundles one Agent against the published dist and returns the emitted server code.
 async function bundleAgent(imports: string, channels: string): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "vitehub-agent-channel-bundle-"))
   roots.push(root)
@@ -32,7 +31,6 @@ async function bundleAgent(imports: string, channels: string): Promise<string> {
       minify: false,
       outDir,
       ssr: entry,
-      // Packages stay external, so a retained adapter import shows up as its specifier.
       rolldownOptions: { external: id => !id.startsWith(".") && !isAbsolute(id) && !id.startsWith("file:") && !id.startsWith("\0") },
     },
   })

@@ -10,16 +10,12 @@ const manifest: { dependencies: Record<string, string>, exports: Record<string, 
   = JSON.parse(readFileSync(new URL("package.json", packageRoot), "utf8"))
 const ownerPackages = new Set(Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies }).filter(name => name.startsWith("@vite-hub/")))
 
-/**
- * Every public `vite-hub/<owner>/<path>` subpath whose first segment names an owner package.
- */
 const facades = Object.entries(manifest.exports).flatMap(([subpath, target]) => {
   const path = subpath.replace(/^\.\/?/, "")
   if (!path || !ownerPackages.has(`@vite-hub/${path.split("/")[0]}`)) return []
   return distributionEntriesFromManifest(target).map(source => ({ owner: renamedForwarders.get(subpath) ?? `@vite-hub/${path}`, source, subpath: `vite-hub/${path}` }))
 })
 
-/** The lines that a facade may contain: it re-exports its owner, and the owner's default export when it has one. */
 function facadeProblems(source: string, owner: string): string[] {
   const allowed = new Set([`export * from "${owner}"`, `export { default } from "${owner}"`])
   const lines = source.split("\n").map(line => line.trim()).filter(Boolean)
@@ -41,7 +37,6 @@ describe("pure vite-hub facades", () => {
     ]))
   })
 
-  // An import path never changes behavior: `vite-hub/x` and `@vite-hub/x` must give the same values.
   for (const { owner, source, subpath } of facades) {
     it(`${subpath} only re-exports ${owner}`, () => {
       expect(facadeProblems(readFileSync(new URL(source, packageRoot), "utf8"), owner)).toEqual([])

@@ -37,49 +37,30 @@ import ConsolePopover from "./console-popover.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
-/**
- * Browses one folder of the media library: breadcrumbs, folders, and files in a grid or a list, search by file name
- * across subfolders, a type filter, and uploads by button or by dropping files anywhere on it. On the Media page it
- * selects files for bulk moves and deletes and opens one in the detail panel. In the picker it selects files to insert.
- */
 const props = defineProps<{
-  /** Content types the picker accepts, such as `["image/*"]`. Other files show but cannot be picked. */
   accept?: readonly string[];
-  /** The file whose details are open, on the Media page. */
   active?: string;
   client: ConsoleMediaClient;
   mode: "page" | "picker";
-  /** The picker may pick more than one file. */
   multiple?: boolean;
-  /** Where the Media page shows New folder and Upload: its page header. Without it, they stay in the toolbar. */
   actionsTarget?: HTMLElement | null;
-  /** The name of the root folder, such as Media. */
   rootLabel?: string;
-  /** The empty state text of a folder, such as for a read-only store. */
   emptyDescription?: string;
-  /** The search placeholder, such as `Filter by prefix…` for a store that lists by prefix. */
   searchPlaceholder?: string;
-  /** The view when the viewer has not picked one, and the key that remembers their pick. */
   defaultView?: "grid" | "list";
   viewKey?: string;
 }>();
 
 const emit = defineEmits<{
-  /** The picker confirmed its selection with a double click or Enter. */
   confirm: [];
-  /** The access, served URL, and store identity once the first listing loads. */
   info: [info: { access: ConsoleMediaAccess, served: string | null, store: string }];
-  /** Open the details of a file, on the Media page. */
   open: [file: ConsoleMediaFile | undefined];
-  /** A double click on a file of a page. */
   activate: [file: ConsoleMediaFile];
-  /** Files changed: uploaded, moved, or deleted. */
   changed: [];
 }>();
 
 const folder = defineModel<string>("folder", { default: "" });
 const selected = defineModel<string[]>("selected", { default: () => [] });
-/** The file name search and the type filter. A page keeps them in the URL; the picker keeps them here. */
 const search = defineModel<string>("search", { default: "" });
 const type = defineModel<ConsoleMediaType | "all">("type", { default: "all" });
 
@@ -97,7 +78,6 @@ const query = ref(search.value.trim());
 const viewKey = props.viewKey ?? "vitehub:console:media-view";
 const storedView = globalThis.localStorage?.getItem(viewKey);
 const view = ref<"grid" | "list">(storedView === "list" || storedView === "grid" ? storedView : props.defaultView ?? "grid");
-/** Every file this browser has listed, so a selection survives a change of folder. */
 const known = new Map<string, ConsoleMediaFile>();
 let anchor: string | undefined;
 let request = 0;
@@ -118,15 +98,11 @@ const typeItems = [
   { label: "Other", value: "other" },
 ];
 const trail = computed(() => consoleFolderTrail(folder.value));
-/** A folder's name, or the root's name, such as Media. */
 const folderLabel = (path: string) => (path ? consoleFolderName(path) : props.rootLabel ?? consoleFolderName(path));
 const searching = computed(() => Boolean(query.value));
-/** Stores without image dimensions, such as a raw Blob Store, leave the Dimensions column out. */
 const hasDimensions = computed(() => items.value.some(file => file.width && file.height));
 const selectedSet = computed(() => new Set(selected.value));
 const selecting = computed(() => selected.value.length > 0);
-/** Selection exists for bulk moves and deletes on the page, and for picking several files in the picker. */
-/** A folder or file that the store keeps for itself can be read here, but not uploaded to, moved, or deleted. */
 const folderProtected = computed(() => props.client.isProtected?.(folder.value) ?? false);
 const canWrite = computed(() => access.value.write && !folderProtected.value);
 const selectionManageable = computed(() => access.value.manage && !selectedFiles().some(file => props.client.isProtected?.(file.pathname)));
@@ -188,15 +164,12 @@ function open(path: string): void {
   folder.value = path;
 }
 
-// A serve route that needs the app session answers a Console on another origin with an error, so the tile shows the
-// file type instead of a broken image.
 const failedThumbnails = ref(new Set<string>());
 
 function thumbnail(file: ConsoleMediaFile, size = 256): string | undefined {
   const url = consoleMediaFileUrl(file, served.value);
   if (!url || consoleMediaType(file.contentType) !== "image" || failedThumbnails.value.has(file.pathname)) return undefined;
   return consoleMediaTransformable(file.contentType) ? consoleMediaVariantUrl(url, {
-    // Keep the source uncropped when a focal point is set; CSS then applies the same focal-aware crop as the serve route.
     fit: file.focal ? "inside" : "cover",
     height: size,
     version: file.updatedAt,
@@ -204,7 +177,6 @@ function thumbnail(file: ConsoleMediaFile, size = 256): string | undefined {
   }) : url;
 }
 
-/** Thumbnails fade in once decoded, over the dominant color, instead of painting line by line. */
 function loaded(event: Event): void {
   if (event.target instanceof HTMLImageElement) event.target.dataset.loaded = "";
 }
@@ -216,8 +188,6 @@ function thumbnailFailed(file: ConsoleMediaFile): void {
 function meta(file: ConsoleMediaFile): string {
   return file.width && file.height ? `${file.width} × ${file.height}` : `${consoleMediaFormat(file)} · ${consoleBytes(file.size)}`;
 }
-
-// Selection
 
 function toggle(file: ConsoleMediaFile): void {
   if (!pickable(file)) return;
@@ -255,7 +225,6 @@ function click(file: ConsoleMediaFile, event: MouseEvent): void {
 }
 
 function activate(file: ConsoleMediaFile): void {
-  // On a page, a double click opens the file itself. A single click shows its details.
   if (props.mode === "page") {
     emit("activate", file);
     return;
@@ -289,11 +258,8 @@ function selectedFiles(): ConsoleMediaFile[] {
   return selected.value.flatMap(pathname => known.get(pathname) ?? []);
 }
 
-// Uploads
-
 const uploads = useConsoleMediaUploads(() => props.client, (result) => {
   known.set(result.file.pathname, result.file);
-  // A new file in this folder joins the listing at once; a duplicate already lives elsewhere.
   if (!result.duplicate && !searching.value && result.file.pathname.slice(0, Math.max(0, result.file.pathname.lastIndexOf("/"))) === folder.value) {
     items.value = [result.file, ...items.value.filter(item => item.pathname !== result.file.pathname)];
   }
@@ -339,8 +305,6 @@ onMounted(() => {
 });
 onBeforeUnmount(() => dropField?.destroy());
 
-// Folders
-
 const folderOpen = ref(false);
 const folderName = ref("");
 const creatingFolder = ref(false);
@@ -364,8 +328,6 @@ async function createFolder(): Promise<void> {
   }
 }
 
-// Moves
-
 const moveDialog = ref<InstanceType<typeof ConsoleMediaMove>>();
 const moveState = ref<{ files?: ConsoleMediaFile[], folder?: string, name?: string, title: string, warning?: string }>();
 const moveOpen = ref(false);
@@ -379,7 +341,6 @@ function usageWarning(references: Record<string, ConsoleMediaReferenceDocument[]
   return `Used in ${documents.size === 1 ? "1 document" : `${documents.size} documents`}: ${names}${more}. ${verb} breaks their links until you pick the file again.`;
 }
 
-/** Each dialog opening gets a ticket, so a late usage check never updates a newer dialog. */
 let ticket = 0;
 
 async function askMove(files: ConsoleMediaFile[]): Promise<void> {
@@ -429,8 +390,6 @@ async function confirmMove(destination: { folder: string, name?: string }): Prom
     moveDialog.value?.failed(consoleErrorMessage(requestError, "The move failed."));
   }
 }
-
-// Deletes
 
 const removeState = ref<{ files?: ConsoleMediaFile[], folder?: string, count?: number, warning?: string, checking: boolean }>();
 const removeOpen = ref(false);
@@ -501,7 +460,6 @@ const removeTitle = computed(() => {
   return state.files?.length === 1 ? `Delete ${state.files[0]!.name}` : `Delete ${state.files?.length ?? 0} files`;
 });
 
-/** Replace a file after the detail panel changed it. */
 function replace(file: ConsoleMediaFile): void {
   known.set(file.pathname, file);
   items.value = items.value.map(item => (item.pathname === file.pathname ? file : item));
@@ -512,9 +470,7 @@ onBeforeUnmount(() => clearTimeout(searchTimer));
 defineExpose({
   askMove,
   askRemove,
-  /** A listed file by pathname, including ones listed in other folders. */
   file: (pathname: string) => known.get(pathname),
-  /** The selected files, including ones listed in other folders. */
   files: selectedFiles,
   reload: () => load(),
   replace,

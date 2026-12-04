@@ -5,7 +5,6 @@ const modelStream = vi.hoisted(() => vi.fn())
 
 vi.mock("../src/internal/ai-sdk-runtime.ts", () => ({
   loadAiSdk: async () => ({
-    // This SDK double executes fixture responses without invoking a language model.
     wrapLanguageModel: ({ model }: { model: unknown }) => model,
     ToolLoopAgent: class {
       async generate(...args: unknown[]) {
@@ -50,7 +49,6 @@ function createInvocationDriverFixture(
     const method = form === "run" ? modelGenerate : modelStream
     method.mockImplementationOnce(execute)
     return {
-      // SAFETY: The mocked model is never called directly; the hoisted method handles execution.
       driver: { execution: { workspaceFallback: false }, model: {} as never },
       execute,
     }
@@ -87,7 +85,6 @@ async function createLifecycleProbe(
       id: "lifecycle",
       ...(scenario.input ? { input: () => scenario.input!(events) } : {}),
     })],
-    // SAFETY: The fixture constructs only the two normalized driver forms exercised below.
     driver: driver.driver as never,
     hooks: {
       "agent:error": error,
@@ -190,7 +187,6 @@ describe("Agent Invocation Interface lifecycle", () => {
       },
     })
 
-    // SAFETY: This scenario makes execution and lifecycle finish fail, producing AggregateError.
     const error = await runAgentWithContext(probe.agent, createInvocationRuntime(), { prompt: "hello" }).catch(error => error) as AggregateError
     expect(error).toBeInstanceOf(AggregateError)
     expect(error.message).toBe("[vitehub] Agent run failed and finish lifecycle also failed.")
@@ -236,7 +232,6 @@ describe("Agent Invocation Interface lifecycle", () => {
       },
     })
 
-    // SAFETY: The fixture returns fullStream, so streamAgent exposes an async iterable.
     const stream = await streamAgentInline(probe.agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     probe.expectPending(["driver"])
 
@@ -264,7 +259,6 @@ describe("Agent Invocation Interface lifecycle", () => {
       hooks: { "agent:finish": finish },
     })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     const iterator = stream[Symbol.asyncIterator]()
     await expect(iterator.next()).resolves.toMatchObject({ done: false })
@@ -290,7 +284,6 @@ describe("Agent Invocation Interface lifecycle", () => {
       hooks: { "agent:finish": finish },
     })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     const events = []
     for await (const event of stream) events.push(event)
@@ -322,7 +315,6 @@ describe("Agent Invocation Interface lifecycle", () => {
       hooks: { "agent:finish": finish },
     })
 
-    // SAFETY: streamAgent returns an async iterable when the capability provides final streamed output.
     const stream = await streamAgentInline(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -345,7 +337,6 @@ describe("Agent Invocation Interface lifecycle", () => {
       hooks: { "agent:finish": finish },
     })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -373,7 +364,6 @@ describe("Agent Invocation Interface lifecycle", () => {
     }
     const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
 
-    // SAFETY: The fixture's driver returns this concrete traceable stream result unchanged.
     const result = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as typeof raw
     expect(finish).not.toHaveBeenCalled()
 
@@ -429,7 +419,6 @@ describe("Agent Invocation Interface lifecycle", () => {
       hooks: { "agent:finish": finish },
     })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -453,7 +442,6 @@ describe("Agent Invocation Interface lifecycle", () => {
       hooks: { "agent:finish": finish },
     })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -486,7 +474,6 @@ describe("Agent Invocation Interface lifecycle", () => {
       hooks: { "agent:finish": finish },
     })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -513,7 +500,6 @@ describe("Agent Invocation Interface lifecycle", () => {
       hooks: { "agent:finish": finish },
     })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -538,7 +524,6 @@ describe("Agent Invocation Interface lifecycle", () => {
       hooks: { "agent:finish": finish },
     })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -555,7 +540,6 @@ describe("Agent Invocation Interface lifecycle", () => {
     const raw = Object.assign((async function* () {})(), { usage: { details: { provider: 7 } } })
     const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -574,7 +558,6 @@ describe("Agent Invocation Interface lifecycle", () => {
     })(), { text: "provider answer" })
     const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -595,7 +578,6 @@ describe("Agent Invocation Interface lifecycle", () => {
       hooks: { "agent:finish": finish },
     })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -618,7 +600,6 @@ describe("Agent Invocation Interface lifecycle", () => {
     })(), { usage: Promise.resolve({ totalTokens: 2 }) })
     const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -641,7 +622,6 @@ describe("Agent Invocation Interface lifecycle", () => {
     })(), { usage: providerUsage() })
     const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -666,7 +646,6 @@ describe("Agent Invocation Interface lifecycle", () => {
     })()
     const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -711,7 +690,6 @@ describe("Agent Invocation Interface lifecycle", () => {
       hooks: { "agent:finish": finish },
     })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -762,7 +740,6 @@ describe("Agent Invocation Interface lifecycle", () => {
     })
     const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -793,7 +770,6 @@ describe("Agent Invocation Interface lifecycle", () => {
     const raw = Object.assign((async function* () {})(), { usage: new Usage() })
     const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -814,7 +790,6 @@ describe("Agent Invocation Interface lifecycle", () => {
     })
     const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -844,7 +819,6 @@ describe("Agent Invocation Interface lifecycle", () => {
     })
     const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -867,7 +841,6 @@ describe("Agent Invocation Interface lifecycle", () => {
     })
     const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -895,7 +868,6 @@ describe("Agent Invocation Interface lifecycle", () => {
     })(), { usageRecord: { run: { annotations: new ExistingAnnotations() } } })
     const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -943,7 +915,6 @@ describe("Agent Invocation Interface lifecycle", () => {
     })()
     const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -978,7 +949,6 @@ describe("Agent Invocation Interface lifecycle", () => {
       hooks: { "agent:finish": finish },
     })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -1011,11 +981,9 @@ describe("Agent Invocation Interface lifecycle", () => {
     const raw = Object.assign((async function* () {})(), { usage })
     const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
-    // SAFETY: The finish hook receives the normalized result after successful stream consumption.
     const result = finish.mock.calls[0]![0].result as { raw?: unknown, usage?: unknown }
     expect(result.raw).toBe(raw)
     expect(result.usage).toEqual({ totalTokens: 2 })
@@ -1036,7 +1004,6 @@ describe("Agent Invocation Interface lifecycle", () => {
     process.on("unhandledRejection", unhandled)
 
     try {
-      // SAFETY: The driver returns the raw async iterable unchanged to the caller.
       const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
       for await (const _event of stream) {}
       await new Promise(resolve => setImmediate(resolve))
@@ -1087,13 +1054,11 @@ describe("Agent Invocation Interface lifecycle", () => {
       hooks: { "agent:error": error, "agent:finish": finish },
     })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
     expect(error).not.toHaveBeenCalled()
     expect(finish).toHaveBeenCalledOnce()
-    // SAFETY: The finish hook receives the normalized result after successful stream consumption.
     const result = finish.mock.calls[0]![0].result as { raw?: unknown, text?: unknown }
     expect(result.raw).toBe(raw)
     expect(result.text).toBe("hello")
@@ -1118,7 +1083,6 @@ describe("Agent Invocation Interface lifecycle", () => {
     })
     const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -1148,7 +1112,6 @@ describe("Agent Invocation Interface lifecycle", () => {
     })
     const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -1204,7 +1167,6 @@ describe("Agent Invocation Interface lifecycle", () => {
     })(), { usageRecord })
     const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -1244,7 +1206,6 @@ describe("Agent Invocation Interface lifecycle", () => {
       hooks: { "agent:finish": finish },
     })
 
-    // SAFETY: The driver returns the raw async iterable unchanged to the caller.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -1287,7 +1248,6 @@ describe("Agent Invocation Interface lifecycle", () => {
       hooks: { "agent:finish": finish },
     })
 
-    // SAFETY: RawStream implements the async iterable returned unchanged by the driver.
     const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const _event of stream) {}
 
@@ -1320,7 +1280,6 @@ describe("Agent Invocation Interface lifecycle", () => {
     })
 
     for (let run = 0; run < 2; run++) {
-      // SAFETY: The reusable driver returns the same raw async iterable for each invocation.
       const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
       for await (const _event of stream) {}
     }
@@ -1349,7 +1308,6 @@ describe("Agent Invocation Interface lifecycle", () => {
       hooks: { "agent:finish": vi.fn() },
     })
 
-    // SAFETY: runAgent preserves this plain stream result and enriches it after consumption.
     const preserved = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as typeof result & {
       usage?: unknown
       usageRecord?: unknown
@@ -1381,7 +1339,6 @@ describe("Agent Invocation Interface lifecycle", () => {
       hooks: { "agent:finish": finish },
     })
 
-    // SAFETY: runAgent preserves this plain stream result and enriches it after consumption.
     const preserved = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as typeof result
     for await (const _event of preserved.fullStream) break
 
@@ -1416,7 +1373,6 @@ describe("Agent Invocation Interface lifecycle", () => {
       hooks: { "agent:finish": finish },
     })
 
-    // SAFETY: The output renderer exposes the UI message stream method inspected here.
     const result = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as {
       toUIMessageStream: () => ReadableStream<unknown>
     }
@@ -1455,7 +1411,6 @@ describe("Agent Invocation Interface lifecycle", () => {
       ? await runAgentWithContext(probe.agent, createInvocationRuntime(), { prompt: "hello" })
       : await streamAgentInline(probe.agent, createInvocationRuntime(), { prompt: "hello" })
     expect(result).toBeInstanceOf(Response)
-    // SAFETY: The preceding assertion verifies the handled result is a Response.
     const response = result as Response
     expect(response).not.toBe(source)
     expect(response.status).toBe(202)

@@ -18,7 +18,6 @@ diff --git a/package.json b/package.json
    }
 `;
 
-// Parse once, then render each file from its metadata.
 const fileDiffs = parsePatchFiles(patch).flatMap((parsed) => parsed.files);
 </script>
 

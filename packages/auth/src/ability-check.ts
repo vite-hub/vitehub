@@ -43,6 +43,5 @@ function toRefusal(verdict: unknown, name: string): AbilityCheckRefusal | null {
       throw authErrorDiagnostics.AUTH_R0021({ message: `[vitehub] The ability ${JSON.stringify(name)} returned a Promise. Rules also run in the browser, so they must return at once. Load the data first and pass it to the rule.` })
     }
   }
-  // `false`, and any other value, such as a missing `return`, refuses.
   return { status: 403 }
 }

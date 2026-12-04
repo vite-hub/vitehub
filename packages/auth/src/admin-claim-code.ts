@@ -1,15 +1,11 @@
-// No Better Auth import here: `vitehub auth claim` loads this module.
-
 /** The variable with the SHA-256 of a one-time claim code, written by `vitehub auth claim`. */
 export const adminClaimVariable = "VITEHUB_ADMIN_CLAIM"
 
-/** Crockford Base32 without I, L, O, and U, so a person can read the code aloud without mistakes. */
 const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 /** A random code of 16 characters (80 bits), in groups of four. */
 export function createAdminClaimCode(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16))
-  // 256 is a multiple of 32, so each character is equally likely.
   const characters = [...bytes].map(byte => alphabet[byte % alphabet.length]).join("")
   return [0, 4, 8, 12].map(start => characters.slice(start, start + 4)).join("-")
 }

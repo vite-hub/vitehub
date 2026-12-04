@@ -12,7 +12,6 @@ afterEach(() => {
   for (const close of closers.splice(0)) close();
 });
 
-/** Merge the cookies that a response sets into a Cookie header, as a browser does. */
 function jar(cookie: string, response: Response): string {
   const values = new Map(
     cookie
@@ -50,7 +49,6 @@ function memoryStorage() {
 
 type Setup = Pick<AuthDefinitionOptions, "session" | "databaseHooks"> & { secondaryStorage?: boolean };
 
-/** Starts an impersonation and returns the ways a client can send the impersonation session. */
 async function impersonating(setup: Setup = {}) {
   const database = eventDatabase();
   closers.push(() => database.sqlite.close());
@@ -89,7 +87,6 @@ async function impersonating(setup: Setup = {}) {
   };
   const operatorId = await signUp("Operator");
   database.sqlite.prepare("UPDATE user SET role = 'admin' WHERE id = ?").run(operatorId);
-  // A fresh sign-in, because a session in secondary storage keeps the user from before the role change.
   const operator = jar(
     "",
     await request("sign-in/email", { method: "POST", body: { email: "operator@example.com", password: "passwordpassword" } }),
@@ -102,7 +99,6 @@ async function impersonating(setup: Setup = {}) {
     .split("; ")
     .filter((pair) => pair.startsWith("better-auth.session_token="))
     .join("; ");
-  /** The stored expiry, read without a refresh. */
   const expiresAt = async () => {
     const current = await auth.api.getSession({
       headers: new Headers({ cookie: tokenOnly }),
@@ -145,7 +141,6 @@ describe("impersonation expiry across Better Auth refresh paths", () => {
 
   it("keeps the expiry when the app has a session update hook that returns the update", async () => {
     const { request, tokenOnly, expiresAt } = await impersonating({
-      // The `{ data: { ...data } }` form that the Better Auth database hook docs show.
       databaseHooks: { session: { update: { before: async (data) => ({ data: { ...data } }) } } },
     });
     const before = await expiresAt();

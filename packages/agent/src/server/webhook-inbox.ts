@@ -1,30 +1,20 @@
+import { isRecord } from "@vite-hub/internal/object"
 import type { StateAdapter } from "chat"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 
 /** A webhook gets an answer within this many milliseconds of its arrival, once its request is stored. */
 export const defaultWebhookAckTimeoutMs = 5_000
-/** A stored request that no process admitted is kept for one day. */
 const webhookInboxRetentionMs = 86_400_000
-/** The route admits a stored request at most this many times, the first delivery included. */
 const webhookInboxMaxAttempts = 3
 const webhookInboxOwnerTtlMs = 30_000
-/**
- * Width of one replay index list. A list expires a day after its last append, so closing a list
- * every hour bounds the index to the retention window plus one hour of webhooks.
- */
 const webhookInboxIndexBucketMs = 3_600_000
-/** Rows of the legacy replay list read at once. Each row carries a whole request. */
 const webhookInboxLegacyPageSize = 100
-/** How long a duplicate delivery waits for the first one to store its request. */
 const webhookInboxDuplicateWaitMs = 2_000
 
-/** Admissions that got a 202 answer and still run. `drainDeferredWebhookAdmissions()` waits for them. */
 const deferredWebhookAdmissions = new Set<Promise<void>>()
-// Locks held by this process must never be taken over by startup replay.
 const activeWebhookInboxLocks = new Set<string>()
 
-/** State that can read a list a page at a time. `cursor` of the last value continues the next page. */
 interface PagedListStateAdapter {
   getListPage(key: string, after: number, limit: number): Promise<Array<{ cursor: number, value: unknown }>>
 }
@@ -46,7 +36,6 @@ interface WebhookInboxEntry {
   receivedAt: string
   request: WebhookInboxRequest
   webhookId: string
-  /** Highest admission count already recorded by replay metadata. */
   priorAttempts?: number
 }
 
@@ -54,7 +43,6 @@ interface StoredWebhookInboxEntry extends WebhookInboxEntry {
   attempts: number
 }
 
-/** A replay index entry. The stored row keeps the request. */
 interface WebhookInboxIndexEntry {
   attempts: number
   id: string
@@ -95,10 +83,6 @@ export interface DrainDeferredWebhookAdmissionsResult {
   unsettled: number
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
 /** Resolves the `ackTimeoutMs` of a webhook registration. `undefined` means the route waits for admission. */
 export function resolveWebhookAckTimeoutMs(value: number | false | undefined): number | undefined {
   if (value === false) return
@@ -128,7 +112,6 @@ export async function webhookInboxId(request: Request, rawBody: Uint8Array): Pro
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("")
 }
 
-/** Before replay indexed by hour, one list per scope held complete copies of every request. */
 function legacyWebhookInboxIndexKey(prefix: string): string {
   return `${prefix}inbox`
 }
@@ -167,7 +150,6 @@ function isStoredWebhookInboxEntry(value: unknown): value is StoredWebhookInboxE
     && isRecord(value.request.headers)
 }
 
-/** Whether the request at `key` is stored or was settled, polling until `deadline`. */
 async function waitForStoredWebhookInbox(state: StateAdapter, key: string, deadline: number): Promise<boolean> {
   for (;;) {
     if (isStoredWebhookInboxEntry(await state.get(key))) return true
@@ -185,7 +167,6 @@ async function waitForStoredWebhookInbox(state: StateAdapter, key: string, deadl
 export async function openWebhookInbox(
   webhookState: WebhookInboxState,
   entry: WebhookInboxEntry,
-  /** Until when a duplicate waits for the first request to be stored. Defaults to 2 seconds from now. */
   duplicateDeadline: number = Date.now() + webhookInboxDuplicateWaitMs,
 ): Promise<WebhookInbox> {
   const { keyPrefix, state } = webhookState
@@ -213,10 +194,6 @@ export async function openWebhookInbox(
     const previous = await state.get(key)
     const previousAttempts = isStoredWebhookInboxEntry(previous) ? previous.attempts : 0
     const attempts = Math.max(previousAttempts, entry.priorAttempts ?? 0) + 1
-    // Index before the row, so every stored row has an index entry whose list lives as long
-    // as the row. Each admission indexes again, because it renews the row's retention.
-    // The route answers the provider only after both writes, so a process that stops between
-    // them leaves a request the provider saw fail, the same as one that stops before either.
     await state.appendToList(
       webhookInboxIndexKey(keyPrefix, webhookInboxIndexBucket(Date.now())),
       { attempts, id: entry.id } satisfies WebhookInboxIndexEntry,
@@ -228,9 +205,6 @@ export async function openWebhookInbox(
       id: entry.id,
       async release() {
         clearInterval(ownerHeartbeat)
-        // Release the durable lock before removing the owner lease. Replay uses
-        // the lease as its crashed-owner signal; keeping it visible until the
-        // lock is gone prevents takeover during settlement.
         await state.releaseLock(lock).catch(() => undefined)
         activeWebhookInboxLocks.delete(key)
         const currentOwner = await state.get(ownerKey).catch(() => undefined)
@@ -244,9 +218,6 @@ export async function openWebhookInbox(
         catch (error) {
           logWebhookInbox("inbox.settle.failed", { deliveryScope: keyPrefix, error: errorMessage(error), inboxId: entry.id })
         }
-        // Keep a settled marker while the replay index entries expire. It is written
-        // before releasing the lock, so replay can never mistake this settlement for
-        // a crashed owner and remove a replacement owner's marker.
         await state.set(ownerKey, { settled: true }, webhookInboxRetentionMs).catch(() => undefined)
         await state.releaseLock(lock).catch(() => undefined)
         activeWebhookInboxLocks.delete(key)
@@ -298,7 +269,6 @@ export async function acknowledgeWebhookAdmission(
   logWebhookInbox("admission.deferred", { ...fields, attempt: inbox.attempts, inboxId: inbox.id })
   const background = admission.then(
     async (response) => {
-      // Reading the body settles a handled delivery the same way the provider's read would.
       await response.arrayBuffer().catch(() => undefined)
       const failed = response.status >= 500
       logWebhookInbox(failed ? "admission.failed" : "admission.completed", {
@@ -354,8 +324,6 @@ export async function replayWebhookInbox(
   for (const { keyPrefix, state } of scopes) states.set(keyPrefix, state)
   for (const [keyPrefix, state] of states) {
     const indexedAttempts = new Map<string, number>()
-    // An index list can hold entries until a day after its last append. A process whose clock
-    // runs ahead of this one can have indexed into the next hour.
     const lastBucket = webhookInboxIndexBucket(Date.now()) + 1
     for (let bucket = webhookInboxIndexBucket(Date.now() - webhookInboxRetentionMs) - 1; bucket <= lastBucket; bucket++) {
       for (const indexed of await state.getList(webhookInboxIndexKey(keyPrefix, bucket))) {
@@ -377,7 +345,6 @@ export async function replayWebhookInbox(
         await state.delete(key)
         continue
       }
-      // A request newer than this process's recovery boundary still has an index entry for the next restart.
       if (!(Date.parse(stored.receivedAt) < before)) continue
       logWebhookInbox("inbox.replaying", { ...fields, receivedAt: stored.receivedAt })
       try {
@@ -387,8 +354,6 @@ export async function replayWebhookInbox(
           method: stored.request.method,
         })
         let response = await route(makeRequest(), stored.webhookId, attempts, Date.parse(stored.receivedAt))
-        // A lock left by a crashed process is indistinguishable from a duplicate request
-        // at the route boundary. If this process does not own it, take over once and retry.
         const currentOwner = await state.get(`${key}:owner`)
         const ownerIsStale = isRecord(currentOwner)
           && typeof currentOwner.heartbeatAt === "number"
@@ -396,8 +361,6 @@ export async function replayWebhookInbox(
         if (response.headers.get("x-vitehub-webhook-duplicate") === "1" && !activeWebhookInboxLocks.has(key) && (!(isRecord(currentOwner) && currentOwner.settled === true)) && (!currentOwner || ownerIsStale)) {
           const forceReleaseLock = (state as StateAdapter & { forceReleaseLock?: (threadId: string) => Promise<void> }).forceReleaseLock
           if (forceReleaseLock) {
-            // Re-read the lease immediately before takeover. A replacement admission
-            // must not be revoked by a replay that observed an older owner.
             const takeoverOwner = await state.get(`${key}:owner`)
             const sameOwner = !currentOwner
               ? !takeoverOwner
@@ -418,13 +381,6 @@ export async function replayWebhookInbox(
   }
 }
 
-/**
- * Moves each request that the legacy list still needs replayed into the hourly index, writing its
- * row from the list's copy when the row is missing. The list is not deleted: a process of the
- * previous version may still append to it during a rolling deploy. It expires a day after its last
- * append. With `getListPage`, the list is read a page at a time from where the last migration
- * stopped, so its request bodies are never all in memory.
- */
 async function migrateLegacyWebhookInbox(keyPrefix: string, state: StateAdapter, indexedAttempts: Map<string, number>): Promise<void> {
   const legacyKey = legacyWebhookInboxIndexKey(keyPrefix)
   const moved = new Set<string>()
@@ -433,12 +389,8 @@ async function migrateLegacyWebhookInbox(keyPrefix: string, state: StateAdapter,
     const key = webhookInboxKey(keyPrefix, legacy.id)
     const row = await state.get(key)
     const storedRow = isStoredWebhookInboxEntry(row) ? row : undefined
-    // An hourly entry with its row is migrated. One without its row lost the body to a stop
-    // before the row write, so the copy is restored again.
     const indexed = indexedAttempts.has(legacy.id)
     if (indexed && storedRow) return
-    // A copy without a row is replayable for as long as its row would have been kept.
-    // An older one belongs to an admission whose settled marker has expired.
     const copy = !storedRow && isStoredWebhookInboxEntry(legacy) && Date.now() - Date.parse(legacy.receivedAt) < webhookInboxRetentionMs
       ? legacy
       : undefined
@@ -447,7 +399,6 @@ async function migrateLegacyWebhookInbox(keyPrefix: string, state: StateAdapter,
     const owner = await state.get(`${key}:owner`)
     if (isRecord(owner) && owner.settled === true) return
     const attempts = Math.max(storedRow?.attempts ?? 0, typeof legacy.attempts === "number" ? legacy.attempts : 0, indexedAttempts.get(legacy.id) ?? 0)
-    // The row first, so an hourly entry never points at a missing row.
     if (copy) await state.set(key, { ...copy, attempts } satisfies StoredWebhookInboxEntry, webhookInboxRetentionMs)
     if (!indexed) {
       await state.appendToList(

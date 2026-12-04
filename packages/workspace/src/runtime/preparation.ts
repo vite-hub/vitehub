@@ -134,14 +134,10 @@ export function createWorkspacePreparation<Name extends WorkspaceName = Workspac
           .filter(source => source.materialize === "startup")
           .map(source => source.key)
 
-        // The Workspace facade owns the synchronization fence for accepted
-        // Store and publisher operations. Let it finish abort handling before
-        // this lifecycle can replace the facade and restart.
         const result = await workspace.materializeSources({
           abortSignal: controller.signal,
           sources: selectedSources,
         })
-        // Synchronization must retire removed startup files even when none remain.
         if (!selectedSources.length) {
           throw workspaceErrorDiagnostics.WORKSPACE_R0037({ message: `[vitehub] Workspace "${workspaceName}" has no startup sources to prepare.` })
         }
@@ -168,8 +164,6 @@ export function createWorkspacePreparation<Name extends WorkspaceName = Workspac
       }
       catch (error) {
         if (controller.signal.aborted) {
-          // Definition synchronization is owned by the facade. Discard a facade
-          // whose synchronization was abandoned so a restart gets a fresh attempt.
           workspace = useWorkspaceFiles(workspaceName, { mode: "write" })
         }
         if (stopped || attemptLifecycle !== lifecycle) return state

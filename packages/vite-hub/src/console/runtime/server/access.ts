@@ -85,11 +85,9 @@ export type ConsoleGuardedHandler<TEvent, TResult> = (event: TEvent, access: Con
 export type ConsoleAccessRoute<THandler extends (event: never, access: ConsoleAccess) => unknown> = (event: Parameters<THandler>[0]) => Promise<Awaited<ReturnType<THandler>> | Response>
 
 const consoleAccessGrant = defineGrant("vitehub.console.access", (mode: ConsoleAccessMode) => mode)
-// Keyed by the Request of the Standard Context, so an H3 middleware and the Fetchable route of one request share it.
 const checkedRequests = new WeakMap<Request, ConsoleAccess>()
 const routeScopes = new WeakMap<object, ConsoleRouteScope>()
 
-/** A JSON rejection with the Console diagnostic fields: `code`, `message` (the why), `fix`, and `docs`. */
 function rejection(status: number, code: ConsoleDiagnosticCode, message?: string): Response {
   return Response.json({ ...consoleDiagnosticBody(code, message), ok: false, status }, {
     headers: { "cache-control": "no-store", "x-content-type-options": "nosniff", "x-robots-tag": "noindex, nofollow" },
@@ -121,11 +119,6 @@ function assertRouteScope(routeScope: unknown): asserts routeScope is ConsoleRou
   throw viteHubErrorDiagnostics.VITE_HUB_CONSOLE_ACCESS_SCOPE_INVALID()
 }
 
-/**
- * The access mode of one request. A development server with `console: true` and no `VITEHUB_CONSOLE_KEY_<NAME>` cannot
- * verify a signature, so it treats an unsigned request like `console: { auth: false }`: it answers this machine, such as
- * the `vitehub` CLI, and refuses others. A signed request, and every request once a key is set, needs the signature.
- */
 function requestAccessMode(policy: ConsoleAccessPolicy, event: ConsoleRequestEvent): ConsoleAccessMode {
   if (policy.mode !== "token" || !isConsoleDevelopmentBuild()) return policy.mode
   if (consoleRequest(event).headers.has(consoleSignatureHeader)) return "token"
@@ -136,7 +129,6 @@ async function checkConsoleAccess(event: ConsoleRequestEvent): Promise<ConsoleAc
   const policy = installedConsoleAccessPolicy()
   if (!policy) return rejection(500, "CONSOLE_ACCESS_NOT_CONFIGURED", "Console access is not configured. The generated Console output did not install an access policy.")
   const mode = requestAccessMode(policy, event)
-  // Every Console route and Realtime room reads its access here, so none can skip this rule.
   if (!await isConsoleLoopbackRequest(consoleRequest(event), { access: mode, remoteAddress: getStandardContext(event).runtime?.clientAddress })) {
     return rejection(403, "CONSOLE_LOOPBACK_ONLY")
   }
@@ -151,7 +143,6 @@ async function checkConsoleAccess(event: ConsoleRequestEvent): Promise<ConsoleAc
     if (!isConsoleDevelopmentRuntime()) return rejection(403, "CONSOLE_DEVELOPMENT_ONLY")
   }
   else if (mode === "token") {
-    // A signature is the only way in. A cookie, a session, or a bearer token never counts.
     const signed = await checkConsoleSignature(consoleRequest(event), event)
     if (!signed.ok) return signed.response
     via = signed.caller.via
@@ -314,7 +305,6 @@ export function consoleRealtimeAccess(section: ConsoleSectionId): ConsoleRealtim
         if (text(user.image)) person.image = text(user.image)
         return person
       }
-      // An open Console has no accounts: each connection is a guest.
       return { id: `guest-${crypto.randomUUID()}`, name: "Guest" }
     },
     async authorize({ event, mode }) {
@@ -344,18 +334,15 @@ export function withConsoleAccess<TEvent extends ConsoleRequestEvent, TResult>(
     let access = checkedRequests.get(request)
     if (!access || !consoleAccessGrant.isValid(access)) {
       const checked = await checkConsoleAccess(event)
-      // A Response from another realm fails `instanceof`. It is a denial, not an access grant.
       if (isRuntimeResponse(checked)) return checked
       access = checked
       checkedRequests.set(request, access)
     }
     if ("section" in declared) {
       const section = typeof declared.section === "function" ? declared.section(event) : declared.section
-      // A dynamic scope that cannot resolve to a section is not an unrestricted route.
       if (section === undefined || !consoleAccessAllows(access, section)) return rejection(403, "CONSOLE_ACCESS_DENIED")
       if (declared.write === true && !consoleAccessWrites(access, section)) return rejection(403, "CONSOLE_ACCESS_DENIED")
     }
-    // Only an accepted request loads the Console runtime, so a rejected one costs no more than the check.
     await loadConsoleRuntime()
     return handler(event, access)
   }

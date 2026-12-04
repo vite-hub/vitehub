@@ -32,7 +32,6 @@ export function createConfiguredDatabase<TSchema extends Record<string, unknown>
   return withTestDatabase(config.name, relations, migrationsDir, database)
 }
 
-/** Select the app test backend on each read, since imports can precede test setup. */
 function withTestDatabase<TSchema extends Record<string, unknown>, TRelations extends AnyRelations>(
   name: string,
   relations: TRelations,
@@ -41,7 +40,6 @@ function withTestDatabase<TSchema extends Record<string, unknown>, TRelations ex
 ): RuntimeDrizzleDatabase<TSchema, TRelations> {
   function current(): RuntimeDrizzleDatabase<TSchema, TRelations> {
     const test = getViteHubTestMode()
-    // App tests never run a Cloudflare production build, the only build without local SQLite.
     if (!test || !localSqlite) return database
     const sqlite = localSqlite
     return test.backend(`database:${name}`, () => {

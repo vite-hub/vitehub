@@ -16,7 +16,6 @@ const views = [
 const view = ref<string | number>("preview");
 const raw = computed(() => view.value === "source");
 const markdown = computed(() => /\.md$/i.test(props.file.path));
-// A final newline ends the last line. It does not start another one.
 const lines = computed(() => props.file.content ? props.file.content.split("\n").length - (props.file.content.endsWith("\n") ? 1 : 0) : 0);
 const route = useRoute();
 const copyError = ref(false);
@@ -29,9 +28,7 @@ const SkillLink = defineComponent({
       let hash: string | undefined;
       try {
         const base = new URL("https://bundled.invalid");
-        // Encode each part, so a file name with "%", "?", or "#" resolves as a name.
         base.pathname = `/${props.file.path.split("/").map(encodeURIComponent).join("/")}`;
-        // Preserve bare percent signs while keeping URL-encoded links intact.
         const target = new URL(link.href.replace(/%(?![\da-f]{2})/gi, "%25"), base);
         if (target.origin === "https://bundled.invalid") {
           path = decodeURIComponent(target.pathname.slice(1));
@@ -39,7 +36,6 @@ const SkillLink = defineComponent({
         }
       } catch { /* Keep malformed links as text links. */ }
       if (path === undefined || link.href.startsWith("#")) return h("a", { ...attrs, href: link.href }, slots.default?.());
-      // A relative link to a file outside the bundle would open a Console page, so it stays text.
       return props.paths.includes(path)
         ? h(RouterLink, { ...attrs, to: { query: { ...route.query, path }, hash } }, slots)
         : h("span", { ...attrs, title: "This file is not bundled with this Agent." }, slots.default?.());

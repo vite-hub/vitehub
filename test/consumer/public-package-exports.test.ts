@@ -91,7 +91,6 @@ async function run(command: string, args: string[], cwd: string) {
     return { stderr: String(result.stderr || ""), stdout: String(result.stdout || "") }
   }
   catch (error) {
-    // SAFETY: execFile attaches captured stdout and stderr to its rejected Error.
     const failed = error as Error & { stderr?: string | Buffer, stdout?: string | Buffer }
     const output = `${failed.stdout || ""}${failed.stderr || ""}`
     throw new Error(`${command} ${args.join(" ")} failed${output ? `\n${output}` : ""}`, { cause: error })
@@ -130,7 +129,6 @@ async function requiredPeerSpecs() {
   const browserCatalog = await catalogDependencySpecs("browser", ["@cloudflare/playwright"])
   const chatCatalog = await catalogDependencySpecs("chat", ["@chat-adapter/discord"])
   const vercelCatalog = await catalogDependencySpecs("vercel", ["@vercel/functions"])
-  const workflowCatalog = await catalogDependencySpecs("workflow", ["@workflow/builders", "workflow"])
   return {
     ...await catalogDependencySpecs("auth", ["better-auth", "@better-auth/oauth-provider"]),
     ...agentCatalog,
@@ -140,11 +138,11 @@ async function requiredPeerSpecs() {
     ...await catalogDependencySpecs("realtime", ["@tiptap/core", "@tiptap/extension-blockquote", "@tiptap/extension-code", "@tiptap/extension-document", "@tiptap/extension-image", "@tiptap/extension-list", "@tiptap/extension-table", "@tiptap/markdown", "@tiptap/pm", "@tiptap/starter-kit", "yjs"]),
     ...await catalogDependencySpecs("runtime", ["zod"]),
     ...vercelCatalog,
-    ...workflowCatalog,
     "@comark/html": await installedVersion(join(repoRoot, "packages/docs/node_modules/@comark/html/package.json")),
     "@comark/vue": await installedVersion(join(repoRoot, "packages/docs/node_modules/@comark/vue/package.json")),
     "@nuxt/ui": await installedVersion(join(repoRoot, "packages/docs/node_modules/@nuxt/ui/package.json")),
     "@ui-sdk/vue": await installedVersion(join(repoRoot, "packages/agent/node_modules/@ui-sdk/vue/package.json")),
+    "@workflow/builders": await installedVersion(join(repoRoot, "packages/workflow/node_modules/@workflow/builders/package.json")),
     ai: await installedVersion(join(repoRoot, "packages/ui/node_modules/ai/package.json")),
     "@types/json-schema": await installedVersion(join(repoRoot, "packages/agent/node_modules/@types/json-schema/package.json")),
     "@types/mdast": await installedVersion(join(repoRoot, "packages/agent/node_modules/@types/mdast/package.json")),
@@ -157,6 +155,7 @@ async function requiredPeerSpecs() {
     postgres: await installedVersion(join(repoRoot, "packages/database/node_modules/postgres/package.json")),
     vite: requiredDependency(await readManifest(join(repoRoot, "fixtures/consumer/vite-hub/package.json")), "vite"),
     vue: await installedVersion(join(repoRoot, "packages/agent/node_modules/vue/package.json")),
+    workflow: await installedVersion(join(repoRoot, "packages/workflow/node_modules/workflow/package.json")),
   }
 }
 
@@ -552,7 +551,6 @@ async function exercisePackagesWithoutOptionalPeers(root: string, specs: Record<
           ...requiredPeers,
           ...workspaceDependencies,
         ].map(name => {
-          // SAFETY: requiredPeerVersions covers every required peer not packed by this contract.
           const spec = specs[name] || requiredPeerVersions[name as keyof typeof requiredPeerVersions]
           if (!spec) throw new Error(`Missing required peer spec for ${name}`)
           return [name, spec]
@@ -768,7 +766,6 @@ async function packageModulesDiagnostics(
     rootNames,
   }
   const { stdout } = await run(process.execPath, [declarationDiagnosticsScript, JSON.stringify(program)], process.cwd())
-  // SAFETY: declaration-diagnostics.ts writes a JSON-encoded DeclarationDiagnostic array.
   return JSON.parse(stdout) as DeclarationDiagnostic[]
 }
 
@@ -931,8 +928,8 @@ describe("published declaration diagnostics", () => {
 
     expect(fixtureSpecs).toMatchObject({
       "@vite-hub/database": "file:database.tgz",
-      "@workflow/builders": peerSpecs["@workflow/builders"],
-      workflow: peerSpecs.workflow,
+      "@workflow/builders": await installedVersion(join(repoRoot, "packages/workflow/node_modules/@workflow/builders/package.json")),
+      workflow: await installedVersion(join(repoRoot, "packages/workflow/node_modules/workflow/package.json")),
     })
     expect(fixtureSpecs).not.toHaveProperty("vite")
   })

@@ -52,9 +52,7 @@ export interface ContentHistoryRuntime {
   published: (source: string) => Promise<string | null>
 }
 
-/** GitHub commits per cached page. A page at one commit never changes, so Content caches it without expiry. */
 const pageSize = 100
-/** Pages that one server instance holds in memory. */
 const memoryPages = 256
 
 type CommitPage = { commits: GitHubFileCommit[], more: boolean }
@@ -110,10 +108,8 @@ export interface ContentDatesOptions {
   waitUntil?: (promise: Promise<unknown>) => void
 }
 
-/** The latest commit dates of the pages of one Source at one commit. Null for a page without commits. */
 type SourceDates = { sha: string, dates: Record<string, string | null> }
 
-/** Seconds before another instance may retry a date set. A cold set takes about 20 seconds. */
 const datesLease = 60
 
 /** Create `content.history()`. */
@@ -129,7 +125,6 @@ export function createContentHistory(runtime: ContentHistoryRuntime): ContentHis
   async function commitPage(cacheKey: string, load: () => Promise<CommitPage>): Promise<CommitPage> {
     let pending = pages.get(cacheKey)
     if (pending) {
-      // Move the page to the end, so the oldest page leaves first.
       pages.delete(cacheKey)
       pages.set(cacheKey, pending)
       return await pending
@@ -137,7 +132,6 @@ export function createContentHistory(runtime: ContentHistoryRuntime): ContentHis
     pending = (async () => {
       const kv = contentKV()
       if (!kv) return await load()
-      // KV is only a cache here. When it fails, Content reads GitHub. `content.sources` reports KV failures.
       const [error, stored] = await kv.get<CommitPage>(cacheKey).catch((cause: unknown) => [cause, undefined] as const)
       if (!error && stored) return stored
       const loaded = await load()
@@ -167,14 +161,12 @@ export function createContentHistory(runtime: ContentHistoryRuntime): ContentHis
   async function sourceHistory(source: string, key: string, limit: number, cursor: string | undefined): Promise<ContentHistoryResult> {
     if (!await readable(source)) return { entries: [] }
     const definition = runtime.github(source)!
-    // The cursor of a Source page is the number of commits that earlier calls returned.
     let position = cursor === undefined ? 0 : Number(cursor)
     if (cursor !== undefined && (!/^\d+$/.test(cursor) || !Number.isSafeInteger(position))) {
       throw contentErrorDiagnostics.CONTENT_HISTORY_CURSOR_INVALID({ cursor })
     }
     const sha = await runtime.published(source)
     if (!sha) return { entries: [] }
-    // The Source options, such as `root`, decide which file a key is. Another origin gets other cache keys.
     const origin = await parserHash(definition.fingerprint ?? null)
     const entries: ContentHistoryEntry[] = []
     let exhausted = false
@@ -185,7 +177,6 @@ export function createContentHistory(runtime: ContentHistoryRuntime): ContentHis
       const taken = loaded.commits.slice(start, start + limit - entries.length)
       for (const commit of taken) entries.push({ id: commit.sha, at: commit.date, author: commit.author, message: commit.message, url: commit.url })
       position += taken.length
-      // An empty slice of a page with more pages would loop, so it ends the history too.
       exhausted = !taken.length || (!loaded.more && start + taken.length >= loaded.commits.length)
     }
     return exhausted ? { entries } : { entries, cursor: String(position) }
@@ -248,7 +239,6 @@ export function createContentHistory(runtime: ContentHistoryRuntime): ContentHis
     }
     const missing = keys.filter(key => !Object.hasOwn(known, key))
     const found = missing.length ? await definition.latest!(missing, { sha }) : new Map()
-    // Only the pages at this commit, so a removed page leaves the set.
     const dates = Object.fromEntries(keys.map(key => [key, Object.hasOwn(known, key) ? known[key]! : found.get(key)?.date ?? null]))
     current = { sha, dates }
     lastDates.set(prefix, current)
@@ -264,14 +254,12 @@ export function createContentHistory(runtime: ContentHistoryRuntime): ContentHis
     const id = `${prefix}:${sha}`
     const running = dateSets.get(id)
     if (running) {
-      // A caller can request more keys than the work already in flight. Fill those after it completes.
       return running.then(current => current && keys.some(key => !Object.hasOwn(current.dates, key))
         ? refreshSet(definition, prefix, sha, keys)
         : current)
     }
     const task = (async () => {
       const [error, lease] = runtime.dateLeases ? await runtime.dateLeases.acquire(id, { ttl: datesLease }) : []
-      // A failed authority must not silently turn into uncoordinated upstream work.
       if (error) throw error
       if (runtime.dateLeases && !lease) return await readySet(prefix, sha, keys)
       try {
@@ -309,7 +297,6 @@ export function createContentHistory(runtime: ContentHistoryRuntime): ContentHis
       if (options.waitUntil) {
         const ready = await readySet(prefix, sha, keys)
         if (ready) return pick(ready.dates)
-        // Answer now with the dates of the previous head, and compute this head after the response.
         options.waitUntil(refreshSet(definition, prefix, sha, keys).catch(error => console.warn(error)))
         const previous = await previousSet(prefix)
         return previous ? pick(previous.dates) : new Map()
@@ -320,8 +307,6 @@ export function createContentHistory(runtime: ContentHistoryRuntime): ContentHis
       return current ? pick(current.dates) : new Map()
     }
     catch (error) {
-      // The dates only enrich the sitemap and the feed, so a GitHub failure keeps the dates of the previous head, or
-      // none. The failed set is not stored, so the next request asks again.
       console.warn(`[vitehub] Content could not read the page dates of Source ${JSON.stringify(source)}, so its pages keep older dates or none: ${error instanceof Error ? error.message : String(error)}`)
       const previous = prefix ? await previousSet(prefix) : undefined
       return previous ? pick(previous.dates) : new Map()

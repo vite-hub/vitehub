@@ -158,7 +158,6 @@ function normalizeForeignBlob(value: Blob): Blob | undefined {
 
 const httpInterruptedMessage = "[vitehub] HTTP request was interrupted."
 
-/** `INTERNAL_R0012` with the HTTP status of the failed response. */
 function httpStatusError(status: number): Diagnostic & { status: number } {
   return Object.assign(internalErrorDiagnostics.INTERNAL_R0012({ message: `[vitehub] HTTP request failed with status ${status}.` }), { status })
 }
@@ -214,10 +213,6 @@ async function fetchWithRetry<TOutput>(
   }
 }
 
-/**
- * Sends one request and reads its body inside the request timeout.
- * A timeout or a caller abort stops the attempt at once, aborts the fetch, and cancels the body.
- */
 async function fetchOnce(
   definition: NormalizedHttpRequest,
   responseType: InternalHttpResponseType,

@@ -6,8 +6,6 @@ const decoder = new TextDecoder()
 let unpacked: Promise<Uint8Array> | undefined
 
 async function unpack(base64: string): Promise<Uint8Array> {
-  // Node, Bun, Deno, and Workers with nodejs_compat have node:zlib. It decodes faster than DecompressionStream
-  // (https://github.com/nodejs/performance/issues/134).
   const zlib = globalThis.process?.getBuiltinModule?.("node:zlib")
   const buffer = globalThis.process?.getBuiltinModule?.("node:buffer")
   if (zlib && buffer) {

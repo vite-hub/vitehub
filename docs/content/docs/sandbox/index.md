@@ -37,7 +37,7 @@ export default async function count(
 ```
 
 ```ts [server/api/pixels.post.ts]
-import { defineEventHandler, readBody } from 'h3'
+import { defineEventHandler, readBody } from 'nitro/h3'
 import { toResponse } from 'vite-hub/runtime'
 import { runSandboxTask } from 'vite-hub/sandbox/task'
 

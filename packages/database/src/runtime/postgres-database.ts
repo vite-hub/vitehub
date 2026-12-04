@@ -1,5 +1,4 @@
 import { getActiveCloudflareBinding, getActiveCloudflareRequestScope } from "@vite-hub/internal/runtime/cloudflare-env"
-// Both Postgres drivers already load this module. The `drizzle-orm/pg-core` index would load every column type at startup.
 import { withReplicas } from "drizzle-orm/pg-core/async/db"
 
 import { resolveConfigValue } from "../config-value.ts"
@@ -38,16 +37,13 @@ export type PostgresDriverConnect = <TRelations extends AnyRelations>(
 ) => PostgresDriverClient<TRelations>
 
 interface PostgresInstance<TRelations extends AnyRelations> {
-  /** The primary client, then one client per replica. */
   clients: Array<PostgresDriverClient<TRelations>>
   db: PostgresDrizzle<TRelations>
   key: string
 }
 
-/** A connection URL, or `undefined` when the driver reads its PG* environment variables. */
 interface PostgresConnection {
   key: string
-  /** Read replica URLs. Empty under Hyperdrive. */
   replicas: string[]
   url?: string
 }
@@ -119,7 +115,6 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
   const requestInstances = new WeakMap<object, PostgresInstance<TRelations>>()
   let sharedInstance: PostgresInstance<TRelations> | undefined
   let warnedHyperdriveReplicas = false
-  // Every table of the schema, with the relations of the Definition, so `db.query.<table>` reads each one.
   const { relations } = definition
 
   function resolveReplicas(): string[] {
@@ -143,11 +138,9 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
       return { key: hyperdriveUrl, replicas: [], url: hyperdriveUrl }
     }
     const replicas = resolveReplicas()
-    // Replicas change the client, so they are part of the cache key.
     const replicaKey = replicas.length ? `\n${replicas.join("\n")}` : ""
     const url = resolveConfigValue(definition.connection?.url ?? defaults.url)?.trim()
     if (url) return { key: `${url}${replicaKey}`, replicas, url }
-    // The Workers build of postgres.js does not read process.env, so PG* variables apply only outside Cloudflare.
     const envKey = requestScoped ? undefined : readPostgresEnvKey()
     if (envKey) return { key: `${envKey}${replicaKey}`, replicas }
   }
@@ -159,7 +152,6 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
     const replicas = connection.replicas.map(url => connect<TRelations>({ ...options, url }))
     for (const { db } of [primary, ...replicas]) trackPostgresTransactionScopes(db)
     const [first, ...rest] = replicas.map(replica => replica.db)
-    // `withReplicas()` inherits from the primary. Its own `$client` keeps the proxy from binding the driver client.
     const db = first ? keepOwnClient(withReplicas(primary.db, [first, ...rest]), Reflect.get(primary.db, "$client")) : primary.db
     return { clients: [primary, ...replicas], db, key: connection.key }
   }
@@ -191,22 +183,17 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
   // SAFETY: Every property read forwards to the Drizzle database for the active request or process.
   return new Proxy({} as RuntimePostgresDatabase<TSchema, TRelations>, {
     get(_, property) {
-      // Other packages that open their own Postgres client read the same connection, such as OpenWorkflow.
       if (property === postgresConnectionUrl) return () => {
         const connection = resolveConnection(false)
         if (!connection) throw missingConnection(false)
         return connection.url
       }
-      // The database is not a promise. `await` reads `then`, which must not open a client.
       if (property === "then") return
       const instance = getDb()
-      // Without replicas, `$replica` is the database itself, so code that reads from replicas runs everywhere.
       if (property === "$replica" && !Reflect.has(instance, "$replica")) return instance
       const value: unknown = Reflect.get(instance, property)
-      // Bind Drizzle methods. Own function values such as the postgres.js `$client` keep their properties.
       return typeof value === "function" && !Object.hasOwn(instance, property) ? value.bind(instance) : value
     },
-    // Drizzle's `is()` reads the prototype, so `is(db, PgAsyncDatabase)` sees the live database.
     getPrototypeOf: () => Object.getPrototypeOf(getDb()),
   })
 }

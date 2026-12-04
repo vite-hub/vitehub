@@ -6,8 +6,6 @@ type FetchInput = Parameters<typeof fetch>[0]
 
 describe("uploadFiles cross-realm inputs", () => {
   it("uploads a native File with a separate realm's prototype", async () => {
-    // Node VM contexts do not provide File. Supply the native constructor to
-    // create real File slots, then give the instance an independent VM prototype.
     const file: File = runInNewContext(`
       const file = new File(["hello"], "a.txt", { type: "text/plain" });
       Object.setPrototypeOf(file, Object.create(Blob.prototype,

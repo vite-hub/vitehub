@@ -1,9 +1,3 @@
-// Saves the files of authors/, changelog/, and blog/ as drafts in the CMS of a deployed site, then publishes them.
-// It runs `vitehub content` against the Console RPC of the site, so it needs a signed-in admin or publisher:
-//
-//   VITEHUB_CONSOLE_COOKIE="<session cookie>" node scripts/seed-content.mjs https://vitehub-docs-demo.maximogarciamtnez.workers.dev
-//
-// A document that exists already is saved over its draft. Run it again to restore the seed.
 import { execFileSync } from "node:child_process"
 import { readdirSync } from "node:fs"
 import { join } from "node:path"

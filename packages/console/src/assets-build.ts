@@ -11,7 +11,7 @@ import { consoleErrorDiagnostics } from "./error-diagnostics.ts"
 import type { ConsoleAssets } from "./assets.ts"
 
 /** The page tools pill parts in the `vite-hub` package, by the name that the Console serves them under. */
-export const consolePageAssetFiles = { "account.js": "dist/console/runtime/page-tool/account.js", "page-tool.js": "dist/console/runtime/page-tool/page-tool.js" }
+export const consolePageAssetFiles = { "account.js": "dist/console/runtime/page-tool/account.js", "content-tool.js": "dist/console/runtime/page-tool/content-tool.js", "page-tool.js": "dist/console/runtime/page-tool/page-tool.js" }
 
 /** The folder of the hosted Comments embed in the `@vite-hub/comments` package. */
 export const hostedCommentsFolder = "dist/hosted"

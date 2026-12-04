@@ -214,7 +214,6 @@ describe("Console usage period labels", () => {
 
   it("labels server buckets in UTC in a browser west of UTC", () => {
     process.env.TZ = "America/Los_Angeles";
-    // The local date is Oct 12 here, but the server bucket is the UTC day Oct 13.
     expect(new Date("2026-10-13T00:00:00.000Z").getDate()).toBe(12);
     expect(formatConsoleUsagePeriod("2026-10-13T00:00:00.000Z", "day")).toBe("Oct 13");
     expect(formatConsoleUsagePeriod("2026-10-13T05:00:00.000Z", "hour")).toBe("Oct 13, 5 AM");

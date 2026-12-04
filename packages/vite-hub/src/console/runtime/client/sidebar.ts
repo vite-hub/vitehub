@@ -4,7 +4,6 @@ import type { ConsoleMenuItem } from "../components/console-overlay"
 /** The browser keeps the person's choice: `open` shows the labels, `closed` keeps the icon rail. */
 export const consoleSidebarStorageKey = "vitehub-console:sidebar"
 
-/** Below this width the open sidebar covers the page as a drawer, and the choice is not kept. */
 const drawerQuery = "(max-width: 47.999rem)"
 
 function readOpen(): boolean {
@@ -24,7 +23,6 @@ interface ConsoleMediaQuery {
 const pinned = ref(readOpen())
 const drawer = ref(false)
 
-// The server program has no DOM types, so the media query reads only what the sidebar needs.
 const matchMedia: unknown = Reflect.get(globalThis, "matchMedia")
 // SAFETY: `matchMedia` is the browser function, which returns a MediaQueryList with these members.
 const media = typeof matchMedia === "function" ? (matchMedia as (query: string) => ConsoleMediaQuery).call(globalThis, drawerQuery) : undefined

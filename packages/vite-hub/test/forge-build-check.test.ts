@@ -10,7 +10,6 @@ import type { ViteHubOptions } from "../src/plugins.ts"
 
 import type { OptionalFeature } from "../src/internal/optional-owners.ts"
 
-// The repository installs Forge, so the test plays an app that did not.
 vi.mock("../src/internal/optional-owners.ts", async (importOriginal) => {
   const original = await importOriginal<typeof import("../src/internal/optional-owners.ts")>()
   return {
@@ -74,7 +73,6 @@ it("stops the build when a github() Source needs the Forge package that the app 
     "export default async () => await docs.getKeys({})",
     "",
   ].join("\n"))).rejects.toMatchObject({
-    // Rolldown reports the plugin error inside its build error.
     errors: [expect.objectContaining({ pluginCode: "VITE_HUB_R0136", plugin: "vite-hub/forge-build-check", message: expect.stringContaining("pnpm add @vite-hub/forge") })],
   })
 }, 120_000)

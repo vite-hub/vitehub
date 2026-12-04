@@ -4,7 +4,6 @@ import { createCommentsRestRequest } from "../src/rest-transport.ts"
 import { commentsErrorDiagnostics } from "../src/operations-core/errors.ts"
 import { createRpcTransport } from "../src/operations-core/rpc.ts"
 
-/** The codes that replaced the Comments error classes. */
 const codes = ["COMMENTS_GITHUB_CREDENTIALS_MISSING", "COMMENTS_GITHUB_SYNC_FAILED", "COMMENTS_R0013"] as const
 
 it.each(codes)("gives %s a fix and its own docs page", (code) => {

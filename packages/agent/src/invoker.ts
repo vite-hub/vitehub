@@ -1,5 +1,4 @@
-import { isRuntimeRecord } from "./internal/runtime-type.ts"
-
+import { isRecord } from "@vite-hub/internal/object"
 import type {
   AgentCallbackContext,
   AgentInvocationContextStore,
@@ -78,10 +77,6 @@ const profileSelectorKeys = [
   "invokerProfile",
 ]
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return isRuntimeRecord(value) && !Array.isArray(value)
-}
-
 function stringValue(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined
 }
@@ -138,8 +133,6 @@ export function normalizeAgentInvoker(value: unknown, label = "Agent Invoker"): 
   if (email) invoker.email = email
   if (kind) invoker.kind = kind
   if (displayLabel) invoker.label = displayLabel
-  // Preserve descriptor values for Channel ownership comparisons; spreading can
-  // collapse distinct Proxy metadata through its property-read traps.
   if (meta) invoker.meta = Object.defineProperties({}, Object.getOwnPropertyDescriptors(meta))
   return invoker
 }
@@ -276,7 +269,6 @@ export function restoreResolvedAgentInvokerInput<CALL_OPTIONS>(
   input: AgentRunInput<CALL_OPTIONS>,
   provenance?: AgentInvokerInputReplayProvenance,
 ): AgentRunInput<CALL_OPTIONS> {
-  // Older serialized preparations have no caller provenance and remain unavailable for replay.
   const replayProvenance = Object.freeze({
     ...(provenance ?? storedInvokerReplayProvenance(input) ?? { hasContext: true, hasInvoker: true }),
     invoker: input.context?.[agentInvokerContextKey],

@@ -32,7 +32,6 @@ function connect(base: string): Pick<BlobStorage, "put" | "delete" | "list" | "g
         throw error
       }
     },
-    // The fixture deletes pathnames only; `delete({ prefix })` is not used here.
     delete: (async (paths: string | string[]) => {
       for (const path of typeof paths === "string" ? [paths] : paths) await rm(filename(path), { force: true })
       return [undefined, undefined]
@@ -129,7 +128,6 @@ it("recovers the entire batch when rollback stops during its first deletion", as
   for (const object of [...abandoned, owned]) await storage.put(object, "image")
   let reachedDeletion!: () => void
   const deleting = new Promise<void>(resolve => { reachedDeletion = resolve })
-  // Leave the original request suspended, as if its host stopped before deletion returned.
   void rollbackConsoleAttachments({
     ...storage,
     async delete() {
@@ -155,7 +153,6 @@ it("recovers every batch member when interrupted during marker creation", async 
     async put(...args) {
       await storage.put(...args)
       recorded()
-      // Simulate a committed write whose response never reaches the stopped host.
       return new Promise<never>(() => {})
     },
   }, abandoned)

@@ -44,7 +44,6 @@ export interface AgentProcessHostContribution {
 const contributionsKey = Symbol.for("vitehub.agentProcessHostContributions")
 const forwardingIntakeKey = Symbol.for("vitehub.agentProcessHostForwardingIntakes")
 
-/** Known contributions by their marker object, shared by every copy of this module in a process. */
 function contributions(): WeakMap<object, AgentProcessHostContribution> {
   const scope: Record<PropertyKey, unknown> = globalThis
   const existing = scope[contributionsKey]
@@ -56,7 +55,6 @@ function contributions(): WeakMap<object, AgentProcessHostContribution> {
 
 /** Returns the definition with a process host contribution. It survives `extends` and preset options. */
 export function withAgentProcessHost<T extends object>(definition: T, contribution: AgentProcessHostContribution): T {
-  // A plain marker object survives definition layering; the typed contribution stays in the registry.
   const marker = Object.freeze({})
   contributions().set(marker, contribution)
   Object.defineProperty(definition, contributionKey, { configurable: true, enumerable: false, value: marker, writable: false })
@@ -75,7 +73,6 @@ export type AgentProcessHostIntake = (delivery: { deliveryId: string, event: str
 
 function intakes(): Map<string, AgentProcessHostIntake> {
   const scope: Record<PropertyKey, unknown> = globalThis
-  // One map per process, also when a bundle loads this module more than once.
   const existing = scope[intakeKey]
   if (existing instanceof Map) return existing
   const created = new Map<string, AgentProcessHostIntake>()

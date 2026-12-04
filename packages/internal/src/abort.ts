@@ -33,6 +33,5 @@ export function abortable<T>(
 
 function abortReason(signal: AbortSignal | undefined, message: string): unknown {
   if (signal?.reason !== undefined) return signal.reason
-  // An old AbortSignal polyfill can abort without a reason; give it the reason that `AbortSignal.abort()` gives.
   return new DOMException(message, "AbortError")
 }

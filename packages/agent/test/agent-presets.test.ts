@@ -213,8 +213,6 @@ it("reconfigures driver options after discovering instructions", () => {
   expect(getAgentLayerOptions(child)?.driver).toMatchObject({ model: "second", instructions: "Check the repository." })
 })
 
-// A model Driver stores colocated instructions as a Workspace Source. A Provider Driver gets them as
-// Driver instructions instead (#2658), so these discovery-default tests use a model Driver.
 const model = {} as never
 
 it("keeps discovery defaults below reconfigured workspace values", () => {
@@ -259,7 +257,6 @@ it.each(["capability", "channel", "channel factory"])("preserves discovered defa
   expect(child).toHaveProperty("__vitehubWorkspaceAgent", true)
   expect(getAgentLayerOptions(child)?.workspace).toMatchObject({ sourceRootDir: "/discovered", sources: { __vitehubAgentInstructions: { content: "Repository context." } } })
   expect(factoryCalls).toBe(kind === "channel factory" ? 1 : 0)
-  // SAFETY: The parameterized fixture varies contributor types; this checks their runtime replacement.
   const removed = defineAgent({ extends: child, capabilities: [defineCapability({ id: "storage" })], channels: { custom: { kind: "custom" } } } as never)
   expect(removed).not.toHaveProperty("__vitehubWorkspaceAgent")
 })

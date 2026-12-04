@@ -1,8 +1,3 @@
-// Runs only with a Postgres server, for example:
-// docker run -d --rm -e POSTGRES_PASSWORD=test -p 54329:5432 -v /tmp/pg-socket:/var/run/postgresql postgres:17-alpine
-// VITEHUB_TEST_POSTGRES_URL=postgres://postgres:test@127.0.0.1:54329/postgres VITEHUB_TEST_POSTGRES_SOCKET_DIR=/tmp/pg-socket \
-//   vitest run test/migrate-on-start-postgres.test.ts
-// Each test creates its own database on that server and drops it after.
 import { execFile, spawn } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
@@ -30,7 +25,6 @@ import type { DatabaseNuxtIntegrationOptions, ResolvedDBViteConfig, ResolvedDriz
 const execFileAsync = promisify(execFile)
 const packageRoot = fileURLToPath(new URL("..", import.meta.url))
 const adminUrl = process.env.VITEHUB_TEST_POSTGRES_URL
-// A host folder with the server's Unix socket, for example `-v /tmp/pg-socket:/var/run/postgresql` on the container.
 const socketDir = process.env.VITEHUB_TEST_POSTGRES_SOCKET_DIR
 const cleanups: Array<() => Promise<unknown>> = []
 
@@ -43,12 +37,10 @@ const init = {
   tag: "20231114221320_init",
   when: 1_700_000_000_000,
 }
-// A slow statement keeps the first server in its transaction while the others start, so they must wait for the lock.
 const seed = { sql: "SELECT pg_sleep(0.5);\n--> statement-breakpoint\nINSERT INTO \"users\" (\"id\", \"name\") VALUES (7, 'Ada');", tag: "20231114221321_seed", when: 1_700_000_001_000 }
 const addEmail = { sql: "ALTER TABLE \"users\" ADD COLUMN \"email\" text;", tag: "20231114221322_add_email", when: 1_700_000_002_000 }
 const broken = { sql: "INSERT INTO \"missing_table\" VALUES (1);", tag: "20231114221323_broken", when: 1_700_000_003_000 }
 
-/** Creates an empty database on the test server and returns its URL. */
 async function createDatabase() {
   const admin = postgres(adminUrl!, { max: 1, onnotice: () => {} })
   const name = `vitehub_mos_${randomUUID().replaceAll("-", "").slice(0, 12)}`
@@ -88,7 +80,6 @@ async function createProject(migrations: Array<{ sql: string, tag: string, when:
 }
 
 async function writeMigrations(root: string, migrations: Array<{ sql: string, tag: string, when: number }>) {
-  // Drizzle Kit 1.0 writes `<YYYYMMDDHHmmss>_<name>/migration.sql`. The folder time is the `when` of each fixture.
   const dir = join(root, "server/databases/default/migrations")
   await rm(dir, { force: true, recursive: true })
   for (const migration of migrations) {
@@ -98,7 +89,6 @@ async function writeMigrations(root: string, migrations: Array<{ sql: string, ta
   return dir
 }
 
-/** Runs the Nuxt module for a production Node build and bundles a server whose entry imports Nitro's plugins first, then runs `before`. */
 async function buildNodeServer(root: string, options: DatabaseNuxtIntegrationOptions, before: string[] = []) {
   const hooks: Array<(config: Record<string, unknown>) => Promise<void> | void> = []
   await hubDatabase(options)(undefined, {
@@ -109,7 +99,6 @@ async function buildNodeServer(root: string, options: DatabaseNuxtIntegrationOpt
   })
   const config: Record<string, unknown> & { alias: Record<string, string>, plugins?: string[] } = { alias: {} }
   for (const hook of hooks) await hook(config)
-  // Nitro runs modules after it resolves the preset.
   const { entry: nitroEntry } = await loadOptions({ compatibilityDate: "2026-10-01", preset: "node-server", rootDir: packageRoot })
   const nitroOptions: { entry?: string, plugins?: string[], preset: string } = { entry: nitroEntry, plugins: config.plugins, preset: "node-server" }
   for (const module of Array.isArray(config.modules) ? config.modules : []) {
@@ -144,7 +133,6 @@ async function buildNodeServer(root: string, options: DatabaseNuxtIntegrationOpt
   return {
     config,
     start: (url: string) => execFileAsync(process.execPath, [output], { cwd: root, env: { ...process.env, MIGRATE_TEST_DATABASE_URL: url } }),
-    /** Starts the server and resolves when its output contains `text`. */
     startUntil: (url: string, text: string) => {
       const child = spawn(process.execPath, [output], { cwd: root, env: { ...process.env, MIGRATE_TEST_DATABASE_URL: url } })
       let stdout = ""
@@ -156,7 +144,6 @@ async function buildNodeServer(root: string, options: DatabaseNuxtIntegrationOpt
           stdout += chunk.toString()
           if (stdout.includes(text)) resolve()
         })
-        // A server that exits before it prints `text` fails the test with its output.
         child.on("close", code => reject(new Error(`The server exited with code ${code} before it printed "${text}".\n${stdout}${stderr}`)))
       })
       return { exited, seen }
@@ -164,7 +151,6 @@ async function buildNodeServer(root: string, options: DatabaseNuxtIntegrationOpt
   }
 }
 
-/** Takes the migration lock in a transaction of its own. Resolves when the lock is held; cleanup releases it. */
 async function holdLock(sql: postgres.Sql) {
   let release!: () => void
   const released = new Promise<void>(resolve => release = resolve)
@@ -186,17 +172,14 @@ async function holdLock(sql: postgres.Sql) {
   } }
 }
 
-/** Drizzle 1.0's ledger rows. `applied_at` is a time, so only whether it is set is compared. */
 async function readLedger(sql: postgres.Sql, schema = "drizzle") {
   return await sql<Array<{ applied: boolean, created_at: string, hash: string, id: number, name: string | null }>>`select id, hash, created_at, name, applied_at is not null as applied from ${sql(schema)}.__drizzle_migrations order by id`
 }
 
-/** The columns of the ledger table, to compare the table that ViteHub creates or upgrades with Drizzle's. */
 async function readLedgerColumns(sql: postgres.Sql) {
   return await sql`select column_name, data_type, column_default, is_nullable from information_schema.columns where table_schema = 'drizzle' and table_name = '__drizzle_migrations' order by ordinal_position`
 }
 
-/** Writes the ledger that Drizzle Kit 0.x left after it applied `init`: no `name` column, the journal time in milliseconds. */
 async function writeDrizzleKit0xLedger(sql: postgres.Sql) {
   await sql.unsafe(init.sql.replaceAll("--> statement-breakpoint", ""))
   await sql.unsafe("CREATE SCHEMA \"drizzle\"")
@@ -223,7 +206,6 @@ describe.skipIf(!adminUrl)("ensureMigrations on Postgres", () => {
     const lines = runs.flatMap(run => run.stdout.trim().split("\n"))
     expect(lines.filter(line => line.includes("applied 20231114221320_init"))).toEqual(['[vitehub] Database "default": applied 20231114221320_init.'])
     expect(lines.filter(line => line.includes("applied 20231114221321_seed"))).toEqual(['[vitehub] Database "default": applied 20231114221321_seed.'])
-    // The seed sleeps under the lock, so the other processes wait for it.
     expect(lines.filter(line => line.includes("Waiting for it to finish")).length).toBeGreaterThan(0)
     for (const run of runs) expect(run.stdout.trim().split("\n").at(-1)).toBe(JSON.stringify([{ id: 7, name: "Ada" }]))
     expect((await readLedger(connect(url))).map(row => row.name)).toEqual([init.tag, seed.tag])
@@ -246,7 +228,6 @@ describe.skipIf(!adminUrl)("ensureMigrations on Postgres", () => {
     await sql`create table gate (id integer)`
     await Promise.all([ensureDatabaseMigrations(context, ["pgRetry"]), ensureDatabaseMigrations(context)])
     await ensureDatabaseMigrations(context, ["pgRetry"])
-    // The failed run and one new run: the later calls share the second.
     expect(loads).toBe(2)
     expect(await sql`select count(*)::int as count from gate`).toEqual([{ count: 1 }])
     expect((await readLedger(sql)).map(row => row.name)).toEqual([gated.name])
@@ -261,7 +242,6 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
     const initial = entry("init", ["CREATE TABLE users (id integer PRIMARY KEY, name text)", "INSERT INTO users VALUES (1, 'Ada')"])
     await migratePostgres([{ client: sql, database: { migrations: [initial], name: "default" } }], { log: () => {} })
     const pending = entry("add_email", ["CREATE TABLE pending (id integer)", "ALTER TABLE users ADD COLUMN email text"])
-    // Keep an old instance's transaction open while a new instance starts its migration.
     const oldInstance = await sql.reserve()
     await oldInstance`begin`
     await oldInstance`select * from users`
@@ -270,7 +250,6 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
     try {
       await expect(migratePostgres([{ client: migrating, database: { migrations: [initial, pending], name: "default" } }], { log: () => {} }))
         .rejects.toMatchObject({ cause: { code: "55P03" }, code: "DATABASE_MIGRATION_FAILED", why: expect.stringContaining("lock timeout") })
-      // This read can finish while the old transaction remains open: the queued ALTER is gone.
       expect(await sql`select name from users where id = 1`).toEqual([{ name: "Ada" }])
       expect(await sql`select to_regclass('pending')::text as name`).toEqual([{ name: null }])
       expect((await readLedger(sql)).map(row => row.name)).toEqual(["init"])
@@ -286,7 +265,6 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
   it("applies each migration once when four servers start together, in Drizzle's ledger", { timeout: 120_000 }, async () => {
     const { migrationsDir, root } = await createProject([init, seed])
     const url = await createDatabase()
-    // Postgres on Node migrates on start without the option.
     const server = await buildNodeServer(root, {})
     expect(server.config.plugins).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs"), join(packageRoot, "src/runtime/postgres-shutdown.js")])
 
@@ -294,7 +272,6 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
     const lines = runs.flatMap(run => run.stdout.trim().split("\n"))
     expect(lines.filter(line => line.includes("applied 20231114221320_init"))).toEqual(['[vitehub] Database "default": applied 20231114221320_init.'])
     expect(lines.filter(line => line.includes("applied 20231114221321_seed"))).toEqual(['[vitehub] Database "default": applied 20231114221321_seed.'])
-    // The seed sleeps in the transaction, so the other servers find the lock taken and wait for it.
     expect(lines.filter(line => line.includes("Waiting for it to finish")).length).toBeGreaterThan(0)
     for (const run of runs) expect(run.stdout.trim().split("\n").at(-1)).toBe(JSON.stringify([{ id: 7, name: "Ada" }]))
 
@@ -302,16 +279,13 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
     const ledger = await readLedger(sql)
     expect(ledger.map(row => [Number(row.created_at), row.name, row.applied])).toEqual([[init.when, init.tag, true], [seed.when, seed.tag, true]])
 
-    // drizzle-orm 1.0's own migrator writes the same table and rows on a second empty database.
     const reference = connect(await createDatabase())
     await migrate(drizzle({ client: reference }), { migrationsFolder: migrationsDir })
     expect(await readLedger(reference)).toEqual(ledger)
     expect(await readLedgerColumns(reference)).toEqual(await readLedgerColumns(sql))
-    // And it finds nothing to apply on the database that the servers migrated.
     await migrate(drizzle({ client: sql }), { migrationsFolder: migrationsDir })
     expect(await readLedger(sql)).toEqual(ledger)
 
-    // A second boot applies nothing, and the seed row is not inserted twice.
     expect((await server.start(url)).stdout.trim()).toBe(JSON.stringify([{ id: 7, name: "Ada" }]))
     const [error, plan] = await readMigrationPlan(postgresDatabase(url, migrationsDir), { env: {}, projectRoot: root })
     expect(error).toBeUndefined()
@@ -346,7 +320,6 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
       code: 1,
       stderr: expect.stringMatching(/DATABASE_MIGRATION_FAILED[\s\S]*20231114221323_broken[\s\S]*missing_table/),
     })
-    // The seed and the new column ran before the broken migration in the same transaction, so none of them stays.
     expect((await readLedger(sql)).map(row => Number(row.created_at))).toEqual([init.when])
     expect(await sql`select count(*)::int as count from users`).toEqual([{ count: 0 }])
     expect(await sql`select column_name from information_schema.columns where table_name = 'users' and column_name = 'email'`).toEqual([])
@@ -379,11 +352,9 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
     const sql = connect(url)
     const server = await buildNodeServer(root, {})
 
-    // Hold the lock like a running `vitehub db migrate` would.
     const holder = await holdLock(sql)
     const booting = server.startUntil(url, "Waiting for it to finish")
     await booting.seen
-    // The DDL timeout must not limit the advisory wait for another migrator.
     await sql`select pg_sleep(5.5)`
     expect(await sql`select to_regclass('drizzle.__drizzle_migrations')::text as name`).toEqual([{ name: null }])
     await holder.release()
@@ -391,7 +362,6 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
     expect(code).toBe(0)
     expect(stdout).toContain('[vitehub] Database "default": applied 20231114221321_seed.')
 
-    // `vitehub db migrate` takes the same lock: it waits for a server that migrates, then finds nothing pending.
     await writeMigrations(root, [init, seed, addEmail])
     const contributor = createDbCliContributor(undefined, () => ({
       databaseNames: ["default"],
@@ -405,7 +375,6 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
     const otherHolder = await holdLock(sql)
     const running = command.run([], { env: process.env, rootDir: root, spawn: () => Promise.reject(new Error("drizzle-kit must not run")), stderr: { write: stderrWrite }, stdout: { write: stdoutWrite } } as never)
     await vi.waitFor(() => expect(stdoutWrite.mock.calls.map(([chunk]) => String(chunk)).join("")).toContain("Waiting for it to finish"), { interval: 50, timeout: 20_000 })
-    // The CLI applies nothing while another process holds the lock.
     expect((await readLedger(sql)).map(row => Number(row.created_at))).toEqual([init.when, seed.when])
     await otherHolder.release()
     const exitCode = await running
@@ -426,7 +395,6 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
     const dropLegacy = { sql: "SELECT pg_sleep(4);\n--> statement-breakpoint\nDROP TABLE \"legacy\";", tag: "20231114221321_drop_legacy", when: seed.when }
     const migrationsDir = await writeMigrations(root, [init, dropLegacy])
     const server = await buildNodeServer(root, {})
-    // The CLI holds the lock while it applies the drop. The server must read the ledger after that commit.
     const contributor = createDbCliContributor(undefined, () => ({
       databaseNames: ["default"],
       databases: { default: postgresDatabase(url, migrationsDir) },
@@ -449,7 +417,6 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
 
   it("migrates two Definitions on one database together, including an older migration of the second", { timeout: 60_000 }, async () => {
     const url = await createDatabase()
-    // Two URL spellings of one database, on separate connections.
     const other = new URL(url)
     other.hostname = other.hostname === "127.0.0.1" ? "localhost" : "127.0.0.1"
     const first = connect(url)
@@ -470,7 +437,6 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
       '[vitehub] Database "first": applied a1.',
     ])
 
-    // A new migration of "second" that is older than the newest row. The ledger keys migrations by name, so it applies.
     const b1 = entry("b1", 2_500, "CREATE TABLE b1 (id int)")
     log.length = 0
     await migratePostgres([
@@ -494,7 +460,6 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
     await migrate(drizzle({ client: reference }), { migrationsFolder: migrationsDir })
 
     const ledger = await readLedger(sql)
-    // The upgrade names the 0.x row and clears its `applied_at`; the new row gets the default time.
     expect(ledger.map(row => [row.name, row.applied])).toEqual([[init.tag, false], [seed.tag, true]])
     expect(await readLedger(reference)).toEqual(ledger)
     expect(await readLedgerColumns(reference)).toEqual(await readLedgerColumns(sql))
@@ -505,7 +470,6 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
     const tcp = connect(url)
     const socket = postgres({ database: new URL(url).pathname.slice(1), onnotice: () => {}, path: join(socketDir!, ".s.PGSQL.5432"), username: "postgres" })
     cleanups.push(() => socket.end())
-    // Over the socket, the server reports no address and no port.
     expect(await socket`select inet_server_addr() as address, inet_server_port() as port`).toEqual([{ address: null, port: null }])
     expect(await tcp`select inet_server_addr() is not null as tcp`).toEqual([{ tcp: true }])
     const entry = (name: string, when: number, statement: string) => ({ dataLoss: [], hash: `hash-${name}`, name, statements: [statement], when })
@@ -588,7 +552,6 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
   })
 
   it("groups sessions with different TimeZone values as one database, and does not wait for its own lock", { timeout: 30_000 }, async () => {
-    // A plain role that owns the test database, so it can create the ledger and tables, but cannot call pg_control_system().
     const admin = connect(adminUrl!)
     const role = `vitehub_plain_${randomUUID().replaceAll("-", "").slice(0, 8)}`
     await admin.unsafe(`create role ${role} login password 'plain'`)
@@ -605,7 +568,6 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
     const utc = postgres(plainUrl.href, { connection: { TimeZone: "UTC" }, onnotice: () => {} })
     const newYork = postgres(plainUrl.href, { connection: { TimeZone: "America/New_York" }, onnotice: () => {} })
     cleanups.push(() => utc.end(), () => newYork.end())
-    // The sessions read the server start time differently; neither can read the system identifier.
     const [utcStart] = await utc`select pg_postmaster_start_time()::text as started`
     const [newYorkStart] = await newYork`select pg_postmaster_start_time()::text as started`
     expect(utcStart?.started).not.toBe(newYorkStart?.started)
@@ -1386,7 +1348,6 @@ describe.skipIf(!adminUrl)("-- vitehub:no-transaction migrations on Postgres", (
     const waiting = migratePostgres([{ client: connect(url), database: { migrations: [entry(init.tag, init.when, ["CREATE TABLE \"users\" (\"id\" integer)"])], name: "default" } }], { log: message => log.push(message) })
     await vi.waitFor(() => expect(log).toContain('[vitehub] Database "default": another process is applying migrations. Waiting for it to finish.'), { interval: 50, timeout: 10_000 })
 
-    // A waiter that blocks in a transaction makes the index build wait for it, and Postgres ends one of them with 40P01.
     await holder`create index concurrently items_id on items (id)`
     await holder`select pg_advisory_unlock(hashtext(${postgresMigrationLock}))`
     await expect(waiting).resolves.toEqual([init.tag])
@@ -1418,7 +1379,6 @@ describe.skipIf(!adminUrl)("-- vitehub:no-transaction migrations on Postgres", (
     expect(await readLedger(sql)).toEqual([])
     expect(await advisoryLocks(sql)).toEqual([{ count: 0 }])
 
-    // `IF NOT EXISTS` skips the invalid index, so the file must stay pending until it is dropped.
     await sql`delete from users where id = 2`
     const retried = run()
     await expect(retried).rejects.toMatchObject({ code: "DATABASE_MIGRATION_PARTLY_APPLIED", why: expect.stringMatching(/statement 2 failed: The index "public\.users_email" is invalid[\s\S]*Invalid indexes:\n {2}- public\.users_email$/) })

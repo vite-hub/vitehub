@@ -22,7 +22,6 @@ function post(body: unknown, headers: Record<string, string> = { origin, "sec-fe
     headers: { "content-type": "application/json", ...headers },
     body: typeof body === "string" ? body : JSON.stringify(body),
   })
-  // Evlog's Nitro plugin puts the request logger here.
   if (log) Object.assign(request, { context: { log: { set: vi.fn(), warn: vi.fn(), error: vi.fn(), ...log } } })
   return request
 }
@@ -168,7 +167,6 @@ describe("browser error ingest", () => {
     expect(request.headers.get("content-length")).toBeNull()
     expect((await createBrowserErrorsHandler().fetch(request)).status).toBe(413)
     expect(cancelled).toBe(true)
-    // Five 4 KiB chunks pass the limit; the stream may pull one more ahead.
     expect(pulled).toBeLessThanOrEqual(6)
   })
 
@@ -227,7 +225,6 @@ describe("browser error reporter", () => {
     const { listeners, fetch } = runReporter()
     listeners.get("error")!({ error: new TypeError("x is undefined") })
     listeners.get("error")!({ error: new TypeError("x is undefined") })
-    // A failed image load has no error object.
     listeners.get("error")!({})
     listeners.get("unhandledrejection")!({ reason: Object.assign(new Error("aborted"), { name: "AbortError" }) })
     for (let index = 0; index < 20; index++) listeners.get("unhandledrejection")!({ reason: `failure ${index}` })

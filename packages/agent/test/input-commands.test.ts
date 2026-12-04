@@ -22,7 +22,6 @@ describe("inputCommands", () => {
       trigger: "/",
     })
     expect(() => inputCommands({ debug: false })).toThrow("inputCommands({ commands }) requires a command map")
-    // SAFETY: The test sends an invalid value through the public runtime boundary.
     expect(() => inputCommands({ debug: "yes" as never })).toThrow(expect.objectContaining({ code: "AGENT_R1034" }))
   })
 
@@ -579,8 +578,6 @@ describe("inputCommands", () => {
     expect(calls).toBe(4_095)
   })
 
-  // This regression executes the full million-command budget. It takes seconds
-  // when each step stays small, so the timeout also catches quadratic growth.
   it("caps cumulative work for numeric fan-out", async () => {
     const { inputCommands } = await import("../src/capabilities.ts")
     const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
@@ -710,7 +707,6 @@ describe("inputCommands", () => {
         commands: {
           debug: {
             async call({ context }) {
-              // SAFETY: This test registers diagnostics in the runtime Capability map below.
               expect((context as typeof context & { diagnostics: typeof diagnosticsRuntime }).diagnostics).toBe(diagnosticsRuntime)
               expect(context.invocation.id).toBe(await agentInvocationId(runId, "support"))
               return context.reply("https://chat.example/_vitehub/invocations/previous")
@@ -895,8 +891,6 @@ describe("inputCommands", () => {
       },
     })
 
-    // Each removed leaf used to leave its separator, so 4,095 calls grew the
-    // prompt to about 2,000 characters and made every later step slower.
     const resolved = await resolveAgentCapabilities({ capabilities: [capability] }, runtime(), { prompt: "/same 11" })
     expect(resolved.input.prompt).toBe("/same 0")
     expect(longest).toBeLessThanOrEqual(100)

@@ -17,12 +17,10 @@ afterEach(() => {
   globalThis.fetch = originalFetch
 })
 
-/** Fakes the Telegram Bot API and records each sent message body. */
 function fakeTelegramApi() {
   const sent: Array<Record<string, unknown>> = []
   const chat = { id: nextChatId++, type: "private" }
   let nextBotMessageId = 500
-  // SAFETY: afterEach restores the original fetch; the fake answers only the Bot API calls these tests make.
   globalThis.fetch = vi.fn(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const url = String(input)
     if (url.includes("/getMe")) return Response.json({ ok: true, result: { first_name: "ViteHub", id: 7, is_bot: true, username: "vitehub_test_bot" } })
@@ -42,7 +40,6 @@ function fakeTelegramApi() {
 
 async function sendTelegramMessage(agent: ReturnType<typeof defineAgent>, chat: { id: number, type: string }, messageId: number) {
   const tasks: Array<Promise<unknown>> = []
-  // SAFETY: This synthetic route call omits host-only context that Telegram webhook handling does not read.
   const response = await createChannelWebhookRouteHandler(agent as never)(
     new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
       body: JSON.stringify({
@@ -91,7 +88,6 @@ describe("Telegram native replies", () => {
       reply_parameters: { allow_sending_without_reply: true, message_id: 8_101 },
       rich_message: { markdown: "Saved." },
     }])
-    // Delivery custody records the reply like a posted message.
     expect(outbound).toContainEqual(expect.objectContaining({ messageId: `${chat.id}:500`, type: "outbound.completed" }))
   })
 
@@ -102,7 +98,6 @@ describe("Telegram native replies", () => {
         telegram: telegram({
           adapter: () => {
             const adapter = createTelegramAdapter({ allowedUserIds: [123], allowUnverifiedWebhooks: true, botToken: "test-token", mode: "webhook" })
-            // Simulates a Chat SDK adapter without native replies.
             Reflect.set(adapter, "reply", undefined)
             return adapter
           },

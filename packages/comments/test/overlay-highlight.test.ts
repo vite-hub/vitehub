@@ -3,12 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { api } from "../src/overlay/api.ts"
 import { captureMarked } from "../src/overlay/marker.ts"
-import { pageTools, press, serveComments, startOverlay, tool, type } from "./overlay-harness.ts"
+import { commentsButton, menuItem, pageTools, press, serveComments, startOverlay, tool, type } from "./overlay-harness.ts"
 
 vi.mock("@vite-hub/realtime/client", () => ({
   connectRealtimeRoom: vi.fn(() => ({ states: () => new Map(), people: () => [], onUpdate: vi.fn(), onChange: vi.fn(), onNotice: vi.fn(), notify: vi.fn(), setLocal: vi.fn(), destroy: vi.fn() })),
 }))
-// Happy DOM draws no pixels, so the screenshot is a stand-in. The browser test takes a real one.
 vi.mock("../src/overlay/marker.ts", async importOriginal => ({
   ...await importOriginal<typeof import("../src/overlay/marker.ts")>(),
   captureMarked: vi.fn(async () => new Blob(["webp bytes"], { type: "image/webp" })),
@@ -58,15 +57,14 @@ function stroke(points: Array<[number, number]>) {
 }
 
 describe("Highlight in the Comments segment", () => {
-  it("shows Highlight inline when it is the only tool, in both modes", async () => {
+  it("has Highlight in the pill's menu and not on the bar, in both modes", async () => {
     const { bar } = await site()
-    expect(tool(bar, "Highlight")!.closest("#vitehub-comments-more")).toBeNull()
-    expect(bar.shadowRoot!.querySelector("[data-action=more-tools]")).toBeNull()
+    expect(menuItem(bar, "Highlight")!.textContent).toBe("HighlightB")
+    expect(bar.shadowRoot!.querySelector('button[title^="Highlight"]')).toBeNull()
     press(document.body, "c")
-    await vi.waitFor(() => expect(tool(bar, "All comments on this page")).not.toBeNull())
-    expect(tool(bar, "Comment on the whole page")).toBeNull()
-    expect(tool(bar, "Highlight")!.closest("#vitehub-comments-more")).toBeNull()
-    expect(bar.shadowRoot!.querySelector("[data-action=more-tools]")).toBeNull()
+    await vi.waitFor(() => expect(commentsButton(bar)!.getAttribute("aria-pressed")).toBe("true"))
+    expect(menuItem(bar, "Highlight")).not.toBeNull()
+    expect(bar.shadowRoot!.querySelector('button[title^="Highlight"]')).toBeNull()
   })
 
   it("cancels Highlight on navigation and waits for permission on the new page", async () => {
@@ -123,7 +121,6 @@ describe("Highlight in the Comments segment", () => {
     button(bar, "Done")!.click()
     await vi.waitFor(() => expect(commentBox(shadow)).not.toBeNull())
     expect(vi.mocked(captureMarked).mock.calls[0]![0]).toEqual([{ tip: "marker", color: "#ec4899", points: [[20, 20], [70, 22], [120, 24]] }])
-    // The strokes stay on the page, where they were drawn, while the comment is written. The toolbar is back.
     expect(layer()!.hasAttribute("data-frozen")).toBe(true)
     expect(tool(bar, "Highlight")).not.toBeNull()
 
@@ -209,7 +206,6 @@ describe("Highlight in the Comments segment", () => {
     const space = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })
     document.body.dispatchEvent(space)
     expect(space.defaultPrevented).toBe(true)
-    // C does nothing while highlighting.
     press(document.body, "c")
     expect(document.documentElement.classList.contains("vitehub-comment-mode")).toBe(false)
 
@@ -237,7 +233,6 @@ describe("Highlight in the Comments segment", () => {
 
     button(bar, "Arrow")!.click()
     button(bar, "Green ink")!.click()
-    // An arrow this short is a slip and goes.
     stroke([[300, 300], [304, 302]])
     stroke([[20, 80], [80, 100], [140, 140]])
     expect(layer()!.querySelectorAll("path.arrow")).toHaveLength(1)
@@ -249,21 +244,17 @@ describe("Highlight in the Comments segment", () => {
     const input = layer()!.querySelector<HTMLInputElement>('input[aria-label="Label"]')!
     expect(input).not.toBeNull()
     await type(input, "Too big")
-    // A color picked while the label is typed goes to that label.
     button(bar, "Amber ink")!.click()
-    // Enter puts the label down; it does not finish the Marker, and the page does not see it.
     const seen = vi.fn()
     document.addEventListener("keydown", seen)
     press(input, "Enter")
     document.removeEventListener("keydown", seen)
     expect(seen).not.toHaveBeenCalled()
     expect(layer()!.querySelector("input")).toBeNull()
-    // Amber is light, so the words are dark.
     expect(layer()!.querySelector(".label rect")?.getAttribute("fill")).toBe("#f59e0b")
     expect(layer()!.querySelector(".label text")?.getAttribute("fill")).toBe("#0a0a0a")
     expect(layer()!.querySelector(".label text")?.textContent).toBe("Too big")
 
-    // B with another tip in hand takes the marker, and does not turn Highlight off.
     press(document.body, "b")
     await vi.waitFor(() => expect(button(bar, "Marker")?.getAttribute("aria-pressed")).toBe("true"))
     expect(layer()).not.toBeNull()
@@ -288,7 +279,6 @@ describe("Highlight in the Comments segment", () => {
     press(layer()!.querySelector("input")!, "Escape")
     await vi.waitFor(() => expect(button(bar, "Done")?.disabled).toBe(false))
 
-    // A click on the label edits it; emptied, it goes.
     stroke([[210, 100]])
     const input = layer()!.querySelector<HTMLInputElement>("input")!
     expect(input.value).toBe("Wrong")
@@ -300,7 +290,6 @@ describe("Highlight in the Comments segment", () => {
     stroke([[200, 100]])
     await type(layer()!.querySelector<HTMLInputElement>("input")!, "Move me")
     press(layer()!.querySelector("input")!, "Enter")
-    // A drag on the label moves it.
     stroke([[210, 100], [260, 150]])
     press(document.body, "p")
     stroke([[20, 20], [60, 20]])

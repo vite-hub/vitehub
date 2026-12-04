@@ -54,7 +54,6 @@ interface NitroConfig {
   publicAssets?: Array<{ baseURL?: string, dir: string }>
 }
 
-/** Only the host fields used here: Nuxt and @nuxt/kit can load different compatible schema versions. */
 interface RunnableNuxt {
   options: { rootDir: string, srcDir: string, dev: boolean, app: { baseURL: string }, routeRules?: Record<string, unknown> }
   hook: (name: "app:templates", callback: () => Promise<void> | undefined) => unknown
@@ -68,7 +67,6 @@ export interface RunnableDocsContent {
   read: (path: string) => string | undefined
 }
 
-/** Where Nitro serves the snapshot parts, under the app base. */
 const baseURL = "/_tutorials"
 
 /**
@@ -109,7 +107,6 @@ export async function setupDocsRunnable(options: DocsRunnableOptions, input: { n
 
   nuxt.options.routeRules = {
     ...nuxt.options.routeRules,
-    // A content hash names each part, so a part never changes.
     [`${baseURL}/snapshots/**`]: { headers: { "cache-control": "public, max-age=31536000, immutable" } },
   }
 
@@ -117,7 +114,6 @@ export async function setupDocsRunnable(options: DocsRunnableOptions, input: { n
   const buildTemplates = () => buildPlaygroundTemplates({ fixturesDir, versions, tutorials: lessons, examples })
   const tutorials = await build()
   const templates = await buildTemplates()
-  // Not in buildDir: Nuxt empties it after modules set up, before Nitro copies public assets.
   const assetsDir = resolve(rootDir, "node_modules/.cache/runnable-tutorials")
   await mkdir(assetsDir, { recursive: true })
 
@@ -127,10 +123,7 @@ export async function setupDocsRunnable(options: DocsRunnableOptions, input: { n
   if (!snapshots && sources.length > 0 && nuxt.options.dev && process.env.TUTORIAL_SNAPSHOTS !== "1" && process.env.TUTORIAL_SNAPSHOTS !== "0") {
     console.info("[docs] No snapshots of the runnable lessons for the current dependencies, so the workspace runs npm install. Start with TUTORIAL_SNAPSHOTS=1 to build them.")
   }
-  // `nuxi prepare` calls `app:templates` too, and it runs on every install and test.
   const buildSnapshots = sources.length > 0 && !Reflect.get(nuxt.options, "_prepare") && (process.env.TUTORIAL_SNAPSHOTS ?? (nuxt.options.dev ? "0" : "1")) === "1"
-  // `app:templates` runs before Nuxt reads the templates, and `nuxi preview` does not call it. A later hook does not
-  // work: outside dev, `updateTemplates()` does not write the templates again. Dev calls this hook on each change, so build once.
   let built: Promise<void> | undefined
   nuxt.hook("app:templates", () => {
     if (!buildSnapshots) return
@@ -145,8 +138,6 @@ export async function setupDocsRunnable(options: DocsRunnableOptions, input: { n
     return built
   })
 
-  // The browser fetches the parts from the app, so their URLs start with the app base. `basename` also reads the
-  // `snapshots.json` of older builds, which stored root URLs.
   const partsBase = `${nuxt.options.app.baseURL.replace(/\/+$/, "")}${baseURL}/snapshots/`
   const served = (snapshot: TutorialSnapshot | undefined) => snapshot && { ...snapshot, parts: snapshot.parts.map(part => `${partsBase}${basename(part)}`) }
   const snapshotOf = (slug: string, all: TutorialSnapshots | undefined) => served(all && Object.hasOwn(all, slug) ? all[slug] : undefined)
@@ -196,7 +187,6 @@ export async function setupDocsRunnable(options: DocsRunnableOptions, input: { n
       return `export const learnFacts = ${JSON.stringify(facts)}\n`
     },
   })
-  // The path of this package's module, not its name: an app on `vite-hub/docs/nuxt` does not list `@vite-hub/docs`.
   const types = JSON.stringify(ownModule(import.meta.url, "runnable"))
   addTypeTemplate({
     filename: "types/runnable-tutorials.d.ts",

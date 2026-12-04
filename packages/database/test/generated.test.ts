@@ -25,7 +25,6 @@ async function createProject() {
   tempDirs.push(rootDir)
   await mkdir(join(rootDir, "server/databases"), { recursive: true })
   await writeFile(join(rootDir, "package.json"), '{ "type": "module" }\n')
-  // Kit 1.0 reads the nearest tsconfig and warns about the `paths` of this package's tsconfig.
   await writeFile(join(rootDir, "tsconfig.json"), "{}\n")
   return rootDir
 }
@@ -49,13 +48,11 @@ async function runKit(rootDir: string, configFile: string, command = "generate",
     env: { ...process.env, ...env },
     timeout: 15_000,
   })
-  // Kit can report schema import errors and still exit successfully.
   expect(result.stderr).toBe("")
   return result.stdout
 }
 
 describe("generated Drizzle Kit credentials", { timeout: 45_000 }, () => {
-  // On Node.js 22, any module.registerHooks load hook stops Kit from loading the TypeScript config: "request for ... is not in cache".
   it.skipIf(nodeMajor < 24).each(["process.env.VITEHUB_TEST_DATABASE_URL", "'libsql://test.invalid'"])("forwards runtime auth tokens to the real Kit libSQL connection with URL %s", async (url) => {
     const rootDir = await createProject()
     const config = await writeDefinition(rootDir, [

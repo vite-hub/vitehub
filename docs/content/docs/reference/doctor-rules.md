@@ -192,7 +192,7 @@ It follows imports from `vite-hub/*` and `@vite-hub/*`, local aliases, and Nuxt 
 - returns from a route handler, so the client gets the tuple with status 200. A route handler is a function passed to `defineEventHandler()`, or the default export of a file under `api/`, `routes/`, or `middleware/` in `server/` or the Nuxt `serverDir` of the app and its layers
 
 ```ts [server/api/settings.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { kv } from 'vite-hub/kv'
 
 export default defineEventHandler(async () => {
@@ -203,7 +203,7 @@ export default defineEventHandler(async () => {
 ```
 
 ```ts [server/api/settings.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { kv } from 'vite-hub/kv'
 
 export default defineEventHandler(async () => {
@@ -271,7 +271,7 @@ export default defineConfig({
 ```
 
 ```ts [server/api/issues.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useServerEnv } from 'vite-hub/env'
 
 export default defineEventHandler(async (event) => {
@@ -284,7 +284,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/issues.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useServerEnv } from 'vite-hub/env'
 
 export default defineEventHandler(async (event) => {
@@ -359,7 +359,7 @@ It accepts literals for other keys, such as `logLevel: 'info'`, and runtime read
 The rule reports a guard used as a statement or condition without `await`. It reports `deriveSecret()` and `loadServerEnv()` in a string, a comparison, an object value, a destructuring pattern, or a property read, also through a variable that holds the promise. Returning the promise or passing it to `Promise.all()` or `.then()` is fine.
 
 ```ts [server/api/upload.post.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { requireRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
@@ -369,7 +369,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/upload.post.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { requireRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
@@ -416,7 +416,7 @@ export default defineConfig({
 ```
 
 ```ts [server/api/crm.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useServerEnv } from 'vite-hub/env'
 
 export default defineEventHandler((event) => {
@@ -427,7 +427,7 @@ export default defineEventHandler((event) => {
 ```
 
 ```ts [server/api/crm.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { loadServerEnv } from 'vite-hub/env'
 
 export default defineEventHandler(async (event) => {
@@ -446,7 +446,7 @@ export default defineEventHandler(async (event) => {
 `checkRateLimit()` uses a token and returns an `[error, decision]` Result. The `consume()` method of a limiter from `createRateLimiter()` returns a decision object. They do not stop the request. A Result and a decision object are always truthy, so `if (await checkRateLimit(...))` never sees a reached limit. A Result that the code ignores lets the operation run.
 
 ```ts [server/api/og.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { checkRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
@@ -456,7 +456,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/og.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { checkRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
@@ -477,7 +477,7 @@ Use `requireRateLimit()` when the request must fail with status 429. Read [Rate 
 The rule reports `memoryRateLimitDriver()` from `vite-hub/rate-limit/drivers/memory` inside a route handler (see [VHUB0003](#vhub0003)). It skips a driver that the handler assigns to a name outside the handler, as in `limiter ??= createRateLimiter(...)`, and test files.
 
 ```ts [server/api/search.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { createRateLimiter } from 'vite-hub/rate-limit'
 import { memoryRateLimitDriver } from 'vite-hub/rate-limit/drivers/memory'
 
@@ -489,7 +489,7 @@ export default defineEventHandler(async () => {
 ```
 
 ```ts [server/api/search.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { createRateLimiter } from 'vite-hub/rate-limit'
 import { memoryRateLimitDriver } from 'vite-hub/rate-limit/drivers/memory'
 
@@ -541,7 +541,7 @@ export default defineConnection({
 ```
 
 ```ts [server/api/labels.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useConnection } from 'vite-hub/connections'
 
 // Invalid
@@ -549,7 +549,7 @@ export default defineEventHandler(() => useConnection('google', { actor: 'agent:
 ```
 
 ```ts [server/api/labels.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useConnection } from 'vite-hub/connections'
 
 // Valid
@@ -714,7 +714,7 @@ await sendQueue('warmup', {})
 ```
 
 ```ts [server/api/warmup.post.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { sendQueue } from 'vite-hub/queue'
 
 // Valid
@@ -797,7 +797,7 @@ export default defineSchedule({ cron: '0 8 * * 1', handler })
 `runSchedule(name)` from `vite-hub/schedule` runs Static Schedule Definitions. A Static Schedule with `manual: false` throws `SCHEDULE_MANUAL_RUN_DISABLED`.
 
 ```ts [server/api/report.post.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { runSchedule } from 'vite-hub/schedule'
 
 // Invalid: server/schedules/report.ts sets manual: false.
@@ -989,19 +989,13 @@ Plugins that add Database tables, such as `hubDatabase()`, can stay in `vite.plu
 
 **Use ViteHub options that take effect.** Rule `vitehub/valid-vitehub-options`.
 
-The `vitehub()` options in `vite.config.ts`, or the `vitehub` key and inline `vite-hub/nuxt` options in `nuxt.config.ts`, have a value that ViteHub ignores or later rejects:
+The `vitehub()` options in `vite.config.ts`, or the `vitehub` key and inline `vite-hub/nuxt` options in `nuxt.config.ts`, have a key that ViteHub does not read:
 
-- `preset` was renamed to `host`.
-- `sandbox` was renamed to `sandboxTask`.
-- `devtools` was removed with the browser DevTools.
-- `observability.logs` moved to the top-level `logs` key.
-- `contentImportBase` was removed.
-
-A build that sets `preset`, `sandbox`, `devtools`, `observability.logs`, or `contentImportBase` fails with `VITE_HUB_B0024`, and the message names the fix. Without it, a renamed `preset` would build for the host ViteHub detects, which is Node when it finds none.
 - A top-level key is not a ViteHub option, such as `rate-limit` or `kvv`. The build fails with `VITE_HUB_UNKNOWN_OPTION`, and the fix names the closest option, such as `rateLimit` or `kv`. Without it, the feature would stay off with no message.
+- A key inside `logs`, `observability`, or `cloudflare` is not a ViteHub option. The build fails with `VITE_HUB_UNKNOWN_OPTION` and names the full key, such as `logs.evlog`.
 - In Vite, a top-level `env` key, or a top-level feature key such as `kv` or `blob`, does nothing. Only `vitehub()` reads feature options.
 
-The [`vitehub-options` codemod](/docs/codemods/upgrade-vitehub#vitehub-options) moves `logs`, Env declarations, and top-level feature keys, and removes `contentImportBase`.
+Move such a key into `vitehub()`, or remove it.
 
 ```ts [vite.config.ts] fails=TS2769
 import { defineConfig } from 'vite'
@@ -1070,9 +1064,9 @@ Code uses a ViteHub API that a release removed or renamed:
 | `vite-hub/sandbox-task`, `@vite-hub/sandbox-task` | `vite-hub/sandbox/task`, `@vite-hub/sandbox/task` |
 | `vite-hub/content/presets/cms`, `@vite-hub/content/presets/cms` | `vite-hub/cms`, `@vite-hub/cms` |
 | `vite-hub/schedule/runtime/driver` | `defineSchedule()` in `server/schedules/` |
-| `vite-hub/database/drizzle`, `@vite-hub/database/drizzle` | `vite-hub/database`, `@vite-hub/database`. Run `vitehub migrate`. |
-| `vite-hub/email/server`, `@vite-hub/email/server` | `vite-hub/email`, `@vite-hub/email`. Run `vitehub migrate`. |
-| `#vitehub/env/server` | `vite-hub/env`. Run `vitehub migrate`. |
+| `vite-hub/database/drizzle`, `@vite-hub/database/drizzle` | `vite-hub/database`, `@vite-hub/database`. |
+| `vite-hub/email/server`, `@vite-hub/email/server` | `vite-hub/email`, `@vite-hub/email`. |
+| `#vitehub/env/server` | `vite-hub/env`. |
 | `cost()` from `vite-hub/agent/capabilities` | `usage()` |
 | `gmail({ mode })` | `gmail({ operations })` |
 | `documents({ route })` | `documents({ url })` |
@@ -1223,7 +1217,7 @@ It does not report `wrangler d1 migrations apply --local`, which has no ViteHub 
 
 **Change ViteHub feature tables through the feature.** Rule `vitehub/no-owned-table-writes`.
 
-Server code calls `insert()`, `update()`, or `delete()` on a table that a ViteHub feature exports, such as `commentSends` from `vite-hub/comments/database` or `webhookEndpoints` from `vite-hub/webhooks/database`. SQL that changes a `vitehub_*` table counts too, including a schema-qualified name and a Drizzle `sql` template that interpolates a feature table. Text in SQL strings and comments does not count. The write skips the checks of the feature, such as permissions and counters, and breaks when ViteHub changes the table.
+Server code calls `insert()`, `update()`, or `delete()` on a table that a ViteHub feature exports, such as `commentThreads` from `vite-hub/comments/database` or `webhookEndpoints` from `vite-hub/webhooks/database`. SQL that changes a `vitehub_*` table counts too, including a schema-qualified name and a Drizzle `sql` template that interpolates a feature table. Text in SQL strings and comments does not count. The write skips the checks of the feature, such as permissions and counters, and breaks when ViteHub changes the table.
 
 ```ts [server/api/send/endpoint.delete.ts] fragment
 // Invalid

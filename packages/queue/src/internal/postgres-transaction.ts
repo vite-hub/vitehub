@@ -1,4 +1,4 @@
-import { isRecord } from "@vite-hub/internal/object"
+import { isRecord, isRecordOrFunction } from "@vite-hub/internal/object"
 
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -15,7 +15,7 @@ function readRows(value: unknown): Record<string, unknown>[] {
 export function postgresTransactionQuery(transaction: QueueTransaction): PostgresTransactionQuery {
   const session: unknown = isRecord(transaction) && typeof transaction.rollback === "function" && isRecord(transaction._) ? transaction._.session : undefined
   const client: unknown = isRecord(session) ? session.client : undefined
-  const query: unknown = typeof client === "function" ? Reflect.get(client, "unsafe") : isRecord(client) ? client.query : undefined
+  const query = isRecord(client) ? client.query : isRecordOrFunction(client) ? client.unsafe : undefined
   if (typeof query !== "function") throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "driver" })
   const active: unknown = Reflect.get(transaction, transactionActive)
   if (typeof active !== "function") throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "driver" })
@@ -25,7 +25,7 @@ export function postgresTransactionQuery(transaction: QueueTransaction): Postgre
   assertActive()
   return (text, params) => {
     assertActive()
-    const pending: PromiseLike<unknown> = Reflect.apply(query, client, [text, params])
+    const pending: PromiseLike<unknown> = query.call(client, text, params)
     return new Promise<unknown>((resolve, reject) => pending.then(resolve, reject)).then(readRows)
   }
 }

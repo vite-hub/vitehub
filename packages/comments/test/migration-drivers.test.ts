@@ -18,7 +18,6 @@ describe("migration driver contracts", () => {
     const db = {
       all: (statement: SQL) => sqlite.prepare(query(statement)).all(),
       run: (statement: SQL) => sqlite.prepare(query(statement)).run(),
-      // Like synchronous Drizzle drivers, commit when the callback returns, without awaiting it.
       transaction(run: (tx: { run: (statement: SQL) => unknown }) => unknown): unknown {
         sqlite.exec("BEGIN")
         try {
@@ -52,7 +51,6 @@ describe("migration driver contracts", () => {
 
   it.each([false, true])("uses runnable queries in a real Drizzle D1 batch (failure: %s)", async (failure) => {
     const sqlite = new DatabaseSync(":memory:")
-    // D1's binding contract, backed by SQLite so failed batches really roll back DDL.
     const binding = {
       prepare(statement: string) {
         return {
@@ -75,7 +73,6 @@ describe("migration driver contracts", () => {
         }
       },
     }
-    // SAFETY: the binding implements the prepare/bind/all and batch methods used by these Drizzle queries.
     const db = drizzle(binding as unknown as Parameters<typeof drizzle>[0])
     try {
       sqlite.exec(liveCommentsMigration)

@@ -3,6 +3,11 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+/** A non-null object. Arrays pass. Functions do not. */
+export function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null
+}
+
 /** A non-null object or a function that is not an array. */
 export function isRecordOrFunction(value: unknown): value is Record<string, unknown> {
   return Object(value) === value && !Array.isArray(value)

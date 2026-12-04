@@ -40,6 +40,7 @@ import type { CollectedScheduleContribution } from "./contributions.ts"
 import type { ScheduleDurabilityInput } from "./durability.ts"
 import type { DiscoveredScheduleDefinition } from "./types.ts"
 import { scheduleErrorDiagnostics } from "./error-diagnostics.ts"
+import { isObject } from "@vite-hub/internal/object"
 
 export { collectScheduleContributions } from "./contributions.ts"
 export type {
@@ -171,13 +172,9 @@ function resolveSchedulePluginRoots(root: string, options: Pick<ScheduleOptions,
   return { projectRoot: resolvedProjectRoot, viteRoot: resolvedViteRoot }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
-
 function resolveProcessRuntimeOptions(value: unknown): ScheduleProcessRuntimeOptions | undefined {
   if (value === undefined) return
-  if (!isRecord(value) || value.driver !== "process") {
+  if (!isObject(value) || value.driver !== "process") {
     throw scheduleErrorDiagnostics.SCHEDULE_B0001({ message: "Schedule Process Runtime driver must be \"process\"." })
   }
   if (value.prefix !== undefined && typeof value.prefix !== "string") {
@@ -222,7 +219,7 @@ function resolveScheduleRetention(value: unknown, processRuntime: ScheduleProces
 const databaseVitePluginName = "@vite-hub/database/vite"
 
 function hasVitePlugin(plugins: readonly unknown[] | undefined, name: string): boolean {
-  return (plugins ?? []).some(plugin => Array.isArray(plugin) ? hasVitePlugin(plugin, name) : isRecord(plugin) && plugin.name === name)
+  return (plugins ?? []).some(plugin => Array.isArray(plugin) ? hasVitePlugin(plugin, name) : isObject(plugin) && plugin.name === name)
 }
 
 function resolveCronOverrides(
@@ -231,7 +228,7 @@ function resolveCronOverrides(
   options: Pick<ScheduleOptions, "providerOutput" | "runtime">,
 ): ScheduleCronOverrides | undefined {
   if (value === undefined) return
-  if (!isRecord(value) || Array.isArray(value)) {
+  if (!isObject(value) || Array.isArray(value)) {
     throw scheduleErrorDiagnostics.SCHEDULE_B0008({ message: "Schedule `cron` must map Schedule names to cron strings, such as `{ cleanup: \"0 0 * * *\" }`." })
   }
   const names = definitions && new Set(definitions.map(definition => definition.name))
@@ -262,15 +259,15 @@ function moduleImportSpecifier(fromFile: string, targetFile: string): string {
 }
 
 function cloneNitroConfig(value: unknown): NitroConfig {
-  const nitro = isRecord(value) ? { ...value } : {}
+  const nitro = isObject(value) ? { ...value } : {}
   if (Array.isArray(nitro.plugins)) {
     nitro.plugins = [...nitro.plugins]
   }
-  if (isRecord(nitro.cloudflare)) {
+  if (isObject(nitro.cloudflare)) {
     const cloudflare = { ...nitro.cloudflare }
-    if (isRecord(cloudflare.wrangler)) {
+    if (isObject(cloudflare.wrangler)) {
       const wrangler = { ...cloudflare.wrangler }
-      if (isRecord(wrangler.triggers)) {
+      if (isObject(wrangler.triggers)) {
         const triggers = { ...wrangler.triggers }
         if (Array.isArray(triggers.crons)) {
           triggers.crons = triggers.crons.filter((cron): cron is string => typeof cron === "string")
@@ -309,7 +306,7 @@ function mergeNitroScheduleConfig(value: unknown, options: { crons: string[], mo
   configured.cloudflare ||= {}
   configured.cloudflare.wrangler ||= {}
   const wrangler = configured.cloudflare.wrangler
-  const existingTriggers = isRecord(wrangler.triggers) ? wrangler.triggers : {}
+  const existingTriggers = isObject(wrangler.triggers) ? wrangler.triggers : {}
   const existingCrons = Array.isArray(existingTriggers.crons)
     ? existingTriggers.crons.filter((cron): cron is string => typeof cron === "string")
     : []
@@ -326,11 +323,11 @@ function mergeNitroVercelCrons(
   crons: Map<string, string>,
 ): NitroConfig {
   const nitro = cloneNitroConfig(value)
-  const vercel = isRecord(nitro.vercel) ? { ...nitro.vercel } : {}
-  const config = isRecord(vercel.config) ? { ...vercel.config } : {}
+  const vercel = isObject(nitro.vercel) ? { ...nitro.vercel } : {}
+  const config = isObject(vercel.config) ? { ...vercel.config } : {}
   const generatedPaths = new Set(definitions.map(definition => getVercelSchedulePath(definition.name)))
   const existing = Array.isArray(config.crons)
-    ? config.crons.filter(cron => isRecord(cron) && typeof cron.path === "string" && !generatedPaths.has(cron.path))
+    ? config.crons.filter(cron => isObject(cron) && typeof cron.path === "string" && !generatedPaths.has(cron.path))
     : []
   config.crons = [
     ...existing,
@@ -498,10 +495,6 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
           "  onShutdown(nitroApp, 'schedule', () => runtimeInstallation.then(async (result) => {",
           "    if ('controller' in result) await result.controller.close()",
           "  }).catch(captureRuntimeError))",
-          "  nitroApp.hooks.hook('request', async () => {",
-          "    const result = await runtimeInstallation",
-          "    if ('error' in result) throw result.error",
-          "  })",
         ]
       : []),
     "})",
@@ -864,7 +857,7 @@ function shouldEmitStandaloneProviderOutput(definitions: DiscoveredScheduleDefin
 }
 
 function readNitroPreset(nitro: unknown): string {
-  return isRecord(nitro) && typeof nitro.preset === "string"
+  return isObject(nitro) && typeof nitro.preset === "string"
     ? nitro.preset
     : process.env.NITRO_PRESET || process.env.SERVER_PRESET || process.env.VITEHUB_HOST || ""
 }
@@ -994,7 +987,6 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
   let viteRoot: string | undefined
   let contributions: CollectedScheduleContribution[] = []
   let command: "build" | "serve" | undefined
-  // Set by the `config` hook too, because the Nuxt Nitro-only replay can skip this plugin's configResolved.
   let leaseDatabase = false
   const processStorageOptions = (hasPlugin: (name: string) => boolean) => {
     leaseDatabase = hasPlugin(databaseVitePluginName)
@@ -1276,8 +1268,6 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
   }
   inspectable.api = { deploymentEnv: context => scheduleDeploymentEnv(discoverRegistrySchedules().length, context) }
   inspectable.vitehub = {
-    // Only the process runtime runs schedules in the server. Other hosts trigger them from their own cron. The generated
-    // runtime keeps its leases in the Default Database when the app has the Database plugin.
     durability: () => options.runtime?.driver === "process"
       ? [{
           export: "scheduleDurability",

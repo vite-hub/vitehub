@@ -25,10 +25,8 @@ export const playgroundLinkLimit = 16_000;
 /** The URL hash key that holds the files, as in `/play#code=…`. */
 export const playgroundHashKey = "code";
 
-// A link can hold at most `playgroundLinkLimit` characters, so honest files inflate to far less than this.
 const inflatedLimit = 2 * 2 ** 20;
 
-/** Only the differences from the template go into the link: `f` holds new and changed files, `d` removed paths. */
 interface Payload {
   t?: string;
   f?: PlaygroundFiles;
@@ -51,7 +49,6 @@ async function deflate(text: string): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-/** Inflates at most `inflatedLimit` bytes, so a crafted link cannot fill the memory of the tab. Undefined above it. */
 async function inflate(bytes: Uint8Array<ArrayBuffer>): Promise<string | undefined> {
   const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
   const decoder = new TextDecoder();

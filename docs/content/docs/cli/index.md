@@ -69,7 +69,6 @@ Available namespaces:
   bundle      Inspect the size of the last production build.
   i18n        Show translation coverage, and move translations to and from PO files.
   choices     List the Choices of the app and run one with a text. Does not load the project config.
-  migrate     Rewrite the app for this ViteHub release. Does not load the project config.
   sandbox     Serve and check an SSH Sandbox runner. Does not load the project config.
   inspect     Inspect discovered Definitions, host resources, and generated Provider Output.
   provision   Idempotently create missing provider resources.
@@ -118,6 +117,7 @@ Available namespaces:
 | `vitehub content get` | Available | Content Package | Print the stored file of one document and its field issues. |
 | `vitehub content status` | Available | Content Package | Show whether each document is draft, published, changed, or deleted, with field issues and schedules. |
 | `vitehub content diff` | Available | Content Package | Print a unified diff of one document from published to draft. |
+| `vitehub content share` | Available | Content Package | Print the page link that opens the draft of one document. |
 | `vitehub content revisions` | Available | Content Package | List the revisions of one document, newest first. |
 | `vitehub content edit` | Available | Content Package | Edit one draft in `$EDITOR` or save it from a file. Honours edit leases unless `--override-lease`. |
 | `vitehub content delete` | Available | Content Package | Delete one draft after confirmation, pinned to its digest. The next publish deletes it from the site. |
@@ -155,7 +155,6 @@ Available namespaces:
 | `vitehub seed` | Available | CLI Package | Write the Database seed files and the files in `server/seed/kv/` and `server/seed/blob/`, locally or with `--remote` on the deployed app. |
 | `vitehub database tables` | Available | ViteHub Framework | List the tables of a database with their columns and relationships, from the running app or a deployment. |
 | `vitehub database rows` | Available | ViteHub Framework | Read one page of rows of a table, sorted or searched, from the running app or a deployment. |
-| `vitehub migrate` | Available | Codemods Package | Rewrite an app folder for this ViteHub release with every upgrade codemod of `@vite-hub/codemods` that applies. Usage: `vitehub migrate [dir] [--dry-run]`. `dir` defaults to the current folder, and `--dry-run` prints the diffs. Install `@vite-hub/codemods` as a development dependency first. |
 | `vitehub bundle report` | Available | Bundle Package | Show the client and server size, the startup size, and the largest groups of the last production build. `vitehub bundle` runs it. `--against <report>` compares with a saved report. Needs `bundle: true` in `vitehub()`. |
 | `vitehub bundle why` | Available | Bundle Package | Show why a package or file is in the output, or what a page route loads. |
 | `vitehub kv list` | Available | KV Package | List the keys of one KV store, one page at a time. |

@@ -1,6 +1,5 @@
 import type { AgentProviderStatus } from "../types.ts"
 
-// Symbol.for lets the Agent runtime read the error from a status that another bundle of this package created.
 const providerStatusErrorKey = Symbol.for("vitehub.agent.provider-status-error")
 
 /**

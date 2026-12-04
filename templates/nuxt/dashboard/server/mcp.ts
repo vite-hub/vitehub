@@ -1,4 +1,4 @@
-import { HTTPError } from "h3"
+import { HTTPError } from "nitro/h3"
 import { defineMcpHooks } from "vite-hub/mcp"
 import { isTeamMember } from "../shared/team"
 

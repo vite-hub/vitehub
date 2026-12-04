@@ -9,7 +9,6 @@ import { defineSource } from "@vite-hub/source"
 import { defineContent } from "../src/index.ts"
 import { sqlite as nodeSqlite } from "../src/sqlite.ts"
 
-// Nitro compiles the `.wasm` file at build time. Node can compile it here, so the Workers adapter runs in this test.
 vi.mock("@sqlite.org/sqlite-wasm/sqlite3.wasm?module", async () => {
   const require = createRequire(import.meta.url)
   const wasm: { Module: new (bytes: Uint8Array) => object } = Object.getOwnPropertyDescriptor(globalThis, "WebAssembly")?.value

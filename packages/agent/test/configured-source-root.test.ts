@@ -11,6 +11,8 @@ import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { colocatedAgentSkillsSymbol, withColocatedAgentSkills } from "../src/internal/colocated-agent-skills.ts"
 import { hubAgent } from "../src/vite.ts"
 import { workspaceAgentWithSourceRoot, workspaceDefinitionFromOptions } from "../src/workspace-agent.ts"
+import { materializeWorkspaceSources } from "../../workspace/src/sources/materialization.ts"
+import { createLocalWorkspaceStore } from "../../workspace/src/storage/local.ts"
 
 const model = {} as never
 
@@ -37,6 +39,27 @@ it("restores the discovered source root when a configured runtime root is remove
   checkReconfiguredRoot(workspaceAgentWithSourceRoot)
 })
 
+it("reads Sources from the project without loading its instructions", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-flat-agent-sources-"))
+  try {
+    await mkdir(join(root, "docs"))
+    await writeFile(join(root, "docs", "limits.md"), "Project limits.")
+    await writeFile(join(root, "instructions.md"), "Not Agent instructions.")
+    const agent = workspaceAgentWithSourceRoot(defineAgent({
+      driver: { model },
+      workspace: { sources: { docs: { cwd: "docs", include: "*.md", materialize: "startup" } } },
+    }), root, undefined, true)
+
+    const store = createLocalWorkspaceStore(join(root, "materialized"))
+    await materializeWorkspaceSources({ name: "assistant", sourceRootDir: agent.sourceRootDir, sources: agent.sources }, store)
+    expect(agent.sources).not.toHaveProperty("__vitehubAgentInstructions")
+    await expect(store.readFile("docs/limits.md")).resolves.toMatchObject({ content: new TextEncoder().encode("Project limits.") })
+  }
+  finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it("restores the discovered source root through the generated deployment helper", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-configured-source-root-"))
   try {
@@ -45,14 +68,12 @@ it("restores the discovered source root through the generated deployment helper"
     await writeFile(join(folder, "agent.ts"), "export default defineAgent({ workspace: {} })")
     const plugin = hubAgent({ runtime: "deno" })
     if (typeof plugin.configResolved !== "function") throw new Error("Expected configResolved hook")
-    // SAFETY: The generation hook only needs the fixture's project root here.
     await plugin.configResolved.call({} as never, { root } as never)
 
     const generated = await readFile(join(root, ".vitehub", "agent", "deno-server.ts"), "utf8")
     const helper = generated.match(/function withWorkspaceSourceRoot[\s\S]*?\n}/)?.[0]
     if (!helper) throw new Error("Expected generated Workspace source-root helper")
     const { code } = await transform(helper, { loader: "ts", format: "esm" })
-    // SAFETY: Execute the generated helper with the same runtime dependencies as production.
     const decorate = new Function("inheritAgentLayerOptions", "workspaceDefinitionFromOptions", `${code}\nreturn withWorkspaceSourceRoot`)(
       inheritAgentLayerOptions,
       workspaceDefinitionFromOptions,

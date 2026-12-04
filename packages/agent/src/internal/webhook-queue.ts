@@ -197,10 +197,6 @@ export function isWebhookQueueStop(error: unknown): boolean {
 
 const stoppingWebhookQueues = new Set<Promise<void>>()
 
-/**
- * The queue that registered each scope by name, such as a Channel's `stateScope`, by queue ID. Only that queue's
- * Agent declares the webhook registration that the scope's deliveries restore, so other queues leave the scope alone.
- */
 const namedScopeOwners = new Map<string, object>()
 
 /** Grace budget for active deliveries on stop, from VITEHUB_SHUTDOWN_DRAIN_MS. */
@@ -219,7 +215,6 @@ export function createAgentWebhookQueue<Options>(
 ): AgentWebhookQueue<Options> {
   const retryMs = ownerOptions.retryMs ?? 1_000
   const owner = {}
-  // Scopes found only through a tracked scope prefix, with the earliest time of their first drain.
   const discovered = new Map<string, number>()
   const registrations = new Map<string, AgentWebhookQueueRegistration<Options>>()
   const trackedStates = new Map<AgentWebhookQueueStateAdapter, TrackedQueueState<Options>>()
@@ -282,8 +277,6 @@ export function createAgentWebhookQueue<Options>(
     try {
       const waitUntil = await ownerOptions.resolveWaitUntil(registration.options)
       while (!stopped) {
-        // A named registration may arrive while this prefix-discovered queue is draining.
-        // Drop the discovered registration before claiming any subsequent delivery.
         if (discovered.has(id) && ownedByOtherQueue(id)) {
           discovered.delete(id)
           registrations.delete(id)
@@ -301,8 +294,6 @@ export function createAgentWebhookQueue<Options>(
           if (![...active.values()].some(item => item.queueId === id)) schedule(id, Date.now() + retryMs)
           break
         }
-        // Ownership can change while claimWebhookDelivery is pending. Return this lease
-        // without executing it, then stop draining this prefix-discovered scope.
         if (discovered.has(id) && ownedByOtherQueue(id)) {
           await registration.state
             .retryWebhookDelivery(registration.scope, delivery.deliveryId, delivery.leaseToken, Date.now(), { incrementAttempts: false })
@@ -359,7 +350,6 @@ export function createAgentWebhookQueue<Options>(
     if (discoveredByPrefix) {
       if (ownedByOtherQueue(id)) return false
       if (registrations.has(id)) return true
-      // Wait one retry interval, so the queue that registers the scope by name can register first after a restart.
       const firstDrainAt = Date.now() + retryMs
       discovered.set(id, firstDrainAt)
       registrations.set(id, registration)
@@ -422,7 +412,6 @@ export function createAgentWebhookQueue<Options>(
     scheduled.clear()
     pending.clear()
     const stopping = (async () => {
-      // Let active deliveries finish within the shutdown budget before aborting them.
       const graceMs = webhookQueueStopGraceMs()
       if (graceMs > 0 && active.size) {
         let timer: ReturnType<typeof setTimeout> | undefined

@@ -1,15 +1,10 @@
 <script setup lang="ts">
-// `:::mcp-client{label icon method}` inside `::mcp-install`: the setup of one client. Its Markdown is the steps,
-// usually a numbered list, which shows as numbered circles. `install` adds the client's one-click install link,
-// and `note` adds a footer line.
 import { docsMcpInstallLinks } from "#docs/navigation"
 
 const props = defineProps<{
   label: string
   icon?: string
-  /** How the server gets into this client, such as "Terminal" or "Settings". */
   method?: string
-  /** A client with a one-click install link from the site's MCP config. */
   install?: "cursor" | "vscode"
   note?: string
 }>()

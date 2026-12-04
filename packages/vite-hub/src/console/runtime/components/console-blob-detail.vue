@@ -14,13 +14,8 @@ import ConsoleStatGrid from "./console-stat-grid.vue";
 import Icon from "./console-icon.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
-/**
- * The raw metadata of one Blob object, next to the Blob browser: what the store recorded, HTTP metadata, and custom
- * metadata. A double click in the list opens the contents.
- */
 const props = defineProps<{
   file: ConsoleMediaFile;
-  /** The raw object, once a listing returned it. */
   object?: ConsoleBlobObject;
   store: string;
 }>();
@@ -38,7 +33,6 @@ const recorded = computed(() => [
   { label: "ETag", mono: Boolean(props.object?.httpEtag), value: props.object?.httpEtag ?? "Not recorded" },
   { label: "Provider URL", value: props.object?.urlAvailable ? "Available" : "Not available" },
 ]);
-// The full pathname wraps after a slash, so a folder or file name stays on one line.
 const pathSegments = computed(() => props.file.pathname.split(/(?<=\/)/));
 const sorted = (entries: Record<string, string> | undefined) =>
   Object.entries(entries ?? {}).sort(([left], [right]) => left.localeCompare(right)).map(([label, value]) => ({ label, mono: true, value }));

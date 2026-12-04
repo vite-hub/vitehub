@@ -63,7 +63,6 @@ it.each(["pending key", "edited key", "edited store"])("keeps the current select
   app.provide(ssrContextKey, {})
   try {
     const instance = app.mount({})
-    // SAFETY: These are the component setup bindings exposed by Vue's test renderer.
     const state = (instance.$ as unknown as { setupState: State }).setupState
     await vi.waitFor(() => expect(state.selectedValue?.key).toBe("first"))
     state.startEdit()

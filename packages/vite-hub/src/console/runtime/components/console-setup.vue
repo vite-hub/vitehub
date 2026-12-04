@@ -29,7 +29,6 @@ const props = defineProps<{
   sectionsBase: string;
 }>();
 
-/** Where the page is: picking a feature, reading a plan, applying it, waiting for the restart, or done. */
 type Step = "pick" | "plan" | "apply" | "restart" | "done";
 
 const route = ref<string>();
@@ -51,7 +50,6 @@ const logs = ref("");
 const values = ref<Record<string, string>>({});
 const restartFailed = ref(false);
 let events: AbortController | undefined;
-/** The applied change survives the reload after a restart, so the page can say that it worked. */
 const appliedKey = "vitehub:setup:applied";
 
 const hostName = computed(() => status.value?.host.name ?? "node");
@@ -78,11 +76,9 @@ const selectedState = computed<SetupFeatureState | undefined>(() => selectedId.v
 const selectedSupport = computed(() => selected.value ? support(selected.value) : undefined);
 const action = computed<"add" | "remove">(() => {
   const state = selectedState.value;
-  // An unsupported feature can only be removed on this host; other incomplete features can be repaired.
   return state?.enabled === "on" && (state.support.level === "unsupported" || (!state.fix && !state.missingPackages.length)) ? "remove" : "add";
 });
 
-/** Option fields: the host option of an `explicit` feature, and every field that the last plan said is missing. */
 const fields = computed<SetupMissing[]>(() => {
   const list: SetupMissing[] = [];
   const option = selectedSupport.value?.level === "explicit" ? selectedSupport.value.option : undefined;
@@ -101,7 +97,6 @@ const request = computed<SetupPlanRequest | undefined>(() => {
   return { action: action.value, features: [selected.value.id], ...(options.length && action.value === "add" ? { options } : {}) };
 });
 
-/** The CLI command that does what this screen shows. */
 const command = computed(() => {
   if (step.value === "done" && result.value?.command) return result.value.command;
   if (plan.value?.command) return plan.value.command;
@@ -232,7 +227,6 @@ async function apply(): Promise<void> {
     document = await client.value.apply(plan.value.planId);
   }
   catch (error) {
-    // The server can restart before it answers. A new server id means the change went in.
     if (!await restart()) {
       events?.abort();
       restartFailed.value = false;

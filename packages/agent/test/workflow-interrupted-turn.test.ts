@@ -11,7 +11,6 @@ import { runAgentWorkflowDefinition } from "../src/runtime/workflow.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
 import type { AgentInvocationStore } from "../src/server.ts"
 
-// The journal asks for 30 second leases. The test store shortens them, so a lease expires without a fake clock.
 const leaseMs = 300
 const never = new Promise<never>(() => {})
 const directories: string[] = []
@@ -29,10 +28,6 @@ const stores: Array<[string, () => Promise<AgentInvocationStore>]> = [
   }],
 ]
 
-/**
- * After `stop()`, store calls from the first attempt get no answer, as when its process exits.
- * With `failFirstRunningWrite`, the store does not write the `running` state for the first attempt.
- */
 function interruptibleStore(backing: AgentInvocationStore, { failFirstRunningWrite = false } = {}) {
   const firstAttempt = new AsyncLocalStorage<true>()
   let stopped = false
@@ -90,7 +85,6 @@ describe.each(stores)("Workflow retry of an interrupted Agent turn (%s)", (_name
 
   it("does not run the Driver again after the claim of the stopped attempt expired", async () => {
     const { agent, attempt, invocations, run } = await interruptTurn()
-    // The provider retries the run after its own lease, when the journal claim has expired too.
     await new Promise(resolve => setTimeout(resolve, leaseMs * 2))
 
     await expect(runAgentWorkflowDefinition(agent, attempt, runAgentInline)).rejects.toMatchObject(interrupted)
@@ -104,7 +98,6 @@ describe.each(stores)("Workflow retry of an interrupted Agent turn (%s)", (_name
   it("fails with the same error while the stopped attempt still holds its claim", async () => {
     const { agent, attempt, invocations, run } = await interruptTurn()
 
-    // The retry writes the failed state when the claim of the stopped attempt expires.
     await expect(runAgentWorkflowDefinition(agent, attempt, runAgentInline)).rejects.toMatchObject(interrupted)
     expect(run).toHaveBeenCalledOnce()
     await expect(invocations.getByRunId(attempt.id, "interrupted-turn")).resolves.toMatchObject({
@@ -119,7 +112,6 @@ describe.each(stores)("Workflow retry of an interrupted Agent turn (%s)", (_name
     let driverStarted: () => void = () => {}
     const firstDriver = new Promise<"driver started">(resolve => { driverStarted = () => resolve("driver started") })
     let firstAttemptEnded = false
-    // A Driver of the first attempt never returns, as when its process stops during the Driver.
     const run = vi.fn(async () => {
       if (firstAttemptEnded) return "The retry ran the Driver."
       driverStarted()
@@ -131,10 +123,8 @@ describe.each(stores)("Workflow retry of an interrupted Agent turn (%s)", (_name
     const first = runFirstAttempt(() => runAgentWorkflowDefinition(agent, attempt, runAgentInline))
     const outcome = await Promise.race([first.then(() => "completed", () => "failed"), firstDriver])
     firstAttemptEnded = true
-    // The record is still pending, so a Driver started here would run again on the retry.
     expect(outcome).toBe("failed")
     expect(run).not.toHaveBeenCalled()
-    // The failed attempt is not the outcome of the turn: the Workflow retries it.
     await expect(invocations.getByRunId(attempt.id, "interrupted-turn")).resolves.toMatchObject({ status: "pending" })
     stop()
 

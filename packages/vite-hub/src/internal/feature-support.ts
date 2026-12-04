@@ -30,7 +30,6 @@ export function assertEmailBuildDriver(host: ViteHubHost, email: unknown): void 
   throw viteHubErrorDiagnostics.VITE_HUB_R0089({ message: `[vitehub] \`email: true\` has no default provider on the "${host}" host. \`vite dev\` keeps each message in the development outbox, but a production build must send real email.` })
 }
 
-/** The Deployment Plan services that the app can ask ViteHub to select from the host, and their features. */
 const serviceFeatures = {
   blob: "blob",
   queue: "queue",

@@ -22,7 +22,6 @@ export interface McpSkill {
   name: string
 }
 
-/** The resource methods of an MCP client. Direct clients without them serve no Skills. */
 interface McpResourceClient {
   listResources: (options?: { params?: { cursor?: string }, options?: { signal?: AbortSignal } }) => Promise<unknown>
   readResource: (args: { uri: string, options?: { signal?: AbortSignal } }) => Promise<unknown>
@@ -42,7 +41,6 @@ function unsafeSegment(segment: string): boolean {
   return false
 }
 
-/** The Skill name and file path of a `skill://<name>/<path>` resource URI, or nothing for any other or unsafe URI. */
 function skillFile(uri: unknown, normalizeSafeWorkspacePath: (path: string) => string): { name: string, path: string, uri: string } | undefined {
   if (typeof uri !== "string") return
   const match = /^skill:\/\/([^/]+)\/(.+)$/.exec(uri)
@@ -60,7 +58,6 @@ function skillFile(uri: unknown, normalizeSafeWorkspacePath: (path: string) => s
   return { name, path, uri }
 }
 
-/** A server without the resources capability serves no Skills. */
 function isUnsupportedResources(error: unknown): boolean {
   if (!isRuntimeRecord(error)) return false
   return error.code === -32601
@@ -84,7 +81,6 @@ async function readText(client: McpResourceClient, uri: string, signal: AbortSig
  */
 export async function readMcpSkills(client: object, signal?: AbortSignal): Promise<McpSkill[]> {
   if (!hasResourceMethods(client)) return []
-  // Loaded here so that importing mcp() does not load the Workspace package.
   const { normalizeSafeWorkspacePath } = await import("@vite-hub/workspace/internal/path")
   const listed: Array<{ name: string, path: string, uri: string }> = []
   let cursor: string | undefined
@@ -135,10 +131,6 @@ export async function readMcpSkills(client: object, signal?: AbortSignal): Promi
   return skills
 }
 
-/**
- * Workspace paths that the Agent's own Sources occupy, as the Capability runtime compares them.
- * A Provider Driver writes the Agent's bundled Skills without Workspace Sources, so they come from the invocation context.
- */
 async function occupiedPaths(definition: WorkspaceDefinition | undefined, bundledSkills: Record<string, WorkspaceSourceInput> | undefined): Promise<string[]> {
   const { normalizeWorkspaceSourceMetadata } = await import("@vite-hub/workspace/runtime")
   const paths: string[] = []
@@ -174,9 +166,6 @@ export async function mcpSkillsWorkspaceContribution(
   materializationPaths: readonly string[] = [],
   bundledSkills?: Record<string, WorkspaceSourceInput>,
 ): Promise<AgentCapabilityWorkspaceContribution | undefined> {
-  // The MCP capability reserves this root for its own transient contribution.
-  // It must not hide MCP Skills from itself; only other capabilities' materialization
-  // paths represent Agent-owned content that takes precedence.
   const occupied = [...await occupiedPaths(definition, bundledSkills), ...materializationPaths.filter(path => path !== mcpSkillsRoot)]
   const taken = new Set<string>()
   const sources: Record<string, WorkspaceSourceInput> = {}

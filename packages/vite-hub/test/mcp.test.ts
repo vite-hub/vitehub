@@ -16,18 +16,15 @@ afterEach(() => {
 })
 
 function mcpPlugin(options: ViteHubOptions): Plugin | undefined {
-  // SAFETY: vitehub() returns concrete plugins, and the included Nitro plugins as one nested list.
   return (vitehub(options).flat() as Plugin[]).find(plugin => plugin.name === "@vite-hub/mcp/vite")
 }
 
-/** The server entry that the plugin generates for an app with one tool. */
 function generatedEntry(plugin: Plugin): string {
   const root = mkdtempSync(join(tmpdir(), "vitehub-mcp-app-"))
   roots.push(root)
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "app" }))
   mkdirSync(join(root, "server/mcp/tools"), { recursive: true })
   writeFileSync(join(root, "server/mcp/tools/add.ts"), "export default {}\n")
-  // SAFETY: The MCP plugin's config hook is a plain function.
   ;(plugin.config as (config: UserConfig, env: ConfigEnv) => void)({ root }, { command: "serve", mode: "development" })
   return readFileSync(join(root, ".vitehub/nitro/mcp/handler.ts"), "utf8")
 }
@@ -57,7 +54,6 @@ describe("vitehub({ mcp })", () => {
     generatedEntry(plugin)
     const replayed = nitroRuntimeResolver(plugin, {}, { root: process.cwd() })?.plugin.resolveId
     const handler = typeof replayed === "function" ? replayed : replayed?.handler
-    // SAFETY: The replayed hook reads no plugin context for this id.
     const resolved = (handler as ((id: string, importer: string | undefined, options: object) => unknown) | undefined)?.call({}, "#vitehub/mcp/handler", undefined, {})
     expect(resolved).toMatch(/\.vitehub\/nitro\/mcp\/handler\.ts$/)
   })

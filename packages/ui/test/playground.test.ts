@@ -21,7 +21,6 @@ describe("playground links", () => {
     const files = { ...kept, "server/api/health.get.ts": "export default () => 'edited'\n", "server/api/new.get.ts": "export default () => 1\n" };
     const code = await encodePlaygroundLink({ template: "kv", files }, template.files);
     expect(code).toMatch(/^[\w-]+$/);
-    // An unedited template is a short link.
     expect((await encodePlaygroundLink({ template: "kv", files: template.files }, template.files)).length).toBeLessThan(20);
     expect(readPlaygroundHash(playgroundUrl("/play", code).split("/play")[1]!)).toBe(code);
     expect(await decodePlaygroundLink(code, [template])).toEqual({ template: "kv", files });
@@ -42,7 +41,6 @@ describe("playground links", () => {
 
   it("does not inflate a crafted link past its limit", async () => {
     const huge = await encodePlaygroundLink({ files: { "big.txt": "a".repeat(3 * 2 ** 20) } });
-    // Highly repetitive data fits in a short link, so the limit is on the inflated size.
     expect(huge.length).toBeLessThan(playgroundLinkLimit);
     expect(await decodePlaygroundLink(huge)).toBeUndefined();
   });
@@ -61,7 +59,6 @@ describe("zipFiles", () => {
     const dir = await mkdtemp(join(tmpdir(), "vitehub-playground-zip-"));
     try {
       const files = { "package.json": "{}\n", "server/api/é.get.ts": "export default () => 'ü'\n" };
-      // The archive identifies a Unix creator, preventing Ubuntu's UnZip from converting UTF-8 names as DOS names.
       const zip = zipFiles(files, "vitehub-kv");
       const directoryOffset = new DataView(zip.buffer).getUint32(zip.length - 6, true);
       expect(zip[directoryOffset + 5]).toBe(3);
@@ -69,7 +66,6 @@ describe("zipFiles", () => {
       execFileSync("unzip", ["-q", "app.zip"], { cwd: dir });
       expect(await readFile(join(dir, "vitehub-kv/server/api/é.get.ts"), "utf8")).toBe(files["server/api/é.get.ts"]);
       expect(await readFile(join(dir, "vitehub-kv/package.json"), "utf8")).toBe("{}\n");
-      // The same files give the same bytes.
       expect(zipFiles(files, "a")).toEqual(zipFiles({ ...files }, "a"));
     }
     finally {

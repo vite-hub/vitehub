@@ -14,7 +14,6 @@ interface ListDiagnostics {
 
 type ListDiagnostic = (params: { message: string }) => Error
 
-// Entry points keep their public diagnostic identities while sharing validation rules.
 const defaultListDiagnostics: ListDiagnostics = {
   limit: agentDiagnostics.AGENT_R0618,
   searchType: agentDiagnostics.AGENT_R0619,

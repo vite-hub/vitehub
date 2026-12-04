@@ -11,12 +11,9 @@ export { isMotionOff } from "./opt-out.ts";
 type PressItem = { element: HTMLElement; press: MotionPress; leave?: () => void; splitter?: true };
 const roots = new Map<MotionRoot, { installs: number; watchers: Map<MotionEffect, () => void> }>();
 let observer: MutationObserver | undefined;
-// The presses that are down, by pointer id, or by "key" for Space and Enter.
 const presses = new Map<number | "key", PressItem[]>();
 let splitterPointer: { event: PointerEvent; path: EventTarget[] } | undefined;
 let stopWatching: Array<() => void> = [];
-// A page can load more than one copy of this module, such as the app's and the one in the bundle of the page pill. The
-// copy that starts an effect marks that effect and element, so other effects can still read the same press.
 const pressedBy = Symbol.for("vite-hub.motion.effect-presses");
 const eventPresses = (event: Event): Map<Element, Set<string>> => {
   const claimed = Reflect.get(event, pressedBy) as Map<Element, Set<string>> | undefined;
@@ -26,10 +23,8 @@ const eventPresses = (event: Event): Map<Element, Set<string>> => {
   return effects;
 };
 
-// The selectors of effects that this browser cannot read, such as `:has()` before Firefox 121. Their effects do not apply.
 const unreadable = new Set<string>();
 
-/** `element.matches(selector)`, false for a selector that this browser cannot read. */
 function matches(element: Element, selector: string): boolean {
   if (unreadable.has(selector)) return false;
   try {
@@ -41,11 +36,6 @@ function matches(element: Element, selector: string): boolean {
   }
 }
 
-/**
- * True when an install covers the element: an installed element contains it, or its root is installed, also through the
- * shadow hosts around it. An app that installs the document covers the shadow roots in it, and the page pill, which
- * installs only its own host and shadow roots, does not move the buttons of the page that it is on.
- */
 function covered(element: Element): boolean {
   let node: Element = element;
   for (;;) {
@@ -57,7 +47,6 @@ function covered(element: Element): boolean {
   }
 }
 
-/** The innermost element on the event path that matches `selector`, that an install covers, and that is not inside `[data-motion="none"]`. */
 function find(path: EventTarget[], selector: string): HTMLElement | undefined {
   let lastOff = -1;
   path.forEach((node, index) => {
@@ -74,7 +63,6 @@ function begin(id: number | "key", event: PointerEvent | KeyboardEvent, path: Ev
   for (const { effect, isReduced } of motionEffectRegistrations()) {
     if (!effect.press || isReduced()) continue;
     const element = find(path, effect.selector);
-    // A key presses only the control that has focus, not a control around it.
     if (!element || (id === "key" && element !== path[0])) continue;
     const previous = claimed.get(element);
     if (previous?.has(effect.name)) continue;
@@ -83,7 +71,6 @@ function begin(id: number | "key", event: PointerEvent | KeyboardEvent, path: Ev
     if (previous) previous.add(effect.name);
     else claimed.set(element, new Set([effect.name]));
     const item: PressItem = { element, press };
-    // A drag goes on outside the element, as a slider thumb or a resize handle stays behind the pointer at its limit.
     if (id !== "key" && !press.move) {
       item.leave = () => endItem(id, item, true);
       element.addEventListener("pointerleave", item.leave, { once: true });
@@ -144,7 +131,6 @@ function onPointerMove(event: PointerEvent): void {
 function onKeyDown(event: KeyboardEvent): void {
   if (event.repeat || (event.key !== " " && event.key !== "Enter")) return;
   const path = event.composedPath();
-  // Space scrolls the page on a link, it does not follow it.
   if (event.key === " " && path[0] instanceof Element && path[0].matches("a[href], [role=link]")) return;
   begin("key", event, path);
 }
@@ -328,7 +314,6 @@ export function installMotion(root: MotionRoot, options: InstallMotionOptions): 
   if (typeof document === "undefined") return () => {};
   const shared = otherMotionLayer();
   if (shared) {
-    // The effects that the app defined on this copy before it installed, such as one that replaces a built-in effect.
     handOffMotionEffects(shared);
     return shared.install(root, options.effects, prefersReducedMotion);
   }
@@ -342,7 +327,6 @@ const sharedLayer = {
 };
 
 function installOwn(root: MotionRoot, effects: readonly MotionEffect[], isReduced = prefersReducedMotion): () => void {
-  // An effect that an app defined with the same name, to replace a built-in one, stays.
   const defined = new Set(listMotionEffects().map(effect => effect.name));
   for (const effect of effects) if (!defined.has(effect.name)) defineOwnEffect(effect, isReduced);
   if (!observer) {

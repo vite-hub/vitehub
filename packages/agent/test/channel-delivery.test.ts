@@ -108,7 +108,6 @@ function stateAdapter(): StateAdapter {
       return true
     },
   }
-  // SAFETY: This in-memory test adapter implements the State methods exercised by the delivery journal fixtures.
   return adapter as StateAdapter
 }
 
@@ -131,7 +130,6 @@ describe("Agent Channel delivery journal", () => {
     })
 
     try {
-      // SAFETY: This fixture exercises only Workflow context normalization and does not read the Agent definition.
       await expect(runAgentWorkflowDefinition({} as never, {
         id: "workflow-normalized-capabilities",
         name: "support",
@@ -210,13 +208,11 @@ describe("Agent Channel delivery journal", () => {
       sourceId: "workflow-host-state",
     })
     detachAgentChannelDelivery(delivery)
-    // The routes module installs the Workflow delivery resolvers when it loads.
     await import("../src/server/routes.ts")
     const { setAgentChannelDeliveryWorkflowStateResolver } = await import("../src/server/route-handlers.ts")
     setAgentChannelDeliveryWorkflowStateResolver(() => ({ state: () => state }))
 
     try {
-      // SAFETY: This fixture supplies the runtime fields read by the Workflow delivery resolver.
       const resumed = await resumeWorkflowAgentChannelDelivery({}, {
         request: new Request("https://example.com"),
         runtime: "unknown",
@@ -450,7 +446,6 @@ describe("Agent Channel delivery journal", () => {
     expect(await state.getList(`deliveries:${first.delivery.id}:events`)).toEqual([])
     expect(await resumeAgentChannelDelivery(state, first.delivery.id)).toBeUndefined()
     expect(await state.get(`deliveries:${second!.delivery.id}`)).toMatchObject({ id: second!.delivery.id })
-    // The source is free again, so a new admission of the same event is not a duplicate.
     expect((await openAgentChannelDelivery(state, { ...input, sourceId: "delivery-0" })).duplicate).toBe(false)
     info.mockRestore()
   }, 20_000)
@@ -468,7 +463,6 @@ describe("Agent Channel delivery journal", () => {
     state.getList = async <T>(key: string) => {
       const snapshot = await getList<T>(key)
       if (key === "deliveries:index" && !snapshot.includes(oldest.delivery.id as T) && !retry) {
-        // Return the overflow admission's stale snapshot after a concurrent retry has finished.
         state.getList = getList
         retry = await openAgentChannelDelivery(state, input)
       }
@@ -513,7 +507,6 @@ describe("Agent Channel delivery journal", () => {
       const snapshot = await getList<T>(key)
       if (key === "deliveries:index" && trimHoldsOldest && !retried) {
         retried = true
-        // The trim's lock expires after its recheck, and a retry re-admits the delivery before the trim deletes it.
         await state.releaseLock({ expiresAt: 0, threadId: lockKey, token: lockKey })
         retry = await openAgentChannelDelivery(state, input)
       }
@@ -544,7 +537,6 @@ describe("Agent Channel delivery journal", () => {
       await openAgentChannelDelivery(state, { agentName: "support", provider: "github", scope: "webhook:support", sourceId: `delivery-${index}` })
     }
 
-    // One trim, reading the index before and after its append and once more to recheck its candidates under their locks.
     expect(getList.mock.calls.filter(([key]) => key === "deliveries:index")).toHaveLength(3)
     info.mockRestore()
   })
@@ -823,7 +815,6 @@ describe("Agent Channel delivery ownership verifier", () => {
   it("ignores a verifier installed under a global symbol", () => {
     const runtime = { [Symbol.for("vitehub.agent.channel-delivery-ownership-verifier")]: vi.fn() }
 
-    // SAFETY: This fixture forges only the verifier property of a runtime context.
     expect(agentChannelDeliveryOwnershipVerifier(runtime as never)).toBeUndefined()
   })
 

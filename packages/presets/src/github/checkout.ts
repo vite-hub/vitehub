@@ -11,7 +11,6 @@ const exec = promisify(execFile)
 
 type Git = (cwd: string, args: string[]) => Promise<string>
 
-/** Credentials belong to the host. Never carry saved clone authentication into a worker. */
 async function sanitizeProviderGitConfig(git: Git, destination: string): Promise<void> {
   const sensitive = (key: string) => /^credential\.|^include(?:if)?(?:[.:].*)?\.path$|^core\.(?:askpass|sshcommand|hookspath|worktree)$|^sendemail\.(?:.*\.)?smtppass$|^imap\.pass$|^gitcvs\.dbpass$|^http\..*extraheader$|^http\.extraheader$|^http\.(?:.*\.)?(?:proxy|cookiefile|sslkey(?:type|passwordprotected)?|sslcert(?:type|passwordprotected)?|proxysslkey|proxysslcert|proxysslcertpasswordprotected)$/i.test(key) || /^remote\..*\.proxy$/i.test(key)
   const sanitize = async (scope: '--local' | '--worktree') => {
@@ -21,9 +20,6 @@ async function sanitizeProviderGitConfig(git: Git, destination: string): Promise
     } catch (error) {
       if (scope === '--local') throw error
       const message = error instanceof Error ? error.message : String(error)
-      // Git reports this specific condition when worktree-scoped config is disabled;
-      // there is no separate worktree file to inspect in that case. Any other
-      // inspection failure must fail closed so credentials cannot leak.
       if (!/worktree.*config.*(?:not enabled|disabled)|extensions\.worktreeconfig/i.test(message)) throw error
     }
     for (const key of new Set(config.split('\n').filter(Boolean))) {
@@ -45,11 +41,9 @@ async function sanitizeProviderGitConfig(git: Git, destination: string): Promise
     }
   }
   await sanitize('--local')
-  // Authentication can also live in config.worktree when extensions.worktreeConfig is enabled.
   await sanitize('--worktree')
 }
 
-/** Resolves a prepared host clone and a provider workspace that neither contains the other. */
 async function separateCheckouts(checkout: string, target: string): Promise<{ source: string, destination: string }> {
   const source = await realpath(checkout)
   const destination = await realpath(target)
@@ -83,7 +77,6 @@ function assertProviderCheckout(matches: boolean): void {
 export async function prepareGitHubPullRequestWorkspace(checkout: string, target: string, options: { signal?: AbortSignal, restoreInstructions?: boolean } = {}): Promise<void> {
   options.signal?.throwIfAborted()
   const { source, destination } = await separateCheckouts(checkout, target)
-  // Ignore a caller's Git binding so verification targets each directory's own index.
   const env = { ...process.env }
   delete env.GIT_DIR
   delete env.GIT_WORK_TREE
@@ -95,8 +88,6 @@ export async function prepareGitHubPullRequestWorkspace(checkout: string, target
   env.GIT_CONFIG_GLOBAL = '/dev/null'
   env.GIT_CONFIG_NOSYSTEM = '1'
   const git = async (cwd: string, args: string[]) => (await exec('git', args, { cwd, env, signal: options.signal })).stdout.trim()
-  // The host checkout already contains complete history; copying must not
-  // require network access or credentials in the provider preparation flow.
   const expected = await git(source, ['rev-parse', 'HEAD'])
   const origin = await git(source, ['remote', 'get-url', '--all', 'origin'])
   const push = await git(source, ['remote', 'get-url', '--all', '--push', 'origin'])
@@ -108,7 +99,6 @@ export async function prepareGitHubPullRequestWorkspace(checkout: string, target
   }
   assertRemotesWithoutCredentials(remoteUrls)
   options.signal?.throwIfAborted()
-  // Record materialized paths, but keep the repair index aligned with the PR head.
   const destinationGit = await lstat(join(destination, '.git')).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error
     return undefined
@@ -124,14 +114,10 @@ export async function prepareGitHubPullRequestWorkspace(checkout: string, target
     const baseline = ['--git-dir', metadata, '--work-tree', destination]
     await git(destination, [...baseline, 'add', '--force', '--all', '--', '.'])
     const materializedPaths = new Set((await git(destination, [...baseline, 'ls-files', '-z'])).split('\0').filter(Boolean))
-    // Recycled directories must not retain refs or config from an earlier PR.
     replacingMetadata = true
     await rm(join(destination, '.git'), { recursive: true, force: true })
     await cp(join(source, '.git'), join(destination, '.git'), { recursive: true })
-    // Never retain alternate object stores that point back to host paths.
     await rm(join(destination, '.git', 'objects', 'info', 'alternates'), { force: true })
-    // Host init templates may install executable hooks; never expose or run them
-    // in the provider workspace, and ignore any configured hooks directory.
     await rm(join(destination, '.git', 'hooks'), { recursive: true, force: true })
     await git(destination, ['read-tree', expected])
     options.signal?.throwIfAborted()
@@ -139,14 +125,11 @@ export async function prepareGitHubPullRequestWorkspace(checkout: string, target
     if (materializedPaths) {
       const trackedPaths = new Set((await git(destination, ['ls-files', '-z'])).split('\0').filter(Boolean))
       const instructions = (path: string) => /(?:^|\/)(?:AGENTS|CLAUDE)\.md$/.test(path)
-      // Before provider instruction injection, restore the assigned source files
-      // so skip-worktree materialization differences cannot block a base merge.
       const restore = (path: string) => options.restoreInstructions && instructions(path)
       const omitted = [...trackedPaths].filter(path => !restore(path) && (!materializedPaths.has(path) || instructions(path)))
       if (omitted.length) await git(destination, ['update-index', '--skip-worktree', '--', ...omitted])
       const selected = [...trackedPaths].filter(path => restore(path) || (materializedPaths.has(path) && !instructions(path)))
       if (selected.length) await git(destination, ['checkout-index', '--force', '--', ...selected])
-      // Keep generated-only baseline files out of a provider's ordinary git add -A.
       const generated = [...materializedPaths].filter(path => !trackedPaths.has(path))
       if (generated.length) {
         const patterns = generated.map(path => `/${path.replace(/[\\*?[\] #!]/g, '\\$&')}`)
@@ -218,10 +201,8 @@ export async function preparePersistentGitHubPullRequestWorkspace(
     await rm(join(metadata, 'objects', 'info', 'alternates'), { force: true })
     await rm(join(metadata, 'hooks'), { recursive: true, force: true })
     await sanitizeProviderGitConfig(git, destination)
-    // The install HOME holds pnpm's content-addressed store, which a reset workspace links from again.
     await keep('vitehub-install-home')
     if (!reason) {
-      // The install record describes the node_modules that stay.
       await keep('vitehub-install.json')
       if (await git(destination, ['status', '--porcelain', '--untracked-files=all'])) reason = 'dirty'
     }

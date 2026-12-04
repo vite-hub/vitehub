@@ -11,9 +11,7 @@ function standard(body: ReadableStream<Uint8Array>): ConsoleRequestEvent {
   return { "~standard": { vendor: "test", req: new Request("http://localhost/", { body, duplex: "half", method: "POST" } as RequestInit), res: {} } }
 }
 
-/** An event whose request body is exactly `body`, so a test can check the stream that the reader used. */
 function streamEvent(body: ReadableStream<Uint8Array>): ConsoleRequestEvent {
-  // SAFETY: consoleRequestJSON() reads only `body` of the request.
   return { "~standard": { vendor: "test", req: { body } as unknown as Request, res: {} } }
 }
 
@@ -22,7 +20,6 @@ const adapters = {
     const bytes = encoder.encode(body)
     return standard(new ReadableStream<Uint8Array>({
       start(controller) {
-        // One byte per chunk splits every multibyte character.
         for (const byte of bytes) controller.enqueue(new Uint8Array([byte]))
         controller.close()
       },

@@ -106,7 +106,6 @@ it.each(["100%_", "%41", "雪% &+?#"])(
     expect(first.cursor).toEqual(expect.any(String));
     const cursor = String(first.cursor);
     const expected = { sessions: [{ id: "session-00" }], from: first.from, to: first.to };
-    // Direct HTTP callers paste the returned opaque token into the raw URL.
     expect(await request(`${new URLSearchParams(query)}&cursor=${cursor}`)).toMatchObject(expected);
     const response = await handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc", {
       body: operationRpcBody("invocations.usage", { ...query, cursor }),

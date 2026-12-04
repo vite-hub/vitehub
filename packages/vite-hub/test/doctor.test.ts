@@ -580,7 +580,6 @@ describe("vitehub/destructure-result-tuples dropped results", () => {
         '  kv.delete("state")',
         "}",
       ].join("\n"),
-      // Doctor keeps one diagnostic per message in a file, so each other `send()` goes in its own file.
       "server/utils/welcome.ts": 'import { useQueue } from "vite-hub/queue"\nexport async function welcome() {\n  const queue = useQueue("welcome")\n  await queue.send({})\n}\n',
       "server/utils/alert.ts": 'import { useChannel } from "vite-hub/channels/server"\nexport async function alert() {\n  await useChannel("alerts").send("hi", { connector: "log" })\n}\n',
     })).toEqual(Array(11).fill("VHUB0003"))
@@ -601,8 +600,6 @@ describe("vitehub/destructure-result-tuples dropped results", () => {
     })])
   })
 
-  // Real dropped Results from projects that use ViteHub: Finance `server/dispatch/queue.ts:6` and
-  // `server/utils/connections.ts:138`, and formula-100 `server/utils/learner-emails.ts:12` and `server/queues/daily-lessons.ts:25`.
   it("reports the dropped Results of Finance and formula-100", async () => {
     expect(await codes(destructureResultTuples, {
       "server/dispatch/queue.ts": [
@@ -776,7 +773,6 @@ describe("ViteHub Project Inventory", () => {
         await mkdir(join(root, file, ".."), { recursive: true })
         await writeFile(join(root, file), text)
       }
-      // Without resolved Nuxt layers, a Nuxt project reads the layers under `layers/`.
       const inventory = await viteHubInventoryContributor.contribute({ root, framework: "nuxt", ssr: false, vueVersion: "", isMonorepo: false })
       expect(inventory).toMatchObject({
         definitions: {
@@ -786,7 +782,6 @@ describe("ViteHub Project Inventory", () => {
         },
         env: { secret: ["github.token", "crm"], provider: ["crm"] },
       })
-      // A regular file named `layers` is not a layer directory.
       const plain = join(root, "plain")
       await mkdir(join(plain, "server/queues"), { recursive: true })
       await writeFile(join(plain, "layers"), "not a directory\n")

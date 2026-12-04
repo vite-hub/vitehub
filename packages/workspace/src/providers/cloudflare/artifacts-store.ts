@@ -60,7 +60,6 @@ const dir = "/workspace"
 const fileMetadataPath = ".vitehub/files.json"
 const fileMetadataJournalPath = ".vitehub/files.pending.json"
 const tokenRefreshWindow = 60_000
-/** How long a Store without staged writes trusts the branch head that it loaded, in milliseconds. */
 const remoteHeadCacheMs = 5_000
 
 type FileMetadata = Pick<WorkspaceFile, "mediaType" | "metadata">
@@ -153,9 +152,7 @@ class CloudflareArtifactsWorkspaceStore implements WorkspaceStore {
   #head: string | undefined
   #loadedAt = 0
   #pendingCommit: string | undefined
-  /** Whether files or metadata changed since the last load or push. */
   #staged = false
-  /** Metadata written since the last load or push, by absolute path. A rebase writes it again on the new head. */
   #stagedMeta = new Map<string, Uint8Array>()
   #remote: string | undefined
   #ready: Promise<void> | undefined
@@ -164,10 +161,8 @@ class CloudflareArtifactsWorkspaceStore implements WorkspaceStore {
 
   constructor(private options: CloudflareArtifactsWorkspaceStoreOptions, private workspaceName: string) {}
 
-  /** Drops the staged writes. The next call clones the branch again, as the first call does. */
   async [workspaceStoreDiscard](): Promise<void> {
     await this.#mutate(async () => {
-      // A read that already waited for the checkout keeps it. The next load replaces it.
       this.#files = new Map()
       this.#head = undefined
       this.#pendingCommit = undefined
@@ -371,7 +366,6 @@ class CloudflareArtifactsWorkspaceStore implements WorkspaceStore {
     await this.#mutate(async () => await this.#rebase(options))
   }
 
-  /** Load the current branch head and write the staged changes on it again. A path that changed on both sides fails with its name in `details.paths`. */
   async #rebase(options: WorkspaceRebaseOptions): Promise<void> {
     const baseline = this.#baseline
     const current = await createSnapshotFromEntries(
@@ -453,11 +447,6 @@ class CloudflareArtifactsWorkspaceStore implements WorkspaceStore {
     }
   }
 
-  /**
-   * Commit and push the staged changes. When the branch moved since the Store loaded, for example because another
-   * isolate pushed, the Store loads the new head, writes the staged changes on it again, and pushes once more. A path
-   * that changed on both sides, or a second move, fails with `WORKSPACE_CONFLICT`.
-   */
   async #createSnapshot(options: SnapshotOptions, retry = true): Promise<WorkspaceSnapshot> {
     const git = await import("isomorphic-git")
     const http = await import("isomorphic-git/http/web")
@@ -469,7 +458,6 @@ class CloudflareArtifactsWorkspaceStore implements WorkspaceStore {
       if (workdir === 0 && (head !== 0 || stage !== 0)) removed.push(filepath)
       else if (workdir !== stage) added.push(filepath)
     }
-    // Each call rewrites the Git index once, so stage the whole snapshot in two calls.
     if (removed.length) await git.remove({ dir, filepath: removed, fs: this.#fs! as never })
     if (added.length) await git.add({ dir, filepath: added, force: true, fs: this.#fs! as never })
     const changed = removed.length > 0 || added.length > 0
@@ -537,7 +525,6 @@ class CloudflareArtifactsWorkspaceStore implements WorkspaceStore {
     return await this.#mutate(async () => {
       const content = await this.#fs!.promises.readFile(path).catch(() => undefined)
       const bytes = content === undefined ? undefined : contentToBytes(content as Uint8Array)
-      // Earlier versions wrote `undefined` as an empty file.
       if (!bytes?.byteLength) return undefined
       return JSON.parse(new TextDecoder().decode(bytes))
     })
@@ -547,7 +534,6 @@ class CloudflareArtifactsWorkspaceStore implements WorkspaceStore {
     const path = this.#metaAbsolute(key)
     await this.#ensure()
     await this.#mutate(async () => {
-      // `undefined` removes the key, as JSON has no value for it. The staged empty bytes replay the removal.
       const bytes = value === undefined ? new Uint8Array() : contentToBytes(JSON.stringify(value))
       if (bytes.byteLength) await this.#fs!.promises.writeFile(path, bytes)
       else this.#fs!.deleteTree(path)
@@ -599,7 +585,6 @@ class CloudflareArtifactsWorkspaceStore implements WorkspaceStore {
       journal.metadata.metadata = copyJsonFileMetadata(journal.path, journal.metadata.metadata)
     }
     catch {
-      // Interrupted journal writes cannot safely supply recovery metadata.
       this.#fs!.deleteTree(this.#internalAbsolute(fileMetadataJournalPath))
       return
     }
@@ -655,14 +640,8 @@ class CloudflareArtifactsWorkspaceStore implements WorkspaceStore {
     return binding
   }
 
-  /**
-   * Load the branch once. A Store without staged changes that loaded more than `remoteHeadCacheMs` ago asks for the
-   * branch head again and loads it when it moved, so a Store that one isolate keeps for many requests sees pushes from
-   * other writers before it stages new changes.
-   */
   async #ensure(): Promise<void> {
     const wasReady = !!this.#ready
-    // A failed load, such as a network error, lets the next call try again.
     this.#ready ||= this.#load().catch((error: unknown) => {
       this.#ready = undefined
       throw error
@@ -690,7 +669,6 @@ class CloudflareArtifactsWorkspaceStore implements WorkspaceStore {
         await this.#load()
       }
       catch (error) {
-        // Keep the last complete tree and retry the refresh before another read or write.
         this.#baseline = previous.baseline
         this.#branch = previous.branch
         this.#files = previous.files

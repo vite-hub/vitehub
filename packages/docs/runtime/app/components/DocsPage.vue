@@ -12,29 +12,22 @@ const route = useRoute()
 const manifest = useDocsManifest()
 const { site, appBase } = useDocsConfig()
 const path = normalizeDocsPath(route.path)
-// A Content preview can show a new draft outside the build-time manifest. Let the page request decide whether it exists.
 const { data } = await useFetch<DocsPageResponse>(docsAppPath(`/api/_docs/page${path === "/" ? "/index" : path}.json`, appBase), { key: `docs:${path}` })
 if (!data.value) throw createError({ statusCode: 404, statusMessage: "Page not found", fatal: true })
 const response = data.value
 const { page } = response
 
 const isRoot = page.path === manifest.root?.path
-// A page that `start.links` lists opens inside the start section, like the pages of a section.
 const isStartLink = isDocsStartLink(useDocsConfig(), page.path)
 const loadWorkspace = isDocsWorkspaceLayout(page.layout) ? workspaces[page.path] : undefined
 const workspace = loadWorkspace && (await loadWorkspace()).default
-// Content previews can change a page's layout or add a home page after the manifest was built.
 const layout = isDocsWorkspaceLayout(page.layout) || (page.layout !== "home" && (response.section || isRoot || isStartLink)) ? "docs" : articleLayout
 if (import.meta.client && route.meta.layout !== layout) {
-  // The server has already rendered the manifest's layout. Finish hydrating it before switching shells.
   if (useNuxtApp().isHydrating) onNuxtReady(() => setPageLayout(layout))
   else setPageLayout(layout)
 }
-// A page outside the docs base has no section. It reads as a plain article under the site header.
 const isStandalone = !response.section && !isRoot && !isStartLink && page.layout !== "home" && !isDocsWorkspaceLayout(page.layout)
 
-// A home page draws the app's `components/content/` blocks at full width. The Markdown between two of them, such as a
-// heading and a list, goes in one column with the prose styles of a docs page.
 const componentKey = (tag: string) => capitalize(camelize(tag))
 function homeDocument(document: DocsDocument): DocsDocument {
   const blocks = new Set(pageBlocks.map(componentKey))
@@ -45,7 +38,6 @@ function homeDocument(document: DocsDocument): DocsDocument {
     prose = []
   }
   for (const node of document.nodes) {
-    // The parser draws some blocks as HTML. An app component with the block's name still draws it.
     const tag = typeof node === "string" || node[0] === null ? undefined : node[0] === "comark-html" && typeof node[1].block === "string" ? node[1].block : node[0]
     if (tag && blocks.has(componentKey(tag))) {
       flush()
@@ -58,10 +50,8 @@ function homeDocument(document: DocsDocument): DocsDocument {
 }
 const home = page.layout === "home" ? homeDocument(response.document) : undefined
 
-// Agents can fetch the Markdown twin of the page instead of the HTML.
 useHead({ link: [{ rel: "alternate", type: "text/markdown", href: `${site.url}${docsAppPath(docsRawPath(page.path), appBase)}` }] })
 const section = manifest.sections.find(candidate => candidate.id === response.section)
-// A page that search engines must not index gets no share image either: the build does not prerender it.
 const indexed = page.seo?.index !== false
 if (!indexed) useSeoMeta({ robots: "noindex, follow" })
 useDocsSeo({

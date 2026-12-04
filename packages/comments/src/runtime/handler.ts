@@ -8,7 +8,7 @@ import * as v from "valibot"
 import { outboxAccountHeader } from "../client-files.ts"
 import { commentsErrors } from "../errors.ts"
 import { authorOf, guestFromHeaders } from "../identity.ts"
-import { commentSendOf, resolveCommentsRuntime } from "../installed.ts"
+import { resolveCommentsRuntime } from "../installed.ts"
 import { commentActions, commentAnchorSchema, commentInputSchemas } from "../operations-core/operations.ts"
 import { deniedForMissingPolicy } from "../operations-core/define.ts"
 import { can as policyCan, contextSchema, deniedError, mentionedPeople } from "../operations-core/service.ts"
@@ -21,7 +21,6 @@ import type { CommentsGitHubLogin } from "./github-login.ts"
 import type { CommentsCaller } from "../operations-core/operations.ts"
 import type { CommentAction, CommentContext, CommentListQuery, CommentsUser, CommentSubject, CommentThread, CommentUser } from "../types.ts"
 import type { CommentsIdentity, CommentsSessionOptions } from "./session.ts"
-import type { CommentSendCaller } from "../send/service.ts"
 
 /** One field address, as `parseContentField()` from `@vite-hub/content/client` reads it. */
 export interface CommentsContentField {
@@ -75,13 +74,11 @@ export interface CommentsHandlerOptions extends CommentsSessionOptions {
   components?: Readonly<Record<string, readonly string[]>>
 }
 
-/** The Request of a Comments call, with its Standard Context. */
 type CommentsRequest = Request & ViteHubContext
 
 const fieldEditGrant = defineGrant("vitehub.comments.field-edit", (input: { collection: ContentCollectionLike, id: string, field: string, user: CommentUser }) => input)
 
 const pageSchema = v.pipe(v.string(), v.startsWith("/", "A page starts with `/`."), v.maxLength(1024))
-/** `POST /threads`: the input of `comments.create`, or a `page` instead of the subject, and the page context of the overlay. */
 const createBody = v.object({
   ...commentInputSchemas.create.entries,
   subject: v.optional(commentInputSchemas.create.entries.subject),
@@ -92,7 +89,6 @@ const createBody = v.object({
 const replyBody = v.object({ body: commentInputSchemas.reply.entries.body, mentions: commentInputSchemas.reply.entries.mentions, attachments: commentInputSchemas.reply.entries.attachments, requestId: commentInputSchemas.reply.entries.requestId })
 const editBody = v.object({ body: commentInputSchemas.edit.entries.body, mentions: commentInputSchemas.edit.entries.mentions })
 
-/** The first issue as one sentence, for `COMMENTS_INVALID_INPUT`. */
 function describeIssue(issues: readonly v.BaseIssue<unknown>[]): string {
   const issue = issues[0]
   if (!issue) return "unknown issue."
@@ -105,18 +101,8 @@ function status(code: string): number {
   switch (code) {
     case "COMMENTS_NOT_FOUND":
     case "COMMENTS_CONTENT_MISSING":
-    case "COMMENTS_SEND_OFF":
       return 404
-    case "COMMENTS_SEND_GRANT_INVALID":
-      return 401
-    case "COMMENTS_SEND_CODE_EXPIRED":
-      return 410
-    case "COMMENTS_SEND_CODE_USED":
-      return 409
-    case "COMMENTS_SEND_CODE_REFUSED":
-      return 422
     case "COMMENTS_FORBIDDEN":
-    case "COMMENTS_SEND_INSECURE":
     case "COMMENTS_POLICY_MISSING":
     case "COMMENTS_FIELD_FORBIDDEN":
       return 403
@@ -145,7 +131,6 @@ function failure(error: ResultError): Response {
   return json({ error }, { status: status(error.code) })
 }
 
-/** A thrown Comments diagnostic, such as `COMMENTS_R0019` for tables that need a migration, as the API's error object. */
 function diagnosticResponse(error: unknown): Response {
   const code = Reflect.get(Object(error), "code")
   const status = Reflect.get(Object(error), "status")
@@ -155,7 +140,6 @@ function diagnosticResponse(error: unknown): Response {
   return json({ error: { code, why: Reflect.get(error, "why") ?? error.message, ...(typeof fix === "string" ? { fix } : {}) } }, { status, ...(typeof retryAfter === "number" ? { headers: { "retry-after": String(Math.ceil(retryAfter)) } } : {}) })
 }
 
-/** The REST code of a diagnostic of the comment actions. Codes without one, such as `COMMENTS_R0019`, stay as they are. */
 const restCodes: Readonly<Record<string, "COMMENTS_NOT_FOUND" | "COMMENTS_FORBIDDEN" | "COMMENTS_POLICY_MISSING" | "COMMENTS_RESOLVED" | "COMMENTS_INVALID_INPUT">> = {
   COMMENTS_R0002: "COMMENTS_NOT_FOUND",
   COMMENTS_R0003: "COMMENTS_NOT_FOUND",
@@ -171,7 +155,6 @@ const restCodes: Readonly<Record<string, "COMMENTS_NOT_FOUND" | "COMMENTS_FORBID
   COMMENTS_R0018: "COMMENTS_INVALID_INPUT",
 }
 
-/** A failure of a comment action as the API's error object: the REST code, and the status of the diagnostic. */
 function actionFailure(error: unknown, action: string): Response {
   const code = Reflect.get(Object(error), "code")
   const mapped = typeof code === "string" ? restCodes[code] : undefined
@@ -190,7 +173,6 @@ function actionFailure(error: unknown, action: string): Response {
   return json({ error: mapped === "COMMENTS_NOT_FOUND" ? { ...result, why } : result }, { status: mapped === "COMMENTS_INVALID_INPUT" && typeof statusOf === "number" ? statusOf : status(mapped) })
 }
 
-/** Response headers for a stored file: its checked type, a file name, and no way for the browser to run it. */
 function attachmentHeaders(file: { name: string, type: string, size: number, inline: boolean }): Headers {
   return new Headers({
     "cache-control": "private, max-age=300",
@@ -209,7 +191,6 @@ function respond<T>([error, data]: Result<T>): Response {
 
 function sameOrigin(request: Request): boolean {
   const origin = request.headers.get("origin")
-  // Browsers send Origin on every cross-site POST and DELETE, so a request without one is not a cross-site page.
   return !origin || origin === applicationRequestOrigin(request)
 }
 
@@ -257,7 +238,6 @@ export function createCommentsHandler(options: CommentsHandlerOptions): { fetch(
     if (!await comments.can({ user, action, ...(thread ? { thread } : {}), ...(subject ? { subject } : {}) }, gate)) {
       return [deniedForMissingPolicy(comments.options, user, { ...gate, development: (await resolveCommentsRuntime(comments))?.development === true }) ? commentsErrors.COMMENTS_POLICY_MISSING() : commentsErrors.COMMENTS_FORBIDDEN({ action }), undefined]
     }
-    // A user writes as itself; without one, a guest that named itself, when the policy lets anonymous people act.
     const author = user ? authorOf(user) : guestFromHeaders(request.headers)
     return [undefined, { user, gate, author }]
   }
@@ -287,15 +267,12 @@ export function createCommentsHandler(options: CommentsHandlerOptions): { fetch(
 
   /** Adds the build, and the source files of each component, to the context that the overlay read. */
   function completeContext(context: CommentContext): CommentContext {
-    // Keep the app's own components: names without a project file, such as RouterView or a UI library's, are noise.
-    // Without a file map, or when none matches, keep the three innermost names.
     const named = context.components?.map((component) => {
       const files = options.components && Object.hasOwn(options.components, component.name) ? options.components[component.name] : undefined
       return files?.length ? { name: component.name, files: files.slice(0, 8) } : { name: component.name }
     })
     const own = named?.filter(component => component.files)
     const components = own?.length ? own : named?.slice(-3)
-    // The browser does not know the build, and cannot name files: both come from the server.
     const { build: _build, ...read } = context
     return {
       ...read,
@@ -325,10 +302,8 @@ export function createCommentsHandler(options: CommentsHandlerOptions): { fetch(
     const github = options.githubLogin?.configured() ? options.githubLogin : undefined
     const pathname = new URL(request.url).pathname
     const route = pathname.slice(0, pathname.indexOf(commentsRoute) + commentsRoute.length)
-    // People who are not signed in can sign in with GitHub, and a GitHub account that may not comment can switch.
     const signIn = !user && !comments.options.identify && github ? { provider: "github" as const, url: `${route}/auth/github` } : undefined
     const signOut = user && user.github && github ? `${route}/auth/sign-out` : undefined
-    const send = Boolean(comments.options.send && user && !user.guest && comment && await commentSendOf(comments))
     const agent = identity.commentsAgent && read ? { ...identity.commentsAgent, mcp: `${configuredConsoleOrigin()}/mcp/account` } : undefined
     const repository = read ? comments.options.forge?.repository ?? options.build?.repository : undefined
     return json({
@@ -342,7 +317,6 @@ export function createCommentsHandler(options: CommentsHandlerOptions): { fetch(
         ...(options.attachments === false ? { attachments: false } : {}),
         ...(options.presence === false ? { presence: false } : {}),
         content: Boolean(options.content),
-        ...(send ? { send: true } : {}),
         ...(agent ? { agent } : {}),
         ...(repository ? { repository } : {}),
         ...(subject ? { subject } : {}),
@@ -376,7 +350,6 @@ export function createCommentsHandler(options: CommentsHandlerOptions): { fetch(
     if (!await policyCan(who.runtime, { action: "read", user: who.user, ...(subject ? { subject } : {}) }, who.gate)) throw deniedError(who.runtime, "read", who.user, who.gate)
   }
 
-  /** The list query of `GET /threads`: the filters of `comments.list` as search parameters. */
   /** `page`: the subject that `page` of `defineComments()` gives for the `?page=` path, as the overlay sees it. */
   function listQuery(url: URL, page?: CommentSubject): Result<CommentListQuery, "COMMENTS_INVALID_INPUT"> {
     const params = url.searchParams
@@ -414,13 +387,11 @@ export function createCommentsHandler(options: CommentsHandlerOptions): { fetch(
       return [commentsErrors.COMMENTS_INVALID_INPUT({ issue: "context.url: Expected an absolute page URL." }), undefined]
     }
     if (submitted.origin !== origin) return [commentsErrors.COMMENTS_INVALID_INPUT({ issue: "context.url: Must match the request origin and thread page." }), undefined]
-    // The server decides the subject of a page. The overlay may not start a thread on another subject.
     const page = normalizeCommentPage(submitted.pathname)
     const expected = await resolveCommentsPage(comments, request, request, page)
     if (expected.subject.kind !== subject.kind || expected.subject.id !== subject.id) {
       return [commentsErrors.COMMENTS_INVALID_INPUT({ issue: `context.url: The page ${page} maps to the subject ${expected.subject.kind}:${expected.subject.id}, not ${subject.kind}:${subject.id}.` }), undefined]
     }
-    // Only the trusted origin and page are shared with thread readers, never query credentials or fragments.
     return [undefined, { context: completeContext({ ...context, url: `${origin}${page}` }), ...(expected.revision === undefined ? {} : { revision: expected.revision }) }]
   }
 
@@ -496,66 +467,18 @@ export function createCommentsHandler(options: CommentsHandlerOptions): { fetch(
 
   async function handle(request: CommentsRequest): Promise<Response> {
     const response = await route(request).catch(diagnosticResponse)
-    // A change starts its pull request sync. Hosts that end work with the response keep it running until it ends.
     if (request.method !== "GET" && comments.options.forge) request["~standard"].waitUntil?.(comments.flush())
     return response
   }
 
   return {
     async fetch(input) {
-      // In a ViteHub app, Nitro already set the Standard Context of the request. Set it for a Request from elsewhere.
       installRequestStandardContext(input)
       // SAFETY: the installer above sets the Standard Context on the Request.
       const request = input as CommentsRequest
-      // Nitro's workerd dev server gives the Cloudflare bindings only with the request, so the database finds D1 there.
       const env = request["~standard"].runtime?.cloudflare?.env
       return env ? await runWithActiveCloudflareEnv(env, () => handle(request)) : await handle(request)
     },
-  }
-
-  async function sendRoute(request: CommentsRequest, url: URL, parts: string[], pageOf: () => Promise<{ subject: CommentSubject } | undefined>): Promise<Response> {
-    const service = await commentSendOf(comments)
-    if (!service) return failure(commentsErrors.COMMENTS_SEND_OFF())
-    const method = request.method
-    const [, action, code] = parts
-    if (method === "POST" && action === "pair" && !code) {
-      const [error, paired] = await service.pair(await readJson(request), applicationRequestOrigin(request))
-      const reasons: Partial<Record<string, string>> = { COMMENTS_SEND_CODE_EXPIRED: "expired", COMMENTS_SEND_CODE_USED: "used", COMMENTS_SEND_CODE_REFUSED: "refused", COMMENTS_SEND_INSECURE: "insecure" }
-      return error ? json({ error, reason: reasons[error.code] ?? "invalid" }, { status: status(error.code) }) : json({ data: paired })
-    }
-    if (method === "GET" && action && action.startsWith("send_") && !code) {
-      const token = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1]
-      if (!token) return failure(commentsErrors.COMMENTS_SEND_GRANT_INVALID())
-      return respond(await service.read(decodeURIComponent(action), token))
-    }
-    const { user, gate } = await identityOf(request)
-    const pathname = url.pathname
-    const caller = async (): Promise<CommentSendCaller | undefined> => {
-      const subject = (await pageOf())?.subject
-      if (!subject) return undefined
-      return { user, gate, subject, page: normalizeCommentPage(url.searchParams.get("page") ?? "/"), origin: applicationRequestOrigin(request), route: pathname.slice(0, pathname.indexOf(commentsRoute) + commentsRoute.length) }
-    }
-    if (action === "pair" && code && !parts[3]) {
-      const who = { user, gate, subject: { kind: "page", id: "/" }, page: "/", origin: "", route: "" }
-      if (method === "GET") return json({ data: await service.check(who, decodeURIComponent(code)) })
-      if (method === "DELETE") {
-        await service.cancel(who, decodeURIComponent(code))
-        return json({ data: null })
-      }
-    }
-    const who = await caller()
-    if (!who) return failure(commentsErrors.COMMENTS_INVALID_INPUT({ issue: "page: Give the page that Send is on." }))
-    if (method === "GET" && action === "status" && !code) return json({ data: await service.status(who) })
-    if (method === "POST" && action === "start" && !code) return respond(await service.start(who))
-    if (method === "POST" && action === "allow" && !code) {
-      const body = await readJson(request)
-      const given: unknown = typeof body === "object" && body !== null ? Reflect.get(body, "code") : undefined
-      if (typeof given !== "string" || !given) return failure(commentsErrors.COMMENTS_INVALID_INPUT({ issue: "code: Send the setup code that the agent used." }))
-      const selection: unknown = typeof body === "object" && body !== null ? Reflect.get(body, "selection") : undefined
-      return respond(await service.allow(who, given, typeof selection === "string" ? selection : ""))
-    }
-    if (method === "POST" && !action) return respond(await service.send(who))
-    return json({ error: { code: "COMMENTS_NOT_FOUND", why: `No Comments route ${method} ${url.pathname.slice(url.pathname.indexOf(commentsRoute) + commentsRoute.length)}.` } }, { status: 404 })
   }
 
   async function route(request: CommentsRequest): Promise<Response> {
@@ -566,18 +489,14 @@ export function createCommentsHandler(options: CommentsHandlerOptions): { fetch(
     const page = url.searchParams.get("page")
     const subjectKind = url.searchParams.get("subjectKind")
     const subjectId = url.searchParams.get("subjectId")
-    // Only the routes that read the subject call `page` of `defineComments()`.
     const pageOf = async () => page ? await resolveCommentsPage(comments, request, request, page) : subjectKind && subjectId ? { subject: { kind: subjectKind, id: subjectId } } : undefined
     const subjectOf = async (): Promise<CommentSubject | undefined> => (await pageOf())?.subject
-    const pairing = method === "POST" && path === "/send/pair"
-    if (method !== "GET" && !pairing && !sameOrigin(request)) return json({ error: { code: "COMMENTS_FORBIDDEN", why: "Comments requests must come from the site's own pages." } }, { status: 403 })
-    if (parts[0] === "send") return await sendRoute(request, url, parts, pageOf)
+    if (method !== "GET" && !sameOrigin(request)) return json({ error: { code: "COMMENTS_FORBIDDEN", why: "Comments requests must come from the site's own pages." } }, { status: 403 })
 
     if (method === "GET" && path === "/session") {
       const current = await pageOf()
       return await session(request, current?.subject, current?.revision)
     }
-    // Better Auth checks the origin of its own POST routes.
     if (path.startsWith("/auth/") && options.githubLogin) return await options.githubLogin.handle(request, path)
 
     if (path === "/threads") {
@@ -593,14 +512,11 @@ export function createCommentsHandler(options: CommentsHandlerOptions): { fetch(
         const parsed = v.safeParse(createBody, await readJson(request))
         if (!parsed.success) return invalid(parsed.issues)
         const { page, subject: given, context, anchor, ...input } = parsed.output
-        // A page means the subject that `page` of `defineComments()` gives for it, as on the other routes.
         const mappedPage = given || page === undefined ? undefined : await resolveCommentsPage(comments, request, request, page)
         const target = given ?? mappedPage?.subject
         if (!target) return failure(commentsErrors.COMMENTS_INVALID_INPUT({ issue: "subject: Give a subject, or a page." }))
         const [badContext, checked] = context ? await checkContext(request, context, target) : [undefined, undefined]
         if (badContext) return failure(badContext)
-        // The overlay sends the revision that `/session` gave it, which a new version can pass while the person types.
-        // That revision, or an older one, stays. A missing or newer one becomes the revision of the page subject.
         const mapped = checked?.revision ?? mappedPage?.revision
         const revision = mapped === undefined ? input.revision : input.revision !== undefined && input.revision <= mapped ? input.revision : mapped
         return await act(request, "write", who => commentActions.create({ ...input, anchor: anchor ?? { kind: "page" }, subject: target, ...(checked ? { context: checked.context } : {}), ...(revision === undefined ? {} : { revision }) }, who), (thread, who) => threadResponse(who, thread))
@@ -624,7 +540,6 @@ export function createCommentsHandler(options: CommentsHandlerOptions): { fetch(
         if (request.headers.has(outboxAccountHeader) && !("requestId" in parsed.output && parsed.output.requestId)) {
           return failure(commentsErrors.COMMENTS_INVALID_INPUT({ issue: "Queued replies need server support for requestId." }))
         }
-        // The overlay reads the message as `data`; other clients read the thread as `thread`.
         return await act(request, "write", who => commentActions.reply({ ...parsed.output, threadId }, who), async ({ message, thread }, who) => json({
           data: message,
           thread: await permissions(who, thread),
@@ -640,7 +555,6 @@ export function createCommentsHandler(options: CommentsHandlerOptions): { fetch(
         return await act(request, "resolve", who => commentActions.setStatus({ threadId }, who, action === "resolve" ? "resolved" : "open"), (thread, who) => threadResponse(who, thread))
       }
       if (method === "DELETE" && (action === "comments" ? messageId : !action)) {
-        // Authors delete their own messages with `write`; deleting anything else needs `delete`, which the action checks.
         return await act(request, "delete", who => commentActions.delete({ threadId, ...(messageId ? { messageId } : {}) }, who), (thread, who) => threadResponse(who, thread))
       }
     }

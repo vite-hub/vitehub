@@ -3,7 +3,6 @@ import { viteHubPageToolsInlineScript, viteHubPageToolsInlineStart, viteHubPageT
 /** The effective script-element directive is shared by HTTP and HTML meta policies. */
 export function scriptPolicyNonce(policy: string): string | undefined {
   const directives = policy.split(";").map(part => part.trim())
-  // Browsers read `script-src-elem`, else `script-src`, else `default-src` for a script element.
   const directive = ["script-src-elem", "script-src", "default-src"]
     .map(name => directives.find(part => part.toLowerCase().startsWith(`${name} `)))
     .find(Boolean)
@@ -35,7 +34,6 @@ function isGeneratedCheck(inline: string): boolean {
   catch { return false }
 }
 
-/** A tag ends at an unquoted `>`, so markup quoted in an attribute stays untouched. */
 function tagEnd(text: string): number {
   let quote = ""
   for (let index = 1; index < text.length; index++) {
@@ -49,8 +47,12 @@ function tagEnd(text: string): number {
   return -1
 }
 
-/** Scan HTML tokens across chunks; only active script elements can own the loader marker. */
-export function pageToolsHtmlTransform(loader: string): TransformStream<Uint8Array, Uint8Array> {
+/**
+ * Scan HTML tokens across chunks; only active script elements can own the loader marker. `late` gives more markup for
+ * the end of the body, with the nonce of the loader tag. It is called once, when the transform reaches `</body>` or the
+ * end of the page, so it can give what became known while the page streamed.
+ */
+export function pageToolsHtmlTransform(loader: string, late?: (nonce: string | undefined) => string): TransformStream<Uint8Array, Uint8Array> {
   const decoder = new TextDecoder()
   const encoder = new TextEncoder()
   let pending = ""
@@ -60,6 +62,7 @@ export function pageToolsHtmlTransform(loader: string): TransformStream<Uint8Arr
   let templates = 0
   let present = false
   let done = false
+  const ending = () => late?.(tagNonce(loader)) ?? ""
 
   return new TransformStream({
     transform(chunk, controller) {
@@ -96,7 +99,6 @@ export function pageToolsHtmlTransform(loader: string): TransformStream<Uint8Arr
           if (finish === -1) return
           if (inline) {
             if (isGeneratedCheck(inline)) {
-              // A meta CSP may still require the prerendered nonce when no response nonce supersedes it.
               const nonce = tagNonce(inline)
               emit(nonce && !tagNonce(loader) ? loader.replace(` ${viteHubPageToolsMarker}`, ` nonce="${nonce}" ${viteHubPageToolsMarker}`) : loader)
             }
@@ -143,13 +145,13 @@ export function pageToolsHtmlTransform(loader: string): TransformStream<Uint8Arr
           if (nonce) loader = loader.replace(` ${viteHubPageToolsMarker}`, ` nonce="${nonce}" ${viteHubPageToolsMarker}`)
         }
         if (name === "body" && closing && !templates) {
+          emit(ending())
           if (!present) emit(loader)
           done = true
         }
         if (!closing && name && /^(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext)$/.test(name)) {
           rawText = name
           if (!templates && token.replace(/ nonce="[\w+/=-]+"/, "") === viteHubPageToolsInlineStart) {
-            // Retain the candidate until its closing tag is known. EOF must never discard page content.
             inline = token
             present = true
             continue
@@ -164,7 +166,7 @@ export function pageToolsHtmlTransform(loader: string): TransformStream<Uint8Arr
     },
     flush(controller) {
       const rest = inline + pending + decoder.decode()
-      controller.enqueue(encoder.encode(rest + (done || present ? "" : loader)))
+      controller.enqueue(encoder.encode(rest + (done ? "" : ending()) + (done || present ? "" : loader)))
     },
   })
 }

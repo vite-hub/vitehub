@@ -24,7 +24,6 @@ describe("Console section pages", () => {
       { name: "vitehub-console-content--media", page: "media", path: "/content/-/media" },
       { name: "vitehub-console-content", path: "/content/:collection?/:document(.*)*" },
     ])
-    // Sections without pages keep one route.
     expect(describeConsoleSectionRoutes({ id: "queues", view: { kind: "definition-catalog" } })).toEqual([{ name: "vitehub-console-queues", path: "/queues" }])
   })
 
@@ -34,12 +33,10 @@ describe("Console section pages", () => {
       const route = routes.resolve(path)
       return { name: route.name, page: route.meta.consolePage, params: route.params }
     }
-    // The section root serves the index page: the dashboard.
     expect(resolve("/content")).toEqual({ name: "vitehub-console-content", page: undefined, params: {} })
     expect(resolve("/content/-/media")).toEqual({ name: "vitehub-console-content--media", page: "media", params: {} })
     expect(resolve("/content/posts")).toMatchObject({ name: "vitehub-console-content", params: { collection: "posts" } })
     expect(resolve("/content/posts/2026/autumn")).toMatchObject({ name: "vitehub-console-content", params: { collection: "posts", document: ["2026", "autumn"] } })
-    // A collection named like a page stays a collection; an unknown page reaches the main view as collection `-`.
     expect(resolve("/content/media")).toMatchObject({ name: "vitehub-console-content", params: { collection: "media" } })
     expect(resolve("/content/-/calendar")).toMatchObject({ name: "vitehub-console-content", params: { collection: "-", document: ["calendar"] } })
     expect(routes.resolve({ name: "vitehub-console-content--media" }).href).toBe("/content/-/media")
@@ -60,7 +57,6 @@ describe("Console section pages", () => {
   it("shows Media only when the project enables Blob", () => {
     expect(describeConsoleContributedSections(["content"])[0]?.pages?.map(page => page.id)).toEqual(["dashboard", "settings"])
     expect(content.pages?.map(page => page.id)).toEqual(["dashboard", "settings", "media"])
-    // The client never receives `requires`.
     expect(JSON.stringify(content)).not.toContain("requires")
   })
 

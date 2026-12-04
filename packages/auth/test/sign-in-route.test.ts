@@ -95,7 +95,6 @@ describe("GET <basePath>/sign-in", () => {
   })
 
   it("counts sign-ins per client address that the host reports", async () => {
-    // A build outside a development server, where Better Auth's limiter is on.
     vi.stubGlobal("__VITEHUB_AUTH_DEV__", false)
     vi.stubEnv("NODE_ENV", "")
     Object.assign(db, { account: [], session: [], user: [], verification: [] })

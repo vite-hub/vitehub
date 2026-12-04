@@ -40,9 +40,7 @@ describe("Nuxt remote Database development", () => {
         driver: "cloudflare",
       })(undefined, {
         hook: (event: string, callback: unknown) => {
-          // SAFETY: The nitro:config hook receives Nitro's configuration object from Nuxt.
           if (event === "nitro:config") hooks.push(callback as (config: Record<string, unknown>) => Promise<void> | void)
-          // SAFETY: The builder:watch hook receives the event and changed path from Nuxt.
           if (event === "builder:watch") watchHooks.push(callback as (event: string, path: string) => Promise<void> | void)
         },
         options: { buildDir: join(root, ".nuxt"), dev: true, rootDir: root, vite: {} },
@@ -53,7 +51,6 @@ describe("Nuxt remote Database development", () => {
       const entry = join(root, "query.mjs")
       await writeFile(entry, [
         'import definition from "./server/databases/default.ts"',
-        // The Definition holds options only. Query it with the runtime that the generated registry uses.
         'import { createDefinitionRuntime } from "#vitehub/database/definition-runtime"',
         ...customRegistry ? [] : ['import { useDatabase } from "@vite-hub/database"'],
         'process.env.CLOUDFLARE_ACCOUNT_ID = "account-id"',
@@ -66,7 +63,6 @@ describe("Nuxt remote Database development", () => {
         customRegistry ? 'const registry = undefined' : 'const registry = await db.select().from(schema.notes)',
         'console.log(JSON.stringify({ direct, registry, requests }))',
       ].join("\n"))
-      // The app's own registry, which the Database root re-exports.
       const customRegistryFile = join(root, "custom-database.mjs")
       if (customRegistry) await writeFile(customRegistryFile, "export const db = {}\nexport const schema = {}\nexport function useDatabase() {}\n")
       const output = join(root, "query.output.mjs")

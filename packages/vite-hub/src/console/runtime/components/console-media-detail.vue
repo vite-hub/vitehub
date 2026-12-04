@@ -22,10 +22,6 @@ import Icon from "./console-icon.vue";
 import ConsoleMenu from "./console-menu.vue";
 import ConsoleTextarea from "./console-textarea.vue";
 
-/**
- * The details of one file: a preview, alt text and caption that save as you type, size and format, the served URL,
- * the focal point, named crops with replacements, and the documents that use the file.
- */
 const props = defineProps<{
   access: ConsoleMediaAccess;
   client: ConsoleMediaClient;
@@ -36,7 +32,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: [];
-  /** Asks the library to delete the file, after it warns about the documents that use it. */
   remove: [file: ConsoleMediaFile];
   rename: [file: ConsoleMediaFile];
   updated: [file: ConsoleMediaFile];
@@ -53,7 +48,6 @@ const preview = computed(() => {
 });
 const absoluteUrl = computed(() => (url.value ? new URL(url.value, globalThis.location?.href ?? "http://localhost").href : undefined));
 
-// Alt text and caption save 600 ms after typing stops, and at once when focus leaves the field.
 const alt = ref(props.file.alt ?? "");
 const caption = ref(props.file.caption ?? "");
 const saving = ref(false);
@@ -116,14 +110,12 @@ async function setFocal(focal: ConsoleMediaFocalPoint | undefined): Promise<void
 }
 
 const clipboard = useCopy();
-// The menu items have no button to show the check, so a toast confirms the copy.
 async function copy(value: string | undefined, label: string): Promise<void> {
   if (!value) return;
   if (await clipboard.copy(value)) toast.show({ title: `${label} copied` });
   else toast.error(`Couldn't copy the ${label.toLowerCase()}.`);
 }
 
-// "Used in": the draft and published documents that reference the file.
 const usage = ref<ConsoleMediaReferenceDocument[]>();
 const usageError = ref<unknown>();
 let usageRequest = 0;

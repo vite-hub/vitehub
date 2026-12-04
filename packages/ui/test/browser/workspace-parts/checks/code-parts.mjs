@@ -1,8 +1,5 @@
-// The code parts (file tree, editor head, editor, status) against sections 5 and 1 of the prototype. The numbers are
-// rects measured in Chromium from the prototype at 1280x760, in CSS pixels from the top left of the section.
 import { sizes } from "../prototype.mjs"
 
-/** Section 5 (`v-playground-render-gpu-engine`, wrap on) and section 1 (`v-playground-examples-menu`, wrap off). */
 const sections = {
   gpu: {
     open: "name-tagger.model.ts",
@@ -19,7 +16,6 @@ const sections = {
     edited: "locales/es.json",
     nested: "locales/de.json",
     openRowY: 186,
-    // The Vue logo is 14px in a 16px box, at x 338 in the prototype.
     breadcrumbIconX: 337,
     breadcrumbNameX: 358,
     firstLineH: 20.63,
@@ -32,20 +28,15 @@ const both = {
   wrap: { x: 610, y: 47.5, w: 24, h: 24 },
   wrapIcon: { x: 614.5, y: 52, w: 15, h: 15 },
   status: { x: 200, y: 736, w: 440, h: sizes.status },
-  // Rows are 22px from under the 32px files head, and 199px wide next to the 1px line.
   row: { x: 0, h: 22, w: 199, firstY: 76 },
-  // A file one level down: its icon and its name.
   nestedIcon: { x: 38, w: 16 },
   nestedNameX: 58,
-  // The dot of an edited file: 6px, 8px from the end of the row.
   dot: { x: 185, w: 6, h: 6 },
-  // The line numbers are 28px with 16px after them, so the code starts at 244.
   gutterW: 44,
   codeX: 244,
   firstLineY: 84,
 }
 
-/** Rects inside the shadow DOM of the tree, by path. */
 async function treeRects(page, paths) {
   await page.waitForFunction(() => document.querySelector(".vh-ws-file-tree")?.shadowRoot?.querySelector('[data-type="item"]'))
   return page.evaluate((paths) => {
@@ -98,8 +89,6 @@ export default function ({ test, open, rects, near }) {
       for (const name of ["head", "wrap", "wrapIcon", "status"]) {
         for (const side of ["x", "y", "w", "h"]) near(got[name][side], both[name][side], `${name}.${side}`)
       }
-      // Folder names take the width of the font, which differs between machines. So the icon is checked against the
-      // end of the last folder separator, and the name against the icon.
       if (expected.open.includes("/")) {
         if (!got.breadcrumbSeparator) throw new Error("Missing separator before the breadcrumb file icon.")
         near(got.breadcrumbIcon.x - got.breadcrumbSeparator.x - got.breadcrumbSeparator.w, 2, "breadcrumb icon after the separator")
@@ -155,7 +144,6 @@ export default function ({ test, open, rects, near }) {
         cursor: (() => { const item = document.querySelector(".vh-ws-status-cursor"); return item.scrollWidth <= item.clientWidth })(),
       }
     })
-    // The name ends with an ellipsis only when the folders gave all their room to it.
     if (got.name.w < 30 || (got.name.clipped && got.folders > 0.5)) throw new Error(`The file name is ${got.name.w}px, clipped: ${got.name.clipped}, with ${got.folders}px of folders.`)
     if (got.nameBox.right > got.nav.right + 0.5) throw new Error("The file name ends past the breadcrumb.")
     for (const item of got.items) {

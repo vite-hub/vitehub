@@ -5,7 +5,6 @@ import { bindingResolver } from "../shared/binding-resolver.ts"
 
 import type { FollowUp } from "../types.ts"
 
-/** Server helpers of the module with no ViteHub helper of the same shape. */
 const serverFollowUps: Record<string, string> = {
   ensureServerAuth: "ViteHub Auth has no ensureServerAuth(). Use useAuth(event) in a request, or getAuth() outside one.",
   setRequestSession: "ViteHub Auth has no setRequestSession(). Sign MCP clients in with mcpOAuth(), or check service tokens with requireServiceToken() from vite-hub/env.",
@@ -14,7 +13,6 @@ const serverFollowUps: Record<string, string> = {
   setSessionCookie: "ViteHub Auth has no setSessionCookie(). Use setSessionCookie() from better-auth/cookies in a Better Auth plugin endpoint.",
 }
 
-/** Client helpers of the module with no ViteHub helper of the same shape. */
 const clientFollowUps: Array<[RegExp, string]> = [
   [/\buse(?:SignIn|SignUp)\s*\(/, "ViteHub has no useSignIn() or useSignUp(). Call signIn.email(), signIn.social(), or signUp.email() from useUserSession(). They return { data, error }."],
   [/\buseSignOut\s*\(/, "ViteHub has no useSignOut(). Call signOut({ redirectTo }) from useUserSession()."],
@@ -59,7 +57,6 @@ export function rewriteServerFile(file: string, code: string): { after?: string,
     if (node.type !== "CallExpression" || node.callee.type !== "Identifier" || !isReference(node.callee, node)) return
     const name = node.callee.name
     const known = name === "serverAuth" || name === "requireUserSession" || name === "getUserSession" || name === "getRequestSession" || name in serverFollowUps
-    // A local or imported binding of the same name is not the module's auto-import.
     if (!known || resolve(node.callee)) return
     const [event, options] = node.arguments
     const eventText = event && event.type !== "SpreadElement" && event.type !== "ArgumentPlaceholder" ? code.slice(start(event), end(event)) : undefined

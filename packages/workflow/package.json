@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/workflow",
-  "version": "0.6.1",
+  "version": "0.8.0",
   "description": "Workflow primitives and Vite integration for ViteHub.",
   "keywords": [
     "background-jobs",
@@ -86,6 +86,7 @@
     "@types/node": "catalog:tooling",
     "@vercel/functions": "catalog:vercel",
     "@vite-hub/internal": "workspace:*",
+    "fast-check": "catalog:tooling",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
     "vite": "catalog:vite",

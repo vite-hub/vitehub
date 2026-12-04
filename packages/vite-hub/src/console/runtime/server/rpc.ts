@@ -29,22 +29,18 @@ const responseHeaders = {
 }
 
 interface ConsoleRpcContext {
-  /** The checked access of the RPC request. Each operation runs with it. */
   access: ConsoleAccess
   env?: Record<string, unknown>
-  /** The server event of the request, for operations that read the app's own session. */
   event?: unknown
   waitUntil?: (task: Promise<unknown>) => void
 }
 
 interface ConsoleOperationContext extends ConsoleRpcContext {
-  // Operations set a success status here, such as 202 for an accepted Agent invocation.
   response: { headers?: Headers, status?: number }
 }
 
 const operationTables = new WeakMap<OperationRegistry, Readonly<Record<string, AnyOperation>>>()
 
-/** The operations by name, as own keys, for the birpc resolver. */
 function consoleOperationTable(): Readonly<Record<string, AnyOperation>> {
   const registry = consoleOperationRegistry()
   let table = operationTables.get(registry)
@@ -55,7 +51,6 @@ function consoleOperationTable(): Readonly<Record<string, AnyOperation>> {
   return table
 }
 
-/** The diagnostic of a failed call: the fields of the Console error body, without `ok` and never with the stack. */
 function consoleRpcFailure(error: unknown): OperationFailure {
   const { ok: _ok, ...failure } = consoleErrorResult(error)
   return failure
@@ -72,16 +67,13 @@ export function consoleRpcOperationSection(name: string, input: unknown = {}): s
 function isSameOriginRequest(request: Request, url: URL): boolean {
   const origin = request.headers.get("origin")
   const site = request.headers.get("sec-fetch-site")
-  // Browsers control Fetch Metadata, which survives trusted TLS termination.
   if (origin === "null" || site === "cross-site" || site === "same-site") return false
   if (site === "same-origin") return true
   if (origin !== null) return origin === url.origin
-  // Without origin evidence, require a header that foreign pages cannot send without a CORS preflight.
   return request.headers.get(consoleRpcHeader) === "1"
 }
 
 function largeEnvelopePrefix(body: string): { maximumBytes: number, operation: string, prefix: string } | undefined {
-  // birpc writes the method name `m` first, so a large call can be classified within 64 KiB.
   const prefix = /^[ \t\r\n]*\{[ \t\r\n]*"m"[ \t\r\n]*:[ \t\r\n]*("(?:[^"\\]|\\.)*")[ \t\r\n]*(?:,|(?=\}))/.exec(body)
   if (!prefix) return undefined
   const operation: unknown = JSON.parse(prefix[1]!)
@@ -91,10 +83,6 @@ function largeEnvelopePrefix(body: string): { maximumBytes: number, operation: s
   return { maximumBytes, operation, prefix: prefix[0] }
 }
 
-/**
- * Read the birpc message of a request, within the byte limit of its operation. `bodySha256` is the digest that the
- * signature of a signed request covers: the bytes must match it before the message is parsed.
- */
 async function readConsoleEnvelope(request: Request, bodySha256?: string): Promise<unknown> {
   if (!request.body) throw consoleRequestError(400, "Request body is unavailable.")
   const reader = request.body.getReader()
@@ -110,7 +98,6 @@ async function readConsoleEnvelope(request: Request, bodySha256?: string): Promi
       if (bodySha256) chunks.push(chunk.value)
       const remaining = maximumBytes - bytes
       if (chunk.value.byteLength > remaining) {
-        // Decode only the bounded prefix before deciding whether attachments are allowed.
         if (maximumBytes === maximumConsoleRpcRequestBytes) {
           body += decoder.decode(chunk.value.subarray(0, remaining), { stream: true })
           maximumBytes = largeEnvelopePrefix(body)?.maximumBytes ?? maximumBytes
@@ -137,8 +124,6 @@ async function readConsoleEnvelope(request: Request, bodySha256?: string): Promi
     }
     const large = largeEnvelopePrefix(body)
     if (!large) return JSON.parse(body)
-    // Parse the remaining members separately so a duplicate method name cannot override
-    // the classification and bypass the ordinary request limit.
     const members = v.parse(v.record(v.string(), v.unknown()), JSON.parse(`{${body.slice(large.prefix.length)}`))
     if (Object.hasOwn(members, "m")) throw consoleRequestError(400, "Invalid Console request.")
     return { m: large.operation, ...members }
@@ -152,11 +137,8 @@ async function readConsoleEnvelope(request: Request, bodySha256?: string): Promi
   }
 }
 
-/** Check the request and read its one birpc call. A failure here has no call id. */
 async function readConsoleCall(request: Request, access: ConsoleAccess): Promise<OperationRpcCall> {
   const url = new URL(request.url)
-  // A browser cannot sign, so a signed call needs no browser check. A call without a signature must come from a page of
-  // the app itself, or from a client that sends a header that other pages cannot send without a CORS preflight.
   if (access.mode !== "token" && !isSameOriginRequest(request, url)) throw consoleRequestError(403, "Cross-origin Console requests are not allowed.", "CONSOLE_ORIGIN_REJECTED")
   assertOperationProject(request, installedConsoleProjectRoot())
   if (!isConsoleRpcPath(url.pathname)) throw consoleRequestError(404, "Console RPC endpoint not found.")
@@ -170,7 +152,6 @@ async function readConsoleCall(request: Request, access: ConsoleAccess): Promise
     if (status === 413 || status === 401) throw error
     throw consoleRequestError(400, "Malformed Console request.")
   }
-  // One HTTP request answers one call, so an event without an id or an optional call is refused.
   const call = readOperationRpcCall(payload)
   if (!call) throw consoleRequestError(400, "Invalid Console request.")
   return call
@@ -178,10 +159,8 @@ async function readConsoleCall(request: Request, access: ConsoleAccess): Promise
 
 async function runConsoleOperation(operation: AnyOperation, rawInput: unknown, request: Request, context: ConsoleOperationContext): Promise<unknown> {
   if (Array.isArray(rawInput)) throw consoleRequestError(400, "Invalid Console input.")
-  // The ViteHub MCP of the Console signs its calls as `mcp`. They get the rules of an MCP client, such as the in-app MCP.
   const mcp = context.access.surface === "mcp"
   if (mcp && operation.mcp === false) throw consoleRequestError(403, `${operation.name} is not open to MCP clients. Use it from the Console.`, "CONSOLE_ACCESS_DENIED")
-  // A failed check throws INTERNAL_R0022 with status 400, which names the fields to fix.
   const input = await parseOperationInput(operation, rawInput)
   const section = operationSection(operation, input)
   if (section !== false && !consoleAccessAllows(context.access, section)) {
@@ -189,11 +168,9 @@ async function runConsoleOperation(operation: AnyOperation, rawInput: unknown, r
     throw consoleRequestError(403, `${denial.message} ${denial.fix}`, "CONSOLE_ACCESS_DENIED")
   }
   const classification = operationCall(operation, input)
-  // A read-only grant (`"<section>:read"`) runs only the operations, and the calls, that read.
   if (section !== false && !operationAccessAllows(context.access, section, classification)) {
     throw consoleRequestError(403, `This Console access to the "${section}" section is read-only, and ${operation.name} is a ${operation.kind} operation.`, "CONSOLE_ACCESS_DENIED")
   }
-  // A read-only caller, such as read_operation of the ViteHub MCP, runs only the operations, and the calls, that read.
   if (context.access.readOnly && classification.kind !== "read" && !classification.readOnly) {
     throw consoleRequestError(403, `${operation.name} is a ${classification.kind} operation, and this caller may only read.`, "CONSOLE_ACCESS_DENIED")
   }
@@ -204,7 +181,6 @@ async function runConsoleOperation(operation: AnyOperation, rawInput: unknown, r
       fix: "Ask the user to approve the change, then call run_destructive_operation with confirm: true.",
     }))
   }
-  // Navigation and other reads that do not need a person skip the session lookup.
   const user = operation.user === false ? undefined : await readConsoleOperationUser(context.access)
   const operationContext: OperationContext = {
     access: context.access,
@@ -252,7 +228,6 @@ export async function handleConsoleRpcRequest(request: Request, context: Console
   catch (error) {
     reply = operationRpcRefusal(consoleRpcFailure(error))
   }
-  // The local dev RPC names its project, so a command can tell that it reached the wrong dev server.
   const root = context.access.mode === "local" ? installedConsoleProjectRoot() : undefined
   const headers = new Headers(responseHeaders)
   response.headers?.forEach((value, name) => headers.set(name, value))

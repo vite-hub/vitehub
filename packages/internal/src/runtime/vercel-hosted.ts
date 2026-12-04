@@ -21,7 +21,6 @@ export function createVercelHostedServer(
   return function hostedVercelServer(req, res) {
     const handle = async () => {
       nodeHandlerPromise ||= (async () => {
-        // Each attempt builds its own app, so a retry does not register the app handler twice.
         const app = new H3()
         if (appHandler) {
           const h3ModulePath = "h3"
@@ -33,7 +32,6 @@ export function createVercelHostedServer(
         const { toNodeHandler } = await import(nodeModulePath)
         return toNodeHandler(app)
       })().catch((error: unknown) => {
-        // A failed load lets the next request try again.
         nodeHandlerPromise = undefined
         throw error
       })

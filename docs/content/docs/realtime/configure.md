@@ -161,10 +161,6 @@ Auth, `authorize()`, and document adapters run as in production. To test
 Durable Objects, build and run the output with
 `npx wrangler dev --config .output/server/wrangler.json`.
 
-Room WebSockets need a dev server that passes upgrade requests to Nitro, as
-`vite dev` does. Some `nuxt dev` CLI versions give Vite no HTTP server, so
-upgrades never reach Nitro. There, build and preview to test rooms.
-
 ## Host support
 
 | Host | Driver | Live state | What survives a restart |
@@ -202,7 +198,7 @@ on every host. A build without Realtime still works but has no rooms, so
 turn off features that need rooms:
 
 ```ts [server/api/drafts/[id].post.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { isRealtimeAvailable } from 'vite-hub/realtime/server'
 
 export default defineEventHandler(() => {

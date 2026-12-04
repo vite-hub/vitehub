@@ -1,4 +1,3 @@
-// Image variants with Photon, a Rust image library compiled to WebAssembly. It runs on Workers and Node.
 import { blobErrorDiagnostics } from "../error-diagnostics.ts"
 import { isMissingPeerError } from "../internal/optional-peer.ts"
 import { getBlobPhotonLoader, photonFromModule } from "./photon-module.ts"
@@ -32,7 +31,6 @@ interface Size {
   width: number
 }
 
-/** Maps a point of the displayed image to the stored pixels of an image with EXIF `orientation`. */
 function storedPoint(orientation: number, { height, width }: Size, x: number, y: number): [number, number] {
   switch (orientation) {
     case 2: return [width - x, y]
@@ -52,12 +50,10 @@ function storedRegion(region: Region, orientation: number, stored: Size): Region
   return { height: Math.abs(y2 - y1), left: Math.min(x1, x2), top: Math.min(y1, y2), width: Math.abs(x2 - x1) }
 }
 
-/** Turns stored pixels upright. Photon's `rotate()` interpolates at any angle, so it does not turn pixels exactly. */
 function orient(photon: PhotonLike, image: PhotonImageLike, orientation: number): PhotonImageLike {
   const stored = { height: image.get_height(), width: image.get_width() }
   const width = orientation >= 5 ? stored.height : stored.width
   const height = orientation >= 5 ? stored.width : stored.height
-  // Each display pixel reads the stored pixel under its center. The stored index changes by a fixed step per column and row.
   const index = (x: number, y: number) => {
     const [storedX, storedY] = storedPoint(orientation, stored, x + 0.5, y + 0.5)
     return Math.floor(storedY) * stored.width + Math.floor(storedX)
@@ -73,10 +69,6 @@ function orient(photon: PhotonLike, image: PhotonImageLike, orientation: number)
   return new photon.PhotonImage(new Uint8Array(pixels.buffer), width, height)
 }
 
-/**
- * Cuts and resizes the stored pixels, then turns the small result upright. Each step frees the previous image, so
- * WebAssembly memory holds at most two images.
- */
 function encode(photon: PhotonLike, bytes: Uint8Array<ArrayBuffer>, operation: BlobImageOperation): Uint8Array<ArrayBuffer> {
   let image: PhotonImageLike
   try {
@@ -99,7 +91,6 @@ function encode(photon: PhotonLike, bytes: Uint8Array<ArrayBuffer>, operation: B
     const height = orientation >= 5 ? operation.width : operation.height
     if (image.get_width() !== width || image.get_height() !== height) replace(photon.resize(image, width, height, triangleFilter))
     if (orientation !== 1) replace(orient(photon, image, orientation))
-    // The encoders write pixels only, so EXIF, XMP, and ICC metadata of the source are not copied.
     if (operation.format === "jpeg") return image.get_bytes_jpeg(operation.quality ?? defaultImageQuality)
     return operation.format === "png" ? image.get_bytes() : image.get_bytes_webp()
   }
@@ -108,7 +99,6 @@ function encode(photon: PhotonLike, bytes: Uint8Array<ArrayBuffer>, operation: B
   }
 }
 
-/** Loads Photon from the registered loader, or from the installed package without a static import. */
 async function loadPhoton(): Promise<PhotonLike> {
   const specifier = "@cf-wasm/photon"
   const load = getBlobPhotonLoader() ?? (() => import(/* @vite-ignore */ specifier))

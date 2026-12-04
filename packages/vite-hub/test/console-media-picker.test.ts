@@ -16,7 +16,6 @@ afterEach(() => { cleanup?.() })
 function mountPicker(info: () => Promise<ConsoleMediaInfo>) {
   const picker = ref<MediaPicker>()
   const client = { info: vi.fn(info), list: vi.fn() } as unknown as ConsoleMediaClient
-  // SAFETY: This test runs in happy-dom, whose window is the global scope.
   const { document } = globalThis as unknown as Pick<Window, "document">
   const container = document.createElement("div")
   document.body.append(container)

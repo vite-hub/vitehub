@@ -28,7 +28,6 @@ afterEach(async () => {
 
 const workerSource = `import { defineAgent } from "vite-hub/agent"\nimport { worker } from "@acme/host/worker"\nexport default defineAgent({ extends: worker })\n`
 
-/** A project with a package that declares `./worker` as a process host subpath in package.json. */
 async function hostPackageRoot(prefix: string) {
   const root = await mkdtemp(join(tmpdir(), prefix))
   roots.push(root)
@@ -382,7 +381,6 @@ describe("generated process hosts", () => {
     const plugin = hubAgent({ providers: { state: { driver: "libsql", journalMode: "delete", url: "file:state.sqlite" } } })
     if (typeof plugin.config !== "function" || typeof plugin.configResolved !== "function") throw new TypeError("Expected Agent config hooks.")
     const config = { command: "build", mode: "production", root, nitro: {} }
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     await plugin.config.call({} as never, config, { command: "build", mode: "production" })
     expect(config.nitro).toMatchObject({ handlers: expect.arrayContaining([expect.objectContaining({ route: "/_vitehub/host/health" })]) })
     await plugin.configResolved.call({} as never, config as never)
@@ -392,7 +390,6 @@ describe("generated process hosts", () => {
     expect(await readFile(join(root, ".vitehub/agent/process-hosts-plugin.ts"), "utf8")).toContain("setTimeout(() => host.start(), 0)")
     expect(await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")).toContain("export const agentProcessHostState = () => chatStateFromLibsql()")
     expect(await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")).toContain('"journalMode":"delete"')
-    // The drain and health routes are Fetchables. Run them with a stub host.
     const host = { health: async () => ({ agents: {}, status: "healthy" }), status: () => "accepting" }
     for (const [file, body] of [["process-hosts-drain.ts", { status: "accepting" }], ["process-hosts-health.ts", { agents: {}, status: "healthy" }]] as const) {
       const source = await readFile(join(root, ".vitehub/agent", file), "utf8")
@@ -414,7 +411,6 @@ describe("generated process hosts", () => {
     const authToken = env({ secret: true, source: env.source("TURSO_AUTH_TOKEN") })
     const plugin = hubAgent({ providers: { state: { driver: "libsql", authToken, url: "libsql://state.example.test" } } })
     if (typeof plugin.configResolved !== "function") throw new TypeError("Expected Agent configResolved hook.")
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     await plugin.configResolved.call({} as never, { command: "build", root } as never)
     const route = await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")
     expect(route).toContain(`(process.env["TURSO_AUTH_TOKEN"]) ? { authToken: process.env["TURSO_AUTH_TOKEN"] } : {}`)
@@ -440,7 +436,6 @@ describe("generated process hosts", () => {
     const config = async (preset?: string) => {
       const plugin = hubAgent({ providers: { state: { driver: "libsql", url: "libsql://state.example.test" } } })
       if (typeof plugin.config !== "function") throw new TypeError("Expected Agent config hook.")
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const options = { root, ...(preset ? { vitehub: { host: preset } } : {}), nitro: {} } as never
       await plugin.config.call({} as never, options, { command: "build", mode: "production" } as never)
       return options as { nitro: { plugins?: string[], handlers?: { route: string }[] } }

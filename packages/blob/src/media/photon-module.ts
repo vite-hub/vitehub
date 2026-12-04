@@ -1,6 +1,3 @@
-// The generated Nitro plugin registers a loader with literal imports of `@cf-wasm/photon`, so bundlers include
-// Photon and its WebAssembly module, and the module loads on the first variant instead of at startup.
-
 /** The part of the `@cf-wasm/photon` API that ViteHub uses. */
 export interface PhotonLike {
   PhotonImage: {

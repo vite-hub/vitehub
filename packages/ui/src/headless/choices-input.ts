@@ -17,9 +17,6 @@ import {
 } from "vue";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 
-// These parts turn an input into a Choices request: the text box, its status for screen readers, a clear control, and
-// the error. They hold no state of their own. The state comes from the object that `useChoices()` returns.
-
 export type ChoicesInputState = "idle" | "thinking" | "ready" | "error";
 
 /**
@@ -57,7 +54,6 @@ export interface ChoicesInputRenderScope {
 
 type RenderSlot = (scope: ChoicesInputRenderScope) => VNodeChild;
 
-// Every part carries the state, so one CSS selector styles a part for each state.
 const stateAttributes = (slot: string, choices: ChoicesInputSource) => ({
   "data-empty": choices.text.value === "" ? "" : undefined,
   "data-error": choices.status.value === "error" ? "" : undefined,
@@ -112,7 +108,6 @@ export const ChoicesInputField = defineComponent({
         void choices.value.submit();
       } else if (event.key === "Escape") {
         const { status, text } = choices.value;
-        // Leave Escape to the page, for example a dialog, when there is nothing to clear.
         if (status.value === "idle" && text.value === "") return;
         event.preventDefault();
         if (status.value === "thinking") choices.value.abort();
@@ -183,8 +178,6 @@ const statusMessages: Record<ChoicesInputState, string> = {
   thinking: "Thinking",
 };
 
-// A polite live region. It stays in the page from the first render, because a screen reader announces only a change
-// inside a region that already exists.
 export const ChoicesInputStatus = defineComponent({
   name: "ChoicesInputStatus",
   slots: Object as SlotsType<{ default?: (scope: { message: string; state: ChoicesInputState }) => VNodeChild; render?: RenderSlot }>,
@@ -203,7 +196,6 @@ export const ChoicesInputStatus = defineComponent({
   },
 });
 
-// The error as visible text. It renders only after a failed request, and the input points to it with `aria-describedby`.
 export const ChoicesInputError = defineComponent({
   name: "ChoicesInputError",
   inheritAttrs: false,

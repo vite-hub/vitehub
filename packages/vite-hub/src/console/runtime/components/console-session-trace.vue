@@ -485,7 +485,6 @@ function formatDuration(durationMs: number) {
   return consoleDuration(durationMs) ?? "";
 }
 
-/** An axis tick starts at `0ms`, not `<1ms`. */
 function formatAxis(durationMs: number) {
   return durationMs < 1 ? "0ms" : formatDuration(durationMs);
 }

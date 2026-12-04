@@ -34,7 +34,6 @@ function stableJson(value: unknown): string {
   return JSON.stringify(value ?? null)
 }
 
-/** Whether a Y.Map value read from the room is a JSON field value. */
 function fieldValue(value: unknown): unknown {
   return JSON.parse(JSON.stringify(value ?? null))
 }
@@ -97,7 +96,6 @@ export function useConsoleLiveDocument(options: {
         options.onReset({ reason: event.reason })
         return
       }
-      // `previous` is destroyed after listeners return. The body is read before the codec's first await, the fields now.
       const fields = event.previous.getMap("fields").toJSON()
       void readRealtimeYDoc(editor, event.previous).then(
         unsaved => options.onReset({ reason: event.reason, unsaved: { body: unsaved.body, fields } }),
@@ -122,7 +120,6 @@ export function useConsoleLiveDocument(options: {
     onCleanup(() => map.unobserve(sync))
   }, { immediate: true })
 
-  // Local edits since the last room save, so a reset can offer what it dropped.
   watch(realtime.document, (document, _previous, onCleanup) => {
     if (!document) return
     const onUpdate = (_update: Uint8Array, _origin: unknown, _document: unknown, transaction: { local: boolean }) => {

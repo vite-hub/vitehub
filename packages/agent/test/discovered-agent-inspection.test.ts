@@ -19,7 +19,6 @@ function stream() {
 }
 
 describe("discovered Agent inspection", () => {
-  // nuxt-agent: a Workspace Agent in server/agents/<name>/ with a languageModel() Driver showed "Unknown Agent Driver".
   it("names the Driver of a discovered Workspace Agent in vitehub agent get", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-discovered-inspection-"))
     const handler = join(root, "nuxt", "agent.ts")

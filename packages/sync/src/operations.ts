@@ -6,8 +6,6 @@ import type { SyncChangeEntry, SyncSummary } from "./inspect.ts"
 
 export type { SyncChangeEntry, SyncSummary } from "./inspect.ts"
 
-// The definitions live in the Nitro runtime. The operations load them when they run, so the CLI can list the
-// operations without them.
 async function installed() {
   const [{ installedSync }, inspect] = await Promise.all([import("./runtime.ts"), import("./inspect.ts")])
   const sync = installedSync()
@@ -16,7 +14,6 @@ async function installed() {
 }
 
 function defineSyncOperation<Input, Output>(definition: Omit<OperationDefinition<Input, Output>, "section" | "user">): OperationDefinition<Input, Output> {
-  // Access to the Sync section of the Console decides. The operations never read the signed-in user.
   return defineOperation({ ...definition, cli: { namespace: "sync", ...definition.cli }, section: "sync", user: false })
 }
 

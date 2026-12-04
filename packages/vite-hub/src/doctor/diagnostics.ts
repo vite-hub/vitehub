@@ -1,7 +1,6 @@
 import { defineDoctorDiagnostics } from "vite-doctor/extension"
 import type { DoctorDiagnosticRegistry } from "vite-doctor/extension"
 
-/** Every ViteHub Diagnostic Code. Never reuse a code; the docs anchor is the lowercase code. */
 const entries = [
   { code: "VHUB0001", ruleId: "vitehub/no-internal-imports" },
   { code: "VHUB0002", ruleId: "vitehub/no-server-imports-in-client" },

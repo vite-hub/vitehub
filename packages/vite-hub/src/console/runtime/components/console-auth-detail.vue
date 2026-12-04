@@ -101,7 +101,6 @@ async function page(kind: "sessions" | "agents", direction: number) {
     paging.value = false;
   }
 }
-/** The profile rows. Role, status, and editable fields show their own controls in the list's value slot. */
 const profile = computed<Array<ConsoleProperty & { field?: AuthConsoleField; kind: "field" | "role" | "status" | "text" }>>(() => {
   const user = detail.value?.user;
   if (!user) return [];
@@ -122,7 +121,6 @@ const actions = computed(() => [
   { id: "revokeSessions" as const, label: "Revoke all sessions" },
   { id: "remove" as const, label: "Remove user" },
 ]);
-// Shown only when the Console enables impersonation. The first reason that blocks it replaces the explanation.
 const impersonation = computed(() => {
   const settings = props.description.impersonation;
   if (!settings || !detail.value) return undefined;
@@ -139,7 +137,6 @@ const impersonation = computed(() => {
 });
 const stopping = ref(false);
 const stopError = ref("");
-/** Opens the app in a new tab, where a token that the Console signs ends the impersonation and restores your own app session. */
 async function stopImpersonating() {
   stopping.value = true;
   stopError.value = "";

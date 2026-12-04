@@ -47,7 +47,6 @@ async function mountEditor() {
     editor,
     codec,
     serialize: () => codec.toMarkdown(editor.getJSON()),
-    // Vue exposes commit to the document editor through the same component ref.
     commit: async (): Promise<void> => { await wrapper.vm.$.exposed!.commit() },
   }
 }
@@ -155,7 +154,6 @@ describe("Block menu", () => {
   const selected = vi.fn()
   const DragHandle = defineComponent({
     setup(_, { slots }) {
-      // Nuxt UI's `onClick` selects the block under the handle and returns it.
       const onClick = () => selected()
       return () => h("div", slots.default?.({ onClick, ui: { handle: () => "" } }))
     },
@@ -197,7 +195,6 @@ describe("Block menu", () => {
 })
 
 describe("Section links", () => {
-  // The test tsconfig has no DOM library. happy-dom provides `location`.
   const setHash = (hash: string) => Reflect.set(Reflect.get(globalThis, "location"), "hash", hash)
   afterEach(() => setHash(""))
 

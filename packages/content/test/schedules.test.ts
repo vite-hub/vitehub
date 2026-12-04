@@ -51,7 +51,6 @@ async function setup() {
   const content = defineContent({
     workspace,
     collections: {
-      // A root `*.json` collection must not see the extensionless schedule files.
       pages: documents({ path: "*.json", fields: { title: z.string() } }),
       posts: documents({ path: "posts/*.md", fields: { title: z.string() } }),
       settings: singleton({ path: "config/settings.yaml", fields: { title: z.string() } }),
@@ -124,7 +123,6 @@ describe("scheduled publishing", { timeout: 30_000 }, () => {
     await expect(content.schedules({ collection: "settings" })).resolves.toEqual([])
     await expect(posts.status("hello")).resolves.toMatchObject({ state: "draft", schedule: { id: schedule.id, at: schedule.at, status: "pending", digest: saved.digest } })
 
-    // Before its time a run publishes nothing.
     await expect(content.publishDue({ now: new Date(at.getTime() - 1) })).resolves.toEqual({ published: [], failed: [] })
     await expect(posts.get("hello")).resolves.toBeNull()
 
@@ -134,19 +132,15 @@ describe("scheduled publishing", { timeout: 30_000 }, () => {
     await expect(content.schedules()).resolves.toEqual([])
     await expect(posts.status("hello")).resolves.not.toHaveProperty("schedule")
 
-    // The publish revision names the schedule and keeps its message and metadata.
     const [published] = (await content.revisions("posts", "hello", { ref: "published" })).revisions
     expect(published).toMatchObject({ id: result.published[0]!.revision, message: "Launch", metadata: { author: { id: "ada" }, content: { action: "publish", schedule: schedule.id } } })
-    // The schedules ref keeps the whole life of the schedule.
     const history = useWorkspace(workspace as never).history
     const { revisions } = await history.list({ ref: contentSchedulesRef })
     expect(revisions.map(revision => revision.metadata?.content)).toMatchObject([
       { action: "schedule-published", schedule: schedule.id, revision: published!.id },
-      // A run claims the schedule before it publishes, so overlapping runs settle it once.
       { action: "schedule-claimed", schedule: schedule.id },
       { action: "schedule", schedule: schedule.id, at: schedule.at, documents: [{ collection: "posts", id: "hello" }] },
     ])
-    // A second run finds nothing due.
     await expect(content.publishDue({ now: at })).resolves.toEqual({ published: [], failed: [] })
   })
 
@@ -168,12 +162,10 @@ describe("scheduled publishing", { timeout: 30_000 }, () => {
       }),
     })])
     await expect(posts.get("hello")).resolves.toBeNull()
-    // The failure stays until someone dismisses it, and later runs leave it alone.
     await expect(content.schedules({ status: "failed" })).resolves.toEqual(result.failed)
     await expect(posts.status("hello")).resolves.toMatchObject({ state: "draft", schedule: { id: schedule.id, status: "failed", digest: reviewed.digest } })
     await expect(content.publishDue({ now: new Date(at.getTime() + hour) })).resolves.toEqual({ published: [], failed: [] })
 
-    // A failed schedule must be dismissed before scheduling the latest draft.
     await expect(content.schedule({ at: new Date(at.getTime() + hour), expect: [{ collection: "posts", id: "hello", digest: changed.digest }] })).rejects.toMatchObject({ code: "CONTENT_R0011" })
     await content.unschedule(schedule.id)
     const next = await content.schedule({ at: new Date(at.getTime() + hour), expect: [{ collection: "posts", id: "hello", digest: changed.digest }] })
@@ -198,7 +190,6 @@ describe("scheduled publishing", { timeout: 30_000 }, () => {
     const at = later()
     const schedule = await content.schedule({ at, expect: [{ collection: "posts", id: "hello", digest: saved.digest }] })
     vi.useFakeTimers({ toFake: ["Date"] })
-    // A runner that fires within the grace period keeps it pending.
     vi.setSystemTime(at.getTime() + contentScheduleOverdueMs)
     await expect(content.schedules()).resolves.toMatchObject([{ id: schedule.id, status: "pending" }])
     vi.setSystemTime(at.getTime() + contentScheduleOverdueMs + 1)
@@ -363,7 +354,6 @@ describe("scheduled publishing", { timeout: 30_000 }, () => {
 })
 
 describe("scheduled publishing on Schedule hosts", { timeout: 30_000 }, () => {
-  // The Schedule Definition the docs show: `server/schedules/content-publish.ts`.
   function runner(content: Awaited<ReturnType<typeof setup>>["content"]) {
     return defineSchedule({ cron: "* * * * *", manual: true, handler: () => content.publishDue() })
   }
@@ -427,11 +417,9 @@ describe("scheduled publishing in the Console", { timeout: 30_000 }, () => {
     expect(page.items.find(item => item.id === "other")).not.toHaveProperty("schedule")
     await expect(actions.list({ collection: "posts", scheduled: true }, editor)).resolves.toMatchObject({ total: 1, items: [{ id: "hello" }] })
     await expect(actions.get({ collection: "posts", id: "hello" }, editor)).resolves.toMatchObject({ schedule: { id: schedule.id, at } })
-    // The dashboard lists scheduled publishes with their titles, soonest first.
     const overview = await actions.overview({ activity: 0 }, editor)
     expect(overview.collections.find(collection => collection.name === "posts")?.scheduled).toEqual([{ id: "hello", title: "Hello", schedule: { id: schedule.id, at, status: "pending" } }])
 
-    // A changed draft fails with the conflict the editor already shows for publish.
     await expect(failure(actions.schedule({ ...input, expect: [{ id: "other", digest: saved.digest }] }, editor))).resolves.toMatchObject({ status: 409, code: "WORKSPACE_CONFLICT", details: { documents: [{ id: "other" }] } })
     await expect(failure(actions.unschedule({ collection: "posts", schedule: schedule.id }, writer))).resolves.toMatchObject({ status: 403, code: "CONTENT_FORBIDDEN" })
     await actions.unschedule({ collection: "posts", schedule: schedule.id }, editor)
@@ -448,7 +436,6 @@ describe("scheduled publishing in the Console", { timeout: 30_000 }, () => {
     await content.schedule({ at, expect: [{ collection: "posts", id: "hello", digest: hello.digest }, { collection: "posts", id: "secret", digest: secret.digest }] })
     await posts.save("secret", { data: { title: "Secret plan v2" }, body: "" })
     const run = await content.publishDue({ now: at })
-    // The runtime failure names the document that moved.
     expect(run.failed[0]?.failure?.message).toContain("posts/secret")
 
     const scoped = defineContent({

@@ -111,7 +111,6 @@ beforeEach(() => {
     if (url.pathname.includes("/commits/heads%2F")) {
       const ref = decodeURIComponent(url.pathname.split("/commits/heads%2F")[1] || "")
       const sha = ref === "main" ? c2 : ref === "feature/draft" ? c3 : undefined
-      // GitHub answers a branch with its whole head commit.
       return sha ? json(commits[sha]) : new Response("missing", { status: 404 })
     }
     if (url.pathname.includes("/git/trees/")) {
@@ -201,7 +200,6 @@ describe("GitHub Workspace history", () => {
     expect(first.cursor).toBe(`main:after:${c2}`)
     await expect(history.list({ ref: "feature/draft", cursor: first.cursor, limit: 1 })).rejects.toMatchObject({ code: "WORKSPACE_R0070" })
     await expect(history.list({ ref: "main", cursor: first.cursor, limit: 1 })).resolves.toMatchObject({ revisions: [{ id: c1 }] })
-    // A cursor cannot list another branch from this one.
     await expect(history.list({ ref: "main", cursor: "main:after:feature/draft", limit: 1 })).rejects.toMatchObject({ code: "WORKSPACE_R0070" })
     await expect(history.list({ ref: "main", cursor: `main:after:${c3}`, limit: 1 })).rejects.toMatchObject({ code: "WORKSPACE_R0070" })
 

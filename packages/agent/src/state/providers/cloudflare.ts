@@ -61,7 +61,6 @@ export class ViteHubAgentStateAdapter implements StateAdapter {
 
   forCacheLocks(): AtomicAgentStateLockAdapter {
     this.ensureConnected()
-    // Cache stays on its existing default actor; only mailbox locks stop using thread sharding.
     const scoped = new ViteHubAgentStateAdapter({ namespace: this.namespace, name: this.defaultName, locationHint: this.locationHint })
     scoped.connected = true
     return scoped

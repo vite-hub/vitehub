@@ -27,14 +27,8 @@ export function validateDeleteAccount(options: { deleteAccount?: unknown, user?:
   }
 }
 
-// Better Auth deletes these itself, after `beforeDelete`.
 const betterAuthModels = new Set(["user", "session", "account"])
 
-/**
- * The rows of the Better Auth tables that name the user, such as passkeys, organization members, and MCP tokens. A
- * Database deletes them through `on delete cascade`, but an app schema can lack the foreign keys. The `apikey` table of
- * `apiKey()` names its owner in `referenceId`, without a foreign key.
- */
 async function deleteAuthRows(context: AuthContext, user: DeleteUser, userApiKeyConfigIds: readonly string[]): Promise<void> {
   const userModel = context.tables.user?.modelName ?? "user"
   let storedUser: Promise<Record<string, unknown> | null> | undefined
@@ -96,7 +90,6 @@ export function createDeleteAccount(option: true | AuthDeleteAccountOptions, app
       async beforeDelete(user, request) {
         await beforeDelete?.(user, request)
         for (const data of viteHubUserData(app)) await deleting(data.owner, () => data.delete(user.id))
-        // Better Auth runs `init` when it builds the instance, before any request.
         const auth = context
         if (auth) await deleting("auth", () => deleteAuthRows(auth, user, userApiKeyConfigIds))
       },

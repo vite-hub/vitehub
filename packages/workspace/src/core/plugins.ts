@@ -12,7 +12,6 @@ interface ContributedPluginState {
 
 type ContributedPluginGlobal = typeof globalThis & Record<symbol, ContributedPluginState | undefined>
 
-// Shared across module copies so a plugin registered by one bundle reaches every Workspace facade.
 function contributedPluginState(): ContributedPluginState {
   // SAFETY: Only this module writes the private global symbol, always with ContributedPluginState.
   const scope = globalThis as ContributedPluginGlobal
@@ -32,7 +31,6 @@ export function registerWorkspacePlugin(workspace: string, plugin: WorkspacePlug
   if (!plugin || typeof plugin.id !== "string" || !plugin.id) {
     throw workspaceErrorDiagnostics.WORKSPACE_R0024({ message: "[vitehub] Workspace plugins require an id." })
   }
-  // A Workspace that already exists keeps serving reads, so check rules now instead of when the next write loads them.
   assertWorkspaceRules(plugin.rules)
   const state = contributedPluginState()
   let plugins = state.plugins.get(workspace)

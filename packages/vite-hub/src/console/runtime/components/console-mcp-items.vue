@@ -15,22 +15,14 @@ import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { ConsoleMcpConnection, ConsoleMcpListKind, ConsoleMcpOutcome } from "../mcp-client";
 
-/**
- * The tools, resources, or prompts of one connection: a filterable list, and the selected item with its arguments and
- * results. "Run as" sends the same request through other connections to the same server, so two accounts can be
- * compared side by side.
- */
 const props = defineProps<{
   connection: ConsoleMcpConnection;
   kind: "prompts" | "resources" | "tools";
-  /** Connections to the same server, including `connection`. */
   peers: readonly ConsoleMcpConnection[];
 }>();
 
 const emit = defineEmits<{
-  /** A request returned the latest state of a connection. */
   connection: [connection: ConsoleMcpConnection];
-  /** A request failed, so the connection list may be out of date. */
   failed: [];
 }>();
 
@@ -60,7 +52,6 @@ function text(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-/** The key of an item: the name of a tool or prompt, the URI of a resource, or the URI template of a template. */
 function keyOf(item: Item): string {
   return text(item.uri) || text(item.uriTemplate) || text(item.name);
 }
@@ -100,7 +91,6 @@ async function load(): Promise<void> {
       emit("connection", response.connection);
       return response.items;
     };
-    // Both lists use one grant. Finish one before the other can rotate its refresh token.
     const list = await pages(props.kind);
     const templateList = props.kind === "resources" && !controller.signal.aborted ? await pages("resource-templates") : [];
     if (controller.signal.aborted) return;
@@ -124,7 +114,6 @@ function choose(item: Item): void {
 
 function toggleRunAs(id: string): void {
   if (runAs.value.includes(id)) {
-    // At least one connection runs the request.
     if (runAs.value.length > 1) runAs.value = runAs.value.filter(candidate => candidate !== id);
   }
   else runAs.value = props.peers.filter(peer => peer.id === id || runAs.value.includes(peer.id)).map(peer => peer.id);

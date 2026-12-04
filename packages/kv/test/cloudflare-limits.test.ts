@@ -32,7 +32,6 @@ vi.mock("unstorage/drivers/fs-lite", () => ({ default: vi.fn(() => memoryDriver(
 const mib = 1024 * 1024
 
 function hook<T>(value: unknown): T {
-  // SAFETY: The test calls the plugin hooks with the subset of Vite arguments that they read.
   return (Reflect.has(Object(value), "handler") ? Reflect.get(Object(value), "handler") : value) as T
 }
 
@@ -63,7 +62,6 @@ describe("Cloudflare KV limits", () => {
       const load = hook<(id: string, options: { ssr: boolean }) => Promise<string>>(plugin.load)
       const file = join(directory, "runtime.mjs")
       await writeFile(file, await load("\0#vitehub/kv/runtime", { ssr: true }))
-      // SAFETY: The generated runtime exports `kv` with the public KVStorage shape.
       return (await import(/* @vite-ignore */ file)).kv as KVStorage
     }
     finally {
@@ -122,16 +120,13 @@ describe("Cloudflare KV limits", () => {
 
     const [getError] = await kv.getMany(["a", "k".repeat(513)])
     expect(getError?.code).toBe("KV_KEY_TOO_LONG")
-    // SAFETY: A JavaScript caller can pass options that the type rejects.
     const [setError] = await kv.setMany([{ key: "a", value: "1" }, { key: "b", value: "1" }], { expirationTtl: 30 } as { ttl?: number })
     expect(setError?.code).toBe("KV_INVALID_OPTION")
     const [keyError] = await kv.setMany([{ key: "a", value: "1" }, { key: "k".repeat(513), value: "1" }])
     expect(keyError?.code).toBe("KV_KEY_TOO_LONG")
     expect(puts).toEqual([])
 
-    // SAFETY: JavaScript callers can pass a value that the types reject.
     await expect(kv.getMany("a" as unknown as string[])).rejects.toMatchObject({ code: "KV_INVALID_BATCH" })
-    // SAFETY: As above.
     await expect(kv.setMany({ key: "a", value: 1 } as unknown as [])).rejects.toMatchObject({ code: "KV_INVALID_BATCH" })
 
     const [error] = await kv.setMany([{ key: "a", value: "1" }, { key: "b", value: "2" }])
@@ -164,7 +159,6 @@ describe("Cloudflare KV limits", () => {
   it.each([{ expirationTtl: 60 }, { expiration: 1_800_000_000 }, { metadata: "x" }])("returns KV_INVALID_OPTION for the Cloudflare option %o", async (options) => {
     const kv = await cloudflareKV()
 
-    // SAFETY: A JavaScript caller can pass options that the type rejects.
     const [error] = await kv.set("key", "value", options as { ttl?: number })
     expect(error).toMatchObject({ code: "KV_INVALID_OPTION", docs: "https://vitehub.dev/docs/kv/diagnostics/kv_invalid_option" })
     expect(puts).toEqual([])
@@ -182,7 +176,6 @@ describe("Cloudflare KV limits", () => {
       { key: "plain", options: {} },
     ])
 
-    // SAFETY: A JavaScript caller can pass options that the type rejects.
     expect((await kv.set("key", "value", { expirationTtl: 60 } as { ttl?: number }))[0]?.code).toBe("KV_INVALID_OPTION")
     expect((await kv.set("key", "value", { ttl: "soon" } as unknown as { ttl?: number }))[0]?.code).toBe("KV_INVALID_TTL")
     expect(puts).toHaveLength(3)

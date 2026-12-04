@@ -1,4 +1,4 @@
-import { getProcessScheduleDefinitions, getStartedScheduleRuntime } from "./state.ts"
+import { getProcessScheduleDefinitions, getStartedScheduleRuntime, waitForProcessScheduleRuntime } from "./state.ts"
 import { resolveManualSchedule } from "./execute.ts"
 
 import type { ViteHubConsoleRecord } from "@vite-hub/internal/console"
@@ -36,6 +36,7 @@ function startedScheduleRecord(schedule: StartedSchedule): ViteHubConsoleRecord 
  * build checked.
  */
 export async function readScheduleConsoleRecords(): Promise<ViteHubConsoleRecord[]> {
+  await waitForProcessScheduleRuntime()
   const registry: ScheduleDefinitionRegistry = Reflect.get(globalThis, consoleSchedulesKey) ?? {}
   const definitions = getProcessScheduleDefinitions()
   const candidates = await Promise.all(Object.keys(registry).map(name => resolveManualSchedule(registry, name).then(() => name, () => undefined)))
