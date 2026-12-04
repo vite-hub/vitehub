@@ -1,6 +1,6 @@
 {
   "packages/agent/src/agent-diagnostics.ts": 5300,
-  "packages/agent/src/agent-output.ts": 1200,
+  "packages/agent/src/agent-output.ts": 1100,
   "packages/agent/src/ai-sdk.ts": 2000,
   "packages/agent/src/capabilities/access.ts": 1100,
   "packages/agent/src/capabilities/content.ts": 1100,

@@ -1059,6 +1059,35 @@ describe("vitehub database migrate", () => {
     expect(spawn).not.toHaveBeenCalled()
   }, 120_000)
 
+  it("applies a column drop on a new Postgres database when the same run created the table, and refuses it on a database that has the column", async () => {
+    const init = "CREATE TABLE \"account\" (\n\t\"id\" serial PRIMARY KEY,\n\t\"issuer\" text\n);\n"
+    const dropIssuer = "ALTER TABLE \"account\" DROP COLUMN \"issuer\";"
+    const accountColumns = "select column_name from information_schema.columns where table_name = 'account' order by ordinal_position"
+
+    const fresh = await createProject()
+    Object.assign(fresh.database, { connection: undefined, dialect: "postgresql" })
+    await folder(fresh.database.migrationsDir, "20260101000000_init", init)
+    await folder(fresh.database.migrationsDir, "20260102000000_drop_issuer", dropIssuer)
+    await expect(fresh.run("migrate", ["--dry-run"], {})).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    const migrated = await fresh.run("migrate", [], {})
+    expect(migrated).toMatchObject({ exitCode: 0, stderr: "" })
+    expect(migrated.stdout).toContain("[vitehub] Database \"default\": applied 20260102000000_drop_issuer.")
+    await expect(pgliteRows(fresh.rootDir, accountColumns)).resolves.toEqual([{ column_name: "id" }])
+
+    const existing = await createProject()
+    Object.assign(existing.database, { connection: undefined, dialect: "postgresql" })
+    await folder(existing.database.migrationsDir, "20260101000000_init", init)
+    await expect(existing.run("migrate", [], {})).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    await folder(existing.database.migrationsDir, "20260102000000_drop_issuer", dropIssuer)
+    const refused = await existing.run("migrate", [], {})
+    expect(refused.exitCode).toBe(1)
+    expect(refused.stderr).toContain("DATABASE_MIGRATION_DATA_LOSS")
+    expect(refused.stderr).toContain("20260102000000_drop_issuer: drops column \"issuer\" from \"account\"")
+    await expect(pgliteRows(existing.rootDir, accountColumns)).resolves.toEqual([{ column_name: "id" }, { column_name: "issuer" }])
+    await expect(existing.run("migrate", ["--allow-data-loss"], {})).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    await expect(pgliteRows(existing.rootDir, accountColumns)).resolves.toEqual([{ column_name: "id" }])
+  }, 120_000)
+
   it.each(["drizzle-postgres", "node-postgres"] as const)("fails with `driver: \"%s\"` and no URL or PG* variable, and creates no PGlite folder", async (driver) => {
     const project = await createProject()
     Object.assign(project.database, { connection: undefined, dialect: "postgresql", driver })
