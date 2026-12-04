@@ -89,6 +89,7 @@ export interface AgentEvalVariant {
   /**
    * The reasoning effort of the model. A model-backed Driver sends it as the AI SDK 7 `reasoning` call setting,
    * and a Codex Driver as `reasoningEffort`. Other provider Drivers do not support it.
+   * Remove native reasoning settings that take precedence over `reasoning`.
    */
   reasoningEffort?: CodexReasoningEffort
 }
@@ -200,6 +201,9 @@ function applyVariantToExplicitDriver(
   if (variant.reasoningEffort !== undefined && provider && driver.kind !== "codex") {
     throw agentDiagnostics.AGENT_EVAL_VARIANT_REASONING_UNSUPPORTED({ driver: String(driver.kind), variant: variant.name })
   }
+  if (variant.reasoningEffort !== undefined && !provider) {
+    assertNoNativeReasoningSetting(driver.execution, variant.name)
+  }
   return {
     ...driver,
     ...(variant.instructions !== undefined ? { instructions: variant.instructions } : {}),
@@ -209,6 +213,21 @@ function applyVariantToExplicitDriver(
         ? { reasoningEffort: variant.reasoningEffort }
         : { execution: withReasoningCallSetting(driver.execution, variant.reasoningEffort) }
       : {}),
+  }
+}
+
+function assertNoNativeReasoningSetting(execution: unknown, variant: string): void {
+  if (!isRuntimeRecord(execution) || !isRuntimeRecord(execution.callSettings)) return
+  const { providerOptions } = execution.callSettings
+  if (!isRuntimeRecord(providerOptions)) return
+  for (const [provider, options] of Object.entries(providerOptions)) {
+    if (!isRuntimeRecord(options)) continue
+    const settings = provider === "anthropic" ? ["reasoningEffort", "effort", "thinking"] : ["reasoningEffort"]
+    for (const key of settings) {
+      if (options[key] != null) {
+        throw agentDiagnostics.AGENT_EVAL_VARIANT_REASONING_CONFLICT({ setting: `providerOptions.${provider}.${key}`, variant })
+      }
+    }
   }
 }
 
@@ -336,18 +355,17 @@ function applyVariant<TRuntimeConfig extends AgentRuntimeConfig>(
   variant: AgentEvalVariant,
 ): AgentEvalAgent<TRuntimeConfig> {
   if (!isVariantOverride(variant)) return agent
-  const settings = (agent as { __vitehubAgentSettings?: AgentSettings<TRuntimeConfig> }).__vitehubAgentSettings
-  if (settings) {
-    // SAFETY: Variant application preserves the validated Agent and driver contracts while replacing only supported driver settings and Capabilities.
-    return defineAgent<TRuntimeConfig>(applyVariantSettings(settings, variant) as never)
+  if (isWorkspaceAgentDefinition(agent)) {
+    const options = agent.__vitehubWorkspaceAgentOptions as WorkspaceAgentOptions<TRuntimeConfig>
+    // SAFETY: These validated Workspace Agent options keep their workspace and runtime contracts; variant application changes only supported driver settings and Capabilities.
+    return defineAgent<TRuntimeConfig>(applyVariantSettings(options, variant) as never)
   }
-  if (!isWorkspaceAgentDefinition(agent)) {
+  const settings = (agent as { __vitehubAgentSettings?: AgentSettings<TRuntimeConfig> }).__vitehubAgentSettings
+  if (!settings) {
     throw agentDiagnostics.AGENT_R0408({ message: "[vitehub] Agent Evaluation variants with model, instructions, capabilities, or reasoningEffort require an Agent Definition created with defineAgent(...)." })
   }
-
-  const options = agent.__vitehubWorkspaceAgentOptions as WorkspaceAgentOptions<TRuntimeConfig>
-  // SAFETY: These validated Workspace Agent options keep their workspace and runtime contracts; variant application changes only supported driver settings and Capabilities.
-  return defineAgent<TRuntimeConfig>(applyVariantSettings(options, variant) as never)
+  // SAFETY: Variant application preserves the validated Agent and driver contracts while replacing only supported driver settings and Capabilities.
+  return defineAgent<TRuntimeConfig>(applyVariantSettings(settings, variant) as never)
 }
 
 function normalizeScenarios<CALL_OPTIONS>(

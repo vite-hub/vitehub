@@ -58,7 +58,7 @@ vi.mock("@vite-hub/workspace", () => ({
   defineWorkspace: vi.fn(definition => definition),
   resolveRegisteredWorkspaceDefinition: vi.fn(() => undefined),
   useWorkspace: vi.fn(() => ({
-    fs: { list, readFile },
+    fs: { exists: async (path: string) => path === "skills/review/SKILL.md", list, readFile },
     tools: {
       inspect: inspectTools,
     },
@@ -661,6 +661,67 @@ describe("agent eval", () => {
 
       expect(Object.keys(baseline!.settings.tools as object).sort()).toEqual(["lookupInvoice", "searchDocs"])
       expect(Object.keys(withoutMcp!.settings.tools as object)).toEqual(["lookupInvoice"])
+    })
+
+    it.each([false, true])("rebuilds Workspace Sources when keeping the skill: %s", async keepSkill => {
+      const { skills } = await import("../src/capabilities.ts")
+      const { defineEval } = await import("../src/eval.ts")
+      const { defineAgent } = await import("../src/index.ts")
+      const sourceRootDir = "/explicit/source/root"
+      const declared = { path: "reference.md" }
+
+      defineEval({
+        agent: defineAgent({
+          capabilities: [skills({ path: "skills/review", source: { path: "skills/review" } })],
+          driver: { model: { id: "base" } as never },
+          workspace: { sourceRootDir, sources: { declared } },
+        }),
+        name: "support",
+        scenarios: [{ input: { prompt: "hello" }, name: "hello" }],
+        variants: [{ capabilities: base => keepSkill ? base : [], name: "variant" }],
+        workspace: "support",
+      })
+
+      const call = evaliteCalls[0]!
+      await call.opts.task(call.opts.data[0].input, call.variants![0]!.input)
+
+      const registered = registerWorkspace.mock.calls[0]?.[1]
+      expect(registered).toMatchObject({ sourceRootDir, sources: { declared } })
+      expect(Object.keys(registered.sources).sort()).toEqual(keepSkill ? ["declared", "skill.review"] : ["declared"])
+    })
+
+    it.each([
+      ["openai", "reasoningEffort", "low"],
+      ["anthropic", "effort", "low"],
+      ["anthropic", "thinking", { type: "disabled" }],
+    ])("rejects native %s.%s settings that can shadow the variant effort", async (provider, setting, value) => {
+      const { defineAgent } = await import("../src/index.ts")
+      const providerOptions = { [provider]: { [setting]: value } }
+      const agent = defineAgent({
+        driver: {
+          execution: { callSettings: { providerOptions } },
+          model: { id: "base" } as never,
+        },
+      })
+
+      await expect(runVariants(agent, [{ name: "baseline" }, { name: "high", reasoningEffort: "high" }]))
+        .rejects.toThrow(expect.objectContaining({ code: "AGENT_EVAL_VARIANT_REASONING_CONFLICT", message: expect.stringContaining(`providerOptions.${provider}.${setting}`) }))
+      expect(agentSettings).toHaveLength(1)
+      expect(agentSettings[0]).toMatchObject({ providerOptions })
+    })
+
+    it("keeps unrelated provider options on a reasoning variant", async () => {
+      const { defineAgent } = await import("../src/index.ts")
+      const providerOptions = { openai: { reasoningSummary: "auto" } }
+      const agent = defineAgent({
+        driver: {
+          execution: { callSettings: { providerOptions } },
+          model: { id: "base" } as never,
+        },
+      })
+
+      const [effort] = await runVariants(agent, [{ name: "high", reasoningEffort: "high" }])
+      expect(effort!.settings).toMatchObject({ providerOptions, reasoning: "high" })
     })
 
     it("passes reasoningEffort to Codex launch args", async () => {

@@ -444,6 +444,7 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_DISPATCH_ITEM_ORDER_INVALID",
   "AGENT_DISPATCH_QUEUE_OWNERSHIP_INVALID",
   "AGENT_DRAIN_MS_INVALID",
+  "AGENT_EVAL_VARIANT_REASONING_CONFLICT",
   "AGENT_EVAL_VARIANT_REASONING_UNSUPPORTED",
   "AGENT_EXTENDS_INVALID",
   "AGENT_EXTERNAL_DRIVER_RUNTIME",
@@ -4454,6 +4455,10 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_EVAL_CHECKLIST_INVALID: {
       why: "[vitehub] checklistJudge() requires at least one check, and each check id must be unique.",
       fix: "Give checklistJudge() at least one check, and give each check a different id.",
+    },
+    AGENT_EVAL_VARIANT_REASONING_CONFLICT: {
+      why: ({ setting, variant }: { setting: string, variant: string }) => `[vitehub] Agent Evaluation variant "${variant}" sets reasoningEffort, but ${setting} can take precedence over it.`,
+      fix: "Remove the named option from driver.execution.callSettings, or remove reasoningEffort from the variant.",
     },
     AGENT_EVAL_VARIANT_REASONING_UNSUPPORTED: {
       why: ({ driver, variant }: { driver: string, variant: string }) => `[vitehub] Agent Evaluation variant "${variant}" sets reasoningEffort, but the ${driver} Driver has no reasoning effort setting.`,
