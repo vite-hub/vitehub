@@ -45,16 +45,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::framework{name="Nitro"}
-```ts [src/main.ts]
-import { createApp } from 'vue'
-import { openDevice } from 'vite-hub/device'
-import App from './App.vue'
-
-await openDevice({ version: '1' })
-createApp(App).mount('#app')
-```
-:::
 
 :::framework{name="Vite"}
 ```ts [src/main.ts]

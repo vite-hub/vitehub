@@ -27,28 +27,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      blob: {
-        stores: {
-          default: { driver: 'fs' },
-          reports: { driver: 'vercel', access: 'private' },
-        },
-      },
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -99,18 +77,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ blob: { remote: true } }), nitro()],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -142,21 +108,6 @@ export default defineNuxtConfig({
     auth: true,
     blob: { serve: { route: '/photos', authorize: true } },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({
-    auth: true,
-    blob: { serve: { route: '/photos', authorize: true } },
-  }), nitro()],
 })
 ```
 :::
@@ -208,21 +159,6 @@ export default defineNuxtConfig({
     auth: true,
     blob: { serve: { route: '/files', authorize: true, anonymous: true } },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({
-    auth: true,
-    blob: { serve: { route: '/files', authorize: true, anonymous: true } },
-  }), nitro()],
 })
 ```
 :::
@@ -282,18 +218,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ blob: { driver: 'fs', serve: { access: 'public' } } }), nitro()],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -327,34 +251,6 @@ export default defineNuxtConfig({
       },
     },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      blob: {
-        driver: 's3',
-        bucket: 'app-assets',
-        serve: {
-          access: 'public',
-          route: '/assets',
-          headers: {
-            'Cache-Control': 'public, max-age=300',
-            'X-Content-Type-Options': 'nosniff',
-          },
-        },
-      },
-    }),
-    nitro(),
-  ],
 })
 ```
 :::
@@ -442,27 +338,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      blob: {
-        driver: 'fs',
-        serve: { access: 'public' },
-        images: { transformer: 'sharp', sizes: [320, 640, 1280, 1920], quality: 70 },
-      },
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -533,36 +408,6 @@ export default defineNuxtConfig({
       },
     },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      blob: {
-        stores: {
-          default: { driver: 'fs' },
-          media: {
-            driver: 's3',
-            bucket: 'media',
-            region: 'eu-west-1',
-            credentials: {
-              accessKeyId: process.env.MEDIA_S3_ACCESS_KEY_ID!,
-              secretAccessKey: process.env.MEDIA_S3_SECRET_ACCESS_KEY!,
-            },
-          },
-        },
-      },
-    }),
-    nitro(),
-  ],
 })
 ```
 :::

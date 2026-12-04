@@ -1,4 +1,4 @@
-export const frameworks = ["Nuxt", "Nitro", "Vite"] as const
+export const frameworks = ["Nuxt", "Vite"] as const
 export type Framework = typeof frameworks[number]
 
 const comarkKey = "comark-tabs:framework"
@@ -9,8 +9,20 @@ export function isFramework(value: unknown): value is Framework {
   return frameworks.some(framework => framework === value)
 }
 
+/** Docs once had a Nitro tab. A reader who saved it gets Vite, which now shows the same config. */
+export function migrateSavedFramework() {
+  try {
+    if (localStorage.getItem(comarkKey) === "Nitro") localStorage.setItem(comarkKey, "Vite")
+    if (Number(localStorage.getItem(nuxtUiKey)) > 1) localStorage.setItem(nuxtUiKey, "1")
+  }
+  catch {
+    // The choice still applies to this page.
+  }
+}
+
 function readSaved(): Framework | undefined {
   try {
+    migrateSavedFramework()
     const label = localStorage.getItem(comarkKey)
     if (isFramework(label)) return label
     const index = Number(localStorage.getItem(nuxtUiKey))

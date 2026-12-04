@@ -52,25 +52,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'vercel',
-      blob: true,
-      queue: true,
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -130,30 +111,6 @@ export default defineNuxtConfig({
       },
     },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'vercel',
-      database: {
-        connection: {
-          url: env({ source: env.source('TURSO_DATABASE_URL') }),
-          authToken: env({ secret: true, source: env.source('TURSO_AUTH_TOKEN') }),
-        },
-      },
-    }),
-    nitro(),
-  ],
 })
 ```
 :::

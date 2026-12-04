@@ -154,27 +154,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-import { defineConfig } from 'vite'
-
-export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      server: {
-        github: {
-          token: env({ secret: true, source: env.source('GITHUB_TOKEN') }),
-        },
-      },
-    },
-  }), nitro()],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { vitehub } from 'vite-hub'
@@ -361,24 +340,6 @@ export default defineNuxtConfig({
     database: true,
     connections: { activityRetention: { maxAgeMs: 30 * 24 * 60 * 60 * 1000, maxRecords: 50_000 } },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      database: true,
-      connections: { activityRetention: { maxAgeMs: 30 * 24 * 60 * 60 * 1000, maxRecords: 50_000 } },
-    }),
-    nitro(),
-  ],
 })
 ```
 :::

@@ -41,26 +41,6 @@ export default defineNuxtConfig({
 ```
 ::::
 
-::::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig(({ command }) => {
-  return {
-    plugins: [
-      vitehub({
-        logs: command === 'serve' ? true : false,
-        console: command === 'serve' ? { auth: false } : false,
-      }),
-      nitro(),
-    ],
-  }
-})
-```
-::::
-
 ::::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'

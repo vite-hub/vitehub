@@ -56,27 +56,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      blob: {
-        driver: 'cloudflare',
-        binding: 'BLOB',
-        bucketName: 'assets',
-      },
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -113,27 +92,6 @@ export default defineNuxtConfig({
       jurisdiction: 'eu',
     },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      blob: {
-        driver: 'cloudflare',
-        bucketName: 'assets',
-        jurisdiction: 'eu',
-      },
-    }),
-    nitro(),
-  ],
 })
 ```
 :::
@@ -215,29 +173,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      blob: {
-        driver: 's3',
-        bucket: 'app-assets',
-        endpoint: process.env.S3_ENDPOINT,
-        region: process.env.S3_REGION,
-        publicBaseUrl: 'https://assets.example.com',
-      },
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -278,18 +213,6 @@ pnpm add @aws-sdk/client-s3 @aws-sdk/lib-storage @aws-sdk/s3-presigned-post @aws
 export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
   vitehub: { blob: { driver: 'minio' } },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ blob: { driver: 'minio' } }), nitro()],
 })
 ```
 :::

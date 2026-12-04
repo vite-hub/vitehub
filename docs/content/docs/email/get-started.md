@@ -55,27 +55,6 @@ export default defineNuxtConfig({
 ```
 ::::
 
-::::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-import { defineConfig } from 'vite'
-
-export default defineConfig({
-  plugins: [vitehub({
-    email: {
-      driver: 'resend',
-      options: {
-        apiKey: env({ secret: true, source: env.source('RESEND_API_KEY') }),
-      },
-      remote: true,
-    },
-  }), nitro()],
-})
-```
-::::
-
 ::::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { vitehub } from 'vite-hub'

@@ -158,18 +158,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [cloudflare/vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ host: 'cloudflare' }), nitro()],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [cloudflare/vite.config.ts]
 import { defineConfig } from 'vite'
@@ -204,13 +192,6 @@ Build again so the output includes the new resource IDs, then deploy. The build 
 ```bash [commands/deploy-nuxt]
 pnpm build
 pnpm exec wrangler deploy --config .output/server/wrangler.json
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```bash [commands/deploy-nitro]
-pnpm build
-pnpm exec nitro deploy --prebuilt
 ```
 :::
 

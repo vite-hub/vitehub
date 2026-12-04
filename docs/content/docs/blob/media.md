@@ -188,27 +188,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      blob: {
-        driver: 'cloudflare',
-        serve: { access: 'public' },
-        images: { transformer: 'cloudflare-images', sizes: [320, 640, 1280, 1920], quality: 70 },
-      },
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -258,27 +237,6 @@ export default defineNuxtConfig({
       images: { transformer: 'photon' },
     },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      blob: {
-        driver: 'cloudflare',
-        serve: { access: 'public' },
-        images: { transformer: 'photon' },
-      },
-    }),
-    nitro(),
-  ],
 })
 ```
 :::
