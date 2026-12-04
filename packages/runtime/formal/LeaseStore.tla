@@ -82,20 +82,19 @@ Acquire(h, k, ttl, replyLost) ==
   /\ UNCHANGED clock
 
 (* Memory: `entry.id === id && entry.expiresAt > now`. SQL: `id = ? and   *)
-(* expires_at > now`. A false result ends the holder's lease. An error    *)
-(* keeps the old expiresAt. That is safe only when the renew does not      *)
-(* shorten the lease: with a shorter TTL, the row ends before the holder   *)
-(* thinks, and TLC finds two live holders. No caller shortens a lease, so  *)
-(* a renew with a lost reply here never shortens it.                       *)
+(* expires_at > now`. A false result ends the holder's lease. The new end  *)
+(* is the later of the old end and now + ttl (Math.max, greatest(), and    *)
+(* max()), so a renew never moves the end earlier. An error keeps the old  *)
+(* expiresAt, which is then never later than the end in the store.         *)
 Renew(h, k, ttl, replyLost) ==
-  LET id == belief[h][k].id IN
+  LET id == belief[h][k].id
+      exp == IF clock + ttl > store[k].exp THEN clock + ttl ELSE store[k].exp IN
   /\ id /= None
-  /\ replyLost => clock + ttl >= belief[h][k].exp
   /\ op' = [kind |-> "renew", key |-> k, id |-> id]
   /\ IF store[k].id = id /\ clock < store[k].exp
-       THEN /\ store' = [store EXCEPT ![k].exp = clock + ttl]
+       THEN /\ store' = [store EXCEPT ![k].exp = exp]
             /\ IF replyLost THEN UNCHANGED belief
-               ELSE SetBelief(h, k, [id |-> id, exp |-> clock + ttl])
+               ELSE SetBelief(h, k, [id |-> id, exp |-> exp])
        ELSE /\ SetBelief(h, k, NoLease)
             /\ UNCHANGED store
   /\ UNCHANGED <<clock, nextId, lostAt>>
