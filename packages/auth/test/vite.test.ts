@@ -893,12 +893,14 @@ describe("Auth tables in the app Database", () => {
 
   it("names the join relations of additional fields as Better Auth's adapter reads them", async () => {
     const root = await createTempProject()
-    await writeAuthDatabase(root, "authDatabase(), user: { additionalFields: { currentSessionId: { type: 'string', unique: true, references: { model: 'session', field: 'id' } } } }, verification: { additionalFields: { 'reviewer-id': { type: 'string', references: { model: 'user', field: 'id' } } } }")
+    await writeAuthDatabase(root, "authDatabase(), user: { additionalFields: { currentSessionId: { type: 'string', unique: true, references: { model: 'session', field: 'id' } } } }, session: { additionalFields: { approverId: { type: 'string', unique: true, references: { model: 'user', field: 'id' } } } }, verification: { additionalFields: { 'reviewer-id': { type: 'string', references: { model: 'user', field: 'id' } } } }")
     const { tables } = await contributions(root)
     const source = await readFile(tables[0]!.definition.module, "utf8")
     expect(source).toContain("    user: r.one.user({ from: r.session.id, to: r.user.currentSessionId }),")
     expect(source).not.toContain("    user: r.one.user({ from: r.session.userId, to: r.user.id }),")
     expect(source).toContain("    user: r.one.user({ from: r.verification[\"reviewer-id\"], to: r.user.id }),")
+    expect(source).not.toContain("to: r.session.userId")
+    expect(source).not.toContain("to: r.session.approverId")
   })
 
   it("adds the tables and columns of the Definition's plugins and additional fields", async () => {

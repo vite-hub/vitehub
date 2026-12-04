@@ -459,24 +459,20 @@ export interface AuthJoinRelation {
 const plural = (model: string): string => model.endsWith("s") ? model : `${model}s`
 
 /**
- * The relations of the foreign keys of `tables`, with the names that Better Auth's relations-v2 adapter reads for
- * `advanced.database.joins`. A relation is `one` and named after its table in the singular when it joins on an `id` or
- * a unique column. Otherwise it is `many` and named after its table in the plural. When foreign keys give a table the
- * same relation name twice, the adapter first reads the foreign key of the joined table, so that relation stays. Without
- * exactly one such key, the table gets neither relation, because Better Auth cannot join on more than one foreign key.
+ * The relations that Better Auth's relations-v2 adapter reads for `advanced.database.joins`, one for each pair of tables.
+ * Like the adapter, a join from `model` to `target` uses the foreign key of `target` to `model`, or the foreign key of
+ * `model` to `target` when `target` has none, and has no relation when there is more than one. The relation is `one` and
+ * named after `target` in the singular when it joins on an `id` or a unique column, and otherwise `many` and plural.
  */
 export function authJoinRelations(tables: Readonly<Record<string, { fields: Readonly<Record<string, { references?: { model: string, field: string }, unique?: boolean }>> }>>): AuthJoinRelation[] {
-  const relations = Object.entries(tables).flatMap(([model, table]) => Object.entries(table.fields).flatMap(([field, spec]) => {
-    const reference = spec.references
-    if (!reference || !Object.hasOwn(tables, reference.model)) return []
-    const forwardOne = reference.field === "id" || spec.unique === true
-    return [
-      { model, key: forwardOne ? reference.model : plural(reference.model), target: reference.model, many: !forwardOne, from: field, to: reference.field, reverse: false },
-      { model: reference.model, key: spec.unique ? model : plural(model), target: model, many: !spec.unique, from: reference.field, to: field, reverse: true },
-    ]
+  const foreignKeys = (model: string, target: string) => Object.entries(tables[model]?.fields ?? {}).filter(([, spec]) => spec.references?.model === target)
+  return Object.keys(tables).flatMap(model => Object.keys(tables).flatMap((target) => {
+    const reverse = foreignKeys(target, model)
+    const [foreignKey, ...others] = reverse.length ? reverse : foreignKeys(model, target)
+    const reference = foreignKey?.[1].references
+    if (!foreignKey || !reference || others.length) return []
+    const [from, to] = reverse.length ? [reference.field, foreignKey[0]] : [foreignKey[0], reference.field]
+    const one = to === "id" || foreignKey[1].unique === true
+    return [{ model, key: one ? target : plural(target), target, many: !one, from, to }]
   }))
-  return relations.filter((relation) => {
-    const named = relations.filter(other => other.model === relation.model && other.key === relation.key)
-    return named.length === 1 || (relation.reverse && named.filter(other => other.reverse).length === 1)
-  })
 }

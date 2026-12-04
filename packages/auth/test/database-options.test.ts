@@ -40,7 +40,7 @@ describe("owned Database adapter validation", () => {
     state.databases.noRelations = { db, relations: {}, schema: { ...authSqliteSchema } }
     expect(() => authDatabase("noRelations")({ advanced: { database: { joins: true } } })).toThrow(expect.objectContaining({
       code: "AUTH_C0056",
-      message: expect.stringMatching(/the `session` table of the "noRelations" Database has no `user` relation, which `advanced.database.joins` reads/),
+      message: expect.stringMatching(/the `user` table of the "noRelations" Database has no `sessions` relation, which `advanced.database.joins` reads/),
     }))
   })
 })
