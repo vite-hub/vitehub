@@ -2,6 +2,7 @@ export { onShutdown } from "@vite-hub/runtime/internal/shutdown"
 
 
 import { isRecordOrFunction as isObject } from "@vite-hub/internal/object"
+import { emitLogEvent } from "@vite-hub/internal/runtime/request-log"
 
 import { createMemoryLeaseStore, getInstanceId } from "@vite-hub/runtime"
 
@@ -15,7 +16,7 @@ import { isScheduleDue } from "./due.ts"
 import { executeStaticSchedule, toRunId } from "./execute.ts"
 import { markLoggedScheduleError } from "./static.ts"
 import { runStartedSchedules } from "./started.ts"
-import { getScheduleOccurrenceClaims, getScheduleRunStore, getScheduleRuntimeRegistry, registerProcessScheduleDefinitions, setScheduleOccurrenceClaims, setScheduleRunStore, setScheduleRuntimeRegistry } from "./state.ts"
+import { getScheduleOccurrenceClaims, getScheduleRunStore, getScheduleRuntimeRegistry, registerProcessScheduleDefinitions, setProcessScheduleRuntimeInstallation, setScheduleOccurrenceClaims, setScheduleRunStore, setScheduleRuntimeRegistry } from "./state.ts"
 
 import type { LeaseStore } from "@vite-hub/runtime"
 import type { ProcessScheduleWake, ProcessWakeContext } from "../internal/process-wake-runtime.ts"
@@ -155,7 +156,18 @@ function resolveLeaseTtlMs(value: unknown): number {
  * checked, within `catchUpMs`, for Schedules with a prior cron-triggered run or indeterminate legacy history.
  * Processes that share `leases` run each occurrence once between them. Call `close()` during host shutdown.
  */
-export async function installProcessScheduleRuntime(options: ProcessScheduleRuntimeOptions): Promise<ScheduleRuntimeController> {
+export function installProcessScheduleRuntime(options: ProcessScheduleRuntimeOptions): Promise<ScheduleRuntimeController> {
+  const startedAt = performance.now()
+  const installation = installRuntime(options)
+  setProcessScheduleRuntimeInstallation(installation)
+  void installation.then(() => {
+    const ms = Math.round(performance.now() - startedAt)
+    if (!emitLogEvent({ field: "schedule", fields: { op: "install", ms }, level: "info", message: "Schedule runtime installed" })) console.info(`[vitehub:schedule] runtime installed in ${ms} ms`)
+  }, () => {})
+  return installation
+}
+
+async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<ScheduleRuntimeController> {
   const previousRegistry = getScheduleRuntimeRegistry()
   const previousScheduleRunStore = getScheduleRunStore()
   const previousClaims = getScheduleOccurrenceClaims()
@@ -165,6 +177,7 @@ export async function installProcessScheduleRuntime(options: ProcessScheduleRunt
   const claims = createOccurrenceClaims({
     doneTtlMs: catchUpMs + leaseTtlMs + 2 * minuteMs,
     leases: options.leases ?? createMemoryLeaseStore(),
+    now: options.now,
     owner: getInstanceId(),
     prefix: options.prefix,
     reportError,
@@ -232,7 +245,7 @@ export async function installProcessScheduleRuntime(options: ProcessScheduleRunt
             onRunLogged: () => { logged = true },
             scheduledAt: input.scheduledAt,
             waitUntil,
-          }))
+          }), { scheduledAt: input.scheduledAt })
           // The claim of a crashed process can end after the catch-up window. Retry until the window of its done marker ends.
           if (result === "held") held.set(runId, { scheduleId: input.scheduleId, scheduledAt: input.scheduledAt, startBy: input.scheduledAt.getTime() + catchUpMs + leaseTtlMs + minuteMs })
           else held.delete(runId)

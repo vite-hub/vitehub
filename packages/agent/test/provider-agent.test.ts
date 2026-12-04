@@ -13,7 +13,7 @@ import { hostname, tmpdir } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Diagnostic } from "nostics"
 import { z } from "zod"
 import type { StreamEvent } from "../src/messages.ts"
@@ -24,7 +24,8 @@ import { createTraceEventLog, getViteHubErrorShape } from "@vite-hub/runtime"
 import { traceEventsToOpenTelemetrySpans } from "@vite-hub/runtime/internal/trace"
 import { github } from "@vite-hub/workspace"
 
-// SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+const exitAfterMinute = "setTimeout(()=>process.exit(),60000);"
+
 const providerRuntimes = vi.hoisted(() => [] as Array<Record<string, unknown>>)
 const durableProviderSessionCursors = vi.hoisted(() => new Map<string, Map<string, unknown>>())
 interface MockProviderSessionStore {
@@ -79,7 +80,7 @@ vi.mock("../src/internal/provider-launch-retry.ts", async importOriginal => ({
 
 import { appendLatestFinalText } from "../src/agent-output.ts"
 import { createProviderAgentAdapter, inspectAgentProvider, localWorkspaceHost } from "../src/provider-agent.ts"
-import { chatgpt, cliproxy, defineAiGateway, vercel } from "@vite-hub/gateways"
+import { anthropic, chatgpt, cliproxy, defineAiGateway, vercel } from "@vite-hub/gateways"
 import * as chatgptGateway from "../src/internal/chatgpt-gateway.ts"
 import { codexConfigArg } from "../src/internal/codex-launch-args.ts"
 import type { AiGatewayContext } from "@vite-hub/gateways"
@@ -183,7 +184,6 @@ function context(threadId: string, overrides: Record<string, unknown> = {}) {
 
 async function collect(value: unknown) {
   const events = []
-  // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
   for await (const item of value as AsyncIterable<unknown>) events.push(item)
   return events
 }
@@ -202,9 +202,7 @@ describe("Provider Agent Driver", () => {
     const auxiliary = markAuxiliaryMessageChannelInstructionContext(context(threadId, {
       input: { prompt: "hello", timeout, abortSignal: new AbortController().signal },
     }))
-    // SAFETY: The fixture provides the Workspace metadata used by the resolver.
     withProviderCallbackMetadata(auxiliary, { workspace, fs: workspace.fs } as never)
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(auxiliary as never)
     expect(env).toHaveBeenCalled()
     expect(workspace.startSession).not.toHaveBeenCalled()
@@ -218,7 +216,6 @@ describe("Provider Agent Driver", () => {
       await expect(createProviderAgentAdapter({
         credentials,
         provider: "codex",
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }).generate(context("thread-windows-credentials") as never)).rejects.toThrow("provisioned credentials are not supported on Windows")
       expect(credentials).not.toHaveBeenCalled()
     }
@@ -235,7 +232,6 @@ describe("Provider Agent Driver", () => {
     await createProviderAgentAdapter({
       credentials: { resolve },
       provider: "codex",
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }).generate(context(threadId) as never)
 
     expect(resolve).toHaveBeenCalledOnce()
@@ -250,7 +246,6 @@ describe("Provider Agent Driver", () => {
     vi.stubEnv("CLIPROXY_API_KEY", "proxy-test-key")
     const adapter = createProviderAgentAdapter({ env: { PROVIDER_SELECTED: "selected" }, provider: "codex" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId) as never)
 
     expect(createProviderRuntime).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -838,6 +833,157 @@ describe("Provider Agent Driver", () => {
     }
   })
 
+  describe("gateway key list", () => {
+    beforeEach(() => {
+      providerRuntimes.length = 0
+    })
+    afterEach(() => {
+      providerRuntimes.length = 0
+    })
+    const limited = (threadId: string) => event("turn.completed", threadId, { errorMessage: "Claude usage limit reached. Try again at 2099-01-01T00:00:00Z", state: "failed" }, { turnId: "turn-1" })
+    const answered = (threadId: string) => [
+      event("content.delta", threadId, { delta: "ready", streamKind: "assistant_text" }, { itemId: "message-1", turnId: "turn-1" }),
+      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 2, outputTokens: 1, totalProcessedTokens: 3 } }, { itemId: "response-1" }),
+      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+    ]
+    const keys = (...values: (string | undefined)[]) => values.map(value => () => value)
+    const launchedKey = (index: number) => createProviderRuntime.mock.calls[index]?.[0].environment?.ANTHROPIC_API_KEY
+
+    it("uses one key per Invocation in round-robin order and labels its usage", async () => {
+      createProviderRuntime.mockClear()
+      const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", undefined, "key-c") }), provider: "claude-code" })
+      const labels = []
+      for (const threadId of ["pool-rotate-1", "pool-rotate-2", "pool-rotate-3"]) {
+        runtime(threadId, answered(threadId))
+        const events = await collect(await adapter.stream!(context(threadId) as never)) as StreamEvent[]
+        labels.push(events.find(item => item.type === "usage")?.usageRecord?.credentialSource)
+      }
+      expect([0, 1, 2].map(launchedKey)).toEqual(["key-a", "key-c", "key-a"])
+      expect(labels).toEqual([
+        { label: "anthropic#1", source: "explicit" },
+        { label: "anthropic#3", source: "explicit" },
+        { label: "anthropic#1", source: "explicit" },
+      ])
+    })
+
+    it("runs the Invocation once more on the next key when the first key has no quota and nothing happened yet", async () => {
+      createProviderRuntime.mockClear()
+      const gateway = anthropic({ apiKey: keys("key-a", "key-b") })
+      const adapter = createProviderAgentAdapter({ gateway, provider: "claude-code" })
+      runtime("pool-failover", [limited("pool-failover")])
+      runtime("pool-failover", answered("pool-failover"))
+      const events = await collect(await adapter.stream!(context("pool-failover") as never)) as StreamEvent[]
+      expect([0, 1].map(launchedKey)).toEqual(["key-a", "key-b"])
+      expect(events.find(item => item.type === "usage")?.usageRecord?.credentialSource).toEqual({ label: "anthropic#2", source: "explicit" })
+      expect(events.some(item => item.type === "text-delta")).toBe(true)
+
+      runtime("pool-after-failover", answered("pool-after-failover"))
+      await collect(await adapter.stream!(context("pool-after-failover") as never))
+      expect(launchedKey(2)).toBe("key-b")
+    })
+
+    it("skips all copies of the rejected credential", async () => {
+      createProviderRuntime.mockClear()
+      const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", "key-a", "key-b") }), provider: "claude-code" })
+      runtime("pool-duplicate", [limited("pool-duplicate")])
+      runtime("pool-duplicate", answered("pool-duplicate"))
+      await collect(await adapter.stream!(context("pool-duplicate") as never))
+      expect([0, 1].map(launchedKey)).toEqual(["key-a", "key-b"])
+    })
+
+    it.each([
+      ["The model provider failed the request (HTTP 401).", true],
+      ["provider process closed on port 401", false],
+      ["provider process crashed", false],
+    ])("retries an OpenCode session exit only for credential failures: %s", async (reason, retries) => {
+      createProviderRuntime.mockClear()
+      const gateway = cliproxy({ apiKey: ["key-a", "key-b"], url: "https://proxy.example" })
+      const adapter = createProviderAgentAdapter({ gateway, model: "test-model", permissions: "allow-all", provider: "opencode" })
+      const threadId = "pool-opencode-exit"
+      runtime(threadId, [event("session.exited", threadId, { exitKind: "error", reason, recoverable: false })])
+      if (retries) {
+        runtime(threadId, answered(threadId))
+        await collect(await adapter.stream!(context(threadId) as never))
+      }
+      else {
+        await expect(collect(await adapter.stream!(context(threadId) as never))).rejects.toThrow(reason)
+      }
+      expect(createProviderRuntime.mock.calls.map(([options]) => options.environment?.VITEHUB_GATEWAY_API_KEY)).toEqual(retries ? ["key-a", "key-b"] : ["key-a"])
+    })
+
+    it("does not run again after text was produced", async () => {
+      createProviderRuntime.mockClear()
+      const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", "key-b") }), provider: "claude-code" })
+      runtime("pool-output", [event("content.delta", "pool-output", { delta: "partial", streamKind: "assistant_text" }, { itemId: "message-1", turnId: "turn-1" }), limited("pool-output")])
+      runtime("pool-output", answered("pool-output"))
+      await expect(collect(await adapter.stream!(context("pool-output") as never))).rejects.toThrow("usage limit")
+      expect(createProviderRuntime).toHaveBeenCalledTimes(1)
+    })
+
+    it("does not run again after a tool call", async () => {
+      createProviderRuntime.mockClear()
+      const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", "key-b") }), provider: "claude-code" })
+      runtime("pool-tool", [
+        event("item.started", "pool-tool", { itemType: "command_execution", title: "Ran", detail: "ls" }, { itemId: "tool-1", turnId: "turn-1" }),
+        event("item.completed", "pool-tool", { itemType: "command_execution", title: "Ran", detail: "ls" }, { itemId: "tool-1", turnId: "turn-1" }),
+        limited("pool-tool"),
+      ])
+      runtime("pool-tool", answered("pool-tool"))
+      await expect(collect(await adapter.stream!(context("pool-tool") as never))).rejects.toThrow("usage limit")
+      expect(createProviderRuntime).toHaveBeenCalledTimes(1)
+    })
+
+    it("runs again only once", async () => {
+      createProviderRuntime.mockClear()
+      const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", "key-b", "key-c") }), provider: "claude-code" })
+      runtime("pool-twice", [limited("pool-twice")])
+      runtime("pool-twice", [limited("pool-twice")])
+      await expect(collect(await adapter.stream!(context("pool-twice") as never))).rejects.toThrow("usage limit")
+      expect(createProviderRuntime).toHaveBeenCalledTimes(2)
+
+      runtime("pool-twice-next", answered("pool-twice-next"))
+      runtime("pool-twice-later", answered("pool-twice-later"))
+      await collect(await adapter.stream!(context("pool-twice-next") as never))
+      await collect(await adapter.stream!(context("pool-twice-later") as never))
+      expect([0, 1, 2, 3].map(launchedKey)).toEqual(["key-a", "key-b", "key-c", "key-c"])
+    })
+
+    it("does not run again when no other key can serve", async () => {
+      createProviderRuntime.mockClear()
+      const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", undefined) }), provider: "claude-code" })
+      runtime("pool-single", [limited("pool-single")])
+      runtime("pool-single", answered("pool-single"))
+      const events: StreamEvent[] = []
+      const output = async () => {
+        for await (const item of await adapter.stream!(context("pool-single") as never) as AsyncIterable<StreamEvent>) events.push(item)
+      }
+      await expect(output()).rejects.toThrow("usage limit")
+      expect(events.filter(item => item.type === "error")).toEqual([
+        expect.objectContaining({ error: expect.stringContaining("usage limit") }),
+      ])
+      expect(createProviderRuntime).toHaveBeenCalledTimes(1)
+    })
+
+    it("keeps a rested key out of the rotation until its reset time", async () => {
+      createProviderRuntime.mockClear()
+      const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", "key-b") }), provider: "claude-code" })
+      runtime("pool-rest-1", [limited("pool-rest-1")])
+      runtime("pool-rest-1", answered("pool-rest-1"))
+      await collect(await adapter.stream!(context("pool-rest-1") as never))
+      for (const threadId of ["pool-rest-2", "pool-rest-3"]) {
+        runtime(threadId, answered(threadId))
+        await collect(await adapter.stream!(context(threadId) as never))
+      }
+      expect([0, 1, 2, 3].map(launchedKey)).toEqual(["key-a", "key-b", "key-b", "key-b"])
+    })
+
+    it("still rejects driver.env variables that the gateway owns", async () => {
+      runtime("pool-env", answered("pool-env"))
+      await expect(createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", "key-b") }), provider: "claude-code", env: { ANTHROPIC_API_KEY: "other" } }).generate(context("pool-env") as never)).rejects.toMatchObject({ code: "AGENT_R0979" })
+      providerRuntimes.length = 0
+    })
+  })
+
   it("does not prepare Codex credentials that a gateway replaces", async () => {
     const threadId = "thread-gateway-credentials"
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
@@ -903,7 +1049,6 @@ describe("Provider Agent Driver", () => {
       async onStartSession() {
         const options = createProviderRuntime.mock.lastCall?.[0]
         const binaryPath = options?.settings?.binaryPath
-        // SAFETY: The mocked provider runtime contract declares binaryPath as string when configured.
         launcherPath = binaryPath as string | undefined
         if (!launcherPath) throw new Error("Expected generated provider launcher.")
         expect((await stat(launcherPath)).mode & 0o777).toBe(0o700)
@@ -912,7 +1057,6 @@ describe("Provider Agent Driver", () => {
       },
     })
     try {
-      // SAFETY: This fixture intentionally supplies the minimal provider request context under test.
       await createProviderAgentAdapter({ env, launch, provider: "codex" }).generate(context(threadId) as never)
       expect(env).toHaveBeenCalledOnce()
       expect(launch).toHaveBeenCalledOnce()
@@ -930,7 +1074,6 @@ describe("Provider Agent Driver", () => {
     const launch = vi.fn(({ command }: { command: string, requiredEnvironment: readonly string[] }) => ({ command }))
     const invocation = context(threadId, { tools: { lookup: { execute: vi.fn(), inputSchema: {} } } })
 
-    // SAFETY: This fixture supplies the minimal provider invocation context needed to expose tool-owned launch environment.
     await createProviderAgentAdapter({ launch, provider: "codex" }).generate(invocation as never)
 
     expect(launch).toHaveBeenCalledWith(expect.objectContaining({
@@ -970,7 +1113,6 @@ describe("Provider Agent Driver", () => {
           command: process.execPath,
         },
         provider: "codex",
-        // SAFETY: This fixture supplies the exact tool-bearing provider invocation context exercised by the launcher.
       }).generate(context(threadId, { tools: { lookup: { execute: vi.fn(), inputSchema: {} } } }) as never)
     }
     catch (error) {
@@ -987,7 +1129,6 @@ describe("Provider Agent Driver", () => {
       },
     })
     expect(shape?.requestId).toMatch(/^provider-[a-f0-9]{12}$/)
-    // SAFETY: The adapter rejection under test is an Error whose optional cause preserves the provider runtime failure.
     expect((failure as Error & { cause?: unknown }).cause).toMatchObject({ message: "Codex App Server process exited with code 5" })
     expect(JSON.stringify(shape)).not.toContain(secret)
     expect(JSON.stringify(shape)).not.toContain(shortSecret)
@@ -1029,7 +1170,6 @@ describe("Provider Agent Driver", () => {
           command: process.execPath,
         },
         provider: "codex",
-        // SAFETY: This fixture places a provider credential across the retained stderr boundary.
       }).generate(context(threadId) as never)
     }
     catch (error) {
@@ -1064,7 +1204,6 @@ describe("Provider Agent Driver", () => {
           command: process.execPath,
         },
         provider: "codex",
-        // SAFETY: This fixture supplies the minimal provider invocation context needed to exercise an early launcher exit.
       }).generate(context(threadId) as never)
     }
     catch (error) {
@@ -1103,20 +1242,22 @@ describe("Provider Agent Driver", () => {
     const launches = createProviderRuntime.mock.calls.length
     providerLaunchRetry.delaysMs = [1, 1]
     try {
-      const result = await createProviderAgentAdapter({
+      const adapter = createProviderAgentAdapter({
+        gateway: cliproxy({ apiKey: ["key-a", "key-b"], url: "https://proxy.example" }),
         launch: {
           args: ["-e", 'require("node:fs").writeSync(2, "failed to initialize sqlite state runtime\\n");process.exit(1)'],
           command: process.execPath,
         },
         provider: "codex",
         sessionLog,
-        // SAFETY: This fixture supplies the minimal provider invocation context needed to exercise a relaunch.
-      }).generate(context(threadId) as never)
+      })
+      const result = await adapter.generate(context(threadId) as never)
 
       expect(result).toMatchObject({ text: "ready", sessionLog: logPath })
       expect(sessionLog).toHaveBeenCalledOnce()
       expect((await readFile(logPath, "utf8")).match(/"type":"meta"/g)).toHaveLength(1)
       expect(createProviderRuntime.mock.calls.length - launches).toBe(3)
+      expect(createProviderRuntime.mock.calls.slice(launches).map(([options]) => options.environment?.VITEHUB_GATEWAY_API_KEY)).toEqual(["key-a", "key-a", "key-a"])
       expect(warn).toHaveBeenCalledTimes(2)
       expect(warn.mock.calls[0]?.[1]).toBe("failed to initialize sqlite state runtime")
     }
@@ -1148,7 +1289,6 @@ describe("Provider Agent Driver", () => {
           command: process.execPath,
         },
         provider: "codex",
-        // SAFETY: This fixture supplies the minimal provider invocation context needed to exercise bounded stderr forwarding.
       }).generate(context(threadId) as never)
     }
     catch (error) {
@@ -1170,8 +1310,8 @@ describe("Provider Agent Driver", () => {
     const threadId = "thread-launch-process-group"
     const heartbeatPath = join(tmpdir(), `vitehub-launch-heartbeat-${crypto.randomUUID()}`)
     const wrapperPidPath = join(tmpdir(), `vitehub-launch-wrapper-${crypto.randomUUID()}`)
-    const descendant = `const{writeFileSync}=require("node:fs");process.on("SIGTERM",()=>{});setInterval(()=>writeFileSync(process.argv[1],String(Date.now())),20)`
-    const wrapper = `const{spawn}=require("node:child_process");const{writeFileSync}=require("node:fs");writeFileSync(process.env.WRAPPER_PID_PATH,String(process.pid));spawn(process.execPath,["-e",${JSON.stringify(descendant)},process.env.HEARTBEAT_PATH],{stdio:"ignore"});process.on("SIGTERM",()=>process.exit(0));setInterval(()=>{},1000)`
+    const descendant = `const{writeFileSync}=require("node:fs");process.on("SIGTERM",()=>{});${exitAfterMinute}setInterval(()=>writeFileSync(process.argv[1],String(Date.now())),20)`
+    const wrapper = `const{spawn}=require("node:child_process");const{writeFileSync}=require("node:fs");writeFileSync(process.env.WRAPPER_PID_PATH,String(process.pid));spawn(process.execPath,["-e",${JSON.stringify(descendant)},process.env.HEARTBEAT_PATH],{stdio:"ignore"});process.on("SIGTERM",()=>process.exit(0));${exitAfterMinute}setInterval(()=>{},1000)`
     let wrapperPid: number | undefined
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
       async onStartSession() {
@@ -1190,7 +1330,6 @@ describe("Provider Agent Driver", () => {
       },
     })
     try {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       const invocationContext = context(threadId) as never
       await createProviderAgentAdapter({
         env: { HEARTBEAT_PATH: heartbeatPath, WRAPPER_PID_PATH: wrapperPidPath },
@@ -1228,7 +1367,6 @@ describe("Provider Agent Driver", () => {
     // A killed orphan can stay a zombie until its new parent reaps it.
     const running = (pid: number) => readFile(`/proc/${pid}/stat`, "utf8").then(stat => !/\) Z /.test(stat), () => false)
     try {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
       expect(leftover).toBeGreaterThan(0)
       await expect.poll(() => running(leftover!)).toBe(false)
@@ -1265,7 +1403,6 @@ describe("Provider Agent Driver", () => {
       },
       provider: "codex",
     })
-    // SAFETY: This fixture supplies the minimal provider request context.
     const result = adapter.generate(context(threadId) as never)
     if (fail) await expect(result).rejects.toThrow("cleanup failed")
     else await result
@@ -1280,7 +1417,6 @@ describe("Provider Agent Driver", () => {
     const onExit = vi.fn()
     const launch = { command: process.execPath, onExit }
     const adapter = createProviderAgentAdapter({ launch: resolver ? () => launch : launch, provider: "codex" })
-    // SAFETY: This fixture marks the minimal provider context as an auxiliary title run.
     await adapter.generate(markAuxiliaryMessageChannelInstructionContext(context(threadId)) as never)
     expect(onExit).not.toHaveBeenCalled()
   })
@@ -1304,7 +1440,6 @@ describe("Provider Agent Driver", () => {
         expect(abortSignal.aborted).toBe(false)
         await access(cwd)
       })
-      // SAFETY: This fixture supplies the minimal provider request context.
       const result = createProviderAgentAdapter({ launch: { command: process.execPath, onExit }, provider: "codex" }).generate(context(threadId) as never)
       await closeStarted
       await vi.advanceTimersByTimeAsync(9_000)
@@ -1333,7 +1468,6 @@ describe("Provider Agent Driver", () => {
         started()
         return new Promise<void>(() => {})
       })
-      // SAFETY: This fixture supplies the minimal provider request context.
       const result = createProviderAgentAdapter({ launch: { command: process.execPath, onExit }, provider: "codex" }).generate(context(threadId) as never)
       const rejected = expect(result).rejects.toThrow("cleanup failed")
       await exitStarted
@@ -1356,7 +1490,6 @@ describe("Provider Agent Driver", () => {
       expect(provider.close).toHaveBeenCalledOnce()
       await access(cwd)
     })
-    // SAFETY: This fixture supplies the minimal provider request context.
     await expect(createProviderAgentAdapter({ launch: { command: process.execPath, onExit }, provider: "codex" }).generate(context(threadId) as never)).rejects.toThrow("provider failed")
     expect(onExit).toHaveBeenCalledOnce()
   })
@@ -1366,7 +1499,6 @@ describe("Provider Agent Driver", () => {
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
     const resolve = vi.fn(() => ({ PROVIDER_SELECTED: "object" }))
 
-    // SAFETY: This fixture intentionally supplies the minimal provider request context under test.
     await createProviderAgentAdapter({ env: { resolve }, provider: "codex" }).generate(context(threadId) as never)
 
     expect(resolve).toHaveBeenCalledOnce()
@@ -1380,12 +1512,10 @@ describe("Provider Agent Driver", () => {
     const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
     provider.close.mockRejectedValueOnce(new Error("close failed"))
 
-    // SAFETY: This fixture intentionally supplies the minimal provider request context under test.
     await expect(createProviderAgentAdapter({
       launch: { command: process.execPath },
       provider: "codex",
     }).generate(
-      // SAFETY: This fixture intentionally supplies the minimal provider request context under test.
       context(threadId) as never,
     )).rejects.toThrow("cleanup failed")
 
@@ -1395,13 +1525,10 @@ describe("Provider Agent Driver", () => {
   })
 
   it("validates invocation-resolved provider settings after resolution", async () => {
-    // SAFETY: The invalid environment and minimal context exercise runtime validation boundaries.
     await expect(createProviderAgentAdapter({
-      // SAFETY: This invalid fixture exercises the runtime resolver boundary.
       env: (() => []) as never,
       provider: "codex",
     }).generate(
-      // SAFETY: This fixture intentionally supplies the minimal provider request context under test.
       context("thread-invalid-dynamic-env") as never,
     )).rejects.toThrow("driver.env must resolve to an object")
     await expect(createProviderAgentAdapter({
@@ -1409,7 +1536,6 @@ describe("Provider Agent Driver", () => {
       env: () => ({ CODEX_HOME: "/tmp/conflict" }),
       provider: "codex",
     }).generate(
-      // SAFETY: This fixture intentionally supplies the minimal provider request context under test.
       context("thread-dynamic-codex-home") as never,
     )).rejects.toThrow("resolved driver.env.CODEX_HOME")
     await expect(createProviderAgentAdapter({
@@ -1418,32 +1544,26 @@ describe("Provider Agent Driver", () => {
       provider: "codex",
       reasoningEffort: "high",
     }).generate(
-      // SAFETY: This fixture intentionally supplies the minimal provider request context under test.
       context("thread-dynamic-launch-args") as never,
     )).rejects.toThrow("resolved driver.env.T3CODE_CODEX_LAUNCH_ARGS")
     await expect(createProviderAgentAdapter({
       env: () => ({ T3_MCP_BEARER_TOKEN: "token" }),
       provider: "codex",
     }).generate(
-      // SAFETY: This fixture intentionally supplies the minimal provider request context under test.
       context("thread-dynamic-old-mcp-token") as never,
     )).rejects.toMatchObject({ code: "AGENT_MCP_BEARER_TOKEN_RENAMED" })
     await expect(createProviderAgentAdapter({
-      // SAFETY: This invalid fixture exercises the runtime launch validation boundary.
       launch: () => ({ args: [1], command: "wrapper" } as never),
       provider: "codex",
     }).generate(
-      // SAFETY: This fixture intentionally supplies the minimal provider request context under test.
       context("thread-invalid-dynamic-launch") as never,
     )).rejects.toThrow("driver.launch args must contain only strings")
   })
 
   it("rejects a non-callable provider exit callback", async () => {
     await expect(createProviderAgentAdapter({
-      // SAFETY: This malformed launch result exercises runtime validation.
       launch: { command: process.execPath, onExit: "invalid" } as never,
       provider: "codex",
-      // SAFETY: This fixture supplies the minimal provider request context.
     }).generate(context("thread-invalid-exit") as never)).rejects.toThrow("driver.launch onExit must be a function")
   })
 
@@ -1452,7 +1572,6 @@ describe("Provider Agent Driver", () => {
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
     vi.stubEnv("CODEX_HOME", "/var/lib/ambient-codex")
     try {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
 
       expect(createProviderRuntime).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -1474,7 +1593,6 @@ describe("Provider Agent Driver", () => {
         credentialProfile: profile,
         credentials: JSON.stringify({ OPENAI_API_KEY: "private" }),
         provider: "codex",
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }).generate(context(threadId) as never)
 
       expect(createProviderRuntime).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -1499,7 +1617,6 @@ describe("Provider Agent Driver", () => {
         homePath: "/var/lib/codex",
         launchArgs: "--custom-flag",
       },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }).generate(context(threadId) as never)
 
     expect(createProviderRuntime).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -1516,7 +1633,6 @@ describe("Provider Agent Driver", () => {
     const path = `.vitehub/${threadId}.sqlite`
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ provider, sessionStorePath: path }).generate(context(threadId) as never)
 
     expect(createSqliteProviderRuntimeSessionStore).toHaveBeenLastCalledWith(resolve(path))
@@ -1537,11 +1653,9 @@ describe("Provider Agent Driver", () => {
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
       turnResumeCursor: "session-a-cursor",
     })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(sessionContext("a") as never)
     const sessionAStore = createProviderRuntime.mock.lastCall?.[0].sessionStore
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(sessionContext("b") as never)
     const sessionBStore = createProviderRuntime.mock.lastCall?.[0].sessionStore
 
@@ -1558,11 +1672,9 @@ describe("Provider Agent Driver", () => {
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
       turnResumeCursor: "durable-cursor",
     })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(context(threadId) as never)
     const resumed = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(context(threadId, {
       messages: [
         { parts: [{ text: "previous question", type: "text" }], role: "user" },
@@ -1584,11 +1696,11 @@ describe("Provider Agent Driver", () => {
       turnResumeCursor: "durable-cursor",
     })
     const adapter = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId) as never)
     const durableStore = await lastDurableProviderSessionStore()
     expect(await durableStore.get(persistedThreadId)).toEqual({
       __vitehubProviderSessionCursor: "ready",
+      provider: "codex",
       // #2636 records the digest of the Codex developer instructions that started the session.
       instructions: expect.stringMatching(/^[0-9a-f]{64}$/),
       value: "durable-cursor",
@@ -1599,7 +1711,6 @@ describe("Provider Agent Driver", () => {
     const resumed = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
       onStartSession: () => startBlocked,
     })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const result = adapter.generate(context(threadId) as never)
 
     await vi.waitFor(() => expect(resumed.startSession).toHaveBeenCalledOnce())
@@ -1609,10 +1720,25 @@ describe("Provider Agent Driver", () => {
 
     expect(await durableStore.get(persistedThreadId)).toEqual({
       __vitehubProviderSessionCursor: "ready",
+      provider: "codex",
       // #2636 records the digest of the Codex developer instructions that started the session.
       instructions: expect.stringMatching(/^[0-9a-f]{64}$/),
       value: "durable-cursor",
     })
+  })
+
+  it("starts a new session when another provider started the durable one", async () => {
+    const threadId = `thread-durable-switch-${crypto.randomUUID()}`
+    const path = `.vitehub/${threadId}.sqlite`
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      turnResumeCursor: "durable-cursor",
+    })
+    await createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(context(threadId) as never)
+    const switched = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+
+    await createProviderAgentAdapter({ provider: "claude-code", sessionStorePath: path }).generate(context(threadId) as never)
+
+    expect(switched.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
   })
 
   it("keeps an aborted durable cursor consumption behind the session lock", async () => {
@@ -1623,7 +1749,6 @@ describe("Provider Agent Driver", () => {
       turnResumeCursor: "durable-cursor",
     })
     const adapter = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId) as never)
     const durableStore = await lastDurableProviderSessionStore()
     const storedCursor = await durableStore.get(persistedThreadId)
@@ -1636,7 +1761,6 @@ describe("Provider Agent Driver", () => {
     })
 
     const controller = new AbortController()
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const cancelled = adapter.generate(context(threadId, {
       input: { abortSignal: controller.signal, prompt: "hello" },
     }) as never)
@@ -1647,7 +1771,6 @@ describe("Provider Agent Driver", () => {
     const recovered = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
       turnResumeCursor: "recovered-cursor",
     })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const recovery = adapter.generate(context(threadId) as never)
     await new Promise(resolve => setTimeout(resolve, 50))
     expect(recovered.startSession).not.toHaveBeenCalled()
@@ -1656,6 +1779,7 @@ describe("Provider Agent Driver", () => {
     await recovery
     expect(await durableStore.get(persistedThreadId)).toEqual({
       __vitehubProviderSessionCursor: "ready",
+      provider: "codex",
       // #2636 records the digest of the Codex developer instructions that started the session.
       instructions: expect.stringMatching(/^[0-9a-f]{64}$/),
       value: "recovered-cursor",
@@ -1669,7 +1793,6 @@ describe("Provider Agent Driver", () => {
       credentials: () => "{}",
       provider: "codex",
       sessionStorePath: `.vitehub/${ephemeralThreadId}.sqlite`,
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }).generate(context(ephemeralThreadId) as never)
     expect(createProviderRuntime.mock.lastCall?.[0]).not.toHaveProperty("sessionStore")
 
@@ -1678,7 +1801,6 @@ describe("Provider Agent Driver", () => {
     await createProviderAgentAdapter({
       provider: "claude-code",
       sessionStorePath: `.vitehub/${auxiliaryThreadId}.sqlite`,
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }).generate(markAuxiliaryMessageChannelInstructionContext(context(auxiliaryThreadId)) as never)
     expect(createProviderRuntime.mock.lastCall?.[0]).not.toHaveProperty("sessionStore")
   })
@@ -1699,12 +1821,10 @@ describe("Provider Agent Driver", () => {
       }),
     ]
     // Start the second call after the first owns its mock runtime, while its turn is still active.
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const first = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(context("thread-session-first") as never)
     await firstStarted
     await Promise.all([
       first,
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       createProviderAgentAdapter({ provider: "codex", sessionStorePath: resolve(path) }).generate(context("thread-session-second") as never),
     ])
 
@@ -1729,13 +1849,11 @@ describe("Provider Agent Driver", () => {
       event("turn.completed", `thread-session-${suffix}`, { state: "completed" }, { turnId: "turn-1" }),
     ]))
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const first = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(context("thread-session-first") as never)
     await opening
     const second = createProviderAgentAdapter({
       provider: "codex",
       sessionStorePath: resolve(path),
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }).generate(context("thread-session-second") as never)
     await vi.waitFor(() => expect(createSqliteProviderRuntimeSessionStore).toHaveBeenCalledTimes(calls + 1))
     releaseStore()
@@ -1750,10 +1868,8 @@ describe("Provider Agent Driver", () => {
     const adapter = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path })
     createSqliteProviderRuntimeSessionStore.mockRejectedValueOnce(new Error("session store unavailable"))
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(adapter.generate(context("thread-session-failed") as never)).rejects.toThrow("session store unavailable")
     runtime("thread-session-retried", [event("turn.completed", "thread-session-retried", { state: "completed" }, { turnId: "turn-1" })])
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context("thread-session-retried") as never)
 
     expect(createSqliteProviderRuntimeSessionStore.mock.calls.filter(([value]) => value === resolve(path))).toHaveLength(2)
@@ -1765,7 +1881,6 @@ describe("Provider Agent Driver", () => {
     let resolveStore!: (value: Awaited<ReturnType<typeof createSqliteProviderRuntimeSessionStore>>) => void
     createSqliteProviderRuntimeSessionStore.mockImplementationOnce(() => new Promise(resolve => resolveStore = resolve))
     const calls = createSqliteProviderRuntimeSessionStore.mock.calls.length
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const result = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(context("thread-session-cancelled", {
       input: { abortSignal: controller.signal, prompt: "hello" },
     }) as never)
@@ -1786,7 +1901,6 @@ describe("Provider Agent Driver", () => {
     await expect(createProviderAgentAdapter({
       provider: "codex",
       sessionStorePath: " ",
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }).generate(context("thread-empty-session-store") as never)).rejects.toThrow("driver.sessionStorePath must be a non-empty string")
   })
 
@@ -1799,7 +1913,6 @@ describe("Provider Agent Driver", () => {
       provider: "codex",
       providerSettings: { launchArgs: "--enable responses_websockets_v2" },
       reasoningEffort: "high",
-      // SAFETY: This test fixture intentionally constructs the exact provider invocation contract.
     }).generate(context(threadId) as never)
 
     expect(createProviderRuntime).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -1819,7 +1932,6 @@ describe("Provider Agent Driver", () => {
       env: { T3CODE_CODEX_LAUNCH_ARGS: environmentArgs },
       provider: "codex",
       providerSettings: { launchArgs: settingsArgs },
-      // SAFETY: This fixture marks the provider invocation as an auxiliary title run.
     }).generate(markAuxiliaryMessageChannelInstructionContext(context(threadId)) as never)
     const runtimeOptions = createProviderRuntime.mock.lastCall![0]
     const expected = [settingsArgs, environmentArgs,
@@ -1839,7 +1951,6 @@ describe("Provider Agent Driver", () => {
       credentials: JSON.stringify({ OPENAI_API_KEY: "private" }),
       provider: "codex",
       providerSettings: { launchArgs: '-c "cli_auth_credentials_store=\\"keyring\\""' },
-      // SAFETY: This test fixture intentionally constructs the exact provider invocation contract.
     }).generate(context(threadId) as never)
 
     expect(createProviderRuntime).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -1862,16 +1973,13 @@ describe("Provider Agent Driver", () => {
     })
     for (const threadId of ["thread-credentials-first", "thread-credentials-preserved", "thread-credentials-rotated"]) {
       runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await adapter.generate(context(threadId) as never)
       if (threadId === "thread-credentials-first") {
-        // SAFETY: The mocked provider runtime records the normalized Codex homePath setting.
         const homePath = (createProviderRuntime.mock.lastCall![0].settings as { homePath: string }).homePath
         await writeFile(`${homePath}/auth.json`, '{"refreshed":true}\n', { mode: 0o600 })
         await writeFile(`${homePath}/config.toml`, 'model = "gpt-5.6"\ncli_auth_credentials_store = "keyring"\n\n[projects."/workspace"]\ntrust_level = "trusted"\n', { mode: 0o600 })
       }
       if (threadId === "thread-credentials-preserved") {
-        // SAFETY: The mocked provider runtime records the normalized Codex homePath setting.
         const homePath = (createProviderRuntime.mock.lastCall![0].settings as { homePath: string }).homePath
         await expect(readFile(`${homePath}/auth.json`, "utf8")).resolves.toBe('{"refreshed":true}\n')
         source = JSON.stringify({ OPENAI_API_KEY: "rotated" })
@@ -1879,7 +1987,6 @@ describe("Provider Agent Driver", () => {
     }
 
     const calls = createProviderRuntime.mock.calls.slice(-3)
-    // SAFETY: These calls all come from the Codex adapter configured with credentials above.
     const homes = calls.map(call => (call[0].settings as { homePath: string }).homePath)
     expect(new Set(homes).size).toBe(1)
     expect(credentials).toHaveBeenCalledTimes(3)
@@ -1906,13 +2013,11 @@ describe("Provider Agent Driver", () => {
     const adapter = createProviderAgentAdapter({ credentialProfile: profile, credentials, provider: "codex" })
 
     runtime("thread-interrupted-rotation-first", [event("turn.completed", "thread-interrupted-rotation-first", { state: "completed" }, { turnId: "turn-1" })])
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context("thread-interrupted-rotation-first") as never)
     await rm(join(homePath, ".vitehub-seed.sha256"))
     await writeFile(join(homePath, "auth.json"), '{"OPENAI_API_KEY":"partial-rotation"}\n', { mode: 0o600 })
 
     runtime("thread-interrupted-rotation-repair", [event("turn.completed", "thread-interrupted-rotation-repair", { state: "completed" }, { turnId: "turn-1" })])
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context("thread-interrupted-rotation-repair") as never)
 
     await expect(readFile(join(homePath, "auth.json"), "utf8")).resolves.toBe(`${credentials}\n`)
@@ -1927,12 +2032,10 @@ describe("Provider Agent Driver", () => {
 
     try {
       runtime("thread-malformed-auth-first", [event("turn.completed", "thread-malformed-auth-first", { state: "completed" }, { turnId: "turn-1" })])
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await adapter.generate(context("thread-malformed-auth-first") as never)
       await writeFile(join(homePath, "auth.json"), "{", { mode: 0o600 })
 
       runtime("thread-malformed-auth-repair", [event("turn.completed", "thread-malformed-auth-repair", { state: "completed" }, { turnId: "turn-1" })])
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await adapter.generate(context("thread-malformed-auth-repair") as never)
 
       await expect(readFile(join(homePath, "auth.json"), "utf8")).resolves.toBe(`${credentials}\n`)
@@ -1950,12 +2053,10 @@ describe("Provider Agent Driver", () => {
 
     try {
       runtime("thread-oversized-auth-first", [event("turn.completed", "thread-oversized-auth-first", { state: "completed" }, { turnId: "turn-1" })])
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await adapter.generate(context("thread-oversized-auth-first") as never)
       await writeFile(join(homePath, "auth.json"), "a".repeat(1_048_577), { mode: 0o600 })
 
       runtime("thread-oversized-auth-repair", [event("turn.completed", "thread-oversized-auth-repair", { state: "completed" }, { turnId: "turn-1" })])
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await adapter.generate(context("thread-oversized-auth-repair") as never)
 
       await expect(readFile(join(homePath, "auth.json"), "utf8")).resolves.toBe(`${credentials}\n`)
@@ -1979,14 +2080,12 @@ describe("Provider Agent Driver", () => {
 
     try {
       runtime("thread-abandoned-write-first", [event("turn.completed", "thread-abandoned-write-first", { state: "completed" }, { turnId: "turn-1" })])
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await adapter.generate(context("thread-abandoned-write-first") as never)
       await writeFile(abandonedAuth, '{"OPENAI_API_KEY":"old"}\n', { mode: 0o600 })
       await writeFile(abandonedConfig, 'cli_auth_credentials_store = "keyring"\n', { mode: 0o600 })
       await writeFile(unrelatedFile, "preserve\n", { mode: 0o600 })
 
       runtime("thread-abandoned-write-reopen", [event("turn.completed", "thread-abandoned-write-reopen", { state: "completed" }, { turnId: "turn-1" })])
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await adapter.generate(context("thread-abandoned-write-reopen") as never)
 
       await expect(access(abandonedAuth)).rejects.toThrow()
@@ -2018,7 +2117,6 @@ trust_level = "trusted"
         credentialProfile: profile,
         credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
         provider: "codex",
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }).generate(context(threadId) as never)
 
       await expect(readFile(join(homePath, "config.toml"), "utf8")).resolves.toBe(config.replace('"keyring"', '"file"'))
@@ -2045,7 +2143,6 @@ cli_auth_credentials_store = "keyring"
         credentialProfile: profile,
         credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
         provider: "codex",
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }).generate(context(threadId) as never)
 
       await expect(readFile(join(homePath, "config.toml"), "utf8")).resolves.toBe(config.replace('"keyring"', '"file"'))
@@ -2073,7 +2170,6 @@ cli_auth_credentials_store = "keyring"
         credentialProfile: profile,
         credentials: JSON.stringify({ OPENAI_API_KEY: "profile" }),
         provider: "codex",
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }).generate(context(threadId) as never)
 
       await expect(readFile(join(homePath, "config.toml"), "utf8")).resolves.toBe(`cli_auth_credentials_store = "file"
@@ -2100,7 +2196,6 @@ cli_auth_credentials_store = "keyring"
         credentialProfile: profile,
         credentials: JSON.stringify({ OPENAI_API_KEY: "profile" }),
         provider: "codex",
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }).generate(context(threadId) as never)
 
       await expect(readFile(join(homePath, "config.toml"), "utf8")).resolves.toBe(`cli_auth_credentials_store = "file"
@@ -2126,7 +2221,6 @@ cli_auth_credentials_store = "keyring"
         credentialProfile: profile,
         credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
         provider: "codex",
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }).generate(context(threadId) as never)
 
       await expect(readFile(join(homePath, "config.toml"), "utf8")).resolves.toBe(config.replace('"keyring"', '"file"'))
@@ -2149,7 +2243,6 @@ cli_auth_credentials_store = "keyring"
         credentialProfile: profile,
         credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
         provider: "codex",
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }).generate(context(threadId) as never)
 
       await expect(readFile(join(homePath, "config.toml"), "utf8")).resolves.toBe('cli_auth_credentials_store = "file"\nmodel = "gpt-5.6"\n')
@@ -2172,7 +2265,6 @@ cli_auth_credentials_store = "keyring"
         credentialProfile: profile,
         credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
         provider: "codex",
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }).generate(context(threadId) as never)
 
       await expect(readFile(join(homePath, "config.toml"), "utf8")).resolves.toBe('cli_auth_credentials_store = "file"\nmodel = "gpt-5.6"\n')
@@ -2195,7 +2287,6 @@ cli_auth_credentials_store = "keyring"
         credentialProfile: profile,
         credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
         provider: "codex",
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }).generate(context(threadId) as never)
 
       await expect(readFile(join(homePath, "config.toml"), "utf8")).resolves.toBe('cli_auth_credentials_store = "file"\nmodel = "gpt-5.6"\n')
@@ -2219,7 +2310,6 @@ cli_auth_credentials_store = "keyring"
         credentialProfile: profile,
         credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
         provider: "codex",
-        // SAFETY: This fixture intentionally supplies the complete provider invocation contract.
       }).generate(context("thread-symlinked-profile-config") as never)).rejects.toThrow("profile config must not be a symbolic link")
 
       expect((await stat(externalConfig)).mode & 0o777).toBe(0o644)
@@ -2249,7 +2339,6 @@ cli_auth_credentials_store = "keyring"
         credentialProfile: profile,
         credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
         provider: "codex",
-        // SAFETY: This fixture intentionally supplies the complete provider invocation contract.
       }).generate(context(`thread-hard-linked-profile-${kind}`) as never)).rejects.toThrow(`profile ${kind} must be a singly linked file`)
 
       expect((await stat(externalFile)).mode & 0o777).toBe(0o644)
@@ -2272,7 +2361,6 @@ cli_auth_credentials_store = "keyring"
         credentialProfile: profile,
         credentials: JSON.stringify({ OPENAI_API_KEY: "profile" }),
         provider: "codex",
-        // SAFETY: This fixture intentionally supplies the complete provider invocation contract.
       }).generate(context("thread-oversized-profile-seed") as never)).rejects.toThrow("profile seed must not exceed 65 bytes")
     }
     finally {
@@ -2291,7 +2379,6 @@ cli_auth_credentials_store = "keyring"
         credentialProfile: profile,
         credentials: JSON.stringify({ OPENAI_API_KEY: "profile" }),
         provider: "codex",
-        // SAFETY: This fixture intentionally supplies the complete provider invocation contract.
       }).generate(context("thread-oversized-profile-config") as never)).rejects.toThrow("profile config must not exceed 1048576 bytes")
     }
     finally {
@@ -2317,10 +2404,8 @@ cli_auth_credentials_store = "keyring"
       },
     })
     runtime(invocations[1][1], [event("turn.completed", invocations[1][1], { state: "completed" }, { turnId: "turn-1" })])
-    // SAFETY: The test context supplies the complete provider invocation contract.
     const primaryInvocation = primary.generate(context(invocations[0][1]) as never)
     await primaryRunning
-    // SAFETY: The test context supplies the complete provider invocation contract.
     const auxiliaryInvocation = auxiliary.generate(context(invocations[1][1]) as never)
     await new Promise(resolve => setTimeout(resolve, 10))
     expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCalls + 1)
@@ -2328,7 +2413,6 @@ cli_auth_credentials_store = "keyring"
     await Promise.all([primaryInvocation, auxiliaryInvocation])
 
     const calls = createProviderRuntime.mock.calls.slice(-2)
-    // SAFETY: Both calls come from Codex adapters configured with a named credential profile.
     const settings = calls.map(call => call[0].settings as { homePath: string, launchArgs: string })
     expect(new Set(settings.map(value => value.homePath)).size).toBe(1)
     expect(settings.map(value => value.launchArgs)).toEqual(expect.arrayContaining([
@@ -2357,19 +2441,16 @@ cli_auth_credentials_store = "keyring"
     runtime("thread-profile-parent", [event("turn.completed", "thread-profile-parent", { state: "completed" }, { turnId: "turn-1" })])
 
     const primaryContext = context("thread-profile-parent")
-    // SAFETY: The test context supplies the complete provider invocation contract.
     const primaryInvocation = primary.generate(primaryContext as never)
     await primaryRunning
     const auxiliaryContext = markAuxiliaryMessageChannelInstructionContext(context("thread-profile-parent"))
     auxiliaryContext.context = primaryContext.context
-    // SAFETY: The test context supplies the complete provider invocation contract.
     const auxiliaryInvocation = auxiliary.generate(auxiliaryContext as never)
     await vi.waitFor(() => expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCalls + 2))
     releasePrimary()
     await Promise.all([primaryInvocation, auxiliaryInvocation])
 
     const calls = createProviderRuntime.mock.calls.slice(-2)
-    // SAFETY: Both calls come from Codex adapters configured from the same credential source.
     const settings = calls.map(call => call[0].settings as { homePath: string })
     expect(new Set(settings.map(value => value.homePath)).size).toBe(2)
     await rm(settings[0].homePath, { force: true, recursive: true })
@@ -2396,18 +2477,15 @@ cli_auth_credentials_store = "keyring"
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
 
     const primaryContext = context(threadId)
-    // SAFETY: The test context supplies the complete provider invocation contract.
     const primaryInvocation = primary.generate(primaryContext as never)
     await primaryRunning
     const auxiliaryContext = markAuxiliaryMessageChannelInstructionContext(context(threadId))
     auxiliaryContext.context = primaryContext.context
-    // SAFETY: The test context supplies the complete provider invocation contract.
     const auxiliaryInvocation = auxiliary.generate(auxiliaryContext as never)
     await vi.waitFor(() => expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCalls + 2))
     releasePrimary()
     await Promise.all([primaryInvocation, auxiliaryInvocation])
 
-    // SAFETY: The last call comes from the auxiliary Codex adapter configured above.
     const settings = createProviderRuntime.mock.calls.at(-1)?.[0].settings as { homePath: string }
     expect(settings.homePath).toBe(`${process.cwd()}/.vitehub/data/codex/${auxiliaryProfile}`)
     await rm(`${process.cwd()}/.vitehub/data/codex/${primaryProfile}`, { force: true, recursive: true })
@@ -2420,7 +2498,6 @@ cli_auth_credentials_store = "keyring"
     const seeded = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
       turnResumeCursor: "seed-cursor",
     })
-    // SAFETY: The test context supplies the complete provider invocation contract.
     await adapter.generate(context(threadId) as never)
 
     let releasePrimary!: () => void
@@ -2439,19 +2516,16 @@ cli_auth_credentials_store = "keyring"
     })
 
     const primaryContext = context(threadId)
-    // SAFETY: The test context supplies the complete provider invocation contract.
     const primaryInvocation = adapter.generate(primaryContext as never)
     await primaryRunning
     const auxiliaryContext = markAuxiliaryMessageChannelInstructionContext(context(threadId))
     auxiliaryContext.context = primaryContext.context
-    // SAFETY: The test context supplies the complete provider invocation contract.
     const auxiliaryInvocation = adapter.generate(auxiliaryContext as never)
     await vi.waitFor(() => expect(auxiliary.startSession).toHaveBeenCalledOnce())
     releasePrimary()
     await Promise.all([primaryInvocation, auxiliaryInvocation])
 
     const resumed = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
-    // SAFETY: The test context supplies the complete provider invocation contract.
     await adapter.generate(context(threadId) as never)
 
     expect(seeded.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
@@ -2470,7 +2544,6 @@ cli_auth_credentials_store = "keyring"
       .mockReturnValue(JSON.stringify({ tokens: { access_token: "shared" } }))
     const adapter = createProviderAgentAdapter({ credentialProfile: profile, credentials, provider: "codex" })
     const firstThreadId = "thread-profile-pending-resolver"
-    // SAFETY: The test context supplies the complete provider invocation contract.
     const first = adapter.generate(context(firstThreadId, {
       input: { abortSignal: controller.signal, prompt: "hello" },
     }) as never)
@@ -2482,7 +2555,6 @@ cli_auth_credentials_store = "keyring"
     const nextThreadId = "thread-profile-after-pending-resolver"
     runtime(nextThreadId, [event("turn.completed", nextThreadId, { state: "completed" }, { turnId: "turn-1" })])
     const runtimeCalls = createProviderRuntime.mock.calls.length
-    // SAFETY: The test context supplies the complete provider invocation contract.
     const next = adapter.generate(context(nextThreadId) as never)
     try {
       await vi.waitFor(() => expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCalls + 1))
@@ -2509,10 +2581,8 @@ cli_auth_credentials_store = "keyring"
     runtime(firstThreadId, [event("turn.completed", firstThreadId, { state: "completed" }, { turnId: "turn-1" })])
     runtime(secondThreadId, [event("turn.completed", secondThreadId, { state: "completed" }, { turnId: "turn-1" })])
 
-    // SAFETY: The test contexts supply the complete provider invocation contract.
     const first = adapter.generate(context(firstThreadId) as never)
     await vi.waitFor(() => expect(credentials).toHaveBeenCalledOnce())
-    // SAFETY: The test contexts supply the complete provider invocation contract.
     const second = adapter.generate(context(secondThreadId) as never)
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(credentials).toHaveBeenCalledOnce()
@@ -2528,7 +2598,6 @@ cli_auth_credentials_store = "keyring"
     let homePath: string | undefined
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
       beforeEvent: async () => {
-        // SAFETY: The mocked provider runtime records the normalized Codex homePath setting.
         homePath = (createProviderRuntime.mock.lastCall![0].settings as { homePath: string }).homePath
         await expect(readFile(`${homePath}/auth.json`, "utf8")).resolves.toBe('{"OPENAI_API_KEY":"private"}\n')
       },
@@ -2538,7 +2607,6 @@ cli_auth_credentials_store = "keyring"
       credentials: () => JSON.stringify({ OPENAI_API_KEY: "private" }),
       provider: "codex",
     })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId) as never)
 
     expect(homePath).toBeDefined()
@@ -2550,7 +2618,6 @@ cli_auth_credentials_store = "keyring"
     let homePath: string | undefined
     runtime(threadId, [event("turn.completed", threadId, { errorMessage: "provider failed", state: "failed" }, { turnId: "turn-1" })], {
       beforeEvent: async () => {
-        // SAFETY: The mocked provider runtime records the normalized Codex homePath setting.
         homePath = (createProviderRuntime.mock.lastCall![0].settings as { homePath: string }).homePath
       },
     })
@@ -2558,7 +2625,6 @@ cli_auth_credentials_store = "keyring"
     await expect(createProviderAgentAdapter({
       credentials: () => JSON.stringify({ OPENAI_API_KEY: "private" }),
       provider: "codex",
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }).generate(context(threadId) as never)).rejects.toThrow("provider failed")
 
     expect(homePath).toBeDefined()
@@ -2572,21 +2638,18 @@ cli_auth_credentials_store = "keyring"
     let homePath: string | undefined
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
       beforeEvent: async () => {
-        // SAFETY: The mocked provider runtime records the normalized Codex homePath setting.
         homePath = (createProviderRuntime.mock.lastCall![0].settings as { homePath: string }).homePath
         controller.abort(new DOMException("cancelled", "AbortError"))
       },
     })
 
     const runContext = context(threadId, { input: { abortSignal: controller.signal, prompt: "hello" } })
-    // SAFETY: This fixture replaces waitUntil with the same promise-accepting runtime contract.
     runContext.runtime.waitUntil = ((cleanup: Promise<unknown>) => {
       deferredCleanup.push(cleanup)
     }) as never
     await expect(createProviderAgentAdapter({
       credentials: () => JSON.stringify({ OPENAI_API_KEY: "private" }),
       provider: "codex",
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }).generate(runContext as never)).rejects.toThrow("cancelled")
 
     expect(homePath).toBeDefined()
@@ -2606,7 +2669,6 @@ cli_auth_credentials_store = "keyring"
       },
     })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
 
     const temporary = environment?.TMPDIR
@@ -2624,7 +2686,6 @@ cli_auth_credentials_store = "keyring"
       },
     })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(createProviderAgentAdapter({ provider: "claude-code" }).generate(context(threadId) as never)).rejects.toThrow("provider failed")
 
     expect(temporary).toBeDefined()
@@ -2643,12 +2704,10 @@ cli_auth_credentials_store = "keyring"
       },
     })
     const runContext = context(threadId, { input: { abortSignal: controller.signal, prompt: "hello" } })
-    // SAFETY: This fixture replaces waitUntil with the same promise-accepting runtime contract.
     runContext.runtime.waitUntil = ((cleanup: Promise<unknown>) => {
       deferredCleanup.push(cleanup)
     }) as never
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)).rejects.toThrow("cancelled")
 
     expect(temporary).toBeDefined()
@@ -2662,7 +2721,6 @@ cli_auth_credentials_store = "keyring"
     try {
       runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
 
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await createProviderAgentAdapter({ env: { TMPDIR: configured }, provider: "codex" }).generate(context(threadId) as never)
 
       expect(createProviderRuntime.mock.lastCall?.[0].environment?.TMPDIR).toBe(configured)
@@ -2689,7 +2747,6 @@ cli_auth_credentials_store = "keyring"
       const threadId = "thread-scavenge-private-tmpdir"
       runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
 
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await createProviderAgentAdapter({ provider: "claude-code" }).generate(context(threadId) as never)
 
       await vi.waitFor(async () => await expect(access(stale)).rejects.toMatchObject({ code: "ENOENT" }))
@@ -2715,7 +2772,6 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-scavenge-private-credentials"
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
 
     await expect(access(staleRoot)).rejects.toMatchObject({ code: "ENOENT" })
@@ -2735,7 +2791,6 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-scavenge-before-ambient-codex"
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
 
     await expect(access(staleRoot)).rejects.toMatchObject({ code: "ENOENT" })
@@ -2760,7 +2815,6 @@ cli_auth_credentials_store = "keyring"
       },
     })
 
-    // SAFETY: The test context supplies the complete provider invocation contract.
     await expect(createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)).rejects.toThrow("workspace failed")
     await expect(access(staleRoot)).rejects.toMatchObject({ code: "ENOENT" })
   })
@@ -2783,7 +2837,6 @@ cli_auth_credentials_store = "keyring"
       const threadId = "thread-scavenge-reused-private-credentials-pid"
       runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
 
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
 
       await expect(access(staleRoot)).rejects.toMatchObject({ code: "ENOENT" })
@@ -2816,7 +2869,6 @@ cli_auth_credentials_store = "keyring"
       const threadId = "thread-live-private-credentials-different-locale"
       runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
 
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
 
       await expect(access(liveRoot)).resolves.toBeUndefined()
@@ -2843,7 +2895,6 @@ cli_auth_credentials_store = "keyring"
       const threadId = "thread-live-private-credentials-foreign-pid-namespace"
       runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
 
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
 
       await expect(access(liveRoot)).resolves.toBeUndefined()
@@ -2866,7 +2917,6 @@ cli_auth_credentials_store = "keyring"
       const threadId = "thread-linked-private-credential-owner"
       runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
 
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
 
       await expect(access(staleRoot)).resolves.toBeUndefined()
@@ -2889,7 +2939,6 @@ cli_auth_credentials_store = "keyring"
     try {
       const threadId = "thread-foreign-private-credentials"
       runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
 
       await expect(access(staleRoot)).resolves.toBeUndefined()
@@ -2909,7 +2958,6 @@ cli_auth_credentials_store = "keyring"
       credentialProfile,
       credentials: () => "not-json",
       provider: "codex",
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }).generate(context("thread-invalid-credentials") as never)).rejects.toThrow("must be valid JSON")
 
     expect(createProviderRuntime).toHaveBeenCalledTimes(calls)
@@ -2921,7 +2969,6 @@ cli_auth_credentials_store = "keyring"
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
     resolveInstalledProviderExecutable.mockReturnValueOnce(undefined)
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
 
     expect(createProviderRuntime).toHaveBeenLastCalledWith(expect.not.objectContaining({ settings: expect.anything() }))
@@ -2939,7 +2986,6 @@ cli_auth_credentials_store = "keyring"
       return { args: [resolvedCommand], command: "wrapper" }
     })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ launch, provider }).generate(context(threadId) as never)
 
     expect(launch).toHaveBeenCalledOnce()
@@ -2950,7 +2996,6 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-project-claude"
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ provider: "claude-code" }).generate(context(threadId) as never)
 
     expect(createProviderRuntime).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -2967,7 +3012,6 @@ cli_auth_credentials_store = "keyring"
       },
     })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
 
     expect(requestedAfterTerminal).toBe(false)
@@ -2991,7 +3035,6 @@ cli_auth_credentials_store = "keyring"
     if (permissions) providerOptions.permissions = permissions
     const adapter = createProviderAgentAdapter(providerOptions)
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId) as never)
 
     expect(provider.startSession).toHaveBeenCalledWith(expect.objectContaining({ runtimeMode, threadId }))
@@ -3012,7 +3055,6 @@ cli_auth_credentials_store = "keyring"
           permissions,
           env: { HOME: home, npm_config_store_dir: store },
           workspaceWrite: { network: true, packageCaches: true },
-          // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
         }).generate(context(threadId) as never)
         const session = provider.startSession.mock.calls[0]?.[0]
         if (!expected) {
@@ -3028,7 +3070,6 @@ cli_auth_credentials_store = "keyring"
       }
       const threadId = "thread-workspace-write-network-only"
       const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await createProviderAgentAdapter({ provider: "codex", permissions: "allow-edits-unattended", workspaceWrite: { network: true } }).generate(context(threadId) as never)
       expect(provider.startSession.mock.calls[0]?.[0]).toHaveProperty("sandboxPolicy", { type: "workspaceWrite", networkAccess: true, writableRoots: [] })
     }
@@ -3040,7 +3081,6 @@ cli_auth_credentials_store = "keyring"
   it("preauthorizes only assigned host tools for unattended Codex edits", async () => {
     const threadId = "thread-unattended-host-tools";
     const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })]);
-    // SAFETY: This fixture uses the same host tool contract as an Agent Capability.
     await createProviderAgentAdapter({ provider: "codex", permissions: "allow-edits-unattended" }).generate(context(threadId, {
       tools: { pushRepair: { inputSchema: { type: "object", properties: {} }, execute: async () => ({ pushed: true }) } },
     }) as never);
@@ -3059,9 +3099,7 @@ cli_auth_credentials_store = "keyring"
   it("keeps provider session state for the lifetime of an Agent Definition", async () => {
     const agent = defineAgent({ driver: codexDriver(), runtime: false })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(agent.resolve(context("thread-definition") as never)).resolves.toBe(
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await agent.resolve(context("thread-definition") as never),
     )
   })
@@ -3083,7 +3121,6 @@ cli_auth_credentials_store = "keyring"
     ])
     const adapter = createProviderAgentAdapter({ permissions: "ask", provider: "codex" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const events = await collect(await adapter.stream!(context(threadId) as never)) as Array<Record<string, unknown>>
 
     expect(events.map(item => item.type)).toEqual([
@@ -3102,7 +3139,6 @@ cli_auth_credentials_store = "keyring"
     expect(events[7]).toMatchObject({ usageRecord: { usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 } } })
     expect(provider.startSession).toHaveBeenCalledWith(expect.objectContaining({ runtimeMode: "approval-required", threadId }))
     expect(provider.close).toHaveBeenCalledOnce()
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const cwd = (createProviderRuntime.mock.calls.at(-1)![0] as { cwd: string }).cwd
     await expect(access(cwd)).rejects.toMatchObject({ code: "ENOENT" })
   })
@@ -3329,7 +3365,6 @@ cli_auth_credentials_store = "keyring"
       terminal === "failed" ? { state: "failed", errorMessage: "terminal failure", tokenUsage } : { reason: "terminal interruption", tokenUsage }, { turnId: "turn-1" })])
     const events: StreamEvent[] = []
     const read = async () => {
-      // SAFETY: The provider adapter's stream returns normalized Agent stream events.
       const output = await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId) as never) as AsyncIterable<StreamEvent>
       for await (const value of output) events.push(value)
     }
@@ -3349,7 +3384,6 @@ cli_auth_credentials_store = "keyring"
     }, { turnId: "turn-1" })])
     const events: StreamEvent[] = []
     const read = async () => {
-      // SAFETY: The provider adapter stream returns normalized Agent events.
       const output = await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId, {
         input: { abortSignal: controller.signal, prompt: "hello" },
       }) as never) as AsyncIterable<StreamEvent>
@@ -3477,7 +3511,6 @@ cli_auth_credentials_store = "keyring"
       event("content.delta", threadId, { contentIndex: 1, delta: "\"merge\"}", streamKind: "assistant_text" }, { itemId: "answer", turnId: "turn-1" }),
       event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
     ])
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)).resolves.toMatchObject({ text: "{\"disposition\":\"merge\"}" })
   })
 
@@ -3497,10 +3530,8 @@ cli_auth_credentials_store = "keyring"
       event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
     ]
     runtime(threadId, events)
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)).resolves.toMatchObject({ text: "{\"disposition\":\"merge\"}" })
     runtime(threadId, events)
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const streamed = await collect(await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId) as never)) as StreamEvent[]
     expect(streamed.filter(value => value.type === "text-delta").map(value => value.phase)).toEqual(["commentary", "final", "commentary", "final"])
   })
@@ -3555,7 +3586,6 @@ cli_auth_credentials_store = "keyring"
     ])
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const events = await collect(await adapter.stream!(context(threadId, {
       tools: {
         repository_host_write: {
@@ -3745,7 +3775,6 @@ cli_auth_credentials_store = "keyring"
       event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
     ])
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const events = await collect(await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId) as never))
 
     expect(events.slice(0, 2)).toEqual([
@@ -3787,7 +3816,6 @@ cli_auth_credentials_store = "keyring"
       event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
     ])
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const events = await collect(await createProviderAgentAdapter({ provider: "claude-code" }).stream!(context(threadId) as never)) as Array<Record<string, unknown>>
 
     expect(events.slice(0, 2)).toEqual([
@@ -3831,7 +3859,6 @@ cli_auth_credentials_store = "keyring"
     const initialFingerprint = getAgentTelemetryConfiguration(runContext.context)?.value.fingerprint
     const adapter = createProviderAgentAdapter({ instructions: "System instructions", provider: "codex" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate({ ...runContext, runtime: { ...runContext.runtime, traceLog } } as never)
 
     expect(traceLog.entries().map(entry => entry.name)).toEqual([
@@ -3877,7 +3904,6 @@ cli_auth_credentials_store = "keyring"
       event("thread.token-usage.updated", threadId, { usage: partition }, { itemId: "response-1" }),
       event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
     ])
-    // SAFETY: This fixture constructs the provider invocation contract.
     const result = await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
     if (!isRuntimeRecord(result) || !isRuntimeRecord(result.usageRecord) || !Array.isArray(result.usageRecord.calls) || !result.usageRecord.calls.every(isRuntimeRecord) || !isRuntimeRecord(result.usageRecord.usage)) throw new Error("Expected provider usage record")
     expect(result.usageRecord?.calls).toHaveLength(earlierUnknown ? 2 : 1)
@@ -3928,7 +3954,6 @@ cli_auth_credentials_store = "keyring"
       event("thread.token-usage.updated", threadId, { usage: { inputTokens: 5, outputTokens: 2, totalProcessedTokens: 47 } }, laterIdentity ? { itemId: laterIdentity } : {}),
       event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
     ])
-    // SAFETY: This fixture constructs the provider invocation contract.
     const result = await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
     if (!isRuntimeRecord(result) || !isRuntimeRecord(result.usageRecord) || !Array.isArray(result.usageRecord.calls) || !result.usageRecord.calls.every(isRuntimeRecord) || !isRuntimeRecord(result.usageRecord.usage)) throw new Error("Expected provider usage record")
     expect(result.usageRecord?.calls?.[0]?.usage).toBeUndefined()
@@ -3946,7 +3971,6 @@ cli_auth_credentials_store = "keyring"
       event("thread.token-usage.updated", threadId, { usage: { inputTokens: 3, outputTokens: 1, totalProcessedTokens: 51 } }, { [identityKey]: "response-2" }),
       event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
     ])
-    // SAFETY: This fixture constructs the provider invocation contract.
     const result = await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
     if (!isRuntimeRecord(result) || !isRuntimeRecord(result.usageRecord) || !Array.isArray(result.usageRecord.calls) || !result.usageRecord.calls.every(isRuntimeRecord) || !isRuntimeRecord(result.usageRecord.usage)) throw new Error("Expected provider usage record")
     expect(result.usageRecord?.calls).toHaveLength(2)
@@ -3963,7 +3987,6 @@ cli_auth_credentials_store = "keyring"
       event("thread.token-usage.updated", threadId, { usage: corrected }, identity),
       event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
     ])
-    // SAFETY: This fixture constructs the provider invocation contract.
     const result = await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
     if (!isRuntimeRecord(result) || !isRuntimeRecord(result.usageRecord) || !Array.isArray(result.usageRecord.calls) || !result.usageRecord.calls.every(isRuntimeRecord) || !isRuntimeRecord(result.usageRecord.usage)) throw new Error("Expected provider usage record")
     expect(result.usageRecord?.calls).toHaveLength(1)
@@ -3981,7 +4004,6 @@ cli_auth_credentials_store = "keyring"
       event("thread.token-usage.updated", threadId, { usage: partition }),
       event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
     ])
-    // SAFETY: This fixture constructs the provider invocation contract.
     const result = await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
     if (!isRuntimeRecord(result) || !isRuntimeRecord(result.usageRecord) || !Array.isArray(result.usageRecord.calls) || !result.usageRecord.calls.every(isRuntimeRecord) || !isRuntimeRecord(result.usageRecord.usage)) throw new Error("Expected provider usage record")
     expect(result.usageRecord).toMatchObject({
@@ -4113,7 +4135,6 @@ cli_auth_credentials_store = "keyring"
     const traceLog = createTraceEventLog({ content: "content" })
     const runContext = context(threadId)
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(createProviderAgentAdapter({ provider: "codex" }).generate({
       ...runContext,
       runtime: { ...runContext.runtime, traceLog },
@@ -4138,7 +4159,6 @@ cli_auth_credentials_store = "keyring"
     const traceLog = createTraceEventLog({ content: "content" })
     const runContext = context(threadId)
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ provider: "codex" }).generate({
       ...runContext,
       runtime: { ...runContext.runtime, traceLog },
@@ -4171,9 +4191,7 @@ cli_auth_credentials_store = "keyring"
     ])
     const adapter = createProviderAgentAdapter({ model: "gpt-5.6-codex", provider: "codex" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(adapter.generate(context(threadId) as never)).resolves.toMatchObject({ text: "one" })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(adapter.generate(context(threadId, { input: { prompt: "continue" }, prompt: "continue" }) as never)).resolves.toMatchObject({ text: "two" })
 
     expect(first.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ input: "hello", threadId }))
@@ -4221,7 +4239,6 @@ cli_auth_credentials_store = "keyring"
     invocation.context.set(colocatedAgentSkillsContextKey, Reflect.get(agent, colocatedAgentSkillsSymbol))
     try {
       const adapter = createProviderAgentAdapter({ gateway: cliproxy({ url: "https://proxy.example", apiKey }), model, permissions: "allow-all", provider })
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await adapter.generate(invocation as never)
     }
     finally {
@@ -4282,7 +4299,6 @@ cli_auth_credentials_store = "keyring"
     const adapter = createProviderAgentAdapter({ model: "gpt-6-astra", provider: "codex" })
     const traceLog = createTraceEventLog({ content: "content" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId) as never)
     const secondContext = context(threadId, {
       messages: [
@@ -4292,7 +4308,6 @@ cli_auth_credentials_store = "keyring"
       ],
       prompt: "continue",
     })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const result = await adapter.generate({ ...secondContext, runtime: { ...secondContext.runtime, traceLog } } as never)
 
     expect(second.startSession).toHaveBeenCalledWith(expect.objectContaining({
@@ -4322,9 +4337,7 @@ cli_auth_credentials_store = "keyring"
     const fetchLaterHistoricalImage = vi.fn(async () => new Uint8Array([4, 5, 6]))
     const adapter = createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId) as never)
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId, {
       messages: [
         { parts: [{ text: "hello", type: "text" }, { fetchData: fetchHistoricalImage, mediaType: "image/png", name: "diagram.png", type: "image" }], role: "user" },
@@ -4351,7 +4364,6 @@ cli_auth_credentials_store = "keyring"
         expect.objectContaining({ mimeType: "image/jpeg", name: "second.jpg", sizeBytes: 3 }),
       ],
     }))
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await rm(second.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
@@ -4367,14 +4379,11 @@ cli_auth_credentials_store = "keyring"
     const recovered = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
     const adapter = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId) as never)
     const sessionStore = lastProviderSessionStore()
     expect(await sessionStore.get(threadId)).toBe("successful-cursor")
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(adapter.generate(context(threadId) as never)).rejects.toThrow("provider failed")
     expect(await sessionStore.get(threadId)).toBeUndefined()
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId) as never)
 
     expect(recovered.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
@@ -4391,20 +4400,17 @@ cli_auth_credentials_store = "keyring"
     const recovered = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
     const adapter = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId) as never)
     const durableStore = await lastDurableProviderSessionStore()
     durableStore.delete
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error("durable deletion failed"))
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(adapter.generate(context(threadId) as never)).rejects.toThrow("provider failed")
     const restartedStore = await createSqliteProviderRuntimeSessionStore(resolve(path))
     expect(await restartedStore.get(persistedThreadId)).toEqual({ __vitehubProviderSessionCursor: "invalidated" })
     vi.resetModules()
     const { createProviderAgentAdapter: createRestartedProviderAgentAdapter } = await import("../src/provider-agent.ts")
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createRestartedProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(context(threadId) as never)
 
     expect(await restartedStore.get(persistedThreadId)).toBeUndefined()
@@ -4423,11 +4429,8 @@ cli_auth_credentials_store = "keyring"
       return value
     }
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(sessionContext("a") as never)
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(sessionContext("b") as never)
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(sessionContext("a") as never)
 
     expect(first.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
@@ -4441,9 +4444,7 @@ cli_auth_credentials_store = "keyring"
     const second = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId, { invoker: { id: "shared", kind: "user" } }) as never)
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId, { invoker: { id: "shared", kind: "service" } }) as never)
 
     expect(first.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
@@ -4460,10 +4461,8 @@ cli_auth_credentials_store = "keyring"
     const second = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const firstResult = adapter.generate(context(threadId) as never)
     await vi.waitFor(() => expect(first.sendTurn).toHaveBeenCalledOnce())
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const secondResult = adapter.generate(context(threadId) as never)
     await new Promise(resolve => setTimeout(resolve, 25))
     expect(second.startSession).not.toHaveBeenCalled()
@@ -4480,12 +4479,10 @@ cli_auth_credentials_store = "keyring"
       beforeEvent: () => new Promise<void>(resolve => releaseFirst = resolve),
     })
     const adapter = createProviderAgentAdapter({ provider: "codex" })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const firstResult = adapter.generate(context(threadId) as never)
     await vi.waitFor(() => expect(first.sendTurn).toHaveBeenCalledOnce())
     const runtimeCount = createProviderRuntime.mock.calls.length
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(adapter.generate(context(threadId, { input: { prompt: "queued", timeout: 10 } }) as never)).rejects.toThrow()
     expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCount)
     releaseFirst()
@@ -4498,7 +4495,6 @@ cli_auth_credentials_store = "keyring"
     const fetchData = vi.fn(async () => new Uint8Array())
     const adapter = createProviderAgentAdapter({ execution: { attachments: { maxBytes: 10 } }, provider: "codex" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(adapter.generate(context(threadId, {
       messages: [{ parts: [{ text: "inspect", type: "text" }, { fetchData, mediaType: "image/png", size: 11, type: "image" }], role: "user" }],
     }) as never)).rejects.toThrow("exceeds maxBytes")
@@ -4512,7 +4508,6 @@ cli_auth_credentials_store = "keyring"
     const fetchData = vi.fn(async () => new Uint8Array([1, 2, 3]))
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId, {
       messages: [{ parts: [{ text: "inspect", type: "text" }, { fetchData, mediaType: "image/png", type: "image", url: "https://assets.example/image.png" }], role: "user" }],
     }) as never)
@@ -4521,7 +4516,6 @@ cli_auth_credentials_store = "keyring"
     expect(provider.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
       attachments: [expect.objectContaining({ mimeType: "image/png", sizeBytes: 3, type: "image" })],
     }))
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
@@ -4534,7 +4528,6 @@ cli_auth_credentials_store = "keyring"
     const fetchCurrent = vi.fn(async () => new Uint8Array([4, 5]))
     const adapter = createProviderAgentAdapter({ execution: { attachments: { maxBytes: 6 } }, provider: "codex" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId, {
       messages: [
         { id: "m-1", parts: [{ text: "please show m3 here", type: "text" }, { fetchData: fetchScreenshot, mediaType: "image/png", name: "screenshot.png", type: "image", url: "https://graph.example/hostedContents/1/$value" }], role: "user" },
@@ -4554,7 +4547,6 @@ cli_auth_credentials_store = "keyring"
         expect.objectContaining({ name: "current.png", sizeBytes: 2 }),
       ],
     }))
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
@@ -4565,7 +4557,6 @@ cli_auth_credentials_store = "keyring"
     const traceLog = createTraceEventLog({ content: "content" })
     const base = context(threadId)
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate({
       ...base,
       messages: [
@@ -4615,7 +4606,6 @@ cli_auth_credentials_store = "keyring"
     expect(provider.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
       attachments: [expect.objectContaining({ name: "screenshot.png" }), expect.objectContaining({ name: "current.png" })],
     }))
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await rm(directory as string, { force: true, recursive: true })
   })
 
@@ -4645,6 +4635,58 @@ cli_auth_credentials_store = "keyring"
     await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
+  it.each(["claude-code", "codex"] as const)("sends a Teams image declared as image/* with the type its bytes name on %s", async (driver) => {
+    const threadId = `thread-image-wildcard-${driver}`
+    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const adapter = createProviderAgentAdapter({ provider: driver })
+    const traceLog = createTraceEventLog({ content: "content" })
+    const base = context(threadId)
+    const png = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0])
+    const jpeg = new Uint8Array([0xFF, 0xD8, 0xFF, 0xE0])
+
+    await adapter.generate({
+      ...base,
+      messages: [
+        { id: "m-1", parts: [{ fetchData: async () => jpeg, id: "attachment-1", mediaType: "image/*", name: "earlier", type: "image" }], role: "user" },
+        { id: "m-2", parts: [{ text: "what is this?", type: "text" }, { data: png, id: "attachment-1", mediaType: "image/*", name: "pasted", type: "image" }], role: "user" },
+      ],
+      runtime: { ...base.runtime, run: { messageId: "m-2", runId: `run-${threadId}`, threadId }, traceLog },
+    } as never)
+
+    expect(traceLog.entries().find(entry => entry.name === "agent.input.attachments")?.attributes).toMatchObject({
+      "input.attachments.sent": [
+        { bytes: 4, mediaType: "image/jpeg", messageId: "m-1", name: "earlier", origin: "history", partId: "attachment-1" },
+        { bytes: 9, mediaType: "image/png", messageId: "m-2", name: "pasted", origin: "current", partId: "attachment-1" },
+      ],
+      "input.attachments.skipped": [],
+    })
+    expect(provider.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
+      attachments: [expect.objectContaining({ mimeType: "image/jpeg", name: "earlier" }), expect.objectContaining({ mimeType: "image/png", name: "pasted" })],
+    }))
+    await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
+  })
+
+  it("leaves out a current image that Claude Code cannot read instead of failing the turn", async () => {
+    const threadId = "thread-image-unreadable-claude"
+    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const adapter = createProviderAgentAdapter({ provider: "claude-code" })
+    const traceLog = createTraceEventLog({ content: "content" })
+    const base = context(threadId)
+
+    await adapter.generate({
+      ...base,
+      messages: [{ id: "m-1", parts: [{ text: "what is this?", type: "text" }, { data: new Uint8Array([1, 2]), id: "attachment-1", mediaType: "image/*", name: "unknown", type: "image" }], role: "user" }],
+      runtime: { ...base.runtime, run: { messageId: "m-1", runId: `run-${threadId}`, threadId }, traceLog },
+    } as never)
+
+    expect(traceLog.entries().find(entry => entry.name === "agent.input.attachments")?.attributes).toMatchObject({
+      "input.attachments.sent": [],
+      "input.attachments.skipped": [{ bytes: 2, mediaType: "image/*", messageId: "m-1", name: "unknown", origin: "current", partId: "attachment-1", reason: "not-inline" }],
+    })
+    expect(provider.sendTurn).toHaveBeenCalledWith(expect.not.objectContaining({ attachments: expect.anything() }))
+    await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
+  })
+
   it("records an image type that the provider runtime does not send as image input", async () => {
     const threadId = "thread-attachment-report-heic"
     const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
@@ -4652,7 +4694,6 @@ cli_auth_credentials_store = "keyring"
     const traceLog = createTraceEventLog({ content: "content" })
     const base = context(threadId)
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate({
       ...base,
       messages: [{ id: "m-1", parts: [{ text: "what is this?", type: "text" }, { data: new Uint8Array([1, 2]), id: "attachment-1", mediaType: "image/heic", name: "photo.heic", type: "image" }], role: "user" }],
@@ -4665,7 +4706,6 @@ cli_auth_credentials_store = "keyring"
     })
     // The provider still gets the file, so the model can read it from the saved path.
     expect(provider.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ attachments: [expect.objectContaining({ mimeType: "image/heic", name: "photo.heic" })] }))
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
@@ -4676,7 +4716,6 @@ cli_auth_credentials_store = "keyring"
     const traceLog = createTraceEventLog({ content: "content" })
     const base = context(threadId)
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(adapter.generate({
       ...base,
       messages: [{ id: "m-1", parts: [{ text: "what is this?", type: "text" }, { data: new Uint8Array([1, 2]), id: "attachment-1", mediaType: "image/png", name: "screen.png", type: "image" }], role: "user" }],
@@ -4684,7 +4723,6 @@ cli_auth_credentials_store = "keyring"
     } as never)).rejects.toThrow("turn rejected")
 
     expect(traceLog.entries().filter(entry => entry.name === "agent.input.attachments")).toEqual([])
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
@@ -4704,7 +4742,6 @@ cli_auth_credentials_store = "keyring"
     const controller = new AbortController()
     const base = context(threadId)
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const result = adapter.generate({
       ...base,
       input: { ...base.input, abortSignal: controller.signal },
@@ -4716,7 +4753,6 @@ cli_auth_credentials_store = "keyring"
 
     await expect(result).rejects.toBe("cancelled")
     expect(provider.interruptTurn).toHaveBeenCalledWith(threadId, "turn-1")
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
@@ -4727,9 +4763,7 @@ cli_auth_credentials_store = "keyring"
     const fetchEarlier = vi.fn(async () => new Uint8Array([1]))
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId) as never)
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId, {
       messages: [
         { parts: [{ fetchData: fetchEarlier, mediaType: "image/png", name: "earlier.png", type: "image" }], role: "user" },
@@ -4753,9 +4787,7 @@ cli_auth_credentials_store = "keyring"
     const fetchQueued = vi.fn(async () => new Uint8Array([1, 2]))
     const adapter = createProviderAgentAdapter({ execution: { attachments: { maxBytes: 3 } }, provider })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId) as never)
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId, {
       messages: [
         { id: "old", parts: [{ fetchData: fetchEarlier, mediaType: "image/png", name: "earlier.png", type: "image" }], role: "user" },
@@ -4775,7 +4807,6 @@ cli_auth_credentials_store = "keyring"
       ],
       input: "<message role=\"user\">\ninspect this screenshot\n</message>\n<message role=\"user\">\ncompare it with this one\n</message>",
     }))
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await rm(second.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
@@ -4784,7 +4815,6 @@ cli_auth_credentials_store = "keyring"
     runtime(threadId, [])
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(adapter.generate(context(threadId, {
       messages: [{ parts: [{ text: "inspect", type: "text" }, { mediaType: "image/png", type: "image", url: "https://assets.example/image.png" }], role: "user" }],
     }) as never)).rejects.toThrow("application-owned fetchData() resolution")
@@ -4795,7 +4825,6 @@ cli_auth_credentials_store = "keyring"
     const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId, {
       input: {},
       messages: [{ parts: [{ data: new Uint8Array([1]), mediaType: "image/png", type: "image" }], role: "user" }],
@@ -4803,7 +4832,6 @@ cli_auth_credentials_store = "keyring"
     }) as never)
 
     expect(provider.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ input: "Inspect the attached image." }))
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
@@ -4812,7 +4840,6 @@ cli_auth_credentials_store = "keyring"
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], { turnResumeCursor: "resume-input" })
     const resumed = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
     const adapter = createProviderAgentAdapter({ provider: "claude-code" })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId) as never)
     const messages = [{
       parts: [
@@ -4825,7 +4852,6 @@ cli_auth_credentials_store = "keyring"
       role: "user",
     }]
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId, { input: { prompt: "continue" }, messages, prompt: "continue" }) as never)
 
     expect(resumed.respondToRequest).not.toHaveBeenCalled()
@@ -4862,7 +4888,6 @@ cli_auth_credentials_store = "keyring"
     const invocationId = `run-${threadId}`
     const liveContext = context(threadId)
     liveContext.runtime = withAgentInvocationResponseOwner(liveContext.runtime, invocationId)
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const result = collect(await adapter.stream!(liveContext as never))
 
     await vi.waitFor(() => expect(agentInvocationInputSupport(invocationId)).toEqual({ respond: true, steer: true }))
@@ -4908,7 +4933,6 @@ cli_auth_credentials_store = "keyring"
     const invocationId = `run-${threadId}`
     const runContext = context(threadId)
     runContext.runtime = withAgentInvocationResponseOwner(runContext.runtime, invocationId)
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const result = collect(await createProviderAgentAdapter({ provider: "codex" }).stream!(runContext as never))
     await vi.waitFor(() => expect(agentInvocationInputSupport(invocationId)).toEqual({ respond: true, steer: true }))
     return { end: async () => { finish(); return await result }, invocationId, provider }
@@ -5021,7 +5045,6 @@ cli_auth_credentials_store = "keyring"
       input: { abortSignal: controller.signal, prompt: "hello" },
     })
     primaryContext.runtime = withAgentInvocationResponseOwner(primaryContext.runtime, invocationId)
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const primaryResult = adapter.generate(primaryContext as never)
 
     await vi.waitFor(() => expect(agentInvocationInputSupport(invocationId)).toEqual({ respond: true, steer: true }))
@@ -5029,7 +5052,6 @@ cli_auth_credentials_store = "keyring"
     runtime(auxiliaryThreadId, [event("turn.completed", auxiliaryThreadId, { state: "completed" }, { turnId: "turn-1" })])
     const auxiliaryContext = context(auxiliaryThreadId)
     auxiliaryContext.runtime.run.runId = invocationId
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(markAuxiliaryMessageChannelInstructionContext(auxiliaryContext) as never)
 
     expect(agentInvocationInputSupport(invocationId)).toEqual({ respond: true, steer: true })
@@ -5047,7 +5069,6 @@ cli_auth_credentials_store = "keyring"
     ])
     const auxiliaryContext = markAuxiliaryMessageChannelInstructionContext(context(threadId))
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ provider: "codex" }).generate(auxiliaryContext as never)
 
     expect(provider.respondToRequest).toHaveBeenCalledWith(threadId, "approval-1", "decline")
@@ -5062,7 +5083,6 @@ cli_auth_credentials_store = "keyring"
     ])
     const directContext = context(threadId)
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ provider: "codex" }).generate(directContext as never)
 
     expect(provider.respondToRequest).toHaveBeenCalledWith(threadId, "approval-1", "decline")
@@ -5093,7 +5113,6 @@ cli_auth_credentials_store = "keyring"
     })
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(adapter.generate(context("thread-tools", {
       tools: {
         search: {
@@ -5155,7 +5174,6 @@ cli_auth_credentials_store = "keyring"
       },
     })
 
-    // SAFETY: This fixture supplies the runtime context exercised by the provider adapter.
     await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId, {
       tools: { search: { execute, inputSchema, name: "search" } },
     }) as never)
@@ -5193,7 +5211,6 @@ cli_auth_credentials_store = "keyring"
       },
     })
     const adapter = createProviderAgentAdapter({ provider })
-    // SAFETY: This fixture supplies the runtime context exercised by the provider adapter.
     await adapter.generate(context("thread-diagnostic", {
       tools: {
         search: {
@@ -5207,7 +5224,6 @@ cli_auth_credentials_store = "keyring"
 
   it("publishes Capability approval requests raised through MCP", async () => {
     let toolCall!: Promise<unknown>
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const policy = vi.fn(() => "require-approval" as const)
     runtime("thread-tool-approval", [event("turn.completed", "thread-tool-approval", { state: "completed" }, { turnId: "turn-1" })], {
       async onSendTurn(mcp) {
@@ -5233,7 +5249,6 @@ cli_auth_credentials_store = "keyring"
     const invocationId = "run-thread-tool-approval"
     const approvalContext = context("thread-tool-approval", { tools })
     approvalContext.runtime = withAgentInvocationResponseOwner(approvalContext.runtime, invocationId)
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const output = createProviderAgentAdapter({ provider: "codex" }).stream!(approvalContext as never) as AsyncIterable<unknown>
     const stream = output[Symbol.asyncIterator]()
     const approval = await stream.next()
@@ -5242,7 +5257,6 @@ cli_auth_credentials_store = "keyring"
       name: "email_send",
       type: "approval-request",
     }))
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const approvalId = (approval.value as { id: string }).id
     await expect(Promise.all([
       sendAgentInvocationInput(invocationId, {
@@ -5277,7 +5291,6 @@ cli_auth_credentials_store = "keyring"
       },
     })
 
-    // SAFETY: This fixture models an untrusted schema-like object with an inherited marker.
     await expect(createProviderAgentAdapter({ provider: "codex" }).generate(context("thread-tool-inherited-schema", {
       tools: {
         lookup: { execute, inputSchema: inheritedSchema as never, name: "lookup" },
@@ -5316,13 +5329,11 @@ cli_auth_credentials_store = "keyring"
     const invocationId = "run-thread-approved-diagnostic"
     const approvalContext = context("thread-approved-diagnostic", { tools })
     approvalContext.runtime = withAgentInvocationResponseOwner(approvalContext.runtime, invocationId)
-    // SAFETY: This fixture supplies the runtime context exercised by the provider adapter.
     const output = createProviderAgentAdapter({ provider }).stream!(approvalContext as never) as AsyncIterable<unknown>
     const stream = output[Symbol.asyncIterator]()
     const approval = await stream.next()
     expect(approval.value).toMatchObject({ name: "email_send", type: "approval-request" })
     expect(execute).not.toHaveBeenCalled()
-    // SAFETY: The preceding assertion checks the emitted approval request.
     const approvalId = (approval.value as { id: string }).id
     await expect(sendAgentInvocationInput(invocationId, {
       messages: [{ id: "approval", parts: [{ approved: true, id: approvalId, type: "approval-decision" }], role: "user" }],
@@ -5343,7 +5354,6 @@ cli_auth_credentials_store = "keyring"
     let toolCall!: Promise<unknown>
     const controller = new AbortController()
     const execute = vi.fn(async () => undefined)
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const policy = vi.fn(() => "require-approval" as const)
     const provider = runtime("thread-tool-cancel", [event("turn.completed", "thread-tool-cancel", { state: "completed" }, { turnId: "turn-1" })], {
       async onSendTurn(mcp) {
@@ -5360,14 +5370,12 @@ cli_auth_credentials_store = "keyring"
       },
     })
     const tools = applyAgentToolPolicies({ email_send: { execute, name: "email_send", policy } })!
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const output = createProviderAgentAdapter({ provider: "codex" }).stream!(context("thread-tool-cancel", { tools }) as never) as AsyncIterable<unknown>
     const stream = output[Symbol.asyncIterator]()
     const approval = await stream.next()
 
     await expect(stream.next()).resolves.toMatchObject({ value: { type: "finish" } })
     await expect(sendAgentInvocationInput("run-thread-tool-cancel", {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       messages: [{ id: "approval", parts: [{ approved: true, id: (approval.value as { id: string }).id, type: "approval-decision" }], role: "user" }],
     }, { mode: "respond" })).resolves.not.toBe("accepted")
     expect(execute).not.toHaveBeenCalled()
@@ -5410,7 +5418,6 @@ cli_auth_credentials_store = "keyring"
               return { value }
             },
             vendor: "vitehub-test",
-            // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
             version: 1 as const,
           },
         },
@@ -5418,7 +5425,6 @@ cli_auth_credentials_store = "keyring"
       },
     }
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(createProviderAgentAdapter({ provider: "codex" }).generate(context("thread-tool-validation-cancel", { tools }) as never)).resolves.toBeDefined()
     expect(execute).not.toHaveBeenCalled()
   })
@@ -5430,7 +5436,6 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-session-exited"
     runtime(threadId, [event("session.exited", threadId, payload)])
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never))
       .rejects.toThrow(/session exited before the turn completed/)
   })
@@ -5832,7 +5837,7 @@ cli_auth_credentials_store = "keyring"
       async onSendTurn() {
         const controller = new AbortController()
         const startedAt = performance.now()
-        const execution = host!.exec(process.execPath, ["-e", "const{spawn}=require('node:child_process');spawn(process.execPath,['-e',\"process.on('SIGTERM',()=>{});setInterval(()=>{},1000)\"],{stdio:'ignore'});process.on('SIGTERM',()=>process.exit(0));setInterval(()=>{},1000)"], { signal: controller.signal })
+        const execution = host!.exec(process.execPath, ["-e", `const{spawn}=require('node:child_process');spawn(process.execPath,['-e',"process.on('SIGTERM',()=>{});${exitAfterMinute}setInterval(()=>{},1000)"],{stdio:'ignore'});process.on('SIGTERM',()=>process.exit(0));${exitAfterMinute}setInterval(()=>{},1000)`], { signal: controller.signal })
         setTimeout(() => controller.abort(), 50)
         await expect(execution).rejects.toMatchObject({ name: "AbortError" })
         expect(performance.now() - startedAt).toBeGreaterThanOrEqual(250)
@@ -5855,7 +5860,6 @@ cli_auth_credentials_store = "keyring"
       tools: {},
     }
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId, {
       workspace,
       workspaceDefinition: { mode: "write", name: "docs" },
@@ -5867,7 +5871,7 @@ cli_auth_credentials_store = "keyring"
 
   it("reaps Workspace process groups after successful commands", async () => {
     const heartbeatFile = `/tmp/vitehub-provider-success-descendant-${crypto.randomUUID()}`
-    const descendant = `const fs=require('node:fs');const file=${JSON.stringify(heartbeatFile)};process.on('SIGTERM',()=>{});setInterval(()=>fs.writeFileSync(file,String(Date.now())),20)`
+    const descendant = `const fs=require('node:fs');const file=${JSON.stringify(heartbeatFile)};process.on('SIGTERM',()=>{});${exitAfterMinute}setInterval(()=>fs.writeFileSync(file,String(Date.now())),20)`
     const command = `const{spawn}=require('node:child_process');const{existsSync}=require('node:fs');spawn(process.execPath,['-e',${JSON.stringify(descendant)}],{stdio:['ignore','inherit','inherit']}).unref();const wait=()=>existsSync(${JSON.stringify(heartbeatFile)})?process.exit(0):setTimeout(wait,5);wait()`
 
     await expect(localWorkspaceHost().exec(process.execPath, ["-e", command])).resolves.toMatchObject({ code: 0 })
@@ -5955,7 +5959,7 @@ cli_auth_credentials_store = "keyring"
       import { setTimeout as delay } from 'node:timers/promises'
       import { localWorkspaceHost } from './src/provider-agent.ts'
       const controller = new AbortController()
-      localWorkspaceHost().exec(process.execPath, ['-e', "const{spawn}=require('node:child_process');spawn(process.execPath,['-e',\\"const{writeFileSync}=require('node:fs');process.on('SIGTERM',()=>{});setInterval(()=>writeFileSync(process.argv[1],String(Date.now())),20)\\",process.argv[1]],{stdio:'ignore'});process.on('SIGTERM',()=>process.exit(0));setInterval(()=>{},1000)", process.env.HEARTBEAT_FILE], { signal: controller.signal })
+      localWorkspaceHost().exec(process.execPath, ['-e', "const{spawn}=require('node:child_process');spawn(process.execPath,['-e',\\"const{writeFileSync}=require('node:fs');process.on('SIGTERM',()=>{});${exitAfterMinute}setInterval(()=>writeFileSync(process.argv[1],String(Date.now())),20)\\",process.argv[1]],{stdio:'ignore'});process.on('SIGTERM',()=>process.exit(0));${exitAfterMinute}setInterval(()=>{},1000)", process.env.HEARTBEAT_FILE], { signal: controller.signal })
         .then(() => { throw new Error('expected abort') }, async () => {
           const stoppedAt = readFileSync(process.env.HEARTBEAT_FILE, 'utf8')
           await delay(100)
@@ -5987,7 +5991,6 @@ cli_auth_credentials_store = "keyring"
       provider: "codex",
     })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(adapter.generate(context("thread-instruction-timeout", {
       input: { prompt: "hello", timeout: 20 },
     }) as never)).rejects.toThrow()
@@ -6032,7 +6035,6 @@ cli_auth_credentials_store = "keyring"
       runtime: { name: "vite" },
     })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ provider: "claude-code" }).generate(runContext as never)
 
     const [instructions] = getAgentTelemetryConfiguration(runContext.context)?.value.instructions || []
@@ -6092,7 +6094,6 @@ cli_auth_credentials_store = "keyring"
         }),
         tools: {},
       }
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await createProviderAgentAdapter({ provider }).generate(context(threadId, {
         workspace,
         workspaceDefinition: { mode: "write", name: "docs", sources: { docs: github({ repo: "vite-hub/vitehub" }) } },
@@ -6118,7 +6119,6 @@ cli_auth_credentials_store = "keyring"
           invocations.push({ agents: await readFile(join(root, "AGENTS.md"), "utf8"), launchArgs: String(options?.settings?.launchArgs), root })
         },
       })
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await createProviderAgentAdapter({ instructions: "Repair one \"PR\" with `git` and $HOME.\nThen stop.", provider: "codex" }).generate(context(threadId) as never)
     }
     const [first, second] = invocations
@@ -6147,7 +6147,6 @@ cli_auth_credentials_store = "keyring"
     const child = defineAgent({ extends: base, driver: { instructions: { extend: inherited => `${inherited}\n\nChild rules.` } } })
     const invocation = context(threadId)
     invocation.context.set("customInstructions", "in English.")
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ instructions: child.__vitehubWorkspaceAgentOptions.driver.instructions, provider }).generate(invocation as never)
     const expected = "Base rules.\n\nAnswer in English.\n\nChild rules."
     if (provider === "codex") expect(launchedCodexDeveloperInstructions()).toBe(expected)
@@ -6166,7 +6165,6 @@ cli_auth_credentials_store = "keyring"
       { parts: [{ text: "continue", type: "text" }], role: "user" },
     ]
     const generate = () => createProviderAgentAdapter({ instructions: () => instructions, provider: "codex", sessionStorePath: path })
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       .generate(context(threadId, { messages, prompt: "continue" }) as never)
 
     turn("cursor-1")
@@ -6174,6 +6172,7 @@ cli_auth_credentials_store = "keyring"
     const durableStore = await lastDurableProviderSessionStore()
     expect(await durableStore.get(persistedThreadId)).toEqual({
       __vitehubProviderSessionCursor: "ready",
+      provider: "codex",
       instructions: createHash("sha256").update("first instructions").digest("hex"),
       value: "cursor-1",
     })
@@ -6203,7 +6202,6 @@ cli_auth_credentials_store = "keyring"
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
       async onStartSession() { agents = await readFile(join(String(createProviderRuntime.mock.lastCall?.[0].cwd), "AGENTS.md"), "utf8") },
     })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ env: { T3CODE_CODEX_LAUNCH_ARGS: "--enable example" }, instructions: "override instructions", provider: "codex" }).generate(context(threadId) as never)
     expect(agents).toBe("override instructions")
     expect(String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs)).not.toContain("developer_instructions")
@@ -6242,7 +6240,6 @@ cli_auth_credentials_store = "keyring"
       tools: {},
     }
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ provider: "claude-code" }).generate(context(threadId, {
       workspace,
       workspaceDefinition: { mode: "write", name: "docs" },
@@ -6260,7 +6257,6 @@ cli_auth_credentials_store = "keyring"
     "'--append-system-prompt-file' caller.md",
   ])("rejects conflicting Claude prompt files before provider startup: %s", async (launchArgs) => {
     const callsBefore = createProviderRuntime.mock.calls.length
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(createProviderAgentAdapter({
       instructions: "Follow @./README.md literally.",
       provider: "claude-code",
@@ -6305,7 +6301,6 @@ cli_auth_credentials_store = "keyring"
       }),
       tools: {},
     }
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const result = createProviderAgentAdapter({ instructions, provider: "claude-code", providerSettings: { launchArgs: "--verbose" } }).generate(context(threadId, {
       workspace,
       workspaceDefinition: { mode: "write", name: "docs" },
@@ -6319,7 +6314,6 @@ cli_auth_credentials_store = "keyring"
   it("reports runtime-wide provider errors without a thread association", async () => {
     runtime("thread-global-error", [{ payload: { message: "runtime failed" }, type: "runtime.error" }])
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(createProviderAgentAdapter({ provider: "codex" }).generate(context("thread-global-error") as never))
       .rejects.toThrow("runtime failed")
   })
@@ -6351,7 +6345,6 @@ cli_auth_credentials_store = "keyring"
       tools: {},
     }
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ instructions: "generated instructions", provider: "claude-code" }).generate(context(threadId, {
       workspace,
       workspaceDefinition: { mode: "write", name: "docs" },
@@ -6383,7 +6376,6 @@ cli_auth_credentials_store = "keyring"
       tools: {},
     }
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ instructions: "generated instructions", provider: "codex" }).generate(context(threadId, {
       workspace,
       workspaceDefinition: { mode: "write", name: "docs" },
@@ -6457,7 +6449,6 @@ cli_auth_credentials_store = "keyring"
       return { command: process.execPath }
     })
     try {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await createProviderAgentAdapter({ cwd: resolveCwd, launch, provider: "codex" }).generate(context(threadId, {
         workspace,
         workspaceAutoCommit: true,
@@ -6466,7 +6457,6 @@ cli_auth_credentials_store = "keyring"
       }) as never)
 
       expect(resolveCwd).toHaveBeenCalledOnce()
-      // SAFETY: The mocked provider runtime receives the provider root as cwd.
       expect((createProviderRuntime.mock.lastCall![0] as { cwd: string }).cwd).toBe(cwd)
       expect(launchCwd).toBe(cwd)
       expect(materializeSources).toHaveBeenCalledOnce()
@@ -6507,7 +6497,6 @@ cli_auth_credentials_store = "keyring"
       },
     })
     try {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await createProviderAgentAdapter({ cwd, instructions: "generated invocation instructions", provider: "codex" }).generate(context(threadId) as never)
       expect(await readFile(join(cwd, "AGENTS.md"), "utf8")).toBe("native instructions")
       expect(git("ls-files", "-v", "--", "AGENTS.md")).toBe(originalFlags)
@@ -6522,7 +6511,6 @@ cli_auth_credentials_store = "keyring"
   it("rejects a driver.cwd that is not an existing directory before the provider starts", async () => {
     const missing = join(tmpdir(), `vitehub-cwd-missing-${crypto.randomUUID()}`)
     const calls = createProviderRuntime.mock.calls.length
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(createProviderAgentAdapter({ cwd: missing, provider: "codex" }).generate(context("thread-provider-cwd-missing") as never))
       .rejects.toMatchObject({ code: "AGENT_R0938" })
     expect(createProviderRuntime.mock.calls.length).toBe(calls)
@@ -6534,9 +6522,7 @@ cli_auth_credentials_store = "keyring"
     const cwd = await mkdtemp(join(tmpdir(), "vitehub-cwd-test-"))
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
     try {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await createProviderAgentAdapter({ cwd, provider: "codex" }).generate(markAuxiliaryMessageChannelInstructionContext(context(threadId)) as never)
-      // SAFETY: The mocked provider runtime receives the provider root as cwd.
       const root = (createProviderRuntime.mock.lastCall![0] as { cwd: string }).cwd
       expect(root).not.toBe(cwd)
       expect(root).toContain("vitehub-provider-")
@@ -6567,7 +6553,6 @@ cli_auth_credentials_store = "keyring"
     }
     const workspace = { fs: {}, startSession: vi.fn(async () => session), tools: {} }
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId, {
       workspace,
       workspaceAutoCommit: false,
@@ -6601,7 +6586,6 @@ cli_auth_credentials_store = "keyring"
     const workspace = { fs: {}, materializeSources, startSession: vi.fn(async () => session), tools: {} }
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId, {
       workspace,
       workspaceAutoCommit: true,
@@ -6743,9 +6727,7 @@ cli_auth_credentials_store = "keyring"
         },
       },
     })
-    // SAFETY: This fixture supplies the invocation context store expected by the helper.
     grantWorkspaceAccessScope(runContext.context as never, { all: false, paths: selectedPaths, role: "viewer", scope: "docs", sources: [] })
-    // SAFETY: This fixture supplies the complete provider generation context.
     await createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)
 
     expect(workspace.materializeSources).toHaveBeenCalledTimes(selectedPaths.length)
@@ -6780,10 +6762,8 @@ cli_auth_credentials_store = "keyring"
       workspaceDefinition: { name: "docs" },
       workspaceMaterializationPaths: ["docs/a.md", "docs/b.md"],
     })
-    // SAFETY: This test fixture supplies the invocation context store expected by the helper.
     grantWorkspaceAccessScope(runContext.context as never, { all: false, paths: ["docs/a.md", "docs/b.md"], role: "viewer", scope: "docs", sources: [] })
 
-    // SAFETY: This test fixture supplies the complete provider generation context.
     const generation = createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)
     await vi.waitFor(() => expect(materializeSources).toHaveBeenCalledTimes(2))
     abort.abort(new DOMException("Canceled", "AbortError"))
@@ -6807,11 +6787,9 @@ cli_auth_credentials_store = "keyring"
     const materializeSources = vi.fn(async (_options: { path: string }) => ({ bytes: 0, directories: 0, durationMs: 0, files: 0, path: "", sources: [] }))
     const workspace = { fs: {}, materializeSources, startSession: vi.fn(async (_options: { paths?: readonly string[] }) => session), tools: {} }
     const runContext = context(threadId, { workspace, workspaceDefinition: { name: "docs" } })
-    // SAFETY: This test fixture supplies the invocation context store expected by the helper.
     grantWorkspaceAccessScope(runContext.context as never, { all: false, paths: ["docs/a.md"], role: "viewer", scope: "docs", sources: [] })
     runContext.context.set("access", { workspaceScope: { all: true, paths: ["docs/a.md", "secrets/key.md"], role: "admin", scope: "all", sources: [] } })
 
-    // SAFETY: This test fixture supplies the complete provider generation context.
     await createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)
 
     expect(materializeSources.mock.calls.map(([options]) => options.path)).toEqual(["docs/a.md"])
@@ -6849,7 +6827,6 @@ cli_auth_credentials_store = "keyring"
       return session
     }), tools: {} }
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId, {
       workspace,
       workspaceDefinition: { name: "docs", sources: { engine: github({ repo: "owner/engine" }) } },
@@ -6908,7 +6885,6 @@ cli_auth_credentials_store = "keyring"
       await writeFile(join(agentRoot, "skills/review/references/checklist.md"), "- tests\n")
       runContext.context.set("agent.colocatedSkills", decodeColocatedAgentSkills(readColocatedAgentSkills(join(agentRoot, "agent.ts"))))
 
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await createProviderAgentAdapter({ provider }).generate(runContext as never)
     } finally {
       await rm(agentRoot, { force: true, recursive: true })
@@ -6929,7 +6905,6 @@ cli_auth_credentials_store = "keyring"
       review: { content: "# Review\n", workspacePath: "skills/review/SKILL.md" },
     })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)).rejects.toMatchObject({ code: "INTERNAL_INVARIANT_FAILED", message: expect.stringContaining("colocated Skill under .agents/skills/<name>") })
     expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCount)
   })
@@ -6978,7 +6953,6 @@ cli_auth_credentials_store = "keyring"
       review: { content: "# Colocated Skill\n", workspacePath: skillPath },
     })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)
 
     expect(session.diff).toHaveBeenCalledOnce()
@@ -7050,7 +7024,6 @@ cli_auth_credentials_store = "keyring"
       tools: {},
     }
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await createProviderAgentAdapter({ provider }).generate(context(threadId, {
       workspace,
       workspaceAutoCommit: true,
@@ -7090,7 +7063,6 @@ cli_auth_credentials_store = "keyring"
     }
 
     try {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await createProviderAgentAdapter({ provider: "claude-code" }).generate(context(threadId, { workspace }) as never)
       await expect(readdir(external)).resolves.toEqual(["skills"])
       await expect(readdir(`${external}/skills`)).resolves.toEqual(["escaped"])
@@ -7129,7 +7101,6 @@ cli_auth_credentials_store = "keyring"
     })
 
     try {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)
       await expect(readdir(external)).resolves.toEqual([])
       expect(session.close).toHaveBeenCalledOnce()
@@ -7174,14 +7145,11 @@ cli_auth_credentials_store = "keyring"
     })
     const adapter = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(runContext() as never)
     const sessionStore = lastProviderSessionStore()
     expect(await sessionStore.get(threadId)).toBe("successful-cursor")
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(adapter.generate(runContext() as never)).rejects.toThrow("Provider Agent Driver cleanup failed")
     expect(await sessionStore.get(threadId)).toBeUndefined()
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId) as never)
 
     expect(recovered.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
@@ -7198,7 +7166,6 @@ cli_auth_credentials_store = "keyring"
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const adapter = createProviderAgentAdapter({ provider: "codex" })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const stream = await adapter.stream!(context(threadId, {
       workspace: { fs: {}, startSession: vi.fn(async () => session), tools: {} },
       workspaceAutoCommit: true,
@@ -7206,7 +7173,6 @@ cli_auth_credentials_store = "keyring"
       workspaceMode: "write",
     }) as never)
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     for await (const item of stream as AsyncIterable<{ type?: string }>) {
       if (item.type === "finish") break
     }
@@ -7234,7 +7200,6 @@ cli_auth_credentials_store = "keyring"
       workspaceMode: "read",
     })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(runContext as never)
 
     expect(session.diff).not.toHaveBeenCalled()
@@ -7246,7 +7211,6 @@ cli_auth_credentials_store = "keyring"
       target: expect.stringMatching(/\/vitehub-provider-[^/]+$/),
     }))
     expect(workspace.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ materializeSources: false }))
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     expect(readAgentWorkspaceDiff(runContext.context as never)).toBeUndefined()
     expect(session.close).toHaveBeenCalledOnce()
   })
@@ -7268,12 +7232,10 @@ cli_auth_credentials_store = "keyring"
       workspaceMode: "write",
     })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(runContext as never)
 
     expect(session.diff).toHaveBeenCalledOnce()
     expect(session.commit).not.toHaveBeenCalled()
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     expect(readAgentWorkspaceDiff(runContext.context as never)).toBeUndefined()
     expect(session.close).toHaveBeenCalledOnce()
   })
@@ -7290,7 +7252,6 @@ cli_auth_credentials_store = "keyring"
     }
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(adapter.generate(context(threadId, {
       workspace: { fs: {}, startSession: vi.fn(async () => session), tools: {} },
       workspaceAutoCommit: true,
@@ -7321,7 +7282,6 @@ cli_auth_credentials_store = "keyring"
     const adapter = createProviderAgentAdapter({ provider: "codex" })
     const runtimeCalls = createProviderRuntime.mock.calls.length
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(adapter.generate(context(threadId, {
       input: { abortSignal: controller.signal, prompt: "hello" },
       workspace,
@@ -7344,7 +7304,6 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-provider-abort"
     runtime(threadId, [event("turn.aborted", threadId, { reason: "provider stopped" }, { turnId: "turn-1" })])
     const adapter = createProviderAgentAdapter({ provider: "codex" })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const events = await adapter.stream!(context(threadId) as never)
     const output = await finalizeUiMessageStreamOutput(events, true, () => undefined)
 
@@ -7354,12 +7313,10 @@ cli_auth_credentials_store = "keyring"
   it("keeps each Codex message in its own text part, in the order it ran", async () => {
     const threadId = "thread-codex-docs-answer"
     runtime(threadId, codexDocsAnswer.events(threadId))
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const events = await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId) as never)
     const output = await finalizeUiMessageStreamOutput(events, false, () => undefined)
     const { readUIMessageStream } = await import("ai")
     let parts: UIMessage["parts"] = []
-    // SAFETY: The finalized output of a provider stream is a UI message chunk stream.
     for await (const message of readUIMessageStream({ stream: output.value as never })) parts = message.parts
 
     expect(parts.filter(part => part.type !== "data-agent-event").map(part => part.type === "text" ? part.text : part.type)).toEqual([
@@ -7373,12 +7330,10 @@ cli_auth_credentials_store = "keyring"
   it("titles Codex command parts with the command that ran", async () => {
     const threadId = "thread-codex-docs-command-titles"
     runtime(threadId, codexDocsAnswer.events(threadId))
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const events = await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId) as never)
     const output = await finalizeUiMessageStreamOutput(events, false, () => undefined)
     const { readUIMessageStream } = await import("ai")
     let parts: UIMessage["parts"] = []
-    // SAFETY: The finalized output of a provider stream is a UI message chunk stream.
     for await (const message of readUIMessageStream({ stream: output.value as never })) parts = message.parts
 
     expect(parts.flatMap(part => part.type === "tool-command_execution" ? [part.title] : [])).toEqual([
@@ -7397,7 +7352,6 @@ cli_auth_credentials_store = "keyring"
       event("item.started", threadId, { data: { command, toolName: "command_execution" }, itemType: "command_execution", title: command }, { itemId: "tool-1", turnId: "turn-1" }),
       event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
     ])
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const events = await collect(await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId) as never))
 
     expect(events[0]).toMatchObject({ title, type: "tool-call" })
@@ -7414,7 +7368,6 @@ cli_auth_credentials_store = "keyring"
     const output = await finalizeUiMessageStreamOutput(events(), false, () => undefined)
     const { readUIMessageStream } = await import("ai")
     let parts: UIMessage["parts"] = []
-    // SAFETY: The finalized output of an event stream is a UI message chunk stream.
     for await (const message of readUIMessageStream({ stream: output.value as never })) parts = message.parts
 
     expect(parts.map(part => part.type === "text" ? part.text : part.type)).toEqual(["Checking.", "tool-search", "Done."])
@@ -7427,7 +7380,6 @@ cli_auth_credentials_store = "keyring"
       turnResumeCursor: "successful-cursor",
     })
     const adapter = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId) as never)
     const sessionStore = lastProviderSessionStore()
     expect(await sessionStore.get(threadId)).toBe("successful-cursor")
@@ -7437,7 +7389,6 @@ cli_auth_credentials_store = "keyring"
       turnResumeCursor: "cancelled-cursor",
     })
     const controller = new AbortController()
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const result = adapter.generate(context(threadId, {
       input: { abortSignal: controller.signal, prompt: "hello" },
     }) as never)
@@ -7462,7 +7413,6 @@ cli_auth_credentials_store = "keyring"
       turnResumeCursor: "successful-cursor",
     })
     const adapter = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await adapter.generate(context(threadId) as never)
     const durableStore = await lastDurableProviderSessionStore()
     durableStore.delete
@@ -7474,7 +7424,6 @@ cli_auth_credentials_store = "keyring"
       turnResumeCursor: "cancelled-cursor",
     })
     const controller = new AbortController()
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const result = adapter.generate(context(threadId, {
       input: { abortSignal: controller.signal, prompt: "hello" },
     }) as never)
@@ -7489,7 +7438,6 @@ cli_auth_credentials_store = "keyring"
     const { createProviderAgentAdapter: createRestartedProviderAgentAdapter } = await import("../src/provider-agent.ts")
     const recovered = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
     const recoveredAdapter = createRestartedProviderAgentAdapter({ provider: "codex", sessionStorePath: path })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await recoveredAdapter.generate(context(threadId) as never)
 
     expect(await restartedStore.get(persistedThreadId)).toBeUndefined()
@@ -7504,7 +7452,6 @@ cli_auth_credentials_store = "keyring"
       return this
     })
     try {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       const result = createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId, {
         input: { abortSignal: controller.signal, prompt: "hello" },
         tools: { stalled: { execute: vi.fn(), name: "stalled" } },
@@ -7532,7 +7479,6 @@ cli_auth_credentials_store = "keyring"
     let resolveClose!: () => void
     provider.close.mockImplementationOnce(() => new Promise<undefined>(resolve => resolveClose = () => resolve(undefined)))
     const controller = new AbortController()
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const result = createProviderAgentAdapter({ launch: { command: process.execPath, onExit }, provider: "codex" }).generate(context(threadId, {
       input: { abortSignal: controller.signal, prompt: "hello" },
     }) as never)
@@ -7540,7 +7486,6 @@ cli_auth_credentials_store = "keyring"
     await vi.waitFor(() => expect(provider.sendTurn).toHaveBeenCalledOnce())
     const runtimeCall = createProviderRuntime.mock.lastCall
     expect(runtimeCall).toBeDefined()
-    // SAFETY: This test fixture intentionally reads the Provider runtime working directory.
     const root = (runtimeCall![0] as { cwd: string }).cwd
     controller.abort("cancelled")
 
@@ -7563,7 +7508,6 @@ cli_auth_credentials_store = "keyring"
         onSendTurn: async () => { reportTurnStarted() },
       })
       const adapter = createProviderAgentAdapter({ provider: "codex" })
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       const result = adapter.generate(context(threadId, {
         input: { prompt: "hello", timeout: 250 },
       }) as never)
@@ -7599,7 +7543,6 @@ cli_auth_credentials_store = "keyring"
         provider: "codex",
         launch: { command: process.execPath, onExit },
       })
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       const stream = await adapter.stream!(context(threadId) as never)
       const result = collect(stream)
 
@@ -7608,7 +7551,6 @@ cli_auth_credentials_store = "keyring"
       expect(provider.close).toHaveBeenCalledOnce()
       const runtimeCall = createProviderRuntime.mock.lastCall
       expect(runtimeCall).toBeDefined()
-      // SAFETY: The mocked Codex runtime call records the credential homePath setting.
       const home = (runtimeCall![0].settings as { homePath: string }).homePath
       await expect(access(home)).resolves.toBeUndefined()
       await vi.advanceTimersByTimeAsync(10_000)
@@ -7643,7 +7585,6 @@ cli_auth_credentials_store = "keyring"
         credentials: JSON.stringify({ OPENAI_API_KEY: "private" }),
         provider: "codex" as const,
       }
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       const result = createProviderAgentAdapter(options).generate(context(threadId) as never)
 
       // Let filesystem setup finish before advancing the cleanup deadline.
@@ -7652,7 +7593,6 @@ cli_auth_credentials_store = "keyring"
       await vi.advanceTimersByTimeAsync(10_000)
       await expect(result).resolves.toBeDefined()
 
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
     }
     finally {
@@ -7675,7 +7615,6 @@ cli_auth_credentials_store = "keyring"
         credentials: JSON.stringify({ OPENAI_API_KEY: "private" }),
         provider: "codex" as const,
       }
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       const result = createProviderAgentAdapter(options).generate(context(threadId, {
         input: { abortSignal: controller.signal, prompt: "hello" },
       }) as never)
@@ -7683,7 +7622,6 @@ cli_auth_credentials_store = "keyring"
       await vi.waitFor(() => expect(provider.sendTurn).toHaveBeenCalledOnce())
       const runtimeCall = createProviderRuntime.mock.lastCall
       expect(runtimeCall).toBeDefined()
-      // SAFETY: The mocked Codex runtime call records the credential homePath setting.
       const home = (runtimeCall![0].settings as { homePath: string }).homePath
       controller.abort(new DOMException("cancelled", "AbortError"))
       await expect(result).rejects.toMatchObject({ name: "AbortError" })
@@ -7691,7 +7629,6 @@ cli_auth_credentials_store = "keyring"
 
       await vi.advanceTimersByTimeAsync(10_000)
       if (quarantined) {
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
         await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
       }
       else {
@@ -7715,9 +7652,7 @@ cli_auth_credentials_store = "keyring"
       provider: "codex" as const,
     }
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(createProviderAgentAdapter(options).generate(context(threadId) as never)).rejects.toThrow("Provider Agent Driver cleanup failed")
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
   })
 
@@ -7731,9 +7666,7 @@ cli_auth_credentials_store = "keyring"
       provider: "codex" as const,
     }
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(createProviderAgentAdapter(options).generate(context(threadId) as never)).rejects.toThrow("Provider Agent Driver cleanup failed")
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
   })
 
@@ -7762,7 +7695,6 @@ cli_auth_credentials_store = "keyring"
         credentials: JSON.stringify({ OPENAI_API_KEY: "private" }),
         provider: "codex" as const,
       }
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       const result = createProviderAgentAdapter(options).generate(context(threadId, {
         tools: { stalled: { execute, name: "stalled" } },
       }) as never)
@@ -7772,7 +7704,6 @@ cli_auth_credentials_store = "keyring"
       await expect(result).resolves.toBeDefined()
 
       runtime(`${threadId}-next`, [event("turn.completed", `${threadId}-next`, { state: "completed" }, { turnId: "turn-1" })])
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).resolves.toBeDefined()
     }
     finally {
@@ -7810,7 +7741,6 @@ cli_auth_credentials_store = "keyring"
         credentials: JSON.stringify({ OPENAI_API_KEY: "private" }),
         provider: "codex" as const,
       }
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       const result = createProviderAgentAdapter(options).generate(context(threadId, {
         tools: { stalled: { execute, name: "stalled" } },
       }) as never)
@@ -7825,7 +7755,6 @@ cli_auth_credentials_store = "keyring"
       expect(cleanupError).toBeInstanceOf(AggregateError)
       expect(cleanupError).toHaveProperty("message", "[vitehub] Provider Agent Driver cleanup failed.")
 
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
     }
     finally {
@@ -7868,7 +7797,6 @@ cli_auth_credentials_store = "keyring"
         credentials: JSON.stringify({ OPENAI_API_KEY: "private" }),
         provider: "codex" as const,
       }
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       const result = createProviderAgentAdapter(options).generate(context(threadId, {
         input: { abortSignal: controller.signal, prompt: "hello" },
         tools: { stalled: { execute, name: "stalled" } },
@@ -7894,7 +7822,6 @@ cli_auth_credentials_store = "keyring"
       await vi.waitFor(() => expect(scheduleTimeout).toHaveBeenCalledWith(expect.any(Function), 10_000))
       await vi.advanceTimersByTimeAsync(10_000)
 
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
       resolveTurn?.()
       await vi.waitFor(() => expect(provider.close).toHaveBeenCalledOnce())
@@ -7937,7 +7864,6 @@ cli_auth_credentials_store = "keyring"
         readFile: vi.fn(async () => new Uint8Array()),
       }
       const adapter = createProviderAgentAdapter({ provider: "codex" })
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       const stream = await adapter.stream!(context(threadId, {
         workspace: { fs: {}, startSession: vi.fn(async () => session), tools: {} },
       }) as never)
@@ -7952,7 +7878,6 @@ cli_auth_credentials_store = "keyring"
       expect(observedSignal?.aborted).toBe(true)
       const runtimeCall = createProviderRuntime.mock.lastCall
       expect(runtimeCall).toBeDefined()
-      // SAFETY: This test fixture intentionally reads the Provider runtime working directory.
       const root = (runtimeCall![0] as { cwd: string }).cwd
       await vi.waitFor(async () => await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" }))
     }
@@ -7974,7 +7899,6 @@ cli_auth_credentials_store = "keyring"
       const threadId = "thread-external-root-cleanup"
       runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
 
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
 
       const args = (await readFile(marker, "utf8")).trim().split("\n")
@@ -8005,7 +7929,6 @@ cli_auth_credentials_store = "keyring"
           waitUntil: (task: PromiseLike<unknown>) => retained.push(Promise.resolve(task)),
         },
       })
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       const result = createProviderAgentAdapter({ provider: "codex" }).generate(invocation as never)
 
       await vi.waitUntil(() => provider.close.mock.calls.length === 1)
@@ -8014,7 +7937,6 @@ cli_auth_credentials_store = "keyring"
       const runtimeCall = createProviderRuntime.mock.lastCall
       expect(runtimeCall).toBeDefined()
       if (!runtimeCall) throw new Error("Expected the Provider runtime to be created.")
-      // SAFETY: This test fixture intentionally reads the Provider runtime working directory.
       const root = (runtimeCall[0] as { cwd: string }).cwd
       await expect(access(root)).resolves.toBeUndefined()
 
@@ -8034,7 +7956,6 @@ cli_auth_credentials_store = "keyring"
     const provider = runtime(threadId, [], { onStartSession: () => new Promise(() => {}) })
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const result = adapter.generate(context(threadId, {
       input: { prompt: "hello", abortSignal: abort.signal },
     }) as never)
@@ -8056,7 +7977,6 @@ cli_auth_credentials_store = "keyring"
     const lateRuntime = runtime(threadId, [])
     providerRuntimes.pop()
     let resolveRuntime!: (value: typeof lateRuntime) => void
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     createProviderRuntime.mockImplementationOnce(() => new Promise(resolve => resolveRuntime = resolve) as never)
     const adapter = createProviderAgentAdapter({
       credentialProfile,
@@ -8064,7 +7984,6 @@ cli_auth_credentials_store = "keyring"
       provider: "codex",
     })
     const runtimeCalls = createProviderRuntime.mock.calls.length
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const result = adapter.generate(context(threadId, {
       input: { abortSignal: controller.signal, prompt: "hello" },
     }) as never)
@@ -8074,13 +7993,10 @@ cli_auth_credentials_store = "keyring"
     await expect(result).rejects.toMatchObject({ name: "AbortError" })
     const runtimeCall = createProviderRuntime.mock.lastCall
     expect(runtimeCall).toBeDefined()
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const root = (runtimeCall![0] as { cwd: string }).cwd
-    // SAFETY: The mocked Codex runtime call records the credential homePath setting.
     const homePath = (runtimeCall![0].settings as { homePath: string }).homePath
     await expect(access(root)).resolves.toBeUndefined()
     runtime(nextThreadId, [event("turn.completed", nextThreadId, { state: "completed" }, { turnId: "turn-1" })])
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const next = adapter.generate(context(nextThreadId) as never)
     await new Promise(resolve => setTimeout(resolve, 10))
     expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCalls + 1)
@@ -8100,7 +8016,6 @@ cli_auth_credentials_store = "keyring"
     providerRuntimes.pop()
     lateRuntime.close.mockRejectedValueOnce(new Error("close failed"))
     let resolveRuntime!: (value: typeof lateRuntime) => void
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     createProviderRuntime.mockImplementationOnce(() => new Promise(resolve => resolveRuntime = resolve) as never)
     const options = {
       credentialProfile,
@@ -8109,7 +8024,6 @@ cli_auth_credentials_store = "keyring"
     }
     const adapter = createProviderAgentAdapter(options)
     const runtimeCalls = createProviderRuntime.mock.calls.length
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const result = adapter.generate(context(threadId, {
       input: { abortSignal: controller.signal, prompt: "hello" },
     }) as never)
@@ -8119,7 +8033,6 @@ cli_auth_credentials_store = "keyring"
     await expect(result).rejects.toMatchObject({ name: "AbortError" })
     resolveRuntime(lateRuntime)
     await vi.waitFor(() => expect(lateRuntime.close).toHaveBeenCalledOnce())
-    // SAFETY: This fixture intentionally constructs the exact asserted runtime contract.
     await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
   })
 
@@ -8128,7 +8041,6 @@ cli_auth_credentials_store = "keyring"
     const lateRuntime = runtime(threadId, [])
     providerRuntimes.pop()
     let resolveRuntime!: (value: typeof lateRuntime) => void
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     createProviderRuntime.mockImplementationOnce(() => new Promise(resolve => resolveRuntime = resolve) as never)
     const invocation = context(threadId)
     const controller = new AbortController()
@@ -8137,7 +8049,6 @@ cli_auth_credentials_store = "keyring"
       throw new Error("registration failed")
     }
     const runtimeCalls = createProviderRuntime.mock.calls.length
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const result = createProviderAgentAdapter({ provider: "codex" }).generate({
       ...invocation,
       input: { abortSignal: controller.signal, prompt: "hello" },
@@ -8148,7 +8059,6 @@ cli_auth_credentials_store = "keyring"
     await expect(result).rejects.toBe(cancelled)
     const runtimeCall = createProviderRuntime.mock.calls[runtimeCalls]
     expect(runtimeCall).toBeDefined()
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const root = (runtimeCall![0] as { cwd: string }).cwd
     resolveRuntime(lateRuntime)
     await vi.waitFor(() => expect(lateRuntime.close).toHaveBeenCalledOnce())
@@ -8161,9 +8071,7 @@ cli_auth_credentials_store = "keyring"
     const controller = new AbortController()
     const cancelled = new DOMException("cancelled", "AbortError")
     let rejectRuntime!: (reason: unknown) => void
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     createProviderRuntime.mockImplementationOnce(() => new Promise((_resolve, reject) => rejectRuntime = reject) as never)
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const result = createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId, {
       input: { abortSignal: controller.signal, prompt: "hello" },
     }) as never)
@@ -8173,7 +8081,6 @@ cli_auth_credentials_store = "keyring"
     await expect(result).rejects.toBe(cancelled)
     const runtimeCall = createProviderRuntime.mock.lastCall
     expect(runtimeCall).toBeDefined()
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const root = (runtimeCall![0] as { cwd: string }).cwd
     await expect(access(root)).resolves.toBeUndefined()
     rejectRuntime(new Error("late startup failed"))
@@ -8198,7 +8105,6 @@ cli_auth_credentials_store = "keyring"
       tools: {},
     }
     const adapter = createProviderAgentAdapter({ provider: "codex" })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const first = adapter.generate(context(threadId, {
       input: { prompt: "hello", abortSignal: abort.signal },
       workspace,
@@ -8210,7 +8116,6 @@ cli_auth_credentials_store = "keyring"
     abort.abort(new DOMException("Invocation timed out", "TimeoutError"))
     await expect(first).rejects.toMatchObject({ name: "TimeoutError" })
     const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const second = adapter.generate(context(threadId) as never)
     finishPreparation({
       close,
@@ -8236,7 +8141,6 @@ cli_auth_credentials_store = "keyring"
     const provider = runtime(threadId, [], { onStartSession: () => new Promise<void>(resolve => finishStartup = resolve) })
     const waitUntil = vi.fn((promise: Promise<unknown>) => void promise.catch(() => undefined))
     const adapter = createProviderAgentAdapter({ provider: "codex" })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const result = adapter.generate(context(threadId, {
       input: { prompt: "hello", abortSignal: abort.signal },
       runtime: {
@@ -8271,7 +8175,6 @@ cli_auth_credentials_store = "keyring"
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const adapter = createProviderAgentAdapter({ provider: "codex" })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const result = adapter.generate(context(threadId, {
       input: { prompt: "hello", abortSignal: abort.signal },
       workspace: { fs: {}, startSession: vi.fn(async () => session), tools: {} },
@@ -8296,7 +8199,6 @@ cli_auth_credentials_store = "keyring"
     const provider = runtime(threadId, [], { onStartSession: () => new Promise<void>((_resolve, reject) => rejectStartup = reject) })
     const waitUntil = vi.fn((promise: Promise<unknown>) => void promise.catch(() => undefined))
     const adapter = createProviderAgentAdapter({ provider: "codex" })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const result = adapter.generate(context(threadId, {
       input: { prompt: "hello", abortSignal: abort.signal },
       runtime: {
@@ -8330,7 +8232,6 @@ cli_auth_credentials_store = "keyring"
     }
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(adapter.generate(context(threadId, {
       workspace: { fs: {}, startSession: vi.fn(async () => session), tools: {} },
       workspaceDefinition: { mode: "write", name: "docs" },

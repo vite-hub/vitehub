@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineSchedule, runSchedule } from "../src/index.ts"
-import { getScheduleRunStore, resetScheduleRuntime } from "../src/runtime/state.ts"
+import { getScheduleRunStore, resetScheduleRuntime, setProcessScheduleRuntimeInstallation } from "../src/runtime/state.ts"
 
 const handler = vi.hoisted(() => vi.fn())
 
@@ -22,6 +22,25 @@ afterEach(() => {
 })
 
 describe("runSchedule() from the Schedule root", () => {
+  it("waits for the first Process Runtime before running a handler", async () => {
+    let finishInstall!: () => void
+    setProcessScheduleRuntimeInstallation(new Promise<void>(resolve => { finishInstall = resolve }))
+    const run = runSchedule("report")
+    await new Promise<void>(resolve => setImmediate(resolve))
+    finishInstall()
+
+    expect(handler).not.toHaveBeenCalled()
+    expect(await run).toMatchObject([undefined, { status: "succeeded" }])
+  })
+
+  it("throws the Process Runtime install failure without running a handler", async () => {
+    const cause = new Error("runtime did not install")
+    setProcessScheduleRuntimeInstallation(Promise.reject(cause))
+
+    await expect(runSchedule("report")).rejects.toBe(cause)
+    expect(handler).not.toHaveBeenCalled()
+  })
+
   it("runs a Definition of the generated registry without manual or a registry argument", async () => {
     const [error, run] = await runSchedule("report", { scheduledAt: "2026-01-31T23:59:00Z" })
 

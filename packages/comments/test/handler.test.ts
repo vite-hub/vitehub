@@ -107,6 +107,17 @@ describe("Comments API", () => {
     }
   })
 
+  it("tells people.search where the writer types", async () => {
+    const grace = { id: "grace", name: "Grace" }
+    const search = vi.fn(async () => [grace])
+    const { comments, call } = await setup({ options: { authorize: () => true, people: { search, byIds: async () => [grace] } } })
+    const [, thread] = await comments.create({ page: "/doc", anchor, body: "Hi", author: { id: "ada", name: "Ada" } })
+    await call("/people?q=gr&page=/doc")
+    expect(search).toHaveBeenLastCalledWith("gr", expect.any(Number), expect.objectContaining({ subject: { kind: "page", id: "/doc" } }))
+    await call(`/people?q=gr&thread=${thread!.id}`)
+    expect(search).toHaveBeenLastCalledWith("gr", expect.any(Number), expect.objectContaining({ subject: { kind: "page", id: "/doc" }, thread: expect.objectContaining({ id: thread!.id }) }))
+  })
+
   it.each([false, true])("uses the compose page or thread for mention suggestions (custom canMention: %s)", async (custom) => {
     const grace = { id: "grace", name: "Grace" }
     const canMention = vi.fn(({ subject }: Parameters<NonNullable<DefineCommentsOptions["canMention"]>>[0]) => subject?.id === "/allowed")
@@ -489,6 +500,23 @@ describe("Comments API", () => {
     await waitUntil.mock.calls[0]![0]
   })
 
+  it("answers before the work that onComment gives to waitUntil, and the host keeps that work", async () => {
+    let finish!: () => void
+    let finished = false
+    const webhook = new Promise<void>((resolve) => { finish = resolve }).then(() => { finished = true })
+    const comments = await createComments({ identify: () => ({ id: "ada" }), authorize: () => true, onComment: event => event.waitUntil(webhook) })
+    const waitUntil = vi.fn()
+    const handler = createCommentsHandler({ comments, realtime: false })
+    const request = Object.assign(new Request(`${origin}/_vitehub/comments/threads`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ page: "/", body: "Hi" }) }), { waitUntil })
+    const response = await handler.fetch(request)
+    expect(response.status).toBe(200)
+    expect(finished).toBe(false)
+    expect(waitUntil).toHaveBeenCalledOnce()
+    finish()
+    await waitUntil.mock.calls[0]![0]
+    expect(finished).toBe(true)
+  })
+
   it.each([false, true])("answers a bare Request and retains forge work: %s", async (forge) => {
     const comments = await createComments({ identify: () => ({ id: "ada", name: "Ada" }), authorize: () => true, forge: forge ? { provider: "github" } : undefined })
     const work: Promise<unknown>[] = []
@@ -584,7 +612,6 @@ describe("Comments API", () => {
 
   it("denies others' deletion when a policy does not return true for delete", async () => {
     const { comments, call } = await setup({ options: {
-      // SAFETY: a JavaScript policy may return nothing, which TypeScript forbids.
       authorize: (({ action }: { action: string }) => {
         if (action === "read" || action === "write" || action === "resolve") return true
       }) as never,

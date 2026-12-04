@@ -368,7 +368,6 @@ function memoryStore(initial?: unknown) {
   const store: SkillSettingsStore = {
     get: async (key) => {
       state.reads++
-      // SAFETY: The settings read only `code` and `message` of a store error.
       return state.fail ? [failure as never, undefined] : [undefined, values.get(key) ?? null]
     },
     set: async (key, value) => {

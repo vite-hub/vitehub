@@ -733,6 +733,37 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect(JSON.parse((await run("sitemap", "--json")).stdout)).toMatchObject({ entries: [{ collection: "posts", id: "hello", loc: "https://example.com/blog/hello" }] })
   })
 
+  it("prints the share link of a draft, and explains when a document has none", async () => {
+    const workspace = await historyWorkspace()
+    const content = defineContent({
+      workspace,
+      collections: {
+        posts: documents({ path: "posts/*.md", fields: { title: z.string() }, url: "/blog/:id" }),
+        notes: documents({ path: "notes/*.md", fields: { title: z.string() } }),
+      },
+      seo: { site: "https://example.com/docs/" },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    const posts = content.collection("posts")
+    await posts.save("hello", { data: { title: "Hello" } })
+    await posts.save("old", { data: { title: "Old" } })
+    await content.collection("notes").save("todo", { data: { title: "Todo" } })
+    await content.publish()
+    await posts.remove("old")
+    const { run } = cli(content)
+
+    expect(await run("share", "posts", "hello")).toEqual({ code: 0, stderr: "", stdout: "https://example.com/docs/blog/hello?vitehub=content\n" })
+    expect(JSON.parse((await run("share", "posts", "hello", "--json")).stdout)).toEqual({ url: "https://example.com/docs/blog/hello?vitehub=content" })
+    expect(JSON.parse((await run("share", "posts", "nope", "--json")).stdout)).toMatchObject({ error: { code: "CONTENT_NOT_FOUND" } })
+    expect(JSON.parse((await run("share", "posts", "old", "--json")).stdout)).toMatchObject({ error: { code: "CONTENT_NOT_FOUND", message: expect.stringContaining("has no draft") } })
+    const noPage = await run("share", "notes", "todo")
+    expect(noPage.code).toBe(1)
+    expect(noPage.stderr).toContain("has no page URL")
+    expect(noPage.stderr).toContain("Fix: Give the collection a page `url`")
+    expect((await run("share", "posts")).stderr).toContain("The share operation requires a document id.")
+  })
+
   it("explains when the app is unreachable and when it has no Content", async () => {
     const stdout = stream()
     const stderr = stream()
@@ -760,10 +791,10 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect(help.code).toBe(0)
     expect(help.stdout).toContain("Usage: vitehub content publish [--collection <name>] [--id <id>...] [--message <text>] [--dry-run] [--yes] [--json] [--url <url>]")
     expect(help.stdout).toContain("With --url it calls a deployed app")
-    expect((await run("nope")).stderr).toBe("Unknown content command: nope\nCommands: collections, list, get, status, diff, revisions, edit, delete, restore, publish, schedule, scheduled, unschedule, sitemap, previews, head, advance, pin, unpin, check\n")
+    expect((await run("nope")).stderr).toBe("Unknown content command: nope\nCommands: collections, list, get, status, diff, share, revisions, edit, delete, restore, publish, schedule, scheduled, unschedule, sitemap, previews, head, advance, pin, unpin, check\n")
     const [namespace] = createContentCliContributor().namespaces
     expect(namespace?.name).toBe("content")
-    expect(namespace?.features.map(feature => feature.name)).toEqual(["collections", "list", "get", "status", "diff", "revisions", "edit", "delete", "restore", "publish", "schedule", "scheduled", "unschedule", "sitemap", "previews", "head", "advance", "pin", "unpin", "check"])
+    expect(namespace?.features.map(feature => feature.name)).toEqual(["collections", "list", "get", "status", "diff", "share", "revisions", "edit", "delete", "restore", "publish", "schedule", "scheduled", "unschedule", "sitemap", "previews", "head", "advance", "pin", "unpin", "check"])
   })
 })
 
@@ -818,6 +849,61 @@ describe("Content operations", () => {
       .toMatchObject({ ok: true, value: { items: [{ id: "visible-b" }], total: 2 } })
     const sitemap = await runOperation(registry, "content.sitemap", {}, context)
     expect(sitemap).toMatchObject({ ok: true, value: { entries: [{ id: "visible-a" }, { id: "visible-b" }, { collection: "guides", id: "guides/start" }] } })
+  })
+
+  it("shares a draft with the same access as other draft reads and preserves the request mount", async () => {
+    const content = defineContent({
+      workspace: await historyWorkspace(),
+      authorize: ({ id }) => id === undefined || id.startsWith("visible"),
+      collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() }, url: "/blog/:id" }) },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    for (const id of ["hidden", "visible"]) await content.collection("posts").save(id, { data: { title: id } })
+    await content.publish()
+    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
+    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
+    const registry = createOperationRegistry([{ operations: contentOperations }])
+    const share = (id: string, surface: "agent" | "cli" | "console" | "mcp", mount = "") => runOperation(registry, "content.share", { collection: "posts", id }, {
+      access: { mode: "open", sections: "all" }, surface, user: { id: "editor" },
+      ...(surface === "agent" ? {} : { request: new Request(`https://app.example.com${mount}/_vitehub/rpc`, { method: "POST" }) }),
+    })
+    expect(registry.get("content.share")).toMatchObject({ kind: "read" })
+    expect(await share("visible", "mcp")).toEqual({ ok: true, value: { url: "https://app.example.com/blog/visible?vitehub=content" } })
+    expect(await share("visible", "console")).toEqual({ ok: true, value: { url: "https://app.example.com/blog/visible?vitehub=content" } })
+    expect(await share("visible", "cli", "/portal")).toEqual({ ok: true, value: { url: "https://app.example.com/portal/blog/visible?vitehub=content" } })
+    expect(await share("visible", "mcp", "/blog")).toEqual({ ok: true, value: { url: "https://app.example.com/blog/visible?vitehub=content" } })
+    expect(await share("hidden", "mcp")).toMatchObject({ ok: false, code: "CONTENT_FORBIDDEN", status: 403 })
+    expect(await share("visible", "agent")).toMatchObject({ ok: false, code: "CONTENT_PAGE_URL_MISSING", status: 409, message: expect.stringContaining("\"/blog/visible\"") })
+  })
+
+  it("links unpublished and moved drafts directly to their Console preview", async () => {
+    const content = defineContent({
+      workspace: await historyWorkspace(),
+      authorize: ({ user }) => user?.id === "editor",
+      collections: { posts: documents({ path: "posts/*.md", fields: { slug: z.string() }, url: "/blog/:slug" }) },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    const posts = content.collection("posts")
+    await posts.save("moved", { data: { slug: "old" } })
+    await content.publish()
+    await posts.save("moved", { data: { slug: "new" } })
+    await posts.save("unpublished", { data: { slug: "unpublished" } })
+    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
+    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
+    const registry = createOperationRegistry([{ operations: contentOperations }])
+    for (const id of ["unpublished", "moved"]) {
+      const result = await runOperation(registry, "content.share", { collection: "posts", id }, {
+        access: { mode: "open", sections: "all" }, surface: "mcp", user: { id: "editor" },
+        request: new Request("https://app.example.com/portal/_vitehub/rpc", { method: "POST" }),
+      })
+      if (!result.ok) throw new Error(result.message)
+      const { url } = v.parse(v.object({ url: v.string() }), result.value)
+      const link = new URL(url)
+      expect(link.pathname).toBe("/open")
+      expect(Object.fromEntries(link.searchParams)).toEqual({ project: "https://app.example.com/portal", path: `/content/posts/${id}?draft` })
+    }
   })
 
   it("does not trust runtime NODE_ENV as production Content authorization", async () => {
@@ -1087,7 +1173,6 @@ describe("hubContent", () => {
   function configHook(plugin: ReturnType<typeof hubContent>): ConfigHook {
     const hook = plugin.config
     const handler = hook && "handler" in hook ? hook.handler : hook
-    // SAFETY: The test calls the concrete hook with the Vite config fields that it reads.
     return handler as unknown as ConfigHook
   }
 

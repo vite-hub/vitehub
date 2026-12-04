@@ -28,6 +28,7 @@ import type {
 import type { BlobImagesOptions } from "./media/types.ts"
 import { blobErrorDiagnostics } from "./error-diagnostics.ts"
 import { DEFAULT_BLOB_SERVE_ROUTE } from "./served.ts"
+import { assertSeparateStoreLocations } from "./store-locations.ts"
 
 export { DEFAULT_BLOB_SERVE_ROUTE }
 
@@ -402,7 +403,7 @@ function assertKnownBlobStoreKeys(store: object, driver: BlobStoreConfig["driver
 
 const moduleOptions = ["images", "serve"]
 
-/** Driver names that ViteHub renamed to the host name. `npx @vite-hub/codemods driver-key` moves them. */
+/** Driver names that ViteHub renamed to the host name. */
 const renamedBlobDrivers = new Map([["cloudflare-r2", "cloudflare"], ["vercel-blob", "vercel"]])
 
 function normalizeServeHeaders(value: unknown): Record<string, string> | undefined {
@@ -519,6 +520,7 @@ function createResolvedConfig(
   images?: ResolvedBlobModuleOptions["images"],
 ): ResolvedBlobModuleOptions {
   const stores = configuredStores && Object.fromEntries(Object.entries(configuredStores).map(([name, store]) => [name, hideConfiguredSecrets(store, env, `blob.stores.${name}`)]))
+  if (stores) assertSeparateStoreLocations(stores, env, MASKED_BLOB_RUNTIME_VALUE)
   const store = stores?.default ?? hideConfiguredSecrets(configuredStore, env, "blob")
   assertServeStore(serve, stores ? { default: store, ...stores } : { default: store })
   const shared = { ...(serve ? { serve } : {}), ...(images === undefined ? {} : { images }) }

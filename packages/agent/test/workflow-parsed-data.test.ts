@@ -42,7 +42,6 @@ describe("durable Agent data handoff", () => {
       }),
       workflow: async () => ({
         ...await import("@vite-hub/workflow"),
-        // SAFETY: This fixture supplies the remote dispatch boundary used by the test.
         createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
           start: async (input: AgentWorkflowInvocationPayload) => {
             payload = JSON.parse(JSON.stringify(input))
@@ -143,7 +142,6 @@ describe("durable Agent data handoff", () => {
       }),
       workflow: async () => ({
         ...await import("@vite-hub/workflow"),
-        // SAFETY: This fixture supplies the remote dispatch boundary used by the test.
         createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
           start: async (input: unknown) => {
             payload = JSON.parse(JSON.stringify(input))
@@ -160,7 +158,6 @@ describe("durable Agent data handoff", () => {
     expect(payload).not.toHaveProperty("input.abortSignal")
     await runAgentWorkflowDefinition(createAgent(), {
       id: "replay-cancellation-run", name: "replay-cancellation",
-      // SAFETY: The captured payload comes from the Workflow boundary under test.
       payload: payload as never, provider: "openworkflow",
     }, runAgentInline)
     const summary = (await invocations.list({ limit: 10 })).invocations.find(record => record.status === "completed")!
@@ -193,7 +190,6 @@ describe("durable Agent data handoff", () => {
       }),
       workflow: async () => ({
         ...await import("@vite-hub/workflow"),
-        // SAFETY: This fixture supplies the remote dispatch boundary used by the test.
         createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
           start: async (input: unknown) => {
             payload = input
@@ -212,7 +208,6 @@ describe("durable Agent data handoff", () => {
     // A new Definition represents the worker isolate, which has no Console marker.
     await expect(runAgentWorkflowDefinition(createAgent(), {
       id: "discovered-run", name: "discovered-workflow",
-      // SAFETY: The captured payload comes from the Workflow boundary under test.
       payload: payload as never, provider: "openworkflow",
     }, runAgentInline)).resolves.toBe("completed")
     expect(vi.mocked(useWorkspace).mock.calls.at(-1)?.[0]).toBe(directWorkspaceName)

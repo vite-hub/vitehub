@@ -7,6 +7,7 @@ import { parseSync } from "vite"
 
 import type { ESTree } from "vite"
 
+import { deriveFromSource, readSourceText } from "../source-files.ts"
 import { moduleLanguage, walk } from "./ast-walk.ts"
 
 export { walk }
@@ -44,8 +45,25 @@ export function scanModule(source: string, file = "module.ts"): ScannedModule {
   return { comments: result.comments, errors: result.errors, file, program: result.program, source }
 }
 
+/**
+ * Reads and parses a source file once for each change of its text. Callers share the result, so they must not change
+ * the syntax tree.
+ */
+export function scanSourceFile(file: string): ScannedModule {
+  return scanModuleText(readSourceText(file), file)
+}
+
+/** `scanModule` with a result that is shared while `source` stays the same for `file`. */
+export function scanModuleText(source: string, file: string): ScannedModule {
+  return deriveFromSource("scan-module", file, source, () => scanModule(source, file))
+}
+
 /** Lists the names that a module exports. A default export reads as `default`. Type-only exports are left out. */
 export function exportNames(source: string, file = "module.ts"): string[] {
+  return [...deriveFromSource("export-names", file, source, () => readExportNames(source, file))]
+}
+
+function readExportNames(source: string, file: string): readonly string[] {
   const { module } = parseSync(file, source, { lang: moduleLanguage(file), sourceType: "module" })
   return module.staticExports.flatMap(statement => statement.entries).flatMap((entry) => {
     if (entry.isType) return []

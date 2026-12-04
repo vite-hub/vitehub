@@ -43,7 +43,6 @@ function processOf(app: { db: SyncServices["db"], services: SyncServices }, defi
       if (query.version) url.searchParams.set("version", query.version)
       if (query.where) url.searchParams.set("where", JSON.stringify(query.where))
       const response = await handler.fetch(new Request(url, { headers: headers(caller) }))
-      // SAFETY: the tests read the documented answer of a pull.
       return await response.json() as SyncPullResponse
     },
     async push(name: string, caller: { user: string, teams: readonly string[] }, body: { account: string, mutations: unknown[] }) {
@@ -52,7 +51,6 @@ function processOf(app: { db: SyncServices["db"], services: SyncServices }, defi
         headers: { "content-type": "application/json", origin, ...headers(caller) },
         body: JSON.stringify(body),
       }))
-      // SAFETY: the tests read the documented answer of a push.
       return await response.json() as SyncPushResponse
     },
   }
@@ -60,7 +58,6 @@ function processOf(app: { db: SyncServices["db"], services: SyncServices }, defi
 
 async function triggers(app: { client: { execute: (sql: string) => Promise<{ rows: unknown[] }> } }) {
   const { rows } = await app.client.execute("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY name")
-  // SAFETY: `sqlite_master` has text `name` and `sql` columns.
   return rows as unknown as { name: string, sql: string }[]
 }
 

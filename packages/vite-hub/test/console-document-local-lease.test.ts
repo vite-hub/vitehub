@@ -11,6 +11,7 @@ import { useConsoleToast } from "../src/console/runtime/client/toast"
 import ConsoleDocumentEditor from "../src/console/runtime/components/console-document-editor.vue"
 
 import type { ConsoleDocument, ConsoleDocumentCollection, ConsoleDocumentPresence, ConsoleDocumentSession } from "../src/console/runtime/client/documents"
+import { ButtonStub } from "./console-button"
 
 vi.mock("vue-router", () => ({
   onBeforeRouteLeave: vi.fn(),
@@ -39,10 +40,6 @@ const collection: ConsoleDocumentCollection = {
   titleField: "title",
 }
 
-const UButton = defineComponent({
-  props: { label: String, disabled: Boolean, loading: Boolean },
-  setup: props => () => h("button", { "data-label": props.label, disabled: props.disabled || props.loading }, props.label),
-})
 const UModal = defineComponent({
   props: { open: Boolean },
   setup: (props, { slots }) => () => props.open ? h("section", [slots.body?.(), slots.footer?.()]) : null,
@@ -59,7 +56,7 @@ const stubs = {
   Status: { props: ["label"], template: "<span><slot>{{ label }}</slot></span>" },
   StatusIndicator: { template: "<span />" },
   StatusLabel: { template: "<span><slot /></span>" },
-  UButton,
+  Button: ButtonStub,
   UModal,
   UDropdownMenu,
   UTooltip: { template: "<slot />" },
@@ -224,7 +221,7 @@ describe("Apply from Local only after the lease holder leaves", () => {
     const mounts = editorMounts.count
     const reads = client.get.mock.calls.length
     state.move("Saved by Ben")
-    // A presence answer names the new shared digest. SAFETY: happy-dom provides `document`; this tsconfig has no DOM library.
+    // A presence answer names the new shared digest.
     ;(globalThis as unknown as { document: EventTarget }).document.dispatchEvent(new Event("visibilitychange"))
     await flushPromises()
     expect(client.get.mock.calls.length).toBeGreaterThan(reads)

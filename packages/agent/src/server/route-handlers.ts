@@ -1,6 +1,7 @@
 // The Agent route handlers that generated host code creates when the server starts. The routes module and `chat` are
 // about 1 MB, so each handler imports them on its first call. The declared webhook paths resolve without them, because
 // the declared webhook middleware runs for every request.
+import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { setAgentChannelDeliveryWorkflowOwnershipResolver, setAgentChannelDeliveryWorkflowResolver } from "../internal/channel-delivery.ts"
 import { startingChannelTaskQueue } from "../channel-tasks.ts"
@@ -9,16 +10,10 @@ import { createDeclaredWebhookPathMatcher } from "./route-runtime.ts"
 import type { AgentChannelDeliveryWorkflowBinding } from "../internal/channel-delivery.ts"
 import type { AgentChannelDefinition, AgentInput, MaybePromise } from "../types.ts"
 import type { ViteAgentRouteRuntimeContext } from "./route-runtime.ts"
-import type {
-  AgentChannelChatRouteHandler,
-  AgentChannelChatRouteHandlerOptions,
-  AgentChannelWebhookRouteHandler,
-  AgentChannelWebhookRouteOptions,
-  AgentDiscordGatewayRouteOptions,
-  AgentTelegramPollingRouteOptions,
-  DrainInlineChatInvocationsOptions,
-  DrainInlineChatInvocationsResult,
-} from "./routes.ts"
+import type { AgentChannelWebhookRouteHandler, AgentDiscordGatewayRouteOptions, AgentTelegramPollingRouteOptions } from "./routes.ts"
+import type { AgentChannelChatRouteHandler, AgentChannelChatRouteHandlerOptions } from "./chat-http-route.ts"
+import type { DrainInlineChatInvocationsOptions, DrainInlineChatInvocationsResult } from "./interrupted-chat.ts"
+import type { AgentChannelWebhookRouteOptions } from "./route-runtime.ts"
 
 type AgentRoutesModule = typeof import("./routes.ts")
 
@@ -55,13 +50,9 @@ function lazy<T>(create: (module: AgentRoutesModule) => T): () => Promise<T> {
   })
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
-
 export function hasChannelChatRoute(agent: AgentInput<ViteAgentRouteRuntimeContext>): boolean {
-  if (!isRecord(agent) || !isRecord(agent.channels) || Array.isArray(agent.channels)) return false
-  return Object.values(agent.channels).some((channel) => isRecord(channel) && channel.route !== undefined && channel.route !== false)
+  if (!isRuntimeRecord(agent) || !isRuntimeRecord(agent.channels) || Array.isArray(agent.channels)) return false
+  return Object.values(agent.channels).some((channel) => isRuntimeRecord(channel) && channel.route !== undefined && channel.route !== false)
 }
 
 function agentChannelRouteOptions(channelId: string, channel: AgentChannelDefinition): AgentChannelChatRouteHandlerOptions | undefined {
@@ -72,7 +63,7 @@ function agentChannelRouteOptions(channelId: string, channel: AgentChannelDefini
       origin: channel.kind,
     }
   }
-  if (isRecord(channel.route) && !Array.isArray(channel.route)) {
+  if (isRuntimeRecord(channel.route) && !Array.isArray(channel.route)) {
     // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
     return {
       channelId,
@@ -89,7 +80,7 @@ export function resolveAgentChannelChatRouteHandlerOptions(
 ): AgentChannelChatRouteHandlerOptions {
   const channels =
     // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
-    isRecord(agent) && isRecord(agent.channels) && !Array.isArray(agent.channels) ? (agent.channels as Record<string, AgentChannelDefinition>) : {}
+    isRuntimeRecord(agent) && isRuntimeRecord(agent.channels) && !Array.isArray(agent.channels) ? (agent.channels as Record<string, AgentChannelDefinition>) : {}
   const routeEntries = Object.entries(channels)
     .map(([channelId, channel]) => [channelId, agentChannelRouteOptions(channelId, channel)] as const)
     .filter((entry): entry is readonly [string, AgentChannelChatRouteHandlerOptions] => entry[1] !== undefined)

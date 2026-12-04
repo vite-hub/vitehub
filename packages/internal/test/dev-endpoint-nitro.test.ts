@@ -395,9 +395,7 @@ describe("Nitro dev handler", () => {
     const request = nitroRequest()
     const { grant } = await validateViteHubNitroDevRequest(nitroRequest(), guard)
     const message = expect.objectContaining({ code: "INTERNAL_INVARIANT_FAILED", message: expect.stringContaining("the grant of the dev request") })
-    // SAFETY: the test forges a grant at runtime, as JavaScript callers can.
     expect(() => assertViteHubDevRequestGrant({ label: "Test Dev" } as unknown as ViteHubDevRequestGrant, request)).toThrow(message)
-    // SAFETY: the test passes no grant at runtime, as JavaScript callers can.
     expect(() => assertViteHubDevRequestGrant(undefined as unknown as ViteHubDevRequestGrant, request)).toThrow(message)
     expect(() => assertViteHubDevRequestGrant(grant!, request)).toThrow(message)
   })
@@ -440,7 +438,6 @@ describe("Nitro dev handler", () => {
       const load = async (name: string, source: ViteHubNitroDevHandlerSource) => {
         const file = join(directory, `${name}.mjs`)
         await writeFile(file, renderViteHubNitroDevHandler(source), "utf8")
-        // SAFETY: The rendered route default-exports a Fetchable, and the stub owner export returns its arguments.
         return (await import(pathToFileURL(file).href)).default as { fetch: (request: Request) => unknown[] }
       }
       const request = new Request(`http://localhost${runtimeRoute}`)

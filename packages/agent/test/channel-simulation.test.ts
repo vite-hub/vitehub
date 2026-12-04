@@ -308,7 +308,6 @@ describe("simulated chat Channels", () => {
     const retentionWindow = { durable: false, maxMessages: 100, transcripts: false, ttlMs: 604_800_000 }
     const conversation = { agent: "support", channel: "slack", messages: [], participants: [], provider: "slack", retention: retentionWindow, threadId: "slack:learner:c", truncated: false }
     for (const simulated of [true, false]) {
-      // SAFETY: The test host has the members of the webhook handler that the conversation operations call.
       const reader = { conversation: async () => ({ ...conversation, simulated }) } as unknown as typeof handler
       installChannelsConsoleHost({ agents: { support: agent }, handlers: { support: reader }, options: () => ({}) })
       const input = { agent: "support", channel: "slack", thread: "slack:learner:c" }
@@ -439,7 +438,6 @@ describe("simulated chat Channels", () => {
         return done
       },
     }
-    // SAFETY: The web adapter uses only processMessage on the initialized Chat instance.
     await adapter.initialize(chat as ChatInstance)
     const first = await adapter.handleWebhook(chatRequest("discord", "first"))
     const second = await adapter.handleWebhook(chatRequest("discord", "second"))

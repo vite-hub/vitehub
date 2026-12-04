@@ -1,0 +1,12 @@
+{
+  "packages/presets/test/babysitter-box-commit.test.ts": 1,
+  "packages/presets/test/babysitter-host.test.ts": 1,
+  "packages/presets/test/babysitter-preset.test.ts": 4,
+  "packages/presets/test/github-activity-rename.test.ts": 1,
+  "packages/presets/test/github-checkout.test.ts": 1,
+  "packages/presets/test/github-host-activity.test.ts": 1,
+  "packages/presets/test/github-host-environment.test.ts": 2,
+  "packages/presets/test/github-provider-checkout.test.ts": 3,
+  "packages/presets/test/github-repair.test.ts": 1,
+  "packages/presets/test/labeller.test.ts": 1
+}

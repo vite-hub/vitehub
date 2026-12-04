@@ -207,7 +207,7 @@ export const realtimeErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     REALTIME_RENAMED_AUTHORITY_KEY: {
       why: ({ value }: { value: string }) => `\`realtime.authority\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`authority\`, so Realtime would not use the driver you chose.`,
-      fix: ({ value }: { value: string }) => `Set \`realtime: { driver: ${value} }\`, or run \`npx @vite-hub/codemods driver-key\` to rename it in every config file.`,
+      fix: ({ value }: { value: string }) => `Set \`realtime: { driver: ${value} }\`.`,
     },
   },
 })

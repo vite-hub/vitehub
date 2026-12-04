@@ -1,8 +1,9 @@
 import { hostReadableStream, isResponse } from "./internal/response.ts"
 
-import { isRuntimeObject } from "./internal/runtime-type.ts"
+import { isRuntimeObject, isRuntimeRecord } from "./internal/runtime-type.ts"
 import { getViteHubErrorShape } from "@vite-hub/runtime"
 import { isExecutionBudgetExceededError } from "@vite-hub/runtime/internal/execution-budget"
+import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import { publishedDeliveryArtifactsFromUnknown } from "./delivery-artifacts.ts"
 import { isAsyncIterable } from "./internal/stream-result.ts"
 import { finalChannelOutputSelectedSymbol } from "./internal/final-channel-output.ts"
@@ -80,7 +81,7 @@ function resultPropertyDescriptor(value: unknown, key: PropertyKey): PropertyDes
 }
 
 export function hasTraceableStreamResult(value: unknown): boolean {
-  if (!isRecord(value)) return false
+  if (!isRuntimeRecord(value)) return false
   return ["fullStream", "stream", "textStream"].some((property) => {
     const descriptor = resultPropertyDescriptor(value, property)
     return descriptor !== undefined
@@ -151,7 +152,7 @@ function finalTextFromContent(content: unknown): string | undefined {
 
 function contentFromSteps(steps: unknown[]): unknown[] {
   return steps.flatMap((step) => {
-    if (!isRecord(step)) return []
+    if (!isRuntimeRecord(step)) return []
     const content = ownValue(step, "content")
     const text = ownValue(step, "text")
     if (!Array.isArray(content)) return typeof text === "string" && text ? [{ text, type: "text" }] : []
@@ -181,10 +182,10 @@ function finalTextFromStructuredResult(result: Record<string, unknown>): string 
 
 export function finalTextFromAgentOutput(value: unknown): string | undefined {
   if (typeof value === "string") return value
-  if (!isRecord(value)) return
+  if (!isRuntimeRecord(value)) return
 
   const raw = ownValue(value, "raw")
-  if (isRecord(raw)) {
+  if (isRuntimeRecord(raw)) {
     const final = finalTextFromStructuredResult(raw)
     if (final === "" && Object.getOwnPropertyDescriptor(value, synthesizedAgentOutputSymbol)?.value === true) {
       return textFromResult(value) ?? final
@@ -210,7 +211,7 @@ export function toAgentRunResult(value: unknown): AgentRunResult {
   const explicitText = ownValue(result, "text")
   const selectedChannelOutput = Object.getOwnPropertyDescriptor(result, finalChannelOutputSelectedSymbol)?.value === true
   const raw = selectedChannelOutput ? ownValue(result, "raw") : value
-  const normalized = selectedChannelOutput && isRecord(raw) ? raw : result
+  const normalized = selectedChannelOutput && isRuntimeRecord(raw) ? raw : result
   const selectedValue = (key: string) => ownValue(result, key) ?? ownValue(normalized, key)
   const usageRecord = isUsageRecord(selectedValue("usageRecord"))
     // SAFETY: Agent output normalization establishes the asserted stream result contract.
@@ -231,7 +232,7 @@ export function toAgentRunResult(value: unknown): AgentRunResult {
 }
 
 function isUsageRecord(value: unknown): value is AgentUsageRecord {
-  if (!isRecord(value)) return false
+  if (!isRuntimeRecord(value)) return false
   const maxPrototypeHops = 100
   for (const key of ["calls", "cost", "credentialSource", "latency", "model", "provider", "raw", "response", "run", "transport", "usage"]) {
     const visited = new WeakSet<object>()
@@ -265,10 +266,6 @@ function isUsageRecord(value: unknown): value is AgentUsageRecord {
   return false
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
-
 function readNumber(record: Record<string, unknown>, ...keys: string[]): number | undefined {
   for (const key of keys) {
     const value = readableRecordValue(record, key)
@@ -276,7 +273,7 @@ function readNumber(record: Record<string, unknown>, ...keys: string[]): number 
   }
 }
 
-function readString(record: Record<string, unknown> | undefined, ...keys: string[]): string | undefined {
+function firstStringField(record: Record<string, unknown> | undefined, ...keys: string[]): string | undefined {
   if (!record) return
   for (const key of keys) {
     const value = readableRecordValue(record, key)
@@ -288,7 +285,7 @@ function readString(record: Record<string, unknown> | undefined, ...keys: string
 function readableRecordValue<T extends object, K extends keyof T>(record: T, key: K): T[K] | undefined
 function readableRecordValue(record: unknown, key: string): unknown
 function readableRecordValue(record: unknown, key: string): unknown {
-  if (!isRecord(record)) return
+  if (!isRuntimeRecord(record)) return
   for (const source of boundedPrototypeChain(record)) {
     if (source === Object.prototype) return
     let descriptor: PropertyDescriptor | undefined
@@ -311,7 +308,7 @@ function readableRecordValue(record: unknown, key: string): unknown {
 }
 
 function readDetails(value: unknown): Record<string, number> | undefined {
-  if (!isRecord(value)) return
+  if (!isRuntimeRecord(value)) return
   const details: Record<string, number> = {}
   let descriptors: PropertyDescriptorMap
   try {
@@ -334,7 +331,7 @@ function readDetails(value: unknown): Record<string, number> | undefined {
 }
 
 function readableProperty(value: unknown, key: string): unknown {
-  if (!isRecord(value)) return
+  if (!isRuntimeRecord(value)) return
   try {
     return Reflect.get(value, key)
   }
@@ -344,7 +341,7 @@ function readableProperty(value: unknown, key: string): unknown {
 }
 
 function readableRunMetadata(value: unknown): Record<string, unknown> {
-  if (!isRecord(value)) return {}
+  if (!isRuntimeRecord(value)) return {}
   const metadata: Record<string, unknown> = {}
   let source: object | null = value
   while (source && source !== Object.prototype) {
@@ -390,7 +387,7 @@ function mergedRunMetadata(...values: unknown[]): Partial<AgentRunMetadata> | un
 }
 
 function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
-  return isRecord(value) && typeof value.then === "function"
+  return isRuntimeRecord(value) && typeof value.then === "function"
 }
 
 async function resolveUsageValue(value: unknown): Promise<unknown> {
@@ -398,7 +395,7 @@ async function resolveUsageValue(value: unknown): Promise<unknown> {
 }
 
 function usageMetadataValue(result: unknown, key: string): unknown {
-  if (!isRecord(result)) return
+  if (!isRuntimeRecord(result)) return
   if (!hasTraceableStreamResult(result)) return readableRecordValue(result, key)
   // Stream result getters can create rejecting promise projections while the provider is still running.
   const descriptor = resultPropertyDescriptor(result, key)
@@ -409,11 +406,11 @@ function usageMetadataValue(result: unknown, key: string): unknown {
 }
 
 function modelMetadataFromResult(result: unknown): Pick<AgentUsageRecord, "model" | "provider" | "transport"> | undefined {
-  if (!isRecord(result)) return
+  if (!isRuntimeRecord(result)) return
   const responseValue = usageMetadataValue(result, "response")
-  const response = isRecord(responseValue) ? responseValue : undefined
-  const rawModel = readString(response, "modelId", "model") ?? readString(result, "modelId", "model")
-  const provider = readString(result, "provider")
+  const response = isRuntimeRecord(responseValue) ? responseValue : undefined
+  const rawModel = firstStringField(response, "modelId", "model") ?? firstStringField(result, "modelId", "model")
+  const provider = firstStringField(result, "provider")
   if (rawModel === undefined && provider !== "gateway") return
   const scope = rawModel && provider && provider !== "gateway" ? modelVendorScope(provider) : undefined
   const model = scope && rawModel && !rawModel.includes("/")
@@ -441,7 +438,7 @@ function modelVendorScope(provider: string): string {
 }
 
 function isDateValue(value: unknown): value is Date {
-  if (!isRecord(value)) return false
+  if (!isRuntimeRecord(value)) return false
   try {
     Date.prototype.getTime.call(value)
     return true
@@ -452,10 +449,10 @@ function isDateValue(value: unknown): value is Date {
 }
 
 function responseFromResult(result: unknown): AgentUsageRecord["response"] | undefined {
-  if (!isRecord(result)) return
+  if (!isRuntimeRecord(result)) return
   const responseValue = usageMetadataValue(result, "response")
-  const response = isRecord(responseValue) ? responseValue : undefined
-  const id = readString(response, "id")
+  const response = isRuntimeRecord(responseValue) ? responseValue : undefined
+  const id = firstStringField(response, "id")
   const timestamp = response ? readableRecordValue(response, "timestamp") : undefined
   const finishReason = usageMetadataValue(result, "finishReason")
   if (id === undefined && timestamp === undefined) return
@@ -467,9 +464,9 @@ function responseFromResult(result: unknown): AgentUsageRecord["response"] | und
 }
 
 function latencyFromResult(result: unknown): AgentUsageRecord["latency"] | undefined {
-  if (!isRecord(result)) return
+  if (!isRuntimeRecord(result)) return
   const latencyValue = usageMetadataValue(result, "latency")
-  const source = isRecord(latencyValue) ? latencyValue : result
+  const source = isRuntimeRecord(latencyValue) ? latencyValue : result
   const durationMs = readNumber(source, "durationMs", "duration_ms")
   const timeToFirstTokenMs = readNumber(source, "timeToFirstTokenMs", "ttftMs", "time_to_first_token_ms")
   const tokensPerSecond = readNumber(source, "tokensPerSecond", "tokens_per_second")
@@ -482,12 +479,12 @@ function latencyFromResult(result: unknown): AgentUsageRecord["latency"] | undef
 }
 
 function providerCostFromResult(result: unknown): AgentUsageRecord["cost"] | undefined {
-  if (!isRecord(result)) return
+  if (!isRuntimeRecord(result)) return
   const providerMetadata = usageMetadataValue(result, "providerMetadata")
-  if (!isRecord(providerMetadata)) return
+  if (!isRuntimeRecord(providerMetadata)) return
   for (const metadata of Object.values(providerMetadata)) {
-    const usage = isRecord(metadata) ? readableRecordValue(metadata, "usage") : undefined
-    const cost = isRecord(usage) ? readableRecordValue(usage, "cost") : undefined
+    const usage = isRuntimeRecord(metadata) ? readableRecordValue(metadata, "usage") : undefined
+    const cost = isRuntimeRecord(usage) ? readableRecordValue(usage, "cost") : undefined
     if (typeof cost === "number" && Number.isFinite(cost) && cost >= 0) {
       return materializeAgentUsageCost({
         estimated: false,
@@ -504,7 +501,7 @@ function usageRecordFromUsage(
   fallbackMetadataSource?: unknown,
   run?: Partial<AgentRunMetadata>,
 ): AgentUsageRecord | undefined {
-  if (!isRecord(rawUsage)) return
+  if (!isRuntimeRecord(rawUsage)) return
   const inputTokens = readNumber(rawUsage, "inputTokens", "promptTokens", "input_tokens", "prompt_tokens")
   const outputTokens = readNumber(rawUsage, "outputTokens", "completionTokens", "output_tokens", "completion_tokens")
   const totalTokens = readNumber(rawUsage, "totalTokens", "tokens", "total_tokens")
@@ -595,7 +592,7 @@ export function usageRecordFromStreamChunk(chunk: unknown, fallbackMetadataSourc
 }
 
 function usageRecordFromStreamChunkOnce(chunk: unknown, fallbackMetadataSource?: unknown, run?: Partial<AgentRunMetadata>): AgentUsageRecord | undefined {
-  if (!isRecord(chunk)) return
+  if (!isRuntimeRecord(chunk)) return
   const type = String(readableRecordValue(chunk, "type") || "")
   const usageRecord = readableRecordValue(chunk, "usageRecord")
   if (type === "usage" && isUsageRecord(usageRecord)) {
@@ -613,12 +610,12 @@ function usageRecordFromStreamChunkOnce(chunk: unknown, fallbackMetadataSource?:
 }
 
 async function usageFromResult(result: unknown, run?: Partial<AgentRunMetadata>): Promise<AgentUsageRecord | undefined> {
-  if (!isRecord(result)) return
+  if (!isRuntimeRecord(result)) return
   return usageRecordFromUsage(await resolveUsageValue(readableRecordValue(result, "usage") ?? readableRecordValue(result, "totalUsage")), result, undefined, run)
 }
 
 export async function resolveAgentUsageRecord(value: unknown, run?: Partial<AgentRunMetadata>): Promise<AgentUsageRecord | undefined> {
-  if (!isRecord(value)) return
+  if (!isRuntimeRecord(value)) return
   const usageRecord = ownValue(value, "usageRecord")
   if (isUsageRecord(usageRecord)) return withFallbackUsageMetadata(usageRecord, value, run)
   return await usageFromResult(value, run) ?? await usageFromResult(readableRecordValue(value, "raw"), run)
@@ -626,7 +623,7 @@ export async function resolveAgentUsageRecord(value: unknown, run?: Partial<Agen
 
 /** Resolve usage while a provider stream is still active without evaluating deferred getters. */
 export async function resolveAgentUsageRecordDuringStream(value: unknown, run?: Partial<AgentRunMetadata>): Promise<AgentUsageRecord | undefined> {
-  if (!isRecord(value)) return
+  if (!isRuntimeRecord(value)) return
   const usageRecord = ownValue(value, "usageRecord")
   if (isUsageRecord(usageRecord)) return withFallbackUsageMetadata(usageRecord, value, run)
   const usage = usageMetadataValue(value, "usage") ?? usageMetadataValue(value, "totalUsage")
@@ -634,7 +631,7 @@ export async function resolveAgentUsageRecordDuringStream(value: unknown, run?: 
     return usageRecordFromUsage(await resolveUsageValue(usage), value, undefined, run)
   }
   const raw = usageMetadataValue(value, "raw")
-  if (!isRecord(raw)) return
+  if (!isRuntimeRecord(raw)) return
   return usageRecordFromUsage(
     await resolveUsageValue(usageMetadataValue(raw, "usage") ?? usageMetadataValue(raw, "totalUsage")),
     raw,
@@ -805,7 +802,7 @@ export function toAgentStreamEvent(
   if (type === "error") {
     const approvalRequest = getViteHubErrorShape(value.error)?.code === "APPROVAL_REQUIRED"
       && value.error instanceof Error
-      && isRecord(value.error.cause)
+      && isRuntimeRecord(value.error.cause)
       ? value.error.cause
       : undefined
     const approvalId = approvalRequest?.id
@@ -817,19 +814,19 @@ export function toAgentStreamEvent(
     }
     // SAFETY: Agent output normalization establishes the asserted stream result contract.
     const error = value.error
-    const crossRealmError = crossRealmStreamError(error)
+    const nativeError = isNativeError(error) ? error : undefined
     const diagnostic = gatewayAuthenticationRunError(error)
     const event = {
       ...(diagnostic ? { code: diagnostic.code } : {}),
       error: diagnostic
         ? `${diagnostic.why} ${diagnostic.fix}`
-        : crossRealmError?.message ?? unbrandedSameRealmErrorMessage(error) ?? safeStreamErrorString(error),
+        : safeStreamErrorString(error, nativeError),
       ...(typeof value.id === "string" ? { id: value.id } : {}),
       ...optionalMessageId(messageId),
       ...(value.recoverable === true ? { recoverable: true } : {}),
       type: "error" as const,
     }
-    if (crossRealmError) Object.defineProperty(event, agentStreamErrorSymbol, { value: crossRealmError.value })
+    if (nativeError) Object.defineProperty(event, agentStreamErrorSymbol, { value: nativeError })
     return event
   }
   if (type === "usage" && isUsageRecord(value.usageRecord)) {
@@ -842,114 +839,14 @@ export function toAgentStreamEvent(
   return undefined
 }
 
-function crossRealmStreamError(error: unknown): { message: string; value: object } | undefined {
-  if (error === null || typeof error !== "object") return
+function safeStreamErrorString(error: unknown, nativeError: Error | undefined): string {
   try {
-    const currentIsError: unknown = Reflect.get(Error, "isError")
-    // Node exposes the same intrinsic brand check through util.types. Use it
-    // when Error.isError is unavailable so custom Symbol.toStringTag values
-    // remain valid while prototype-only forgeries are rejected.
-    const processValue: unknown = Reflect.get(globalThis, "process")
-    const getBuiltinModule: unknown = processValue && typeof processValue === "object"
-      ? Reflect.get(processValue, "getBuiltinModule")
-      : undefined
-    const nativeIsError = typeof getBuiltinModule === "function"
-      ? Reflect.get(Reflect.apply(getBuiltinModule, processValue, ["util"]), "types")
-      : undefined
-    const intrinsicIsError = isRecord(nativeIsError)
-      ? Reflect.get(nativeIsError, "isNativeError")
-      : undefined
-    const hasToStringTag = Symbol.toStringTag in error
-    // A proxy can hide the tag from the `in` check while returning a forged
-    // value from property access. Reject that inconsistent shape before the
-    // structural fallback can mistake it for an Error.
-    if (!hasToStringTag && Reflect.get(error, Symbol.toStringTag) === "Error") return
-    const nativeBranded = typeof currentIsError === "function"
-      ? currentIsError(error) === true
-      : typeof intrinsicIsError === "function"
-        ? intrinsicIsError(error) === true
-        : undefined
-    if (nativeBranded === false) return
-    // Avoid traversing arbitrary provider objects with structuredClone when
-    // no native brand helper is available. Genuine Errors either expose the
-    // intrinsic Error tag, inherit from Error in this realm, or carry a
-    // custom toStringTag that still needs clone validation.
-    if (nativeBranded === undefined && !hasToStringTag
-      && Object.prototype.toString.call(error) !== "[object Error]"
-      && !(error instanceof Error)) return
-    // A custom tag alone is not evidence of an Error. Avoid cloning arbitrary
-    // provider payloads unless they expose one of the standard Error fields;
-    // genuine cross-realm Errors provide these even when their tag is custom.
-    if (nativeBranded === undefined && hasToStringTag && !(error instanceof Error)
-      && !Reflect.has(error, "message") && !Reflect.has(error, "stack") && !Reflect.has(error, "cause")) return
-    // structuredClone preserves the intrinsic Error brand but does not copy
-    // user-defined symbol tags or an Error prototype chain onto plain objects.
-    // Prefer it when available so configurable stack descriptors cannot forge
-    // the fallback brand.
-    const structuredClone = Reflect.get(globalThis, "structuredClone")
-    let cloneBranded = false
-    if (typeof structuredClone === "function") {
-      try {
-        const clone = Reflect.apply(structuredClone, globalThis, [error])
-        if (Object.prototype.toString.call(clone) !== "[object Error]" && nativeBranded !== true) return
-        // A successful clone carries the engine's intrinsic Error brand. Keep
-        // this result so Firefox-style configurable data `stack` properties
-        // do not need to resemble V8's accessor descriptor.
-        cloneBranded = true
-      }
-      catch {
-        // No portable brand signal remains when cloning fails.
-      }
+    if (nativeError) {
+      const message: unknown = nativeError.message
+      return message === undefined ? "" : String(message)
     }
-    // A failed clone provides no portable brand signal. Prototype chains and
-    // stack descriptors are forgeable (including by copying native accessors),
-    // so fail closed rather than preserving an attacker-controlled object.
-    const branded = cloneBranded || nativeBranded === true
-    if (!branded) return
-    const message = Reflect.get(error, "message")
-    return { message: message === undefined ? "" : String(message), value: error }
-  }
-  catch {
-    return
-  }
-}
-
-function hasNativeErrorBrandCheck(): boolean {
-  try {
-    if (typeof Reflect.get(Error, "isError") === "function") return true
-    const processValue: unknown = Reflect.get(globalThis, "process")
-    return Boolean(processValue && typeof processValue === "object"
-      && typeof Reflect.get(processValue, "getBuiltinModule") === "function")
-  }
-  catch {
-    return false
-  }
-}
-
-/**
- * The message of an Error of this realm when no native brand check exists and cloning failed.
- * The event shows the message but does not carry the Error, because nothing proves its brand.
- */
-function unbrandedSameRealmErrorMessage(error: unknown): string | undefined {
-  if (!(error instanceof Error) || hasNativeErrorBrandCheck()) return
-  try {
-    const message = Reflect.get(error, "message")
-    return message === undefined ? "" : String(message)
-  }
-  catch {
-    return
-  }
-}
-
-function safeStreamErrorString(error: unknown): string {
-  try {
     const value = error || "Unknown error"
-    const text = String(value)
-    if (text === "Error" && typeof value === "object" && value !== null
-      && Reflect.getPrototypeOf(value) === Error.prototype) {
-      return "[object Object]"
-    }
-    return text
+    return String(value)
   }
   catch {
     return "Unknown error"

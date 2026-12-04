@@ -1,5 +1,5 @@
 import type { CommentDelivery, CommentMessage, CommentThread as CommentThreadModel, CommentUser } from "@vite-hub/comments/client";
-import { type Component, computed, defineComponent, h, inject, nextTick, type PropType, provide, ref, type Ref, type SlotsType, type VNode } from "vue";
+import { type Component, computed, defineComponent, h, inject, nextTick, type PropType, provide, ref, type Ref, shallowRef, type SlotsType, type VNode } from "vue";
 import { RollNumber } from "./motion.ts";
 import {
   commentThreadPortals,
@@ -351,6 +351,17 @@ const resolvedMarker = (thread: CommentThreadModel) =>
 
 export { messagesSinceResolved } from "../../registry/comments/status.ts";
 
+function draftModel<T>(bound: () => T | undefined, start: T, update: (value: T) => void) {
+  const local = shallowRef(start);
+  return computed({
+    get: () => bound() ?? local.value,
+    set: (value: T) => {
+      local.value = value;
+      update(value);
+    },
+  });
+}
+
 // The thread of one pin: the comment and its replies, a reply box, Resolve or Reopen, and Close.
 // With `preview` it is the hover card of a pin: the comment, the reply count, and no controls.
 // A reply clears its box only after `onReply` has succeeded. On a failure the text stays and the error shows.
@@ -390,6 +401,12 @@ export const CommentThread = defineComponent({
     /** `sm` is a compact thread for a small floating card: 14px text, tighter rows, and a compact reply box. */
     // SAFETY: Vue's runtime constructor cannot express this string literal union.
     size: { default: "md", type: String as PropType<CommentComposerSize> },
+    reply: { type: String },
+    defaultReply: { default: "", type: String },
+    mentions: { type: Array as PropType<string[]> },
+    defaultMentions: { default: () => [], type: Array as PropType<string[]> },
+    files: { type: Array as PropType<File[]> },
+    defaultFiles: { default: () => [], type: Array as PropType<File[]> },
     /** Sends a reply. Gets `(body, mentions, files)`. */
     onReply: { type: Function as PropType<(body: string, mentions: string[], files: File[]) => Done> },
     /** Saves an edited message. Gets `(messageId, body, mentions)`. */
@@ -399,7 +416,7 @@ export const CommentThread = defineComponent({
     onResolve: { type: Function as PropType<() => Done> },
     onReopen: { type: Function as PropType<() => Done> },
   },
-  emits: ["close"],
+  emits: ["close", "update:reply", "update:mentions", "update:files"],
   // SAFETY: Vue uses Object as its runtime slots marker.
   slots: Object as SlotsType<CommentThreadSlots>,
   setup(props, { emit, expose, slots }) {
@@ -407,9 +424,9 @@ export const CommentThread = defineComponent({
     const icons = useViteHubUIIcons();
     const comments = injectComments();
     const root = ref<HTMLElement | null>(null);
-    const reply = ref("");
-    const mentions = ref<string[]>([]);
-    const files = ref<File[]>([]);
+    const reply = draftModel(() => props.reply, props.defaultReply, (value) => emit("update:reply", value));
+    const mentions = draftModel(() => props.mentions, props.defaultMentions, (value) => emit("update:mentions", value));
+    const files = draftModel(() => props.files, props.defaultFiles, (value) => emit("update:files", value));
     const sending = ref(false);
     const failure = ref<string | undefined>();
     const composer = ref<{ focus: () => void } | null>(null);
@@ -451,9 +468,19 @@ export const CommentThread = defineComponent({
       const submitted = reply.value;
       const submittedMentions = mentions.value;
       const submittedFiles = files.value;
+      const mentionSnapshot = [...submittedMentions];
+      const fileSnapshot = [...submittedFiles];
       try {
         await props.onReply(submit.body, [...submit.mentions], [...submit.files]);
-        if (reply.value === submitted && mentions.value === submittedMentions && files.value === submittedFiles) {
+        if (
+          reply.value === submitted &&
+          mentions.value === submittedMentions &&
+          files.value === submittedFiles &&
+          submittedMentions.length === mentionSnapshot.length &&
+          mentionSnapshot.every((id, index) => id === submittedMentions[index]) &&
+          submittedFiles.length === fileSnapshot.length &&
+          fileSnapshot.every((file, index) => file === submittedFiles[index])
+        ) {
           reply.value = "";
           mentions.value = [];
           files.value = [];

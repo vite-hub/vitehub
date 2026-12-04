@@ -31,7 +31,6 @@ function fakeDriver() {
   const ended: string[] = []
   const connect: PostgresDriverConnect = <TRelations extends AnyRelations>({ url }: { url?: string }) => {
     opened.push(url ?? "env")
-    // SAFETY: the tests read only `$client` and plain properties, which this object answers.
     const db = { $client: { url } } as unknown as PostgresDrizzle<TRelations>
     return { db, end: async () => { ended.push(url ?? "env") } }
   }

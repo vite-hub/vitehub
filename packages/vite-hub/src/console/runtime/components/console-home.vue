@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { Status, type StatusTone } from "@vite-hub/ui";
 import { useCollection } from "vite-hub/source/client";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
@@ -206,7 +207,7 @@ onBeforeUnmount(() => {
       <template #header>
         <ConsolePageHeader title="Overview" :toggle="false">
           <template v-if="siteUrl || commentsEnabled" #right>
-            <UButton v-if="siteUrl" color="neutral" variant="outline" icon="i-lucide-external-link" label="Visit site" data-compact :to="siteUrl" target="_blank" rel="noreferrer" />
+            <a v-if="siteUrl" data-slot="button" data-variant="outline" data-size="sm" data-compact :href="siteUrl" target="_blank" rel="noreferrer"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Visit site</span></a>
             <ConsoleCommentOnSite v-if="commentsEnabled" />
           </template>
         </ConsolePageHeader>
@@ -225,14 +226,18 @@ onBeforeUnmount(() => {
           <p class="mt-1.5 max-w-sm text-sm text-pretty text-muted">
             The app does not accept the signature of this Console. Set the key of the link on the app, then check again.
           </p>
-          <UButton
+          <Button
             class="mt-5"
-            variant="outline"
-            icon="i-lucide-refresh-cw"
-            label="Check again"
-            :loading="checking"
+            data-variant="outline"
+            data-size="sm"
+            :disabled="checking"
+            :aria-busy="checking || undefined"
             @click="checkSession(true)"
-          />
+          >
+            <Icon v-if="checking" name="i-lucide-loader-circle" data-slot="spinner" />
+            <Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" />
+            <span data-slot="label">Check again</span>
+          </Button>
           <p class="mt-3 min-h-5 text-xs text-muted" role="status">{{ stillSignedOut ? "The app still refuses this Console." : "" }}</p>
         </main>
         <main v-else class="vitehub-console-page">
@@ -293,17 +298,17 @@ onBeforeUnmount(() => {
                     <dd class="vitehub-overview__detail-value font-mono text-xs">
                       <span v-if="build.commit.branch" class="truncate">{{ build.commit.branch }}</span>
                       <span class="shrink-0 text-muted">{{ build.commit.sha.slice(0, 7) }}</span>
-                      <UButton
+                      <a
                         v-if="compareUrl"
                         class="ms-auto -me-2 font-sans"
-                        label="Compare"
-                        :to="compareUrl"
+                        data-slot="button"
+                        :href="compareUrl"
                         target="_blank"
                         rel="noopener noreferrer"
-                        variant="ghost"
-                        size="xs"
+                        data-variant="ghost"
+                        data-size="xs"
                         title="Compare the live commit with the default branch on GitHub"
-                      />
+                      ><span data-slot="label">Compare</span></a>
                     </dd>
                   </div>
                   <div v-if="build.commit?.message" class="vitehub-overview__detail">
@@ -325,7 +330,7 @@ onBeforeUnmount(() => {
                     <li v-if="recentSessions.error.value" class="vitehub-console__overview-row">
                       <Icon name="i-lucide-cloud-off" class="vitehub-console__overview-icon" />
                       <span class="vitehub-console__overview-description">Could not load recent sessions.</span>
-                      <UButton class="ms-auto" variant="ghost" size="xs" label="Try again" @click="loadRecentSessions" />
+                      <Button class="ms-auto" data-variant="ghost" data-size="xs" @click="loadRecentSessions"><span data-slot="label">Try again</span></Button>
                     </li>
                     <li v-for="session in sessionItems" :key="session.id">
                       <button
@@ -362,7 +367,7 @@ onBeforeUnmount(() => {
               <section v-else-if="!availableSections.length" class="grid justify-items-start gap-1 rounded-lg border border-default p-4" aria-labelledby="console-home-start">
                 <h2 id="console-home-start" class="text-sm font-medium text-highlighted">Add your first primitive</h2>
                 <p class="max-w-md text-sm text-pretty text-muted">No primitive in this app has a Console page yet.</p>
-                <UButton class="mt-3" icon="i-lucide-plus" label="Add primitive" @click="openConsoleAddPrimitive()" />
+                <Button class="mt-3" data-variant="solid" data-size="sm" @click="openConsoleAddPrimitive()"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Add primitive</span></Button>
               </section>
               <section v-else class="grid gap-2" aria-labelledby="console-home-primitives">
                 <div class="flex items-center justify-between gap-2">

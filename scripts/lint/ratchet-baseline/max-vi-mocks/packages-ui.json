@@ -1,0 +1,9 @@
+{
+  "packages/ui/test/chat-without-agent.test.ts": 2,
+  "packages/ui/test/highlighted-code-retry.test.ts": 1,
+  "packages/ui/test/imperative-adapters.test.ts": 2,
+  "packages/ui/test/lazy-code-view.test.ts": 1,
+  "packages/ui/test/markdown-math-lazy.test.ts": 1,
+  "packages/ui/test/workspace-component.test.ts": 4,
+  "packages/ui/test/workspace.test.ts": 2
+}

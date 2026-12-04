@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, ref } from "vue";
 
 import { describeConsoleSchemaFields } from "../client/schema-form";
+import Icon from "./console-icon.vue";
 import ConsoleSchemaField from "./console-schema-field.vue";
 
 /**
@@ -63,14 +65,16 @@ function update(name: string, value: unknown): void {
       @update:model-value="update(field.name, $event)"
       @submit="emit('submit')"
     />
-    <UButton
+    <Button
       v-if="folded.length"
-      variant="ghost"
       class="w-fit"
-      :icon="showAll ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
-      :label="showAll ? `Hide ${folded.length} empty` : `Show ${folded.length} more`"
       :aria-expanded="showAll"
+      data-variant="ghost"
+      data-size="sm"
       @click="showAll = !showAll"
-    />
+    >
+      <Icon :name="showAll ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" data-slot="leadingIcon" />
+      <span data-slot="label">{{ showAll ? `Hide ${folded.length} empty` : `Show ${folded.length} more` }}</span>
+    </Button>
   </div>
 </template>

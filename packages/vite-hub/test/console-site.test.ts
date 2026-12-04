@@ -253,6 +253,20 @@ describe("GET /_vitehub/site?token= with an impersonate or preview token", () =>
   })
 })
 
+describe("the Console and Content pill scripts", () => {
+  it("reads the Worker binding after registering the tools", async () => {
+    vi.stubEnv("VITEHUB_CONSOLE_URL", undefined)
+    const app = {}
+    installConsolePill(app, { base: "/portal/", development: true, version: "0.4.0", content: true })
+    vi.stubGlobal("__env__", { VITEHUB_CONSOLE_URL: "https://console.example.com" })
+    const response = await respondViteHubPageSession(app, new Request(`${origin}/portal/_vitehub/page/tools`))
+    expect(readViteHubPageSession(await response.json()).tools.map(({ script }) => script)).toEqual([
+      "https://console.example.com/page/0.4.0/page-tool.js?base=%2Fportal",
+      "https://console.example.com/page/0.4.0/content-tool.js?base=%2Fportal",
+    ])
+  })
+})
+
 describe("the site cookie", () => {
   it("names the person of the token, a member with the console role and a guest without it", async () => {
     const member = await signIn()
@@ -441,6 +455,18 @@ describe("GET /_vitehub in an app without the pill, such as with comments: false
   it("answers 404 for an app origin that the Console cannot open", async () => {
     installConsoleDevelopment("", true)
     expect((await enter("/_vitehub", {}, "http://192.168.0.38:3000")).status).toBe(404)
+  })
+
+  it("logs the runtime Console URL diagnostic instead of blaming the app origin", async () => {
+    vi.stubEnv("VITEHUB_CONSOLE_URL", "console.example.com")
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      expect((await enter("/_vitehub", {}, "https://app.example.com")).status).toBe(500)
+      expect(log).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ code: "RUNTIME_CONSOLE_URL_INVALID" }))
+    }
+    finally {
+      log.mockRestore()
+    }
   })
 
   it("opens the Console only with GET and HEAD", async () => {

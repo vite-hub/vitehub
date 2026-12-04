@@ -102,7 +102,7 @@ export default defineBrowser(async (
 Create `server/api/page-html.post.ts`. This route checks the request body and sends it to the `page-html` task:
 
 ```ts [server/api/page-html.post.ts]
-import { defineEventHandler, readValidatedBody } from 'h3'
+import { defineEventHandler, readValidatedBody } from 'nitro/h3'
 import * as v from 'valibot'
 import { runBrowser } from 'vite-hub/browser'
 import { toResponse } from 'vite-hub/runtime'

@@ -13,12 +13,9 @@ import type { BaseIssue, BaseSchema } from "valibot"
 import type { FieldAccess } from "./field-schema.ts"
 import type { EnvField, EnvFieldKind, Framework, LiteralValue, PlannedFollowUp } from "./fields.ts"
 import type { RuntimeConfigValue } from "./nuxt-config.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 type JsonObject = Record<string, unknown>
-
-function isRecord(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)

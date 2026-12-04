@@ -68,13 +68,11 @@ function createWorkspace(
     async readFile(path, options) {
       const content = files.get(path)
       if (content === undefined) throw new Error(`missing ${path}`)
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       return (options?.encoding === "binary" ? new TextEncoder().encode(content) : content) as never
     },
     async stat(path) {
       const entry = entries.find(entry => entry.path === path)
       if (!entry) throw new Error(`missing ${path}`)
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       return entry as WorkspaceStat
     },
     async exists(path) {
@@ -104,7 +102,6 @@ function createWorkspace(
   return {
     history: createRuntimeWorkspace({ name: "access-fixture", store: { driver: "memory" } }).history,
     fs: executor ? attachWorkspaceSourceRequestExecution(fs, executor) : fs,
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     tools: asUnknownBoundary({
       inspect: () => ({}),
       none: () => ({}),
@@ -119,13 +116,10 @@ function createWorkspaceWithRootFile(path: string, content: string): ReadonlyWor
     fs: {
       ...base.fs,
       async readFile(requested, options) {
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
         if (requested === path) return (options?.encoding === "binary" ? new TextEncoder().encode(content) : content) as never
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
         return await base.fs.readFile(requested, options as never)
       },
       async stat(requested) {
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
         if (requested === path) return { path, size: content.length, type: "file" } as WorkspaceStat
         return await base.fs.stat(requested)
       },
@@ -152,14 +146,11 @@ function createWorkspaceWithStaleIngestion(): ReadonlyWorkspaceFacade {
     fs: {
       async readFile(path, options) {
         const content = staleFiles.get(path)
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
         if (content !== undefined) return (options?.encoding === "binary" ? new TextEncoder().encode(content) : content) as never
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
         return await base.fs.readFile(path, options as never)
       },
       async stat(path) {
         const entry = staleEntries.find(entry => entry.path === path)
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
         if (entry) return entry as WorkspaceStat
         return await base.fs.stat(path)
       },
@@ -173,7 +164,6 @@ function createWorkspaceWithStaleIngestion(): ReadonlyWorkspaceFacade {
         ]
       },
       async glob(pattern, options) {
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
         return [...await base.fs.glob(pattern as never, options), ...staleEntries]
       },
       async search(query) {
@@ -215,14 +205,11 @@ function createWorkspaceWithCustomerIngestion(): ReadonlyWorkspaceFacade {
     fs: {
       async readFile(path, options) {
         const content = files.get(path)
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
         if (content !== undefined) return (options?.encoding === "binary" ? new TextEncoder().encode(content) : content) as never
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
         return await base.fs.readFile(path, options as never)
       },
       async stat(path) {
         const entry = entries.find(entry => entry.path === path)
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
         if (entry) return entry as WorkspaceStat
         return await base.fs.stat(path)
       },
@@ -290,7 +277,6 @@ describe("access capability", () => {
   it("fails fast when no access surface is configured", async () => {
     const { access } = await import("../src/capabilities.ts")
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     expect(() => access({} as never)).toThrow("access() requires at least one access surface")
   })
 
@@ -303,7 +289,6 @@ describe("access capability", () => {
       tools: ({ workspace }) => ({
         inScope: {
           name: "inScope",
-          // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
           execute: async input => await workspace.fs.exists((input as { path: string }).path),
         },
       }) satisfies AgentToolSet,
@@ -495,7 +480,6 @@ describe("access capability", () => {
         access({
           workspace: {
             resolve: ({ input }) => {
-              // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
               const context = input.get().context as { customer?: unknown } | undefined
               const customer = typeof context?.customer === "string"
                 ? context.customer
@@ -576,7 +560,6 @@ describe("access capability", () => {
     const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     const { access } = await import("../src/capabilities.ts")
     const base = createWorkspace()
-    // SAFETY: This fixture implements the only WorkspaceSession method exercised by this test.
     const createSession = () => asUnknownBoundary({
       glob: vi.fn(async () => []),
     }) as WorkspaceSession
@@ -659,7 +642,6 @@ describe("access capability", () => {
       readonly #value = "workspace"
 
       async startSession() {
-        // SAFETY: This fixture implements the only WorkspaceSession method exercised by this test.
         return asUnknownBoundary(new Session()) as WorkspaceSession
       }
 
@@ -689,7 +671,6 @@ describe("access capability", () => {
     const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     const { access } = await import("../src/capabilities.ts")
     const base = createWorkspace()
-    // SAFETY: This fixture implements the only WorkspaceSession method exercised by this test.
     const session = asUnknownBoundary(Object.freeze({
       async glob() {
         return []
@@ -834,7 +815,6 @@ describe("access capability", () => {
         workspaceShell(),
       ],
     }, { ...runtime(), runtimeConfig: {} }, { prompt: "check" }, createWorkspace())
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const result = await resolved.tools!.shell.execute!({ command: "ls customers" }) as { stdout: string }
 
     expect(resolved.tools!.materialize_sources).toBeUndefined()
@@ -858,7 +838,6 @@ describe("access capability", () => {
     const base = createWorkspace()
     const workspace: ReadonlyWorkspaceFacade = {
       ...base,
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       fs: {
         ...base.fs,
         async exists(path: string) {
@@ -881,7 +860,6 @@ describe("access capability", () => {
         workspaceShell(),
       ],
     }, { ...runtime(), runtimeConfig: {} }, { prompt: "check" }, workspace)
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const result = await resolved.tools!.shell.execute!({ command: `rg -i "months.*stock" portal/app --max-depth 3` }) as { stdout: string }
 
     expect(result.stdout).toBe("native rg\n")
@@ -929,14 +907,12 @@ describe("access capability", () => {
       request: { query: { region: "eu", tag: ["first", "second"] } },
       url: "https://portal.example.com/runtime/inventory-health",
     }), "read", { workspaceDefinition })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const executeShell = asUnknownBoundary(resolved.tools!.shell.execute) as (
       input: { command: string },
       options: { messages: unknown[], toolCallId: string },
     ) => Promise<{ exitCode: number, stdout: string }>
     const result = await executeShell(
       { command: "curl 'https://portal.example.com/runtime/inventory-health?tag=first&tag=second&region=eu'" },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { toolCallId: "test", messages: [] } as never,
     )
 
@@ -993,14 +969,12 @@ describe("access capability", () => {
       request: { body: { filter: { region: "eu", enabled: true }, tags: ["first", "second"] } },
       url: "https://portal.example.com/runtime/inventory-health",
     }), "read", { workspaceDefinition })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const executeShell = asUnknownBoundary(resolved.tools!.shell.execute) as (
       input: { command: string },
       options: { messages: unknown[], toolCallId: string },
     ) => Promise<{ exitCode: number, stdout: string }>
     const result = await executeShell(
       { command: `curl -X POST -d '{"tags":["first","second"],"filter":{"enabled":true,"region":"eu"}}' 'https://portal.example.com/runtime/inventory-health'` },
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       { toolCallId: "test", messages: [] } as never,
     )
 
@@ -1062,7 +1036,6 @@ describe("access capability", () => {
         workspaceShell(),
       ],
     }, { ...runtime(), runtimeConfig: {} }, { prompt: "check" }, createWorkspace({ executeSourceRequest }), "read", { workspaceDefinition })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const executeShell = asUnknownBoundary(resolved.tools!.shell.execute) as (
       input: { command: string },
       options: { messages: unknown[], toolCallId: string },
@@ -1237,7 +1210,6 @@ describe("access capability", () => {
       },
     })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     for (const [scope, customer] of [["support", "acme"], ["technical", "globex"]] as const) {
       const invocationContext = createAgentInvocationContextStore({ channel: { meta: { access: scope, customer } } })
       const resolved = await resolveAgentCapabilities({
@@ -1586,7 +1558,6 @@ describe("access capability", () => {
       workspaceDefinition: {
         name: "support",
         sources: {
-          // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
           customerDocs: { mount: "customers/acme" } as never,
         },
       },
@@ -1628,7 +1599,6 @@ describe("access capability", () => {
     const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     const { access } = await import("../src/capabilities.ts")
     const resolveSource = vi.fn(({ selectedWorkspaceScope }) => ({
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       materialize: "lazy" as const,
       mount: `customers/${selectedWorkspaceScope?.name}`,
       async getKeys() {
@@ -1660,7 +1630,6 @@ describe("access capability", () => {
       workspaceDefinition: {
         name: "support",
         sources: {
-          // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
           customerDocs: {
             source: custom({
               async resolve(context) {
@@ -1707,7 +1676,6 @@ describe("access capability", () => {
       workspaceDefinition: {
         name: "support",
         sources: {
-          // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
           publicDocs: { mount: "public" } as never,
         },
       },
@@ -1734,9 +1702,7 @@ describe("access capability", () => {
       workspaceDefinition: {
         name: "support",
         sources: {
-          // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
           customerDocs: { mount: "customers/acme" } as never,
-          // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
           publicDocs: { mount: "public" } as never,
         },
       },
@@ -1762,9 +1728,7 @@ describe("access capability", () => {
       workspaceDefinition: {
         name: "support",
         sources: {
-          // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
           customerDocs: { mount: "customers/acme" } as never,
-          // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
           publicDocs: { mount: "public" } as never,
         },
       },
@@ -1793,7 +1757,6 @@ describe("access capability", () => {
       workspaceDefinition: {
         name: "support",
         sources: {
-          // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
           rootDocs: { mount: "" } as never,
         },
       },
@@ -1822,7 +1785,6 @@ describe("access capability", () => {
       workspaceDefinition: {
         name: "support",
         sources: {
-          // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
           customerDocs: { mount: "customers/acme" } as never,
         },
       },
@@ -1848,7 +1810,6 @@ describe("access capability", () => {
       workspaceDefinition: {
         name: "support",
         sources: {
-          // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
           rootDocs: { mount: "" } as never,
         },
       },

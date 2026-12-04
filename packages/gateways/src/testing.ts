@@ -3,6 +3,7 @@ import { hasValidChoiceAnswer } from "./jev.ts"
 
 import type { AskAnswer, AskAnswers, AskChanceAnswer, AskChoiceAnswer, AskChoiceCriteria, AskChoiceQuestion, AskQuestion, AskQuestions, AskScoreAnswer, AskScoreCriteria, AskScoreQuestion } from "./ask.ts"
 import type { AiGatewayAsk, AiGatewayAskError, AiGatewayUsage } from "./types.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 /** One `gateway.ask()` call that `scriptedAsk()` received. */
 export interface ScriptedAskCall {
@@ -97,10 +98,6 @@ export const answers: {
 function scriptedError(code: NonNullable<ScriptedAskOptions["error"]>): AiGatewayAskError {
   if (code === "GATEWAYS_R0008") return Object.assign(gatewayDiagnostics.GATEWAYS_R0008({ provider: "scripted", status: 401 }), { providerStatus: 401, status: 503 } as const)
   return Object.assign(gatewayDiagnostics.GATEWAYS_R0009({ attempts: 3, provider: "scripted", status: 503 }), { providerStatus: 503, status: 502 } as const)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function validAnswer(question: AskQuestion, answer: unknown): boolean {

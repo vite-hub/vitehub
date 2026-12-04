@@ -24,7 +24,7 @@ export async function readForgePullRequestThreads(provider: GitHubProvider, repo
         })
         return reviewThreadData(response.data)
       }, thread.id)
-      : thread.comments.flatMap(comment => comment.ref ? [{ id: comment.ref.id }] : [])
+      : thread.comments.flatMap(comment => comment.ref ? [{ id: comment.ref.id, ...commentAuthor(comment.author) }] : [])
     threads.push({
       id: thread.id, node_id: thread.id, isResolved: thread.resolved, isOutdated: thread.outdated,
       ...(thread.path === undefined ? {} : { path: thread.path }),
@@ -36,9 +36,12 @@ export async function readForgePullRequestThreads(provider: GitHubProvider, repo
   }
   return threads
 }
+function commentAuthor(author: { login: string; isBotHint: boolean; typeRaw?: string } | undefined) {
+  return author ? { user: { login: author.login, type: author.isBotHint ? 'Bot' : author.typeRaw ?? 'User' } } : {}
+}
 const index = (items: GitHubEvidence[]) => Object.fromEntries(items.map(item => [String(item.id), item]))
 const pageInfo = v.object({ hasNextPage: v.boolean(), endCursor: v.nullish(v.string()) })
-const commentConnection = v.object({ nodes: v.array(v.object({ id: v.string(), databaseId: v.nullish(v.number()) })), pageInfo })
+const commentConnection = v.object({ nodes: v.array(v.object({ id: v.string(), databaseId: v.nullish(v.number()), author: v.nullish(v.object({ login: v.string(), __typename: v.optional(v.string()) })) })), pageInfo })
 const envelope = v.object({ data: v.optional(v.unknown()), errors: v.optional(v.array(v.object({ message: v.string() }))) })
 
 function reviewThreadData(raw: unknown): unknown {
@@ -59,11 +62,11 @@ async function readThreadComments(request: ReadGraphql, id: string) {
   do {
     const more = v.parse(v.object({ node: v.object({ comments: commentConnection }) }), await request(`query GitHubPullRequestThreadComments($id:ID!,$after:String) {
       node(id:$id) { ... on PullRequestReviewThread { comments(first:100,after:$after) {
-        nodes { id databaseId } pageInfo { hasNextPage endCursor }
+        nodes { id databaseId author { login __typename } } pageInfo { hasNextPage endCursor }
       } } }
     }`, { id, after }))
     after = nextCursor(more.node.comments, pages)
-    comments.push(...more.node.comments.nodes)
+    comments.push(...more.node.comments.nodes.map(({ author, ...comment }) => author ? { ...comment, author } : comment))
   } while (after)
   return comments
 }

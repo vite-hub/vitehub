@@ -54,7 +54,6 @@ describe("webhook.serialize", () => {
   ])("rejects serialize next to %o", async (ownership) => {
     const agent = agentWith({
       input: { prompt: "triage" },
-      // SAFETY: The types reject this combination. The test checks the runtime guard for untyped callers.
       webhook: { deliveryId: "ticket-42", serialize: "ticket:42", ...ownership } as never,
     })
     await expect(resolveAgentTriggerInvocation(agent, runtime, "tickets.opened", {})).rejects.toMatchObject({ code: "AGENT_TRIGGER_SERIALIZE_CONFLICT" })

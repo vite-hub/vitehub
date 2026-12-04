@@ -223,7 +223,6 @@ describe("Auth inline guards", () => {
     })
 
     it("rejects an authorize value that is not true or a function", () => {
-      // SAFETY: The test deliberately violates the input contract to prove the runtime guard.
       expect(() => requireAuthorization(new Request("https://example.com/"), false as never, definition)).toThrow(expect.objectContaining({ code: "AUTH_R0014" }))
     })
   })

@@ -75,7 +75,6 @@ describe("migration driver contracts", () => {
         }
       },
     }
-    // SAFETY: the binding implements the prepare/bind/all and batch methods used by these Drizzle queries.
     const db = drizzle(binding as unknown as Parameters<typeof drizzle>[0])
     try {
       sqlite.exec(liveCommentsMigration)

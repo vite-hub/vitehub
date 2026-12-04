@@ -53,7 +53,7 @@ const hostCacheDrivers: Partial<Record<ViteHubHost, CacheDriver>> = {
   vercel: "vercel",
 }
 
-/** Unstorage driver names that ViteHub renamed to the host name. `npx @vite-hub/codemods driver-key` moves them. */
+/** Unstorage driver names that ViteHub renamed to the host name. */
 const renamedCacheDrivers = new Map([["cloudflare-kv-binding", "cloudflare"], ["vercel-runtime-cache", "vercel"]])
 
 function trimmed(value: unknown): string | undefined {

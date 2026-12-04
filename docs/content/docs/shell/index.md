@@ -38,7 +38,7 @@ export function docsShell() {
 ```
 
 ```ts [server/api/search.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { docsShell } from '../utils/docs-shell'
 
 // Find every line that mentions "auth"
@@ -54,7 +54,7 @@ export default defineEventHandler(async () => {
 ```
 
 ```ts [server/api/overview.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { docsShell } from '../utils/docs-shell'
 
 // A session shares one limit across commands
@@ -74,7 +74,7 @@ export default defineEventHandler(async () => {
 ```
 
 ```ts [server/api/check.post.ts]
-import { defineEventHandler, readValidatedBody } from 'h3'
+import { defineEventHandler, readValidatedBody } from 'nitro/h3'
 import * as v from 'valibot'
 import { analyzeShellCommand } from 'vite-hub/shell'
 

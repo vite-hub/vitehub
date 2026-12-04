@@ -66,7 +66,7 @@ export default defineBrowser(async (_input, { browser }) => {
 ```
 
 ```ts [server/api/check-example-domain.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { isBrowserAvailable, runBrowser } from 'vite-hub/browser'
 
 export default defineEventHandler(async () => {

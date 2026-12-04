@@ -49,8 +49,12 @@ function tagEnd(text: string): number {
   return -1
 }
 
-/** Scan HTML tokens across chunks; only active script elements can own the loader marker. */
-export function pageToolsHtmlTransform(loader: string): TransformStream<Uint8Array, Uint8Array> {
+/**
+ * Scan HTML tokens across chunks; only active script elements can own the loader marker. `late` gives more markup for
+ * the end of the body, with the nonce of the loader tag. It is called once, when the transform reaches `</body>` or the
+ * end of the page, so it can give what became known while the page streamed.
+ */
+export function pageToolsHtmlTransform(loader: string, late?: (nonce: string | undefined) => string): TransformStream<Uint8Array, Uint8Array> {
   const decoder = new TextDecoder()
   const encoder = new TextEncoder()
   let pending = ""
@@ -60,6 +64,7 @@ export function pageToolsHtmlTransform(loader: string): TransformStream<Uint8Arr
   let templates = 0
   let present = false
   let done = false
+  const ending = () => late?.(tagNonce(loader)) ?? ""
 
   return new TransformStream({
     transform(chunk, controller) {
@@ -143,6 +148,7 @@ export function pageToolsHtmlTransform(loader: string): TransformStream<Uint8Arr
           if (nonce) loader = loader.replace(` ${viteHubPageToolsMarker}`, ` nonce="${nonce}" ${viteHubPageToolsMarker}`)
         }
         if (name === "body" && closing && !templates) {
+          emit(ending())
           if (!present) emit(loader)
           done = true
         }
@@ -164,7 +170,7 @@ export function pageToolsHtmlTransform(loader: string): TransformStream<Uint8Arr
     },
     flush(controller) {
       const rest = inline + pending + decoder.decode()
-      controller.enqueue(encoder.encode(rest + (done || present ? "" : loader)))
+      controller.enqueue(encoder.encode(rest + (done ? "" : ending()) + (done || present ? "" : loader)))
     },
   })
 }

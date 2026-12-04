@@ -4,6 +4,7 @@ import { expect, vi } from "vitest"
 import { createCommentsHandler } from "../src/runtime/handler.ts"
 import { createComments } from "./harness.ts"
 
+import type { ViteHubPageMenuItem } from "@vite-hub/internal/runtime/page-tools-loader"
 import type { CommentsHandlerOptions } from "../src/runtime/handler.ts"
 import type { DefineCommentsOptions } from "../src/types.ts"
 
@@ -41,6 +42,9 @@ export function pageTools(options: { open?: boolean, linked?: boolean } = {}) {
   bar.slot = "comments"
   pill.append(bar)
   document.documentElement.append(pill)
+  const menu = document.createElement("vitehub-account")
+  const items = menu.attachShadow({ mode: "open" })
+  pill.append(menu)
   let windowBody: HTMLElement | undefined
   const controller = new AbortController()
   const context = {
@@ -53,6 +57,14 @@ export function pageTools(options: { open?: boolean, linked?: boolean } = {}) {
     onOpen: vi.fn(),
     beforeExit: vi.fn(),
     openTool: vi.fn(async () => false),
+    menu: vi.fn((entries: readonly ViteHubPageMenuItem[]) => items.replaceChildren(...entries.map((entry) => {
+      const item = Object.assign(document.createElement("button"), { type: "button", textContent: entry.label })
+      item.setAttribute("role", "menuitem")
+      item.dataset.item = entry.id
+      if (entry.keys) item.append(Object.assign(document.createElement("kbd"), { textContent: entry.keys }))
+      item.addEventListener("click", entry.press)
+      return item
+    }))),
     createTab: vi.fn(() => document.createElement("vitehub-tab")),
     createWindow: vi.fn(() => {
       windowBody = document.createElement("div")
@@ -77,9 +89,14 @@ export async function startOverlay(tools: ReturnType<typeof pageTools>) {
   return { overlay, shadow: overlay.shadowRoot!, cleanup }
 }
 
-/** The toolbar button of the pill segment with this title. */
+export function menuItem(bar: HTMLElement, label: string): HTMLButtonElement | null {
+  const items = bar.parentElement?.querySelector("vitehub-account")?.shadowRoot?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? []
+  return [...items].find(item => item.textContent.startsWith(label)) ?? null
+}
+
+/** The toolbar button of the pill segment with this title, or the item of the pill's menu with this text. */
 export function tool(bar: HTMLElement, title: string): HTMLButtonElement | null {
-  return bar.shadowRoot?.querySelector<HTMLButtonElement>(`button[title^="${title}"]`) ?? null
+  return bar.shadowRoot?.querySelector<HTMLButtonElement>(`button[title^="${title}"]`) ?? menuItem(bar, title)
 }
 
 /** The **Comments** button of the segment, which says the open count. */
@@ -88,15 +105,14 @@ export function commentsButton(bar: HTMLElement): HTMLButtonElement | null {
 }
 
 /**
- * Opens the list of the page's threads as a person does: **Comments**, then **All comments**. A person who may only read
- * has one button for it.
+ * Opens the list of the page's threads as a person does: **All comments** in the pill's menu, which is there when the
+ * page has a comment. A person who may only read has the **Comments** button for it.
  */
 export async function openList(bar: HTMLElement) {
-  const show = tool(bar, "Show comments")
+  const show = bar.shadowRoot?.querySelector<HTMLButtonElement>('button[title="Show comments"]')
   if (show) return show.click()
-  if (!tool(bar, "All comments on this page")) tool(bar, "Comment on the page (C)")!.click()
-  await vi.waitFor(() => expect(tool(bar, "All comments on this page")).not.toBeNull())
-  tool(bar, "All comments on this page")!.click()
+  await vi.waitFor(() => expect(menuItem(bar, "All comments")).not.toBeNull())
+  menuItem(bar, "All comments")!.click()
 }
 
 export async function wholePage(bar: HTMLElement, root: ParentNode = document.querySelector("vitehub-comments")!.shadowRoot!) {

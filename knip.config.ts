@@ -144,6 +144,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   i18n: { ignoreDependencies: ["@diglot/cli"] },
   internal: {
     ignoreDependencies: [
+      "jiti",
       "rolldown",
       "sharp",
     ],
@@ -208,13 +209,16 @@ const config: KnipConfiguration = {
       .map(match => `import ${JSON.stringify(match[1])};`).join("\n"),
   },
   ignoreUnresolved: [/^#vitehub\//, /^#docs\//, "#app", "#console-assets", "#console-outbound-fetch", "#console-page"],
-  ignoreBinaries: ["crabbox"],
+  ignoreBinaries: ["crabbox", "java"],
   workspaces: {
     ".": {
       entry: [
         "scripts/*.mjs",
+        "scripts/bench/*.mjs",
         "scripts/bench-vercel-runtime-packages/*.mjs",
+        "scripts/formal/*.mjs",
         "scripts/lint/delete-comments.mjs",
+        "scripts/lint/update-baseline.mjs",
         "scripts/lint/update-comment-baseline.mjs",
         ".github/scripts/claim-npm-packages.mjs",
         "test/local/vercel-bridge-server.mjs",
@@ -225,6 +229,7 @@ const config: KnipConfiguration = {
       ignoreDependencies: [
         "oxlint",
         "@vercel/blob",
+        "@vite-hub/source",
         "sharp",
       ],
       vitest: { config: ["vitest.config.ts", "test/consumer/vitest.config.ts", "test/output/vitest.config.ts", "test/templates/vitest.config.ts"] },
@@ -280,6 +285,15 @@ const config: KnipConfiguration = {
     "playground/logs": { entry: appEntries("playground/logs"), vite: false },
     "templates/nuxt/*": { ignoreDependencies: ["vue-tsc"] },
     "templates/nuxt/dashboard": { entry: [...matching("templates/nuxt/dashboard", viteHubAppEntries), "app/components/**/*.vue", "app/composables/*.ts", "server/mcp.ts"], ignoreDependencies: ["vue-tsc"], paths: { "@/*": ["app/*"], "~~/*": ["./*"] } },
+    "templates/nuxt/jobs": {
+      entry: [
+        ...appEntries("templates/nuxt/jobs"),
+        "app/{pages,layouts,components}/**/*.vue",
+        "app/composables/*.ts",
+      ],
+      paths: { "@/*": ["./app/*"], "~/*": ["./app/*"], "#shared/*": ["./shared/*"] },
+      ignoreDependencies: ["vue-tsc"],
+    },
   },
   ignoreWorkspaces: [
     "fixtures/tutorials/chat-app",

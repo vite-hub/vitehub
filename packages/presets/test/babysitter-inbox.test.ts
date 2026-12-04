@@ -310,7 +310,7 @@ test('admitApproved takes an outside PR once a maintainer approves it, keeps it 
   const current = async () => ({ ...claim!, snapshot: (await inbox.get(repository, 8))! })
   assert.equal(await inbox.registerProspectivePush(await current(), pushed, { parent: approved, hostOnly: false }), true)
   assert.equal(await inbox.registerProspectivePush(await current(), repaired, { parent: approved, hostOnly: true }), true)
-  assert.deepEqual((await inbox.get(repository, 8))?.hostHeads, [{ head: repaired, parent: approved }])
+  assert.deepEqual((await inbox.get(repository, 8))?.hostHeads, [{ head: repaired, parent: approved, repair: true }])
   await post(inbox, 'host-push', 'pull_request', { action: 'synchronize', sender: { login: 'vitehub-bot[bot]' }, pull_request: outside(repaired, '2026-11-21T10:05:00Z') })
   assert.notEqual((await inbox.get(repository, 8))?.status, 'terminal')
   await post(inbox, 'author-push', 'pull_request', { action: 'synchronize', sender: { login: 'outsider' }, pull_request: outside(pushed, '2026-11-21T10:06:00Z') })

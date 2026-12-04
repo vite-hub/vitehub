@@ -42,9 +42,9 @@ export function toCloudflareStartParams(payload: unknown, startAt: number | unde
 
 /** Reads the params of a Cloudflare run. The handler gets only the payload. */
 export function fromCloudflareStartParams(params: unknown): { payload: unknown, startAt?: number } {
-  if (typeof params !== "object" || params === null || !Object.hasOwn(params, workflowStartAtKey)) return { payload: params }
-  const startAt: unknown = Reflect.get(params, workflowStartAtKey)
+  if (typeof params !== "object" || params === null || !(workflowStartAtKey in params)) return { payload: params }
+  const startAt = params[workflowStartAtKey]
   const keys = Object.keys(params)
   if (typeof startAt !== "number" || !keys.every(key => key === workflowStartAtKey || key === "payload")) return { payload: params }
-  return { payload: Reflect.get(params, "payload"), startAt }
+  return { payload: "payload" in params ? params.payload : undefined, startAt }
 }

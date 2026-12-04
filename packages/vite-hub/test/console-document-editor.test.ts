@@ -5,12 +5,14 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createConsoleDocumentsClient } from "../src/console/runtime/client/documents"
 import { readConsoleLocalDraft, writeConsoleLocalDraft } from "../src/console/runtime/client/preview"
+import { setConsoleProject } from "../src/console/runtime/client/project"
 import { ConsoleRequestError } from "../src/console/runtime/client/request"
 import { useConsoleToast } from "../src/console/runtime/client/toast"
 import ConsoleDocumentEditor from "../src/console/runtime/components/console-document-editor.vue"
 import ConsoleDocumentDiff from "../src/console/runtime/components/console-document-diff.vue"
 
 import type { ConsoleDocument, ConsoleDocumentCollection } from "../src/console/runtime/client/documents"
+import { ButtonStub } from "./console-button"
 
 const claimLease = vi.hoisted(() => vi.fn(async () => true))
 const beforeRouteLeave = vi.hoisted(() => vi.fn<(guard: () => Promise<false | undefined>) => void>())
@@ -71,10 +73,6 @@ const draft: ConsoleDocument = {
 const site: ConsoleDocument = { ...draft, conflict: undefined, data: { title: "Site version" }, digest: "site-digest", state: "published" }
 const saved: ConsoleDocument = { ...draft, conflict: undefined, digest: "saved-digest" }
 
-const UButton = defineComponent({
-  props: { label: String, disabled: Boolean, loading: Boolean },
-  setup: props => () => h("button", { "data-label": props.label, disabled: props.disabled || props.loading }, props.label),
-})
 const UModal = defineComponent({
   props: { open: Boolean },
   setup: (props, { slots }) => () => props.open ? h("section", [slots.body?.(), slots.footer?.()]) : null,
@@ -84,6 +82,7 @@ const wrappers: Array<{ unmount(): void }> = []
 afterEach(() => {
   for (const wrapper of wrappers.splice(0)) wrapper.unmount()
   sessionStorage.clear()
+  setConsoleProject({ origin: "", base: "" })
   claimLease.mockClear()
   beforeRouteLeave.mockClear()
   beforeRouteUpdate.mockClear()
@@ -95,7 +94,7 @@ const stubs = {
   Status: { props: ["label"], template: "<span><slot>{{ label }}</slot></span>" },
   StatusIndicator: { template: "<span />" },
   StatusLabel: { template: "<span><slot /></span>" },
-  UButton,
+  Button: ButtonStub,
   UModal,
   UTooltip: { template: "<slot />" },
   UFieldGroup: { template: "<slot />" },
@@ -118,6 +117,24 @@ async function mountEditor(published: () => Promise<ConsoleDocument | null>, ini
   await flushPromises()
   return { wrapper, client }
 }
+
+describe("Remote draft preview", () => {
+  it("keeps the editor open when the preview button opens a new tab", async () => {
+    setConsoleProject({ origin: "https://site.test", base: "" })
+    const client = {
+      ...createConsoleDocumentsClient("", "content"),
+      get: vi.fn(async () => ({ ...draft, url: "/blog/hello", conflict: undefined })),
+      openPreview: vi.fn(async () => undefined),
+    }
+    const wrapper = shallowMount(ConsoleDocumentEditor, { props: { changes: 0, client, collection, documentId: "hello" }, global: { stubs } })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    await wrapper.get('[aria-label="Open the preview in a new tab"]').trigger("click")
+
+    expect(client.openPreview).toHaveBeenCalledExactlyOnceWith("posts", "hello", { sameTab: false })
+  })
+})
 
 describe("Embedded editor exit guards", () => {
   it.each(["shared", "local", "deleted"] as const)("reports pending %s edits to the page tools and clears the guard on unmount", async (mode) => {

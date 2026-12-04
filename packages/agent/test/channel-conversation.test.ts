@@ -58,7 +58,6 @@ function telegramAdapter(options: { cache?: boolean, name?: string, window?: num
       messages: messages.filter(message => message.threadId === threadId).slice(Math.max(0, messages.filter(message => message.threadId === threadId).length - (options.window ?? 1000))),
     })),
     handleWebhook: vi.fn(async (request: Request, webhookOptions?: WebhookOptions) => {
-      // SAFETY: The test sends the Telegram update shape that this fake reads.
       const body = await request.json() as { message?: TelegramMessage }
       const raw = body.message
       if (!raw || !chat) return Response.json({ ok: true })
@@ -78,7 +77,6 @@ function telegramAdapter(options: { cache?: boolean, name?: string, window?: num
         threadId: `telegram:${raw.chat.id}`,
       })
       messages.push(message)
-      // SAFETY: The fake implements the adapter methods that ChatInstance calls.
       await chat.processMessage(adapter as unknown as Adapter, message.threadId, message, webhookOptions)
       return Response.json({ ok: true })
     }),
@@ -143,7 +141,7 @@ interface FixtureOptions {
   cache?: boolean
   content?: boolean
   rejection?: "access" | "filter"
-  chatAccess?: true
+  chatAccess?: boolean
   authority?: "connection" | "write" | "workspace-write"
   baseCapabilities?: AgentCapabilityDefinition[]
   channelCapabilities?: AgentCapabilityDefinition[]
@@ -178,7 +176,6 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
   const webhook = { adapter: "telegram", secretHeader: "x-test-secret", secret: options.secretToken ?? (() => "history-secret") }
   const capabilities: AgentCapabilityDefinition[] = [
     defineChatCapability({
-      // SAFETY: The fake implements the Adapter methods that the chat route calls.
       platforms: { telegram: () => adapter as unknown as Adapter },
       stream: false,
       ...(options.concurrency ? { concurrency: options.concurrency } : {}),
@@ -189,19 +186,17 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
     }),
   ]
   if (options.rejection === "access") capabilities.push(access({ chat: { resolve: () => false } }))
-  if (options.chatAccess) capabilities.unshift(access({ chat: { resolve: () => true } }))
+  if (options.chatAccess !== undefined) capabilities.unshift(access({ chat: { resolve: () => options.chatAccess } }))
   if (options.authority === "connection") capabilities.push(defineCapability({ id: "mail", requires: [{ primitive: "connections" }] }))
   if (options.authority === "write") capabilities.push(defineCapability({ id: "send", mode: "write" }))
   if (options.authority === "workspace-write") capabilities.push(defineCapability({ id: "files", requires: [{ primitive: "workspace", workspace: { mode: "write" } }] }))
   const agent = defineAgent({
     ...(options.webhookIds ? { capabilities: options.resolveCapabilities ?? options.baseCapabilities, channels: { [channel]: telegram({
-      // SAFETY: The fake implements the Adapter methods that the chat route calls.
       adapter: () => adapter as unknown as Adapter,
       capabilities: options.channelCapabilities,
       messages: { stream: false },
       webhooks: options.webhookIds.map(id => ({ ...webhook, id, provider: `custom-${id}`, stateScope: id })),
     }), ...(options.otherChannelCapabilities ? { other: telegram({
-      // SAFETY: The inactive Channel uses the same fake Adapter contract.
       adapter: () => telegramAdapter({ name: "other" }) as unknown as Adapter,
       capabilities: options.otherChannelCapabilities,
       webhooks: false,
@@ -211,7 +206,6 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
     name: "support",
     runtime: false,
   })
-  // SAFETY: The test agent has the shape that the route handler reads.
   const handler = createChannelWebhookRouteHandler(agent as never)
   const routeOptions = { agentIdentity: { name: "support" }, ...(state ? { state } : {}) }
   installChannelsConsoleHost({
@@ -311,12 +305,10 @@ function operation<Name extends keyof Operations>(name: Name, overrides: Partial
   const found = operations[name]
   return async (input: OperationRequest<Name>): Promise<Awaited<ReturnType<Operations[Name]["run"]>>> => {
     const parsed = await parseOperationInput(found, input)
-    // SAFETY: The matching operation schema validates input; the named operation owns its result type.
     return await found.run(parsed as never, adminContext(overrides)) as Awaited<ReturnType<Operations[Name]["run"]>>
   }
 }
 
-// SAFETY: The operation and signed history route return this archive; tests assert its fields below.
 const parseArchive = (text: string) => JSON.parse(text) as ReturnType<typeof channelConversationArchive>
 
 const conversation = (thread = "telegram:456", overrides: Partial<OperationContext> = {}) => operation("channels.conversation", overrides)({ agent: "support", channel: "telegram", thread })
@@ -352,11 +344,41 @@ describe("Channel conversation operations", () => {
 
   it.each(["connection", "write", "workspace-write"] as const)("refuses Channel authors when the Agent holds a %s Capability and declares no access({ chat })", async (authority) => {
     const run = vi.fn(async () => ({ text: "owner data" }))
-    const chat = await fixture({ authority, run })
-    await chat.say(1, "read me the owner's mail")
-    expect(run).not.toHaveBeenCalled()
-    const { deliveries } = await operation("channels.deliveries")({ agent: "support", channel: "telegram" })
-    expect(deliveries).toEqual([expect.objectContaining({ reason: "unauthorized", sourceId: "1", status: "rejected" })])
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const chat = await fixture({ authority, run })
+      await chat.say(1, "read me the owner's mail")
+      await chat.say(2, "and again")
+      expect(run).not.toHaveBeenCalled()
+      const { deliveries } = await operation("channels.deliveries")({ agent: "support", channel: "telegram" })
+      expect(deliveries.map(({ reason, sourceId, status }) => ({ reason, sourceId, status })).sort((a, b) => a.sourceId.localeCompare(b.sourceId))).toEqual([
+        { reason: "no-chat-access", sourceId: "1", status: "rejected" },
+        { reason: "no-chat-access", sourceId: "2", status: "rejected" },
+      ])
+      const warnings = warn.mock.calls.map(([line]) => String(line)).filter(line => line.includes("AGENT_CHANNELS_REFUSE_ALL_AUTHORS"))
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]).toContain('Channel "telegram"')
+      expect(warnings[0]).toContain("The Agent support has chat Channels with")
+    }
+    finally {
+      warn.mockRestore()
+    }
+  })
+
+  it("records an author that access({ chat }) refuses as unauthorized, without the missing-access warning", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const run = vi.fn(async () => ({ text: "owner data" }))
+      const chat = await fixture({ authority: "connection", chatAccess: false, run })
+      await chat.say(1, "read me the owner's mail")
+      expect(run).not.toHaveBeenCalled()
+      const { deliveries } = await operation("channels.deliveries")({ agent: "support", channel: "telegram" })
+      expect(deliveries).toEqual([expect.objectContaining({ reason: "unauthorized", sourceId: "1", status: "rejected" })])
+      expect(warn.mock.calls.flat().join("\n")).not.toContain("AGENT_CHANNELS_REFUSE_ALL_AUTHORS")
+    }
+    finally {
+      warn.mockRestore()
+    }
   })
 
   it("admits Channel authors that access({ chat }) accepts, and every author when the Agent holds no authority", async () => {
@@ -386,10 +408,17 @@ describe("Channel conversation operations", () => {
   it("requires admission without evaluating the per-Invocation Capability resolver", async () => {
     const resolveCapabilities = vi.fn(() => [defineCapability({ id: "files", mode: "write" })])
     const run = vi.fn(async () => ({ text: "ok" }))
-    const chat = await fixture({ webhookIds: ["telegram"], resolveCapabilities, run })
-    await chat.say(1, "hello")
-    expect(resolveCapabilities).not.toHaveBeenCalled()
-    expect(run).not.toHaveBeenCalled()
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const chat = await fixture({ webhookIds: ["telegram"], resolveCapabilities, run })
+      await chat.say(1, "hello")
+      expect(resolveCapabilities).not.toHaveBeenCalled()
+      expect(run).not.toHaveBeenCalled()
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('first in Channel "telegram"\'s `capabilities` list'))
+    }
+    finally {
+      warn.mockRestore()
+    }
   })
 
   it("runs the Capability resolver once after explicit Channel admission", async () => {
@@ -971,7 +1000,6 @@ describe("conversations.export", () => {
     await chat.say(1, "hello", { photo: [{ file_id: "photo-1", file_name: "meal.jpg", file_size: 3 }] })
     const response = await chat.history("telegram:456")
     expect(response.status).toBe(200)
-    // SAFETY: The route answers with the archive that the test reads below.
     const signed = parseArchive(await response.text())
     // `channels history` keeps the attachment data in the answer, and the CLI moves it into files.
     expect(signed.messages[0].attachments[0]).toMatchObject({ data: photo.toString("base64"), name: "meal.jpg" })
@@ -1020,7 +1048,6 @@ describe("Channel addresses", () => {
     const options = (name: string) => ({ agentIdentity: { name } })
     installChannelsConsoleHost({
       agents: { support, ...extra },
-      // SAFETY: The stubs implement the handler methods that these operations call.
       handlers: { "channel-builds": handler([info("builds", "webhook")]), "support": handler([info("slack", "telegram")]), ...Object.fromEntries(Object.keys(extra).map(name => [name, handler([info("slack", "telegram")])])) } as never,
       chatHandlers: { support: chat },
       options,

@@ -75,29 +75,6 @@ fi
     }
   })
 
-  it("runs standalone Node tests once across Agent shards and preserves failures", () => {
-    const directory = mkdtempSync(join(tmpdir(), "vitehub-node-test-sharding-"))
-    const fixture = join(directory, "fixture.test.mjs")
-    const runner = new URL("../packages/agent/test/run-node-tests.mjs", import.meta.url)
-    const run = (shard: string) => spawnSync(process.execPath, [runner.pathname, fixture], {
-      encoding: "utf8",
-      env: { ...process.env, VITEHUB_TEST_SHARD: shard },
-    })
-    try {
-      writeFileSync(fixture, 'import { test } from "node:test"; test("shard fixture", () => {})')
-      for (const shard of ["", "1/3", "2/3", "3/3"]) {
-        const result = run(shard)
-        expect(result.status, result.stderr).toBe(0)
-        expect(result.stdout).toContain(`tests ${shard === "2/3" || shard === "3/3" ? 0 : 1}`)
-      }
-      writeFileSync(fixture, 'import { test } from "node:test"; test("failure", () => { throw new Error("fixture failure") })')
-      expect(run("1/3").status).not.toBe(0)
-    }
-    finally {
-      rmSync(directory, { recursive: true, force: true })
-    }
-  })
-
   it("waits for every verification job and runs even when a dependency fails", () => {
     expect(gate.needs?.toSorted()).toEqual(jobNames.toSorted())
     expect(gate.if).toBe("${{ always() }}")
@@ -288,6 +265,7 @@ fi
     "checks",
     "consumer-select",
     "schedule-os-select",
+    "formal-select",
     "workflow-lint",
     "doctor",
     "contract-tests",
@@ -310,8 +288,31 @@ fi
     const results = Object.fromEntries(jobNames.map(name => [name, {
       result: [...pullRequestJobs, "contracts-examples"].includes(name) ? "success" : "skipped",
     }]))
-    expect(runGate(results).status).toBe(0)
+    const skipped = runGate(results)
+    expect(skipped.status, skipped.stderr || skipped.stdout).toBe(0)
     expect(runGate(results, "push").status).not.toBe(0)
+  })
+
+  it("requires formal verification when formal-select selects specs", () => {
+    const result = runGate({
+      ...successfulJobs,
+      "formal-select": { result: "success", outputs: { run: "true" } },
+      formal: { result: "skipped" },
+    })
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain("formal: skipped")
+  })
+
+  it("fails formal selection when the base ref is missing", () => {
+    const command = workflow.jobs["formal-select"]?.steps.find(step => step.name === "Select the specs")?.run
+    if (!command) throw new Error("formal-select must select the specs")
+    const output = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", command], {
+      encoding: "utf8",
+      env: { ...process.env, FULL_SUITE: "false", BASE_REF: "refs/heads/vitehub-formal-missing-test", GITHUB_OUTPUT: "/dev/stdout" },
+    })
+    expect(output.status).toBe(1)
+    expect(output.stderr).toContain("git merge-base")
+    expect(output.stdout).not.toContain("run=false")
   })
 
   it.each(["consumer-nuxt-4-7", "node-floor", "prepublish-contracts"])("requires %s on pushes, manual dispatches and repair-main pull requests", (name) => {

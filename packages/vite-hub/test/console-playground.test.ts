@@ -76,17 +76,14 @@ async function playgroundRequest(endpoint: string, input?: unknown, status = 200
   const { consoleMockAPI } = await vi.importActual<{ consoleMockAPI: () => Plugin }>("../../../playground/console/mock-api.ts")
   type Middleware = (request: IncomingMessage, response: ServerResponse, next: () => void) => Promise<void>
   let handler: Middleware | undefined
-  // SAFETY: The playground hook only registers middleware with this server fixture.
   const configure = consoleMockAPI().configureServer as (server: { middlewares: { use: (middleware: Middleware) => void } }) => void
   configure({ middlewares: { use: middleware => { handler = middleware } } })
-  // SAFETY: The route reads only the method, URL, and body stream from this fixture.
   const request = Readable.from(input === undefined ? [] : [JSON.stringify(input)]) as IncomingMessage
   request.method = input === undefined ? "GET" : "POST"
   request.url = endpoint
   let text = ""
   const response = { statusCode: 200, setHeader: vi.fn(), end: (value: string) => { text = value } }
   if (!handler) throw new Error("Expected playground middleware")
-  // SAFETY: The route writes only the status, headers, and response body.
   await handler(request, response as unknown as ServerResponse, () => { throw new Error("Unexpected next middleware") })
   expect(response.statusCode).toBe(status)
   return JSON.parse(text)
@@ -105,12 +102,10 @@ it("lists simulated and real Channels, and serves the chat page of a simulated o
   const { channelSimulatorPages } = await vi.importActual<{ channelSimulatorPages: () => Plugin }>("../../../playground/console/channels-fixture.ts")
   type Middleware = (request: Pick<IncomingMessage, "method" | "url">, response: Pick<ServerResponse, "end" | "setHeader">, next: () => void) => void
   let handler: Middleware | undefined
-  // SAFETY: The playground hook only registers middleware.
   const configure = channelSimulatorPages().configureServer as (server: { middlewares: { use: (middleware: Middleware) => void } }) => void
   configure({ middlewares: { use: middleware => { handler = middleware } } })
   let html = ""
   const response = { end: (body: string) => { html = body }, setHeader: vi.fn() }
-  // SAFETY: The middleware writes only the headers and the body of this response.
   handler!({ method: "GET", url: "/_vitehub/agents/release-engineer/webhooks/slack" }, response as unknown as ServerResponse, () => {})
   expect(html).toContain("<span class=\"sim-label\">Unofficial <span class=\"sim-optional\">simulator </span>· not affiliated with Slack</span>")
   expect(html).toContain("<a href=\"/_vitehub/agents/release-engineer/webhooks/discord\">Discord</a>")
@@ -174,7 +169,6 @@ it.each(["", "Inspect this screenshot"])("preserves images in a new chat with pr
   const file = { url: "data:image/png;base64,aW1hZ2U=", filename: "screenshot.png" }
   const created = await playgroundRequest("/_vitehub/api/agents/interface-engineer/invocations", { prompt, files: [file] })
   expect(created).toMatchObject({ id: expect.any(String) })
-  // SAFETY: The assertion above verifies the response ID before it is used in a route.
   const { id } = created as { id: string }
   const detail = await playgroundRequest(`/_vitehub/api/invocations/${id}`)
   expect(detail).toMatchObject({
@@ -270,18 +264,16 @@ it("serves the MCP client from a stateful fixture, with sign-in and Run as", asy
   const callback = new URL(String(started.value.authorizationUrl))
   expect(callback.pathname).toBe("/_vitehub/mcp-client/callback")
   const completed = await call("mcp-client.complete", { code: "playground", state: callback.searchParams.get("state") })
-  expect(completed.value).toMatchObject({ label: "Sam Rivera", status: "connected" })
-  await call("mcp-client.disconnect", { id: completed.value.id })
+  expect(completed.value).toMatchObject({ connection: { label: "Sam Rivera", status: "connected" } })
+  await call("mcp-client.disconnect", { id: Object(completed.value.connection).id })
   expect((await call("mcp-client.list")).value.connections).toHaveLength(5)
 })
 
 async function playgroundRpcRequest(headers: IncomingMessage["headers"], payload: { input?: unknown, operation: string }): Promise<unknown> {
   type Middleware = (request: IncomingMessage, response: ServerResponse, next: (error?: unknown) => void) => void
   let handler: Middleware | undefined
-  // SAFETY: The playground hook only reads resolved URLs and registers middleware.
   const configure = consoleMockRPC().configureServer as (server: { resolvedUrls: { local: string[] }, middlewares: { use: (middleware: Middleware) => void } }) => void
   configure({ resolvedUrls: { local: ["http://localhost:5173/_vitehub/"] }, middlewares: { use: middleware => { handler = middleware } } })
-  // SAFETY: The route consumes the body stream, headers, method, and URL from this fixture.
   const request = Readable.from([operationRpcBody(payload.operation, payload.input)]) as IncomingMessage
   request.method = "POST"
   request.url = payload.operation.startsWith("mcp-client.") ? "/mcp-client" : "/_vitehub/rpc"
@@ -290,7 +282,6 @@ async function playgroundRpcRequest(headers: IncomingMessage["headers"], payload
   if (!middleware) throw new Error("Expected playground RPC middleware")
   return new Promise((resolve, reject) => {
     const response = { statusCode: 200, setHeader: vi.fn(), end: (body: string) => { resolve(operationRpcResult(JSON.parse(body))) } }
-    // SAFETY: The middleware only writes the status, headers, and body of this response.
     middleware(request, response as unknown as ServerResponse, error => { reject(error ?? new Error("Unexpected next middleware")) })
   })
 }
@@ -314,7 +305,7 @@ it.each([
   expect(callback.pathname).toBe("/_vitehub/mcp-client/callback")
   expect(callback.searchParams.get("iss")).toBe(`${origin}/api/auth`)
   await expect(playgroundRpcRequest(headers, { operation: "mcp-client.complete", input: { code: "playground", state: callback.searchParams.get("state") } }))
-    .resolves.toMatchObject({ ok: true, value: { label: "Sam Rivera", status: "connected", url: `${origin}/mcp` } })
+    .resolves.toMatchObject({ ok: true, value: { connection: { label: "Sam Rivera", status: "connected", url: `${origin}/mcp` } } })
   const reconnected = await playgroundRpcRequest(headers, { operation: "mcp-client.reconnect", input: { id: started.value.connection.id, prompt: "login" } }) as { value: { authorizationUrl: string } }
   expect(new URL(reconnected.value.authorizationUrl).origin).toBe(origin)
 

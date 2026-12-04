@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { api } from "../src/overlay/api.ts"
 import { captureMarked } from "../src/overlay/marker.ts"
-import { pageTools, press, serveComments, startOverlay, tool, type } from "./overlay-harness.ts"
+import { commentsButton, menuItem, pageTools, press, serveComments, startOverlay, tool, type } from "./overlay-harness.ts"
 
 vi.mock("@vite-hub/realtime/client", () => ({
   connectRealtimeRoom: vi.fn(() => ({ states: () => new Map(), people: () => [], onUpdate: vi.fn(), onChange: vi.fn(), onNotice: vi.fn(), notify: vi.fn(), setLocal: vi.fn(), destroy: vi.fn() })),
@@ -58,15 +58,14 @@ function stroke(points: Array<[number, number]>) {
 }
 
 describe("Highlight in the Comments segment", () => {
-  it("shows Highlight inline when it is the only tool, in both modes", async () => {
+  it("has Highlight in the pill's menu and not on the bar, in both modes", async () => {
     const { bar } = await site()
-    expect(tool(bar, "Highlight")!.closest("#vitehub-comments-more")).toBeNull()
-    expect(bar.shadowRoot!.querySelector("[data-action=more-tools]")).toBeNull()
+    expect(menuItem(bar, "Highlight")!.textContent).toBe("HighlightB")
+    expect(bar.shadowRoot!.querySelector('button[title^="Highlight"]')).toBeNull()
     press(document.body, "c")
-    await vi.waitFor(() => expect(tool(bar, "All comments on this page")).not.toBeNull())
-    expect(tool(bar, "Comment on the whole page")).toBeNull()
-    expect(tool(bar, "Highlight")!.closest("#vitehub-comments-more")).toBeNull()
-    expect(bar.shadowRoot!.querySelector("[data-action=more-tools]")).toBeNull()
+    await vi.waitFor(() => expect(commentsButton(bar)!.getAttribute("aria-pressed")).toBe("true"))
+    expect(menuItem(bar, "Highlight")).not.toBeNull()
+    expect(bar.shadowRoot!.querySelector('button[title^="Highlight"]')).toBeNull()
   })
 
   it("cancels Highlight on navigation and waits for permission on the new page", async () => {

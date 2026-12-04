@@ -12,7 +12,7 @@ const spec: RuleSpec = {
     },
     {
       "path": "server/api/search.get.ts",
-      "code": "import { defineEventHandler } from 'h3'\nimport { docsShell } from '../utils/docs-shell'\n\n// Find every line that mentions \"auth\"\nexport default defineEventHandler(async () => {\n  const result = await docsShell().exec('rg auth .')\n\n  // Exit code 0 means the command worked\n  return {\n    exitCode: result.exitCode,\n    output: result.stdout,\n  }\n})"
+      "code": "import { defineEventHandler } from 'nitro/h3'\nimport { docsShell } from '../utils/docs-shell'\n\n// Find every line that mentions \"auth\"\nexport default defineEventHandler(async () => {\n  const result = await docsShell().exec('rg auth .')\n\n  // Exit code 0 means the command worked\n  return {\n    exitCode: result.exitCode,\n    output: result.stdout,\n  }\n})"
     }
   ],
   "code": [

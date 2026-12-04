@@ -134,7 +134,7 @@ export function hasVercelWorkspaceBlobEnv(env: Record<string, string | undefined
 }
 
 const workspaceStoreDrivers = new Set<unknown>(["cloudflare", "github", "local", "memory", "vercel"])
-/** Driver names that ViteHub renamed to the host name. `npx @vite-hub/codemods driver-key` moves them. */
+/** Driver names that ViteHub renamed to the host name. */
 const renamedWorkspaceStoreDrivers = new Map([["cloudflare-artifacts", "cloudflare"], ["vercel-blob", "vercel"]])
 
 export function normalizeWorkspaceStoreOptions(

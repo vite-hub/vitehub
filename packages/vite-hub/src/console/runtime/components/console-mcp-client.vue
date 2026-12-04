@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { consoleInitials } from "../client/format";
+import { Button } from "@ui-sdk/vue/button";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
@@ -136,7 +137,7 @@ onBeforeUnmount(() => request?.abort());
       <div v-if="!collapsed" class="vitehub-console__panel-title">
         <span class="min-w-0 flex-1 truncate">MCP client</span>
         <UTooltip text="Connect to a server">
-          <UButton aria-label="Connect to a server" icon="i-lucide-plus" size="xs" variant="ghost" @click="connect()" />
+          <Button aria-label="Connect to a server" data-variant="ghost" data-size="xs" data-square @click="connect()"><Icon name="i-lucide-plus" data-slot="leadingIcon" /></Button>
         </UTooltip>
       </div>
     </template>
@@ -213,7 +214,7 @@ onBeforeUnmount(() => request?.abort());
     <template v-else>
       <ConsolePageHeader title="MCP client">
         <template #right>
-          <UButton icon="i-lucide-plus" label="Connect" variant="soft" @click="connect()" />
+          <Button data-variant="soft" data-size="sm" @click="connect()"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Connect</span></Button>
         </template>
       </ConsolePageHeader>
       <main class="min-h-0 flex-1 overflow-auto">
@@ -237,7 +238,7 @@ onBeforeUnmount(() => request?.abort());
                 <span class="truncate text-[13px] font-medium text-highlighted">{{ candidate.label }}</span>
                 <span class="truncate font-mono text-xs text-dimmed">{{ consoleMcpEndpoint(candidate.url) }}</span>
               </span>
-              <UButton size="xs" label="Connect" :aria-label="`Connect to ${candidate.label}`" @click="connect({ server: candidate.url })" />
+              <Button :aria-label="`Connect to ${candidate.label}`" data-variant="solid" data-size="xs" @click="connect({ server: candidate.url })"><span data-slot="label">Connect</span></Button>
             </li>
           </ul>
         </ConsoleState>

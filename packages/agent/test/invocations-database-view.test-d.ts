@@ -30,7 +30,6 @@ it("requires D1 derived insert columns and preserves nullable libSQL reads", () 
 })
 
 it("queries the journal of either driver without narrowing", () => {
-  // SAFETY: This type-only fixture is never evaluated; inputCommands() handlers receive this shape.
   const { db, schema } = {} as AgentInvocationsDatabase
   const latest = db
     .select({ agentName: schema.invocations.agentName, id: schema.invocations.id })
@@ -41,7 +40,6 @@ it("queries the journal of either driver without narrowing", () => {
 })
 
 it("preserves driver-specific query results after narrowing", () => {
-  // SAFETY: This type-only fixture is never evaluated; callers receive this discriminated union.
   const database = {} as AgentInvocationsDatabase
   if (database.driver === "libsql") {
     expectTypeOf(database.db.$client).toEqualTypeOf<Client>()

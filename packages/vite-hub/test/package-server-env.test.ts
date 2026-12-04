@@ -119,7 +119,6 @@ describe("Server Env of the provider keys that ViteHub packages read", () => {
     const envPlugin = hubEnv({ server: { email: { apiKey: env({ secret: true, description: "The key of the app.", source: env.source("APP_RESEND_KEY") }) } } })
     const root = await mkdtemp(join(tmpdir(), "vitehub-package-server-env-"))
     roots.push(root)
-    // SAFETY: Vite does not type framework fields such as `nitro`, which ViteHub packages read to find the host.
     const inline = { root, configFile: false, logLevel: "silent", nitro: { preset: "node-server" }, plugins: [hubEmail({ driver: "resend", options: { apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }) } }), envPlugin as Plugin] } as Parameters<typeof resolveConfig>[0]
     await resolveConfig(inline, "build")
     const registry = envPlugin.api.getServerEnvRegistry()
@@ -176,12 +175,12 @@ describe("Server Env of the provider keys that ViteHub packages read", () => {
       const config: InlineConfig & { vitehubCliDiscovery: boolean } = { root, configFile: false, logLevel: "silent", mode: "production", plugins: [vitehub({ host: "vercel", kv: true })], vitehubCliDiscovery: discovery }
       return resolveConfig(config, "serve")
     }
-    const generated = () => readFile(join(root, ".vitehub/env/server.mjs"), "utf8")
     await resolveStage(true)
-    expect(await generated()).toMatch(/UPSTASH_REDIS_REST_URL/)
-    expect(await generated()).toMatch(/UPSTASH_REDIS_REST_TOKEN/)
+    const discoveryEnv = await readFile(join(root, ".vitehub/cli/env/server.mjs"), "utf8")
+    expect(discoveryEnv).toMatch(/UPSTASH_REDIS_REST_URL/)
+    expect(discoveryEnv).toMatch(/UPSTASH_REDIS_REST_TOKEN/)
     await resolveStage(false)
-    expect(await generated()).not.toMatch(/UPSTASH_REDIS_REST_URL/)
+    expect(await readFile(join(root, ".vitehub/env/server.mjs"), "utf8")).not.toMatch(/UPSTASH_REDIS_REST_URL/)
   })
 
   it("does not treat diagnostic-only or incompatible fallbacks as supplied", async () => {

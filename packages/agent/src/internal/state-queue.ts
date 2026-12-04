@@ -30,6 +30,5 @@ export function requireAtomicAgentStateQueue(state: StateAdapter): AtomicAgentSt
   if (typeof candidate.queuePeek !== "function" || typeof candidate.queueReplaceHead !== "function") {
     throw agentDiagnostics.AGENT_R0583({ message: "[vitehub] Durable steered Channel delivery requires State with atomic queue replacement support." })
   }
-  // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
   return candidate as AtomicAgentStateQueueAdapter
 }

@@ -9,7 +9,7 @@ import type { AstNode, Resolver, ViteHubReference } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
 import { viteHubInventory } from "../inventory.ts"
 
-/** `vite-hub/env` and the alias that it replaced, so the rules also check apps that `vitehub migrate` did not move yet. */
+/** `vite-hub/env` and the alias that it replaced, so the rules also check apps that still import the alias. */
 const serverEnvModules = ["env", "#vitehub/env/server"]
 
 /** The export name when `reference` is one of `names` from `modules`. */

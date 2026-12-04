@@ -1,17 +1,24 @@
-import { eq } from "drizzle-orm"
+import { and, eq, isNotNull, isNull, sql } from "drizzle-orm"
 
 import { readBoundedHttpBody } from "@vite-hub/internal/http-request"
+import { operationInputJsonSchema, parseOperationInput, toOperationFailure } from "@vite-hub/internal/operations"
+import { getCloudflareEnv, runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { siteAccessRoles } from "@vite-hub/internal/site-token"
+import { authSqliteSchema } from "vite-hub/auth/schema"
 import { commentsRoleAllows, defineComments } from "vite-hub/comments"
 import { createCommentsHandler } from "vite-hub/comments/runtime"
-import { installComments } from "vite-hub/comments/server"
+import { commentActions, commentsOperations, hostedCommentNoticeRoom, hostedCommentsChangeNotice, hostedCommentsEndedNotice, hostedCommentsNoticeDefinition, installComments } from "vite-hub/comments/server"
+import { isRealtimeAvailable, notifyRealtimeRoom } from "vite-hub/realtime/server"
 
 import { consoleErrorDiagnostics } from "./error-diagnostics.ts"
 import { renderHostedCommentsSignIn } from "./hosted-comments-page.ts"
 import { consoleHostedCommentTables } from "./hosted-comments-schema.ts"
 import {
+  consoleCommentSessions,
   endHostedCommentsSession,
+  endHostedCommentsSessions,
   hostedCommentsSession,
+  hostedCommentsTokenSession,
   isHostedCommentsSecret,
   isHostedCommentsVerifier,
   issueHostedCommentsCode,
@@ -21,8 +28,9 @@ import { consoleProjects } from "./projects.ts"
 import { consoleSiteGrants, createConsoleSiteStore, siteMember, sitePassCookie, sitePassSetCookie } from "./site-access.ts"
 
 import type { Diagnostic } from "nostics"
-import type { CommentAction, CommentsUser, CommentSubject } from "vite-hub/comments"
-import type { CommentsDatabase } from "vite-hub/comments/server"
+import type { CommentAction, CommentsUser, CommentSubject, CommentThread } from "vite-hub/comments"
+import type { CommentsCaller, CommentsDatabase } from "vite-hub/comments/server"
+import type { RealtimeAuthorizeContext, RealtimePresenceDefinition, RealtimeUser } from "vite-hub/realtime"
 import type { HostedCommentsHolder, HostedCommentsSessionRow } from "./hosted-comments-session.ts"
 import type { ConsoleDatabase, ConsoleProject } from "./projects.ts"
 import type { ConsoleSiteGrantRow } from "./site-access.ts"
@@ -46,8 +54,11 @@ const maximumRequestBytes = 1024 * 1024
 const maximumRedeemBytes = 4 * 1024
 const noStore = { "cache-control": "private, no-store", "referrer-policy": "no-referrer" }
 const people = new WeakMap<Request, CommentsUser>()
-type HostedCommentsHandler = ReturnType<typeof createCommentsHandler>
-const installed = new WeakMap<ConsoleDatabase, Map<string, HostedCommentsHandler>>()
+interface HostedComments {
+  handler: ReturnType<typeof createCommentsHandler>
+  runtime: CommentsCaller["runtime"]
+}
+const installed = new WeakMap<ConsoleDatabase, Map<string, HostedComments>>()
 const apiRoutes: readonly [string, RegExp][] = [
   ["GET", /^\/session$/],
   ["GET", /^\/threads$/],
@@ -72,8 +83,8 @@ function userOf(person: HostedCommentsPerson): CommentsUser {
   return { ...user, role: roles.join(",") }
 }
 
-function hostedComments(db: ConsoleDatabase, project: Pick<ConsoleProject, "id" | "url">): HostedCommentsHandler {
-  const projects = installed.get(db) ?? new Map<string, HostedCommentsHandler>()
+function hostedComments(db: ConsoleDatabase, project: Pick<ConsoleProject, "id" | "url">): HostedComments {
+  const projects = installed.get(db) ?? new Map<string, HostedComments>()
   installed.set(db, projects)
   const cacheKey = `${project.id} ${project.url}`
   const cached = projects.get(cacheKey)
@@ -85,10 +96,15 @@ function hostedComments(db: ConsoleDatabase, project: Pick<ConsoleProject, "id" 
   })
   // SAFETY: the Console Database is a Drizzle SQLite Database: libSQL, D1, or the Database of a ViteHub app.
   const database = db as unknown as CommentsDatabase
-  installComments(comments, { database, tables: consoleHostedCommentTables, tenant: { tenant: project.id } })
-  const handler = createCommentsHandler({ comments, realtime: false, attachments: false })
-  projects.set(cacheKey, handler)
-  return handler
+  const runtime = installComments(comments, {
+    database,
+    tables: consoleHostedCommentTables,
+    tenant: { tenant: project.id },
+    realtime: async () => ({ notifyCommentsChange: thread => notifyHostedSessions(db, project.id, thread) }),
+  })
+  const hosted = { handler: createCommentsHandler({ comments, realtime: isRealtimeAvailable(), attachments: false }), runtime }
+  projects.set(cacheKey, hosted)
+  return hosted
 }
 
 function problem(status: number, diagnostic: Diagnostic<unknown>): Response {
@@ -132,14 +148,18 @@ function readCookie(request: Request, name: string): string | undefined {
 async function grantPerson(db: ConsoleDatabase, project: HostedProject, grant: ConsoleSiteGrantRow, now: number): Promise<HostedCommentsPerson | undefined> {
   if (grant.kind !== "comments" || grant.projectId !== project.id || grant.revokedAt !== null || grant.expiresAt <= now) return undefined
   if (!await siteMember(db, project, grant.createdBy)) return undefined
-  const roles = hostedCommentsRoles.filter(role => grant.roles.includes(role))
+  const roles = hostedRolesOfGrant(grant.roles)
   return roles.length ? { id: `guest:${grant.id}`, name: grant.name, roles, guest: true } : undefined
+}
+
+function hostedRolesOfGrant(roles: readonly string[]): string[] {
+  return hostedCommentsRoles.filter(role => roles.includes(role))
 }
 
 async function holderPerson(db: ConsoleDatabase, project: HostedProject, holder: HostedCommentsHolder, now: number): Promise<HostedCommentsPerson | undefined> {
   if (holder.grantId) {
     const [grant] = await db.select().from(consoleSiteGrants).where(eq(consoleSiteGrants.id, holder.grantId)).limit(1)
-    return grant ? await grantPerson(db, project, grant, now) : undefined
+    return grant && await grantPerson(db, project, grant, now)
   }
   const member = holder.userId ? await siteMember(db, project, holder.userId) : undefined
   return member && { ...member, roles: hostedCommentsRoles }
@@ -293,8 +313,178 @@ export async function handleHostedCommentsApi(request: Request, options: { db: C
     ...(body.byteLength ? { body, headers: { "content-type": "application/json" } } : {}),
   })
   people.set(forwarded, user)
-  const response = await hostedComments(db, project).fetch(forwarded)
+  const response = await hostedComments(db, project).handler.fetch(forwarded)
   const headers = new Headers(response.headers)
   for (const [name, value] of Object.entries(noStore)) headers.set(name, value)
   return new Response(response.body, { headers, status: response.status, statusText: response.statusText })
+}
+
+const siteOperations = new Map(commentsOperations
+  .filter(operation => ["comments.threads", "comments.get", "comments.reply", "comments.resolve", "comments.reopen"].includes(operation.name))
+  .map(operation => [operation.name, operation]))
+
+type ResolveEntry = Parameters<typeof commentActions.resolveThreads>[0][number]
+
+/** The answer of one operation on a site, in the shape of the answer of a linked app. */
+export type HostedCommentsOperationResult =
+  | { ok: true, status: number, value: unknown }
+  | { ok: false, status: number, error: { code?: string, message: string, fix?: string } }
+
+function failure(status: number, diagnostic: Diagnostic<unknown>): HostedCommentsOperationResult {
+  const { code, fix, why } = diagnostic
+  return { error: { code, message: why, ...(fix ? { fix } : {}) }, ok: false, status }
+}
+
+function siteProject(project: Pick<ConsoleProject, "label" | "url">): Record<string, unknown> {
+  return { protocol: 1, name: project.label ?? new URL(project.url).host, sections: ["comments"], operations: [...siteOperations.keys()] }
+}
+
+function siteReference(): Record<string, unknown>[] {
+  return [...siteOperations.values()].map((operation) => {
+    const { $schema: _schema, ...input } = operationInputJsonSchema(operation)
+    return { name: operation.name, kind: operation.kind, description: operation.description, input }
+  })
+}
+
+async function runSiteOperation(name: string, input: unknown, who: CommentsCaller): Promise<unknown> {
+  if (name === "comments.get") {
+    return commentActions.get(input as Parameters<typeof commentActions.get>[0], who)
+  }
+  if (name === "comments.threads") {
+    // SAFETY: parseOperationInput checked the input with the schema of comments.threads.
+    return commentActions.threads(input as Parameters<typeof commentActions.threads>[0], who)
+  }
+  if (name === "comments.reply") {
+    // SAFETY: parseOperationInput checked the input with the schema of comments.reply.
+    return (await commentActions.reply(input as Parameters<typeof commentActions.reply>[0], who, { allowResolved: true })).thread
+  }
+  if (name === "comments.resolve") {
+    // SAFETY: parseOperationInput checked the input with the schema of comments.resolve.
+    const resolve = input as ResolveEntry | { threads: ResolveEntry[] }
+    if ("threads" in resolve) return commentActions.resolveThreads(resolve.threads, who)
+    return (await commentActions.resolveThreads([resolve], who))[0]
+  }
+  // SAFETY: parseOperationInput checked the input with the schema of comments.reopen.
+  return commentActions.setStatus(input as Parameters<typeof commentActions.setStatus>[0], who, "open")
+}
+
+/**
+ * Run an operation of a site project for a member of its team, on the comments that the Console keeps for the site.
+ * A site has `project.get` and the comment operations that an Agent uses: `comments.threads`, `comments.get`, `comments.reply`,
+ * `comments.resolve`, and `comments.reopen`. They take the input and give the answer of the same operations of a
+ * linked app. With `readOnly`, only the operations that read run.
+ */
+export async function runHostedCommentsOperation(db: ConsoleDatabase, project: HostedProject & Pick<ConsoleProject, "label">, input: { userId: string, operation: string, input: unknown, readOnly?: boolean, reference?: boolean }): Promise<HostedCommentsOperationResult> {
+  if (input.operation === "project.get") {
+    return { ok: true, status: 200, value: { ...siteProject(project), ...(input.reference ? { reference: siteReference() } : {}) } }
+  }
+  const operation = siteOperations.get(input.operation)
+  if (!operation) {
+    return failure(404, consoleErrorDiagnostics.CONSOLE_SITE_OPERATION_UNSUPPORTED({ operation: input.operation, operations: ["project.get", ...siteOperations.keys()].join(", ") }))
+  }
+  if (input.readOnly && operation.kind !== "read") {
+    return { error: { code: "CONSOLE_ACCESS_DENIED", message: `${operation.name} is a ${operation.kind} operation, and this caller may only read.` }, ok: false, status: 403 }
+  }
+  const member = await siteMember(db, project, input.userId)
+  if (!member) return failure(403, consoleErrorDiagnostics.CONSOLE_HOSTED_COMMENTS_ACCESS_ENDED())
+  const who: CommentsCaller = { runtime: hostedComments(db, project).runtime, user: userOf({ ...member, roles: hostedCommentsRoles }), gate: {}, console: true }
+  try {
+    return { ok: true, status: 200, value: await runSiteOperation(operation.name, await parseOperationInput(operation, input.input), who) ?? null }
+  }
+  catch (error) {
+    const { code, fix, message, status } = toOperationFailure(error)
+    return { error: { code, message, ...(fix ? { fix } : {}) }, ok: false, status }
+  }
+}
+
+function roomProjectId(documentId: string | null): string | undefined {
+  const match = documentId === null ? null : /^projects\/([^/]+)$/.exec(documentId)
+  if (!match) return undefined
+  try {
+    return decodeURIComponent(match[1]!)
+  }
+  catch {
+    return undefined
+  }
+}
+
+async function mayRead(db: ConsoleDatabase, project: HostedProject, session: HostedCommentsSessionRow, now: number): Promise<boolean | undefined> {
+  const person = await holderPerson(db, project, session, now)
+  return person && commentsRoleAllows(userOf(person), "read")
+}
+
+function hostedNoticeSessions(db: ConsoleDatabase, projectId: string) {
+  const { member, user } = authSqliteSchema
+  const session = consoleCommentSessions
+  const grant = consoleSiteGrants
+  const accessUser = sql`case when ${session.grantId} is null then ${session.userId} else ${grant.createdBy} end`
+  const membership = db.select({ id: member.id }).from(member)
+    .innerJoin(user, eq(user.id, member.userId))
+    .where(and(eq(member.organizationId, consoleProjects.teamId), eq(member.userId, accessUser)))
+  return db.select({
+    id: session.id,
+    expiresAt: session.expiresAt,
+    hasGrant: isNotNull(session.grantId).mapWith(Boolean),
+    grantExpiresAt: grant.expiresAt,
+    grantRoles: grant.roles,
+    member: sql`exists ${membership}`.mapWith(Boolean),
+  }).from(session)
+    .innerJoin(consoleProjects, eq(consoleProjects.id, session.projectId))
+    .leftJoin(grant, and(eq(grant.id, session.grantId), eq(grant.projectId, session.projectId), eq(grant.kind, "comments"), isNull(grant.revokedAt)))
+    .where(and(eq(session.projectId, projectId), isNotNull(session.tokenHash)))
+}
+
+async function notifyHostedSessions(db: ConsoleDatabase, projectId: string, thread: Pick<CommentThread, "subject">): Promise<void> {
+  const room = hostedCommentNoticeRoom(projectId)
+  const ended: string[] = []
+  const readers: string[] = []
+  for (const session of await hostedNoticeSessions(db, projectId)) {
+    const expiresAt = Math.min(session.expiresAt, session.hasGrant ? session.grantExpiresAt ?? 0 : Infinity)
+    if (!session.member || expiresAt <= Date.now() || (session.hasGrant && !hostedRolesOfGrant(session.grantRoles ?? []).length)) {
+      ended.push(session.id)
+    }
+    else {
+      readers.push(session.id)
+    }
+  }
+  await Promise.all([
+    readers.length && notifyRealtimeRoom(hostedCommentsNoticeDefinition, room, hostedCommentsChangeNotice(thread.subject), { user: readers }),
+    ended.length && endHostedCommentsSessions(db, ended).then(() => notifyRealtimeRoom(hostedCommentsNoticeDefinition, room, hostedCommentsEndedNotice, { user: ended })),
+  ])
+}
+
+const joiningSessions = new WeakMap<Request, HostedCommentsSessionRow>()
+
+/**
+ * The Realtime Definition of the notice rooms of Hosted Comments sites. Each project has one room, named by
+ * `hostedCommentNoticeRoom()`, and each session of the project has its own copy of it. The embed frame joins with its
+ * token in `?token=`. Only a live token of the project of the room, whose holder may read comments, joins it. The rooms
+ * hold no document and no presence: only the server sends to them, after each change of a thread. Before each notice it
+ * checks the expiry and the pass or the membership of each session again. It ends a session that expired or lost
+ * access and sends it `{ type: "ended" }` instead, so its page closes the socket and drops the token.
+ */
+export function hostedCommentsRealtime(database: () => ConsoleDatabase, options: { now?: () => number } = {}): RealtimePresenceDefinition {
+  const now = () => options.now?.() ?? Date.now()
+  return {
+    document: false,
+    awareness: false,
+    scope: "user",
+    async identify({ event, request }) {
+      const token = new URL(request.url).searchParams.get("token")
+      if (!isHostedCommentsSecret(token)) return null
+      const session = await runWithActiveCloudflareEnv(getCloudflareEnv(event), () => hostedCommentsTokenSession(database(), { token, now: now() }))
+      if (!session) return null
+      joiningSessions.set(request, session)
+      return { id: session.id }
+    },
+    async authorize({ documentId, event, mode, request, user }: RealtimeAuthorizeContext<RealtimeUser>) {
+      const session = joiningSessions.get(request)
+      if (mode !== "read" || !session || user?.id !== session.id || roomProjectId(documentId) !== session.projectId) return false
+      return await runWithActiveCloudflareEnv(getCloudflareEnv(event), async () => {
+        const db = database()
+        const project = await projectOf(db, session.projectId)
+        return project !== undefined && await mayRead(db, project, session, now()) === true
+      })
+    },
+  }
 }

@@ -10,7 +10,6 @@ import type { SyncViewContext } from "../src/client/view.ts"
 const meta: SyncMeta = { key: "id", cursor: 4, scope: { id: "scope-ada", values: { ownerId: "ada", teamId: ["t1", "t2"] } }, account: "account-ada", version: "v1", defaults: { done: false, note: null } }
 
 function write(seq: number, fields: Partial<SyncQueuedWrite> & Pick<SyncQueuedWrite, "op" | "key">): SyncQueuedWrite {
-  // SAFETY: each test passes the fields of its op.
   return { seq, id: `m${seq}`, account: "account-ada", ...fields } as SyncQueuedWrite
 }
 

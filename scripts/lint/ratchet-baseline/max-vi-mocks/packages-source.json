@@ -1,0 +1,7 @@
+{
+  "packages/source/test/cached-source-retry.test.ts": 1,
+  "packages/source/test/cached-source.test.ts": 1,
+  "packages/source/test/sources/github-lazy-retry.test.ts": 1,
+  "packages/source/test/sources/github.test.ts": 1,
+  "packages/source/test/sources/glob-cache.test.ts": 1
+}

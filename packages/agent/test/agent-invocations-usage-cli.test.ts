@@ -58,7 +58,6 @@ async function run(args: string[]) {
   const stdout = stream()
   const stderr = stream()
   const fetch = vi.fn()
-  // SAFETY: The mock only proves that a journal file read sends no request.
   const exitCode = await runAgentInvocationsCli(args, { env: {}, stderr, stdout }, { fetch: fetch as unknown as typeof globalThis.fetch })
   expect(fetch).not.toHaveBeenCalled()
   return { exitCode, stderr: stderr.output(), stdout: stdout.output() }
@@ -114,7 +113,6 @@ describe("vitehub agent invocations usage", () => {
     const stdout = stream()
     const stderr = stream()
     const env = { VITEHUB_CONSOLE_PRIVATE_KEY_CI: (await createConsoleKeyPair()).privateKey }
-    // SAFETY: The mock implements the fetch call shape that the CLI uses.
     const exitCode = await runAgentInvocationsCli(["usage", "--url", "https://agent.example.com", "--window", "24h", "--agent", "bot", "--search", "fix"], { env, stderr, stdout }, { fetch: fetch as unknown as typeof globalThis.fetch })
     expect(stderr.output()).toBe("")
     expect(exitCode).toBe(0)

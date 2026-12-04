@@ -37,6 +37,7 @@ function server() {
     if (answers.hold || (answers.holdAccount && call === "account")) await new Promise<void>(resolve => held.push(resolve))
     if (init?.signal?.aborted) throw new DOMException("The operation was aborted.", "AbortError")
     if (call === "account") return account ? Response.json(account) : Response.json({ code: "UNAUTHORIZED", message: "Sign in." }, { status: 401 })
+    if (call === "mcp-client.complete /p/p-9/mcp-client") return Response.json({ ok: true, value: { connection: { id: "mcp_1", auth: "oauth", status: "connected" }, teamId: "t-1" } })
     if (answers.projectStatus !== 200) return Response.json({ code: answers.projectCode, ok: false, status: answers.projectStatus }, { status: answers.projectStatus })
     return Response.json({ ok: true, value: { protocol: 1, name: "Shop", operations: [], sections: answers.sections, ...(answers.navigation ? { navigation: { sections: answers.sections } } : {}) } })
   }))
@@ -52,7 +53,7 @@ function server() {
   }
 }
 
-async function openPage(app: ReturnType<typeof server>) {
+async function openPage(app: ReturnType<typeof server>, at: { pathname: string, search: string } = { pathname: "/", search: "" }) {
   vi.resetModules()
   vi.doMock("@vite-hub/device", () => import("../../device/src/index.ts"))
   vi.doMock("@vite-hub/device/vue", () => import("../../device/src/vue.ts"))
@@ -62,7 +63,7 @@ async function openPage(app: ReturnType<typeof server>) {
   const sections = await import("../src/console/runtime/client/sections.ts")
   const device = await import("../../device/src/index.ts")
   const navigate = vi.fn()
-  const start = () => session.startConsoleAccount({ boot: "app", home: "/", navigate, pageOrigin: "https://console.example.com", pathname: "/", search: "", showPath: () => {} })
+  const start = () => session.startConsoleAccount({ boot: "app", home: "/", navigate, pageOrigin: "https://console.example.com", showPath: () => {}, ...at })
   return { session, sections, device, navigate, start }
 }
 
@@ -208,6 +209,27 @@ describe("account Console with stored reads", () => {
     app.release()
     await vi.waitFor(() => expect(page.navigate).toHaveBeenCalledWith("/"))
     expect(browser.disk.keys).toEqual([])
+  })
+
+  it("finishes an MCP sign-in of another project when the fresh account no longer has the stored app", async () => {
+    const app = server()
+    await firstVisit(app)
+    app.answers.holdAccount = true
+    app.answers.account = { ...ada, projects: [{ ...linked, id: "p-2", url: "https://other.example.com" }] }
+    const page = await openPage(app, { pathname: "/mcp-client/callback", search: "?code=abc&state=p-9.random" })
+    const starting = page.start()
+    await vi.waitFor(() => expect(app.sent).toContain("account"))
+    app.release()
+    await starting
+    app.answers.hold = true
+    const finishing = page.session.finishConsoleMcpSignIn()
+    await vi.waitFor(() => expect(app.sent).toContain("mcp-client.complete /p/p-9/mcp-client"))
+    app.release()
+    await finishing
+    await vi.waitFor(() => expect(page.navigate).toHaveBeenCalledWith("/mcp-client?connection=mcp_1&app=p-9"))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(page.navigate.mock.calls).toEqual([["/mcp-client?connection=mcp_1&app=p-9"]])
+    expect(app.sent.filter(call => call.startsWith("mcp-client.complete"))).toHaveLength(1)
   })
 
   it("shows a new name or role of the same account in place", async () => {

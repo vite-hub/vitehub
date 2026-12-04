@@ -1,3 +1,4 @@
+import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { invariantError } from "@vite-hub/internal/invariant"
 import { is, sql, type SQL } from "drizzle-orm"
 import { PgAsyncDatabase } from "drizzle-orm/pg-core/async/db"
@@ -94,7 +95,7 @@ async function runBatch(database: RuntimeDatabase, queries: readonly SQL[]): Pro
   if (client) {
     const results = await client.batch(statements.map(statement => client.prepare(statement.sql).bind(...statement.params)))
     return results.map(result => {
-      if (!isRecord(result)) throw agentDiagnostics.AGENT_INVOCATIONS_DATABASE_DRIVER_UNSUPPORTED({ need: "a D1 batch driver that returns results" })
+      if (!isRuntimeRecord(result)) throw agentDiagnostics.AGENT_INVOCATIONS_DATABASE_DRIVER_UNSUPPORTED({ need: "a D1 batch driver that returns results" })
       const rows = Reflect.get(result, "results")
       if (!Array.isArray(rows)) throw agentDiagnostics.AGENT_INVOCATIONS_DATABASE_DRIVER_UNSUPPORTED({ need: "a D1 batch driver that returns rows" })
       return rows
@@ -108,13 +109,9 @@ async function runBatch(database: RuntimeDatabase, queries: readonly SQL[]): Pro
 }
 
 function d1Client(value: unknown): RuntimeD1Client | undefined {
-  if (!isRecord(value) || typeof Reflect.get(value, "prepare") !== "function" || typeof Reflect.get(value, "batch") !== "function") return
+  if (!isRuntimeRecord(value) || typeof Reflect.get(value, "prepare") !== "function" || typeof Reflect.get(value, "batch") !== "function") return
   // SAFETY: The runtime shape check verifies the D1 prepare and batch methods used by this adapter.
   return value as unknown as RuntimeD1Client
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
 }
 
 function invocationDatabase(database: RuntimeDatabase): InvocationDatabase {
@@ -165,7 +162,7 @@ export function databaseChatStreamSql(name = "default"): ChatStreamSql {
   if (postgres) return cachedChatStreamSql(postgres, () => postgresChatStreamSql(postgres))
   const client = database.$client
   const all = database.all.bind(database)
-  return cachedChatStreamSql(isRecord(client) ? client : database, () => ({
+  return cachedChatStreamSql(isRuntimeRecord(client) ? client : database, () => ({
     dialect: "sqlite",
     query: async (text, params = []) => statementResult(await all(statementSql(text, params))).results,
   }))
@@ -186,7 +183,7 @@ export function createDatabaseAgentInvocationStore(options: DatabaseAgentInvocat
       // Runtime proxies can change drivers between requests; validate each operation before any writes.
       for (const rows of await runBatch(runtimeDatabase, [sql`SELECT 1 AS vitehub_probe`])) statementResult(rows)
       const client = runtimeDatabase.$client
-      const identity = isRecord(client) ? client : runtimeDatabase
+      const identity = isRuntimeRecord(client) ? client : runtimeDatabase
       let adapter = adapters.get(identity)
       if (!adapter) {
         adapter = invocationDatabase(runtimeDatabase)
