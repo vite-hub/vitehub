@@ -55,7 +55,7 @@ describe("hosted Console links", () => {
     }
   })
 
-  it.each(["http://console.example.com", "https://console.example.com/console", "https://user@console.example.com", "console.example.com"])("refuses VITEHUB_CONSOLE_URL=%s", (value) => {
+  it.each(["", "http://console.example.com", "https://console.example.com/console", "https://user@console.example.com", "console.example.com"])("refuses VITEHUB_CONSOLE_URL=%j", (value) => {
     vi.stubEnv("VITEHUB_CONSOLE_URL", value)
     try {
       expect(() => configuredConsoleOrigin()).toThrow(expect.objectContaining({ code: "RUNTIME_CONSOLE_URL_INVALID" }))

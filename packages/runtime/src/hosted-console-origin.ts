@@ -22,7 +22,7 @@ export function parseConsoleOrigin(value: unknown): string | undefined {
 function runtimeConsoleOrigin(): string | undefined {
   const cloudflareValue = getCloudflareEnv(undefined)?.[consoleUrlEnv]
   const value = typeof cloudflareValue === "string" ? cloudflareValue : globalThis.process?.env?.[consoleUrlEnv]
-  if (!value) return undefined
+  if (value === undefined) return undefined
   const origin = parseConsoleOrigin(value.trim())
   if (!origin) throw runtimeErrorDiagnostics.RUNTIME_CONSOLE_URL_INVALID()
   return origin
