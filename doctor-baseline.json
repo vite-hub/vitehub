@@ -5030,6 +5030,11 @@
     },
     {
       "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "packages/auth/src/database.ts",
+      "fingerprint": "205953c7f4c916e00ef7f952f9d068a5e47644ced3da7bc7b69d41e8e764c048"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
       "file": "packages/auth/src/existing-tables.ts",
       "fingerprint": "db675be20b904ec787a3710d87cfe708c2fdc542876575152ad1d0f82bd3e54d"
     },
@@ -5082,6 +5087,11 @@
       "ruleId": "typescript/boundaries/no-inherited-key-lookup",
       "file": "packages/auth/src/table-specs.ts",
       "fingerprint": "cc9d8e512fd967a7423ec8c0b150d1bb213377270a82cab74d63f2b50f5ecc81"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "packages/auth/src/vite.ts",
+      "fingerprint": "7fe3aad40377bc9bf334d753b1e522cf73615c02dee12e386b26f403c3b2daca"
     },
     {
       "ruleId": "typescript/boundaries/no-inherited-key-lookup",

@@ -813,6 +813,9 @@ importers:
       drizzle-orm:
         specifier: catalog:database
         version: 1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.1.5)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.5.0(typescript@6.0.3))(zod@4.6.7)
+      emulate:
+        specifier: 0.14.0
+        version: 0.14.0
       h3:
         specifier: catalog:unjs
         version: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
@@ -5201,6 +5204,24 @@ importers:
 
   templates/nuxt/agent:
     dependencies:
+      '@ai-sdk/openai-compatible':
+        specifier: 3.0.94
+        version: 3.0.94(zod@4.6.7)
+      '@ai-sdk/vue':
+        specifier: 4.0.179
+        version: 4.0.179(@vue/test-utils@2.6.0(@vue/compiler-dom@3.5.46)(@vue/server-renderer@3.5.46)(vue@3.5.46(typescript@6.0.3)))(vue@3.5.46(typescript@6.0.3))(zod@4.6.7)
+      '@chat-adapter/discord':
+        specifier: 4.45.0
+        version: 4.45.0(76825dcfd53180f653c60b51e912f54d)
+      '@chat-adapter/slack':
+        specifier: 4.45.0
+        version: 4.45.0(d94167849e2815c443ebff9cc9b8f50d)
+      '@comark/vue':
+        specifier: ^0.9.2
+        version: 0.9.2(@nuxt/kit@4.7.0(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.7.0)(katex@0.19.1)(shiki@4.6.0)(vue@3.5.46(typescript@6.0.3))
+      '@lucide/vue':
+        specifier: ^1.80.0
+        version: 1.80.0(vue@3.5.46(typescript@6.0.3))
       '@tailwindcss/vite':
         specifier: ^4.3.5
         version: 4.3.5(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))
@@ -5210,25 +5231,94 @@ importers:
       '@ui-sdk/vue':
         specifier: 0.1.0-beta.20
         version: 0.1.0-beta.20(@nuxt/kit@4.7.0(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.7.0)(@ui-sdk/core@0.1.0-beta.20(patch_hash=ef48d783d5c5bf2b3b76f61343fe8b0b2eae2597d6800e3d7bf5305466441dc8))(nuxt@4.7.0(ed99a842a658a0897349a4c7b61ab1c9))(vue@3.5.46(typescript@6.0.3))
+      '@vite-hub/agent':
+        specifier: '*'
+        version: link:../../../packages/agent
+      '@vite-hub/auth':
+        specifier: '*'
+        version: link:../../../packages/auth
+      '@vite-hub/blob':
+        specifier: '*'
+        version: link:../../../packages/blob
+      '@vite-hub/browser':
+        specifier: '*'
+        version: link:../../../packages/browser
+      '@vite-hub/channels':
+        specifier: '*'
+        version: link:../../../packages/channels
+      '@vite-hub/connections':
+        specifier: '*'
+        version: link:../../../packages/connections
+      '@vite-hub/database':
+        specifier: '*'
+        version: link:../../../packages/database
+      '@vite-hub/gateways':
+        specifier: '*'
+        version: link:../../../packages/gateways
       '@vite-hub/kit':
         specifier: '*'
         version: link:../../../packages/kit
+      '@vite-hub/kv':
+        specifier: '*'
+        version: link:../../../packages/kv
+      '@vite-hub/presets':
+        specifier: '*'
+        version: link:../../../packages/presets
+      '@vite-hub/rate-limit':
+        specifier: '*'
+        version: link:../../../packages/rate-limit
+      '@vite-hub/shell':
+        specifier: '*'
+        version: link:../../../packages/shell
+      '@vite-hub/workspace':
+        specifier: '*'
+        version: link:../../../packages/workspace
+      ai:
+        specifier: 7.0.179
+        version: 7.0.179(zod@4.6.7)
+      better-auth:
+        specifier: ^1.7.27
+        version: 1.7.27(@opentelemetry/api@1.9.1)(drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.1.5)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.5.0(typescript@6.0.3))(zod@4.6.7))(pg@8.23.1)(react-dom@19.2.8(react@19.3.1))(react@19.3.1)(vitest@5.1.0)(vue@3.5.46(typescript@6.0.3))
+      chat:
+        specifier: 4.45.0
+        version: 4.45.0(76825dcfd53180f653c60b51e912f54d)
+      drizzle-orm:
+        specifier: 1.0.0-rc.6
+        version: 1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.1.5)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.5.0(typescript@6.0.3))(zod@4.6.7)
+      h3:
+        specifier: ^2.0.8
+        version: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
       nitro:
         specifier: ^3.0.261103-rc
         version: 3.0.261103-rc(patch_hash=d4b68e995415b9e1f6cd2417efc51521b82bc47e4e28b9ec1387c18c11cbf11a)
       nuxt:
         specifier: ^4.7.0
         version: 4.7.0(ed99a842a658a0897349a4c7b61ab1c9)
+      tailwind-merge:
+        specifier: ^3.7.0
+        version: 3.7.0
       tailwindcss:
         specifier: ^4.3.5
         version: 4.3.5
+      tw-animate-css:
+        specifier: ^1.4.0
+        version: 1.4.0
       vite-hub:
         specifier: '*'
         version: link:../../../packages/vite-hub
       vue:
         specifier: 3.5.46
         version: 3.5.46(typescript@6.0.3)
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
+      '@emulators/ai':
+        specifier: 0.14.0
+        version: 0.14.0
+      '@emulators/core':
+        specifier: 0.14.0
+        version: 0.14.0
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -21006,6 +21096,21 @@ snapshots:
 
   '@chat-adapter/catalog@4.45.0': {}
 
+  '@chat-adapter/discord@4.45.0(76825dcfd53180f653c60b51e912f54d)':
+    dependencies:
+      '@chat-adapter/shared': 4.45.0(76825dcfd53180f653c60b51e912f54d)
+      chat: 4.45.0(76825dcfd53180f653c60b51e912f54d)
+      discord-api-types: 0.38.56
+      discord-interactions: 4.4.0
+      discord.js: 14.27.0
+    transitivePeerDependencies:
+      - ai
+      - bufferutil
+      - supports-color
+      - utf-8-validate
+      - workflow
+      - zod
+
   '@chat-adapter/discord@4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)':
     dependencies:
       '@chat-adapter/shared': 4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
@@ -21024,6 +21129,15 @@ snapshots:
   '@chat-adapter/shared@4.45.0(59c4195bc32880817667a9332efa0727)':
     dependencies:
       chat: 4.45.0(59c4195bc32880817667a9332efa0727)
+    transitivePeerDependencies:
+      - ai
+      - supports-color
+      - workflow
+      - zod
+
+  '@chat-adapter/shared@4.45.0(76825dcfd53180f653c60b51e912f54d)':
+    dependencies:
+      chat: 4.45.0(76825dcfd53180f653c60b51e912f54d)
     transitivePeerDependencies:
       - ai
       - supports-color
@@ -21069,6 +21183,21 @@ snapshots:
       '@slack/socket-mode': 2.0.7(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
       '@slack/web-api': 7.19.0(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
       chat: 4.45.0(8cda147a1c7160f4ab9f41341564105b)
+    transitivePeerDependencies:
+      - ai
+      - bufferutil
+      - debug
+      - supports-color
+      - utf-8-validate
+      - workflow
+      - zod
+
+  '@chat-adapter/slack@4.45.0(d94167849e2815c443ebff9cc9b8f50d)':
+    dependencies:
+      '@chat-adapter/shared': 4.45.0(76825dcfd53180f653c60b51e912f54d)
+      '@slack/socket-mode': 2.0.7(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
+      '@slack/web-api': 7.19.0(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
+      chat: 4.45.0(76825dcfd53180f653c60b51e912f54d)
     transitivePeerDependencies:
       - ai
       - bufferutil
@@ -23819,7 +23948,7 @@ snapshots:
       semver: 7.8.6
       sirv: 3.0.2
       structured-clone-es: 2.0.1
-      tinyexec: 1.3.1
+      tinyexec: 1.4.0
       tinyglobby: 0.2.17
       unstorage: 1.17.6(ab142fbed3a5bec635db285a92ce5298)
       vite: '@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1)'
@@ -23890,7 +24019,7 @@ snapshots:
       semver: 7.8.6
       sirv: 3.0.2
       structured-clone-es: 2.0.1
-      tinyexec: 1.3.1
+      tinyexec: 1.4.0
       tinyglobby: 0.2.17
       unstorage: 1.17.6(aefac68ddcb59d68ae6c0865eede40cb)
       vite: '@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1)'
@@ -23961,7 +24090,7 @@ snapshots:
       semver: 7.8.6
       sirv: 3.0.2
       structured-clone-es: 2.0.1
-      tinyexec: 1.3.1
+      tinyexec: 1.4.0
       tinyglobby: 0.2.17
       unstorage: 1.17.6(064e71e8967fec7831c16e14507e0ce2)
       vite: '@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1)'
@@ -24032,7 +24161,7 @@ snapshots:
       semver: 7.8.6
       sirv: 3.0.2
       structured-clone-es: 2.0.1
-      tinyexec: 1.3.1
+      tinyexec: 1.4.0
       tinyglobby: 0.2.17
       unstorage: 1.17.6(@azure/identity@4.14.1(supports-color@10.2.2))(@azure/storage-blob@12.34.0(supports-color@10.2.2))(@netlify/blobs@11.1.9(patch_hash=e68b68d12280a77f02150a25bb8e8334464a16b0427da4485beec88a63c971cd)(supports-color@10.2.2))(@upstash/redis@1.41.0)(@vercel/blob@2.9.0(patch_hash=00ab85652158f2da130632664fea9807e71fff9322464e69772fbc838c7ef0d2))(@vercel/functions@3.11.3(@aws-sdk/credential-provider-web-identity@3.972.91)(ws@8.23.0))(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(better-sqlite3@12.9.0)(drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.1.5)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.5.0(typescript@6.0.3))(zod@4.6.7)))(ioredis@5.11.1(supports-color@10.2.2))(uploadthing@7.7.4(express@5.2.1(supports-color@8.1.1))(fastify@5.12.5)(h3@1.15.11)(tailwindcss@4.3.5))
       vite: '@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1)'
@@ -24103,7 +24232,7 @@ snapshots:
       semver: 7.8.6
       sirv: 3.0.2
       structured-clone-es: 2.0.1
-      tinyexec: 1.3.1
+      tinyexec: 1.4.0
       tinyglobby: 0.2.17
       unstorage: 1.17.6(064e71e8967fec7831c16e14507e0ce2)
       vite: '@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1)'
@@ -24174,7 +24303,7 @@ snapshots:
       semver: 7.8.6
       sirv: 3.0.2
       structured-clone-es: 2.0.1
-      tinyexec: 1.3.1
+      tinyexec: 1.4.0
       tinyglobby: 0.2.17
       unstorage: 1.17.6(a648aa7fd68e3c77cae153bb983af9e2)
       vite: '@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1)'
@@ -24245,7 +24374,7 @@ snapshots:
       semver: 7.8.6
       sirv: 3.0.2
       structured-clone-es: 2.0.1
-      tinyexec: 1.3.1
+      tinyexec: 1.4.0
       tinyglobby: 0.2.17
       unstorage: 1.17.6(ab142fbed3a5bec635db285a92ce5298)
       vite: '@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1)'
@@ -24316,7 +24445,7 @@ snapshots:
       semver: 7.8.6
       sirv: 3.0.2
       structured-clone-es: 2.0.1
-      tinyexec: 1.3.1
+      tinyexec: 1.4.0
       tinyglobby: 0.2.17
       unstorage: 1.17.6(064e71e8967fec7831c16e14507e0ce2)
       vite: '@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1)'
@@ -33477,6 +33606,23 @@ snapshots:
     optionalDependencies:
       ai: 7.0.179(zod@4.6.7)
       workflow: 5.7.1(@aws-sdk/credential-provider-web-identity@3.972.91)(@nestjs/common@11.1.19(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@10.2.2))(@nestjs/core@11.1.19(@nestjs/common@11.1.19(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@10.2.2))(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nuxt/schema@4.6.4)(@opentelemetry/api@1.9.1)(@swc/cli@0.8.1(@swc/core@1.15.3(@swc/helpers@0.5.23))(chokidar@5.0.0)(supports-color@10.2.2))(@swc/helpers@0.5.23)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(typescript@6.0.3)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8))(ws@8.23.0)
+      zod: 4.6.7
+    transitivePeerDependencies:
+      - supports-color
+
+  chat@4.45.0(76825dcfd53180f653c60b51e912f54d):
+    dependencies:
+      '@chat-adapter/catalog': 4.45.0
+      '@workflow/serde': 4.1.0-beta.2
+      mdast-util-to-string: 4.0.0
+      remark-gfm: 4.0.1(supports-color@10.2.2)
+      remark-parse: 11.0.0(supports-color@10.2.2)
+      remark-stringify: 11.0.0
+      remend: 1.4.0
+      unified: 11.0.5
+    optionalDependencies:
+      ai: 7.0.179(zod@4.6.7)
+      workflow: 5.7.1(@aws-sdk/credential-provider-web-identity@3.972.91)(@nestjs/common@11.1.19(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@10.2.2))(@nestjs/core@11.1.19(@nestjs/common@11.1.19(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@10.2.2))(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nuxt/schema@4.7.0)(@opentelemetry/api@1.9.1)(@swc/cli@0.8.1(@swc/core@1.15.3(@swc/helpers@0.5.23))(chokidar@5.0.0)(supports-color@10.2.2))(@swc/helpers@0.5.23)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(typescript@6.0.3)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8))(ws@8.23.0)
       zod: 4.6.7
     transitivePeerDependencies:
       - supports-color

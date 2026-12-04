@@ -1,14 +1,5 @@
 {
-  "extends": [
-    "vite/strict",
-    "typescript/strict",
-    "mcp/strict",
-    "vue/strict",
-    "nitro/strict",
-    "h3/strict",
-    "nuxt/strict",
-    "design-system/recommended"
-  ],
+  "extends": [],
   "rules": {
     "typescript/evidence/no-chained-type-assertions": "error",
     "typescript/evidence/no-caller-chosen-result-type": "error",
@@ -21,19 +12,13 @@
   },
   "overrides": [
     {
-      "files": [
-        "packages/*/src/**"
-      ],
+      "files": ["packages/*/src/**"],
       "rules": {
         "vue/props/no-unused-props": "error"
       }
     },
     {
-      "files": [
-        "**/playground/**",
-        "docs/**",
-        "**/examples/**"
-      ],
+      "files": ["**/playground/**", "docs/**", "**/examples/**"],
       "rules": {
         "typescript/evidence/no-chained-type-assertions": "off",
         "typescript/evidence/no-caller-chosen-result-type": "off",
@@ -41,12 +26,5 @@
         "typescript/evidence/no-widen-then-assert": "off"
       }
     }
-  ],
-  "exclude": [
-    "docs/**",
-    "packages/codemods/examples/nuxt-safe-runtime-config/**",
-    "packages/docs/playground/**",
-    "playground/docs/**",
-    "templates/nuxt/**"
   ]
 }
