@@ -778,6 +778,43 @@ describe("Realtime writes while a room waits for bus updates", () => {
     expect(room.getText("body").toString()).toBe("ab")
   })
 
+  function remoteUpdates(...changes: ((text: Y.Text) => void)[]) {
+    const remote = new Y.Doc()
+    const updates: Uint8Array[] = []
+    remote.on("update", (update: Uint8Array) => void updates.push(update))
+    for (const change of changes) change(remote.getText("body"))
+    return updates
+  }
+
+  it.each([true, false])("rejects a later update from another instance while the room waits for an earlier one (readOnly %s)", (readOnly) => {
+    const updates = remoteUpdates(text => text.insert(0, "a"), text => text.insert(1, "b"), text => text.insert(2, "c"))
+    const room = new Y.Doc()
+    Y.applyUpdate(room, updates[1]!)
+    expect(() => applyRealtimeSyncMessage(encodeSyncUpdate(updates[2]!), room, "browser", { readOnly })).toThrow("depends on state")
+    Y.applyUpdate(room, updates[0]!)
+    expect(room.getText("body").toString()).toBe("ab")
+  })
+
+  it.each([true, false])("rejects an update that skips a clock while the room waits for an earlier one (readOnly %s)", (readOnly) => {
+    const updates = remoteUpdates(...["a", "b", "c", "d"].map((char, index) => (text: Y.Text) => text.insert(index, char)))
+    const room = new Y.Doc()
+    Y.applyUpdate(room, updates[1]!)
+    expect(() => applyRealtimeSyncMessage(encodeSyncUpdate(updates[3]!), room, "browser", { readOnly })).toThrow("depends on state")
+    Y.applyUpdate(room, updates[0]!)
+    Y.applyUpdate(room, updates[2]!)
+    expect(room.getText("body").toString()).toBe("abc")
+  })
+
+  it.each([true, false])("rejects a delete of unknown text while the room waits to apply another delete (readOnly %s)", (readOnly) => {
+    const updates = remoteUpdates(text => text.insert(0, "abcd"), text => text.delete(0, 1), text => text.delete(2, 1))
+    const room = new Y.Doc()
+    Y.applyUpdate(room, updates[1]!)
+    expect(room.store.pendingDs).not.toBeNull()
+    expect(() => applyRealtimeSyncMessage(encodeSyncUpdate(updates[2]!), room, "browser", { readOnly })).toThrow("depends on state")
+    Y.applyUpdate(room, updates[0]!)
+    expect(room.getText("body").toString()).toBe("bcd")
+  })
+
   it("rejects a browser edit that depends on state the room does not have", () => {
     const browser = new Y.Doc()
     browser.getText("body").insert(0, "a")

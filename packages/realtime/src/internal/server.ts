@@ -2,6 +2,7 @@ import { isWorkspaceConflict, normalizeSafeWorkspacePath } from "@vite-hub/works
 import { HTTPError, defineEventHandler, defineWebSocketHandler } from "nitro/h3"
 import * as decoding from "lib0/decoding"
 import * as encoding from "lib0/encoding"
+import { equalityDeep } from "lib0/function"
 import * as awarenessProtocol from "y-protocols/awareness"
 import * as syncProtocol from "y-protocols/sync"
 import * as Y from "yjs"
@@ -210,16 +211,9 @@ export interface RealtimeSyncOptions {
   protectStatus?: boolean
 }
 
-function addsPendingState(document: Y.Doc, candidate: Y.Doc): boolean {
-  if (candidate.store.pendingDs && !document.store.pendingDs) return true
-  const before = document.store.pendingStructs
-  const after = candidate.store.pendingStructs
-  if (!after) return false
-  if (!before) return true
-  const known = Y.decodeStateVector(Y.encodeStateVectorFromUpdate(before.update))
-  const ends = Y.decodeStateVector(Y.encodeStateVectorFromUpdate(after.update))
-  return [...after.missing.keys()].some(client => !before.missing.has(client))
-    || [...ends].some(([client, clock]) => clock > (known.get(client) ?? 0))
+function pendingState(document: Y.Doc) {
+  const { pendingDs, pendingStructs } = document.store
+  return { ds: pendingDs, structs: pendingStructs && { update: pendingStructs.update, missing: new Map(pendingStructs.missing) } }
 }
 
 export function applyRealtimeSyncMessage(data: Uint8Array, document: Y.Doc, origin: unknown, options: RealtimeSyncOptions = {}): Uint8Array | undefined {
@@ -239,8 +233,10 @@ export function applyRealtimeSyncMessage(data: Uint8Array, document: Y.Doc, orig
   try {
     Y.applyUpdate(candidate, Y.encodeStateAsUpdate(document))
     const before = Y.snapshot(candidate)
+    const pending = pendingState(candidate)
     apply(candidate)
-    if (addsPendingState(document, candidate)) {
+    const after = pendingState(candidate)
+    if ((after.ds && !equalityDeep(after.ds, pending.ds)) || (after.structs && !equalityDeep(after.structs, pending.structs))) {
       throw realtimeErrorDiagnostics.REALTIME_WRITE_REJECTED({ problem: "missing-state" })
     }
     if (options.readOnly && !Y.equalSnapshots(before, Y.snapshot(candidate))) {
