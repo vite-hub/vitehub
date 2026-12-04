@@ -58,7 +58,7 @@ vi.mock("@vite-hub/workspace", () => ({
   defineWorkspace: vi.fn(definition => definition),
   resolveRegisteredWorkspaceDefinition: vi.fn(() => undefined),
   useWorkspace: vi.fn(() => ({
-    fs: { list, readFile },
+    fs: { exists: async (path: string) => path === "skills/review/SKILL.md", list, readFile },
     tools: {
       inspect: inspectTools,
     },
@@ -410,6 +410,46 @@ describe("agent eval", () => {
     })
   })
 
+  it("observes the messages the model gets when a scenario also has a prompt", async () => {
+    const { defineEval } = await import("../src/eval.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { createMessage } = await import("../src/messages.ts")
+    const { toAiSdkModelMessages } = await import("../src/ai-sdk.ts")
+    const messages = [createMessage({ role: "user", text: "What is the capital of France?" })]
+    defineEval({
+      agent: defineAgent({ driver: { model: {} as never } }),
+      name: "capital",
+      scenarios: [{ input: { messages, prompt: "What is the capital of Germany?" }, name: "capital" }],
+    })
+
+    const observation = await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
+
+    expect(agentGenerate.mock.calls[0]?.[0]).toMatchObject({ messages: toAiSdkModelMessages(messages) })
+    expect(agentGenerate.mock.calls[0]?.[0]).not.toHaveProperty("prompt")
+    expect(observation.messages).toEqual(messages)
+  })
+
+  it("keeps ignored prompts and messages out of later sends", async () => {
+    const { defineEval } = await import("../src/eval.ts")
+    const { createMessage, getMessageText } = await import("../src/messages.ts")
+    const messages = [createMessage({ role: "user", text: "first" })]
+    const followUp = createMessage({ role: "user", text: "second" })
+    const generate = vi.fn(async (_input: unknown) => ({ text: "reply" }))
+    defineEval({
+      agent: adapterDefinition({ generate, stream: vi.fn() }),
+      name: "support",
+      async test(context) {
+        const first = await context.send({ messages, prompt: "ignored prompt" })
+        expect(first.messages).toEqual(messages)
+        const second = await context.send({ message: "ignored message", prompt: [followUp] })
+        expect(second.messages.map(getMessageText)).toEqual(["first", "reply", "second"])
+        expect(generate.mock.lastCall?.[0]).toMatchObject({ messages: second.messages })
+      },
+    })
+
+    await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
+  })
+
   it("adds scenario scorers to global scorers and captures observations", async () => {
     const { defineEval, textContains } = await import("../src/eval.ts")
     const globalScorer = textContains("ok")
@@ -555,6 +595,168 @@ describe("agent eval", () => {
     })
   })
 
+  describe("capability and reasoning variants", () => {
+    const toolCapability = (id: string, toolName: string) => ({
+      id,
+      tools: () => ({
+        [toolName]: { description: `Run ${toolName}.`, execute: async () => "ok", inputSchema: { type: "object" } },
+      }),
+    }) as never
+
+    async function runVariants(agent: unknown, variants: Array<Record<string, unknown>>) {
+      const { defineEval } = await import("../src/eval.ts")
+      defineEval({
+        agent: agent as never,
+        name: "support",
+        scenarios: [{ input: { prompt: "hello" }, name: "hello" }],
+        variants: variants as never,
+      })
+      const call = evaliteCalls.at(-1)!
+      const runs: Array<{ observation: { variant: string }, settings: Record<string, unknown> }> = []
+      for (const variant of call.variants!) {
+        const observation = await call.opts.task(call.opts.data[0].input, variant.input)
+        runs.push({ observation, settings: agentSettings.at(-1)! })
+      }
+      return runs
+    }
+
+    it("removes and adds Capabilities and sets the reasoning call setting of a model-backed Driver", async () => {
+      const { defineAgent } = await import("../src/index.ts")
+      const agent = defineAgent({
+        capabilities: [toolCapability("docs-mcp", "searchDocs"), toolCapability("billing", "lookupInvoice")],
+        driver: {
+          execution: { callSettings: { temperature: 0 } },
+          model: { id: "base" } as never,
+        },
+      })
+
+      const [baseline, withoutMcp, withSkill, effort] = await runVariants(agent, [
+        { name: "baseline" },
+        { capabilities: (base: Array<{ id: string }>) => base.filter(capability => capability.id !== "docs-mcp"), name: "no-mcp" },
+        { capabilities: (base: unknown[]) => [...base, toolCapability("nuxt-skill", "readSkill")], name: "skill" },
+        { name: "high", reasoningEffort: "high" },
+      ])
+
+      expect(Object.keys(baseline!.settings.tools as object).sort()).toEqual(["lookupInvoice", "searchDocs"])
+      expect(baseline!.settings).toMatchObject({ temperature: 0 })
+      expect(baseline!.settings.reasoning).toBeUndefined()
+      expect(Object.keys(withoutMcp!.settings.tools as object)).toEqual(["lookupInvoice"])
+      expect(Object.keys(withSkill!.settings.tools as object).sort()).toEqual(["lookupInvoice", "readSkill", "searchDocs"])
+      expect(effort!.settings).toMatchObject({ reasoning: "high", temperature: 0 })
+      expect(Object.keys(effort!.settings.tools as object).sort()).toEqual(["lookupInvoice", "searchDocs"])
+      expect([baseline, withoutMcp, withSkill, effort].map(run => run!.observation.variant)).toEqual(["baseline", "no-mcp", "skill", "high"])
+    })
+
+    it("changes the Capabilities that a resolver returns per Invocation", async () => {
+      const { defineAgent } = await import("../src/index.ts")
+      const agent = defineAgent({
+        capabilities: () => [toolCapability("docs-mcp", "searchDocs"), toolCapability("billing", "lookupInvoice")],
+        driver: { model: { id: "base" } as never },
+      })
+
+      const [baseline, withoutMcp] = await runVariants(agent, [
+        { name: "baseline" },
+        { capabilities: (base: Array<{ id: string }>) => base.filter(capability => capability.id !== "docs-mcp"), name: "no-mcp" },
+      ])
+
+      expect(Object.keys(baseline!.settings.tools as object).sort()).toEqual(["lookupInvoice", "searchDocs"])
+      expect(Object.keys(withoutMcp!.settings.tools as object)).toEqual(["lookupInvoice"])
+    })
+
+    it.each([false, true])("rebuilds Workspace Sources when keeping the skill: %s", async keepSkill => {
+      const { skills } = await import("../src/capabilities.ts")
+      const { defineEval } = await import("../src/eval.ts")
+      const { defineAgent } = await import("../src/index.ts")
+      const sourceRootDir = "/explicit/source/root"
+      const declared = { path: "reference.md" }
+
+      defineEval({
+        agent: defineAgent({
+          capabilities: [skills({ path: "skills/review", source: { path: "skills/review" } })],
+          driver: { model: { id: "base" } as never },
+          workspace: { sourceRootDir, sources: { declared } },
+        }),
+        name: "support",
+        scenarios: [{ input: { prompt: "hello" }, name: "hello" }],
+        variants: [{ capabilities: base => keepSkill ? base : [], name: "variant" }],
+        workspace: "support",
+      })
+
+      const call = evaliteCalls[0]!
+      await call.opts.task(call.opts.data[0].input, call.variants![0]!.input)
+
+      const registered = registerWorkspace.mock.calls[0]?.[1]
+      expect(registered).toMatchObject({ sourceRootDir, sources: { declared } })
+      expect(Object.keys(registered.sources).sort()).toEqual(keepSkill ? ["declared", "skill.review"] : ["declared"])
+    })
+
+    it.each([
+      ["openai", "reasoningEffort", "low"],
+      ["anthropic", "effort", "low"],
+      ["anthropic", "thinking", { type: "disabled" }],
+    ])("rejects native %s.%s settings that can shadow the variant effort", async (provider, setting, value) => {
+      const { defineAgent } = await import("../src/index.ts")
+      const providerOptions = { [provider]: { [setting]: value } }
+      const agent = defineAgent({
+        driver: {
+          execution: { callSettings: { providerOptions } },
+          model: { id: "base" } as never,
+        },
+      })
+
+      await expect(runVariants(agent, [{ name: "baseline" }, { name: "high", reasoningEffort: "high" }]))
+        .rejects.toThrow(expect.objectContaining({ code: "AGENT_EVAL_VARIANT_REASONING_CONFLICT", message: expect.stringContaining(`providerOptions.${provider}.${setting}`) }))
+      expect(agentSettings).toHaveLength(1)
+      expect(agentSettings[0]).toMatchObject({ providerOptions })
+    })
+
+    it("keeps unrelated provider options on a reasoning variant", async () => {
+      const { defineAgent } = await import("../src/index.ts")
+      const providerOptions = { openai: { reasoningSummary: "auto" } }
+      const agent = defineAgent({
+        driver: {
+          execution: { callSettings: { providerOptions } },
+          model: { id: "base" } as never,
+        },
+      })
+
+      const [effort] = await runVariants(agent, [{ name: "high", reasoningEffort: "high" }])
+      expect(effort!.settings).toMatchObject({ providerOptions, reasoning: "high" })
+    })
+
+    it("passes reasoningEffort to Codex launch args", async () => {
+      const { createProviderRuntime } = await import("@t3tools/provider-runtime")
+      const { codexDriver, defineAgent } = await import("../src/index.ts")
+      vi.mocked(createProviderRuntime).mockClear()
+
+      await runVariants(defineAgent({ driver: codexDriver({ model: "gpt-5" }) }), [
+        { name: "baseline" },
+        { name: "xhigh", reasoningEffort: "xhigh" },
+      ])
+
+      const launchArgs = vi.mocked(createProviderRuntime).mock.calls.map(([options]) => JSON.stringify(options))
+      expect(launchArgs).toHaveLength(2)
+      expect(launchArgs[0]).not.toContain("model_reasoning_effort")
+      expect(launchArgs[1]).toContain("model_reasoning_effort")
+      expect(launchArgs[1]).toContain("xhigh")
+    })
+
+    it("rejects reasoningEffort on a Claude Code Driver", async () => {
+      const { claudeCodeDriver, defineAgent } = await import("../src/index.ts")
+      const { defineEval } = await import("../src/eval.ts")
+
+      defineEval({
+        agent: defineAgent({ driver: claudeCodeDriver() }),
+        name: "support",
+        scenarios: [{ input: { prompt: "hello" }, name: "hello" }],
+        variants: [{ name: "high", reasoningEffort: "high" }],
+      })
+
+      await expect(evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input, evaliteCalls[0]!.variants![0]!.input))
+        .rejects.toThrow("the claude-code Driver has no reasoning effort setting")
+    })
+  })
+
   it("applies string model variants to a provider Driver", async () => {
     const { codexDriver, defineAgent } = await import("../src/index.ts")
     const { defineEval } = await import("../src/eval.ts")
@@ -601,7 +803,7 @@ describe("agent eval", () => {
 
     await expect(evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input, evaliteCalls[0]!.variants![0]!.input))
       .rejects
-      .toThrow("Agent Evaluation variants with model or instructions require an Agent Definition created with defineAgent(...).")
+      .toThrow("Agent Evaluation variants with model, instructions, capabilities, or reasoningEffort require an Agent Definition created with defineAgent(...).")
   })
 
   it("ignores undefined variant override fields", async () => {
@@ -638,6 +840,7 @@ describe("agent eval", () => {
     }
     const observation = {
       extensions,
+      messages: [],
       raw: {},
       scenario: "tools",
       text: "Queued for billing.",
