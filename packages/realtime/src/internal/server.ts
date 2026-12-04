@@ -1979,6 +1979,12 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
         : getEventsRoom(realtimeRoomKey(request.definitionName, request.documentId, request.scope), false, resolveRealtimeRoomSql(event)))
     const fields = request.fields
 
+    function publishClaim(client: number) {
+      const claim = encoding.createEncoder()
+      encoding.writeVarUint(claim, client)
+      publish(room, "claim", encoding.toUint8Array(claim))
+    }
+
     function closePeer(peer: WebSocketPeer, code: number, reason: string) {
       if (closingPeers.has(peer)) return
       closingPeers.add(peer)
@@ -2081,6 +2087,8 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     function applyAwareness(peer: WebSocketPeer, input: Uint8Array) {
       let clients: number[]
       try {
+        const reclaimed = room.awarenessOwners.reclaim(room.awareness, peer, input, identity)
+        if (reclaimed !== undefined) publishClaim(reclaimed)
         clients = room.awarenessOwners.apply(room.awareness, peer, input, identity)
       }
       catch (error) {
@@ -2108,9 +2116,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
         room.peers.add(peer)
         peer.subscribe(room.channel)
         if (awarenessClient !== undefined && room.awarenessOwners.claim(room.awareness, peer, awarenessClient, identity)) {
-          const claim = encoding.createEncoder()
-          encoding.writeVarUint(claim, awarenessClient)
-          publish(room, "claim", encoding.toUint8Array(claim))
+          publishClaim(awarenessClient)
         }
         if (room.kind === "document") {
           const reason: RealtimeReadOnlyReason | undefined = room.guard.readOnly ? "document" : !writable ? "access" : otherEditor ? "version" : undefined

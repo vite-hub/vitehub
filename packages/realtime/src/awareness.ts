@@ -124,29 +124,40 @@ function dropForeignAwareness<Peer extends object>(
  * Owns peer claims and commits them only after identity binding and quota checks succeed. With several server
  * instances, an object that stands for another instance owns the clients of that instance's peers: `apply()` with
  * `remote: true` records them. Ownership handoff is explicit through `claim()`, independent of awareness clocks.
- * Awareness payloads never transfer an existing claim or claim a client from a null echo.
+ * Awareness payloads never transfer an existing claim or claim a client from a null echo. The one exception is
+ * `reclaim()`: the local peer that claimed a client when it connected takes it back from a remote owner when it
+ * sends an awareness update for that client. A late `claim` from the instance that peer left cannot hide it.
  */
 export function createRealtimeAwarenessOwners<Peer extends object>(options: { maxStateBytes?: number } = {}) {
   const owners = new Map<number, Peer>()
   const peerClients = new WeakMap<Peer, Set<number>>()
   const remoteOwners = new WeakSet<Peer>()
+  const connectionClients = new WeakMap<Peer, number>()
   const transferable = (owner: Peer) => remoteOwners.has(owner)
   function disown(client: number, owner: Peer) {
     owners.delete(client)
     peerClients.get(owner)?.delete(client)
   }
+  function claim(awareness: awarenessProtocol.Awareness, peer: Peer, client: number, identity?: RealtimeIdentity, remote = false): boolean {
+    const state = awareness.getStates().get(client)
+    if (!remote && identity && state && (!isPlainObject(state.user) || state.user.id !== identity.id)) return false
+    if (remote) remoteOwners.add(peer)
+    else connectionClients.set(peer, client)
+    const owner = owners.get(client)
+    if (owner && owner !== peer) disown(client, owner)
+    claimAwarenessClientIds(owners, peer, [client])
+    const clients = peerClients.get(peer) || new Set<number>()
+    clients.add(client)
+    peerClients.set(peer, clients)
+    return true
+  }
   return {
-    claim(awareness: awarenessProtocol.Awareness, peer: Peer, client: number, identity?: RealtimeIdentity, remote = false): boolean {
-      const state = awareness.getStates().get(client)
-      if (!remote && identity && state && (!isPlainObject(state.user) || state.user.id !== identity.id)) return false
-      if (remote) remoteOwners.add(peer)
-      const owner = owners.get(client)
-      if (owner && owner !== peer) disown(client, owner)
-      claimAwarenessClientIds(owners, peer, [client])
-      const clients = peerClients.get(peer) || new Set<number>()
-      clients.add(client)
-      peerClients.set(peer, clients)
-      return true
+    claim,
+    reclaim(awareness: awarenessProtocol.Awareness, peer: Peer, input: Uint8Array, identity?: RealtimeIdentity): number | undefined {
+      const client = connectionClients.get(peer)
+      const owner = client === undefined ? undefined : owners.get(client)
+      if (client === undefined || !owner || !remoteOwners.has(owner) || !readAwarenessClientIds(input).includes(client)) return
+      return claim(awareness, peer, client, identity) ? client : undefined
     },
     apply(awareness: awarenessProtocol.Awareness, peer: Peer, input: Uint8Array, identity?: RealtimeIdentity, remote = false): number[] {
       if (remote) remoteOwners.add(peer)
@@ -182,6 +193,7 @@ export function createRealtimeAwarenessOwners<Peer extends object>(options: { ma
     release(peer: Peer): number[] {
       const clients = [...peerClients.get(peer) || []]
       peerClients.delete(peer)
+      connectionClients.delete(peer)
       for (const client of clients) {
         if (owners.get(client) === peer) owners.delete(client)
       }

@@ -292,6 +292,67 @@ describe("rooms shared across instances", () => {
     expect(presence(watcher).get(onA.doc.clientID)).toEqual({ user: { name: "Ada", moved: true } })
   })
 
+  it("shows a client that moved to another instance, even when its old claim reaches that instance late", async () => {
+    const { a, b, busA } = twoInstances()
+    const held: Array<() => Promise<void>> = []
+    const publish = busA.publish.bind(busA)
+    vi.spyOn(busA, "publish").mockImplementation((message) => {
+      if (message.type !== "claim") return publish(message)
+      held.push(() => publish(message))
+      return Promise.resolve()
+    })
+    const watcher = await a.connect("page")
+    const onA = await a.connect("page", { clientId: true })
+    await flush()
+    const ada = createClientAwareness(onA)
+    ada.set({ user: { name: "Ada" }, n: 1 })
+    await flush()
+    onA.close()
+    const moved = await b.connect("page", { doc: onA.doc, clientId: true })
+    await flush()
+    for (const release of held.splice(0)) await release()
+    await flush()
+    const hooks = (moved.response as Response & { crossws: { message(peer: object, message: { uint8Array(): Uint8Array }): void } }).crossws
+    for (const n of [2, 3]) {
+      ada.awareness.setLocalState({ user: { name: "Ada" }, n })
+      const encoder = encoding.createEncoder()
+      encoding.writeVarUint(encoder, messageAwareness)
+      encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(ada.awareness, [onA.doc.clientID]))
+      hooks.message(moved.peer, { uint8Array: () => encoding.toUint8Array(encoder) })
+    }
+    await flush()
+    expect(presence(watcher).get(onA.doc.clientID)).toEqual({ user: { name: "Ada" }, n: 3 })
+    expect(moved.closed).toBeUndefined()
+    moved.close()
+    await flush()
+    expect(presence(watcher).has(onA.doc.clientID)).toBe(false)
+  })
+
+  it("sends the moved client a removal frame when its old claim and removal reach the new instance late", async () => {
+    const { a, b, busA } = twoInstances()
+    const held: Array<() => Promise<void>> = []
+    let leaving = false
+    const publish = busA.publish.bind(busA)
+    vi.spyOn(busA, "publish").mockImplementation((message) => {
+      if (message.type !== "claim" && !(leaving && message.type === "awareness")) return publish(message)
+      held.push(() => publish(message))
+      return Promise.resolve()
+    })
+    await b.connect("page")
+    const onA = await a.connect("page", { clientId: true })
+    await flush()
+    createClientAwareness(onA).set({ user: { name: "Ada" }, n: 1 })
+    await flush()
+    leaving = true
+    onA.close()
+    const moved = await b.connect("page", { doc: onA.doc, clientId: true })
+    await flush()
+    expect(presence(moved).has(onA.doc.clientID)).toBe(true)
+    for (const release of held.splice(0)) await release()
+    await flush()
+    expect(presence(moved).has(onA.doc.clientID)).toBe(false)
+  })
+
   it("keeps unchanged-clock presence when a client hands off before its old socket closes", async () => {
     const { a, b, memory, network } = twoInstances()
     const c = createTestServer(definition(memory.adapter), { handler: { bus: () => network.bus() } })
