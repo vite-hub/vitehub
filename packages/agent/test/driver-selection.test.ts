@@ -329,6 +329,10 @@ describe("built-in Agent Driver selection", () => {
     })).toMatchObject({ credentials, kind: "provider", provider: "codex" });
   });
 
+  it("keeps isolated on a Codex Driver", () => {
+    expect(normalizeAgentDriver({ driver: codexDriver({ isolated: true }) })).toMatchObject({ isolated: true, provider: "codex" });
+  });
+
   it.each([
     [claudeCodeDriver({ credentials: "{}" } as never), "does not support Codex option: credentials"],
     [claudeCodeDriver({ model: "claude", reasoningEffort: "high" } as never), "does not support Codex option: reasoningEffort"],
@@ -344,6 +348,7 @@ describe("built-in Agent Driver selection", () => {
     [claudeCodeDriver({ cwd: "  " }), "driver.cwd }) must be a non-empty directory path or resolver"],
     [codexDriver({ cwd: 1 } as never), "driver.cwd }) must be a non-empty directory path or resolver"],
     [claudeCodeDriver({ workspaceWrite: { network: true } } as never), "does not support Codex option: workspaceWrite"],
+    [claudeCodeDriver({ isolated: true } as never), "does not support Codex option: isolated"],
     [codexDriver({ workspaceWrite: { network: "yes" } } as never), "driver.workspaceWrite }) must be an object with boolean network or packageCaches"],
     [codexDriver({ workspaceWrite: { writableRoots: ["/tmp"] } } as never), "driver.workspaceWrite }) must be an object with boolean network or packageCaches"],
   ])("rejects invalid provider options %#", (driver, message) => {

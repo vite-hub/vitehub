@@ -87,7 +87,7 @@ export type ProviderHarnessProfile = {
   usage: "cumulative-partitions" | "per-turn"
   /** True when `VITEHUB_MODELS=emulate` can serve the harness. */
   modelEmulation: boolean
-  /** True when the Driver accepts the Codex options: credentials, credentialProfile, reasoningEffort, reasoningSummary, and workspaceWrite. */
+  /** True when the Driver accepts the Codex options: credentials, credentialProfile, isolated, reasoningEffort, reasoningSummary, and workspaceWrite. */
   codexOptions: boolean
 } & (
   /** The harness signs in to its own service, so `driver.gateway` cannot serve it. */

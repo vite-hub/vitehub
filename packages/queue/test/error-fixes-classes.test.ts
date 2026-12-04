@@ -13,6 +13,7 @@ import { listQueueJobs, sendToQueue } from "../src/runtime/operations.ts"
 const codes = {
   QUEUE_DEFINITION_NAME_INVALID: queueErrorDiagnostics.QUEUE_DEFINITION_NAME_INVALID(),
   QUEUE_JOBS_UNAVAILABLE: queueErrorDiagnostics.QUEUE_JOBS_UNAVAILABLE({ driver: "vercel" }),
+  QUEUE_JOBS_CURSOR_INVALID: queueErrorDiagnostics.QUEUE_JOBS_CURSOR_INVALID(),
   QUEUE_JOB_DUPLICATE: queueErrorDiagnostics.QUEUE_JOB_DUPLICATE(),
   QUEUE_JOB_NOT_FOUND: queueErrorDiagnostics.QUEUE_JOB_NOT_FOUND(),
   QUEUE_JOB_RUNNING: queueErrorDiagnostics.QUEUE_JOB_RUNNING(),

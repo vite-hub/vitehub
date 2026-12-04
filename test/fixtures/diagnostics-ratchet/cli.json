@@ -3,5 +3,7 @@
     "packages/cli/src/setup/envelope.ts": 1
   },
   "codesWithoutFix": [],
-  "invariants": {}
+  "invariants": {
+    "packages/cli/src/setup/init-template.ts": 1
+  }
 }
