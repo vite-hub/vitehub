@@ -6,6 +6,10 @@ An area doc records what the code of one area does not say at a glance: the inva
 
 | Doc | Area |
 | --- | --- |
+| [auth.md](auth.md) | `packages/auth` |
+| [database.md](database.md) | `packages/database` |
+| [testing.md](testing.md) | The fastest check of each package, and the CI checks that local runs miss |
+| [vite-hub.md](vite-hub.md) | `packages/vite-hub` |
 | [workspace.md](workspace.md) | `packages/workspace` |
 
 The pull request that adds an area doc adds its row here.

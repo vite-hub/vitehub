@@ -32,15 +32,15 @@ const replacedSources: Record<string, string> = {
 }
 const schemaSources = new Set(["hub:db:schema", "@nuxthub/db/schema"])
 
-const knownExports: Record<string, ReadonlySet<string>> = {
+export const knownExports: Record<string, ReadonlySet<string>> = {
   "vite-hub/database": new Set(["db", "schema"]),
   "vite-hub/kv": new Set(["kv"]),
   "vite-hub/blob": new Set(["blob", "ensureBlob", "BlobObject", "BlobListResult", "BlobPutOptions"]),
 }
 
-const tupleMethods: Record<Feature, ReadonlySet<string>> = {
-  kv: new Set(["clear", "del", "get", "getAndDelete", "has", "increment", "keys", "list", "set", "setIfAbsent"]),
-  blob: new Set(["createMultipartUpload", "del", "get", "handleMultipartUpload", "handleUpload", "head", "list", "put", "resumeMultipartUpload", "sign"]),
+export const tupleMethods: Record<Feature, ReadonlySet<string>> = {
+  kv: new Set(["clear", "delete", "get", "getAndDelete", "has", "increment", "list", "set", "setIfAbsent"]),
+  blob: new Set(["createMultipartUpload", "delete", "get", "handleMultipartUpload", "handleUpload", "head", "list", "put", "resumeMultipartUpload", "sign"]),
 }
 
 const legacyHelpers: Record<string, (features: HubFeatures) => string> = {
@@ -162,9 +162,9 @@ function rewriteCalls(file: string, code: string, program: File, output: MagicSt
   for (const site of sites) {
     const { call, member, feature, receiver, ancestors } = site
     const method = keyName(member.property, member.computed)
-    const renamed = feature === "blob" && method === "delete"
-    const propertyText = member.computed ? `${code[start(member.property)]}del${code[start(member.property)]}` : "del"
-    const name = renamed ? "del" : method
+    const renamed = method === "del"
+    const propertyText = member.computed ? `${code[start(member.property)]}delete${code[start(member.property)]}` : "delete"
+    const name = renamed ? "delete" : method
     const label = `${receiver}.${name ?? "[method]"}()`
     if (feature === "blob" && name === "serve") {
       const argument = call.arguments[0]
@@ -186,7 +186,9 @@ function rewriteCalls(file: string, code: string, program: File, output: MagicSt
       if (renamed) output.overwrite(start(member.property), end(member.property), propertyText)
       followUps.push({ file, line: line(call), message: name === "store"
         ? `${receiver}.store() returns a named store. Its methods resolve to [error, value] tuples too. Check the calls on it.`
-        : `ViteHub ${feature === "kv" ? "KV" : "Blob"} has no ${name ?? "computed"} method. Rewrite this call with the ViteHub API. See https://vitehub.dev/docs/${feature}/server-api.` })
+        : name === "keys" && feature === "kv"
+          ? `ViteHub KV has no keys method. Rewrite this call as ${receiver}.list({ prefix }). It resolves to an [error, { keys }] tuple. See https://vitehub.dev/docs/kv/server-api.`
+          : `ViteHub ${feature === "kv" ? "KV" : "Blob"} has no ${name ?? "computed"} method. Rewrite this call with the ViteHub API. See https://vitehub.dev/docs/${feature}/server-api.` })
       continue
     }
     const callText = renamed

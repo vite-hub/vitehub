@@ -13,7 +13,7 @@ icon: i-lucide-circle-alert
 - The request identity defaults to the client address in the event's Standard Context, and explicit user or tenant identities remain application policy.
 - Managed policies must be static, so ViteHub can create the driver resources.
 - The package has only atomic consume. Providers cannot all check without consuming.
-- A refund gives back one request in the current window. When a window ends between the request and its refund, the refund goes to the new window.
+- `decision.refund()` gives back the request to the counter that allowed it. When that window ended or a reset ran before the refund, the request no longer counts, so the refund does nothing.
 
 ## Cloudflare limits
 
@@ -38,7 +38,7 @@ A request over the limit is not an error code. `requireRateLimit()` answers `429
 
 ### Policies
 
-The build reads the policy of each `checkRateLimit()`, `refundRateLimit()`, and `requireRateLimit()` call. A policy that it cannot read or accept stops `vite dev` and `vite build` with `RATE_LIMIT_R0001`, before a request arrives. `createRateLimiter()` checks its policy when you call it and throws `RATE_LIMIT_R0031` to `RATE_LIMIT_R0036`.
+The build reads the policy of each `checkRateLimit()` and `requireRateLimit()` call. A policy that it cannot read or accept stops `vite dev` and `vite build` with `RATE_LIMIT_R0001`, before a request arrives. `createRateLimiter()` checks its policy when you call it and throws `RATE_LIMIT_R0031` to `RATE_LIMIT_R0036`.
 
 | Code | Cause |
 | --- | --- |
@@ -54,7 +54,7 @@ The build reads the policy of each `checkRateLimit()`, `refundRateLimit()`, and 
 | Code | Cause |
 | --- | --- |
 | `RATE_LIMIT_R0009` | The Cloudflare Rate Limiting binding of the policy is not on the request. Deploy the generated Wrangler configuration. |
-| `RATE_LIMIT_R0010` | `checkRateLimit()`, `refundRateLimit()`, or `requireRateLimit()` has an empty ID. |
+| `RATE_LIMIT_R0010` | `checkRateLimit()` or `requireRateLimit()` has an empty ID. |
 | `RATE_LIMIT_R0011`, `RATE_LIMIT_R0012` | The call has an unknown option, or `key` is an empty string. |
 | `RATE_LIMIT_R0013` | The request has no client address and the call has no `key`. Pass a user or tenant key. |
 | `RATE_LIMIT_R0030`, `RATE_LIMIT_R0038` | A direct Rate Limiter call has an empty key. |
@@ -75,7 +75,8 @@ The `kv` driver reads the current counter generation and uses one atomic `increm
 - Rejected requests also increment the counter, so `used` can be larger than `limit`. The manifest says `rejectedAttempts: "counted"`. A rejected request also adds one to `<counter key>:rejected`. Admission and `remaining` subtract the rejected and refunded requests, so a rejection does not hold a slot and a refund still frees one. While a rejected request runs, a request at the same time can count it and be rejected too. When the `:rejected` write fails, the rejected request holds a slot until the window ends.
 - Each instance computes the window start from its own clock. Keep the server clocks in sync, or requests at the end of a window can count in the next one.
 - Each individual KV storage call has a one-second timeout, so an operation that makes several calls can take longer. When a call fails or times out, `consume` follows the `failure` policy (`deny` returns `503`, `allow` lets the request continue), and `peek`, `refund`, and `reset` return `unavailable`. The deadline does not cancel the KV write (including `consume`, `refund`, or `reset`), so `unavailable` does not tell callers whether a write took effect. A KV configuration error, such as a missing `REDIS_URL` for an explicit `redis` store, throws.
-- `refund()` adds one to a second key, `<counter key>:refunds`, because KV has no atomic decrement. It gives back only allowed requests, not rejected ones. `consume()` reads the `:refunds` and `:rejected` keys before its own increment, so a credit from a later request cannot let an earlier one through. `used` and `peek()` subtract refunds but still count rejected requests. Two refunds at the same time can give back one request more than the window counted.
+- `decision.refund()` adds one to a second key, `<counter key>:refunds`, because KV has no atomic decrement. The decision keeps the key of the counter that allowed it, so the refund credits that counter and not the counter after a reset or the window end. A rejected decision gives back nothing. `consume()` reads the `:refunds` and `:rejected` keys before its own increment, so a credit from a later request cannot let an earlier one through. For the same reason, a refund that lands while a request runs does not help that request: the request can be rejected while a slot is free, or report a lower `remaining`. `used` and `peek()` subtract refunds but still count rejected requests.
+- KV admission assumes the stored count does not expire or get evicted while requests still use its key. If the count is lost, a refund credit at the same key can apply to a new count.
 - `peekRateLimit()` and `resetRateLimit()` read the window from the policies that this process used. In a process that has not used the Rate Limit yet, `peek` returns `unused` and `reset` returns `unsupported`.
 - An explicit `driver: 'kv'` on a KV store without a shared atomic increment, such as `fs-lite`, fails the build with `RATE_LIMIT_KV_STORE_UNSUPPORTED`. A runtime that `setRateLimitRuntimeConfig({ driver: 'kv' })` configures fails with `RATE_LIMIT_KV_RUNTIME_STORE_UNSUPPORTED` on such a store, unless it also sets `memoryFallback: true`.
 - Without a KV store, the `kv` driver fails with `RATE_LIMIT_R0047`. `kvRateLimitDriver()` without `increment` and `get` fails with `RATE_LIMIT_R0046`.

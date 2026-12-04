@@ -456,7 +456,7 @@ function validateAccessCapabilityOrder(capabilities: AgentCapabilityDefinition[]
   }
 }
 
-function getRunMessages(input: AgentRunInput): Message[] {
+export function getRunMessages(input: AgentRunInput): Message[] {
   if (input.messages) return input.messages
   if (Array.isArray(input.prompt)) return input.prompt
   if (input.message !== undefined) return [typeof input.message === "string" ? createMessage({ role: "user", text: input.message }) : input.message]
