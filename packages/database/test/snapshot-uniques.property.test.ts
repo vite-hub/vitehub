@@ -21,41 +21,40 @@ const state = fc.array(pairState, { minLength: pairs.length, maxLength: pairs.le
 function build(states: Array<typeof pairState extends fc.Arbitrary<infer T> ? T : never>) {
   const snapshot: SqliteSnapshot = { ddl: [] }
   const schema: SqliteSnapshot = { ddl: [] }
-  let expected = 0
+  const expected: SqliteSnapshot = { ddl: [] }
+  let replacementCount = 0
   let kit0 = false
   for (const [index, { column, table }] of pairs.entries()) {
     const item = states[index]!
     const name = `${table}_${column}_unique`
+    const constraint = { columns: [column], entityType: "uniques", name, table }
     if (item.kind !== "absent") {
-      snapshot.ddl.push({
+      const snapshotIndex = {
         columns: [column],
         entityType: "indexes",
         isUnique: item.kind !== "plain",
         name: item.kind === "other-name" ? `${table}_${column}_idx` : name,
         table,
         where: item.kind === "partial" ? "x > 1" : null,
-      })
+      }
+      const replace = (item.kind === "unique" || item.kind === "other-name") && item.inSchemaAsConstraint && !item.inSchemaAsIndex
+      snapshot.ddl.push(snapshotIndex)
+      expected.ddl.push(structuredClone(replace ? constraint : snapshotIndex))
+      if (replace) replacementCount++
     }
-    if (item.inSchemaAsConstraint) schema.ddl.push({ columns: [column], entityType: "uniques", name, table })
+    if (item.inSchemaAsConstraint) schema.ddl.push(constraint)
     if (item.inSchemaAsIndex) schema.ddl.push({ columns: [column], entityType: "indexes", name: item.kind === "other-name" ? `${table}_${column}_idx` : name, table })
-    if (item.kind === "unique" || item.kind === "other-name") {
-      if (item.inSchemaAsConstraint && !item.inSchemaAsIndex) expected++
-    }
     if (item.kind === "unique") kit0 = true
   }
-  return { expected, kit0, schema, snapshot }
+  return { expected, kit0, replacementCount, schema, snapshot }
 }
 
 describe("snapshot unique indexes of Drizzle Kit 0.x (#4458, #4748)", () => {
   it("replaces each unique index that the schema declares as a UNIQUE constraint, and nothing else", () => {
     fc.assert(fc.property(state, (states) => {
-      const { expected, schema, snapshot } = build(states)
-      const before = snapshot.ddl.map(entity => ({ ...entity }))
-      const replaced = recordUniqueIndexesAsConstraints(snapshot, schema)
-      expect(replaced).toBe(expected)
-      expect(snapshot.ddl).toHaveLength(before.length)
-      expect(snapshot.ddl.filter(entity => entity.entityType === "uniques")).toHaveLength(expected)
-      for (const [index, entity] of snapshot.ddl.entries()) if (entity.entityType === "indexes") expect(entity).toEqual(before[index])
+      const { expected, replacementCount, schema, snapshot } = build(states)
+      expect(recordUniqueIndexesAsConstraints(snapshot, schema)).toBe(replacementCount)
+      expect(snapshot.ddl).toEqual(expected.ddl)
     }), propertyRuns())
   })
 

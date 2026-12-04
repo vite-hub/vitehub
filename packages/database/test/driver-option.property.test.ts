@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest"
 import { propertyRuns } from "../../internal/test-utils/property.ts"
 import { assertDatabaseOptionsDriver } from "../src/config.ts"
 
-const driver = fc.oneof(
-  fc.constantFrom("d1", "libsql", "postgres", "Cloudflare", "cloudflare ", "", "sqlite"),
+const invalidDriver = fc.oneof(
+  fc.constantFrom("libsql", "postgres", "Cloudflare", "cloudflare ", "", "sqlite"),
   fc.string({ maxLength: 8 }),
   fc.integer(),
   fc.boolean(),
@@ -14,26 +14,28 @@ const driver = fc.oneof(
   fc.constant([]),
 )
 
-function codeOf(call: () => unknown) {
-  try {
-    call()
-  }
-  catch (error) {
-    return error instanceof Error && "code" in error ? String(error.code) : "RAW"
-  }
-}
-
 describe("database.driver option (#4745)", () => {
-  it("accepts only an absent driver or \"cloudflare\", and names any other value in a catalog error", () => {
-    fc.assert(fc.property(driver, (value) => {
-      const accepted = value === "cloudflare"
-      expect(codeOf(() => assertDatabaseOptionsDriver({ driver: value }))).toBe(accepted ? undefined : "DATABASE_UNKNOWN_DRIVER")
+  it("accepts cloudflare and tells d1 users how to rename it", () => {
+    expect(() => assertDatabaseOptionsDriver({ driver: "cloudflare" })).not.toThrow()
+    expect(() => assertDatabaseOptionsDriver({ driver: "d1" })).toThrow(expect.objectContaining({
+      code: "DATABASE_UNKNOWN_DRIVER",
+      why: expect.stringContaining("renamed this driver to \"cloudflare\""),
+      fix: expect.stringContaining("npx @vite-hub/codemods driver-key"),
+    }))
+  })
+
+  it("names other invalid driver values in a catalog error", () => {
+    fc.assert(fc.property(invalidDriver.filter(value => value !== "d1"), (value) => {
+      expect(() => assertDatabaseOptionsDriver({ driver: value })).toThrow(expect.objectContaining({
+        code: "DATABASE_UNKNOWN_DRIVER",
+        why: expect.stringContaining(`\`database.driver\` ${JSON.stringify(value)} is not a Database driver`),
+      }))
     }), propertyRuns())
   })
 
   it("accepts a disabled or empty option, and an option without a driver", () => {
     fc.assert(fc.property(fc.oneof(fc.constant(false as const), fc.constant(undefined), fc.dictionary(fc.constantFrom("connection", "name"), fc.string())), (options) => {
-      expect(codeOf(() => assertDatabaseOptionsDriver(options))).toBeUndefined()
+      expect(() => assertDatabaseOptionsDriver(options)).not.toThrow()
     }), propertyRuns())
   })
 })

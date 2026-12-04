@@ -10,7 +10,8 @@ const piece = fc.oneof(
   fc.record({ kind: fc.constant("comment" as const), text: comment }),
   fc.record({ kind: fc.constant("statement" as const), text: statement }),
 )
-const separator = fc.constantFrom("\n", "\n--> statement-breakpoint\n", " ", "\n\n")
+const breakpoint = "\n--> statement-breakpoint\n"
+const separator = fc.constantFrom("\n", breakpoint, " ", "\n\n")
 
 const migration = fc.array(fc.tuple(piece, separator), { maxLength: 8 })
 
@@ -22,15 +23,20 @@ describe("migration parts (#3959, #5102)", () => {
   it("on SQLite, gives one part for each real statement and no part that holds only comments", () => {
     fc.assert(fc.property(migration, (list) => {
       const parts = migrationParts(render(list), "sqlite")
-      const statements = list.filter(([item]) => item.kind === "statement").length
-      expect(parts).toHaveLength(statements)
-      for (const part of parts) expect(splitSqlStatements(part)).toHaveLength(1)
+      const expected = list.flatMap(([item]) => item.kind === "statement" ? [[item.text]] : [])
+      expect(parts.map(part => splitSqlStatements(part))).toEqual(expected)
     }), propertyRuns())
   })
 
-  it("on Postgres, gives no part that holds only comments", () => {
+  it("on Postgres, keeps statements together between breakpoints and drops comment-only parts", () => {
     fc.assert(fc.property(migration, (list) => {
-      for (const part of migrationParts(render(list), "postgresql")) expect(splitSqlStatements(part, "postgresql").length).toBeGreaterThan(0)
+      const groups: string[][] = [[]]
+      for (const [item, glue] of list) {
+        if (item.kind === "statement") groups[groups.length - 1]!.push(item.text)
+        if (glue === breakpoint) groups.push([])
+      }
+      const parts = migrationParts(render(list), "postgresql")
+      expect(parts.map(part => splitSqlStatements(part, "postgresql"))).toEqual(groups.filter(group => group.length > 0))
     }), propertyRuns())
   })
 })
