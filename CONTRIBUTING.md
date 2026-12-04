@@ -241,6 +241,10 @@ node docs/scripts/bench-worker.mjs compare /tmp/bench/base.json /tmp/bench/branc
 
 A run takes about two minutes and uses port 4813 (`--port` changes it). `compare` prints ratios and exits with 1 when cold p95 is more than 1.5 times the base. On a busy machine, two runs of the same build gave cold p95 values 1.8 times apart, so run each side twice and compare the per-page cold p50 values, which stayed within 15% for pages above 10 ms. Start time and bytes are stable.
 
+## Upstream workarounds
+
+When code works around a bug in another project, add a row to [UPSTREAM.md](UPSTREAM.md) in the same pull request. When the upstream fix is released, remove the workaround in its own small pull request and delete the row.
+
 ## Downstream patch loop
 
 Use `pnpm patch` in a consuming project to prove the smallest downstream fix:
