@@ -336,7 +336,7 @@ export function githubPullRequestRunContext(
       number: command.issueNumber,
       source: {
         ...(!workspace.enabled ? { checkout: false } : {}),
-        mount: workspace.enabled ? workspace.mount : command.repo,
+        mount: workspace.mount ?? command.repo,
         ref: `refs/pull/${command.issueNumber}/head`,
         repo: command.repository,
       },

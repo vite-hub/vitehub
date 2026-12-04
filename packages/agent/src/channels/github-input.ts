@@ -27,7 +27,8 @@ import { maybeNumber, maybeString } from "./values.ts"
 
 export interface GitHubPullRequestWorkspacePolicy {
   enabled: boolean
-  mount: string
+  /** Where the checkout mounts. Unset: at the repository name, such as `api` for `acme/api`. */
+  mount?: string
 }
 
 function normalizeGitHubPullRequestWorkspaceMount(mount: string): string {
@@ -42,20 +43,11 @@ function normalizeGitHubPullRequestWorkspaceMount(mount: string): string {
 export function githubPullRequestWorkspacePolicy(
   options: GitHubPullRequestCommentEventOptions,
 ): GitHubPullRequestWorkspacePolicy {
-  if (options.workspace === false) {
-    return {
-      enabled: false,
-      mount: "",
-    }
-  }
-  const mount = options.workspace === true
-    ? ""
-    : typeof options.workspace === "object"
-      ? options.workspace.mount ?? ""
-      : "portal"
+  if (options.workspace === false) return { enabled: false }
+  const mount = options.workspace === true ? "" : options.workspace?.mount
   return {
     enabled: true,
-    mount: normalizeGitHubPullRequestWorkspaceMount(mount),
+    ...(mount !== undefined ? { mount: normalizeGitHubPullRequestWorkspaceMount(mount) } : {}),
   }
 }
 

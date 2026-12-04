@@ -354,6 +354,10 @@ export interface GitHubPullRequestCommentEventOptions<TRuntimeConfig extends Age
   }
   reply?: boolean | AgentChannelDeliveryFinishEffect
   threadId?: string
+  /**
+   * The pull request checkout. Without `mount`, it mounts at the repository name, such as `api` for `acme/api`, and
+   * replaces a Workspace Source of the same repository and scope there. `true` mounts it at the Workspace root.
+   */
   workspace?: boolean | {
     mount?: string
   }
