@@ -6,6 +6,7 @@ import { routedToAccessHandler } from "../own-access.ts"
 import { unwrapAuthRequest } from "../request.ts"
 import { getAuthRuntimeState } from "../runtime-state.ts"
 
+export { applyAuthExtensions } from "../extension.ts"
 export { authAccessHandlerMeta } from "../own-access.ts"
 
 import type { AuthAccessIdentityResolver, AuthRuntimeEnvResolver } from "../runtime-state.ts"
