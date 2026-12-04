@@ -407,6 +407,9 @@ describe("rooms shared across instances", () => {
     ;(moved.response as Response & { crossws: { message(peer: object, message: { uint8Array(): Uint8Array }): void } })
       .crossws.message(moved.peer, { uint8Array: () => encoding.toUint8Array(encoder) })
     await flush()
+    ada.set(null)
+    await flush()
+    expect(presence(watcher).get(onA.doc.clientID)).toEqual({ user: { name: "Ada" }, cursor: 1 })
     onA.close()
     await flush()
     expect(presence(watcher).get(onA.doc.clientID)).toEqual({ user: { name: "Ada" }, cursor: 1 })
@@ -415,6 +418,30 @@ describe("rooms shared across instances", () => {
     await flush()
     expect(presence(watcher).has(onA.doc.clientID)).toBe(false)
     expect(presence(onC).has(onA.doc.clientID)).toBe(false)
+  })
+
+  it("keeps the remote claim when a reclaim update exceeds the awareness quota", async () => {
+    const { a, b, busA } = twoInstances()
+    const onA = await a.connect("page", { clientId: true })
+    const onB = await b.connect("page", { doc: onA.doc, clientId: true })
+    await flush()
+    for (let index = 0; index < 8; index++) {
+      const peer = await a.connect("page")
+      createClientAwareness(peer).set({ payload: "x".repeat(1000 * 1024) })
+      expect(peer.closed).toBeUndefined()
+    }
+    await flush()
+    const publishedBefore = busA.published.length
+
+    createClientAwareness(onA).set({ payload: "x".repeat(256 * 1024) })
+    await flush()
+    expect(onA.closed).toEqual({ code: 4400, reason: "Invalid awareness update." })
+    expect(busA.published.slice(publishedBefore).some(message => message.type === "claim")).toBe(false)
+
+    createClientAwareness(onB).set({ user: { name: "Ada" } })
+    await flush()
+    const watcher = await a.connect("page")
+    expect(presence(watcher).get(onA.doc.clientID)).toEqual({ user: { name: "Ada" } })
   })
 
   it("ignores updates from another Yjs history", async () => {

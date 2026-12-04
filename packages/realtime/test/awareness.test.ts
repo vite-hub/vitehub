@@ -84,13 +84,11 @@ describe("realtime awareness ownership", () => {
     const live = {}
     expect(owners.claim(room, live, 1)).toBe(true)
     owners.claim(room, remote, 1, undefined, true)
-    expect(owners.apply(room, live, update([1], { cursor: 2 }, 2))).toEqual([])
-    expect(owners.reclaim(room, live, update([1], { cursor: 2 }, 2))).toBe(1)
-    expect(owners.apply(room, live, update([1], { cursor: 2 }, 2))).toEqual([1])
+    expect(owners.applyLocal(room, live, update([1], { cursor: 2 }, 2))).toEqual({ clients: [1], reclaimed: 1 })
     expect(owners.ownsLocally(1)).toBe(true)
-    expect(owners.reclaim(room, live, update([1], { cursor: 3 }, 3))).toBeUndefined()
     expect(owners.apply(room, remote, update([1], { cursor: 9 }, 9), undefined, true)).toEqual([])
     expect(room.getStates().get(1)).toEqual({ cursor: 2 })
+    expect(owners.applyLocal(room, live, update([1], { cursor: 3 }, 3)).reclaimed).toBeUndefined()
   })
 
   it("does not let a socket that did not claim the client at open take it back", () => {
@@ -99,7 +97,6 @@ describe("realtime awareness ownership", () => {
     const remote = {}
     const other = {}
     owners.apply(room, remote, update([1]), undefined, true)
-    expect(owners.reclaim(room, other, update([1], { cursor: 2 }, 2))).toBeUndefined()
     expect(owners.apply(room, other, update([1], { cursor: 2 }, 2))).toEqual([])
     expect(owners.ownsLocally(1)).toBe(false)
   })
@@ -112,7 +109,7 @@ describe("realtime awareness ownership", () => {
     owners.claim(room, live, 1)
     owners.release(live)
     owners.claim(room, remote, 1, undefined, true)
-    expect(owners.reclaim(room, live, update([1], { cursor: 2 }, 2))).toBeUndefined()
+    expect(owners.apply(room, live, update([1], { cursor: 2 }, 2))).toEqual([])
   })
 
   it("does not take a client back from another local socket", () => {
@@ -122,7 +119,6 @@ describe("realtime awareness ownership", () => {
     const second = {}
     owners.claim(room, first, 1)
     owners.claim(room, second, 1)
-    expect(owners.reclaim(room, first, update([1], { cursor: 2 }, 2))).toBeUndefined()
     expect(owners.apply(room, first, update([1], { cursor: 2 }, 2))).toEqual([])
     expect(owners.apply(room, second, update([1], { cursor: 2 }, 2))).toEqual([1])
   })
@@ -137,7 +133,6 @@ describe("realtime awareness ownership", () => {
     owners.claim(room, live, 1, ada)
     owners.claim(room, remote, 1, undefined, true)
     owners.apply(room, remote, update([1], { user: ben, cursor: 1 }), undefined, true)
-    expect(owners.reclaim(room, live, update([1], { cursor: 2 }, 2), ada)).toBeUndefined()
     expect(owners.apply(room, live, update([1], { cursor: 2 }, 2), ada)).toEqual([])
     expect(room.getStates().get(1)).toEqual({ user: ben, cursor: 1 })
   })

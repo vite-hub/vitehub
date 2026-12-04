@@ -2087,9 +2087,9 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     function applyAwareness(peer: WebSocketPeer, input: Uint8Array) {
       let clients: number[]
       try {
-        const reclaimed = room.awarenessOwners.reclaim(room.awareness, peer, input, identity)
+        const { clients: applied, reclaimed } = room.awarenessOwners.applyLocal(room.awareness, peer, input, identity)
         if (reclaimed !== undefined) publishClaim(reclaimed)
-        clients = room.awarenessOwners.apply(room.awareness, peer, input, identity)
+        clients = applied
       }
       catch (error) {
         closePeer(peer, error instanceof AwarenessOwnershipConflict ? 4500 : 4400, "Invalid awareness update.")
