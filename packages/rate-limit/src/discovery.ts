@@ -1,7 +1,7 @@
-import { readFileSync } from "node:fs"
 import { basename, relative } from "node:path"
 
 import { listSourceFiles, resolveDefinitionScanRoots } from "@vite-hub/internal/definition-catalog"
+import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
 import { parseSync, Visitor } from "vite"
 
 import { declaredRateLimitPolicy, normalizeRateLimitPolicy, rateLimitPolicyKey, rateLimitPolicyKeys } from "./policy.ts"
@@ -489,9 +489,9 @@ function discoverRateLimitCatalog(
   }
   const declarationFiles = new Set<string>()
   for (const file of sourceFiles) {
-    const source = readFileSync(file, "utf8")
+    const source = readSourceText(file)
     const snapshot = snapshots.get(file)
-    const extracted = snapshot?.source === source ? snapshot.declarations : extractRateLimitDeclarations(file, source)
+    const extracted = snapshot?.source === source ? snapshot.declarations : deriveFromSource("rate-limit-declarations", file, source, () => extractRateLimitDeclarations(file, source))
     if (extracted.length > 0) {
       declarationFiles.add(file)
       snapshots.set(file, { source, declarations: extracted })
