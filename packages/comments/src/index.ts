@@ -79,7 +79,7 @@ export interface Comments {
    * before. Every change starts this on its own; `flush()` waits for it.
    */
   sync(threadId: string): Promise<void>
-  /** Waits for the pull request syncs and `onMention` calls that earlier changes started. On Cloudflare, pass it to `waitUntil`. */
+  /** Waits for the pull request syncs, `onMention` calls, and `onComment` `waitUntil` work that earlier changes started. On Cloudflare, pass it to `waitUntil`. */
   flush(): Promise<void>
 }
 

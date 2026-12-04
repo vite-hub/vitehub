@@ -1335,7 +1335,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
     // Process locks share parent reads in memory, so entries of one folder do not contend.
     const independent = this.#processLocks ? filtered.map(entry => [entry]) : [...groups.values()]
     for (let index = 0; index < independent.length; index += 64) {
-      await Promise.all(independent.slice(index, index + 64).map(async (group) => {
+      const batch = independent.slice(index, index + 64).map(async (group) => {
         if (this.#processLocks) {
           for (const entry of group) {
             const info = await this.#pathLock(this.root, entry.path, () => this.#stat(entry.path, includeDigest), true)
@@ -1355,7 +1355,14 @@ class LocalWorkspaceStore implements WorkspaceStore {
             } while (offset < group.length && Date.now() - startedAt < readBatchDurationMs)
           }, true)
         }
-      }))
+      })
+      try {
+        await Promise.all(batch)
+      }
+      catch (error) {
+        await Promise.allSettled(batch)
+        throw error
+      }
     }
     return entries.sort((a, b) => a.path.localeCompare(b.path))
   }

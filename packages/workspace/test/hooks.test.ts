@@ -258,13 +258,16 @@ describe("vitehub hooks", () => {
   it("pushes the checkout folders only when Git pushes the default branch", async () => {
     const { rootDir } = await repository()
     await writeFile(join(rootDir, "vitehub.lock"), JSON.stringify({ version: 1, workspaces: { site: { dir: "content", files: {}, head: "r1", ref: "draft", remote: "https://docs.example.test" } } }))
+    const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new TypeError("Remote unavailable"))
 
-    expect(await run("pre-push", rootDir, "refs/heads/feature 1 refs/heads/feature 0\n")).toMatchObject({ code: 0, stdout: expect.stringContaining("does not update main") })
+    expect(await run("pre-push", rootDir, "refs/heads/feature 1 refs/heads/feature 0\n", fetch)).toMatchObject({ code: 0, stdout: expect.stringContaining("does not update main") })
     // Deleting the default branch on the remote pushes no commit.
     const zero = "0".repeat(40)
-    expect(await run("pre-push", rootDir, `(delete) ${zero} refs/heads/main ${"a".repeat(40)}\n`)).toMatchObject({ code: 0, stdout: expect.stringContaining("does not update main") })
-    // The push reaches the remote, which is not there, so the hook fails and Git stops.
-    const failed = await run("pre-push", rootDir, "refs/heads/main 1 refs/heads/main 0\n")
+    expect(await run("pre-push", rootDir, `(delete) ${zero} refs/heads/main ${"a".repeat(40)}\n`, fetch)).toMatchObject({ code: 0, stdout: expect.stringContaining("does not update main") })
+    expect(fetch).not.toHaveBeenCalled()
+
+    const failed = await run("pre-push", rootDir, pushMain, fetch)
+    expect(fetch).toHaveBeenCalledOnce()
     expect(failed.code).toBe(1)
     expect(failed.stderr).toContain("the Workspace push failed, so Git stops this push")
   })

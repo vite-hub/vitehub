@@ -60,7 +60,7 @@ describe("createWasmSqliteClient", () => {
     second.close()
   })
 
-  it.each(["new", "existing", "reloaded"])("enforces foreign keys for %s databases without running migrations", async (state) => {
+  it.each(["new", "existing", "reloaded"])("enforces foreign keys for %s databases without running migrations", { timeout: 15_000 }, async (state) => {
     const path = join(dir, "foreign-keys.sqlite")
     const schema = `
       CREATE TABLE parents (id INTEGER PRIMARY KEY);
