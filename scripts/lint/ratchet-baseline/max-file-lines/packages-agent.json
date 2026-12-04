@@ -15,7 +15,7 @@
   "packages/agent/src/invocations/sqlite.ts": 1300,
   "packages/agent/src/provider-agent.ts": 4000,
   "packages/agent/src/server/chat-delivery.ts": 1500,
-  "packages/agent/src/server/routes.ts": 6100,
+  "packages/agent/src/server/routes.ts": 4800,
   "packages/agent/src/server/webhook-queue.ts": 1600,
   "packages/agent/src/sessions.ts": 1100,
   "packages/agent/src/state/sqlite.ts": 1300,

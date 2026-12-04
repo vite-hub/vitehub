@@ -10,15 +10,9 @@ import { createDeclaredWebhookPathMatcher } from "./route-runtime.ts"
 import type { AgentChannelDeliveryWorkflowBinding } from "../internal/channel-delivery.ts"
 import type { AgentChannelDefinition, AgentInput, MaybePromise } from "../types.ts"
 import type { ViteAgentRouteRuntimeContext } from "./route-runtime.ts"
-import type {
-  AgentChannelChatRouteHandler,
-  AgentChannelChatRouteHandlerOptions,
-  AgentChannelWebhookRouteHandler,
-  AgentDiscordGatewayRouteOptions,
-  AgentTelegramPollingRouteOptions,
-  DrainInlineChatInvocationsOptions,
-  DrainInlineChatInvocationsResult,
-} from "./routes.ts"
+import type { AgentChannelWebhookRouteHandler, AgentDiscordGatewayRouteOptions, AgentTelegramPollingRouteOptions } from "./routes.ts"
+import type { AgentChannelChatRouteHandler, AgentChannelChatRouteHandlerOptions } from "./chat-http-route.ts"
+import type { DrainInlineChatInvocationsOptions, DrainInlineChatInvocationsResult } from "./interrupted-chat.ts"
 import type { AgentChannelWebhookRouteOptions } from "./route-runtime.ts"
 
 type AgentRoutesModule = typeof import("./routes.ts")
