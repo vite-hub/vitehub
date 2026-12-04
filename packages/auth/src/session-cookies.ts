@@ -1,3 +1,4 @@
+import { isResponse } from "@vite-hub/runtime/internal/response"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { authRequestEvent } from "./request.ts"
 import { readSetCookies } from "./set-cookie.ts"
@@ -56,7 +57,7 @@ export function sendSessionCookies<T>(input: AuthRequestInput, outcome: T): T | 
   const standard = getStandardContext(authRequestEvent(input))
   const prepared = preparedSessionCookies.get(standard)
   if (!prepared) return outcome
-  const response = isResponseLike(outcome) ? outcome : undefined
+  const response = isResponse(outcome) ? outcome : undefined
   const headers = standard.res.headers
   if (standard.vendor === "fetch") {
     if (!response) return outcome
@@ -135,22 +136,4 @@ function removeSetCookies(headers: Headers, values: readonly string[]): void {
   })
   headers.delete("set-cookie")
   for (const cookie of kept) headers.append("set-cookie", cookie)
-}
-
-/** A Response of this runtime, or of another Fetch implementation, such as `undici`. */
-function isResponseLike(value: unknown): value is Response {
-  if (value instanceof Response) return true
-  if (value === null || typeof value !== "object") return false
-  try {
-    if (Object.prototype.toString.call(value) !== "[object Response]") return false
-    const status: unknown = Reflect.get(value, "status")
-    const headers: unknown = Reflect.get(value, "headers")
-    return typeof status === "number"
-      && typeof Reflect.get(value, "statusText") === "string"
-      && typeof headers === "object" && headers !== null
-      && typeof Reflect.get(headers, "get") === "function"
-  }
-  catch {
-    return false
-  }
 }

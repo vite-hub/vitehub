@@ -45,7 +45,6 @@ function install(comments: Comments, store: CommentsStore, users?: CommentsPeopl
 async function setup(definition: Comments = defineComments({ authorize: () => true })) {
   const client = createClient({ url: ":memory:" })
   for (const statement of commentsTables) await client.execute(statement)
-  // SAFETY: The test database has the tables of the comments schema.
   const store = createCommentsStore(drizzle({ client: client }) as never)
   install(definition, store)
   return { client, store }

@@ -110,7 +110,6 @@ export async function createHarness<TTable, TRow, TArgs, TInputs>(options: {
 
   async function pull(caller: Caller | string | null, query: Held & { where?: SyncValues, paged?: boolean, after?: string } = {}, headers: Record<string, string> = {}) {
     const response = await call(new Request(pullUrl(query), { headers: { ...callerHeaders(caller), ...headers } }))
-    // SAFETY: the tests read the documented answer of a pull.
     return { status: response.status, headers: response.headers, body: await response.json() as SyncPullResponse & { code?: string, message?: string } }
   }
 
@@ -126,7 +125,6 @@ export async function createHarness<TTable, TRow, TArgs, TInputs>(options: {
       headers: { "content-type": "application/json", origin, ...callerHeaders(caller), ...headers },
       body: JSON.stringify(body),
     }), extra.push ? { ...services, ...extra } : services)
-    // SAFETY: the tests read the documented answer of a push.
     return { status: response.status, body: await response.json() as SyncPushResponse & { code?: string, message?: string } }
   }
 

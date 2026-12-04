@@ -474,7 +474,7 @@ async function runReset(args: string[], context: ViteHubCliContext, getConfig: R
   }
   const resolved = await resolveCommandTarget(parsed, context, getConfig)
   if (!resolved) return 1
-  const { database, env, projectRoot } = resolved
+  const { config, database, env, projectRoot } = resolved
   const fail = (problem: string, cause?: unknown) => {
     context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_DROP_FAILED({ cause, command: "reset", database: database.name, problem }))}\n`)
     return 1
@@ -484,12 +484,10 @@ async function runReset(args: string[], context: ViteHubCliContext, getConfig: R
   if (parsed.remote && !database.cloudflare?.http && resolveExportTarget(database, { env, projectRoot, remote: true }).kind === "d1") {
     return fail(`\`vitehub database migrate\` does not apply migrations to the deployed D1 database of a binding. Run \`vitehub database drop --remote\`, then \`wrangler d1 migrations apply ${database.cloudflare?.databaseName ?? "<database>"} --remote\`.`)
   }
-  // Read the migrations before the drop, so a missing or broken migrations folder does not leave an empty database.
-  if (!await checkMigrationFiles(resolved.config, [database], context, getAlias?.(), "reset")) return 1
-  const dropped = await dropTables("reset", parsed, resolved, context, io)
-  if (dropped !== 0) return dropped
-  // The tables are gone, so a migration that drops a column or deletes rows loses nothing.
-  return await runDrizzleKit("migrate", ["--allow-data-loss"], { ...context, env }, getConfig, database.name, getAlias)
+  return await runDrizzleKit("migrate", ["--allow-data-loss"], { ...context, env }, () => config, {
+    database: database.name,
+    drop: () => dropTables("reset", parsed, resolved, context, io),
+  }, getAlias)
 }
 
 /** Drops every table of the target after the person confirms, or with `--yes`. Returns the exit code. */
@@ -615,8 +613,7 @@ async function runDrizzleKit(
   args: string[],
   context: ViteHubCliContext,
   getConfig?: ResolvedDBViteConfigProvider,
-  /** Runs only this database, such as the one that `reset` dropped. */
-  only?: string,
+  reset?: { database: string, drop: () => Promise<number> },
   getAlias?: () => Record<string, string> | undefined,
 ): Promise<number> {
   if (feature === "generate" && args.includes("--non-interactive")) {
@@ -629,6 +626,7 @@ async function runDrizzleKit(
     return 1
   }
   const config = await getConfig?.({ strict: feature === "generate" })
+  const only = reset?.database
   // Drizzle Kit 1.0 cannot generate or migrate next to a 0.x journal, so stop before it changes anything.
   if (config && !writeOldLayoutDiagnostics(config, context, only, feature)) return 1
   // Drizzle Kit resolves `out` and the SQLite URL from its working directory, and the Database writes them relative to its
@@ -641,16 +639,15 @@ async function runDrizzleKit(
 
   if (feature === "migrate") {
     const env = context.env ?? process.env
-    if (config && !await checkMigrationFiles(config, runs.flatMap(run => run.database ?? []), context, getAlias?.(), "migrate")) return 1
-    const pgliteDatabases = runs.flatMap(({ database }) =>
-      database?.dialect === "postgresql" && runsOnPglite(database.driver, resolveConfigValue(database.connection?.url, env), env) ? [database] : [],
-    )
-    if (pgliteDatabases.length && args.some(arg => arg === "--config" || arg.startsWith("--config="))) {
+    if (config && !await checkMigrationFiles(config, runs.flatMap(run => run.database ?? []), context, getAlias?.(), reset ? "reset" : "migrate")) return 1
+    const postgresDatabases = runs.flatMap(({ database }) => database?.dialect === "postgresql" ? [database] : [])
+    const hasPglite = postgresDatabases.some(database => runsOnPglite(database.driver, resolveConfigValue(database.connection?.url, env), env))
+    if (hasPglite && args.some(arg => arg === "--config" || arg.startsWith("--config="))) {
       context.stderr.write("[vitehub] `vitehub database migrate` does not support --config for PGlite. Set the migration options in the Database Definition, or run `drizzle-kit migrate --config <file>` directly.\n")
       return 1
     }
-    for (const database of pgliteDatabases) {
-      if (!await checkPgliteMigrationHistory(database, projectRoot, context)) return 1
+    for (const database of postgresDatabases) {
+      if (!await checkPostgresMigrationHistory(database, projectRoot, context)) return 1
     }
     for (const run of runs) {
       if (!run.database || run.database.dialect !== "sqlite" || run.database.cloudflare?.http) continue
@@ -700,6 +697,10 @@ async function runDrizzleKit(
   if (drizzleKitBin === undefined) {
     context.stderr.write(`[vitehub] Cannot find drizzle-kit in the dependencies of ${projectRoot}. Install it, for example with \`pnpm add -D ${formatInstallArgument(installSpecifier("drizzle-kit"))}\`.\n`)
     return 1
+  }
+  if (reset) {
+    const dropped = await reset.drop()
+    if (dropped !== 0) return dropped
   }
   let postgresMigrated = false
   for (const run of runs) {
@@ -1131,7 +1132,7 @@ async function hasLinearSnapshotHistory(dir: string): Promise<boolean> {
   return true
 }
 
-async function checkPgliteMigrationHistory(database: ResolvedDrizzleDatabaseConfig, projectRoot: string, context: ViteHubCliContext): Promise<boolean> {
+async function checkPostgresMigrationHistory(database: ResolvedDrizzleDatabaseConfig, projectRoot: string, context: ViteHubCliContext): Promise<boolean> {
   function fail(problem: string) {
     context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: database.name, problem }))}\n`)
     return false

@@ -1,4 +1,5 @@
 import { invariant } from "@vite-hub/internal/invariant"
+import { isPlainRecord } from "@vite-hub/internal/object"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
 import { discoveredAgentName, discoveredAgentWorkspace } from "./internal/discovered-agent-name.ts"
 import { agentDefinitionSourceSymbol } from "./internal/agent-definition-source.ts"
@@ -49,36 +50,13 @@ function inheritColocatedSkills(parent: Record<string, unknown>, child: Record<s
   })
 }
 
-function nativePrototype(value: unknown, constructor: { readonly prototype: object }): boolean {
-  if (value === null || typeof value !== "object") return false
-  const prototype = Object.getPrototypeOf(value)
-  if (prototype === constructor.prototype) return true
-  if (prototype === null || typeof prototype !== "object") return false
-  const descriptor = Object.getOwnPropertyDescriptor(prototype, "constructor")
-  if (!descriptor || !("value" in descriptor) || typeof descriptor.value !== "function") return false
-  return Function.prototype.toString.call(descriptor.value) === Function.prototype.toString.call(constructor)
-    && Object.getOwnPropertyDescriptor(descriptor.value, "prototype")?.value === prototype
-}
-
-function nativeBuffer(value: unknown): boolean {
-  if (globalThis.Buffer === undefined || value === null || typeof value !== "object") return false
-  const prototype = Object.getPrototypeOf(value)
-  if (!prototype || typeof prototype !== "object") return false
-  const descriptor = Object.getOwnPropertyDescriptor(prototype, "constructor")
-  if (!descriptor || !("value" in descriptor) || typeof descriptor.value !== "function") return false
-  // A subclass inherits Buffer's static helpers, while each native Buffer
-  // constructor owns them. This also works when the constructor is foreign.
-  return Function.prototype.toString.call(descriptor.value) === Function.prototype.toString.call(Buffer)
-    && Object.getOwnPropertyDescriptor(descriptor.value, "from") !== undefined
-    && Object.getOwnPropertyDescriptor(descriptor.value, "alloc") !== undefined
-    && Object.getOwnPropertyDescriptor(descriptor.value, "isBuffer") !== undefined
-    && Object.getOwnPropertyDescriptor(descriptor.value, "prototype")?.value === prototype
-}
-
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object"
-    && !Array.isArray(value)
-    && (Object.getPrototypeOf(value) === null || nativePrototype(value, Object))
+// A built-in of any realm, such as a `node:vm` context, but not a subclass.
+// A built-in constructor has the same source text in every realm. A subclass has its own source text.
+function isBuiltIn(value: object, constructor: object): boolean {
+  const prototype: { constructor?: unknown } | null = Object.getPrototypeOf(value)
+  const own = prototype && Object.hasOwn(prototype, "constructor") ? prototype.constructor : undefined
+  return own === constructor
+    || (typeof own === "function" && Function.prototype.toString.call(own) === Function.prototype.toString.call(constructor))
 }
 
 // These maps contain definitions and callbacks, not configuration to merge recursively.
@@ -96,7 +74,7 @@ function requirementsExtension(value: unknown): RequirementsExtension | undefine
 function inheritRequirements(parent: unknown, child: Record<string, unknown>): Record<string, unknown> {
   const extend = requirementsExtension(child.requirements)
   if (!extend) return child
-  const inherited = record(parent) ? parent.requirements : undefined
+  const inherited = isPlainRecord(parent) ? parent.requirements : undefined
   const inheritedExtension = requirementsExtension(inherited)
   if (inheritedExtension) {
     return { ...child, requirements: (list: readonly string[]) => extend(asRequirementList(inheritedExtension(list))) }
@@ -114,7 +92,7 @@ function asRequirementList(value: unknown): readonly string[] {
 type InstructionsExtension = (inherited: string) => string
 
 function instructionsExtension(value: unknown): InstructionsExtension | undefined {
-  if (!record(value) || typeof value.extend !== "function" || "template" in value || "mode" in value) return
+  if (!isPlainRecord(value) || typeof value.extend !== "function" || "template" in value || "mode" in value) return
   // SAFETY: extendInstructions() checks the document that the function returns.
   return value.extend as InstructionsExtension
 }
@@ -141,7 +119,7 @@ function inheritInstructions(parent: unknown, extend: InstructionsExtension): un
 
 /** Resolve a remaining `driver.requirements` or `driver.instructions` extension without a parent value. */
 function resolveDriverExtensions(settings: unknown): unknown {
-  if (!record(settings) || !record(settings.driver)) return settings
+  if (!isPlainRecord(settings) || !isPlainRecord(settings.driver)) return settings
   const extendRequirements = requirementsExtension(settings.driver.requirements)
   const extend = instructionsExtension(settings.driver.instructions)
   if (!extendRequirements && !extend) return settings
@@ -161,7 +139,7 @@ interface ExtensibleCapability {
 }
 
 function extensibleCapability(value: unknown): value is ExtensibleCapability {
-  return record(value) && typeof value.id === "string"
+  return isPlainRecord(value) && typeof value.id === "string"
 }
 
 // A child Capability with `extend()` combines with the parent's Capability of the same `id`.
@@ -205,13 +183,13 @@ function merge(parent: unknown, child: unknown, path: string): unknown {
   if (path === "driver.instructions") {
     const extend = instructionsExtension(child)
     if (extend) return inheritInstructions(parent, extend)
-    if (record(child)) return child
-    if (record(parent) && "template" in parent) return { ...parent, content: child }
+    if (isPlainRecord(child)) return child
+    if (isPlainRecord(parent) && "template" in parent) return { ...parent, content: child }
     return child
   }
   if (path === "driver") {
-    if (record(child)) child = inheritRequirements(parent, child)
-    if (record(child) && record(parent) && !("kind" in parent) && !("kind" in child)
+    if (isPlainRecord(child)) child = inheritRequirements(parent, child)
+    if (isPlainRecord(child) && isPlainRecord(parent) && !("kind" in parent) && !("kind" in child)
       && "model" in parent && typeof child.model === "object" && !("run" in child)) {
       return {
         ...parent,
@@ -219,8 +197,8 @@ function merge(parent: unknown, child: unknown, path: string): unknown {
         instructions: merge(parent.instructions, child.instructions, "driver.instructions"),
       }
     }
-    if (record(child) && ("run" in child || (record(parent) && "run" in parent && "model" in child))) {
-      if (record(parent) && ("run" in parent || "model" in parent) && "model" in child && "instructions" in parent && "instructions" in child) {
+    if (isPlainRecord(child) && ("run" in child || (isPlainRecord(parent) && "run" in parent && "model" in child))) {
+      if (isPlainRecord(parent) && ("run" in parent || "model" in parent) && "model" in child && "instructions" in parent && "instructions" in child) {
         return {
           ...parent,
           ...child,
@@ -229,7 +207,7 @@ function merge(parent: unknown, child: unknown, path: string): unknown {
       }
       return child
     }
-    if (record(child) && typeof child.model === "object") return child
+    if (isPlainRecord(child) && typeof child.model === "object") return child
   }
   if (path === "workspace" && parent && child && typeof parent === "object" && typeof child === "object"
     && !Array.isArray(parent) && !Array.isArray(child)) {
@@ -253,7 +231,7 @@ function merge(parent: unknown, child: unknown, path: string): unknown {
     }
     return [...capabilities.values()]
   }
-  if (!record(parent) || !record(child)) return child
+  if (!isPlainRecord(parent) || !isPlainRecord(child)) return child
   if (path === "hooks") return composeHooks(parent, child)
   if (path === "channels") return mergeAgentChannels(parent, child)
   if (definitionMaps.has(path)) return { ...parent, ...child }
@@ -284,9 +262,9 @@ function channelDriverKind(driver: Record<string, unknown>): unknown {
 }
 
 export function mergeAgentChannelDriver(agentDriver: unknown, channelDriver: unknown): unknown {
-  if (!record(channelDriver)) return channelDriver
+  if (!isPlainRecord(channelDriver)) return channelDriver
   const kind = channelDriverKind(channelDriver)
-  const parent = record(agentDriver) ? agentDriver : undefined
+  const parent = isPlainRecord(agentDriver) ? agentDriver : undefined
   const driver = parent && kind === channelDriverKind(parent)
     ? mergeRecord(parent, inheritRequirements(parent, channelDriver), "driver")
     : kind === "run" || kind === "ask"
@@ -297,14 +275,14 @@ export function mergeAgentChannelDriver(agentDriver: unknown, channelDriver: unk
       ? { ...driver, output: parent.output }
       : driver,
   })
-  invariant(record(resolved), "Driver extensions resolve to settings")
+  invariant(isPlainRecord(resolved), "Driver extensions resolve to settings")
   return resolved.driver
 }
 
 /** Rebuild a definition from configuration. Never copy a parent's bound runtime or invocation state. */
 export function resolveAgentLayerOptions(input: unknown, ownsWorkspace: (settings: AgentSettings) => boolean, resolvePreset: (name: string) => unknown): unknown {
   input = resolveAgentPresetExtension(input, resolvePreset, mergePresetOptions)
-  if (!record(input)) return input
+  if (!isPlainRecord(input)) return input
   if (!("extends" in input)) {
     if ("options" in input) throw agentDiagnostics.AGENT_PRESET_OPTIONS_WITHOUT_CONFIGURE()
     return resolveDriverExtensions(input)
@@ -319,7 +297,7 @@ export function resolveAgentLayerOptions(input: unknown, ownsWorkspace: (setting
     throw agentDiagnostics.AGENT_PRESET_OPTIONS_WITHOUT_CONFIGURE()
   }
   if (configured) {
-    if (presetOptions !== undefined && !record(presetOptions)) {
+    if (presetOptions !== undefined && !isPlainRecord(presetOptions)) {
       throw agentDiagnostics.AGENT_PRESET_OPTIONS_INVALID({ name: "preset" })
     }
     const options = mergePresetOptions(configured.options, presetOptions)
@@ -332,7 +310,7 @@ export function resolveAgentLayerOptions(input: unknown, ownsWorkspace: (setting
       const { name: _inheritedName, ...rest } = layer
       return merge(document, index === inheritedOverrides.length - 1 ? layer : rest, "")
     }, defaults)
-    invariant(record(settings), "merge() of record defaults and record layers returns a record")
+    invariant(isPlainRecord(settings), "merge() of record defaults and record layers returns a record")
     const { workspace: discoveredWorkspace, ...discoveryDefaults } = inherited.defaults ?? {}
     // Inspect final settings before discovery defaults can create Workspace access.
     // SAFETY: These settings combine a registered definition with its overrides.
@@ -340,7 +318,7 @@ export function resolveAgentLayerOptions(input: unknown, ownsWorkspace: (setting
       ? { ...discoveryDefaults, workspace: discoveredWorkspace }
       : discoveryDefaults
     const resolved = resolveDriverExtensions(merge(applicableDefaults, settings, ""))
-    invariant(record(resolved), "merge() of record defaults and record overrides returns a record")
+    invariant(isPlainRecord(resolved), "merge() of record defaults and record overrides returns a record")
     // SAFETY: Resolved settings merge a registered definition with its overrides.
     rememberLayerMetadata(resolved, { options: resolved as AgentSettings, configured: { ...configured, options, overrides: inheritedOverrides }, defaults: inherited.defaults, parent })
     // Preserve application-owned decorations from the configure result on every reconfiguration.
@@ -358,7 +336,7 @@ export function resolveAgentLayerOptions(input: unknown, ownsWorkspace: (setting
   }
   const { name: _parentName, ...defaults } = layerMetadata(parent)!.options
   const resolved = resolveDriverExtensions(merge(defaults, overrides, ""))
-  invariant(record(resolved), "merge() of record defaults and record overrides returns a record")
+  invariant(isPlainRecord(resolved), "merge() of record defaults and record overrides returns a record")
   inheritColocatedSkills(asMetadataTarget(parent), asMetadataTarget(resolved))
   // SAFETY: Resolved settings merge a registered definition with its overrides.
   rememberLayerMetadata(resolved, { options: resolved as AgentSettings, defaults: inherited.defaults, parent })
@@ -445,7 +423,7 @@ function mergePresetOptionsWithMemo(parent: Record<string, unknown>, child: Reco
       const value: unknown = descriptor.value
       // SAFETY: Only data descriptors participate in recursive option merging.
       const parentValue: unknown = parentDescriptor?.value
-      descriptor.value = overridden && record(value) && record(parentValue)
+      descriptor.value = overridden && isPlainRecord(value) && isPlainRecord(parentValue)
         ? mergePresetOptionsWithMemo(parentValue, value, localMemo, pairMemo, active, childMemo)
         : clonePresetOption(value, overridden ? childMemo : localMemo, active)
     }
@@ -524,27 +502,27 @@ function clonePresetOption(value: unknown, memo = new WeakMap<object, unknown>()
     return clone
   }
   if (Array.isArray(value)) {
-    if (!nativePrototype(value, Array)) return value
+    if (!isBuiltIn(value, Array)) return value
     const clone: unknown[] = []
     clone.length = value.length
     return finish(clone)
   }
-  if (nativePrototype(value, Date)) {
+  if (isBuiltIn(value, Date)) {
     return finish(new Date(Date.prototype.getTime.call(value)))
   }
-  if (nativePrototype(value, Map)) {
+  if (isBuiltIn(value, Map)) {
     const clone = new Map<unknown, unknown>()
     memo.set(value, clone)
     for (const [key, entry] of Map.prototype.entries.call(value)) clone.set(clonePresetOption(key, memo, active), clonePresetOption(entry, memo, active))
     return finish(clone)
   }
-  if (nativePrototype(value, Set)) {
+  if (isBuiltIn(value, Set)) {
     const clone = new Set<unknown>()
     memo.set(value, clone)
     for (const entry of Set.prototype.values.call(value)) clone.add(clonePresetOption(entry, memo, active))
     return finish(clone)
   }
-  if (nativePrototype(value, RegExp)) {
+  if (isBuiltIn(value, RegExp)) {
     // SAFETY: Intrinsic accessors read RegExp slots without invoking own properties.
     const source = Object.getOwnPropertyDescriptor(RegExp.prototype, "source")!.get!.call(value) as string
     const flags = [
@@ -553,22 +531,22 @@ function clonePresetOption(value: unknown, memo = new WeakMap<object, unknown>()
     ].filter(([property]) => Object.getOwnPropertyDescriptor(RegExp.prototype, property)?.get?.call(value)).map(([, flag]) => flag).join("")
     return finish(new RegExp(source, flags))
   }
-  if (nativePrototype(value, URL)) {
+  if (isBuiltIn(value, URL)) {
     // SAFETY: The intrinsic accessor reads URL state without invoking an own href property.
     const href = Object.getOwnPropertyDescriptor(URL.prototype, "href")!.get!.call(value) as string
     return finish(new URL(href))
   }
-  if (nativePrototype(value, URLSearchParams)) {
+  if (isBuiltIn(value, URLSearchParams)) {
     return finish(new URLSearchParams(URLSearchParams.prototype.toString.call(value)))
   }
-  if (nativePrototype(value, ArrayBuffer)) {
+  if (isBuiltIn(value, ArrayBuffer)) {
     // SAFETY: ArrayBuffer's intrinsic accessors accept only genuine ArrayBuffers;
     // the nativePrototype check excludes application-defined subclasses.
     if (variablePresetBacking(value as ArrayBuffer, false) || detachedPresetBacking(value as ArrayBuffer, false)) return value
     // SAFETY: nativePrototype and the guarded backing checks establish an ArrayBuffer internal slot.
     return finish(clonePresetBacking(value as ArrayBuffer, false))
   }
-  if (globalThis.SharedArrayBuffer && nativePrototype(value, SharedArrayBuffer)) {
+  if (globalThis.SharedArrayBuffer && isBuiltIn(value, SharedArrayBuffer)) {
     if (variablePresetBacking(value as SharedArrayBuffer, true) || detachedPresetBacking(value as SharedArrayBuffer, true)) return value
     return finish(clonePresetBacking(value as SharedArrayBuffer, true))
   }
@@ -579,9 +557,9 @@ function clonePresetOption(value: unknown, memo = new WeakMap<object, unknown>()
       readonly prototype: object
       readonly BYTES_PER_ELEMENT: number
     }[] = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array]
-    const TypedArray = constructors.find(ctor => nativePrototype(value, ctor))
-    const isBuffer = nativeBuffer(value)
-    const isDataView = nativePrototype(value, DataView)
+    const TypedArray = constructors.find(ctor => isBuiltIn(value, ctor))
+    const isBuffer = globalThis.Buffer !== undefined && isBuiltIn(value, Buffer)
+    const isDataView = isBuiltIn(value, DataView)
     if (!TypedArray && !isBuffer && !isDataView) return value
     const prototype = isDataView ? DataView.prototype : typedArrayPrototype
     // SAFETY: Intrinsic view accessors return the backing buffer and numeric range without invoking application properties.
@@ -611,7 +589,7 @@ function clonePresetOption(value: unknown, memo = new WeakMap<object, unknown>()
     if (populateBacking) clonePresetDescriptors(buffer, clonedBuffer, memo, active)
     return finish(clone)
   }
-  if (record(value)) {
+  if (isPlainRecord(value)) {
     // SAFETY: The prototype is restricted to plain objects or null above.
     const clone: object = Object.create(Object.getPrototypeOf(value)) as object
     return finish(clone)
@@ -621,8 +599,8 @@ function clonePresetOption(value: unknown, memo = new WeakMap<object, unknown>()
 }
 
 export function createConfiguredAgentDefinition(input: unknown, create: (options: AgentSettings) => LayerAgentDefinition): LayerAgentDefinition | undefined {
-  if (!record(input) || !("configure" in input)) return undefined
-  if (!record(input.options) || typeof input.configure !== "function"
+  if (!isPlainRecord(input) || !("configure" in input)) return undefined
+  if (!isPlainRecord(input.options) || typeof input.configure !== "function"
     || Object.keys(input).some(key => key !== "options" && key !== "configure" && key !== "configKey")) {
     throw agentDiagnostics.AGENT_CONFIGURED_OPTIONS_INVALID()
   }

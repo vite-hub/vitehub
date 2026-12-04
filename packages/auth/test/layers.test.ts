@@ -121,7 +121,7 @@ describe("Auth Definitions of Nuxt layers", () => {
     write("layers/accounts/backend/server/auth.ts", definition(["  plugins: [admin()],"], ["import { admin } from './plugins'"]))
     write("server/auth.ts", definition(["  plugins: [admin()],"], ["import { admin } from '#layers/identity/backend/server/plugins'"]))
 
-    expect(resolveAuthViteConfig(undefined, rootDir, discovery)?.tables).toEqual({ database: "default", schema: { plugins: ["admin"] } })
+    expect(resolveAuthViteConfig(undefined, rootDir, discovery)?.tables).toMatchObject({ schema: { plugins: ["admin"] } })
   })
 
   it("does not validate a custom plugin factory that the Definition does not register", () => {

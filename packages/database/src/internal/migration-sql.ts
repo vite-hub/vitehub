@@ -24,7 +24,7 @@ export type TableReferences = ReadonlyMap<string, readonly ReferencingKey[]>
 
 const identifier = String.raw`(?:"(?:[^"]|"")+"|'(?:[^']|'')+'|\x60(?:[^\x60]|\x60\x60)+\x60|\[[^\]]+\]|[\w$]+)`
 const qualifiedName = String.raw`(?:${identifier}\s*\.\s*)?${identifier}`
-const schemaQualifiedTable = new RegExp(String.raw`^${identifier}\.${identifier}$`)
+const schemaQualifiedTable = new RegExp(String.raw`^${identifier}\.(${identifier})$`)
 
 /** Splits SQL into statements at semicolons outside of quotes, Postgres dollar quotes, and comments. Comments are removed. */
 export function splitSqlStatements(sql: string, dialect: DatabaseDialect = "sqlite"): string[] {
@@ -417,6 +417,7 @@ const setSchema = new RegExp(String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:O
 const writeInto = new RegExp(String.raw`^(?:(?:INSERT|REPLACE)(?:\s+OR\s+\w+)?\s+INTO|UPDATE(?:\s+OR\s+\w+)?(?:\s+ONLY)?)\s+(${qualifiedName})`, "i")
 // Statements that cannot put rows of one table into another.
 const keepsRows = /^(?:ALTER\s+TABLE|CREATE\s+(?:UNIQUE\s+)?INDEX|DROP\s+(?:INDEX|VIEW|TRIGGER|TYPE|SEQUENCE|SCHEMA)|CREATE\s+(?:TYPE|SCHEMA|SEQUENCE|EXTENSION)|DELETE|TRUNCATE|PRAGMA|COMMENT\s+ON|SELECT)\b/i
+const changesSearchPath = /^(?:SET|RESET|SELECT|DO|CALL|(?:CREATE|DROP|ALTER)\s+SCHEMA|CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?TEMP(?:ORARY)?)\b/i
 const sourceTable = new RegExp(String.raw`^\s+(?:ONLY\s+)?(${qualifiedName})(?:\s+(?:AS\s+)?${identifier})?(\s*,)?`, "i")
 
 /**
@@ -453,10 +454,25 @@ interface NewTables {
   unknownTriggerSeen: boolean
   /** Temporary SQLite tables make unqualified names switch schemas after a drop or rename. */
   temporaryTableSeen: boolean
+  /** True after a PostgreSQL statement that can change the search path or add a temporary table, which is first in it. An unqualified name can then mean another table. */
+  searchPathChanged: boolean
 }
 
 function referenceKey(name: string, { dialect }: NewTables): string {
   return dialect === "sqlite" ? unquote(name).toLowerCase() : name
+}
+
+function couldAlias(name: string, other: string): boolean {
+  return name.match(schemaQualifiedTable)?.[1] === other || other.match(schemaQualifiedTable)?.[1] === name
+}
+
+function* possibleReferenceChildren(key: string, { dialect, referencedBy }: NewTables): Iterable<string> {
+  yield* referencedBy.get(key) ?? []
+  if (dialect === "postgresql") {
+    for (const [parent, children] of referencedBy) {
+      if (couldAlias(key, parent)) yield* children
+    }
+  }
 }
 
 function trackReferences(statement: string, owner: string, tables: NewTables) {
@@ -473,8 +489,8 @@ function renameReferences(from: string, to: string, tables: NewTables) {
   const { referencedBy } = tables
   const oldKey = referenceKey(from, tables)
   const newKey = referenceKey(to, tables)
-  const children = referencedBy.get(oldKey)
-  if (children) {
+  const children = [...possibleReferenceChildren(oldKey, tables)]
+  if (children.length) {
     referencedBy.set(newKey, new Set([...referencedBy.get(newKey) ?? [], ...children]))
     if (tables.dialect !== "sqlite") referencedBy.delete(oldKey)
   }
@@ -490,7 +506,7 @@ function holdsNoOlderRows(table: string, tables: NewTables, dropped: ReadonlySet
     visited.add(name)
     const key = referenceKey(name, tables)
     if (dropped && (tables.unknownTriggerSeen || (!dropped.has(key) && tables.deleteOrUpdateTriggers.has(key)))) return false
-    return tables.noOlderRows.has(name) && [...tables.referencedBy.get(key) ?? []].every(visit)
+    return tables.noOlderRows.has(name) && [...possibleReferenceChildren(key, tables)].every(visit)
   }
   return visit(table)
 }
@@ -529,16 +545,35 @@ function trackNewTables(statement: string, tables: NewTables) {
     tables.inTrigger = true
     return
   }
+  const unqualified = (table: string) => tables.dialect === "postgresql" && !schemaQualifiedTable.test(table)
+  if (tables.dialect === "postgresql" && changesSearchPath.test(statement)) {
+    tables.searchPathChanged = true
+    for (const table of noOlderRows) {
+      if (unqualified(table)) noOlderRows.delete(table)
+    }
+  }
   const readsOnlyNewRows = (query = statement) => readTables(query)?.every(table => noOlderRows.has(table)) ?? false
+  const forgetUnqualifiedAlias = (table: string) => {
+    if (tables.dialect !== "postgresql") return
+    const alias = table.match(schemaQualifiedTable)?.[1]
+    if (alias !== undefined) noOlderRows.delete(alias)
+  }
   const add = (table: string) => {
-    // An unqualified PostgreSQL name can resolve to a different table after a drop or rename.
-    if (tables.dialect === "postgresql" && !schemaQualifiedTable.test(table)) return
+    if (unqualified(table) && tables.searchPathChanged) return
     if (!tables.fedByTrigger.has(table)) noOlderRows.add(table)
+  }
+  const releaseDroppedOrRenamedName = (table: string) => {
+    forgetUnqualifiedAlias(table)
+    if (unqualified(table)) noOlderRows.delete(table)
+    else add(table)
   }
   const forget = (table: string) => {
     // An unqualified target may refer to any tracked schema's table.
-    if (tables.dialect === "postgresql" && !schemaQualifiedTable.test(table)) noOlderRows.clear()
-    else noOlderRows.delete(table)
+    if (unqualified(table)) noOlderRows.clear()
+    else {
+      forgetUnqualifiedAlias(table)
+      noOlderRows.delete(table)
+    }
   }
   let match = statement.match(createTable) ?? statement.match(alterTable)
   if (match) trackReferences(statement, tableKey(match[2] ?? match[1]!), tables)
@@ -554,7 +589,11 @@ function trackNewTables(statement: string, tables: NewTables) {
     // With IF NOT EXISTS, an older table keeps its rows. A table that this run dropped is new again.
     if (!match[1]) {
       const table = tableKey(match[2]!)
-      if (readsOnlyNewRows(statement.slice(match[0].length))) add(table)
+      const body = statement.slice(match[0].length)
+      const dropsAtCommit = tables.dialect === "postgresql" && keywordIndexes(body, "ON")
+        .some(index => /^ON\s+COMMIT\s+DROP\b/i.test(body.slice(index)))
+      forgetUnqualifiedAlias(table)
+      if (!dropsAtCommit && readsOnlyNewRows(body)) add(table)
       else forget(table)
     }
     return
@@ -564,15 +603,16 @@ function trackNewTables(statement: string, tables: NewTables) {
     const target = tableKey(match[2]!)
     const schema = from.match(new RegExp(String.raw`^(${identifier})\.`))?.[1]
     const to = schema && !schemaQualifiedTable.test(target) ? `${schema}.${target}` : target
+    forgetUnqualifiedAlias(to)
     if (noOlderRows.has(from)) add(to)
     else forget(to)
-    add(from)
+    releaseDroppedOrRenamedName(from)
     renameReferences(from, to, tables)
     if (tables.deleteOrUpdateTriggers.has(referenceKey(from, tables))) tables.deleteOrUpdateTriggers.add(referenceKey(to, tables))
     return
   }
   if ((match = statement.match(dropTable))) {
-    for (const [name] of match[1]!.matchAll(new RegExp(qualifiedName, "g"))) add(tableKey(name))
+    for (const [name] of match[1]!.matchAll(new RegExp(qualifiedName, "g"))) releaseDroppedOrRenamedName(tableKey(name))
     return
   }
   if ((match = statement.match(writeInto))) {
@@ -592,11 +632,12 @@ function trackNewTables(statement: string, tables: NewTables) {
  * rows copied from an older table, like a SQLite rebuild of an existing table, keeps its data loss. So does a table that
  * a table with older rows references with a foreign key that this run declares, because a drop runs its ON DELETE
  * action. SQLite triggers on affected tables can also change older rows. A foreign key from before the run counts
- * when the snapshot lists it, see `findDataLoss()`. PostgreSQL names
- * must be schema-qualified because the search path can resolve the same unqualified name to different tables.
+ * when the snapshot lists it, see `findDataLoss()`. An unqualified PostgreSQL name means the table that the run created
+ * only while its identity is stable. A qualified statement may affect that same table, but it does not prove that the
+ * two spellings name the same table.
  */
 export function withoutNewTableDataLoss<T extends DataLossMigration>(migrations: readonly T[], dialect: DatabaseDialect = "sqlite"): T[] {
-  const tables: NewTables = { deleteOrUpdateTriggers: new Set(), dialect, fedByTrigger: new Set(), inTrigger: false, noOlderRows: new Set(), referencedBy: new Map(), temporaryTableSeen: false, unknownTriggerSeen: false }
+  const tables: NewTables = { deleteOrUpdateTriggers: new Set(), dialect, fedByTrigger: new Set(), inTrigger: false, noOlderRows: new Set(), referencedBy: new Map(), searchPathChanged: false, temporaryTableSeen: false, unknownTriggerSeen: false }
   return migrations.map((migration) => {
     const losses = [...migration.dataLoss]
     const dataLoss: DataLossStatement[] = []

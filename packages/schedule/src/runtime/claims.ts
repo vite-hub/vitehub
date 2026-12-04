@@ -7,6 +7,8 @@ export interface OccurrenceClaimsOptions {
    */
   doneTtlMs: number
   leases: LeaseStore
+  /** Clock of the `late` check. Defaults to the system clock. */
+  now?: () => Date
   /** A label for the holder, such as `host:pid`. It is for inspection only. */
   owner?: string
   /** Namespace shared by the servers of one app. Defaults to `vitehub:schedule`. */
@@ -16,8 +18,20 @@ export interface OccurrenceClaimsOptions {
   ttlMs: number
 }
 
-/** `held` when another process holds the occurrence now, `done` when a process finished it, `ran` when this call ran it. */
-export type OccurrenceClaimResult = "done" | "held" | "ran"
+/**
+ * `held` when another process holds the occurrence now, `done` when a process finished it, `late` when the call came
+ * after the done marker window of `scheduledAt`, and `ran` when this call ran it.
+ */
+export type OccurrenceClaimResult = "done" | "held" | "late" | "ran"
+
+export interface OccurrenceClaimRunOptions {
+  /**
+   * The scheduled time of the occurrence. A done marker is written after this time and lasts `doneTtlMs`, so a missing
+   * marker proves nothing from `scheduledAt` plus `doneTtlMs` on. A call that finds no marker then returns `late` and
+   * does not run.
+   */
+  scheduledAt?: Date
+}
 
 /** Runs each Schedule occurrence in one process of all the processes that share `leases`. */
 export interface OccurrenceClaims {
@@ -26,7 +40,7 @@ export interface OccurrenceClaims {
    * renewed. Call `markFinal` before invoking the handler or when an existing run is final. Then a done marker stays
    * for `doneTtlMs`, also when the handler throws. Errors before `markFinal` leave the occurrence retryable.
    */
-  run(runId: string, run: (markFinal: () => void) => Promise<unknown>): Promise<OccurrenceClaimResult>
+  run(runId: string, run: (markFinal: () => void) => Promise<unknown>, options?: OccurrenceClaimRunOptions): Promise<OccurrenceClaimResult>
 }
 
 /** The lease key of one occurrence within an app's Schedule prefix. */
@@ -64,26 +78,27 @@ export function createOccurrenceClaims(options: OccurrenceClaimsOptions): Occurr
   const doneTtl = options.doneTtlMs / 1000
   const owner = options.owner === undefined ? {} : { owner: options.owner }
   return {
-    async run(runId, run) {
+    async run(runId, run, runOptions) {
       const [acquireError, lease] = await options.leases.acquire(occurrenceLeaseKey(runId, options.prefix), { ttl, ...owner })
       if (acquireError) throw acquireError
       if (!lease) return "held"
+      const stop = keepAlive(lease, options.ttlMs, options.reportError)
       let release = true
       try {
         const [doneError, done] = await options.leases.get(occurrenceDoneKey(runId, options.prefix))
         if (doneError) throw doneError
         if (done) return "done"
-        const stop = keepAlive(lease, options.ttlMs, options.reportError)
+        if (runOptions?.scheduledAt && (options.now?.() ?? new Date()).getTime() >= runOptions.scheduledAt.getTime() + options.doneTtlMs) return "late"
         let final = false
         try {
           await run(() => { final = true })
         }
         finally {
-          await stop()
           if (final) {
             const [markError, marked] = await options.leases.acquire(occurrenceDoneKey(runId, options.prefix), { ttl: doneTtl, ...owner })
             if (markError) {
               release = false
+              await stop()
               options.reportError(markError)
               const [renewError, renewed] = await lease.renew({ ttl: doneTtl })
               if (renewError) options.reportError(renewError)
@@ -95,6 +110,7 @@ export function createOccurrenceClaims(options: OccurrenceClaimsOptions): Occurr
         return "ran"
       }
       finally {
+        await stop()
         if (release) {
           const [releaseError] = await lease.release()
           if (releaseError) options.reportError(releaseError)

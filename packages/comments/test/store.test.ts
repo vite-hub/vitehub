@@ -30,7 +30,6 @@ async function countedStore() {
       }
     },
   }) satisfies Client
-  // SAFETY: The libSQL Drizzle database implements the batch contract that ViteHub Databases expose.
   const store = createCommentsStore(drizzle({ client: counted }) as unknown as CommentsDatabase)
   return { calls, store }
 }
@@ -246,7 +245,6 @@ describe.each(["batch", "statements"] as const)("people search with %s reads", (
     }) satisfies Client
     const database = drizzle({ client: counted })
     const db = driver === "batch" ? database : new Proxy(database, { get: (target, key, receiver) => key === "batch" ? undefined : Reflect.get(target, key, receiver) })
-    // SAFETY: The libSQL Drizzle database implements the batch contract that ViteHub Databases expose.
     const store = createCommentsStore(db as unknown as CommentsDatabase)
     const lin = { id: "lin", name: "Lin" }
     for (let index = 0; index < 60; index++) {

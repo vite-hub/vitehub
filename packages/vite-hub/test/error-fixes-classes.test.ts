@@ -19,7 +19,6 @@ afterEach(() => {
 
 it("gives each code that replaces a vite-hub error class a fix and its own docs page", () => {
   for (const code of codes) {
-    // SAFETY: each code reads only the params it declares from this shared object.
     const error = (viteHubErrorDiagnostics[code] as (input: { detail: string, name: string }) => Error & { docs?: string, fix?: string })({ detail: "d", name: "n" })
     expect(error.message, code).toMatch(/\S/)
     expect(error.fix, code).toMatch(/\S/)

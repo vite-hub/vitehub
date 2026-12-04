@@ -410,7 +410,6 @@ describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { 
 
   it("accepts cross-realm binary content through both history entry points", async () => {
     const { store, facade, uploads } = await setup(driver)
-    // SAFETY: This fixed VM expression creates exactly the declared byte array.
     const foreign: Uint8Array = runInNewContext("new Uint8Array([0, 255, 128])")
     expect(foreign).not.toBeInstanceOf(Uint8Array)
     const expected = new Uint8Array([0, 255, 128])
@@ -553,7 +552,6 @@ describe("history policy and capabilities", () => {
     const base = useWorkspace("history", { mode: "write", definition })
     const invocation = { context: { entries: () => new Map<string, unknown>().entries(), get: () => undefined, has: () => false } }
     const resolved = await createWorkspaceSourceResolutionFacade(base, definition, { invocation, overlay: true })
-    // SAFETY: Source resolution preserves the writable input facade.
     const workspace = resolved.workspace as import("../src/core/use.ts").WritableWorkspaceFacade
     const first = await workspace.history.commit({ ifHead: null, files: { "a.txt": "ok" } })
     const view = await workspace.history.open(first.id)
@@ -612,7 +610,6 @@ describe("history policy and capabilities", () => {
     } }
     const invocation = { context: { entries: () => new Map<string, unknown>().entries(), get: () => undefined, has: () => false } }
     const resolved = await createWorkspaceSourceResolutionFacade(facade(), definition, { invocation, overlay: true })
-    // SAFETY: A writable input preserves writable operations through Source resolution.
     const workspace = resolved.workspace as import("../src/core/use.ts").WritableWorkspaceFacade
     await expect(workspace.fs.writeFile("locked.txt", "ok")).rejects.toThrow()
     await expect(workspace.history.commit({ ifHead: null, files: { "locked.txt": "ok" } })).rejects.toThrow()
@@ -793,7 +790,6 @@ describe("history policy and capabilities", () => {
     const definition = { name: "history", store, sources: { locked: file({ workspacePath: "locked.txt", content: "locked", materialize: "lazy" }) } }
     const invocation = { context: { entries: () => new Map<string, unknown>().entries(), get: () => undefined, has: () => false } }
     const resolved = await createWorkspaceSourceResolutionFacade(facade(), definition, { invocation, overlay: true })
-    // SAFETY: The input is a writable facade, and Source resolution preserves its write operations.
     const writable = resolved.workspace as import("../src/core/use.ts").WritableWorkspaceFacade
     await expect(writable.history.commit({ ifHead: null, files: { "a/b.txt": "first", "a\\b.txt": "second" } })).rejects.toThrow("Duplicate history file path")
     await expect(writable.history.commit({ ifHead: null, files: { "locked.txt": "owned" } })).rejects.toThrow("read-only")
@@ -804,7 +800,6 @@ describe("history policy and capabilities", () => {
     await expect(writable.history.commit({ ifHead: first.id, files: { "locked.txt": "owned" } })).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", details: { expected: first.id, actual: second.id } })
     const scoped = await createWorkspaceSourceResolutionFacade(facade(), definition, { invocation, selectedWorkspaceScope: { all: false, name: "private", paths: ["a.txt"] } })
     await expect(scoped.workspace.history.head()).rejects.toMatchObject({ code: "WORKSPACE_R0069" })
-    // SAFETY: The input is writable; this test verifies that its complete-history operation rejects a partial scope.
     const scopedWritable = scoped.workspace as import("../src/core/use.ts").WritableWorkspaceFacade
     await expect(scopedWritable.history.commit({ ifHead: first.id, files: {} })).rejects.toMatchObject({ code: "WORKSPACE_R0069" })
   })

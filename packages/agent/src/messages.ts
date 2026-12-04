@@ -1,4 +1,4 @@
-import { asUnknownBoundary, isRuntimeRecord } from "./internal/runtime-type.ts"
+import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import type { AgentUsageRecord } from "./types.ts"
 import { messageDiagnostics } from "./message-diagnostics.ts"
 
@@ -730,6 +730,13 @@ export function serializeMessages(messages: Message[]): string {
   return JSON.stringify({ messages, version: 1 } satisfies SerializedMessages)
 }
 
+function messageFromRecord(value: object): Message {
+  // SAFETY: validateMessage checks every Message field and throws for any other shape.
+  const message = value as Message
+  validateMessage(message)
+  return message
+}
+
 export function deserializeMessages(input: string | SerializedMessages): Message[] {
   const parsed: unknown = typeof input === "string" ? JSON.parse(input) : input
   if (!isRuntimeRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.messages)) {
@@ -737,10 +744,7 @@ export function deserializeMessages(input: string | SerializedMessages): Message
   }
   return parsed.messages.map((value) => {
     if (!isRuntimeRecord(value)) throw messageDiagnostics.AGENT_R0668({ message: "[vitehub:messages] Serialized messages must contain message records." })
-    // SAFETY: The record guard permits property inspection, and validateMessage verifies the complete Message contract before return.
-    const message = asUnknownBoundary(value) as Message
-    validateMessage(message)
-    return message
+    return messageFromRecord(value)
   })
 }
 

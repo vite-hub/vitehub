@@ -176,7 +176,6 @@ describe("createCommentsGitHubLogin", () => {
   function request(path: string) {
     const request = new Request(`${origin}${path}`)
     installRequestStandardContext(request)
-    // SAFETY: the installer above sets the Standard Context on the Request.
     return request as Request & ViteHubContext
   }
 
@@ -215,7 +214,6 @@ describe("createCommentsGitHubLogin", () => {
     const nitroApp = { fetch: async (_request: Request) => {
       const inProcess = new Request("http://localhost/_vitehub/comments/auth/github", { headers: { host: "app.example.com" } })
       installRequestStandardContext(inProcess)
-      // SAFETY: the installer above sets the Standard Context on the Request.
       response = await login.handle(inProcess as Request & ViteHubContext, "/auth/github")
       return new Response()
     } }

@@ -66,7 +66,6 @@ it.each([
 }, 120_000)
 
 it("uses the effective runner for both Cloudflare modules and only applies in dev", () => {
-  // SAFETY: these hooks are plain functions and read only `devServer.runner` from Nitro.
   const plugin = cloudflareNodeDevPlugin() as unknown as {
     apply: string
     nitro: { setup: (nitro: { options: { devServer: { runner: string } } }) => void }

@@ -18,7 +18,6 @@ afterEach(() => {
 describe.skipIf(!url)("the Postgres client of a Database", () => {
   it("prints nothing for an IF NOT EXISTS on an existing table, and prints a warning", async () => {
     const definition = defineDatabase({ dialect: "postgresql", schema: { notes: pgTable("notes", { id: serial("id").primaryKey() }) } })
-    // SAFETY: the Postgres runtime keeps the postgres.js client as `$client`.
     const client = Reflect.get(createPostgresDatabase(definition, { binding: "HYPERDRIVE", url }), "$client") as postgres.Sql
     const table = `vitehub_notice_${Date.now()}`
     const log = vi.spyOn(console, "log")

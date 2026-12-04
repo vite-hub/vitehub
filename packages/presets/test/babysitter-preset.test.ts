@@ -107,6 +107,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
   const checkoutController = new AbortController();
   let abortOperation = false;
   let onAdmission: (() => void | Promise<void>) | undefined;
+  let onCheckout: (() => void) | undefined;
   let onRepair: (() => void | Promise<void>) | undefined;
   let beforeResult: (() => void | Promise<void>) | undefined;
   let openPullRequests = true;
@@ -313,6 +314,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     },
     rateLimit: () => undefined,
     withPullRequestCheckout: async (_pr, run) => {
+      onCheckout?.();
       const result = await run({
         path: checkout,
         prepareWorkspace: prepare,
@@ -331,7 +333,6 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
   const agent = agentWithColocatedInstructions(defineAgent({
     ...(discovered ? {} : { name: "babysitter" }),
     extends: babysitter,
-    // SAFETY: exercise preservation of a valid custom capability across the preset boundary.
     capabilities: [defineCapability({
       id: "internal-check",
       tools: {
@@ -342,7 +343,6 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
         },
       },
     })] as never,
-    // SAFETY: tests pass invalid merge values on purpose to cover runtime validation.
     options: { filter: { labels: { allow: ["repair"] } }, merge: (preset.merge ?? (autoMerge ? "auto" : false)) as false, ...(preset.driver ? { driver: preset.driver as "codex" } : {}), ...(preset.mentionAllowlist ? { mentionAllowlist: preset.mentionAllowlist } : {}), ...(placement ? { placement } : {}), ...preset.options },
     ...(preset.sandbox ? { sandbox: { runtime: "trusted-host" as const, requires: ["sh"], ...(preset.sandboxCheckout ? { checkout: { remote: "https://github.com/acme/other.git", ref: "main", sha: "d".repeat(40) } } : {}) } } : {}),
     driver: codexDriver({ ...(preset.sandbox || preset.placement ? { providerSettings: { binaryPath: "/bin/true" } } : {}), ...(preset.workerCapacity ? { capacity: preset.workerCapacity } : {}), env: { GH_TOKEN: "must-not-leak", OPENAI_API_KEY: "provider-only", ...preset.driverEnv } }),
@@ -518,6 +518,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     failCheckout: (error: Error) => { checkoutFailure = error },
     abortOnOperation: () => { abortOperation = true },
     onAdmission: (callback: () => void | Promise<void>) => { onAdmission = callback },
+    onCheckout: (callback: () => void) => { onCheckout = callback },
     onRepair: (callback: () => void | Promise<void>) => { onRepair = callback },
     beforeResult: (callback: () => void | Promise<void>) => { beforeResult = callback },
     closeOnGitHub: () => { openPullRequests = false },
@@ -2818,6 +2819,220 @@ describe("Babysitter preset runtime", () => {
       expect(f.events).toHaveBeenCalledWith("babysitter.branch.updated", expect.objectContaining({ reason: "behind" }));
       expect((await f.runtime.inbox.get("acme/app", 12))?.status).toBe("waiting");
     } finally { await f.runtime.inbox.close(); }
+  });
+
+  function headCheckRuns(f: Awaited<ReturnType<typeof fixture>>, runs: { id: number; name: string; status: string; conclusion?: string; app?: { id: number; slug: string } }[], routes: Record<string, unknown> = {}) {
+    const command = f.command.getMockImplementation()!;
+    const startedAt = new Date().toISOString();
+    f.command.mockImplementation(async (args, request) => {
+      const path = args.find(arg => arg.startsWith("repos/")) ?? "";
+      const route = Object.entries(routes).find(([prefix]) => path.startsWith(prefix));
+      if (route) return { stdout: JSON.stringify(route[1]), stderr: "" };
+      if (path.includes(`/commits/${f.pr().head.sha}/check-runs`)) {
+        return { stdout: runs.map(run => JSON.stringify({ head_sha: f.pr().head.sha, conclusion: null, started_at: startedAt,
+          ...run.status === "completed" && { completed_at: startedAt }, app: { slug: "github-actions", id: 15368 }, ...run,
+          html_url: `https://github.com/acme/app/actions/runs/7/job/${run.id}` })).join("\n"), stderr: "" };
+      }
+      return await command(args, request);
+    });
+  }
+
+  it("updates a branch whose only required check was cancelled, once per head, instead of a pass", async () => {
+    let accepting = true;
+    const f = await fixture(false, false, { merge: "direct", options: { ciRecovery: false },
+      admission: async () => ({ accepting, hostOnly: true, reason: "token-budget-hourly" }) });
+    headCheckRuns(f, [{ id: 1, name: "test", status: "completed", conclusion: "cancelled" }]);
+    const updates = () => f.command.mock.calls.filter(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"));
+    try {
+      await f.reconcile();
+      expect(updates()).toHaveLength(1);
+      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(f.events).toHaveBeenCalledWith("babysitter.wait.kept", expect.objectContaining({ reason: "cancelled-check-retest" }));
+      accepting = false;
+      await f.runtime.inbox.ingest("same-head-feedback", "issue_comment", {
+        repository: { full_name: "acme/app" }, action: "created", issue: { number: 12, pull_request: {} },
+        comment: { id: 701, body: "Any news?", user: { login: "developer" } },
+      });
+      await f.reconcile();
+      expect(updates()).toHaveLength(1);
+    } finally { await f.runtime.inbox.close(); }
+  }, 30_000);
+
+  it("does not retest a cancelled check from an App that branch protection does not require", async () => {
+    const f = await fixture(false, false, { merge: "direct", options: { ciRecovery: false },
+      admission: async () => ({ accepting: false, hostOnly: true, reason: "token-budget-hourly" }) });
+    headCheckRuns(f, [
+      { id: 1, name: "test", status: "completed", conclusion: "failure" },
+      { id: 2, name: "test", status: "completed", conclusion: "cancelled", app: { slug: "other-app", id: 42 } },
+    ], {
+      "repos/acme/app/rules/branches/main": { type: "required_status_checks", parameters: { required_status_checks: [{ context: "test", integration_id: 15368 }] } },
+    });
+    try {
+      await f.reconcile();
+      expect(f.command.mock.calls.some(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"))).toBe(false);
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it.each([false, true])("retests a failure on an old base alongside queued checks (already deferred: %s)", async alreadyDeferred => {
+    const f = await fixture(false, false, { merge: "direct", options: { ciRecovery: false } });
+    const testedBase = "d".repeat(40);
+    const comparison = { ahead_by: alreadyDeferred ? 0 : 1, behind_by: 0 };
+    headCheckRuns(f, [
+      { id: 1, name: "test", status: "queued" },
+      { id: 2, name: "fast checks", status: "completed", conclusion: "failure" },
+      { id: 3, name: "package tests", status: "queued" },
+    ], {
+      "repos/acme/app/actions/runs/7": { id: 7, event: "pull_request", head_sha: "a".repeat(40), created_at: new Date().toISOString(), pull_requests: [{ number: 12, base: { ref: "main", sha: testedBase } }] },
+      [`repos/acme/app/compare/${testedBase}...main`]: comparison,
+    });
+    const updates = () => f.command.mock.calls.filter(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"));
+    try {
+      if (alreadyDeferred) {
+        await f.reconcile();
+        expect(updates()).toHaveLength(0);
+        expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.defer).toBe("checks");
+        await f.runtime.inbox.setMeta("idle-wait-sweep-next", Date.now() + 10 * 60_000);
+        comparison.ahead_by = 1;
+        await f.runtime.inbox.ingest("base-fixed", "push", {
+          repository: { full_name: "acme/app" }, ref: "refs/heads/main", after: "c".repeat(40),
+        });
+        f.events.mockClear();
+      }
+      await f.reconcile();
+      expect(updates()).toHaveLength(1);
+      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(f.events).toHaveBeenCalledWith("babysitter.wait.kept", expect.objectContaining({ reason: "retest-on-current-base" }));
+      expect(f.events).not.toHaveBeenCalledWith("babysitter.wait.kept", expect.objectContaining({ reason: "deferred:running checks" }));
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  describe("a failure on the Babysitter's own repair push", () => {
+    const testedBase = "d".repeat(40);
+    const ownRepairFixture = async (runs: Parameters<typeof headCheckRuns>[1], baseAhead = 1, ciRecovery = false) => {
+      const f = await fixture(false, false, { merge: "direct", options: { ciRecovery } });
+      headCheckRuns(f, runs, {
+        "repos/acme/app/actions/runs/7": { id: 7, event: "pull_request", head_sha: "a".repeat(40), status: "in_progress", run_attempt: 1, run_started_at: new Date().toISOString(), created_at: new Date().toISOString(), pull_requests: [{ number: 12, base: { ref: "main", sha: testedBase } }] },
+        [`repos/acme/app/compare/${testedBase}...main`]: { ahead_by: baseAhead, behind_by: 0 },
+      });
+      await f.runtime.inbox.seed("acme/app", f.pr());
+      const [claim] = await f.runtime.inbox.claim(1);
+      await f.runtime.inbox.registerProspectivePush(claim!, f.pr().head.sha, { parent: "e".repeat(40), hostOnly: true });
+      await f.runtime.inbox.release(claim!);
+      const startCheckout = vi.fn(() => { throw new DOMException("Stop before starting the worker", "AbortError"); });
+      f.onCheckout(startCheckout);
+      return { ...f, startCheckout };
+    };
+    const updates = (f: Awaited<ReturnType<typeof fixture>>) => f.command.mock.calls.filter(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"));
+
+    it("repairs it at once instead of a retest on the newer base", async () => {
+      const f = await ownRepairFixture([{ id: 1, name: "test", status: "completed", conclusion: "failure" }]);
+      try {
+        await f.reconcile();
+        expect(updates(f)).toHaveLength(0);
+        expect(f.events).not.toHaveBeenCalledWith("babysitter.branch.retest", expect.anything());
+        expect(f.startCheckout).toHaveBeenCalledOnce();
+      } finally { await f.runtime.inbox.close(); }
+    });
+
+    it("repairs it without waiting for the head's queued checks", async () => {
+      const f = await ownRepairFixture([
+        { id: 1, name: "test", status: "completed", conclusion: "failure" },
+        { id: 2, name: "package tests", status: "queued" },
+      ], 0);
+      try {
+        await f.reconcile();
+        expect(f.events).not.toHaveBeenCalledWith("babysitter.wait.kept", expect.objectContaining({ reason: "deferred:running checks" }));
+        expect(f.startCheckout).toHaveBeenCalledOnce();
+      } finally { await f.runtime.inbox.close(); }
+    });
+
+    it("repairs a failed Actions job before its required aggregate finishes, without a base retest", async () => {
+      const f = await ownRepairFixture([
+        { id: 1, name: "test", status: "queued" },
+        { id: 2, name: "fast checks", status: "completed", conclusion: "failure" },
+        { id: 3, name: "package tests", status: "queued" },
+      ]);
+      try {
+        await f.reconcile();
+        expect(updates(f)).toHaveLength(0);
+        expect(f.startCheckout).toHaveBeenCalledOnce();
+      } finally { await f.runtime.inbox.close(); }
+    });
+
+    it("wakes a deferred pass for a failed job while the aggregate and sibling are queued", async () => {
+      const job = { id: 2, name: "fast checks", status: "queued", conclusion: "" };
+      const f = await ownRepairFixture([
+        { id: 1, name: "test", status: "queued" }, job, { id: 3, name: "package tests", status: "queued" },
+      ]);
+      try {
+        await f.reconcile();
+        expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.defer).toBe("checks");
+        Object.assign(job, { status: "completed", conclusion: "failure" });
+        await f.runtime.inbox.ingest("fast-checks-failed", "check_run", {
+          repository: { full_name: "acme/app" }, action: "completed",
+          check_run: { ...job, completed_at: new Date().toISOString(), head_sha: f.pr().head.sha, pull_requests: [{ number: 12 }], app: { slug: "github-actions", id: 15368 }, html_url: "https://github.com/acme/app/actions/runs/7/job/2" },
+        });
+        await f.reconcile();
+        expect(updates(f)).toHaveLength(0);
+        expect(f.startCheckout).toHaveBeenCalledOnce();
+      } finally { await f.runtime.inbox.close(); }
+    });
+
+    it("repairs a required failure even with automatic CI recovery enabled", async () => {
+      const f = await ownRepairFixture([
+        { id: 1, name: "test", status: "completed", conclusion: "failure" },
+        { id: 2, name: "package tests", status: "queued" },
+      ], 0, true);
+      try {
+        await f.reconcile();
+        expect(f.events).not.toHaveBeenCalledWith("babysitter.ci.rerun.waiting", expect.anything());
+        expect(f.startCheckout).toHaveBeenCalledOnce();
+      } finally { await f.runtime.inbox.close(); }
+    });
+
+    it("keeps waiting when the required check is cancelled and a sibling is queued", async () => {
+      const sibling = { id: 2, name: "package tests", status: "queued", conclusion: "" };
+      const f = await ownRepairFixture([
+        { id: 1, name: "test", status: "completed", conclusion: "cancelled" }, sibling,
+      ], 0);
+      try {
+        await f.reconcile();
+        expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.defer).toBe("checks");
+        expect(updates(f)).toHaveLength(0);
+        expect(f.startCheckout).not.toHaveBeenCalled();
+        Object.assign(sibling, { status: "completed", conclusion: "success" });
+        await f.runtime.inbox.ingest("package-tests-finished", "check_run", {
+          repository: { full_name: "acme/app" }, action: "completed",
+          check_run: { ...sibling, completed_at: new Date().toISOString(), head_sha: f.pr().head.sha, pull_requests: [{ number: 12 }], app: { slug: "github-actions", id: 15368 } },
+        });
+        await f.reconcile();
+        expect(updates(f)).toHaveLength(1);
+        expect(f.startCheckout).not.toHaveBeenCalled();
+      } finally { await f.runtime.inbox.close(); }
+    });
+
+    it("does not start early when the failed job also fails on the live base", async () => {
+      const f = await ownRepairFixture([
+        { id: 1, name: "test", status: "queued" },
+        { id: 2, name: "fast checks", status: "completed", conclusion: "failure" },
+      ], 0);
+      const command = f.command.getMockImplementation()!;
+      f.command.mockImplementation(async (args, request) => {
+        const path = args.find(arg => arg.startsWith("repos/")) ?? "";
+        if (path.includes(`/commits/${f.pr().base.sha}/check-runs`)) return { stdout: JSON.stringify({
+          id: 4, name: "fast checks", status: "completed", conclusion: "failure",
+          app: { slug: "github-actions", id: 15368 }, html_url: "https://github.com/acme/app/actions/runs/8/job/4",
+        }), stderr: "" };
+        if (/\/actions\/jobs\/[24]\/logs$/.test(path)) return { stdout: failedLog([" FAIL  test/a.test.ts > adds"]), stderr: "" };
+        return command(args, request);
+      });
+      try {
+        await f.reconcile();
+        expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.defer).toBe("checks");
+        expect(updates(f)).toHaveLength(0);
+        expect(f.startCheckout).not.toHaveBeenCalled();
+      } finally { await f.runtime.inbox.close(); }
+    });
   });
 
   describe("merge.foldStacks", () => {

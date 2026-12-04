@@ -999,9 +999,7 @@ describe("migrateOnStart with Cloudflare D1 over HTTP", () => {
     const nitro = { options: { dev: false, plugins: [] as string[], preset: "node-server" }, hooks: { hook: () => {} } }
     await (plugin.nitro as { setup: (nitro: unknown) => void }).setup(nitro)
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ command: "build", nitro: nitro.options, plugins: [], root })
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const id = (plugin.resolveId as { handler: (id: string) => string | undefined }).handler("#vitehub/database/migrations")
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const shipped = JSON.parse((await (plugin.load as { handler: (id: string) => Promise<string> | undefined }).handler(id!))!.replace(/^export default /, ""))
     expect(shipped.databases.default.d1).toMatchObject({ files: [{ name: "0000_init.sql", tag: init.tag }, { name: "0001_seed.sql", tag: seed.tag }] })
     expect(nitro.options.plugins).toEqual([normalizePath(join(root, ".vitehub/nitro/database/migrate-on-start.mjs"))])
@@ -1272,9 +1270,7 @@ describe("ensureMigrations", () => {
     const load = async (config: Record<string, unknown>) => {
       const plugin = hubDatabaseVite({ migrateOnStart: { allowDataLoss: true } })
       await (plugin.configResolved as (config: unknown) => Promise<void>)({ plugins: [], root, ...config })
-      // SAFETY: These are Vite hook handlers returned by hubDatabase.
       const id = (plugin.resolveId as { handler: (id: string) => string | undefined }).handler("#vitehub/database/migrations")
-      // SAFETY: These are Vite hook handlers returned by hubDatabase.
       const code = await (plugin.load as { handler: (id: string) => Promise<string> | undefined }).handler(id!)
       return JSON.parse(code!.replace(/^export default /, ""))
     }

@@ -16,7 +16,7 @@ export interface ForgeEnvField {
 
 /** Server Env fields of each Forge. */
 export type ForgeEnv = {
-  github: Record<"appId" | "baseUrl" | "installationId" | "appOwner" | "appInstallations" | "privateKey" | "privateKeyPath" | "token" | "webhookSecret", ForgeEnvField>
+  github: Record<"appId" | "baseUrl" | "clientId" | "clientSecret" | "installationId" | "appOwner" | "appInstallations" | "privateKey" | "privateKeyPath" | "token" | "webhookSecret", ForgeEnvField>
   gitlab: Record<"baseUrl" | "token" | "webhookSecret", ForgeEnvField>
   forgejo: Record<"baseUrl" | "token" | "webhookSecret", ForgeEnvField>
   gitea: Record<"baseUrl" | "token" | "webhookSecret", ForgeEnvField>
@@ -32,6 +32,8 @@ export const forgeEnv: ForgeEnv = {
   github: {
     appId: { names: ["VITEHUB_GITHUB_APP_ID", "FORGES_GITHUB_APP_ID"], description: "GitHub App ID that signs in as the GitHub App with the private key." },
     baseUrl: { names: ["VITEHUB_GITHUB_BASE_URL", "FORGES_GITHUB_BASE_URL"], description: "GitHub API URL for GitHub Enterprise Server." },
+    clientId: { names: ["VITEHUB_GITHUB_CLIENT_ID", "FORGES_GITHUB_CLIENT_ID"], description: "Client ID of the GitHub App that signs a person in to act as themselves." },
+    clientSecret: { names: ["VITEHUB_GITHUB_CLIENT_SECRET", "FORGES_GITHUB_CLIENT_SECRET"], secret: true, description: "Client secret of the GitHub App that trades a sign-in code for a user token." },
     installationId: { names: ["VITEHUB_GITHUB_INSTALLATION_ID", "FORGES_GITHUB_INSTALLATION_ID"], description: "GitHub App installation ID for the repositories of one owner." },
     appOwner: { names: ["VITEHUB_GITHUB_APP_OWNER"], description: "Repository owner of the GitHub App installation ID." },
     appInstallations: { names: ["VITEHUB_GITHUB_APP_INSTALLATIONS"], description: "JSON object that maps each repository owner to its GitHub App installation ID." },
