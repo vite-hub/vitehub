@@ -1064,14 +1064,14 @@ describe("agent channels", () => {
     expect(() => pullRequest.read({ context: { get: () => undefined } })).toThrow("requires pull request invocation context")
   })
 
-  it("configures pull request workspaces with portal, root, custom, and disabled policies", async () => {
+  it("configures pull request workspaces with repository, root, custom, and disabled policies", async () => {
     const { github } = await import("../src/channels.ts")
     const pullRequestContext = {
       pullRequest: {
         apiUrl: "https://api.github.test/repos/acme/app/pulls/42",
         head: { ref: "feature", sha: "a".repeat(40) },
         number: 42,
-        source: { mount: "portal", ref: "refs/pull/42/head", repo: "acme/app" },
+        source: { mount: "app", ref: "refs/pull/42/head", repo: "acme/app" },
       },
       repository: { fullName: "acme/app", name: "app", owner: "acme" },
       run: { messageId: "99", origin: "github-pull-request-comment", runId: "github:acme/app#42:comment:99", threadId: "pr-42" },
@@ -1101,15 +1101,14 @@ describe("agent channels", () => {
     if (!contribution) throw new Error("Missing default pull request Workspace source.")
     expect(contribution.sources?.vitehubGitHubPullRequest).toMatchObject({
       materialize: "lazy",
-      mount: { path: "portal" },
+      mount: { path: "app" },
     })
     expect(contribution.sources).not.toHaveProperty("github")
-    for (const workspace of [true, {}] as const) {
-      const rootChannel = github({ pullRequest: { workspace } })
-      const rootWorkspace = rootChannel.capabilities?.find(capability => capability.id === "github-pull-request-workspace")?.workspace
-      if (typeof rootWorkspace !== "function") throw new Error("Missing root pull request Workspace contribution.")
-      await expect(rootWorkspace(context as never)).resolves.toMatchObject({
-        sources: { vitehubGitHubPullRequest: { mount: { path: "" } } },
+    for (const [workspace, path] of [[true, ""], [{}, "app"]] as const) {
+      const channelWorkspace = github({ pullRequest: { workspace } }).capabilities?.find(capability => capability.id === "github-pull-request-workspace")?.workspace
+      if (typeof channelWorkspace !== "function") throw new Error("Missing pull request Workspace contribution.")
+      await expect(channelWorkspace(context as never)).resolves.toMatchObject({
+        sources: { vitehubGitHubPullRequest: { mount: { path } } },
       })
     }
 
@@ -1510,7 +1509,7 @@ describe("agent channels", () => {
     })
     expect(result.input.prompt).toBe([
       "Work on PR #42 in acme/app, specifically this comment https://github.test/acme/app/pull/42#issuecomment-99.",
-      "The repository checkout is mounted at `portal/`; work inside that checkout.",
+      "The repository checkout is mounted at `app/`; work inside that checkout.",
       "Verify the checkout state before making changes.",
       "",
       "Follow the scope of the request. For review-only requests, report findings without making changes.",
@@ -2163,7 +2162,7 @@ describe("agent channels", () => {
           files: [{ filename: "src/app.ts", status: "modified" }],
           head: { ref: "feature", repo: "acme/fork", sha: "head-sha" },
           number: 42,
-          source: { mount: "portal", ref: "refs/pull/42/head", repo: "acme/app" },
+          source: { mount: "app", ref: "refs/pull/42/head", repo: "acme/app" },
         },
       })
       expect(fetcher.mock.calls.map(([url]) => String(url))).not.toContain("https://api.github.test/app/installations/123/access_tokens")
