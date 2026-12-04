@@ -31,7 +31,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     QUEUE_UNSUPPORTED_OPTION: {
       why: ({ options, provider }: { options: string, provider: QueueDriver }) => `The ${provider} queue provider does not support the enqueue option ${options}.`,
       fix: ({ options }: { options: string, provider: QueueDriver }) => options.includes("Seconds`")
-        ? "Rename `delaySeconds` to `delay` and `retentionSeconds` to `retention`, and write the time as a duration: `{ delay: \"60s\" }` in place of `{ delaySeconds: 60 }`. `vitehub migrate` renames them."
+        ? "Rename `delaySeconds` to `delay` and `retentionSeconds` to `retention`, and write the time as a duration: `{ delay: \"60s\" }` in place of `{ delaySeconds: 60 }`."
         : options.includes("`id`")
           ? "Remove `id`. ViteHub generates the message ID. To deduplicate sends, pass `idempotencyKey` on a provider that supports it."
           : options.includes("`transaction`")
@@ -190,7 +190,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_INVALID_DEFINITION: {
       why: ({ reason }: { reason: string }) => reason,
-      fix: "Pass one object with a `handler` function and the options next to it, for example `defineQueue({ handler: async ({ payload }) => { ... }, concurrency: 2 })`. Run `npx @vite-hub/codemods define-forms` to move the former `defineQueue(handler, options)` form.",
+      fix: "Pass one object with a `handler` function and the options next to it, for example `defineQueue({ handler: async ({ payload }) => { ... }, concurrency: 2 })`.",
     },
     QUEUE_INVALID_DRIVER: {
       why: ({ driver }: { driver: string }) => `\`queue.driver\` "${driver}" is not a Queue driver.`,
@@ -222,7 +222,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_RENAMED_PROVIDER_KEY: {
       why: ({ value }: { value: string }) => `\`queue.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so Queue would not use the driver you chose.`,
-      fix: ({ value }: { value: string }) => `Set \`queue: { driver: ${value} }\`, or run \`npx @vite-hub/codemods driver-key\` to rename it in every config file.`,
+      fix: ({ value }: { value: string }) => `Set \`queue: { driver: ${value} }\`.`,
     },
     QUEUE_RETRIES_LIMIT_INVALID: {
       why: ({ where }: { where: string }) => `${where}: The Cloudflare build must read the Queue Definition from a default-exported object literal or a direct call to \`defineQueue\`. Set \`retries.limit\` to a whole number from 0 to 100 in that object. The build cannot read variables, spreads, or computed keys in \`retries\`.`,

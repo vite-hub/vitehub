@@ -5,7 +5,7 @@ import { callArguments, defaultExport, isIdentifier, isNode, isNodeType, moduleS
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
 import { viteHubInventory } from "../inventory.ts"
-import { closestViteHubOptionKey, isViteHubOptionKey, removedViteHubOptions } from "../../removed-options.ts"
+import { closestViteHubOptionKey, isViteHubOptionKey } from "../../option-checks.ts"
 
 // Local helpers.
 
@@ -316,9 +316,6 @@ export const noViteHubPluginInNuxt: DoctorRule = createRule({
 /** Feature keys that owner plugins no longer read from the top level of a Vite config. */
 const topLevelFeatureKeys = ["agent", "auth", "blob", "browser", "database", "kv", "queue", "rateLimit", "sandboxTask", "workflow", "workspace"]
 
-/** Option objects, such as `cloudflare`, that hold a removed nested key. */
-const nestedRemovedParents = new Set(Object.keys(removedViteHubOptions).flatMap(key => key.includes(".") ? [key.slice(0, key.indexOf("."))] : []))
-
 function literalOptionProperties(options: unknown, properties = new Map<string, AstNode>()): Map<string, AstNode> {
   for (const property of objectProperties(options)) {
     if (property.type === "SpreadElement") {
@@ -331,28 +328,16 @@ function literalOptionProperties(options: unknown, properties = new Map<string, 
   return properties
 }
 
-function checkViteHubOptions(ctx: RuleContext, options: unknown, where: string, parent?: string) {
+function checkViteHubOptions(ctx: RuleContext, options: unknown, where: string) {
   for (const [name, property] of literalOptionProperties(options)) {
     const value = unwrap(property.value)
     if ((isIdentifier(value, "undefined") && !resolver(ctx).binding(value)) || (isNodeType(value, "UnaryExpression") && value.operator === "void")) continue
-    if (parent === undefined && nestedRemovedParents.has(name)) {
-      checkViteHubOptions(ctx, property.value, `${where}.${name}`, name)
-      continue
-    }
-    let report: { why: string, fix: string } | undefined
-    const key = parent === undefined ? name : `${parent}.${name}`
-    const removed = Object.hasOwn(removedViteHubOptions, key) ? removedViteHubOptions[key] : undefined
-    if (removed) {
-      report = { why: `${removed.why} The build fails if its final value is not \`undefined\`.`, fix: removed.fix }
-    }
-    else if (parent === undefined && !isViteHubOptionKey(name)) {
-      const suggestion = closestViteHubOptionKey(name)
-      report = {
-        why: `\`${name}\` is not a ViteHub option. The build fails if its final value is not \`undefined\`.`,
-        fix: suggestion ? `Rename \`${name}\` to \`${suggestion}\`.` : `Remove \`${name}\`, or use an option from https://vitehub.dev/docs/reference/config-options.`,
-      }
-    }
-    if (report) ctx.report(diagnostics.VHUB0031({ why: `In ${where}: ${report.why}`, fix: report.fix }), { range: ctx.range(property) })
+    if (isViteHubOptionKey(name)) continue
+    const suggestion = closestViteHubOptionKey(name)
+    ctx.report(diagnostics.VHUB0031({
+      why: `In ${where}: \`${name}\` is not a ViteHub option. The build fails if its final value is not \`undefined\`.`,
+      fix: suggestion ? `Rename \`${name}\` to \`${suggestion}\`.` : `Remove \`${name}\`, or use an option from https://vitehub.dev/docs/reference/config-options.`,
+    }), { range: ctx.range(property) })
   }
 }
 
@@ -398,7 +383,7 @@ export const validViteHubOptions: DoctorRule = createRule({
       if (!property) continue
       ctx.report(diagnostics.VHUB0031({
         why: `Vite does not read a top-level \`${name}\` key. Only \`vitehub()\` reads feature options, so this value does nothing.`,
-        fix: `Move it into \`vitehub({ ${name} })\`, or pass it to the feature's own plugin, such as \`${name === "env" ? "hubEnv" : "hubKV"}(options)\`. \`npx @vite-hub/codemods vitehub-options\` moves it.`,
+        fix: `Move it into \`vitehub({ ${name} })\`, or pass it to the feature's own plugin, such as \`${name === "env" ? "hubEnv" : "hubKV"}(options)\`.`,
       }), { range: ctx.range(property) })
     }
     const r = resolver(ctx)
@@ -488,15 +473,15 @@ const removedPaths = new Map([
   ["vite-hub/content/presets/cms", { replacement: "vite-hub/cms", note: "The CMS has its own package." }],
   ["@vite-hub/content/presets/cms", { replacement: "@vite-hub/cms", note: "The CMS has its own package." }],
   ["vite-hub/schedule/runtime/driver", { replacement: "`startSchedule()` from `vite-hub/schedule`, with a Definition without `cron` in `server/schedules/`", note: "Runtime Schedules are started with `startSchedule()`." }],
-  ["vite-hub/database/drizzle", { replacement: "vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root. `vitehub migrate` rewrites the import." }],
-  ["@vite-hub/database/drizzle", { replacement: "@vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root. `vitehub migrate` rewrites the import." }],
-  ["vite-hub/email/server", { replacement: "vite-hub/email", note: "`email` moved to the Email root. `vitehub migrate` rewrites the import." }],
-  ["@vite-hub/email/server", { replacement: "@vite-hub/email", note: "`email` moved to the Email root. `vitehub migrate` rewrites the import." }],
-  ["#vitehub/env/server", { replacement: "vite-hub/env", note: "`useServerEnv()` and the other Server Env helpers moved to the Env root. `vitehub migrate` rewrites the import." }],
+  ["vite-hub/database/drizzle", { replacement: "vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root." }],
+  ["@vite-hub/database/drizzle", { replacement: "@vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root." }],
+  ["vite-hub/email/server", { replacement: "vite-hub/email", note: "`email` moved to the Email root." }],
+  ["@vite-hub/email/server", { replacement: "@vite-hub/email", note: "`email` moved to the Email root." }],
+  ["#vitehub/env/server", { replacement: "vite-hub/env", note: "`useServerEnv()` and the other Server Env helpers moved to the Env root." }],
   ...oneEntryPerConcept(),
 ])
 
-/** Subpaths that moved into the root of their primitive, or into `env/bridge`. `npx @vite-hub/codemods one-entry-imports` moves them. */
+/** Subpaths that moved into the root of their primitive, or into `env/bridge`. */
 function oneEntryPerConcept(): [string, { replacement: string, note: string }][] {
   const moves: [string, string][] = [
     ...["file", "files", "github", "glob", "markdown"].map((name): [string, string] => [`source/${name}`, "source"]),
@@ -509,7 +494,7 @@ function oneEntryPerConcept(): [string, { replacement: string, note: string }][]
     ["browser/actions", "browser"],
     ["connections/http", "connections"],
   ]
-  const note = "Each concept has one entry. Run `npx @vite-hub/codemods one-entry-imports` to move the imports."
+  const note = "Each concept has one entry."
   return [
     ...moves.flatMap(([from, to]): [string, { replacement: string, note: string }][] => [
       [`vite-hub/${from}`, { replacement: `vite-hub/${to}`, note }],

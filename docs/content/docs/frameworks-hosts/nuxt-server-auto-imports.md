@@ -48,8 +48,8 @@ npx @vite-hub/codemods nuxt-server-imports [dir] [--dry-run]
 
 It adds the import of each helper that a server file uses without one. It
 leaves names that your app gives itself, such as `db` from
-`server/utils/db.ts`. `vitehub migrate` runs it too. See
-[Upgrade ViteHub](/docs/codemods/upgrade-vitehub#nuxt-server-imports).
+`server/utils/db.ts`. See
+[Nuxt server imports](/docs/codemods/nuxt-modules#nuxt-server-imports).
 
 ## Turn server auto-imports on
 

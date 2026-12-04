@@ -387,12 +387,12 @@ describe("ViteHub Nuxt integration", () => {
   it.each([
     ["the vitehub key", { vitehub: { preset: "cloudflare" } }, {}],
     ["inline options", {}, { preset: "cloudflare" }],
-  ])("fails on the renamed preset option in %s", async (_, config, inline) => {
+  ])("fails on the unknown preset option in %s", async (_, config, inline) => {
     const application = createNuxt(false)
     Object.assign(application.nuxt.options, config)
     await expect(viteHubNuxtModule(inline as Parameters<typeof viteHubNuxtModule>[0], application.nuxt)).rejects.toMatchObject({
-      code: "VITE_HUB_B0024",
-      message: expect.stringContaining("`preset` in the `vitehub` options of nuxt.config.ts is no longer a ViteHub option."),
+      code: "VITE_HUB_UNKNOWN_OPTION",
+      message: expect.stringContaining("`preset` in the `vitehub` options of nuxt.config.ts is not a ViteHub option."),
     })
     expect(mocks.vitehub).not.toHaveBeenCalled()
   })

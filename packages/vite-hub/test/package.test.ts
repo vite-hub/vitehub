@@ -219,7 +219,7 @@ function ownerOnlyReason(packageName: string, subpath: string): string | undefin
 
   if (subpath === "./package.json") return "package metadata";
   if (specifier === "@vite-hub/channels/adapters") return "subset composed into the Agent adapter facade";
-  if (packageName === "@vite-hub/cli" || packageName === "@vite-hub/codemods") return "framework tooling";
+  if (packageName === "@vite-hub/cli") return "framework tooling";
   if (/^(?:cli|nitro|nuxt|test|tsconfig|virtual|vite|task\/vite)(?:\/|$)/.test(path))
     return "integration or test tooling";
   if (/(?:^|\/)_?internal(?:\/|$)/.test(path)) return "internal implementation";

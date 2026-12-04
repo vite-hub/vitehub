@@ -989,19 +989,12 @@ Plugins that add Database tables, such as `hubDatabase()`, can stay in `vite.plu
 
 **Use ViteHub options that take effect.** Rule `vitehub/valid-vitehub-options`.
 
-The `vitehub()` options in `vite.config.ts`, or the `vitehub` key and inline `vite-hub/nuxt` options in `nuxt.config.ts`, have a value that ViteHub ignores or later rejects:
+The `vitehub()` options in `vite.config.ts`, or the `vitehub` key and inline `vite-hub/nuxt` options in `nuxt.config.ts`, have a key that ViteHub does not read:
 
-- `preset` was renamed to `host`.
-- `sandbox` was renamed to `sandboxTask`.
-- `devtools` was removed with the browser DevTools.
-- `observability.logs` moved to the top-level `logs` key.
-- `contentImportBase` was removed.
-
-A build that sets `preset`, `sandbox`, `devtools`, `observability.logs`, or `contentImportBase` fails with `VITE_HUB_B0024`, and the message names the fix. Without it, a renamed `preset` would build for the host ViteHub detects, which is Node when it finds none.
 - A top-level key is not a ViteHub option, such as `rate-limit` or `kvv`. The build fails with `VITE_HUB_UNKNOWN_OPTION`, and the fix names the closest option, such as `rateLimit` or `kv`. Without it, the feature would stay off with no message.
 - In Vite, a top-level `env` key, or a top-level feature key such as `kv` or `blob`, does nothing. Only `vitehub()` reads feature options.
 
-The [`vitehub-options` codemod](/docs/codemods/upgrade-vitehub#vitehub-options) moves `logs`, Env declarations, and top-level feature keys, and removes `contentImportBase`.
+Move such a key into `vitehub()`, or remove it.
 
 ```ts [vite.config.ts] fails=TS2769
 import { defineConfig } from 'vite'
@@ -1070,9 +1063,9 @@ Code uses a ViteHub API that a release removed or renamed:
 | `vite-hub/sandbox-task`, `@vite-hub/sandbox-task` | `vite-hub/sandbox/task`, `@vite-hub/sandbox/task` |
 | `vite-hub/content/presets/cms`, `@vite-hub/content/presets/cms` | `vite-hub/cms`, `@vite-hub/cms` |
 | `vite-hub/schedule/runtime/driver` | `defineSchedule()` in `server/schedules/` |
-| `vite-hub/database/drizzle`, `@vite-hub/database/drizzle` | `vite-hub/database`, `@vite-hub/database`. Run `vitehub migrate`. |
-| `vite-hub/email/server`, `@vite-hub/email/server` | `vite-hub/email`, `@vite-hub/email`. Run `vitehub migrate`. |
-| `#vitehub/env/server` | `vite-hub/env`. Run `vitehub migrate`. |
+| `vite-hub/database/drizzle`, `@vite-hub/database/drizzle` | `vite-hub/database`, `@vite-hub/database`. |
+| `vite-hub/email/server`, `@vite-hub/email/server` | `vite-hub/email`, `@vite-hub/email`. |
+| `#vitehub/env/server` | `vite-hub/env`. |
 | `cost()` from `vite-hub/agent/capabilities` | `usage()` |
 | `gmail({ mode })` | `gmail({ operations })` |
 | `documents({ route })` | `documents({ url })` |

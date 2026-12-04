@@ -16,7 +16,7 @@ export interface RunMigrationOptions {
   cwd?: string
   /** Plan the edits and write nothing. */
   dryRun?: boolean
-  /** The codemods to detect and run, in order. Defaults to every codemod. `vitehub migrate` passes `upgradeCodemods`. */
+  /** The codemods to detect and run, in order. Defaults to every codemod. */
   codemods?: readonly Codemod[]
   /** On a Nuxt version before 4.7, set `nuxt` to `npm:nuxt-nightly@5x` in package.json instead of stopping. */
   nuxtNightly?: boolean
