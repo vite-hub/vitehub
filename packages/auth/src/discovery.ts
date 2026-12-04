@@ -53,9 +53,22 @@ export function discoverAuthDefinitions(rootDir: string, options: { serverDirs?:
   return layerDefinitions
 }
 
-/** Finds the app's Auth client options, `auth.client.ts`, in the Vite root, which is `app/` in a Nuxt app. */
-export function discoverAuthClient(appDir: string): string | undefined {
-  return authDefinitionExtensions.map(extension => resolve(appDir, `auth.client${extension}`)).find(file => existsSync(file))
+/** The Auth Definitions of Nuxt layers. The first server directory is the application. */
+export function discoverLayerAuthDefinitions(serverDirs: readonly string[] = []): DiscoveredAuthDefinition[] {
+  return existingDefinitions(serverDirs.slice(1).flatMap(serverAuthCandidates))
+}
+
+/**
+ * Finds the Auth client options, `auth.client.ts`, in the Vite root, which is `app/` in a Nuxt app. Without an
+ * application file, one Nuxt layer can supply its `app/auth.client.ts`. A layer file that Auth would not load fails
+ * discovery.
+ */
+export function discoverAuthClient(appDir: string, options: { layerAppDirs?: readonly string[] } = {}): string | undefined {
+  const clientIn = (directory: string) => authDefinitionExtensions.map(extension => resolve(directory, `auth.client${extension}`)).find(file => existsSync(file))
+  const app = clientIn(appDir)
+  const layers = [...new Set((options.layerAppDirs ?? []).flatMap(directory => clientIn(directory) ?? []))].filter(file => file !== app)
+  if (layers.length > (app ? 0 : 1)) throw authErrorDiagnostics.AUTH_LAYER_CLIENT_IGNORED({ files: layers, ...(app ? { app } : {}) })
+  return app ?? layers[0]
 }
 
 export function discoverAuthDefinition(rootDir: string, options: { serverDirs?: string[] } = {}): DiscoveredAuthDefinition | undefined {

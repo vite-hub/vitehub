@@ -53,10 +53,11 @@ export function renderContributionRelationsImport(file: string, contribution: Re
 
 /**
  * Renders the merged relations of a Database: contributed relations first, then the Definition sources in layer order,
- * so the application wins a relation field.
+ * so the application wins a relation field. `contributedSchemas` are the variables of the contributed tables.
  */
-export function renderMergedRelations(database: string, schemaExpression: string, contributionVariables: readonly string[], sourceExpressions: readonly string[]) {
-  return `mergeDatabaseRelations(${JSON.stringify(database)}, ${schemaExpression}, [${[...contributionVariables, ...sourceExpressions.map(source => `${source}.relations`)].join(", ")}])`
+export function renderMergedRelations(database: string, schemaExpression: string, contributionVariables: readonly string[], sourceExpressions: readonly string[], contributedSchemas: readonly string[] = []) {
+  const parts = [...contributionVariables, ...sourceExpressions.map(source => `${source}.relations`)].join(", ")
+  return `mergeDatabaseRelations(${JSON.stringify(database)}, ${schemaExpression}, [${parts}]${contributedSchemas.length ? `, [${contributedSchemas.join(", ")}]` : ""})`
 }
 
 /** Variables of the schema sources of a Definition. One source keeps the `single` name. */
@@ -102,7 +103,7 @@ function renderGeneratedDrizzleSchema(file: string, definition: DiscoveredDataba
     ...layered ? [`const definitionSchema = { ${sourceVariables.map(variable => `...${variable}.schema`).join(", ")} }`] : [],
     ...createTableExports(parts),
     `export const schema = ${parts.length > 1 ? `{ ${parts.map(part => `...${part.expression}`).join(", ")} }` : parts[0]!.expression}`,
-    `export const relations = ${renderMergedRelations(definition.name, "schema", relationContributions.map(({ variable }) => variable), sourceVariables)}`,
+    `export const relations = ${renderMergedRelations(definition.name, "schema", relationContributions.map(({ variable }) => variable), sourceVariables, contributions.map((_, index) => `contributedSchema_${index}`))}`,
     "export default schema",
     "",
   ].join("\n")

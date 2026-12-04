@@ -10,7 +10,7 @@ icon: i-lucide-sliders-horizontal
 
 The Auth Definition is the `defineAuth()` file: `server/auth.ts` or `server.auth.ts`, also as `.mts`, `.cts`, `.js`, `.mjs`, or `.cjs`. Two Definitions fail the build.
 
-In Nuxt, a layer can supply `server/auth.ts`, and the app's own Definition replaces it. Definitions in two layers fail the build until the app defines one.
+In Nuxt, a layer can supply `server/auth.ts`, and the app's own Definition replaces it. Definitions in two layers fail the build until the app defines one. With `authDatabase()`, the app's Definition must keep the plugins and the `additionalFields` of the layer Definition it replaces. Otherwise the build and `vitehub database generate` fail with `AUTH_LAYER_DEFINITION_REPLACED` and list the tables and columns that the next migration would drop.
 
 ```ts [server/auth.ts]
 import { defineAuth } from 'vite-hub/auth'
@@ -421,14 +421,14 @@ CREATE TABLE "session" (
 	"user_id" uuid NOT NULL,
 ```
 
-For your own tables, build the same tables with `createAuthPostgresSchema()` and reference them:
+For a foreign key from your own table, use a `uuid` column and reference the generated `authPostgresSchema` table:
 
 ```ts [server/databases/default.ts]
 import { pgTable, serial, uuid } from 'drizzle-orm/pg-core'
-import { createAuthPostgresSchema } from 'vite-hub/auth/schema'
+import { authPostgresSchema } from 'vite-hub/auth/schema'
 import { defineDatabase } from 'vite-hub/database'
 
-const { user } = createAuthPostgresSchema({ generateId: 'uuid' })
+const { user } = authPostgresSchema
 
 export const order = pgTable('order', {
   id: serial('id').primaryKey(),
@@ -511,11 +511,12 @@ export default defineHandler(async (event) => {
 })
 ```
 
-`authSqliteSchema` and `authPostgresSchema` from `vite-hub/auth/schema` have only the core tables. Use them for foreign keys to `user` or `organization`, not to read your fields.
+`authSqliteSchema` and `authPostgresSchema` from `vite-hub/auth/schema` are the same tables, with the same columns. Use them where you build your own tables and relations.
 
 - Write `additionalFields` inline, with a literal `type` and literal `required`, `unique`, `index`, and `bigint`. A list of values, such as `['en', 'es']`, is a text column. Otherwise Auth fails with `AUTH_C0055`. On a new table, `required: true` makes the column `NOT NULL`. On an existing SQLite table, the generated types keep the snapshot's nullability and defaults, and a new required field without a default stays nullable so old rows still work.
-- Auth adds the tables of these plugins when `server/auth.ts` imports and calls them: `admin()`, `twoFactor()`, `username()`, `anonymous()`, `phoneNumber()`, and `lastLoginMethod()` from `better-auth/plugins`, `apiKey()` from `@better-auth/api-key`, and `stripe()` from `@better-auth/stripe`. Auth also finds them in the exports that `server/auth.ts` imports with a relative path, such as `authPlugins()` from `../src/server/auth-plugins.ts`, and in the code those exports use. Import each plugin by name, such as `import { admin } from "better-auth/plugins"`, or as a namespace from its package. Auth does not read a default import of a plugin, a namespace that a local file re-exports, aliases such as `~/`, or the code of other packages.
+- Auth adds the tables of these plugins when `server/auth.ts` imports and calls them: `admin()`, `twoFactor()`, `username()`, `anonymous()`, `phoneNumber()`, and `lastLoginMethod()` from `better-auth/plugins`, `apiKey()` from `@better-auth/api-key`, and `stripe()` from `@better-auth/stripe`. Auth also finds them in the exports that `server/auth.ts` imports with a relative path, such as `authPlugins()` from `../src/server/auth-plugins.ts`, or through a `#layers/<name>/` alias that Nuxt provides, and in the code those exports use. Import each plugin by name, such as `import { admin } from "better-auth/plugins"`, or as a namespace from its package. Auth does not read a default import of a plugin, a namespace that a local file re-exports, other aliases such as `~/`, or the code of other packages.
 - `genericOAuth()` adds no tables, so it works without a change.
+- A plugin that you write in these files can set `schema`. Declare each field that it adds to a table of `authDatabase()`, such as `user`, in `additionalFields` too. Otherwise the build fails with `AUTH_PLUGIN_FIELD_NOT_IN_SCHEMA` and names the plugin and the field.
 - For other plugins, add their tables to the Database Definition. When the options need a table or a column that the Database does not have, the adapter fails with `AUTH_C0056` and names it, before it opens the Database.
 
 ### Move your own Better Auth tables to `authDatabase()`
@@ -540,6 +541,39 @@ Then run `vitehub database generate`. On SQLite, libSQL, and Cloudflare D1, Auth
 The tables of `authSqliteSchema` and `authPostgresSchema` are typed, so queries on them and foreign keys to them type-check.
 
 A Postgres app whose Better Auth IDs are `uuid` sets `generateId: 'uuid'` first. See [Use uuid IDs](#use-uuid-ids).
+
+### Relate your tables to the Auth tables
+
+Import the Auth tables from `vite-hub/auth/schema`, and pass them to Drizzle's `defineRelationsPart()` with your own tables. With `authDatabase()`, the import gives the tables that Auth adds to the Database, with the columns of your plugins and `additionalFields`. A Nuxt layer writes the same code in its own Database Definition.
+
+```ts [server/databases/default.ts]
+import { defineRelationsPart } from 'drizzle-orm'
+import { pgTable, serial, text } from 'drizzle-orm/pg-core'
+import { authPostgresSchema } from 'vite-hub/auth/schema'
+import { defineDatabase } from 'vite-hub/database'
+
+const { user } = authPostgresSchema
+
+export const order = pgTable('order', {
+  id: serial('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+})
+
+export default defineDatabase({
+  dialect: 'postgresql',
+  schema: { order },
+  relations: defineRelationsPart({ user, order }, r => ({
+    order: { user: r.one.user({ from: r.order.userId, to: r.user.id }) },
+    user: { orders: r.many.order() },
+  })),
+})
+```
+
+```ts [server/api/orders.get.ts] fragment
+const orders = await useDatabase('default').db.query.order.findMany({ with: { user: true } })
+```
+
+Each order has its `user`, with the plugin and additional columns such as `role` and `language`. If Postgres Auth uses [uuid IDs](#use-uuid-ids), use `uuid` instead of `text` for `user_id`. Use `authSqliteSchema` for SQLite, libSQL, and Cloudflare D1. Keep the Auth tables out of `schema`: Auth adds them. A relation that holds another object for an Auth table, such as a table that you build with `createAuthPostgresSchema()`, fails with `DATABASE_INVALID_RELATIONS`.
 
 Better Auth's own adapters still work. To use another database, return one from the Definition callback.
 

@@ -109,6 +109,7 @@ const deliverySchema = v.looseObject({
   ...evidenceSchema.entries,
   repository: v.optional(v.object({ full_name: v.string() })), action: v.optional(v.string()), sender: actor,
   pull_request: v.optional(pullRequestSchema),
+  changes: v.optional(v.object({ title: v.optional(v.unknown()), body: v.optional(v.unknown()) })),
   issue: v.optional(v.object({ number: v.pipe(v.number(), v.integer(), v.minValue(1)), pull_request: v.optional(v.unknown()) })),
   comment: v.optional(evidenceSchema), review: v.optional(evidenceSchema), thread: v.optional(threadSchema),
   check_run: v.optional(evidenceSchema), check_suite: v.optional(evidenceSchema), workflow_run: v.optional(evidenceSchema),
@@ -117,6 +118,7 @@ const deliverySchema = v.looseObject({
 export interface GitHubDelivery extends GitHubEvidence {
   repository?: { full_name: string }; action?: string; sender?: GitHubActor | null
   pull_request?: GitHubPullRequestRecord; issue?: { number: number; pull_request?: unknown }
+  changes?: { title?: unknown; body?: unknown }
   comment?: GitHubEvidence; review?: GitHubEvidence; thread?: GitHubReviewThread
   check_run?: GitHubEvidence; check_suite?: GitHubEvidence; workflow_run?: GitHubEvidence; ref?: string; after?: string
 }
