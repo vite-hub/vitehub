@@ -159,7 +159,7 @@ export default defineConfig({
 })
 ```
 
-Keep `nitro.config.ts` and its options as they are. The rest of the tutorials work the same.
+Keep `nitro.config.ts`. ViteHub sets the Nitro preset for builds, so if your Nitro config selects a preset, set the matching `host` in `vitehub()`. For example, for an existing Cloudflare app with `preset: "cloudflare-module"`, use `plugins: [vitehub({ host: "cloudflare" }), nitro()]`. Without the matching host, a local build can target Node instead. See the [host guides](/docs/frameworks-hosts) for host options.
 
 ## Check that it works
 
