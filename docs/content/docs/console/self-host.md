@@ -221,7 +221,7 @@ The pod runs as the `node` user, which has id `1000`. `fsGroup` lets it write to
    VITEHUB_CONSOLE_KEY_CONSOLE_3F9A12BC=<public key>
    ```
 
-2. Set that variable on the app's server. Set [`console.url` in your app config](/docs/console/get-started#self-host-the-console) to your Console's HTTPS origin. This enables the app's Console endpoint and directs its links and CLI commands to your Console.
+2. Set that variable on the app's server. Set [`console.url` in your app config](/docs/console/get-started#self-host-the-console) to your Console's HTTPS origin. This enables the app's Console endpoint and directs its links and CLI commands to your Console. If the build does not set `console.url`, such as a published Docker image, set `VITEHUB_CONSOLE_URL` on the app's server instead.
 3. If the app runs on Node, set `publicUrl` in its ViteHub config to the app's own origin, without a path. If the build does not set `publicUrl`, you can set `VITEHUB_PUBLIC_URL` on the app's host instead. Keep an existing setting if it already matches the origin you link.
 4. Deploy the app, then select **Check connection** in the Console.
 

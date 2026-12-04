@@ -163,4 +163,6 @@ export default defineConfig({
 
 The value must be an `https://` origin without a path. `http://localhost` is allowed for a Console on your computer. The build fails with [`VITE_HUB_B0004`](/docs/development/diagnostics/vite_hub_b0004) for other values.
 
+When the build sets no `console.url`, the server reads the `VITEHUB_CONSOLE_URL` variable when it runs, so one build, such as a Docker image, can link to any Console. It takes the same values; a value that is not one fails with `RUNTIME_CONSOLE_URL_INVALID`. A `console.url` in the build wins.
+
 If the app uses an origin list in its Content Security Policy, [allow the new Console origin in `script-src`](/docs/console/site-access#content-security-policy).

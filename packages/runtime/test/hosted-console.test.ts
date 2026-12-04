@@ -41,6 +41,30 @@ describe("hosted Console links", () => {
     expect(configuredConsoleOrigin()).toBe("https://console.vitehub.dev")
   })
 
+  it("reads VITEHUB_CONSOLE_URL on the server when the build sets no console.url", () => {
+    vi.stubEnv("VITEHUB_CONSOLE_URL", "https://console.example.com/")
+    try {
+      expect(configuredConsoleOrigin()).toBe("https://console.example.com")
+      expect(new URL(hostedConsoleUrl("https://app.example.com", "/kv")).origin).toBe("https://console.example.com")
+      vi.stubGlobal("__VITEHUB_CONSOLE_URL__", "https://console.build.example.com")
+      expect(configuredConsoleOrigin()).toBe("https://console.build.example.com")
+    }
+    finally {
+      vi.unstubAllGlobals()
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it.each(["http://console.example.com", "https://console.example.com/console", "https://user@console.example.com", "console.example.com"])("refuses VITEHUB_CONSOLE_URL=%s", (value) => {
+    vi.stubEnv("VITEHUB_CONSOLE_URL", value)
+    try {
+      expect(() => configuredConsoleOrigin()).toThrow(expect.objectContaining({ code: "RUNTIME_CONSOLE_URL_INVALID" }))
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it("keeps the query and the fragment of the Console path", () => {
     expect(normalizeConsolePath("/kv?key=a b#value")).toBe("/kv?key=a%20b#value")
     expect(normalizeConsolePath("/agents/~0062/invocations/a%2Fb")).toBe("/agents/~0062/invocations/a%2Fb")
