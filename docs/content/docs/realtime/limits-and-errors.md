@@ -53,7 +53,7 @@ Room errors happen after the WebSocket opens, so the server closes the connectio
 - Document state and awareness state (who is here, and their cursors) are each at most 8 MiB per room.
 - One peer can own at most 1,024 awareness clients.
 - One process keeps at most 128 active rooms, also when Node instances share rooms.
-- When Node instances share rooms, presence catches up within about 45 s instead of at once in two cases: a browser that reconnects can miss the people who were already there, and a browser that moves to another instance can stay hidden from the old instance when that instance's claim message arrives late.
+- When Node instances share rooms, presence can be late in two cases. A browser that reconnects can miss the people who were already there for up to about 15 s. A browser that moves to another instance can stay hidden from the other instances until it reconnects, when the claim message from its old instance arrives late.
 
 ## See refusals and failures in logs
 
