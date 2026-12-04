@@ -190,6 +190,16 @@ describe("nuxthub", () => {
     expect(files.sort()).toEqual(["server/databases/default/index.ts", "server/databases/default/schema.ts"])
   })
 
+  it("leaves kv.keys() unchanged and names kv.list({ prefix }) in a follow-up", async () => {
+    const directory = join(scratch, "keys")
+    await rm(directory, { recursive: true, force: true })
+    await cp(join(fixtures, "nuxthub-atinotes/input"), directory, { recursive: true })
+    const migration = await runMigration({ cwd: directory })
+    expect(migration.steps.map(step => [step.codemod.name, step.error])).toEqual([["nuxthub", undefined]])
+    expect(await readFile(join(directory, "server/api/pages.ts"), "utf8")).toContain("return kv.keys()")
+    expect(migration.steps[0]?.result?.followUps.map(followUp => followUp.message)).toContain("ViteHub KV has no keys method. Rewrite this call as kv.list({ prefix }). It resolves to an [error, { keys }] tuple. See https://vitehub.dev/docs/kv/server-api.")
+  })
+
   it.each(["server/databases/default.ts", "server/databases/default/index.ts"])("preserves an existing default Database at %s", async (definition) => {
     const directory = await app(`existing-${definition.endsWith("index.ts") ? "folder" : "file"}`, {
       "nuxt.config.ts": "export default defineNuxtConfig({ modules: ['@nuxthub/core'], hub: { db: 'sqlite' } })\n",
@@ -382,13 +392,13 @@ describe("nuxthub", () => {
       "  let count = result;",
       "  const [error3] = await store.set('a', value);",
       "  if (error3) throw error3;",
-      "  const [blobError] = await blob.del('x');",
+      "  const [blobError] = await blob.delete('x');",
       "  if (blobError) throw blobError;",
-      "  if (count) await store.del('a');",
+      "  if (count) await store.delete('a');",
       "  store.set('b', 1);",
       "  const keys = (await store.keys()).length;",
       "  await store.getItem('c');",
-      "  const [error4, blobResult] = await blob.del('x');",
+      "  const [error4, blobResult] = await blob.delete('x');",
       "  if (error4) throw error4;",
       "  return blobResult;",
       "})",
@@ -401,7 +411,7 @@ describe("nuxthub", () => {
       [
         [
           9,
-          "store.del() is used inside an expression",
+          "store.delete() is used inside an express",
         ],
         [
           10,
@@ -409,7 +419,7 @@ describe("nuxthub", () => {
         ],
         [
           11,
-          "store.keys() is used inside an expressio",
+          "ViteHub KV has no keys method. Rewrite t",
         ],
         [
           12,
