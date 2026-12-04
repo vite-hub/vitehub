@@ -74,6 +74,31 @@ const command: fc.Arbitrary<Command> = fc.oneof(
   { arbitrary: fc.record({ kind: fc.constant("endpoint"), action: fc.constantFrom("disable", "enable", "replace") }), weight: 1 },
 )
 
+function staleClaimCommands(options: { key: Key, wait: boolean, takeOver: Outcome, late: Outcome }): Command[] {
+  return [
+    { kind: "send", webhook: "slow", key: options.key },
+    { kind: "run", pick: 0 },
+    { kind: "lapse", pick: 0 },
+    ...(options.wait ? [{ kind: "tick", ms: 71_000 } as const] : []),
+    { kind: "run", pick: 0 },
+    { kind: "run", pick: 0 },
+    { kind: "answer", pick: 1, outcome: options.takeOver },
+    { kind: "send", webhook: "slow", key: options.key },
+    { kind: "run", pick: 0 },
+    { kind: "run", pick: 0 },
+    { kind: "answer", pick: 0, outcome: options.late },
+  ]
+}
+
+const staleClaim: fc.Arbitrary<Command[]> = fc.tuple(
+  fc.record({ key, wait: fc.boolean(), takeOver: fc.constantFrom<Outcome>(500, "network", "timeout"), late: fc.constantFrom<Outcome>(200, 500, "network", "timeout") }),
+  fc.array(command, { maxLength: 20 }),
+).map(([options, rest]) => [...staleClaimCommands(options), ...rest])
+const commands = fc.oneof(
+  { arbitrary: fc.array(command, { minLength: 1, maxLength: 40, size: "max" }), weight: 4 },
+  { arbitrary: staleClaim, weight: 1 },
+)
+
 let world: World
 
 function fakeFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
@@ -341,21 +366,10 @@ async function runModel(commands: readonly Command[], failures: number): Promise
   }
 }
 
-const staleHolderMarksNewerRevisionSent: Command[] = [
-  { kind: "send", webhook: "slow", key: "a" },
-  { kind: "run", pick: 0 },
-  { kind: "lapse", pick: 0 },
-  { kind: "tick", ms: 71_000 },
-  { kind: "run", pick: 0 },
-  { kind: "answer", pick: 1, outcome: 500 },
-  { kind: "send", webhook: "slow", key: "a" },
-  { kind: "run", pick: 0 },
-  { kind: "run", pick: 0 },
-  { kind: "answer", pick: 0, outcome: 200 },
-]
+const staleClaimExamples: [Command[], number][] = ([200, 500] as const).map(late => [staleClaimCommands({ key: "a", wait: true, takeOver: 500, late }), 0])
 
 const { numRuns, seed } = propertyRuns()
-const runs = process.env.VITEHUB_PROPERTY_RUNS ? numRuns : 25
+const runs = process.env.VITEHUB_PROPERTY_RUNS ? numRuns : 50
 
 beforeAll(() => {
   vi.stubEnv("WEBHOOK_MODEL_URL", "https://example.com/hooks")
@@ -374,8 +388,8 @@ afterAll(() => {
 
 describe("webhook deliveries against a model", () => {
   it("keeps terminal states, posts the body it marks sent, bounds attempts, and ends every delivery", async () => {
-    await fc.assert(fc.asyncProperty(fc.array(command, { minLength: 1, maxLength: 40, size: "max" }), fc.nat({ max: 5 }), async (commands, failures) => {
-      expect(await runModel(commands, failures)).toEqual([])
-    }), { examples: [[staleHolderMarksNewerRevisionSent, 0]], numRuns: runs, seed })
+    await fc.assert(fc.asyncProperty(commands, fc.nat({ max: 5 }), async (list, failures) => {
+      expect(await runModel(list, failures)).toEqual([])
+    }), { examples: staleClaimExamples, numRuns: runs, seed })
   }, Math.max(60_000, runs * 1_000))
 })
