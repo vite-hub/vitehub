@@ -217,9 +217,16 @@ export function mountViteHubPageAccount(options: ViteHubPageAccountOptions): Vit
   draw()
   wireMenu({ menu, button, pill, beforeOpen: draw, signal })
   if (account && signOut) wireSignOut(account, signOut, signal)
+  let redrawOnClose = false
+  menu.addEventListener("toggle", (event) => {
+    if ((event as ToggleEvent).newState !== "closed" || !redrawOnClose) return
+    redrawOnClose = false
+    draw()
+  }, { signal })
   return {
     update: () => {
-      if (button.getAttribute("aria-expanded") !== "true") draw()
+      if (button.getAttribute("aria-expanded") === "true") redrawOnClose = true
+      else draw()
     },
   }
 }

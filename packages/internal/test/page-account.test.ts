@@ -37,3 +37,27 @@ it("draws a tool that is on as a checked item, and dots the More button while on
   expect(item("measure").querySelectorAll(".end svg")).toHaveLength(1)
   expect(more.hasAttribute("data-on")).toBe(true)
 })
+
+it("draws what an item's press changed once the menu closes", () => {
+  const bar = document.createElement("span")
+  document.body.append(bar)
+  let measuring = false
+  const menu = mountViteHubPageAccount({
+    bar,
+    items: () => [[{ id: "measure", label: "Measure", checked: measuring, press: () => {
+      measuring = true
+      menu.update()
+    } }]],
+    signal: new AbortController().signal,
+  })
+  const shadow = bar.shadowRoot!
+  const more = shadow.querySelector<HTMLButtonElement>("button.who")!
+  const popover = shadow.querySelector<HTMLElement>("[role=menu]")!
+  popover.hidePopover = () => {}
+  more.setAttribute("aria-expanded", "true")
+  shadow.querySelector<HTMLElement>("[data-item=measure]")!.click()
+  expect(shadow.querySelector("[data-item=measure]")!.getAttribute("aria-checked")).toBe("false")
+  popover.dispatchEvent(Object.assign(new Event("toggle"), { newState: "closed" }))
+  expect(shadow.querySelector("[data-item=measure]")!.getAttribute("aria-checked")).toBe("true")
+  expect(more.hasAttribute("data-on")).toBe(true)
+})
