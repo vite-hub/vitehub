@@ -67,9 +67,12 @@ describe("capability data snapshots", () => {
     expect(capabilityDataEqual(value, snapshot)).toBe(false)
   })
 
-  it.each([Uint8Array, DataView])("tracks detachment of a %s even with no visible bytes", (View) => {
+  it.each([
+    { name: "Uint8Array", makeView: (buffer: ArrayBuffer) => new Uint8Array(buffer) },
+    { name: "DataView", makeView: (buffer: ArrayBuffer) => new DataView(buffer) },
+  ])("tracks detachment of a $name even with no visible bytes", ({ makeView }) => {
     const buffer = new ArrayBuffer(0)
-    const view = new View(buffer)
+    const view = makeView(buffer)
     const snapshot = snapshotCapabilityData(view)
 
     structuredClone(buffer, { transfer: [buffer] })
