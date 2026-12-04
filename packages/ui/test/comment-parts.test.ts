@@ -436,7 +436,7 @@ describe("composer attachments", () => {
     expect(remove.getAttribute("data-slot")).toBe("button");
     expect(remove.getAttribute("data-part")).toBe("comment-image-stack-remove");
     const css = readFileSync(resolve(import.meta.dirname, "../registry/comments/comments.css"), "utf8");
-    const hidden = /& (:is\(\[data-slot="comment-image-stack-remove"\][^{]*\)) \{[^}]*visibility: hidden;/.exec(css)?.[1];
+    const hidden = /& (:is\([^{]*\[data-part="comment-image-stack-remove"\][^{]*\)) \{[^}]*visibility: hidden;/.exec(css)?.[1];
     expect(hidden).toBeDefined();
     expect(remove.matches(hidden!)).toBe(true);
   });
