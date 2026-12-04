@@ -1,5 +1,5 @@
 {
-  "packages/database/src/cli.ts": 58,
+  "packages/database/src/cli.ts": 57,
   "packages/database/src/config.ts": 52,
   "packages/database/src/connect.ts": 7,
   "packages/database/src/contributions.ts": 7,

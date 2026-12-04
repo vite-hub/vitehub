@@ -6,7 +6,7 @@ import type { Plugin } from "vite"
 
 import { isPackageInstalledInApp } from "./optional-owners.ts"
 
-const githubFields = ["appId", "privateKey", "privateKeyPath", "installationId", "appOwner", "appInstallations", "token", "baseUrl"] as const
+const githubFields = ["appId", "privateKey", "privateKeyPath", "installationId", "appOwner", "appInstallations", "token", "baseUrl", "clientId", "clientSecret"] as const
 
 /**
  * Declares the GitHub Server Env of `useForge()` when the app installs `@vite-hub/forge`, so Setup pages show it.

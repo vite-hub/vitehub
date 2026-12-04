@@ -57,6 +57,11 @@ async function writeRuntimePackage(root: string, name: string, packageJson: Reco
   await writeFile(join(packageDir, "marker"), name, "utf8")
 }
 
+async function writeNodeTypesFixture(root: string): Promise<void> {
+  await writeRuntimePackage(root, "@types/node")
+  await writeFile(join(root, "node_modules/@types/node/index.d.ts"), "export {}\n", "utf8")
+}
+
 async function directorySize(directory: string): Promise<number> {
   let size = 0
   for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -565,6 +570,7 @@ await import("data-package", { with: { type: "json" } })
 
   it("bundles package import mappings into relocated entrypoints", async () => {
     const root = await temporaryDirectory("vitehub-deno-package-imports-")
+    await writeNodeTypesFixture(root)
     await writeJson(join(root, "package.json"), { imports: { "#config": "./config.ts", "#value": "./value.ts" } })
     await writeFile(join(root, "config.ts"), 'export { default } from "#value"\n', "utf8")
     await writeFile(join(root, "value.ts"), 'export default "mapped-config"\n', "utf8")
@@ -722,6 +728,7 @@ await import("data-package", { with: { type: "json" } })
 
   it("accepts relocated URL imports for staged Deno Schedule output", async () => {
     const root = await temporaryDirectory("vitehub-deno-url-schedule-import-")
+    await writeNodeTypesFixture(root)
     await mkdir(join(root, ".output/server"), { recursive: true })
     await mkdir(join(root, ".vitehub/schedule"), { recursive: true })
     await writeFile(join(root, ".output/server/index.mjs"), "void 0\n", "utf8")
