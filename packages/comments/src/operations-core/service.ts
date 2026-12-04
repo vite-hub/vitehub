@@ -322,15 +322,22 @@ function newId(prefix: string): string {
 }
 
 /**
- * Runs `onComment` before the answer and `onMention` after it, for one saved message. A failure is logged and never
- * fails the comment.
+ * Runs `onComment` before the answer and `onMention` after it, for one saved message. Work that `onComment` gives to
+ * `waitUntil` also runs after the answer. A failure is logged and never fails the comment.
  */
 async function announce(runtime: CommentsRuntime, thread: CommentThread, message: CommentMessage | undefined, mentions: CommentUser[], fresh: CommentUser[], options: { comment: boolean, request?: Request, waitUntil?: (task: Promise<unknown>) => void }): Promise<void> {
   if (!message) return
   const { onComment, onMention } = runtime.definition
+  const keep = (promise: Promise<unknown>) => {
+    options.waitUntil?.(promise)
+    runtime.background?.(promise)
+  }
+  const failedLater = (hook: "onComment" | "onMention") => (error: unknown) => {
+    logFailure({ field: "comments", fields: { hook, thread: thread.id }, message: `Comments ${hook} failed`, error, waitUntil: keep }, () => globalThis.console.error(`[vitehub] Comments ${hook} failed:`, error))
+  }
   if (options.comment && onComment) {
     try {
-      await onComment({ mentions, message, thread })
+      await onComment({ mentions, message, thread, waitUntil: promise => keep(promise.catch(failedLater("onComment"))) })
     }
     catch (error) {
       logFailure({ field: "comments", fields: { hook: "onComment", thread: thread.id }, message: "Comments onComment failed", error, ...(options.request ? { request: options.request } : {}) }, () => globalThis.console.error("[vitehub] Comments onComment failed:", error))
@@ -338,20 +345,7 @@ async function announce(runtime: CommentsRuntime, thread: CommentThread, message
   }
   if (!onMention || !fresh.length) return
   const link = subjectDefinition(runtime, thread.subject.kind)?.link?.(thread)
-  const keep = (promise: Promise<unknown>) => {
-    options.waitUntil?.(promise)
-    runtime.background?.(promise)
-  }
-  const task = (async () => {
-    try {
-      await onMention({ message, thread, users: fresh, ...(link ? { link } : {}) })
-    }
-    catch (error) {
-      logFailure({ field: "comments", fields: { hook: "onMention", thread: thread.id }, message: "Comments onMention failed", error, waitUntil: keep }, () => globalThis.console.error("[vitehub] Comments onMention failed:", error))
-    }
-  })()
-  options.waitUntil?.(task)
-  runtime.background?.(task)
+  keep((async () => onMention({ message, thread, users: fresh, ...(link ? { link } : {}) }))().catch(failedLater("onMention")))
 }
 
 export interface CreateThreadInput {

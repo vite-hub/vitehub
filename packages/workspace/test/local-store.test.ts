@@ -164,6 +164,43 @@ describe("local workspace store", () => {
     await expect(store.rm("docs", { recursive: true })).resolves.toBeUndefined()
   })
 
+  it("waits for other listing groups before rejecting a leaf stat failure", async () => {
+    const store = await createStore()
+    const root = tempDirs.at(-1)!
+    await writeFile(`${root}/failed.txt`, "fixture")
+    await writeFile(`${root}/pending.txt`, "fixture")
+    let markEntered!: () => void, releasePending!: () => void
+    const entered = new Promise<void>(resolve => { markEntered = resolve })
+    const released = new Promise<void>(resolve => { releasePending = resolve })
+    const actualStat = vi.mocked(stat).getMockImplementation()!
+    let pendingFinished = false
+    vi.mocked(stat).mockImplementation(async (...args) => {
+      if (args[1]?.bigint && String(args[0]) === `${root}/failed.txt`) {
+        await entered
+        throw new Error("stat failed")
+      }
+      if (args[1]?.bigint && String(args[0]) === `${root}/pending.txt`) {
+        markEntered()
+        await released
+        pendingFinished = true
+      }
+      return await actualStat(...args)
+    })
+    const listing = store.list()
+    const release = entered.then(async () => {
+      await new Promise(resolve => setTimeout(resolve, 150))
+      releasePending()
+    })
+    try {
+      await expect(listing).rejects.toThrow("stat failed")
+      expect(pendingFinished).toBe(true)
+    }
+    finally {
+      await release
+      vi.mocked(stat).mockImplementation(actualStat)
+    }
+  })
+
   it("yields a slow listing batch before a queued parent writer times out", async () => {
     const store = await createStore()
     const root = tempDirs.at(-1)!
