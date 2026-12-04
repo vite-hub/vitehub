@@ -343,7 +343,7 @@ interface Harness {
 
 describe("Agent Invocation stores against one model", () => {
   const dataDir = mkdtempSync(join(tmpdir(), "vitehub-agent-model-"))
-  const libsql = createClient({ url: "file::memory:" })
+  let libsql = createClient({ url: "file::memory:" })
   const pgPrefix = "model_"
   const pgTables = postgresAgentInvocationTableNames(pgPrefix)
   const retention = { maxAge: false, maxRecords: false } as const
@@ -351,11 +351,24 @@ describe("Agent Invocation stores against one model", () => {
   let d1: AgentInvocationD1Database
   let postgres: AgentInvocationPostgresClient
   let closePostgres: () => Promise<void>
-  let prefix = 0
   const harnesses: Harness[] = [
     { fences: true, name: "memory", fresh: async () => createMemoryAgentInvocationStore() },
-    { name: "libsql", fresh: async () => createLibsqlAgentInvocationStore({ client: libsql, tablePrefix: `m${++prefix}_`, ...retention }) },
-    { name: "d1", fresh: async () => createD1AgentInvocationStore({ database: d1, tablePrefix: `m${++prefix}_`, ...retention }) },
+    {
+      name: "libsql",
+      fresh: async () => {
+        libsql.close()
+        libsql = createClient({ url: "file::memory:" })
+        return createLibsqlAgentInvocationStore({ client: libsql, ...retention })
+      },
+    },
+    {
+      name: "d1",
+      fresh: async () => {
+        const tables = await d1.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB 'vitehub_agent_*'").all<{ name: string }>()
+        for (const { name } of tables.results) await d1.prepare(`DELETE FROM ${name}`).all()
+        return createD1AgentInvocationStore({ database: d1, ...retention })
+      },
+    },
     {
       name: "postgres",
       fresh: async () => {
