@@ -62,6 +62,7 @@ export interface SourceInput {
   schema?: SchemaMove
   /** Files that the codemod handles elsewhere, such as nuxt.config and moved schema files. */
   skip: ReadonlySet<string>
+  packageLayers: readonly string[]
   layout: NuxtServerLayout
 }
 
@@ -80,7 +81,7 @@ interface Block {
   typescript: boolean
 }
 
-function scriptBlocks(file: string, source: string): Block[] {
+export function scriptBlocks(file: string, source: string): Block[] {
   if (!file.endsWith(".vue")) {
     return [{ code: source, offset: 0, lineOffset: 0, jsx: /\.[jt]sx$/.test(file), typescript: !/\.(?:c|m)?jsx?$/.test(file) }]
   }
@@ -276,7 +277,7 @@ export async function rewriteSources(input: SourceInput): Promise<SourceResult> 
   if (schema?.oldModule && schema.schemaModule) movedOld.set(schema.oldModule, schema.schemaModule)
   const result: SourceResult = { edits: [], followUps: serverLayoutFollowUps(layout), imports: 0, calls: 0 }
   for (const file of files.sort()) {
-    if (input.skip.has(file)) continue
+    if (input.skip.has(file) || input.packageLayers.some(directory => file.startsWith(`${directory}/`))) continue
     const source = await readFile(join(cwd, file), "utf8")
     const server = serverDirectories.some(dir => dir === "." || file.startsWith(`${dir}/`))
     if (!/hub:|@nuxthub\/|hub[A-Z]\w*\(|useUpload|useMultipartUpload|db\/schema/.test(source) && !(server && /\b(?:kv|blob|db|schema)\b/.test(source))) continue

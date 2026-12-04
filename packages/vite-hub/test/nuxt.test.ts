@@ -4648,7 +4648,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     expect(mocks.vitehub).toHaveBeenCalledWith({
       env: { projectRoot: "apps/api", server: { githubToken } },
       host: "node",
-    })
+    }, true, {})
     expect(nuxt.options.vite).not.toHaveProperty("env")
     expect(nuxt.options.alias).toMatchObject({
       "#vitehub/env/server": `${tmp}/vitehub-nuxt/apps/api/.vitehub/env/server.mjs`,
@@ -6074,7 +6074,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     expect(mocks.vitehub).toHaveBeenCalledWith({
       agent: true,
       host: "cloudflare",
-    })
+    }, true, {})
   })
 
   it.each([undefined, "custom-output"])(
