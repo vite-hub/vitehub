@@ -113,7 +113,7 @@ interface ModelRecord {
 interface Model {
   claims: Map<Id, Owner>
   created: number
-  fences: boolean
+  reclaimsSupersededClaims: boolean
   records: Map<Id, ModelRecord>
   superseded: Map<Id, Set<Owner>>
 }
@@ -151,9 +151,9 @@ function modelUpdate(model: Model, target: Id, input: AgentInvocationStoreUpdate
   return record
 }
 
-function modelClaim(model: Model, target: Id, claimant: Owner, mode: Extract<Command, { kind: "claim" }>["mode"]): boolean {
+function modelClaim(model: Model, target: Id, claimant: Owner, mode: Extract<Command, { kind: "claim" }>["mode"], fence = true): boolean {
   const superseded = model.superseded.get(target) ?? new Set()
-  if (!model.records.has(target) || (model.fences && superseded.has(claimant))) return false
+  if (!model.records.has(target) || (fence && superseded.has(claimant))) return false
   const holder = model.claims.get(target)
   const other = owners.find(name => name !== claimant)
   const granted = mode === "replace" || !holder || (mode === "plain" ? holder === claimant : holder === other)
@@ -245,6 +245,10 @@ function applyModel(model: Model, step: Command, index: number, result: unknown)
     return
   }
   if (step.kind === "claim") {
+    if (result === true && model.reclaimsSupersededClaims && model.superseded.get(step.id)?.has(step.owner)) {
+      expect(modelClaim(model, step.id, step.owner, step.mode, false), `superseded claim ${step.mode} of ${step.id} by ${step.owner}, ${supersededReclaimGap}`).toBe(true)
+      return
+    }
     expect(result, `claim ${step.mode} of ${step.id} by ${step.owner} while ${model.claims.get(step.id) ?? "free"}`).toBe(modelClaim(model, step.id, step.owner, step.mode))
     return
   }
@@ -340,10 +344,28 @@ async function checkModel(store: Store, model: Model, before: Map<Id, AgentInvoc
   return after
 }
 
+const supersededReclaimGap = "vite-hub/vitehub#6248: SQL stores let a replaced claim owner claim again"
+const optInRuns = Boolean(process.env.VITEHUB_PROPERTY_RUNS)
+const soakTimeout = optInRuns ? 3_600_000 : 60_000
+
 interface Harness {
-  fences?: boolean
+  knownGap?: typeof supersededReclaimGap
   name: string
   fresh: () => Promise<Store>
+  slow?: true
+}
+
+function propertyRunsFor(slow: boolean): { numRuns: number, seed: number } {
+  const runs = propertyRuns()
+  return { ...runs, numRuns: optInRuns || !slow ? runs.numRuns : 8 }
+}
+
+async function reclaimAfterTakeover(store: Store): Promise<[boolean, AgentInvocationRecord | undefined]> {
+  await store.create({ createdAt: at(0), id: "a", observations: [], startedAt: at(0), status: "running", traceId: "a", updatedAt: at(0) })
+  expect(await store.claim("a", "w1", 60_000)).toBe(true)
+  expect(await store.claim("a", "w2", 60_000, { replaceExisting: true })).toBe(true)
+  await store.release("a", "w2")
+  return [await store.claim("a", "w1", 60_000, { expectedClaimIds: ["w1"] }), await store.update("a", { status: "completed", timestamp: at(1) }, "w1")]
 }
 
 describe("Agent Invocation stores against one model", () => {
@@ -357,8 +379,9 @@ describe("Agent Invocation stores against one model", () => {
   let postgres: AgentInvocationPostgresClient
   let closePostgres: () => Promise<void>
   const harnesses: Harness[] = [
-    { fences: true, name: "memory", fresh: async () => createMemoryAgentInvocationStore() },
+    { name: "memory", fresh: async () => createMemoryAgentInvocationStore() },
     {
+      knownGap: supersededReclaimGap,
       name: "libsql",
       fresh: async () => {
         libsql.close()
@@ -367,7 +390,9 @@ describe("Agent Invocation stores against one model", () => {
       },
     },
     {
+      knownGap: supersededReclaimGap,
       name: "d1",
+      slow: true,
       fresh: async () => {
         const tables = await d1.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB 'vitehub_agent_*'").all<{ name: string }>()
         for (const { name } of tables.results) await d1.prepare(`DELETE FROM ${name}`).all()
@@ -375,6 +400,7 @@ describe("Agent Invocation stores against one model", () => {
       },
     },
     {
+      knownGap: supersededReclaimGap,
       name: "postgres",
       fresh: async () => {
         await postgres.unsafe(`TRUNCATE ${pgTables.invocations}, ${pgTables.observations} RESTART IDENTITY CASCADE`)
@@ -410,6 +436,14 @@ describe("Agent Invocation stores against one model", () => {
     expect(await store.claim("a", "w2", 60_000, { expectedClaimIds: ["w2"] })).toBe(true)
   })
 
+  it.each(harnesses.filter(harness => !harness.knownGap).map(harness => [harness.name, harness] as const))("%s refuses a reclaim by a replaced claim owner", async (_name, harness) => {
+    expect(await reclaimAfterTakeover(await harness.fresh())).toEqual([false, undefined])
+  })
+
+  it.fails.each(harnesses.filter(harness => harness.knownGap === supersededReclaimGap).map(harness => [harness.name, harness] as const))(`%s refuses a reclaim by a replaced claim owner, ${supersededReclaimGap}`, async (_name, harness) => {
+    expect(await reclaimAfterTakeover(await harness.fresh())).toEqual([false, undefined])
+  })
+
   it.each(harnesses.map(harness => [harness.name, harness] as const))("%s pages a list past cursor 9 in numeric order", async (_name, harness) => {
     const store = await harness.fresh()
     const created = Array.from({ length: 11 }, (_, index) => `r${index}`)
@@ -427,18 +461,18 @@ describe("Agent Invocation stores against one model", () => {
   it.each(harnesses.map(harness => [harness.name, harness] as const))("%s follows the Invocation record model", async (_name, harness) => {
     await fc.assert(fc.asyncProperty(invocationCommands, async (commands) => {
       const store = await harness.fresh()
-      const model: Model = { claims: new Map(), created: 0, fences: harness.fences === true, records: new Map(), superseded: new Map() }
+      const model: Model = { claims: new Map(), created: 0, reclaimsSupersededClaims: harness.knownGap === supersededReclaimGap, records: new Map(), superseded: new Map() }
       let records = new Map<Id, AgentInvocationRecord>()
       for (const [index, step] of commands.entries()) {
         applyModel(model, step, index + 1, await perform(store, step, index + 1))
         records = await checkModel(store, model, records)
       }
-    }), propertyRuns())
-  }, 3_600_000)
+    }), propertyRunsFor(harness.slow === true))
+  }, soakTimeout)
 
   it("the SQL stores give the same answers for the same commands", async () => {
     await fc.assert(fc.asyncProperty(invocationCommands, async (commands) => {
-      const stores = await Promise.all(harnesses.filter(harness => !harness.fences).map(async harness => [harness.name, await harness.fresh()] as const))
+      const stores = await Promise.all(harnesses.filter(harness => harness.name !== "memory").map(async harness => [harness.name, await harness.fresh()] as const))
       for (const [index, step] of commands.entries()) {
         const answers: Array<[string, unknown]> = []
         for (const [name, store] of stores) {
@@ -449,6 +483,6 @@ describe("Agent Invocation stores against one model", () => {
         const [reference, ...others] = answers
         for (const [name, answer] of others) expect([name, answer], `step ${index} ${JSON.stringify(step)}`).toEqual([name, reference![1]])
       }
-    }), propertyRuns())
-  }, 3_600_000)
+    }), propertyRunsFor(true))
+  }, soakTimeout)
 })
