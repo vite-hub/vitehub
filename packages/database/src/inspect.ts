@@ -116,6 +116,9 @@ export async function inspectDatabaseDefinitions(options: DatabaseInspectionOpti
       ...(dialects[definition.name] === "postgresql" && readDatabaseDefinitionDriver(definition.handler) === "node-postgres")
         ? [{ label: "Driver", value: "node-postgres. Queries use a `pg` Pool." }]
         : [],
+      ...(dialects[definition.name] === "postgresql" && readDatabaseDefinitionDriver(definition.handler) === "postgres-js")
+        ? [{ label: "Driver", value: "postgres-js. No PGlite fallback." }]
+        : [],
       ...(dialects[definition.name] === "postgresql" && readDatabaseDefinitionDriver(definition.handler) === "drizzle-postgres")
         ? [{ label: "Driver", value: "drizzle-postgres. Queries use the Pool of Drizzle's own driver. Node only." }]
         : [],

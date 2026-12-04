@@ -87,7 +87,7 @@ export function defineDatabase<TSchema extends Record<string, unknown>, TRelatio
   }
 
   if (options.dialect === "postgresql") {
-    if (options.driver !== undefined && options.driver !== "pglite" && options.driver !== "node-postgres" && options.driver !== "drizzle-postgres") {
+    if (options.driver !== undefined && options.driver !== "pglite" && options.driver !== "node-postgres" && options.driver !== "drizzle-postgres" && options.driver !== "postgres-js") {
       throw databaseErrorDiagnostics.DATABASE_INVALID_DRIVER({})
     }
     if (options.migrationsSchema !== undefined && (typeof options.migrationsSchema !== "string" || !options.migrationsSchema.trim())) {

@@ -128,7 +128,8 @@ describe("Postgres Database Definitions", () => {
   it("accepts `driver: \"pglite\"` and `driver: \"node-postgres\"` only on a Postgres Definition", () => {
     expect(defineDatabase({ dialect: "postgresql", driver: "pglite", schema: { notes } })).toMatchObject({ driver: "pglite" })
     expect(defineDatabase({ dialect: "postgresql", driver: "node-postgres", schema: { notes } })).toMatchObject({ driver: "node-postgres" })
-    // @ts-expect-error postgres.js is the default, not a driver option.
+    expect(defineDatabase({ dialect: "postgresql", driver: "postgres-js", schema: { notes } })).toMatchObject({ driver: "postgres-js" })
+    // @ts-expect-error The driver value is `postgres-js`, not `postgres`.
     expect(() => defineDatabase({ dialect: "postgresql", driver: "postgres", schema: { notes } }))
       .toThrow(expect.objectContaining({ code: "DATABASE_INVALID_DRIVER" }))
     // @ts-expect-error A SQLite Definition has no driver option.
@@ -233,6 +234,7 @@ describe("Postgres build configuration", () => {
 
   it.each([
     [undefined, "import(\"postgres\").Sql"],
+    ["postgres-js", "import(\"postgres\").Sql"],
     ["node-postgres", "import(\"pg\").Pool"],
     ["pglite", "import(\"@electric-sql/pglite\").PGlite"],
   ])("types `db.$client` for the %s driver in the generated registry", async (driver, client) => {
@@ -274,7 +276,7 @@ describe("Postgres build configuration", () => {
     expect(drizzleConfig).toContain("  ...(postgresEnv ? { dbCredentials: { host: process.env[\"PGHOST\"], database: process.env[\"PGDATABASE\"] } } : { driver: \"pglite\", dbCredentials: { url: \".vitehub/data/database/pglite\" } }),\n")
   })
 
-  it.each(["drizzle-postgres", "node-postgres"])("gives Drizzle Kit no PGlite folder for `driver: \"%s\"`, and inspection names the server", async (driver) => {
+  it.each(["postgres-js", "drizzle-postgres", "node-postgres"])("gives Drizzle Kit no PGlite folder for `driver: \"%s\"`, and inspection names the server", async (driver) => {
     const rootDir = await createLoadableProject()
     await writePostgresDefinition(rootDir, "server/databases/default.ts", ["  dialect: 'postgresql',", `  driver: '${driver}',`])
     const config = resolveDBViteConfig(undefined, rootDir)!
