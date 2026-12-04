@@ -271,12 +271,12 @@ async function check() {
   world.rows = rows
 }
 
-async function drain() {
+async function drain(failures: number) {
   world.queueDown = false
   for (let index = 0; index < 400; index++) {
     const actor = world.actors.shift()
     if (actor) {
-      actor.post?.settle(200)
+      if (actor.post) actor.post.settle((world.rows.get(actor.post.id)?.attempts ?? 0) <= failures ? 500 : 200)
       await actor.done
       finish(actor)
     }
@@ -325,7 +325,7 @@ async function setup(): Promise<void> {
   world.endpoint = await createEndpoint()
 }
 
-async function runModel(commands: readonly Command[]): Promise<string[]> {
+async function runModel(commands: readonly Command[], failures: number): Promise<string[]> {
   await setup()
   try {
     for (const command of commands) {
@@ -333,7 +333,7 @@ async function runModel(commands: readonly Command[]): Promise<string[]> {
       await check()
       if (world.problems.length) return world.problems
     }
-    await drain()
+    await drain(failures)
     return world.problems
   }
   finally {
@@ -374,8 +374,8 @@ afterAll(() => {
 
 describe("webhook deliveries against a model", () => {
   it("keeps terminal states, posts the body it marks sent, bounds attempts, and ends every delivery", async () => {
-    await fc.assert(fc.asyncProperty(fc.array(command, { minLength: 1, maxLength: 40, size: "max" }), async (commands) => {
-      expect(await runModel(commands)).toEqual([])
-    }), { examples: [[staleHolderMarksNewerRevisionSent]], numRuns: runs, seed })
+    await fc.assert(fc.asyncProperty(fc.array(command, { minLength: 1, maxLength: 40, size: "max" }), fc.nat({ max: 5 }), async (commands, failures) => {
+      expect(await runModel(commands, failures)).toEqual([])
+    }), { examples: [[staleHolderMarksNewerRevisionSent, 0]], numRuns: runs, seed })
   }, Math.max(60_000, runs * 1_000))
 })
