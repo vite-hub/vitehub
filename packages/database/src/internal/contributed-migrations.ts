@@ -84,7 +84,6 @@ export function planContributedMigrations(
   return plan
 }
 
-/** `YYYYMMDDHHmmss` in UTC, the prefix that Drizzle Kit 1.0 gives a migration folder. */
 function folderStamp(time: number): string {
   return new Date(time).toISOString().slice(0, 19).replace(/\D/g, "")
 }

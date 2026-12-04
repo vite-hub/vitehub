@@ -23,12 +23,6 @@ interface ConsoleRouteGuardNitro {
   scannedHandlers: ReadonlyArray<{ handler: string, middleware?: boolean, route?: string }>
 }
 
-/**
- * A Nitro module that refuses an app route file, such as `server/routes/_vitehub/rpc.post.ts`, on a Console route.
- * Nitro picks a handler of one method before a handler of every method, so that file would answer instead of the
- * Console, and app Auth access rules leave the Console POST route to the Console's own check. Nitro scans the route
- * files after the config hooks, so the check runs before the build.
- */
 function consoleRouteGuard(routes: readonly string[]): { name: string, setup: (nitro: ConsoleRouteGuardNitro) => void } {
   return {
     name: consoleRouteGuardName,
@@ -96,6 +90,5 @@ export function addConsoleRpcHandler(
 
   // SAFETY: The kit preserves the caller's Nitro handler array while adding the Console routes.
   nitro.handlers = kit.config.handlers as Array<{ handler: string; route?: string }>
-  // A second registration, such as a config reload, replaces the guard with the current routes.
   nitro.modules = [...(nitro.modules ?? []).filter(module => !isConsoleRouteGuard(module)), consoleRouteGuard(routes)]
 }

@@ -1,5 +1,3 @@
-// An Agent asks a person in Slack to fill in a form: the Agent's tool posts a card with a button, the click opens a
-// Slack modal drawn from the form, a bad answer comes back as modal errors, and a good answer starts the next turn.
 import { createHmac } from "node:crypto"
 
 import { createSlackAdapter } from "@chat-adapter/slack"
@@ -59,7 +57,6 @@ function lastUserText({ messages }: AgentRunContext): string {
 
 afterEach(() => { vi.useRealTimers() })
 
-/** The Chat SDK Slack adapter with a fake Slack Web API, behind the Agent's channel webhook route. */
 function slackFixture(options: { adapterName?: string, allowAnswer?: (text: string) => boolean } = {}) {
   const adapter = createSlackAdapter({ botToken: "xoxb-test", signingSecret })
   if (options.adapterName) Reflect.set(adapter, "name", options.adapterName)
@@ -97,7 +94,6 @@ function slackFixture(options: { adapterName?: string, allowAnswer?: (text: stri
   const results: unknown[] = []
   const agent = defineAgent({
     capabilities: [forms({ expense })],
-    // SAFETY: The Slack adapter implements the Chat SDK Adapter that the Channel calls.
     channels: { slack: slack({ adapter: adapter as unknown as Adapter, messages: {
       dedupeTtlMs: 25,
       filter: ({ message }) => options.allowAnswer?.(message.parts.map(part => part.type === "text" ? part.text : "").join("")) ?? true,
@@ -118,7 +114,6 @@ function slackFixture(options: { adapterName?: string, allowAnswer?: (text: stri
     name: "support",
     runtime: false,
   })
-  // SAFETY: The test agent has the shape that the route handler reads.
   const handler = createChannelWebhookRouteHandler(agent as never)
   const pending: Promise<unknown>[] = []
   const send = (request: Request) => handler(request, "slack", { agentIdentity: { name: "support" }, waitUntil: task => { pending.push(task) } })
@@ -147,7 +142,6 @@ describe("an Agent asks for a form in Slack", () => {
     let allowAnswer = false
     const slack = slackFixture({ allowAnswer: text => !text.includes("I filled in") || allowAnswer })
 
-    // 1. A person mentions the Agent. The Agent's tool asks for the expense form.
     expect((await slack.send(signed(JSON.stringify(mention), "application/json"))).status).toBe(200)
     await slack.settle()
     expect(slack.results).toEqual([expect.objectContaining({ status: "asked", form: "expense" })])
@@ -156,7 +150,6 @@ describe("an Agent asks for a form in Slack", () => {
     expect(button.text?.text).toBe("Fill in Expense")
     expect(card.thread_ts).toBe("1700000000.000001")
 
-    // 2. The click opens a Slack modal with one input for each field of the form.
     const click = { type: "block_actions", user: { id: "U1", username: "ada", name: "Ada" }, trigger_id: "trigger-1", channel: { id: "C1" }, container: { type: "message", channel_id: "C1", message_ts: card.ts, thread_ts: "1700000000.000001" }, message: { ts: card.ts, thread_ts: "1700000000.000001" }, actions: [{ type: "button", action_id: button.action_id, value: button.value, block_id: "actions" }] }
     const open = async () => {
       const length = slack.opened.length
@@ -169,7 +162,6 @@ describe("an Agent asks for a form in Slack", () => {
     expect(view.title.text).toBe("Expense")
     expect(view.blocks.filter(block => block.type === "input").map(block => block.block_id)).toEqual(["email", "amount", "reason"])
 
-    // 3. Bad values come back as errors under their inputs, and the Agent does not run.
     const invalid = await slack.send(viewSubmission(view, { email: "ada", amount: "0", reason: "travel" }))
     expect(await invalid.json()).toEqual({ response_action: "errors", errors: { email: "Enter a valid email.", amount: "Enter 1 or more." } })
     expect(slack.runs).toHaveLength(1)
@@ -186,7 +178,6 @@ describe("an Agent asks for a form in Slack", () => {
     const expired = await open()
     expect(new Set(slack.opened.map(view => view.private_metadata)).size).toBe(4)
 
-    // 4. Admitted values close the modal, mark the card as answered, and start the next turn.
     const valid = await slack.send(viewSubmission(accepted, values))
     expect(await valid.text()).toBe("")
     await slack.settle()
@@ -197,7 +188,6 @@ describe("an Agent asks for a form in Slack", () => {
     expect(slack.posted.some(message => message.markdown_text === "Saved your expense.")).toBe(true)
     expect(slack.updated.some(message => message.ts === card.ts && !message.blocks?.some(block => block.type === "actions"))).toBe(true)
 
-    // 5. Another modal cannot answer, even outside the message dedupe window.
     vi.setSystemTime(Date.now() + 1000)
     await slack.send(viewSubmission(duplicate, { ...values, amount: "7" }))
     await slack.settle()
@@ -253,7 +243,6 @@ describe("forms()", () => {
     ["a name that is not a tool name", { "my expense": expense }],
     ["an empty title", { expense: { form: expense, title: " " } }],
   ])("throws AGENT_FORMS_INVALID for %s", (_label, input) => {
-    // SAFETY: Each case passes a value that the types refuse, as JavaScript callers can.
     expect(() => forms(input as never)).toThrow(expect.objectContaining({ code: "AGENT_FORMS_INVALID" }))
   })
 })

@@ -159,7 +159,6 @@ describe("DocsMarkdown", () => {
 
   it("renders the same HTML when each block loads on first use", async () => {
     const document = await parseMarkdown("# Page\n\n::tabs\n:::tabs-item{label=One}\n```ts [one.ts]\nconst one = 1\n```\n:::\n:::tabs-item{label=Two}\nSecond\n:::\n::\n\n::note\nA note.\n::\n")
-    // An async component adds a level to the ids that `useId()` makes. The server and the client both render it.
     const render = async (map: Record<string, vue.Component>) => (await renderToString(vue.createSSRApp(renderer({}, {}, map), { document }))).replace(/\bv-[\d-]+/g, "v-id")
     const eager = await render(eagerBlocks)
     expect(eager).toContain('class="ct-tab"')

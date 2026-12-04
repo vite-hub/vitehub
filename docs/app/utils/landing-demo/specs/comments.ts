@@ -12,7 +12,7 @@ const spec: PinsSpec = {
     },
     {
       "path": "server/api/open-threads.get.ts",
-      "code": "import { defineEventHandler } from 'h3'\nimport { comments } from '../comments'\n\n// The same threads, from server code\nexport default defineEventHandler(async () => {\n  const [error, threads] = await comments.list({ subjectKind: 'page', status: 'open' })\n  if (error) throw error\n  // A page thread's subject id is the app path\n  return threads.map(thread => ({ n: thread.n, page: thread.subject.id }))\n})"
+      "code": "import { defineEventHandler } from 'nitro/h3'\nimport { comments } from '../comments'\n\n// The same threads, from server code\nexport default defineEventHandler(async () => {\n  const [error, threads] = await comments.list({ subjectKind: 'page', status: 'open' })\n  if (error) throw error\n  // A page thread's subject id is the app path\n  return threads.map(thread => ({ n: thread.n, page: thread.subject.id }))\n})"
     }
   ],
   "code": [

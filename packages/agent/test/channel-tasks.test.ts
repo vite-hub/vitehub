@@ -29,7 +29,6 @@ function ticketsAgent(options: {
   prepare?: (invocation: AgentTriggerAcceptedInvocation) => AgentTriggerPrepareResult
   taskPrepare?: (input: { prompt?: unknown, data?: unknown }, invocation: AgentTriggerAcceptedInvocation) => unknown
   delayMs?: number
-  /** Answer without the webhook queue. */
   inline?: boolean
   lazyTarget?: "definition" | "module"
   failed?: (event: AgentTriggerFailedEvent) => void
@@ -50,7 +49,6 @@ function ticketsAgent(options: {
       tickets: channelAdapter("tickets", {
         messages: false,
         triggers: {
-          // The webhook route passes the parsed body as `payload`.
           opened: defineChannelTrigger<{ payload: Ticket }>({
             prepare: options.prepare ? (_context, invocation) => options.prepare!(invocation) : undefined,
             ...(options.failed ? { failed: options.failed } : {}),
@@ -102,7 +100,6 @@ async function stateFile() {
 }
 
 function serve(agent: ReturnType<typeof ticketsAgent>["agent"], state: Awaited<ReturnType<typeof stateFile>>) {
-  // SAFETY: The test Agent satisfies the route contract that the generated handler receives.
   const handler = createChannelWebhookRouteHandler(agent as never)
   const options = { agentName: "support", webhookState: state }
   const stop = handler.resume(options)
@@ -152,7 +149,6 @@ describe("Channel trigger tasks", () => {
 
     await firstServer.send({ id: "2", kind: "triage" })
     expect(firstInvoke).toHaveBeenCalledOnce()
-    // The process stops before the debounced delivery runs.
     await firstServer.stop()
     expect(first.triage).not.toHaveBeenCalled()
 
@@ -221,7 +217,6 @@ describe("Channel trigger tasks", () => {
     })
     const id = await agentInvocationId("ticket-15", "support")
     expect(prepare.mock.calls[0]?.[0].invocation).toEqual({ consoleUrl: hostedConsoleLink("https://agents.example.test", `/agents/support/invocations/${encodeURIComponent(id)}`), id })
-    // The task Agent owns the Invocation of its task. It has no public URL here.
     expect(taskPrepare.mock.calls[0]?.[1].invocation).toEqual({ id: await agentInvocationId("ticket-16", "triage") })
   })
 
@@ -328,7 +323,6 @@ describe("Channel trigger tasks", () => {
     await expect(runAgentTrigger(channelAgent({ invoke: () => ({ input: { prompt: "x" }, task: "missing" }) }), runtime, "tickets.opened", {}))
       .rejects.toThrow('Task "missing" is not declared by trigger "tickets.opened".')
     await expect(runAgentTrigger(channelAgent({
-      // SAFETY: The types allow both fields. The test checks the runtime guard.
       tasks: { both: { agent: defineAgent({ name: "other", driver: { run: () => "ok" } }), run: () => undefined } },
       invoke: () => ({ input: { prompt: "x" }, task: "both" }),
     }), runtime, "tickets.opened", {})).rejects.toThrow('Task "both" of trigger "tickets.opened" must declare exactly one of agent or run.')

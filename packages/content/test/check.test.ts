@@ -20,7 +20,6 @@ const cleanup: Array<() => Promise<void> | void> = []
 let fake: FakeGitHub
 
 const description = "A description that is long enough for the search rules of the check, at seventy characters or more."
-/** A page that passes every rule. */
 const page = (title: string, body = "Body\n") => `---\ntitle: ${title}\ndescription: ${description} ${title}\n---\n${body}`
 
 beforeEach(async () => {
@@ -97,7 +96,6 @@ describe("content.sources.advance() with the check", { timeout: 30_000 }, () => 
     await expect(content.check({ source: "docs" })).rejects.toMatchObject({ code: "CONTENT_R0069" })
     expect(await content.sources.advance("docs")).toMatchObject({ sha: first, rejected: { sha: bad, reason: expect.stringContaining('Source "blog"') } })
     await expect(content.sources.pin(bad, "docs")).rejects.toMatchObject({ code: "CONTENT_R0019" })
-    // Valid links into the unavailable namespace also require a successful dependency check.
     const valid = fake.commit("main", { "docs/guide.md": page("Updated guide", "See [post](/blog/post).\n") })
     await expect(content.check({ source: "docs" })).rejects.toMatchObject({ code: "CONTENT_R0069" })
     expect(await content.sources.advance("docs")).toMatchObject({ sha: first, rejected: { sha: valid } })
@@ -142,7 +140,6 @@ describe("content.sources.advance() with the check", { timeout: 30_000 }, () => 
     const next = fake.commit("main", { "docs/guide.md": page("Updated guide", body) })
     expect(await content.sources.advance("docs")).toMatchObject({ sha: next, rejected: null })
     expect(await content.sources.pin(first, "docs")).toMatchObject({ sha: first, rejected: null })
-    // A Source explicitly selected for checking must still report its retrieval failure.
     await expect(content.check({ source: "unavailable" })).rejects.toThrow("Reader unavailable")
     await expect(content.check()).rejects.toThrow("Reader unavailable")
     if (url === "/blog/:id" && body.includes("[setup]")) {
@@ -201,7 +198,6 @@ describe("content.sources.advance() with the check", { timeout: 30_000 }, () => 
     fake.commit("generated", { "docs/setup.md": null })
     expect(await content.check({ source: "docs" })).toMatchObject({ ok: true, warnings: 0 })
     expect((await content.sources.head("docs")).sha).toBe(docs)
-    // Aggregate checks inspect both branch candidates, even when one published head is pinned.
     expect(await content.check()).toMatchObject({ ok: false, errors: 1 })
   })
 
@@ -239,7 +235,6 @@ describe("content.sources.advance() with the check", { timeout: 30_000 }, () => 
     const content = server()
     await content.sources.head("docs")
 
-    // A short title, no description, a link to a missing heading, and a link to a route outside the pages are warnings.
     const warned = fake.commit("main", { "guide.md": "---\ntitle: Guide\n---\nSee [the end](#missing) and [the playground](/playground).\n" })
     expect(await content.sources.advance("docs")).toMatchObject({ sha: warned, rejected: null, diagnostic: null })
 

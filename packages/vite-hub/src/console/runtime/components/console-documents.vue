@@ -27,8 +27,6 @@ import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
-// The editor brings Tiptap, the Comark kit, and the code highlighter, most of this page's code. The dashboard and the
-// lists show without it, and the page loads it in the background so a document opens without a wait.
 const loadDocumentEditor = () => import("./console-document-editor.vue");
 const ConsoleDocumentEditor = defineAsyncComponent({
   loader: loadDocumentEditor,
@@ -44,20 +42,9 @@ import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 import ConsoleDashboardCollapse from "./console-dashboard-collapse.vue";
 import ConsoleDashboardSidebar from "./console-dashboard-sidebar.vue";
 
-/**
- * Document editor section: the section sidebar with its pages and collections, then the selected page, the documents of
- * the selected collection, or the editor of one document. Routes:
- *
- * - `/<section>`: the index page, such as the dashboard, or the first collection when the section has none.
- * - `/<section>/-/<page>`: another page, such as Media.
- * - `/<section>/<collection>/<document id>`: a collection and a document; `?new` opens an empty document.
- * - `/<section>/<singleton>`: the editor of a singleton, such as site settings, without a list. Singletons are listed on
- *   the Settings page instead of among the collections.
- */
 const props = defineProps<{
   agentsBase: string;
   definitionsBase: string;
-  /** Descriptor of the section. The owner package defines it. */
   details: ConsoleContributedSection;
   documentsBase: string;
   kvBase: string;
@@ -70,15 +57,12 @@ const router = useRouter();
 const section = computed(() => props.details.id);
 const client = computed(() => createConsoleDocumentsClient(props.documentsBase, section.value));
 const collections = ref<ConsoleDocumentCollection[]>([]);
-// What the project lacks for some features, such as an access policy or a runner for scheduled publishes.
 const setup = shallowRef<ConsoleDocumentSetup>();
 const loading = ref(true);
 const error = ref<unknown>();
 const sidebarOpen = ref(false);
 const sidebarCollapsed = ref(false);
-// Bumps after a save, publish, or delete so the list and the counts reload.
 const changes = ref(0);
-// One overview request feeds the sidebar counts and the dashboard.
 const overview = shallowRef<ConsoleDocumentOverview>();
 const overviewLoading = ref(false);
 const overviewError = ref<unknown>();
@@ -101,20 +85,16 @@ function discardUnauthorizedData(requestError: unknown): void {
   if (!(requestError instanceof ConsoleRequestError) || ![401, 403].includes(requestError.status)) return;
   clearConsoleDocumentCaches();
   clearDocumentData();
-  // A concurrent successful response must not reinstall data after access was denied.
   ++collectionsRequest;
   ++overviewRequest;
   loading.value = false;
   overviewLoading.value = false;
 }
 
-// The media library of the section, when it has a Media page: the page itself, and the picker of the editor's images and
-// Blob reference fields. The section's pages are fixed for its lifetime, so the picker is provided once.
 const mediaClient = computed(() => createConsoleMediaClient(consoleMediaBase(props.documentsBase), section.value));
 const hasMedia = (props.details.pages ?? []).some(entry => entry.view.kind === "media-library");
 const mediaPicker = ref<InstanceType<typeof ConsoleMediaPicker>>();
 const mediaInfo = shallowRef<ConsoleMediaInfo>();
-// The editor waits for the served URL, so stored pathnames show as images on the first render.
 const mediaPending = ref(hasMedia);
 if (hasMedia) {
   provideConsoleMediaPicker({
@@ -156,21 +136,16 @@ function param(value: unknown): string | undefined {
   return String(value) === value && value ? value : undefined;
 }
 
-// Singletons, such as site settings, live on the Settings page; the sidebar lists the other collections.
 const listCollections = computed(() => collections.value.filter(entry => entry.kind !== "singleton"));
 const singletons = computed(() => collections.value.filter(entry => entry.kind === "singleton"));
-// The Settings page shows when the section has a singleton the user may read. It also shows while the collections load,
-// so the pages under it do not move down when it appears.
 const pages = computed<readonly ConsoleSectionPage[]>(() => (props.details.pages ?? []).filter(page => page.view.kind !== "document-settings" || singletons.value.length || (loading.value && !collections.value.length)));
 const settingsPage = computed(() => pages.value.find(page => page.view.kind === "document-settings"));
-// A section with only singletons has no Collections heading.
 const showCollections = computed(() => loading.value || Boolean(error.value) || listCollections.value.length > 0 || !singletons.value.length);
 const indexPage = computed(() => pages.value.find(page => page.index));
 const collectionName = computed(() => param(route.params.collection));
 const documentId = computed(() => param(route.params.document));
 const creating = computed(() => route.query.new !== undefined && !documentId.value);
 const collection = computed(() => collections.value.find(entry => entry.name === collectionName.value));
-// `/<section>/-/<unknown>` reaches the main route with `-` as the collection.
 const unknownPage = computed(() => (collectionName.value === consoleSectionPageSegment ? documentId.value ?? "" : undefined));
 const page = computed<ConsoleSectionPage | undefined>(() => {
   const id = route.meta.consolePage;
@@ -178,7 +153,6 @@ const page = computed<ConsoleSectionPage | undefined>(() => {
   return collectionName.value ? undefined : indexPage.value;
 });
 const counts = computed(() => new Map((overview.value?.collections ?? []).map(entry => [entry.name, entry.states])));
-// Each collection gets the first letter of its label, or two letters when another collection starts with the same one.
 const marks = computed(() => {
   const initials = listCollections.value.map(entry => entry.label.trim().slice(0, 1).toUpperCase());
   return new Map(listCollections.value.map((entry, index) => {
@@ -186,7 +160,6 @@ const marks = computed(() => {
     return [entry.name, shared ? `${initials[index]}${entry.label.trim().slice(1, 2).toLowerCase()}` : initials[index]!];
   }));
 });
-// Pages without a group lead the sidebar; grouped pages follow the collections, in the order their group first appears.
 const leadingPages = computed(() => pages.value.filter(entry => !entry.group));
 const pageGroups = computed(() => {
   const groups = new Map<string, ConsoleSectionPage[]>();
@@ -210,15 +183,12 @@ function collectionRoute(name: string) {
   return { name: mainRouteName(), params: { collection: name, document: [] }, query: consoleListQueryFor(name) };
 }
 
-/** `2 drafts, 1 changed` for the pills of one collection. */
 function pendingLabel(states: Record<ConsoleDocumentState, number> | undefined): string | undefined {
   if (!states) return undefined;
   const parts = [states.draft && `${states.draft} ${states.draft === 1 ? "draft" : "drafts"}`, states.changed && `${states.changed} changed`, states.deleted && `${states.deleted} deleted`].filter(Boolean);
   return parts.length ? parts.join(", ") : undefined;
 }
-/** The document the editor opens: the route id, or the one document of a singleton. */
 const editorDocumentId = computed(() => (collection.value?.kind === "singleton" ? collection.value.document : documentId.value));
-/** The translation the editor opens, from `?locale=`. The source locale, the default, has no query. */
 const editorLocale = computed(() => {
   const locale = consoleQueryText(route.query.locale);
   const locales = collection.value?.locales;
@@ -235,11 +205,9 @@ async function loadCollections(): Promise<void> {
     if (!applyDefinitions(definitions)) throw consoleDiagnostic("CONSOLE_REQUEST_INVALID", "The Console returned invalid collections.");
     loading.value = false;
     error.value = undefined;
-    // A Settings link can be followed while loading, then disappear when no singleton is readable.
     if (route.meta.consolePage && !page.value) {
       await router.replace({ name: mainRouteName(), params: { collection: "", document: [] }, query: {} });
     }
-    // Without an index page, the section root opens the first collection.
     if (!collectionName.value && !page.value && collections.value[0]) {
       await router.replace({ name: mainRouteName(), params: { collection: collections.value[0].name, document: [] }, query: {} });
     }
@@ -274,7 +242,6 @@ async function loadOverview(): Promise<void> {
 }
 
 function reload(): void {
-  // Identity alone cannot validate a saved grant. Only current authorized responses populate this page.
   clearConsoleDocumentCaches();
   clearDocumentData();
   void loadCollections();

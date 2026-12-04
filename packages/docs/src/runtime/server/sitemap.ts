@@ -11,7 +11,6 @@ const handler: EventHandler<EventHandlerRequest, Promise<string>> = defineHandle
   const { site, sitemap, appBase } = useRuntimeConfig().public.docs
   const origin = site.url || event.url.origin
   const mounted = `${origin}${appBase.replace(/\/+$/, "")}`
-  // Content joins the site and the page path, so the home of an app below `/portal/` would be `/portal/`.
   const entries = (await docsContent().sitemap({ site: mounted })).map(entry => ({ ...entry, loc: docsCanonicalUrl(origin, entry.loc.slice(mounted.length), appBase) }))
   const extra = sitemap.map(path => ({ loc: docsCanonicalUrl(origin, path, appBase) }))
   event.res.headers.set("content-type", "application/xml; charset=utf-8")

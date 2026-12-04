@@ -16,7 +16,6 @@ function root(): Storage {
   return kvState.root
 }
 
-// The same wiring as a Nitro build with a `cache` mount: one unstorage instance, and Nitro's `cache.driver: "kv"` adapter.
 vi.mock("nitro/kv", () => ({
   useKV: (base = "") => base ? prefixStorage(root(), base) : root(),
 }))
@@ -24,7 +23,6 @@ vi.mock("nitro/kv", () => ({
 vi.mock("nitro/cache", async () => {
   const ocache = await import("ocache")
   const storage = (): StorageInterface => ({
-    // SAFETY: Nitro's adapter returns what unstorage parsed. The cache checks the entry shape when it reads it.
     get: <T>(key: string) => root().getItem(key) as Promise<T | null>,
     set: (key, value, opts) => root().setItem(key, JSON.parse(JSON.stringify(value)), opts?.ttl ? { ttl: opts.ttl } : undefined),
   })
@@ -35,7 +33,6 @@ vi.mock("nitro/cache", async () => {
   }
 })
 
-/** A Workers-KV-like driver: string values only, and a TTL that deletes the value. */
 function fakeKV(): Driver {
   const data = new Map<string, { value: string, until?: number }>()
   const read = (key: string) => {
@@ -56,7 +53,6 @@ function fakeKV(): Driver {
 
 const pending: Promise<unknown>[] = []
 const waitUntil = (promise: Promise<unknown>) => void pending.push(promise)
-/** Waits for the cache writes that ocache runs in the background. */
 async function settle() {
   while (pending.length) await Promise.all(pending.splice(0))
 }
@@ -65,7 +61,6 @@ function advance(seconds: number) {
   vi.setSystemTime(Date.now() + seconds * 1000)
 }
 
-/** An exchange-rate source that fails while `down` is true. */
 function ratesSource() {
   const source = { calls: 0, down: false, rate: 0.9 }
   const fetchRates = async (base: string) => {
@@ -134,13 +129,11 @@ describe.each([
 
     await getRates("USD")
     await settle()
-    // ocache writes a refreshed entry in another shape than a new one.
     advance(61)
     source.rate = 0.95
     expect(await getRates("USD")).toEqual({ base: "USD", EUR: 0.95 })
     await settle()
 
-    // A failure inside the window does not move the window.
     advance(600)
     source.down = true
     expect(await getRates("USD")).toEqual({ base: "USD", EUR: 0.95 })
@@ -181,7 +174,6 @@ describe.each([
     expect(await getRates("USD")).toEqual({ base: "USD", EUR: 0.9 })
     await settle()
 
-    // Past maxAge plus staleMaxAge, swr has nothing to serve, and staleIfError still has the entry.
     advance(60)
     expect(await getRates("USD")).toEqual({ base: "USD", EUR: 0.9 })
     expect(source.calls).toBe(3)
@@ -257,7 +249,6 @@ it("keeps a custom storage", async () => {
   kvState.root = createStorage()
   const entries = new Map<string, unknown>()
   const storage: StorageInterface = {
-    // SAFETY: the test stores ocache entries only.
     get: <V>(key: string) => (entries.get(key) ?? null) as V | null,
     set: (key, value) => void entries.set(key, value),
   }

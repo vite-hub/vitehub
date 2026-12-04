@@ -7,8 +7,6 @@ import { tags } from "@lezer/highlight";
 import pierreDark from "@pierre/theme/pierre-dark";
 import pierreLight from "@pierre/theme/pierre-light";
 
-// The TextMate scope whose color each kind of token takes in the Pierre themes. Comments and punctuation are gray, so
-// they take the muted text tokens of styles.css instead.
 const syntaxScopes = {
   attribute: "entity.other.attribute-name",
   function: "entity.name.function",
@@ -20,7 +18,6 @@ const syntaxScopes = {
   variable: "variable",
 } as const;
 
-/** The `--vh-ws-code-*` syntax colors of one Pierre theme, the same ones that `FileView` paints. */
 function syntaxColors(theme: typeof pierreLight): Record<string, string> {
   const colors: Record<string, string> = {};
   for (const [name, scope] of Object.entries(syntaxScopes)) {
@@ -31,7 +28,6 @@ function syntaxColors(theme: typeof pierreLight): Record<string, string> {
   return colors;
 }
 
-// Token colors use CSS variables, so the editor follows the Pierre light and dark themes of `FileView`.
 const pierreHighlight = HighlightStyle.define([
   { color: "var(--vh-ws-code-comment)", fontStyle: "italic", tag: tags.comment },
   { color: "var(--vh-ws-code-keyword)", tag: [tags.keyword, tags.controlKeyword, tags.moduleKeyword, tags.definitionKeyword, tags.modifier] },
@@ -48,7 +44,6 @@ const pierreHighlight = HighlightStyle.define([
   { color: "var(--vh-ws-code-string)", tag: tags.link, textDecoration: "underline" },
 ]);
 
-// The surface, the gutter, the caret, and the selection come from the `--vh-ws-code-*` tokens of styles.css.
 const theme = EditorView.theme({
   "&": { ...syntaxColors(pierreLight), backgroundColor: "var(--vh-ws-code-bg)", color: "var(--vh-ws-code-fg)", fontSize: "12.5px", height: "100%" },
   ".dark &": syntaxColors(pierreDark),
@@ -60,7 +55,6 @@ const theme = EditorView.theme({
   ".cm-activeLine": { backgroundColor: "var(--vh-ws-code-line)" },
   ".cm-gutters": { backgroundColor: "var(--vh-ws-code-bg)", border: "none", color: "var(--vh-ws-code-gutter)" },
   ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--vh-ws-code-gutter-active)" },
-  // The line numbers take 28px and a 16px gap: the code starts 44px from the edge, as in the files of the prototype.
   ".cm-lineNumbers .cm-gutterElement": { boxSizing: "content-box", minWidth: "28px", padding: "0 16px 0 0" },
   ".cm-line": { padding: "0 16px 0 0" },
   ".cm-matchingBracket": { backgroundColor: "var(--vh-ws-code-selection)", outline: "none" },
@@ -113,9 +107,6 @@ export interface CodeEditor {
   destroy: () => void
 }
 
-/**
- * Match the layout's Z key or the US Mac Option+Z chord (`Ω` on `KeyZ`). A physical `KeyZ` alone can be a typing key.
- */
 function isToggleWrap(event: KeyboardEvent): boolean {
   if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
   return event.key.toLowerCase() === "z" || (event.key === "Ω" && event.code === "KeyZ");
@@ -126,7 +117,6 @@ export function createCodeEditor(options: CodeEditorOptions): CodeEditor {
   const editable = new Compartment();
   const wrapping = new Compartment();
   let path = options.path;
-  // Set while the document is replaced from outside, so that the change does not go back to the parent.
   let applying = false;
   let readonly = options.readonly;
   let wrap = options.wrap;
@@ -180,7 +170,6 @@ export function createCodeEditor(options: CodeEditorOptions): CodeEditor {
       if (nextPath !== path) {
         path = nextPath;
         applying = true;
-        // A new file gets a fresh state, so undo does not go back into the previous file.
         view.setState(EditorState.create({ doc, extensions: extensions() }));
         applying = false;
         reportCursor(view.state);

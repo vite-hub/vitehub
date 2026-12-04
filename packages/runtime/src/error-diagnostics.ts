@@ -37,6 +37,7 @@ type RuntimeErrorCode =
   | "RUNTIME_R0018"
   | "RUNTIME_CONSOLE_PATH_INVALID"
   | "RUNTIME_CONSOLE_PROJECT_URL_INVALID"
+  | "RUNTIME_CONSOLE_URL_INVALID"
   | "RUNTIME_DURATION_INVALID"
   | "RUNTIME_EVENT_LOOP_WARNING_INVALID"
   | "RUNTIME_EXECUTION_BUDGET_AMOUNT_INVALID"
@@ -69,6 +70,10 @@ const codes: Record<RuntimeErrorCode, RuntimeCodeDefinition> = {
   RUNTIME_CONSOLE_PROJECT_URL_INVALID: {
     why: ({ value }) => `${value} is not a project URL. Use the https:// origin of the app, with its base path if it has one.`,
     fix: "Pass `hostedConsoleUrl()` the `https://` origin of the app, or `http://localhost` in development, with its base path and without a user name or password.",
+  },
+  RUNTIME_CONSOLE_URL_INVALID: {
+    why: () => "`VITEHUB_CONSOLE_URL` must be an https origin without a path, or an http origin on localhost.",
+    fix: "Set `VITEHUB_CONSOLE_URL` on the server to the origin of your ViteHub Console, such as `https://console.example.com`, with no path, query, or user name. Then restart or deploy the server.",
   },
   RUNTIME_DURATION_INVALID: {
     why: ({ option, value }) => `${option ? `\`${option}\`` : "The value"} is ${value}, which is not a duration. A duration is a string with a number of 0 or more and a unit, such as "30s", "5m", or "1 day".`,

@@ -109,8 +109,6 @@ describe("migration data loss", () => {
     ])
   })
 
-  // D1 enforces foreign keys during the run, and SQLite ignores `PRAGMA foreign_keys=OFF` in the migration transaction,
-  // so dropping the old table deletes the rows that reference it. An Auth migration lost every `member` row this way.
   it("flags a SQLite table rebuild that runs the ON DELETE action of a referencing table", () => {
     const references = new Map([["notes", [
       { table: "comments", columns: ["note_id"], onDelete: "CASCADE" },
@@ -156,7 +154,7 @@ describe("migration data loss", () => {
     }
 
     function runPostgresLosses(...migrations: string[][]) {
-      const run = migrations.map(statements => ({ dataLoss: findDataLoss(statements, new Map()), statements }))
+      const run = migrations.map(statements => ({ dataLoss: findDataLoss(statements, new Map(), undefined, "postgresql"), statements }))
       return withoutNewTableDataLoss(run, "postgresql").flatMap(migration => migration.dataLoss.map(loss => loss.reason))
     }
 
@@ -273,12 +271,67 @@ describe("migration data loss", () => {
       }])
     })
 
-    it.each(["notes", '"notes"'])("retains unqualified PostgreSQL losses on %s across search_path schemas", (name) => {
-      // The first drop can expose an older table of the same name in a later search_path schema.
+    it.each(["notes", '"notes"'])("retains an unqualified PostgreSQL loss on %s after the run dropped or renamed the table", (name) => {
       expect(runPostgresLosses(
         [`CREATE TABLE ${name} (id integer);`],
         [`DROP TABLE ${name};`, `DROP TABLE ${name};`],
-      )).toEqual(['drops table "notes"', 'drops table "notes"'])
+      )).toEqual(['drops table "notes"'])
+      expect(runPostgresLosses(
+        [`CREATE TABLE ${name} (id integer);`],
+        [`ALTER TABLE ${name} RENAME TO posts;`, `DROP TABLE ${name};`, "DROP TABLE posts;"],
+      )).toEqual(['drops table "notes"'])
+    })
+
+    it("accepts PostgreSQL losses on an unqualified table that the run created, as Drizzle Kit writes them", () => {
+      const createAccount = ['CREATE TABLE "account" (\n\t"id" serial PRIMARY KEY,\n\t"issuer" text\n);']
+      expect(runPostgresLosses(createAccount, ['ALTER TABLE "account" DROP COLUMN "issuer";'])).toEqual([])
+      expect(runPostgresLosses(createAccount, ['CREATE INDEX "account_issuer" ON "account" ("issuer");'], ['DROP TABLE "account";'])).toEqual([])
+      expect(runPostgresLosses(['ALTER TABLE "account" DROP COLUMN "issuer";'])).toEqual(['drops column "issuer" from "account"'])
+      expect(runPostgresLosses(['CREATE TABLE IF NOT EXISTS "account" ("id" serial);'], ['ALTER TABLE "account" DROP COLUMN "issuer";'])).toEqual(['drops column "issuer" from "account"'])
+    })
+
+    it.each([
+      'ALTER TABLE public."account" RENAME TO staging;',
+      'DROP TABLE public."account";',
+      'INSERT INTO public."account" SELECT * FROM public.legacy;',
+      'UPDATE public."account" SET issuer = (SELECT max(issuer) FROM public.legacy);',
+    ])("retains an unqualified PostgreSQL loss after a possible alias is changed: %s", (statement) => {
+      const dropColumn = 'ALTER TABLE account DROP COLUMN issuer;'
+      const losses = runPostgresLosses(['CREATE TABLE "account" (issuer text);'], [statement], [dropColumn])
+      expect(losses).toContain('drops column "issuer" from "account"')
+    })
+
+    it.each([
+      ["account", "public.account"],
+      ["public.account", "account"],
+    ])("retains PostgreSQL losses on %s with a foreign key referencing %s", (table, parent) => {
+      const create = [`CREATE TABLE ${table} (id integer PRIMARY KEY);`]
+      const reference = [`ALTER TABLE public.legacy ADD FOREIGN KEY (account_id) REFERENCES ${parent}(id) ON DELETE CASCADE;`]
+      expect(runPostgresLosses(create, reference, [`DELETE FROM ${table};`])).toEqual(['deletes every row of "account"'])
+      const renamed = table.replace("account", "staging")
+      expect(runPostgresLosses(create, reference, [`ALTER TABLE ${table} RENAME TO staging;`, `DELETE FROM ${renamed};`]))
+        .toEqual(['deletes every row of "staging"'])
+    })
+
+    it("does not track a PostgreSQL table that can disappear at commit", () => {
+      const dropColumn = 'ALTER TABLE account DROP COLUMN issuer;'
+      expect(runPostgresLosses(["CREATE TABLE account (id integer) ON COMMIT DROP;"], [dropColumn]))
+        .toEqual(['drops column "issuer" from "account"'])
+      expect(runPostgresLosses([`CREATE TABLE account (issuer text DEFAULT 'ON COMMIT DROP');`], [dropColumn])).toEqual([])
+    })
+
+    it.each([
+      "SET search_path TO archive, public;",
+      "SET LOCAL search_path TO archive;",
+      "RESET search_path;",
+      "SELECT set_config('search_path', 'archive', true);",
+      "DO $$ BEGIN PERFORM set_config('search_path', 'archive', true); END $$;",
+      "CREATE SCHEMA archive;",
+      "DROP SCHEMA public CASCADE;",
+      "CREATE TEMP TABLE \"account\" (\"id\" serial);",
+    ])("retains unqualified PostgreSQL losses after a statement that can change the search path: %s", (statement) => {
+      const losses = runPostgresLosses(['CREATE TABLE "account" ("id" serial);'], [statement], ['CREATE TABLE "session" ("id" serial);', 'DROP TABLE "account";', 'DROP TABLE "session";'])
+      expect(losses.filter(loss => loss.startsWith("drops table"))).toEqual(['drops table "account"', 'drops table "session"'])
     })
 
     it("accepts PostgreSQL losses with a stable schema-qualified identity", () => {
@@ -292,7 +345,7 @@ describe("migration data loss", () => {
       expect(runPostgresLosses(
         ['CREATE TABLE "public.notes" (id integer);'],
         ['DROP TABLE "public.notes";', 'DROP TABLE "public.notes";'],
-      )).toEqual(['drops table "public.notes"', 'drops table "public.notes"'])
+      )).toEqual(['drops table "public.notes"'])
     })
 
     it("retains a qualified PostgreSQL copy when its unqualified source can resolve elsewhere", () => {
@@ -347,7 +400,6 @@ describe("migration data loss", () => {
         [statement],
         ["DROP TABLE notes;", "DROP TABLE notes;"],
       )).toEqual(['drops table "notes"', 'drops table "notes"'])
-      // A permanent table tracked earlier can also be shadowed by the temporary table.
       expect(runLosses(
         ["CREATE TABLE notes (id integer);", statement],
         ["DROP TABLE notes;", "DROP TABLE notes;", "DROP TABLE notes;"],

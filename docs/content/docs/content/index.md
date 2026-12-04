@@ -39,7 +39,7 @@ Content reads it as the page /intro.
 ```
 
 ```ts [server/api/intro.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import content from '../content'
 
 // One page, and a menu of every page
@@ -58,7 +58,7 @@ pnpm vitehub content publish --collection posts --id hello
 ```
 
 ```ts [server/api/search.get.ts]
-import { defineEventHandler, getQuery } from 'h3'
+import { defineEventHandler, getQuery } from 'nitro/h3'
 import content from '../content'
 
 // Search every page: /api/search?q=hello

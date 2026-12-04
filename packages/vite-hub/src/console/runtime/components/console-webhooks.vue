@@ -47,21 +47,13 @@ import ConsoleTooltip from "./console-tooltip.vue";
 import ConsoleTabs from "./console-tabs.vue";
 import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
-/**
- * The Webhooks section: the member endpoints, each webhook of `server/webhooks/`, the debounce timers that wait now, and
- * the delivery log. Every list and button calls a `webhooks.*` operation as the Console user. The page names the URL
- * and secret variables and shows the URL host, never the URL or the secret. Admins see member endpoints read-only and
- * can disable one; Redeliver of a member delivery shows only to its owner.
- */
 const props = defineProps<{
   definitionsBase: string;
   details: ConsoleContributedSection;
   sectionsBase: string;
 }>();
 
-// The rail's Search button and Cmd+K open the search of the page. Its API routes sit next to the sections route.
 const apiBase = props.sectionsBase.replace(/\/sections$/, "");
-// The log filter and the open delivery live in the URL, so a reload or a shared link opens the same view.
 const { delivery: openId, owner: ownerFilter, state: filter, webhook: webhookFilter } = useConsoleQuery({
   delivery: querySelection(),
   owner: querySelection({ history: "replace" }),
@@ -73,7 +65,6 @@ const toast = useConsoleToast();
 const readOnly = ref(false);
 
 const webhooks = ref<ConsoleWebhook[]>([]);
-// `undefined` while the app has member endpoints off.
 const memberEndpoints = ref<ConsoleMemberEndpoint[]>();
 const memberEndpointsError = ref<unknown>();
 const pending = ref<ConsoleWebhookDelivery[]>([]);
@@ -86,7 +77,6 @@ const deliveriesLoading = ref(true);
 let request: AbortController | undefined;
 let logRequest: AbortController | undefined;
 
-/** Loads the webhooks and the pending timers, then the log. A failed list shows its error in place of that list. */
 async function load(): Promise<void> {
   request?.abort();
   const controller = new AbortController();
@@ -132,7 +122,6 @@ async function loadLog(): Promise<void> {
 
 watch([filter, ownerFilter, webhookFilter], () => void loadLog());
 
-// One clock for the countdowns. It ticks each second while a timer waits.
 const now = ref(Date.now());
 let clock: ReturnType<typeof setInterval> | undefined;
 let dueReload: ReturnType<typeof setTimeout> | undefined;
@@ -143,7 +132,6 @@ watch(() => pending.value.length > 0, (waiting) => {
   if (waiting) clock = setInterval(() => (now.value = Date.now()), 1_000);
 }, { immediate: true });
 
-/** The next time the lists may change on their own: when a timer is due, or soon while a delivery is due or sending. */
 const nextChange = computed(() => {
   const active = [...pending.value, ...deliveries.value].filter(entry => entry.state === "pending" || entry.state === "sending");
   return active.reduce<number | undefined>((soonest, entry) => {
@@ -151,8 +139,6 @@ const nextChange = computed(() => {
     return soonest === undefined || at < soonest ? at : soonest;
   }, undefined);
 });
-// The lists load again a few seconds after the next change, and keep loading while a delivery stays due or sending,
-// so a slow receiver or a late Queue still ends in its final state.
 watch([nextChange, loading, deliveriesLoading], ([at, listsLoading, logLoading]) => {
   if (dueReload) clearTimeout(dueReload);
   dueReload = undefined;
@@ -168,7 +154,6 @@ function chooseFilter(value: string | number): void {
   if (next) filter.value = next as ConsoleWebhookLogFilter;
 }
 
-// The Owner and Endpoint filters. `all` stands for no filter, which the URL leaves out.
 const memberList = computed(() => memberEndpoints.value ?? []);
 const memberRows = computed(() => memberList.value.map(endpoint => ({ endpoint, result: memberEndpointResult(endpoint) })));
 const ownerItems = computed(() => [
@@ -184,26 +169,22 @@ const chooseOwner = (value: unknown) => { ownerFilter.value = typeof value === "
 const chooseEndpoint = (value: unknown) => { webhookFilter.value = typeof value === "string" && value !== "all" ? value : undefined; };
 const logFiltered = computed(() => filter.value !== "all" || Boolean(ownerFilter.value || webhookFilter.value));
 
-/** The agent of a member endpoint, with its logo, such as T3 Code, Claude Code, or Codex. */
 function agentLabel(agent: string | null): string {
   return invocationBrand(agent ?? undefined)?.label ?? "Agent";
 }
 const agentMark = (agent: string | null) => () => invocationBrandMark(invocationBrand(agent ?? undefined), "size-3.5");
 
-/** Where a delivery went: the webhook name, or the agent and owner of a member endpoint. */
 function deliveryTarget(entry: ConsoleWebhookDelivery): string {
   if (!entry.webhook.startsWith(memberWebhookPrefix)) return entry.webhook;
   const endpoint = deliveryMemberEndpoint(entry, memberList.value);
   return endpoint ? `${memberEndpointOwner(endpoint)} · ${agentLabel(endpoint.agent)}` : "A removed member endpoint";
 }
 
-// A member delivery goes out again only for its owner, so the buttons show only on the Console user's own.
 const canSendNow = (entry: ConsoleWebhookDelivery) => !entry.webhook.startsWith(memberWebhookPrefix) || deliveryMemberEndpoint(entry, memberList.value)?.mine === true;
 const canRedeliver = (entry: ConsoleWebhookDelivery) => canRedeliverDelivery(entry, memberList.value);
 
 const signatureLabels: Record<ConsoleWebhook["signature"], string> = { github: "GitHub signature", stripe: "Stripe signature" };
 
-/** The URL and secret variables of a webhook, with whether this server has a value for each. */
 function variables(webhook: ConsoleWebhook): Array<{ label: string, name: string, set: boolean }> {
   return [{ label: "URL", name: webhook.url, set: webhook.urlSet }, { label: "Secret", name: webhook.secret, set: webhook.secretSet }];
 }
@@ -211,7 +192,6 @@ function variables(webhook: ConsoleWebhook): Array<{ label: string, name: string
 const envLink = (name: string) => ({ name: "vitehub-console-env", query: { q: name } });
 const isoTime = (value: number) => new Date(value).toISOString();
 
-// A row action runs its operation, then the lists load again. The row stays disabled until then.
 const busy = ref(new Set<string>());
 async function run(key: string, label: string, action: () => Promise<unknown>): Promise<void> {
   if (busy.value.has(key)) return;
@@ -233,7 +213,6 @@ const sendNow = (entry: ConsoleWebhookDelivery) => run(entry.id, "send it now", 
 const redeliver = (entry: ConsoleWebhookDelivery) => run(entry.id, "redeliver", () => changeWebhookDelivery("redeliver", entry.id));
 const toggleEndpoint = (endpoint: ConsoleMemberEndpoint) => run(endpoint.id, endpoint.disabledAt === null ? "disable the endpoint" : "enable the endpoint", () => setMemberEndpointDisabled(endpoint.id, endpoint.disabledAt === null));
 
-// Cancel drops the collected events, so it asks first.
 const cancelling = ref<ConsoleWebhookDelivery>();
 const cancelOpen = computed({ get: () => Boolean(cancelling.value), set: (open) => { if (!open) cancelling.value = undefined; } });
 function confirmCancel(): void {
@@ -242,7 +221,6 @@ function confirmCancel(): void {
   if (entry) void run(entry.id, "cancel", () => changeWebhookDelivery("cancel", entry.id));
 }
 
-// The detail panel reads the delivery with its body through `webhooks.get`.
 const opened = ref<ConsoleWebhookDelivery>();
 const openedError = ref<unknown>();
 let openRequest: AbortController | undefined;

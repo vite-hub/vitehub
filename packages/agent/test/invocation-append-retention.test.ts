@@ -115,7 +115,6 @@ it.each(["memory", "sqlite"] as const)("assigns unique storage sequences at coun
 
 it("projects a newly appended title after the previous title observation was evicted", async () => {
   const store = createMemoryAgentInvocationStore()
-  // Reopen a record whose title projection survived observation eviction.
   await store.create(record("title-evicted", {
     observationLimits: limits(3, 1024),
     title: "Previous",

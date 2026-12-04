@@ -10,7 +10,6 @@ import { runWorkspaceDevCli } from "../src/cli.ts"
 import { readWorkspaceDevToken, refreshWorkspaceDevToken, runWorkspaceDevCommand, workspaceDevHeader, workspaceDevHeaderValue, workspaceDevTokenHeader } from "../src/server.ts"
 import { hubWorkspace } from "../src/vite.ts"
 
-/** The dev server of the project. The CLI never guesses a port, so each test names it. */
 const devServerEnv: NodeJS.ProcessEnv = { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }
 
 function stream() {
@@ -37,7 +36,6 @@ function ndjsonResponse(lines: unknown[]) {
 }
 
 
-/** A Session host that runs the real command, with a HOME whose `.profile` sets PATH as Debian's /etc/profile does. */
 async function profileResettingHost() {
   const home = await mkdtemp(join(tmpdir(), "vitehub-workspace-profile-"))
   await writeFile(join(home, ".profile"), "export PATH=/from/profile\n")

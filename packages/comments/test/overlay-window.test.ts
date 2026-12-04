@@ -2,7 +2,7 @@
 import { loadViteHubPageTools, stopViteHubPageTools } from "@vite-hub/internal/runtime/page-tools-loader"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { commentsButton, openList, press, serveComments, type } from "./overlay-harness.ts"
+import { commentsButton, menuItem, openList, press, serveComments, type } from "./overlay-harness.ts"
 
 import type { ElementAnchor } from "../src/types.ts"
 
@@ -12,10 +12,8 @@ vi.mock("@vite-hub/realtime/client", () => ({
 
 const ada = { id: "ada", name: "Ada Lovelace" }
 const anchor = { kind: "element", selector: "main > h1", x: 0, y: 0 } satisfies ElementAnchor
-// As the Comments plugin registers it: a lazy tool that `?comment=<n>` opens.
 const tool = { id: "comments", label: "Comments", icon: "i-lucide-message-square-text", hotkey: "c", script: "/overlay.js", lazy: true, param: "comment" }
 
-/** The page tools session, and the real Comments API of a site where Ada may comment. */
 async function site(lazy = false) {
   const server = await serveComments({ identify: () => ada })
   const api = server.fetch.getMockImplementation()!
@@ -34,7 +32,7 @@ async function openPanel() {
   const bar = document.querySelector("vitehub-pill")!.querySelector<HTMLElement>("vitehub-tool[slot=comments]")!
   await vi.waitFor(() => expect(commentsButton(bar)).toBeTruthy())
   await openList(bar)
-  const list = () => bar.shadowRoot?.querySelector<HTMLButtonElement>("button[title=\"All comments on this page\"]")
+  const list = () => menuItem(bar, "All comments")
   const window = document.querySelector<HTMLElement>("vitehub-window")!
   const panel = window.shadowRoot!.querySelector(".body > div")!.shadowRoot!
   return { bar, list, window, panel }
@@ -73,7 +71,9 @@ describe("the Comments list in the pill's window", () => {
   })
 
   it("names CommentPanel after the page without a heading or composer, and follows navigation", async () => {
-    await site()
+    const { comments } = await site()
+    const [, thread] = await comments.create({ page: "/", anchor, body: "Resolved comment", author: ada })
+    await comments.resolve(thread!.id, { by: ada })
     const { panel } = await openPanel()
     const section = () => panel.querySelector('[data-slot="comment-panel"]')
     await vi.waitFor(() => expect(section()!.getAttribute("aria-label")).toBe("/"))
@@ -85,7 +85,8 @@ describe("the Comments list in the pill's window", () => {
   })
 
   it("follows the page theme, and the window follows it too", async () => {
-    await site()
+    const { comments } = await site()
+    await comments.create({ page: "/", anchor, body: "Original comment", author: ada })
     const { window: pageWindow, panel } = await openPanel()
     const panelHost = panel.host as HTMLElement
     expect(panel.querySelector("style")!.textContent).toContain("color-scheme: light")
@@ -105,13 +106,12 @@ describe("the Comments list in the pill's window", () => {
     const input = panel.querySelector<HTMLTextAreaElement>('textarea[aria-label="Reply"]')!
     await type(input, "Unsent reply")
     pageWindow.shadowRoot!.querySelector<HTMLButtonElement>(".hide")!.click()
-    await vi.waitFor(() => expect(list()!.getAttribute("aria-expanded")).toBe("false"))
+    await vi.waitFor(() => expect(pageWindow.hidden).toBe(true))
     window.dispatchEvent(new Event("scroll"))
     await new Promise(resolve => setTimeout(resolve, 50))
     list()!.click()
     expect(panel.querySelector('textarea[aria-label="Reply"]')).toBe(input)
     expect(input.value).toBe("Unsent reply")
-    // Turning the tools off asks first, because the reply was not sent.
     vi.mocked(window.confirm).mockReturnValue(false)
     document.querySelector("vitehub-pill")!.shadowRoot!.querySelector<HTMLButtonElement>("button[aria-label=\"Turn off ViteHub tools\"]")!.click()
     expect(window.confirm).toHaveBeenCalledOnce()
@@ -140,7 +140,7 @@ describe("the Comments list in the pill's window", () => {
     history.replaceState(null, "", "/?vitehub=comments&tab=2")
     await loadViteHubPageTools({ load: () => import("../src/overlay/index.ts") })
     const bar = document.querySelector("vitehub-pill")!.querySelector<HTMLElement>("vitehub-tool[slot=comments]")!
-    await vi.waitFor(() => expect(commentsButton(bar)?.textContent).toBe("Click anywhere"))
+    await vi.waitFor(() => expect(commentsButton(bar)?.getAttribute("aria-pressed")).toBe("true"))
     expect(location.pathname + location.search).toBe("/?tab=2")
   })
 

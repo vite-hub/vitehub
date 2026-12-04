@@ -2,7 +2,6 @@ import type { LogSource } from "./source.ts";
 
 const sourceKey: unique symbol = Symbol.for("vitehub.logs.source");
 
-// One server bundle serves one project, and its Vite module runners share the global object.
 type LogSourceScope = typeof globalThis & { [sourceKey]?: LogSource };
 
 /** The host connects a source. It remains the owner of capture and provider setup. */

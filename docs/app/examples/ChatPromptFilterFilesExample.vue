@@ -7,7 +7,6 @@ const input = ref("");
 const files = ref<FileUIPart[]>([]);
 const rejected = ref<string[]>([]);
 
-// Keep files up to 200 KB. Return `[]` to reject the complete batch.
 function filterFiles(batch: readonly File[]) {
   rejected.value = batch.filter((file) => file.size > maxSize).map((file) => file.name);
   return batch.filter((file) => file.size <= maxSize);

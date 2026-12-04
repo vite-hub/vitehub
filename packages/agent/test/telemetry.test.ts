@@ -657,10 +657,7 @@ describe("Agent telemetry", () => {
       runtime: "unknown",
       waitUntil(task) { tasks.push(Promise.resolve(task)) },
     }, { prompt: "report a problem" })
-    // SAFETY: This test fixture intentionally supplies an async-iterable custom Driver result.
-    for await (const _event of stream as AsyncIterable<unknown>) {
-      // Consume the invocation so telemetry reaches its terminal export.
-    }
+    for await (const _event of stream as AsyncIterable<unknown>) {}
     await Promise.all(tasks)
 
     const events = telemetry.mock.calls[0]![0].spans
@@ -1354,7 +1351,6 @@ describe("Agent telemetry", () => {
       runtime: "unknown",
       waitUntil(task) { tasks.push(Promise.resolve(task)) },
     }, {})
-    // SAFETY: streamAgent returns an async iterable stream for streamed invocations.
     for await (const _event of stream as AsyncIterable<unknown>) {}
     await Promise.all(tasks)
 
@@ -1448,7 +1444,6 @@ describe("Agent telemetry", () => {
 
       expect(telemetry).toHaveBeenCalledTimes(3)
       expect(telemetry.mock.calls[1]![0]).toMatchObject({ signal: "logs" })
-      // SAFETY: The third recorded call is asserted above to be the terminal trace export.
       expect((telemetry.mock.calls[2]![0] as { spans: Array<{ status: unknown }> }).spans[0]!.status).toEqual({ code: "OK" })
     }
     finally {
@@ -1745,7 +1740,6 @@ describe("Agent telemetry", () => {
     const telemetry = vi.fn()
     const agent = defineAgent({
       capabilities: [telemetryCapability(telemetry)],
-      // SAFETY: The invalid binding is intentional input for this setup-failure regression.
       runEvents: {} as never,
       driver: { run: () => "unreachable" },
     })

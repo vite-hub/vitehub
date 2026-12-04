@@ -1,10 +1,5 @@
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 
-/**
- * The Server Env names of each Forge, and the HTTP status of a failed Forge request. `@vite-hub/forge` exports them.
- * Channels and Workspaces import them from here, so an app without a Forge does not install or bundle `@vite-hub/forge`.
- */
-
 /** One Server Env value of a Forge. */
 export interface ForgeEnvField {
   /** Host variable names in lookup order. The `VITEHUB_` name comes first, then the `forges` name. */
@@ -16,7 +11,7 @@ export interface ForgeEnvField {
 
 /** Server Env fields of each Forge. */
 export type ForgeEnv = {
-  github: Record<"appId" | "baseUrl" | "installationId" | "appOwner" | "appInstallations" | "privateKey" | "privateKeyPath" | "token" | "webhookSecret", ForgeEnvField>
+  github: Record<"appId" | "baseUrl" | "clientId" | "clientSecret" | "installationId" | "appOwner" | "appInstallations" | "privateKey" | "privateKeyPath" | "token" | "webhookSecret", ForgeEnvField>
   gitlab: Record<"baseUrl" | "token" | "webhookSecret", ForgeEnvField>
   forgejo: Record<"baseUrl" | "token" | "webhookSecret", ForgeEnvField>
   gitea: Record<"baseUrl" | "token" | "webhookSecret", ForgeEnvField>
@@ -32,6 +27,8 @@ export const forgeEnv: ForgeEnv = {
   github: {
     appId: { names: ["VITEHUB_GITHUB_APP_ID", "FORGES_GITHUB_APP_ID"], description: "GitHub App ID that signs in as the GitHub App with the private key." },
     baseUrl: { names: ["VITEHUB_GITHUB_BASE_URL", "FORGES_GITHUB_BASE_URL"], description: "GitHub API URL for GitHub Enterprise Server." },
+    clientId: { names: ["VITEHUB_GITHUB_CLIENT_ID", "FORGES_GITHUB_CLIENT_ID"], description: "Client ID of the GitHub App that signs a person in to act as themselves." },
+    clientSecret: { names: ["VITEHUB_GITHUB_CLIENT_SECRET", "FORGES_GITHUB_CLIENT_SECRET"], secret: true, description: "Client secret of the GitHub App that trades a sign-in code for a user token." },
     installationId: { names: ["VITEHUB_GITHUB_INSTALLATION_ID", "FORGES_GITHUB_INSTALLATION_ID"], description: "GitHub App installation ID for the repositories of one owner." },
     appOwner: { names: ["VITEHUB_GITHUB_APP_OWNER"], description: "Repository owner of the GitHub App installation ID." },
     appInstallations: { names: ["VITEHUB_GITHUB_APP_INSTALLATIONS"], description: "JSON object that maps each repository owner to its GitHub App installation ID." },
@@ -89,9 +86,6 @@ export function forgeImportError(error: unknown, feature: string): unknown {
   return internalErrorDiagnostics.INTERNAL_FORGE_NOT_INSTALLED({ cause: error, feature })
 }
 
-// Node: Cannot find package '@vite-hub/forge'. workerd: No such module "@vite-hub/forge". A Vite build without the
-// optional peer: Could not resolve "@vite-hub/forge". A missing dependency of Forge itself names that dependency, so it
-// stays a plain load error.
 function isMissingForge(error: unknown): boolean {
   return error instanceof Error && /(?:cannot find (?:package|module)|no such module|could not resolve) ['"]@vite-hub\/forge['"]/i.test(error.message)
 }

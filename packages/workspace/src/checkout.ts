@@ -16,18 +16,12 @@ import type { WorkspaceChangedFile, WorkspaceChanges, WorkspaceCommitResult, Wor
 /** The lock file at the project root. Commit it: it records the remote revision that each checkout folder matches. */
 export const workspaceLockFile = "vitehub.lock"
 
-/** One local folder that is a working copy of one ref of a Workspace. */
 interface WorkspaceCheckout {
-  /** The folder, relative to the project root, that holds the files of the Workspace root. */
   dir: string
   ref: string
-  /** The deployed app that holds the Workspace. Missing: the dev server of the project. */
   remote?: string
-  /** The remote revision that the folder was last merged with. Null before the first pull of an empty ref. */
   head: string | null
-  /** SHA-256 of each file at `head`, by Workspace path. A local file with another digest is a local change. */
   files: Record<string, string>
-  /** Paths that the last pull could not merge and that have no conflict markers, such as binary files. */
   conflicts?: string[]
 }
 
@@ -39,7 +33,6 @@ interface WorkspaceLock {
 /** Calls one operation of the app, as `callOperationFromCli()` does. Tests pass a direct call. */
 export type WorkspaceCheckoutCall = (operation: string, input: unknown, remote: string | undefined) => Promise<{ ok: true, value: unknown } | { ok: false, code?: string, message: string, fix?: string, status?: number }>
 
-/** A failed remote operation, with the code, message, and fix of the app's diagnostic. */
 function remoteFailure(result: { code?: string, fix?: string, message: string }): Error {
   if (!result.code) return workspaceErrorDiagnostics.WORKSPACE_CHECKOUT_FAILED({ message: result.message })
   return new Diagnostic({ code: result.code, why: result.message, ...(result.fix ? { fix: result.fix } : {}) })
@@ -53,15 +46,11 @@ export function checkoutFailure(error: unknown): { code: string, fix?: string, m
 
 type Bytes = Uint8Array
 
-// Folders that never belong to a checkout, in lower case. The Workspace reserves `.git` and `.vitehub`. The match
-// ignores case and trailing dots and spaces, because Windows opens `NODE_MODULES` and `node_modules.` as
-// `node_modules`, and macOS ignores case. A remote path can come from any system, so the match is the same everywhere.
 const ignored = new Set([".git", ".vitehub", "node_modules", ".ds_store"])
 /** Line patterns shared by working-tree scans and Git index searches. */
 export const conflictMarkerPatterns = ["^<{7}( |\r?$)", "^>{7}( |\r?$)"]
 const conflictMarkers = conflictMarkerPatterns.map(pattern => new RegExp(pattern, "m"))
 
-/** The suffix of the temporary file of an atomic write. A command that stopped before the rename leaves one behind. */
 const temporarySuffix = ".vitehub-tmp"
 
 function portableKey(name: string): string {
@@ -78,25 +67,18 @@ function ignoredPath(path: string): boolean {
   return path.split("/").some(ignoredName)
 }
 
-/** A folder path to compare. Windows and macOS file systems ignore case, so `content` and `CONTENT` are one folder. */
 function folderKey(folder: string): string {
   return process.platform === "win32" || process.platform === "darwin" ? portableKey(folder) : folder
 }
 
-/** Lock keys are Workspace names and file paths, including names such as `__proto__`. */
 function ownRecord<T>(record: Record<string, T>): Record<string, T> {
   Object.setPrototypeOf(record, null)
   return record
 }
 
-/**
- * Use one portable spelling for every file and directory component, on every platform. Check the whole tree before
- * writing: checking only changed files misses aliases of unchanged files, local files, and shared parent folders.
- */
 function validateCheckoutPaths(paths: Iterable<string>, directories: Iterable<string> = []): void {
   const nodes = new Map<string, { path: string, directory: boolean }>()
   const add = (path: string, directory: boolean) => {
-    // Valibot record schemas omit these exact keys from workspace.commit's put map. Refuse instead of losing a put.
     if (!directory && ["__proto__", "constructor", "prototype"].includes(path)) {
       throw workspaceErrorDiagnostics.WORKSPACE_CHECKOUT_PATH({ path, problem: "reserved" })
     }
@@ -146,7 +128,6 @@ function encode(bytes: Bytes): { content: string, encoding: "base64" | "utf8" } 
   return value === undefined ? { content: Buffer.from(bytes).toString("base64"), encoding: "base64" } : { content: value, encoding: "utf8" }
 }
 
-/** True when a text file still has Git conflict markers. */
 function hasConflictMarkers(content: string): boolean {
   return conflictMarkers.every(pattern => pattern.test(content))
 }
@@ -155,14 +136,8 @@ function lines(value: string): string[] {
   return value.match(/[^\n]*\n|[^\n]+$/g) ?? []
 }
 
-// The largest middle part, in base lines times side lines, that gets a full line match. Past it, the middle counts as
-// one changed region: about 16 MB of table.
 const maximumMatchCells = 4_000_000
 
-/**
- * For each line of `base`, the index of the same line in `side` on a longest common subsequence, or -1. The common
- * first and last lines match directly, so the table covers only the changed middle.
- */
 function matches(base: readonly string[], side: readonly string[]): number[] {
   const result = Array.from({ length: base.length }, () => -1)
   let start = 0
@@ -231,7 +206,6 @@ export function mergeText(base: string, local: string, remote: string, labels: {
     if (same(localLines, baseLines)) out.push(...remoteLines)
     else if (same(remoteLines, baseLines) || same(localLines, remoteLines)) out.push(...localLines)
     else if (baseLines.length === localLines.length && baseLines.length === remoteLines.length) {
-      // Both sides replaced lines one for one, such as edits to two adjacent lines.
       let localRun: string[] = []
       let remoteRun: string[] = []
       const flush = () => {
@@ -280,15 +254,9 @@ export function mergeText(base: string, local: string, remote: string, labels: {
   return { conflicts, text: out.join("") }
 }
 
-/**
- * Writes a file as a new file in the same folder, then renames it over `target`. A hard link to the old file keeps
- * its content, a link at `target` is replaced and not followed, and a failed write leaves the old file.
- */
 async function writeAtomic(target: string, bytes: Bytes | string): Promise<void> {
-  // A replaced file keeps its permission bits, such as an executable script.
   const mode = await lstat(target).then(stat => stat.isFile() ? stat.mode & 0o777 : 0o666, () => 0o666)
   const temporary = join(dirname(target), `.${basename(target)}.${randomBytes(6).toString("hex")}${temporarySuffix}`)
-  // O_EXCL and O_NOFOLLOW fail on any path that exists at the temporary name, including a link created after the check.
   await writeFile(temporary, bytes, { flag: constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode })
   try {
     await rename(temporary, target)
@@ -307,7 +275,6 @@ async function readWorkspaceLock(rootDir: string): Promise<WorkspaceLock> {
   let source: string
   try {
     if ((await lstat(join(rootDir, workspaceLockFile))).isSymbolicLink()) throw lockSymlinkError()
-    // O_NOFOLLOW also rejects a link created after the check.
     const handle = await open(join(rootDir, workspaceLockFile), constants.O_RDONLY | constants.O_NOFOLLOW)
     try {
       source = await handle.readFile("utf8")
@@ -337,7 +304,6 @@ async function readWorkspaceLock(rootDir: string): Promise<WorkspaceLock> {
   validateCheckoutFolders(rootDir, lock)
   for (const entry of Object.values(lock.workspaces)) {
     ownRecord(entry.files)
-    // Older locks can track paths that scan excludes. Forget them without deleting remote files.
     for (const path of Object.keys(entry.files)) if (ignoredPath(path)) delete entry.files[path]
     validateCheckoutPaths(Object.keys(entry.files))
     const conflicts = entry.conflicts?.filter(path => !ignoredPath(path))
@@ -363,7 +329,6 @@ async function writeWorkspaceLock(rootDir: string, lock: WorkspaceLock): Promise
   await writeAtomic(join(rootDir, workspaceLockFile), `${JSON.stringify(sorted, null, 2)}\n`)
 }
 
-// Age cannot prove that an owner stopped. An interrupted command leaves a lock for manual cleanup.
 const lockMutexFile = `${workspaceLockFile}.lock`
 const lockWaitMs = 10_000
 
@@ -392,11 +357,6 @@ async function withLockMutex<T>(rootDir: string, work: () => Promise<T>): Promis
   }
 }
 
-/**
- * Writes the entries of `names` from `lock` into the lock file as it is now, and keeps the other entries. Another
- * command can have changed them since this command read the lock, such as a concurrent pull of another Workspace.
- * A name without an entry in `lock` is removed.
- */
 async function saveWorkspaceLock(rootDir: string, lock: WorkspaceLock, names: readonly string[]): Promise<void> {
   await withLockMutex(rootDir, async () => {
     const current = await readWorkspaceLock(rootDir)
@@ -434,7 +394,6 @@ function validateCheckoutFolders(rootDir: string, lock: WorkspaceLock): void {
   }
 }
 
-/** Every file of the checkout folder by Workspace path, with its bytes. Fails on a link in it or its ancestors. */
 async function scan(rootDir: string, folder: string, directories: string[] = []): Promise<Map<string, Bytes>> {
   await assertNoSymlinks(rootDir, folder)
   const files = new Map<string, Bytes>()
@@ -450,7 +409,6 @@ async function scan(rootDir: string, folder: string, directories: string[] = [])
     for (const entry of entries) {
       if (ignoredName(entry.name)) continue
       const path = join(dir, entry.name)
-      // A skipped link would look like a deleted file, and the next push would delete it on the remote.
       if (entry.isSymbolicLink()) throw workspaceErrorDiagnostics.WORKSPACE_CHECKOUT_SYMLINK({ path: relative(folder, path) })
       if (entry.isDirectory()) {
         directories.push(relative(folder, path).split(sep).join("/"))
@@ -483,7 +441,6 @@ export async function assertNoSymlinks(rootDir: string, target: string): Promise
   }
 }
 
-/** The local file of a relative Workspace path, checked for existing symbolic links. */
 async function localPath(rootDir: string, folder: string, path: string): Promise<string> {
   validateCheckoutPaths([path])
   const segments = path.split("/")
@@ -509,7 +466,6 @@ interface WorkspaceLocalChanges {
   added: string[]
   modified: string[]
   deleted: string[]
-  /** Text files with conflict markers, and paths in `conflicts` of the lock. */
   conflicted: string[]
 }
 
@@ -527,11 +483,9 @@ function localChanges(entry: WorkspaceCheckout, files: Map<string, Bytes>): Work
   return result
 }
 
-/** What happened to one path in a pull. */
 interface WorkspacePullFile {
   path: string
   action: "added" | "updated" | "deleted" | "merged" | "conflict" | "kept"
-  /** Why a path was kept or conflicts, for the person who resolves it. */
   note?: string
 }
 
@@ -579,7 +533,6 @@ async function callOrThrow<T>(context: WorkspaceCheckoutContext, remote: string 
   return result.value as T
 }
 
-/** Creates the lock entry of a Workspace on its first pull, or checks the options of a later pull against it. */
 function checkoutEntry(rootDir: string, lock: WorkspaceLock, workspace: string, options: { dir?: string, ref?: string, remote?: string }): WorkspaceCheckout {
   const existing = lock.workspaces[workspace]
   if (existing) {
@@ -624,7 +577,6 @@ async function applyRemote(rootDir: string, folder: string, entry: WorkspaceChec
   else delete entry.files[path]
   const localDigest = localBytes ? digestOf(localBytes) : undefined
   const remoteDigest = remoteBytes ? digestOf(remoteBytes) : undefined
-  // No local change: take the remote side.
   if (localDigest === known) {
     if (remoteBytes) {
       await put(rootDir, folder, path, remoteBytes)
@@ -633,7 +585,6 @@ async function applyRemote(rootDir: string, folder: string, entry: WorkspaceChec
     if (localBytes) await remove(rootDir, folder, path)
     return { path, action: "deleted" }
   }
-  // Both sides made the same change.
   if (localDigest === remoteDigest) return { path, action: remoteBytes ? "updated" : "deleted" }
   if (!remoteBytes) return { path, action: "kept", note: "The remote deleted this file and you changed it. Your file stays; push it to restore it on the remote, or delete it." }
   if (!localBytes) {
@@ -668,7 +619,6 @@ interface WorkspacePullOptions {
   dir?: string
   ref?: string
   remote?: string
-  /** Paths that take the remote version, also when you changed them. */
   theirs?: string[]
 }
 
@@ -690,7 +640,6 @@ export async function pullWorkspaces(context: WorkspaceCheckoutContext, options:
     }
   }
   catch (error) {
-    // A first pull that failed before it wrote a file, such as on a 401, leaves no entry, so a wrong --dir or --url is not kept.
     const entry = created ? lock.workspaces[options.workspace!] : undefined
     if (entry && entry.head === null && !Object.keys(entry.files).length) delete lock.workspaces[options.workspace!]
     throw error
@@ -729,7 +678,6 @@ async function takeTheirs(context: WorkspaceCheckoutContext, workspace: string, 
 interface WorkspacePushOptions {
   workspace?: string
   message?: string
-  /** Write files that someone else holds an edit lease on, such as a Content document open in the Console. */
   overrideLease?: boolean
 }
 
@@ -753,7 +701,6 @@ export async function pushWorkspaces(context: WorkspaceCheckoutContext, options:
 async function pushEntry(context: WorkspaceCheckoutContext, workspace: string, entry: WorkspaceCheckout, options: Pick<WorkspacePushOptions, "message" | "overrideLease">): Promise<WorkspacePushResult> {
   const { message, overrideLease } = options
   const folder = folderOf(context.rootDir, entry.dir)
-  // Another push can land between the pull and the commit. Pull and try again, a few times.
   for (let attempt = 0; ; attempt++) {
     const pull = await pullEntry(context, workspace, entry)
     const files = await scan(context.rootDir, folder)
@@ -776,7 +723,6 @@ async function pushEntry(context: WorkspaceCheckoutContext, workspace: string, e
     assertCommitSize(workspace, input, putFiles)
     const called = await context.call("workspace.commit", input, entry.remote)
     if (!called.ok) {
-      // Only a moved head is worth a retry. Any other refusal, such as a held edit lease, fails the same way again.
       if (called.code === "WORKSPACE_CONFLICT" && attempt < 3) continue
       throw remoteFailure(called)
     }
@@ -790,14 +736,11 @@ async function pushEntry(context: WorkspaceCheckoutContext, workspace: string, e
           if (error.code !== "ENOENT") throw error
           return undefined
         })
-        // Keep edits made while the commit was in flight as local changes against the committed bytes.
         if (current && digestOf(current) === digestOf(submitted)) await put(context.rootDir, folder, path, committed)
       }
     }
     for (const path of local.deleted) delete entry.files[path]
     const result: WorkspacePushResult = { workspace, ref: entry.ref, revision: revision.id, pushed, pull }
-    // A new ref with a parent started from another ref, as the GitHub Store starts one from the default branch.
-    // Pull every file of the new ref, so the folder also has the files that it copied.
     if (entry.head === null && revision.parentId !== null) {
       const after = await pullEntry(context, workspace, entry)
       result.after = { ...after, files: after.files.filter(file => !pushed.includes(file.path)) }
@@ -813,12 +756,7 @@ function formatBytes(bytes: number): string {
   return `${bytes} bytes`
 }
 
-/**
- * A push is one revision, so it cannot be split into more calls. Fails before the call when the request body, as
- * `callOperation()` sends it, is over the request limit of `workspace.commit`, and names the largest files.
- */
 function assertCommitSize(workspace: string, input: object, putFiles: Record<string, { content: string }>): void {
-  // The birpc message also holds `"t":"q"` and an id of 21 characters.
   const bytes = Buffer.byteLength(JSON.stringify({ m: "workspace.commit", a: [input], t: "q", i: "0".repeat(21) }))
   if (bytes <= workspaceCommitRequestBytes) return
   const largest = Object.entries(putFiles)
@@ -831,7 +769,6 @@ function assertCommitSize(workspace: string, input: object, putFiles: Record<str
 
 interface WorkspaceStatusOptions {
   workspace?: string
-  /** Also ask the remote which files changed since the last pull. */
   remote?: boolean
 }
 

@@ -79,7 +79,6 @@ export function readOperationRpcReply(value: unknown): OperationRpcReply | undef
     const error = readOperationRpcError(value.e)
     return error ? { t: "s", ...(id ? { i: id } : {}), e: error } : undefined
   }
-  // JSON drops `r: undefined`, so a reply without `r` is an operation that returned nothing.
   return id ? { t: "s", i: id, r: value.r } : undefined
 }
 
@@ -105,7 +104,6 @@ export interface OperationRpcServer<Operation> {
  * up on a plain object and call `toString` or `constructor` from its prototype.
  */
 export async function answerOperationRpc<Operation>(call: OperationRpcCall, server: OperationRpcServer<Operation>): Promise<OperationRpcReply> {
-  // birpc types its listener as returning void, but it returns the promise of the answered call.
   let receive: ((message: OperationRpcCall) => unknown) | undefined
   let posted: { i: string, r?: unknown, e?: unknown } | undefined
   let resolved = false
@@ -126,20 +124,17 @@ export async function answerOperationRpc<Operation>(call: OperationRpcCall, serv
           return await server.run(operation, args[0])
         }
         catch (reason) {
-          // birpc treats a falsy rejection as success. Keep the original reason for the diagnostic.
           rejection = { reason }
           throw rejection
         }
       }
     },
     proxify: false,
-    // The server never calls the client, so no call waits for a timeout.
     timeout: -1,
   })
   await receive!(call)
   invariant(posted, "birpc posts one reply for each request message that it receives")
   if (!Object.hasOwn(posted, "e")) return { t: "s", i: call.i, r: posted.r }
-  // birpc refuses a name that the resolver does not return with its own error. The caller names the failure.
   const error = rejection ? rejection.reason : resolved ? posted.e : server.unknown(call.m)
   return { t: "s", i: call.i, e: server.failure(error) }
 }
@@ -157,15 +152,12 @@ export async function callOperationRpc<Answer extends OperationRpcAnswer>(name: 
       receive = listener
     },
     post: async (message: OperationRpcCall) => {
-      // birpc puts `m` first, so the server can read the operation name, and its byte limit, from the first bytes.
       answer = await send(JSON.stringify(message))
       const reply = readOperationRpcReply(answer.body)
       if (!reply || (reply.i !== undefined && reply.i !== message.i)) throw notReply
-      // birpc settles only the call with the id of the reply. A refusal without an id answers this call.
       await receive!({ ...reply, i: message.i })
     },
     proxify: false,
-    // The answer arrives in the same request, so the transport owns the timeout, such as the signal of a fetch.
     timeout: -1,
   })
   try {

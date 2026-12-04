@@ -8,7 +8,9 @@ icon: i-lucide-code-2
 
 ## Require a managed rate limit
 
-`requireRateLimit(event, id, options)` resolves when the request is allowed. At build time, ViteHub finds these calls and writes their IDs and policies to Provider Output, the generated host config.
+`requireRateLimit(event, id, options)` returns the decision when the request is allowed. At build time, ViteHub finds these calls and writes their IDs and policies to Provider Output, the generated host config.
+
+If your middleware used to return `requireRateLimit()` directly, await the guard without returning its result. Returning the decision sends it as the response instead of letting the request continue.
 
 ```ts fragment
 await requireRateLimit(event, 'image-upload', {
@@ -54,7 +56,7 @@ export async function publishBurst(event: H3Event, ownerId: string) {
 The default `429` says `Rate limit exceeded.`. Pass `message` to tell the user what to do, and `code` when the client translates errors by code:
 
 ```ts [server/api/demo/session.post.ts]
-import { defineHandler } from 'h3'
+import { defineHandler } from 'nitro/h3'
 import { requireRateLimit } from 'vite-hub/rate-limit'
 
 export default defineHandler(async (event) => {
@@ -77,7 +79,7 @@ An app error handler that builds its own response must copy `error.headers`, or 
 `checkRateLimit(event, id, options)` takes the same arguments, without `message` and `code`, and consumes the same counters as `requireRateLimit()`, but it returns an `[error, decision]` Result instead of throwing. Use it when a limited request still gets an answer, such as a cached or cheaper result.
 
 ```ts [server/api/og.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { checkRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
@@ -93,11 +95,11 @@ export default defineEventHandler(async (event) => {
 
 ## Give back a request
 
-`refundRateLimit(event, id, options)` gives back one request, for example when the work that the request paid for failed. Pass the same ID, policy, and `key` as the `requireRateLimit()` call:
+`requireRateLimit()` returns the decision of an allowed request, and `checkRateLimit()` returns it in its Result. `decision.refund()` gives back that request, for example when the work that the request paid for failed:
 
 ```ts [server/api/tutor.post.ts]
-import { defineHandler, HTTPError } from 'h3'
-import { refundRateLimit, requireRateLimit } from 'vite-hub/rate-limit'
+import { defineHandler, HTTPError } from 'nitro/h3'
+import { requireRateLimit } from 'vite-hub/rate-limit'
 
 export default defineHandler(async (event) => {
   const body = await event.req.json()
@@ -106,23 +108,23 @@ export default defineHandler(async (event) => {
     throw new HTTPError({ message: 'Expected a learner ID and a question.', status: 400 })
   }
   const { learnerId, question } = body
-  await requireRateLimit(event, 'tutor', { key: learnerId, limit: 5, window: '1d' })
+  const decision = await requireRateLimit(event, 'tutor', { key: learnerId, limit: 5, window: '1d' })
   const answer = await fetch('https://tutor.example.com/answer', { body: JSON.stringify({ question }), method: 'POST' })
   if (!answer.ok) {
     // The model failed, so this question does not count
-    await refundRateLimit(event, 'tutor', { key: learnerId, limit: 5, window: '1d' })
+    await decision.refund()
     throw new HTTPError({ message: 'The tutor is unavailable. Try again.', status: 502 })
   }
   return await answer.json()
 })
 ```
 
-It returns `[error, result]`. `result.status` is `refunded`, `unsupported` on the Cloudflare Rate Limiting binding, or `unavailable` when the driver failed. `error` is `RATE_LIMIT_R0013` for a request without a key.
+`refund()` returns a result. `status` is `refunded`, `unsupported` with a `reason`, or `unavailable` when the driver failed.
 
-- Refund only a request that was allowed. The refund gives back one request in the current window. It does nothing when the window has no request.
+- The refund credits only the counter that allowed the request. When that window ended or a reset ran before the refund, the request no longer counts, so the refund does nothing.
+- A decision gives back its request once. A second call, a rejected decision, an unavailable decision, and a prerendered request return `unsupported`.
 - The memory and `kv` drivers support it. The Cloudflare binding for `10s` and `1m` windows does not. On Cloudflare, other windows count in KV, so they support it. See [Deploy to Cloudflare](/docs/rate-limit/hosts#deploy-to-cloudflare).
-- ViteHub discovers `refundRateLimit()` calls like the other guards, so the ID and policy must be static and match the guard of the same ID.
-- A direct limiter has `limiter.refund({ key })`, which returns the same result without the tuple.
+- The decision of `limiter.consume({ key })` from a direct limiter has the same `refund()`.
 
 ## Public imports
 
@@ -130,7 +132,6 @@ It returns `[error, result]`. `result.status` is `refunded`, `unsupported` on th
 | --- | --- |
 | `requireRateLimit` from `vite-hub/rate-limit` | Enforce a managed Rate Limit in an H3 handler. |
 | `checkRateLimit` from `vite-hub/rate-limit` | Consume a managed Rate Limit and return its decision. |
-| `refundRateLimit` from `vite-hub/rate-limit` | Give back one request of a managed Rate Limit. |
 | `peekRateLimit`, `resetRateLimit` from `vite-hub/rate-limit` | Read or reset the counter of a managed Rate Limit in the current runtime. |
 | `createRateLimiter` from `vite-hub/rate-limit` | Build a direct limiter around a custom driver. |
 | `memoryRateLimitDriver` from `vite-hub/rate-limit/drivers/memory` | Fixed windows in one process. |

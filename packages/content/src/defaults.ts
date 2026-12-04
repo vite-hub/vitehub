@@ -1,6 +1,3 @@
-// Constants of the Workspace-backed Content runtime, kept here so the main `@vite-hub/content` entry can export them
-// without loading Workspace.
-
 /** The history ref that stores pending and failed schedules, one file per schedule. */
 export const contentSchedulesRef = "schedules" as const
 

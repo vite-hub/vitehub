@@ -9,9 +9,6 @@ async function loadViteEnv(rootDir: string): Promise<Record<string, string> | un
   if (viteLoadEnv === null) return
   if (!viteLoadEnv) {
     try {
-      // Keep the optional build-tool lookup opaque to runtime bundlers. A
-      // literal dynamic import makes Rollup pull all of Vite into Workers that
-      // merely use a GitHub Workspace source.
       const candidate = (await import(/* @vite-ignore */ viteModuleId)).loadEnv
       if (typeof candidate !== "function") {
         viteLoadEnv = null

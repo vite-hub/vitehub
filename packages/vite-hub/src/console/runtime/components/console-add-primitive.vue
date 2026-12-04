@@ -16,10 +16,6 @@ import ConsoleSectionIcon from "./console-section-icon.vue";
 import ConsoleDialog from "./console-dialog.vue";
 import ConsoleKbd from "./console-kbd.vue";
 
-/**
- * Lists the primitives that the app does not use yet. A chosen primitive shows a prompt for a coding agent first, and
- * the `vitehub add` command for people who do it by hand. The Console never changes the app itself.
- */
 const props = defineProps<{
   appName: string;
   navigation?: ConsoleNavigation;
@@ -42,7 +38,6 @@ function choose(id: string | undefined): void {
   consoleAddPrimitiveChoice.value = id;
 }
 
-/** Enter in the filter opens the first match, as in a command palette. */
 function chooseFirst(): void {
   const first = groups.value[0]?.primitives[0];
   if (first) choose(first.id);

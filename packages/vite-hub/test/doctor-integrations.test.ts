@@ -46,7 +46,6 @@ describe("vitehub/realtime-carets", () => {
       ),
       "src/Other.vue": "<script setup lang=\"ts\">\nimport CollaborationCaret from \"@tiptap/extension-collaboration-caret\"\n</script>\n",
     })).toEqual([])
-    // A second editor in a Realtime app that ViteHub does not sync.
     expect(await codes(realtimeCarets, {
       "package.json": manifest({ "@vite-hub/realtime": "*" }),
       "src/Plain.vue": "<script setup lang=\"ts\">\nimport CollaborationCaret from \"@tiptap/extension-collaboration-caret\"\n</script>\n",
@@ -334,7 +333,6 @@ describe("vitehub/no-nuxthub-leftovers", () => {
         "nuxt.config.ts": configText = `export default defineNuxtConfig({ modules: [${modules}], vitehub: { host: "node", database: true } })\n`,
         ...installed("@evlog/nuxthub", { peerDependencies: { "@nuxthub/core": "^0.10.12", "evlog": "^2.0.0" } }),
         ...installed("hub-tools", { dependencies: { "@nuxthub/core": "^0.10.12" } }),
-        // False positives: a dev-only peer, a peer on another NuxtHub package, and a plain module.
         ...installed("dev-peer", { devDependencies: { "@nuxthub/core": "^0.10.12" } }),
         ...installed("kv-peer", { peerDependencies: { "@nuxthub/kv": "^1.0.0" } }),
         ...installed("@nuxt/content", { peerDependencies: { "better-sqlite3": "*" } }),
@@ -348,12 +346,10 @@ describe("vitehub/no-nuxthub-leftovers", () => {
       [expect.any(String), "`@evlog/nuxthub` lists `@nuxthub/core` in its peerDependencies, so the"],
       [expect.any(String), "`hub-tools` lists `@nuxthub/core` in its dependencies, so the package "],
     ])
-    // A listed module points at its entry, and a package outside `modules` at the `modules` key.
     expect(found.map(diagnostic => diagnostic.range && configText.slice(diagnostic.range.start, diagnostic.range.end))).toEqual([
       "\"@evlog/nuxthub\"",
       expect.stringMatching(/^modules: \[/),
     ])
-    // An app that does not use ViteHub yet gets no report.
     const before = await run({ "@nuxthub/core": "^0.10.12", "@evlog/nuxthub": "^1.0.0" }, "\"@nuxthub/core\", \"@evlog/nuxthub\"")
     expect(before.diagnostics.filter(diagnostic => diagnostic.code === "VHUB0032")).toEqual([])
   })
@@ -378,13 +374,14 @@ describe("vitehub/no-removed-apis", () => {
         "import { cms } from \"vite-hub/content/presets/cms\"",
         "import { cost, gmail } from \"vite-hub/agent/capabilities\"",
         "import { documents } from \"@vite-hub/content/collections\"",
+        "import { useObservability } from \"vite-hub/agent/observability\"",
         "export const tools = [cost(), gmail({ mode: \"draft\" })]",
         "export const pages = documents({ route: id => `/blog/${id}` })",
-        "export { runSandboxTask, cms }",
+        "export { runSandboxTask, cms, useObservability }",
       ),
       "server/api/reminders.post.ts": "import { schedules } from \"vite-hub/schedule/runtime\"\nexport const create = () => schedules.create({ target: \"reminder\", cron: \"0 9 * * *\" })\n",
       "src/Chat.vue": "<script setup lang=\"ts\">\nimport { AgentChat, AgentFileTree } from \"@vite-hub/ui\"\n</script>\n",
-    })).toEqual(Array(8).fill("VHUB0033"))
+    })).toEqual(Array(9).fill("VHUB0033"))
   })
 
   it("accepts current APIs", async () => {
@@ -452,7 +449,6 @@ describe("vitehub/comments-entry", () => {
       "server/comments.ts": "import { defineComments } from \"vite-hub/comments\"\nexport default defineComments({})\n",
       "server/utils/comments.ts": "import { defineComments } from \"vite-hub/comments\"\nexport const threads = defineComments({ database: name })\n",
     })).toEqual([])
-    // A default export selects Comment operations, which have no `database` option.
     expect(await codes(commentsEntry, {
       "server/comments.ts": "import { defineComments } from \"vite-hub/comments\"\nexport default defineComments({ database: name })\n",
     })).toEqual([])

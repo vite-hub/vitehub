@@ -1,6 +1,3 @@
-// The schema form: Console form fields from an object JSON Schema, their defaults, value summaries, and validation
-// copy. Content documents use it for their properties; any Console section with a JSON Schema can use it too.
-
 /** One invalid field value at a field path, as an owner validator reports it, such as Content's `CONTENT_INVALID`. */
 export interface ConsoleFieldIssue {
   field?: string
@@ -62,13 +59,11 @@ function schemaTypes(schema: Record<string, unknown>): string[] {
   return Array.isArray(type) ? type.filter((entry): entry is string => String(entry) === entry) : []
 }
 
-/** Unwraps `anyOf`/`oneOf` with a `null` branch, which optional fields often produce. */
 function nonNullSchema(schema: Record<string, unknown>): Record<string, unknown> {
   for (const key of ["anyOf", "oneOf"] as const) {
     const options = Array.isArray(schema[key]) ? schema[key].map(record).filter(option => option !== undefined) : []
     const present = options.filter(option => !schemaTypes(option).every(type => type === "null"))
     if (!options.length || present.length !== 1) continue
-    // Keep the title and description of the optional wrapper.
     const unwrapped = { ...present[0] }
     if (schema.description) unwrapped.description = schema.description
     if (schema.title) unwrapped.title = schema.title
@@ -91,7 +86,6 @@ function fieldKind(schema: Record<string, unknown>): ConsoleSchemaFieldKind {
   if (type === "string") {
     if (schema.format === "date") return "date"
     if (schema.format === "date-time") return "date-time"
-    // Long limits suggest prose, such as a summary.
     return Number(schema.maxLength) > 200 ? "text" : "string"
   }
   if (type === "number") return "number"
@@ -100,10 +94,8 @@ function fieldKind(schema: Record<string, unknown>): ConsoleSchemaFieldKind {
   if (type === "array") {
     const items = record(schema.items)
     const itemTypes = items ? schemaTypes(items) : []
-    // Tags edit plain text, so formats that are plain text too, such as URLs and emails, stay tags.
     const textFormat = items?.format === undefined || ["email", "uri", "url"].includes(String(items.format))
     if (items && itemTypes.length === 1 && itemTypes[0] === "string" && !items.enum && textFormat) return "string-list"
-    // Any other item with a shape, such as a link object or a date, edits as a list of those fields.
     return items && fieldKind(nonNullSchema(items)) !== "json" ? "list" : "json"
   }
   if (type === "object" && record(schema.properties)) return "object"
@@ -129,7 +121,6 @@ function describeField(name: string, value: unknown, required: boolean, label?: 
   }
   if (kind === "object") {
     field.fields = describeConsoleSchemaFields(property)
-    // `{ src, alt }` holds an image by its URL, so the form can show it.
     const text = (child: string) => field.fields!.find(entry => entry.name === child && (entry.kind === "string" || entry.kind === "text"))
     const src = text("src")
     if (src && text("alt")) field.image = { alt: "alt", src: src.name }
@@ -157,7 +148,6 @@ export function consoleSchemaItemValue(item: ConsoleSchemaField): unknown {
   return undefined
 }
 
-// Names that usually hold the title of a list item, in order of preference.
 const itemTitleNames = ["label", "title", "name", "heading", "question", "value"]
 
 /**
@@ -222,14 +212,12 @@ export function compactConsoleFieldValues(fields: readonly ConsoleSchemaField[],
     const value = result[field.name]
     if (field.kind === "object" && field.fields && record(value)) {
       const nested = compactConsoleFieldValues(field.fields, record(value)!)
-      // An optional object that the editor left empty is absent, not `{}` with missing required keys.
       const empty = Object.values(nested).every(entry => entry === "" || entry === undefined || entry === null)
       if (empty && !field.required) delete result[field.name]
       else result[field.name] = nested
       continue
     }
     if (field.kind === "list" && field.item?.kind === "object" && field.item.fields && Array.isArray(value)) {
-      // Each item drops its own empty optional values, such as a link without an icon.
       const item = field.item
       result[field.name] = value.map(entry => record(entry) ? compactConsoleFieldValues(item.fields!, record(entry)!) : entry)
     }
@@ -260,8 +248,6 @@ export function consoleValueSummary(field: Pick<ConsoleSchemaField, "fields" | "
   return parts.filter(Boolean).join(nested ? ", " : " · ")
 }
 
-// Field validation copy: the field name and the constraint, such as `Name is required.` (Geist input).
-
 /**
  * Rewrites a validator message as the field name plus the constraint. Messages from Standard Schema validators, such
  * as `Invalid input: expected string, received undefined`, read as raw types; unknown messages keep their own words.
@@ -290,7 +276,6 @@ export function consoleFieldIssueMessage(label: string, message: string): string
 /** Rewrites the message of each field issue with the label of the field it belongs to, such as `Author name is required.` */
 export function humanizeConsoleFieldIssues(fields: readonly ConsoleSchemaField[], issues: readonly ConsoleFieldIssue[]): ConsoleFieldIssue[] {
   return issues.map((issue) => {
-    // Array indexes identify list items, but do not have schema fields of their own.
     const path = [issue.field, ...issue.path].filter(segment => segment !== undefined && String(segment) === segment)
     let level: readonly ConsoleSchemaField[] | undefined = fields
     const labels: string[] = []
@@ -301,7 +286,6 @@ export function humanizeConsoleFieldIssues(fields: readonly ConsoleSchemaField[]
       level = field.fields
     }
     if (!labels.length) return issue
-    // A nested field names its parent too, so `Name` under Author reads `Author name`.
     const label = labels.length > 1 ? `${labels.at(-2)} ${labels.at(-1)!.toLowerCase()}` : labels[0]!
     return { ...issue, message: consoleFieldIssueMessage(label, issue.message) }
   })

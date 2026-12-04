@@ -41,7 +41,6 @@ type ConfigHook = (config: Record<string, unknown>) => Promise<void>
 
 function configHook(plugin: ReturnType<typeof hubComments>): ConfigHook {
   const hook = plugin.config
-  // SAFETY: The test calls the concrete hook with the Vite config fields that it reads.
   const handler = (hook && "handler" in hook ? hook.handler : hook) as unknown as (config: Record<string, unknown>, env: { command: "build", mode: string }) => Promise<void>
   return config => handler(config, { command: "build", mode: "production" })
 }
@@ -152,7 +151,7 @@ describe("hubComments", () => {
     const config: Record<string, unknown> = { nitro: { plugins: [] }, root }
     await configHook(plugin)(config)
     const file = join(root, ".vitehub/nitro/comments/plugin.mjs")
-    expect(config.nitro).toMatchObject({ plugins: [file] })
+    expect(config.nitro).toMatchObject({ plugins: [ownModule(import.meta.url, "runtime/client-request-plugin"), file] })
     const source = await readFile(file, "utf8")
     expect(source).toContain("const comments = commentsDefinitionOf(definitionModule,")
     expect(source).toContain("users: commentsAuthUsers")
@@ -160,7 +159,6 @@ describe("hubComments", () => {
     expect(source).toContain("attachments: blob")
     expect(source).toContain('import { commentsPostgresSchema as schema } from "vite-hub/comments/database/postgres"')
     expect(source).toContain('dialect: "postgresql"')
-    // The page tool stays unless the app turns the overlay off.
     expect(source).toContain('overlay: "/_vitehub/comments/assets/overlay.js')
     const off = hubComments({ overlay: false })
     await configHook(off)({ nitro: { plugins: [] }, root })
@@ -205,7 +203,6 @@ describe("hubComments", () => {
       expect(error).toMatchObject({ code: "COMMENTS_B0001", fix: expect.stringContaining("database: false") })
     }
     await expect(resolve([{ name: "@vite-hub/database/vite" }])).resolves.toBeUndefined()
-    // An app without the file needs nothing.
     const plain = hubComments()
     await configHook(plain)({ root: await project(false) })
     expect(() => (plain.configResolved as unknown as (config: ResolvedConfig) => void)({ plugins: [] } as unknown as ResolvedConfig)).not.toThrow()
@@ -224,7 +221,6 @@ describe("hubComments", () => {
     await writeFile(join(root, "server/comments.ts"), `import { defineComments } from ${JSON.stringify(new URL("../src/index.ts", import.meta.url).href)}\n${source}`)
     const plugin = hubComments()
     await configHook(plugin)({ root })
-    // SAFETY: The hook only reads the Database plugin from this partial resolved config.
     const resolve = plugin.configResolved as unknown as (config: Pick<ResolvedConfig, "plugins">) => Promise<void>
     await expect(resolve({ plugins: [{ name: "@vite-hub/database/vite" }] })).rejects.toMatchObject({ code: "COMMENTS_B0002" })
   })

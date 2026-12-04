@@ -49,18 +49,10 @@ async function unwrap<T>(run: () => Promise<Result<T, string>>): Promise<T> {
   return result[1]
 }
 
-/**
- * Access to the Webhooks section of the Console decides. Most operations never read the signed-in user. Those with
- * `user: true` do: a member delivery goes out again only for the member who owns its endpoint.
- */
 function defineWebhooksOperation<Input, Output>(definition: Omit<OperationDefinition<Input, Output>, "section" | "user">, options: { user?: true } = {}): OperationDefinition<Input, Output> {
   return defineOperation({ ...definition, cli: { namespace: "webhooks", ...definition.cli }, section: "webhooks", ...options.user ? {} : { user: false as const } })
 }
 
-/**
- * The caller of a member action. A call that the ViteHub Console signs names a Console account, which is not an app
- * user, so only its email can match the owner. Any other call names an app user by id.
- */
 async function memberCaller(context: OperationContext): Promise<MemberCaller | undefined> {
   const { request, user } = context
   if (!user || context.access.via === "cli" || context.surface === "cli") return undefined
@@ -84,7 +76,6 @@ function endpointChange(endpoint: MemberEndpoint): MemberEndpointChange {
   return { id: endpoint.id, owner: endpoint.owner, disabledAt: endpoint.disabledAt, disabledBy: endpoint.disabledBy }
 }
 
-/** The name that the Console shows for the person who disabled an endpoint. */
 function personLabel(context: OperationContext): string {
   const { user } = context
   if (!user) return context.surface === "cli" ? "the CLI" : "an admin"

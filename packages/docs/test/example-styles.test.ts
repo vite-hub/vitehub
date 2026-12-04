@@ -33,7 +33,6 @@ function selectorsSetting(property: string, value: string): string[] {
   return rules.filter(rule => rule.nodes.some(node => node.type === "decl" && node.prop === property && node.value === value)).flatMap(rule => rule.selectors)
 }
 
-// happy-dom drops everything after the first combinator inside `:has()`, so these selectors need linkedom.
 function preview(html: string, view = "preview") {
   const { document } = parseHTML(`<!doctype html><html><body><div class="vh-example" data-view="${view}"><div class="vh-example-body" data-v-example><div class="docs-example-preview">${html}</div><div class="code"></div></div></div></body></html>`)
   return document.querySelector(".docs-example-preview")!

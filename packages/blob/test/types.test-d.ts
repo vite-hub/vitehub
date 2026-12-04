@@ -89,7 +89,6 @@ describe("types", () => {
     expectTypeOf(authorize).parameter(0).toHaveProperty("session").toEqualTypeOf<Record<string, unknown>>()
     expectTypeOf(authorize).returns.toMatchTypeOf<boolean | Response | Promise<boolean | Response>>()
 
-    // The H3 event of the route reaches helpers of the app that take it.
     const canRead = (event: H3Event, pathname: string) => event.context.params?._ === pathname
     const withEvent: BlobServeAuthorize = ({ event, user }) => canRead(event, `${user.id}/meal.jpg`)
     expectTypeOf(withEvent).parameter(0).toHaveProperty("event").toEqualTypeOf<H3Event>()
@@ -163,7 +162,6 @@ describe("types", () => {
   })
 
   it("types Blob reference schemas as Standard Schema and Standard JSON Schema", () => {
-    // Structural copies of the @standard-schema/spec v1 interfaces, which this package does not depend on.
     interface StandardSchemaV1<Input = unknown, Output = Input> {
       readonly "~standard": {
         readonly version: 1

@@ -10,9 +10,6 @@ import { eventDatabase } from "./event-helpers.ts"
 import type { BetterAuthPlugin } from "better-auth"
 import { defineFixedAuth } from "./fixed-auth.ts"
 
-// Exercise the public adapter contract used by OAuth Provider 1.7.7, without a remote OAuth server.
-// https://github.com/better-auth/better-auth/blob/v1.7.7/packages/oauth-provider/src/consent.ts
-// https://github.com/better-auth/better-auth/blob/v1.7.7/packages/oauth-provider/src/oauthConsent/endpoints.ts
 const consentPlugin: BetterAuthPlugin = {
   id: "consent-contract-fixture",
   schema: { oauthConsent: { fields: { clientId: { type: "string" }, userId: { type: "string" } } } },

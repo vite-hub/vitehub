@@ -29,7 +29,6 @@ describe("Console signatures", () => {
     expect(signature).toMatch(new RegExp(`^key=CI, t=1794400000, origin=https://app\\.example\\.com, body=${digest}, v1=[\\w-]{86}$`))
     const text = consoleSignedText({ bodySha256: digest, caller, key: "CI", method: "post", origin: "https://app.example.com", target: "/_vitehub/rpc", timestamp: "1794400000" })
     expect(text).toBe(`vitehub-signature-v1\nPOST\n/_vitehub/rpc\nhttps://app.example.com\n1794400000\nCI\n${digest}\n${caller}`)
-    // Anyone with the public key can check the documented text with plain Web Crypto.
     const key = await crypto.subtle.importKey("raw", Buffer.from(publicKey, "base64url"), { name: "Ed25519" }, false, ["verify"])
     const bytes = Buffer.from(signature.slice(signature.indexOf("v1=") + 3), "base64url")
     await expect(crypto.subtle.verify({ name: "Ed25519" }, key, bytes, new TextEncoder().encode(text))).resolves.toBe(true)
@@ -59,7 +58,6 @@ describe("Console signatures", () => {
   it("names the caller header when the app does not know the caller", async () => {
     const { privateKey, publicKey } = await createConsoleKeyPair()
     const headers = new Headers(await signConsoleRequest({ body, caller: { user: { id: "u" }, via: "console" }, key: { name: "CI", privateKey }, method: "POST", now, url }))
-    // A newer Console sends a surface that this app has no rules for. The caller check runs before the signature check.
     headers.set(consoleCallerHeader, Buffer.from(JSON.stringify({ surface: "agent", user: { id: "u" }, via: "console" })).toString("base64url"))
     const keys = readConsolePublicKeys({ VITEHUB_CONSOLE_KEY_CI: publicKey })
     if (!(keys instanceof Map)) throw new Error(keys.message)

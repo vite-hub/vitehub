@@ -5,16 +5,10 @@ import { consoleAspectRatio, consoleFocalCropPosition, consoleMediaAspects } fro
 
 import type { ConsoleMediaFocal } from "../client/media-library";
 
-/**
- * Sets the focal point of an image: click or drag on the image, or focus the marker and use the arrow keys (Shift for
- * larger steps). The previews below show how each common aspect crops around the point, the same way the serve route
- * crops variants. The model updates on release, so a drag saves once.
- */
 const props = defineProps<{
   alt?: string;
   color?: string;
   disabled?: boolean;
-  /** Natural size, so the frame keeps the image's aspect before it loads. */
   height?: number;
   src: string;
   width?: number;

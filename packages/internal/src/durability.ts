@@ -1,5 +1,6 @@
 import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
+import { isRecordOrFunction } from "./object.ts"
 
 /**
  * One durability reporter that a primitive's Vite plugin contributes through `vitehub.durability`. The Node server
@@ -25,10 +26,6 @@ export interface DurabilityPluginMetadata {
   durability?: () => readonly DurabilityContribution[]
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return Object(value) === value && !Array.isArray(value)
-}
-
 /** The durability reporters of the Vite plugins, in plugin order. Nested plugin lists are read too. */
 export function collectDurabilityContributions(plugins: readonly unknown[]): DurabilityContribution[] {
   const collected: DurabilityContribution[] = []
@@ -37,13 +34,13 @@ export function collectDurabilityContributions(plugins: readonly unknown[]): Dur
       for (const item of plugin) visit(item)
       return
     }
-    if (!isObject(plugin) || !isObject(plugin.vitehub)) return
+    if (!isRecordOrFunction(plugin) || !isRecordOrFunction(plugin.vitehub)) return
     const durability = plugin.vitehub.durability
     if (!(durability instanceof Function)) return
     const entries: unknown = durability()
     if (!Array.isArray(entries)) return
     for (const entry of entries as unknown[]) {
-      if (isObject(entry) && typeof entry.primitive === "string" && typeof entry.module === "string" && typeof entry.export === "string") {
+      if (isRecordOrFunction(entry) && typeof entry.primitive === "string" && typeof entry.module === "string" && typeof entry.export === "string") {
         collected.push({ primitive: entry.primitive, module: entry.module, export: entry.export, input: entry.input })
       }
     }

@@ -20,33 +20,16 @@ import ConsoleTooltip from "./console-tooltip.vue";
 import ConsoleBadge from "./console-badge.vue";
 import ConsoleTabs from "./console-tabs.vue";
 
-/**
- * The side browser of the document editor, with its own toolbar. The draft view posts the document on screen to the
- * page URL with a signed token, so the site renders it with its own routes and nothing is saved. The published view
- * loads the page with `?vitehub-content-published`, so it shows what guests see even when this browser has a whole-site
- * preview cookie, which stays as it is. Each render loads into a new frame and replaces the old one when it is ready, so
- * the page does not flash and the Console history does not grow.
- *
- * Elements that `contentField()` marks select their field in the editor. Text fields of this document become editable
- * in place in the draft view.
- */
 const props = defineProps<{
   client: ConsoleDocumentsClient;
   collection: { name: string, kind: "documents" | "singleton" };
   documentId: string;
-  /** The page of the document on this origin. */
   url: URL;
-  /** The document on screen for the draft view. */
   document: ConsolePreviewDocument;
-  /** Fields that can change in place: top-level text fields. Empty when this tab cannot edit. */
   textFields: readonly string[];
-  /** The edits on screen are local to this tab. */
   local: boolean;
-  /** The field focused in the editor, outlined in the page. */
   highlight?: string;
-  /** Increments to load the page again, such as after a publish. */
   reloads: number;
-  /** On a small screen the preview covers the editor and offers a way back. */
   overlay: boolean;
 }>();
 
@@ -60,7 +43,6 @@ interface Frame {
   src?: string;
 }
 
-/** How long the document must stay the same before the draft view renders it again. */
 const renderDelay = 350;
 const frames = ref<Frame[]>([]);
 const shown = ref<number>();
@@ -69,11 +51,9 @@ const failure = ref<string>();
 const loading = ref(false);
 const frameStack = ref<HTMLElement>();
 let frameCount = 0;
-/** Counts renders. A render that waited on the token stops when a newer render, or unmount, started meanwhile. */
 let generation = 0;
 let renderTimer: ReturnType<typeof setTimeout> | undefined;
 let token: { document: string, value: ConsoleDocumentPreview } | undefined;
-/** The element edited in place. The page does not render again until it loses focus. */
 let editing: HTMLElement | undefined;
 let renderPending = false;
 
@@ -82,7 +62,6 @@ const draft = computed(() => view.value === "draft");
 const label = computed(() => (view.value === "published" ? "Published" : props.local ? "Local draft" : "Draft"));
 
 async function freshToken(): Promise<ConsoleDocumentPreview> {
-  // A token signs one document. Ask again a minute before it expires.
   const document = JSON.stringify([props.collection.name, props.documentId]);
   if (token?.document === document && Date.parse(token.value.expiresAt) - Date.now() > 60_000) return token.value;
   const value = await props.client.preview(props.collection.name, props.documentId);
@@ -90,7 +69,6 @@ async function freshToken(): Promise<ConsoleDocumentPreview> {
   return value;
 }
 
-/** Loads the page into a new frame. The shown frame stays until the new one loads. */
 async function render(): Promise<void> {
   clearTimeout(renderTimer);
   if (editing) {
@@ -117,13 +95,10 @@ async function render(): Promise<void> {
   }
   const key = ++frameCount;
   const name = frameName(key);
-  // Keep the shown frame and the newest one. Older frames that did not load yet are dropped.
   frames.value = [...frames.value.filter(frame => frame.key === shown.value), form ? { key, name } : { key, name, src: consolePreviewPublishedUrl(props.url) }];
   if (!form) return;
   await nextTick();
-  // A form whose frame is gone would open a new window, so a newer render or unmount stops it here.
   if (run !== generation || !frameStack.value?.querySelector(`iframe[name="${name}"]`)) return;
-  // A form POST into a new frame replaces its first blank page, so it adds no history entry.
   const element = document.createElement("form");
   element.method = "post";
   element.action = form.action;
@@ -144,7 +119,6 @@ function scheduleRender(): void {
   renderTimer = setTimeout(() => void render(), renderDelay);
 }
 
-/** The document of a frame, only while it shows a page of this origin. */
 function frameDocument(frame: HTMLIFrameElement): Document | undefined {
   try {
     const location = frame.contentWindow?.location;
@@ -152,7 +126,6 @@ function frameDocument(frame: HTMLIFrameElement): Document | undefined {
     return frame.contentDocument ?? undefined;
   }
   catch {
-    // A page on another origin cannot be read.
     return undefined;
   }
 }
@@ -167,10 +140,8 @@ function onFrameLoad(frame: Frame, event: Event): void {
   catch {
     // A page on another origin, such as after a link in the published view.
   }
-  // A new frame first loads its blank page, before the form or the source.
   if (href === "about:blank") return;
   if (frame.key !== frameCount) {
-    // A newer render started; this frame stays hidden and goes away with it.
     return;
   }
   const previous = frameStack.value?.querySelector<HTMLIFrameElement>(`iframe[name="${frameName(shown.value ?? -1)}"]`);
@@ -184,7 +155,6 @@ function onFrameLoad(frame: Frame, event: Event): void {
     return;
   }
   address.value = consolePreviewAddress(page.location);
-  // The site could not show the document, so the frame would show its error page under the Draft label.
   const error = draft.value ? consolePreviewError(page) : undefined;
   if (error) {
     failure.value = error;
@@ -196,11 +166,8 @@ function onFrameLoad(frame: Frame, event: Event): void {
 
 const highlightAttribute = "data-vitehub-preview-highlight";
 
-/** Outlines the fields of this document, and makes clicks on them select or edit their field. */
 function instrument(page: Document): void {
   const style = page.createElement("style");
-  // The page has none of the Console tokens, so the marks take the Console's focus color by value. The marked field
-  // is the one that has focus in the editor.
   const mark = getComputedStyle(document.documentElement).getPropertyValue("--vh-focus").trim() || "Highlight";
   style.textContent = `
     :root { --vitehub-preview-mark: ${mark}; }
@@ -214,7 +181,6 @@ function instrument(page: Document): void {
   applyHighlight(page);
 }
 
-/** An element of the page. Its elements belong to the frame's window, so `instanceof Element` of the Console fails. */
 function pageElement(page: Document, target: EventTarget | null): Element | undefined {
   const PageElement = page.defaultView?.Element;
   return PageElement && target instanceof PageElement ? target : undefined;
@@ -229,7 +195,6 @@ function fieldElement(page: Document, target: EventTarget | null): { element: HT
 
 function onPageClick(page: Document, event: MouseEvent): void {
   const target = fieldElement(page, event.target);
-  // The draft view previews this document only: links would leave it for a page without the draft.
   const link = pageElement(page, event.target)?.closest("a[href]");
   if (draft.value && (link || target)) event.preventDefault();
   if (!target || !draft.value || target.element === editing) return;
@@ -238,10 +203,8 @@ function onPageClick(page: Document, event: MouseEvent): void {
   if (!target.nested && props.textFields.includes(target.field)) startEditing(page, target.element, target.field);
 }
 
-/** Edits a text field in the page. Enter or leaving the element ends the edit; Escape puts the text back. */
 function startEditing(page: Document, element: HTMLElement, field: string): void {
   const original = element.textContent ?? "";
-  // The element may format its field, such as "Category: News"; edit the raw value and keep the display for Escape.
   const stored = props.document.data[field];
   const value = String(stored) === stored ? stored : original;
   editing = element;
@@ -296,7 +259,6 @@ function applyHighlight(page = shownDocument()): void {
   first?.scrollIntoView({ block: "nearest" });
 }
 
-/** Opens the page in a new tab: the draft view posts the same form there. */
 async function openInTab(): Promise<void> {
   if (!draft.value) {
     window.open(consolePreviewPublishedUrl(props.url), "_blank", "noopener");
@@ -325,7 +287,6 @@ async function openInTab(): Promise<void> {
 }
 
 const viewItems = [{ label: "Draft", value: "draft" }, { label: "Published", value: "published" }];
-// Icon tabs: the name is read out but not shown, so the leading slot draws the icon with a hidden name.
 const viewportItems = [{ name: "Desktop", icon: "i-lucide-monitor", value: "desktop" }, { name: "Mobile", icon: "i-lucide-smartphone", value: "mobile" }];
 const viewTab = computed({
   get: () => view.value,
@@ -336,7 +297,6 @@ const viewportTab = computed({
   set: (next: string | number) => (viewport.value = next === "mobile" ? "mobile" : "desktop"),
 });
 
-// Each source compares by value: a save gives the editor a new URL object for the same page, which renders nothing.
 watch([view, () => props.url.href, () => props.reloads], () => void render(), { immediate: true });
 watch(() => JSON.stringify(props.document), () => {
   if (draft.value) scheduleRender();

@@ -8,12 +8,9 @@ import { describe, expect, it, vi } from "vitest"
 import { resolveViteHubServerImports, viteHubServerImports, type ViteHubServerImportFeature } from "../src/nuxt-server-imports.ts"
 import { linkFixtureModules } from "./content-preview-fixture.ts"
 
-// SAFETY: `Object.keys` widens the keys of the const table to string.
 const features = Object.keys(viteHubServerImports) as ViteHubServerImportFeature[]
 const names = Object.values(viteHubServerImports).flatMap(sources => Object.values(sources).flat())
 
-// With `experimental.nitroAutoImports`, Nuxt 5 auto-imports these in server code. Without it, Nuxt reports them as
-// missing imports. Copied from @nuxt/nitro-server 5 `src/imports.ts`, plus Nuxt's own `imports.imports` entries.
 const nuxtServerNames = [
   "clearSession", "createError", "defineEventHandler", "deleteCookie", "deriveSecret", "getCookie", "getQuery",
   "getRequestHeader", "getRequestHeaders", "getRequestHost", "getRequestIP", "getRequestProtocol", "getRequestURL",
@@ -27,7 +24,6 @@ const nuxtServerNames = [
 
 describe("ViteHub server auto-imports", () => {
   it("does not reuse a name that Nuxt 5, Nitro, or H3 auto-imports", async () => {
-    // With `experimental.nitroAutoImports`, Nuxt 5 also auto-imports every lowercase `nitro/h3` export.
     const h3Names = Object.keys(await import("nitro/h3")).filter(name => !/^[A-Z]/.test(name))
     const reserved = new Set([...nuxtServerNames, ...h3Names])
 

@@ -10,7 +10,6 @@ import { chunkParameters } from "../src/runtime/chunk-parameters.ts"
 
 import type { ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
 
-/** The codes that replaced the marked plain errors of chunkParameters() and D1 HTTP migrations. */
 const codes = [
   "DATABASE_CHUNK_INVALID_COUNT",
   "DATABASE_CHUNK_VALUE_TOO_LARGE",
@@ -18,7 +17,6 @@ const codes = [
 ] as const
 
 it.each(codes)("gives %s a fix and its own docs page", (code) => {
-  // Each code takes its own params. One object that has all of them fits every code.
   const create = databaseErrorDiagnostics[code] as (params: { database: string, limit: number, min: number, name: string, per: number, problem: string, reserved: number, value: number }) => Error & { docs?: string, fix?: string }
   const error = create({ database: "default", limit: 100, min: 1, name: "per", per: 1, problem: "m", reserved: 0, value: 0 })
   expect(error.fix).toMatch(/\S/)
@@ -30,8 +28,6 @@ it("throws chunkParameters() argument errors with their code and fix", () => {
   expect(() => chunkParameters([1], { per: 60, reserved: 50 })).toThrow(expect.objectContaining({ code: "DATABASE_CHUNK_VALUE_TOO_LARGE", fix: expect.stringContaining("`limit`") }))
 })
 
-/** A D1 HTTP Database with no Cloudflare credentials in the environment. */
-// SAFETY: The migration plan reads only these fields of a resolved Database config.
 const d1Http = { cloudflare: { binding: "DB", databaseId: "db-uuid", http: true }, dialect: "sqlite", migrationsDir: "migrations", name: "default" } as ResolvedDrizzleDatabaseConfig
 
 it("reports missing D1 HTTP credentials of `vitehub database migrate` with the code of the step", async () => {

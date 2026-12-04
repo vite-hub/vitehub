@@ -6,17 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Window } from "happy-dom"
 import type { Ref } from "vue"
 
-// The package compiles without the DOM library. The test environment installs happy-dom's document.
 const { document } = globalThis as unknown as Window
 
 type SessionState = { data: unknown, error: null, isPending: boolean, isRefetching: boolean, refetch: () => Promise<void> }
 
-// Better Auth's session in the browser, which a test sets once the client has "loaded".
 const betterAuth = vi.hoisted(() => ({ session: undefined as unknown, watched: 0, current: null as unknown, asked: 0, askedAt: [] as unknown[] }))
 
 vi.mock("better-auth/vue", () => ({
   createAuthClient: (options?: { basePath?: string }) => ({
-    // What `/get-session` answers now.
     getSession: async () => {
       betterAuth.asked++
       betterAuth.askedAt.push(options?.basePath)
@@ -29,20 +26,17 @@ vi.mock("better-auth/vue", () => ({
   }),
 }))
 
-/** Waits until the client has loaded Better Auth and follows its session. */
 async function untilLoaded(watched: number): Promise<void> {
   await vi.waitFor(() => expect(betterAuth.watched).toBeGreaterThan(watched))
 }
 vi.mock("#vitehub/auth/abilities", () => import("./fixtures/abilities.ts"))
 
-// Each test gets new modules, because the app shares one session per client.
 let AuthPermission: typeof import("../src/vue.ts").AuthPermission
 let createAuthClient: typeof import("../src/vue.ts").createAuthClient
 let setNuxtAppResolver: typeof import("../src/vue.ts").setNuxtAppResolver
 let setNuxtErrorFactory: typeof import("../src/vue.ts").setNuxtErrorFactory
 let setSessionSeedResolver: typeof import("../src/vue.ts").setSessionSeedResolver
 let useAbility: typeof import("../src/vue.ts").useAbility
-// The class from the same module instance as `vue.ts`, so `toBeInstanceOf()` matches.
 let AbilityError: typeof import("../src/ability-error.ts").AbilityError
 
 beforeEach(async () => {
@@ -59,7 +53,6 @@ function pendingSession(): Ref<SessionState> {
   return ref({ data: null, error: null, isPending: true, isRefetching: false, refetch: async () => {} })
 }
 
-/** Server-rendered HTML without the fragment markers of a slot. */
 async function render(vnode: ReturnType<typeof h>): Promise<string> {
   return (await renderToString(vnode)).replace(/<!--[[\]]-->/g, "")
 }
@@ -113,11 +106,9 @@ describe("<AuthPermission> in the browser", () => {
     }))).mount(root as never)
 
     expect(root.innerHTML).toBe("<!---->")
-    // Better Auth loads in the background, then answers.
     await untilLoaded(watched)
     session.value = { ...session.value, isPending: false, data: author }
     await nextTick()
-    // `pending` hides the content while the post loads.
     expect(root.innerHTML).toBe("<!---->")
     post.value = ownPost
     await nextTick()
@@ -176,7 +167,6 @@ describe("useAbility()", () => {
     expect(ability!.ready.value).toBe(true)
     expect(ability!.can("posts.edit", ownPost)).toBe(true)
     expect(ability!.can("posts.edit", otherPost)).toBe(false)
-    // An optional argument does not make the answer unknown.
     expect(ability!.can("posts.draft")).toBe(true)
     expect(ability!.can("posts.review", otherPost, "read")).toBe(true)
     expect(ability!.can("posts.tag", "a", "b", "c")).toBe(false)
@@ -185,7 +175,6 @@ describe("useAbility()", () => {
   })
 })
 
-/** `useAbility()` in a mounted component, so the session follows Better Auth. */
 function mountAbility(): ReturnType<typeof useAbility> {
   let ability: ReturnType<typeof useAbility> | undefined
   createApp(defineComponent(() => {
@@ -252,7 +241,6 @@ describe("useAbility().authorize()", () => {
   })
 
   it("asks Better Auth in the browser, because the server's session is old after a sign-in or sign-out in the tab", async () => {
-    // The server rendered the app signed out. Then the visitor signed in, and the app navigated without a reload.
     setSessionSeedResolver(() => null)
     betterAuth.session = ref({ data: author, error: null, isPending: false, isRefetching: false, refetch: async () => {} })
     betterAuth.current = author
@@ -264,7 +252,6 @@ describe("useAbility().authorize()", () => {
   })
 
   it("asks the Auth endpoint of the Nuxt page guard, also with a custom basePath below app.baseURL", async () => {
-    // `defineAuth({ basePath: '/auth' })` under Nuxt `app.baseURL: '/app/'`: the Nuxt plugin provides the client of the guard.
     setNuxtAppResolver(() => ({ runWithContext: run => run(), $vitehubAuthClient: createAuthClient({ basePath: "/app/auth" }) }))
     setSessionSeedResolver(() => null)
     betterAuth.session = ref({ data: author, error: null, isPending: false, isRefetching: false, refetch: async () => {} })

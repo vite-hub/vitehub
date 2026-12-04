@@ -14,7 +14,6 @@ type CatalogRow = {
   tiles: CatalogTile[];
 };
 
-// A tile shows the section's icon, the same one as the rail, the sidebar, and the Console.
 const icons = useDocsIcons();
 const groups = docsCatalog(useDocsManifest(), useDocsConfig().categories);
 const rows = computed<CatalogRow[]>(() => {

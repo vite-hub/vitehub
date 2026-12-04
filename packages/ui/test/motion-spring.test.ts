@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forceReducedMotion } from "../src/motion/reduced-motion.ts";
 import { createSpring, setMotionSlowFactor, springs } from "../src/motion/spring.ts";
 
-// A frame clock that the test advances by hand, 60 frames per second.
 let queue: FrameRequestCallback[] = [];
 let now = 0;
 let requests = 0;
@@ -16,7 +15,6 @@ function tick(frames = 1): void {
   }
 }
 
-/** Frames until the loop stops, up to `limit`. */
 function framesUntilIdle(limit = 2000): number {
   let frames = 0;
   while (queue.length && frames < limit) {
@@ -63,7 +61,6 @@ describe("createSpring", () => {
     const speed = spring.velocity;
     expect(speed).toBeGreaterThan(0);
     spring.to(-100);
-    // The speed has not jumped to zero or reversed: the spring still moves toward 100 on the next frame.
     expect(spring.velocity).toBe(speed);
     const before = spring.value;
     tick();
@@ -94,12 +91,21 @@ describe("createSpring", () => {
     expect(peak(springs.snappy)).toBeLessThan(1.05);
   });
 
+  it("never passes rest with the glide preset, and is within 1% of it after 250ms", () => {
+    let max = 0;
+    const spring = createSpring(0, value => (max = Math.max(max, value)), springs.glide);
+    spring.to(1);
+    tick(15);
+    expect(spring.value).toBeGreaterThan(0.99);
+    framesUntilIdle();
+    expect(max).toBeLessThanOrEqual(1);
+  });
+
   it("asks for frames only while a spring moves", () => {
     const spring = createSpring(0, () => {});
     expect(queue).toHaveLength(0);
     spring.to(1);
     spring.to(2);
-    // One loop for both calls, and for every spring.
     createSpring(0, () => {}).to(1);
     expect(queue).toHaveLength(1);
     framesUntilIdle();
@@ -124,7 +130,6 @@ describe("createSpring", () => {
   it("goes to its target in the given seconds with a tween", () => {
     const spring = createSpring(0, () => {});
     spring.to(1, { tween: 0.15 });
-    // The first frame counts 16ms, and the next ones 1/60 s each: 0.150s ends in the 10th frame.
     expect(framesUntilIdle()).toBe(10);
     expect(spring.value).toBe(1);
   });

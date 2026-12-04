@@ -23,7 +23,6 @@ describe("built-in host integration", () => {
     await writeFile(join(root, "package.json"), JSON.stringify({ name: "old-provider-test", type: "module" }))
     for (const feature of ["queue", "rateLimit", "sandboxTask"] as const) {
       const options = { host, env: false, blob: false, workflow: false, queue: false, rateLimit: false }
-      // SAFETY: An app config without types still passes the former key.
       expect(() => vitehub({ ...options, [feature]: { provider: "vercel" } } as never))
         .toThrow(expect.objectContaining({ code: "VITE_HUB_RENAMED_PROVIDER_KEY", fix: expect.stringContaining(`${feature}: { driver: "vercel" }`) }))
       if (host === "node") continue
@@ -31,7 +30,6 @@ describe("built-in host integration", () => {
         await expect(resolveConfig({
           configFile: false,
           root,
-          // SAFETY: An app config without types still passes the former key next to `driver`.
           plugins: [vitehub({ ...options, [feature]: { provider: "vercel", driver: feature === "rateLimit" && host === "vercel" ? "memory" : host } } as never)],
         }, command)).resolves.toBeTruthy()
       }

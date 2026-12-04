@@ -49,7 +49,6 @@ async function app() {
 }
 
 const source = { slug: "hello", page: "/docs/lesson", fixture: "hello" }
-/** Reads a page by URL, as the docs module does: `/docs/lesson` is `docs/lesson.md` or `docs/lesson/index.md`. */
 function readPage(path: string): string | undefined {
   for (const file of [`content${path}.md`, `content${path}/index.md`]) {
     try {
@@ -69,7 +68,6 @@ describe("runnable lessons", () => {
       { title: "Add the route", files: { "server/api/hello.get.ts": "export default () => \"hello\"\n" } },
       { title: "Configure Vite", files: { "vite.config.ts": "export default { server: true }\n" } },
     ])
-    // Without a start page, a file that a step writes does not exist before that step. Installed files stay out.
     expect(Object.keys(tutorial.files).sort()).toEqual(["package.json"])
     expect(Object.keys(tutorialStepFiles(tutorial, 1, "solution")).sort()).toEqual(["package.json", "server/api/hello.get.ts", "vite.config.ts"])
   })
@@ -165,7 +163,6 @@ describe("pnpm workspace versions", () => {
 
   it("lists the package folders of pnpm-workspace.yaml as pnpm does", async () => {
     await workspace()
-    // The root is a package, `**` matches nested folders, a folder without package.json and `!` matches are not packages.
     expect(await workspacePackageDirs(dir)).toEqual([
       dir,
       resolve(dir, "docs"),

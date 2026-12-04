@@ -25,7 +25,6 @@ export function normalizePagePath(path: string, sensitive = false): string {
   })
 }
 
-/** Nuxt keeps a path that `decodeURI()` rejects as it is. */
 function decodePath(path: string): string {
   try {
     return decodeURI(path)
@@ -35,7 +34,6 @@ function decodePath(path: string): string {
   }
 }
 
-/** Nuxt orders matches by their segments from the left: a static segment, then `:name` or `*`, then `**`. */
 function segmentRank(segment: string | undefined): number {
   if (segment === undefined) return 3
   if (segment.startsWith("**")) return 0
@@ -70,7 +68,6 @@ export async function createAccessPageMatcher(pages: AuthPages, sensitive = fals
   }
 }
 
-/** A static segment or `:name`. */
 const pageSegment = /^(?:[^:*?+(){}/]+|:[A-Za-z_]\w*)$/
 
 /**
@@ -100,8 +97,6 @@ export function assertAuthPages(pages: unknown): asserts pages is AuthPages {
     if (!path.startsWith("/") || (path !== "/" && !segments.every((segment, index) => pageSegment.test(segment) || (segment === "**" && index === segments.length - 1)))) {
       throw invalid("A key must start with `/` and have only static segments, `:name`, and a last `**`.")
     }
-    // Two patterns that differ only in their param names, in case, which Vue Router ignores by default, or in
-    // percent-encoding, which Nuxt decodes, match the same pages, so they have no order.
     const shape = segments.map(segment => segment.startsWith(":") ? ":" : normalizePagePath(segment)).join("/")
     const same = shapes.get(shape)
     if (same !== undefined) throw invalid(`It matches the same pages as ${JSON.stringify(same)}. Keep one of them.`)

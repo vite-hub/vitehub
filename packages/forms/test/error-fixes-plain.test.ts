@@ -21,7 +21,6 @@ it.each(codes)("gives %s a fix and its own docs page", (code) => {
 
 it("returns an unknown submission status with its code and fix", async () => {
   const inbox = createFormsInbox(createMemoryFormsStore())
-  // SAFETY: the test passes a status that the type forbids, as a JavaScript caller can.
   const [error] = await inbox.setStatus("missing", "closed" as never)
   expect(error).toMatchObject({
     code: "FORMS_SUBMISSION_STATUS_INVALID",

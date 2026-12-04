@@ -48,12 +48,10 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-/** One Content runtime and its webhook route, as one server instance would create them. */
 async function server(options?: ContentGitHubWebhookOptions) {
   const content = defineContent({ access: "public", sources: { docs: github({ repo: "acme/docs", ref: "main" }) }, logger: false })
   cleanup.push(() => content.dispose())
   const route = defineContentGitHubWebhookHandler(content, options)
-  // The first read stores the head, as the first page request would.
   await content.sources.head("docs")
   return { content, route }
 }
@@ -202,7 +200,6 @@ describe("hourly check without a webhook", () => {
     fake.commit("main", { "guide.md": page("Guide v2") })
     vi.advanceTimersByTime(61 * 60 * 1000)
 
-    // The reader stops after it reads the old head, and the writer pins the first commit.
     let paused: Promise<void> | undefined
     let resume!: () => void
     let reached!: () => void
@@ -235,7 +232,6 @@ describe("hourly check without a webhook", () => {
     const { content } = await server()
     const second = fake.commit("main", { "guide.md": page("Guide v2") })
     vi.advanceTimersByTime(61 * 60 * 1000)
-    // Cloudflare KV answers 429 to a second write of one key within a second.
     const written = new Map<string, number>()
     registerContentKV({
       get: key => kv.get(key),
@@ -248,7 +244,6 @@ describe("hourly check without a webhook", () => {
     })
     expect(await title(content, "/guide")).toBe("Guide v2")
     expect((await content.sources.head("docs")).sha).toBe(second)
-    // An immediate advance of the same commit stays a no-op under the same provider limit.
     expect(await content.sources.advance("docs")).toMatchObject({ sha: second })
   })
 
@@ -276,7 +271,6 @@ describe("hourly check without a webhook", () => {
     const paused = new Promise<void>((resolve) => { resume = resolve })
     let waiting = true
     vi.stubGlobal("fetch", vi.fn(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      // Snapshot the old branch response, then let the other server complete its mutation.
       const response = await fake.fetch(input, init)
       if (waiting && String(input).endsWith("/commits/main")) {
         waiting = false
@@ -365,7 +359,6 @@ describe("hourly check without a webhook", () => {
 })
 
 describe("prewarm after a push", () => {
-  /** A server whose webhook sends prewarm jobs to a Queue, as ViteHub generates it when the app has Queue. */
   async function queued() {
     const jobs: ContentPrewarmJob[] = []
     const created = await server({ prewarm: async (job) => { jobs.push(job) } })
@@ -382,7 +375,6 @@ describe("prewarm after a push", () => {
     expect(await response.json()).toMatchObject({ deliveries: [{ sha: second, result: "moved", before: first }] })
     expect(jobs).toEqual([{ source: "docs", sha: second, key: "about.md", headVersion: 2 }, { source: "docs", sha: second, key: "guide.md", headVersion: 2 }])
     expect(await title(content, "/about")).toBe("About v2")
-    // Another server instance, as the Queue consumer: the job loads the new head there, so its first read is warm.
     const reads = async (prewarm: boolean) => {
       const other = defineContent({ access: "public", sources: { docs: github({ repo: "acme/docs", ref: "main" }) }, logger: false })
       cleanup.push(() => other.dispose())
@@ -400,7 +392,6 @@ describe("prewarm after a push", () => {
     const first = fake.commit("main", { "guide.md": page("Guide"), "about.md": page("About") })
     const { route, jobs } = await queued()
     const second = fake.commit("main", { "guide.md": page("Guide v2") })
-    // A forced push lists the commits that it added, not the files that it changed from the old head.
     await route.fetch(fake.webhook(url, secret, { before: first, forced: true, commits: [{ modified: ["about.md"] }] }))
     expect(jobs.splice(0)).toEqual([{ source: "docs", sha: second, key: "guide.md", headVersion: 2 }])
 
@@ -477,7 +468,6 @@ describe("prewarm after a push", () => {
     const first = fake.commit("main", { "guide.md": page("Guide"), "about.md": page("About") })
     const { content, route } = await server()
     const second = fake.commit("main", { "guide.md": page("Guide v2") })
-    // Reads of the served commit from memory: only a prewarmed page reads it after the head moves.
     const memory = async (runtime: typeof content) => (await runtime.sources.head("docs")).cache.hits.memory
 
     const before = await memory(content)

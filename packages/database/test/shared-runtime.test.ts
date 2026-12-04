@@ -8,13 +8,10 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, sharedRuntimeKey)
 })
 
-// In `vite dev`, Vite loads the registry with the app's Databases, and Node loads a second copy for Agent, which has the
-// package's empty fallback registry.
 async function loadCopy(databases: () => Promise<unknown>) {
   vi.resetModules()
   vi.doMock("#vitehub/database/databases", databases)
   const registry = await import("../src/runtime/registry.ts")
-  // SAFETY: The test app has no generated registry types, so look the Database up by its runtime name, as Agent does.
   return { useDatabase: registry.useDatabase as unknown as (name: string) => { db: unknown } }
 }
 

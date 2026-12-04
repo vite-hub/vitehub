@@ -26,7 +26,6 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { force: true, recursive: true })
 })
 
-/** What the console prints for the calls, with the cause after the message. */
 function printedOutput(calls: unknown[][]) {
   return calls.map(args => format(...args)).join("\n")
 }

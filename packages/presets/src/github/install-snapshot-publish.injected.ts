@@ -1,5 +1,3 @@
-// Source text that `publishGitHubInstallSnapshot()` runs in a child Node process (`node --eval`), where the presets catalog does not load.
-// Its errors stay plain. The host finds these messages in the child's stderr and throws the matching catalog code.
 export const outputChangedMessage = "Dependency output directory changed during installation.";
 export const yarnOutputInvalidMessage = "Yarn output directory must not be a symbolic link.";
 export const yarnOutputChangedMessage = "Yarn output directory changed during installation.";

@@ -50,6 +50,11 @@ const parts: Record<string, string> = {
 };
 
 const notAsks: NotAsk[] = [
+  {
+    file: "components/console-project-gate.vue",
+    ask: "gate.problem.fix",
+    reason: "MCP sign-in failure. The fix is a step for the person in the MCP client, not a change to the app.",
+  },
   { file: "components/console-cache.vue", ask: "<pre>", reason: "Value viewer for a cache entry." },
   { file: "components/console-kv.vue", ask: "<pre>", reason: "Value viewer for a KV entry." },
   {

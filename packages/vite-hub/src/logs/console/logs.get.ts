@@ -14,7 +14,6 @@ import { viteHubErrorDiagnostics } from "../../error-diagnostics.ts";
 import type { ConsoleRequestEvent, ConsoleRoute } from "../../console/runtime/server/request.ts";
 import type { LogPage, LogSourceInfo } from "../source.ts";
 
-/** A Logs failure that names its own code, which the route answers with. */
 function isLogsDiagnostic(error: unknown): error is Error & { code: string } {
   const code = error instanceof Error ? Reflect.get(error, "code") : undefined;
   return typeof code === "string" && code.startsWith("VITE_HUB_LOGS_");

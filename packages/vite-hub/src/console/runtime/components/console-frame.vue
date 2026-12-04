@@ -5,7 +5,6 @@ import ConsoleToaster from "./console-toaster.vue";
 import ConsoleDashboardGroup from "./console-dashboard-group.vue";
 
 defineProps<{
-  /** Section that the current page shows. Leave it unset on the Overview. */
   active?: ConsoleSectionId;
   sectionsBase: string;
 }>();

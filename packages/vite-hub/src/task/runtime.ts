@@ -28,7 +28,6 @@ export interface TaskRunResult {
   result?: unknown
 }
 
-/** The HTTP status that every surface reports for a task failure. */
 function withStatus<T extends Error>(error: T, status: number): T & { status: number } {
   return Object.assign(error, { status })
 }
@@ -73,7 +72,6 @@ export async function runNamedTask(name: string, payload: Record<string, unknown
     return result
   }
   catch (error) {
-    // The server log keeps the stack. The caller gets the message.
     console.error(`[vitehub] Task "${name}" failed.`, error)
     const detail = redactInspectionText(error instanceof Error ? error.message : String(error))
     const status = isRecord(error) && typeof error.status === "number" ? error.status : undefined

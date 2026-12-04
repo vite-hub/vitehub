@@ -18,7 +18,6 @@ it("keeps the installed test facade independent of optional Primitives", async (
     await mkdir(installedRoot, { recursive: true })
     await copyFile(resolve(packageRoot, "package.json"), resolve(installedRoot, "package.json"))
     await cp(resolve(packageRoot, "dist"), resolve(installedRoot, "dist"), { recursive: true })
-    // SAFETY: The checked-in manifest defines the required dependencies; no optional Primitive is installed.
     const manifest = JSON.parse(await readFile(resolve(packageRoot, "package.json"), "utf8")) as {
       dependencies: Record<string, string>
     }
@@ -65,7 +64,6 @@ it("keeps installed Console sections independent of optional Auth packages", asy
     await mkdir(installedRoot, { recursive: true })
     await copyFile(resolve(packageRoot, "package.json"), resolve(installedRoot, "package.json"))
     await cp(resolve(packageRoot, "dist"), resolve(installedRoot, "dist"), { recursive: true })
-    // SAFETY: The checked-in package manifest defines these dependency maps.
     const manifest = JSON.parse(await readFile(resolve(packageRoot, "package.json"), "utf8")) as {
       dependencies: Record<string, string>
       peerDependencies: Record<string, string>
@@ -92,7 +90,6 @@ it("keeps installed Console sections independent of optional Auth packages", asy
       if (error instanceof Error && "stdout" in error) return { stdout: String(error.stdout) }
       throw error
     })
-    // Check the consumer and framework declarations, excluding unrelated third-party diagnostics.
     const ownDiagnostics = result.stdout.split("\n").filter(line => line.includes("error TS") && (
       line.includes("consumer.ts(") || line.includes(`${consumerRoot.split("/").at(-1)}/node_modules/vite-hub/`)
     ))
@@ -114,7 +111,6 @@ it.each(["evlog", "ai"])("keeps installed framework declarations independent of 
     await mkdir(installedRoot, { recursive: true })
     await copyFile(resolve(packageRoot, "package.json"), resolve(installedRoot, "package.json"))
     await cp(resolve(packageRoot, "dist"), resolve(installedRoot, "dist"), { recursive: true })
-    // SAFETY: The checked-in package manifest defines these dependency maps.
     const manifest = JSON.parse(await readFile(resolve(packageRoot, "package.json"), "utf8")) as {
       dependencies: Record<string, string>
       peerDependencies: Record<string, string>
@@ -175,8 +171,6 @@ it.each(["evlog", "ai"])("keeps installed framework declarations independent of 
       if (error instanceof Error && "stdout" in error) return { stdout: String(error.stdout) }
       throw error
     })
-    // Installed third-party packages have unrelated strict declaration errors. Check
-    // the isolated consumer and all copied ViteHub declarations with library checks enabled.
     const ownDiagnostics = result.stdout.split("\n").filter(line => line.includes("error TS") && (
       line.includes("consumer.ts(") || line.includes(`${consumerRoot.split("/").at(-1)}/node_modules/vite-hub/`)
     ))

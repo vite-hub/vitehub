@@ -59,7 +59,7 @@ export default defineConfig({
 ```
 :::
 ```ts [server/api/settings.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { kv } from 'vite-hub/kv'
 
 // Read the value saved under "settings"
@@ -71,7 +71,7 @@ export default defineEventHandler(async () => {
 ```
 
 ```ts [server/api/settings.put.ts]
-import { defineEventHandler, readBody } from 'h3'
+import { defineEventHandler, readBody } from 'nitro/h3'
 import { kv } from 'vite-hub/kv'
 
 // Save the request body under "settings"
@@ -84,7 +84,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/settings.delete.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { kv } from 'vite-hub/kv'
 
 // Remove the key and its value

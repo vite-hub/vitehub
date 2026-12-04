@@ -9,9 +9,7 @@ import { dependsOn } from "./integrations.ts"
 export const generatedFile: RegExp = /(?:^|\/)\.vitehub\//
 const generatedImport = /(?:^|\/)(?:\.vitehub|\.nuxt\/vitehub)(?:\/|$)/
 const internalImport = /^(?:vite-hub\/_internal|@vite-hub\/internal|@vite-hub\/[^/]+\/_?internal)(?:\/|$)/
-/** The `#vitehub/*` aliases that the import paths reference documents. Packages resolve others for generated code. */
 const publicAliases = /^#vitehub\/(?:auth\/server|emails\/.+|env\/public|schedule\/registry)$/
-/** Aliases whose exports moved to a primitive root. `vitehub/no-removed-apis` reports them. */
 const movedAliases = /^#vitehub\/env\/server$/
 
 export const noInternalImports: DoctorRule = createRule({
@@ -25,7 +23,6 @@ export const noInternalImports: DoctorRule = createRule({
   create(ctx) {
     if (generatedFile.test(ctx.file.relativePath)) return
     return moduleSourceVisitors((node, { specifier }) => {
-      // A declaration file never runs, and the docs load generated types such as `.vitehub/queue.d.ts` this way.
       if (generatedImport.test(specifier) && !ctx.file.relativePath.endsWith(".d.ts")) {
         ctx.report(diagnostics.VHUB0001({
           why: `\`${specifier}\` imports a file that ViteHub generates. ViteHub can replace or remove generated files on the next build.`,
@@ -49,10 +46,6 @@ export const noInternalImports: DoctorRule = createRule({
 })
 
 const serverOnlyAliases = new Set(["#vitehub/env/server", "#vitehub/auth/server"])
-/**
- * Modules that load server runtime code: generated registries, `node:*` built-ins, or `process.env`.
- * Names are paths after `vite-hub/` or `@vite-hub/`.
- */
 const serverOnlyModules = new Set([
   "agent", "agent/capabilities", "agent/channels", "agent/mcp",
   "blob", "browser", "channels", "channels/adapters", "comments", "content",
@@ -102,11 +95,11 @@ export const noServerImportsInClient: DoctorRule = createRule({
 })
 
 const ownerPackages = new Set(Object.keys({ ...frameworkPackageManifest.dependencies, ...frameworkPackageManifest.peerDependencies }))
-/** Paths after `vite-hub/` that re-export the owner path after `@vite-hub/`, such as `blob` and `rate-limit/drivers/memory`. */
 const facadePaths = new Set(Object.keys(frameworkPackageManifest.exports).flatMap((subpath) => {
   const path = subpath.replace(/^\.\/?/, "")
   return path && ownerPackages.has(`@vite-hub/${path.split("/")[0]}`) ? [path] : []
 }))
+const renamedFacades = new Map([["agent/observability", "observability"]])
 /** The `vite-hub` package and the owner packages import each other through `@vite-hub/*`. */
 export const viteHubPackage: RegExp = /^(?:vite-hub|@vite-hub\/.+)$/
 
@@ -123,10 +116,12 @@ export const preferViteHubImports: DoctorRule = createRule({
     if (viteHubPackage.test(ctx.project.packageName ?? "") || !dependsOn(ctx, "vite-hub")) return
     return moduleSourceVisitors((node, { specifier }) => {
       const path = specifier.startsWith("@vite-hub/") ? vitehubModule(specifier) : undefined
-      if (!path || !facadePaths.has(path)) return
+      if (!path) return
+      const facade = renamedFacades.get(path) ?? (facadePaths.has(path) ? path : undefined)
+      if (!facade) return
       ctx.report(diagnostics.VHUB0036({
-        why: `This app uses \`vite-hub\`, but imports \`${specifier}\` from the owner package. Apps import ViteHub features from \`vite-hub/*\`, and \`vite-hub/${path}\` re-exports \`${specifier}\`.`,
-        fix: `Import \`vite-hub/${path}\` instead of \`${specifier}\`.`,
+        why: `This app uses \`vite-hub\`, but imports \`${specifier}\` from the owner package. Apps import ViteHub features from \`vite-hub/*\`, and \`vite-hub/${facade}\` re-exports \`${specifier}\`.`,
+        fix: `Import \`vite-hub/${facade}\` instead of \`${specifier}\`.`,
       }), { range: ctx.range(node) })
     })
   },

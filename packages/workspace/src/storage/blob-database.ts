@@ -83,7 +83,6 @@ function publicRevision(row: HistoryRevisionRow): WorkspaceRevision {
 class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
   #namespace: Promise<string[]>
   #ready?: Promise<string>
-  // The working tree follows the default ref and lives only in this instance.
   #draft?: Promise<{ store: WorkspaceStore, head: WorkspaceRevision | null }>
   #dirty = false
   #baseline?: WorkspaceSnapshot
@@ -93,11 +92,8 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
   constructor(private options: BlobDatabaseWorkspaceStoreOptions) {
     if (typeof options.workspace !== "string" || !options.workspace) throw workspaceError("[vitehub] Blob + Database Store requires a workspace identity.")
     if (options.prefix !== undefined && !/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(options.prefix)) throw workspaceError("[vitehub] History Blob prefix must contain only letters, numbers, underscores, dashes, and single slashes.")
-    // ViteHub owns every history object, so a custom prefix only nests below the owned root.
     const root = `${vitehubOwnedPrefix}workspace-history`
     const prefix = options.prefix === undefined ? root : `${root}/${options.prefix}`
-    // Prefer the owned namespace, but keep reading the namespace used before
-    // this change when its database identity already exists.
     const legacyPrefix = options.prefix === undefined ? "vitehub/workspace-history" : options.prefix
     this.#namespace = sha256(options.workspace).then(digest => {
       const current = `${prefix}/${digest}`
@@ -230,7 +226,6 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
   async #open(id: string): Promise<WorkspaceRevisionView> {
     const row = await this.#revision(id)
     const workspace = await this.#key()
-    // Only the manifest is needed for directory, size, digest, and MIME inspection.
     const entries = new Map<string, import("../core/types.ts").WorkspaceStat>()
     for (const [path, file] of Object.entries(row.entries)) {
       entries.set(path, { path, type: "file", digest: file.digest, size: file.size, mediaType: file.mediaType, metadata: structuredClone(file.metadata), revision: id })
@@ -290,7 +285,6 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
     await this.#assertActive()
     const current = await this.#ref(workspace, ref)
     if ((current?.head ?? null) !== options.ifHead) rejectHistoryHead(options, this.#conflict(ref, options.ifHead, current?.head ?? null))
-    // A change commit starts from the head manifest. Unchanged objects are already registered and uploaded.
     const entries: Record<string, HistoryManifestFile> = Object.create(null)
     const removed = new Set<string>()
     if (options.changes && current?.head) Object.assign(entries, (await this.#revision(current.head)).entries)
@@ -348,7 +342,6 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
           return
         }
         if (uploadError) {
-          // Another committer may have uploaded the same immutable bytes first.
           const [concurrentError, concurrentObject] = await blob.head(key)
           if (concurrentError || !concurrentObject) throw uploadError
         }
@@ -434,11 +427,9 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
     const index = await this.#index()
     const blob = await this.#blob()
     await index.tombstone(workspace)
-    // The tombstone fences publishers before cleanup. Keep it after cleanup so late writers cannot resurrect this namespace.
     for (const key of await index.objects(workspace)) {
       await this.#removeObject(`${workspace}/sha256/${key}`)
     }
-    // Listing also finds late uploads after an interrupted deletion. Retry delete() after stopping abandoned requests.
     let cursor: string | undefined
     const cursors = new Set<string>()
     const remaining: string[] = []

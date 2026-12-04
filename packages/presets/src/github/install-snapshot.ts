@@ -27,8 +27,6 @@ export async function createGitHubInstallSnapshot(target: string): Promise<GitHu
   try {
     const root = await lstat(checkout, { bigint: true });
     identities.set("", { dev: String(root.dev), ino: String(root.ino) });
-    // Node rejects copying an ancestor into itself before running the filter.
-    // Copy each entry so the protected metadata directory is never traversed.
     for (const entry of await readdir(checkout)) {
       if (entry === ".git") continue;
       await cp(join(checkout, entry), join(directory, entry), {
@@ -61,8 +59,6 @@ export async function createGitHubInstallSnapshot(target: string): Promise<GitHu
 export async function publishGitHubInstallSnapshot(snapshot: GitHubInstallSnapshot, signal?: AbortSignal): Promise<void> {
   let outputDirectory = snapshot.directory;
   let transfer: string | undefined;
-  // TMPDIR can use another filesystem. Stage output under protected Git
-  // metadata so each publication can still use an atomic local rename.
   if (String((await lstat(outputDirectory, { bigint: true })).dev) !== snapshot.identities.get("")?.dev) {
     transfer = await mkdtemp(join(snapshot.checkout, ".git", "vitehub-dependency-output-"));
     try { await cp(outputDirectory, transfer, { recursive: true, dereference: false, verbatimSymlinks: true }); }
@@ -72,14 +68,11 @@ export async function publishGitHubInstallSnapshot(snapshot: GitHubInstallSnapsh
   async function publish(path: string, names: string[], yarn = false) {
     const identity = snapshot.identities.get(path);
     if (!identity) throw presetsErrorDiagnostics.PRESETS_INSTALL_OUTPUT_CHANGED();
-    // Starting a child pins cwd before checking its identity. All destination
-    // operations stay relative to that inode even if the provider renames it.
     try {
       await exec(process.execPath, ["--input-type=module", "--eval", publishOutputScript, identity.dev, identity.ino, join(outputDirectory, path, yarn ? ".yarn" : ""), JSON.stringify(names), String(yarn)], {
         cwd: join(snapshot.checkout, path), signal,
       });
     } catch (error) {
-      // A failed execFile() call carries the child's stderr.
       const stderr = isRuntimeRecord(error) ? String(error.stderr ?? "") : "";
       if (stderr.includes(yarnOutputInvalidMessage)) throw presetsErrorDiagnostics.PRESETS_YARN_OUTPUT_INVALID({ cause: error });
       if (stderr.includes(outputChangedMessage) || stderr.includes(yarnOutputChangedMessage)) throw presetsErrorDiagnostics.PRESETS_INSTALL_OUTPUT_CHANGED({ cause: error });

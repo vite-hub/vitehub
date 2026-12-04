@@ -22,13 +22,8 @@ import ConsoleBadge from "./console-badge.vue";
 import ConsoleAvatar from "./console-avatar.vue";
 import ConsoleTabs from "./console-tabs.vue";
 
-/**
- * One MCP connection: who it is signed in as, its server and grant, and its tools, resources, prompts, and server
- * details. The tokens stay on the server; this view shows only when they expire and what they allow.
- */
 const props = defineProps<{
   connection: ConsoleMcpConnection;
-  /** Connections to the same server, including this one. */
   peers: readonly ConsoleMcpConnection[];
 }>();
 
@@ -48,12 +43,10 @@ const confirmOpen = ref(false);
 const actionError = ref<unknown>();
 
 const account = computed(() => consoleMcpAccount(props.connection));
-// The page names the server. The summary under it names the account, so the two never repeat.
 const serverTitle = computed(() => props.connection.server?.title ?? props.connection.server?.name ?? consoleMcpEndpoint(props.connection.url));
 const status = computed(() => consoleMcpStatus[props.connection.status]);
 const capabilities = computed(() => props.connection.server?.capabilities);
 const tabs = computed(() => [
-  // A server that has not said what it offers yet gets every tab, so a failed handshake does not hide them.
   ...(!capabilities.value || capabilities.value.tools ? [{ icon: "i-lucide-wrench", label: "Tools", value: "tools" }] : []),
   ...(!capabilities.value || capabilities.value.resources ? [{ icon: "i-lucide-file-text", label: "Resources", value: "resources" }] : []),
   ...(!capabilities.value || capabilities.value.prompts ? [{ icon: "i-lucide-message-square-text", label: "Prompts", value: "prompts" }] : []),

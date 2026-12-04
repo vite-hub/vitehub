@@ -1,12 +1,7 @@
 <script setup lang="ts">
-// `::code-tree` shows code blocks as a project: file tabs beside the code of the open file. Each child code block names
-// its file with a path, such as ```ts [server/api/kv.ts]```. The tabs list folders first, like an editor, and
-// `default-value` names the file that opens first, else the first block. A wide panel shows the tabs as a column beside
-// the code. A narrow panel, such as a hero beside its copy, shows them as a row above the code, so the code keeps the width.
 import type { VNode } from "vue";
 
 const props = defineProps<{
-  /** The path of the file that opens first. */
   defaultValue?: string;
 }>();
 
@@ -25,7 +20,6 @@ const files = computed(() =>
 );
 const selected = ref(files.value.find((file) => file.path === props.defaultValue)?.path ?? files.value[0]?.path ?? "");
 
-// The tabs show file names, so two files with the same name also show their folder.
 const items = computed(() => {
   const names = files.value.map((file) => file.path.split("/").at(-1));
   const shared = new Set(names.filter((name, index) => names.indexOf(name) !== index));

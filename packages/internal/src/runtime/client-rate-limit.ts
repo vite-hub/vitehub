@@ -57,7 +57,6 @@ export function memoryClientRateLimit(now: () => number = Date.now): (key: strin
   let nextSweep = 0
   return (key, policy) => {
     const time = now()
-    // At most one sweep a second, so many live keys do not make every request walk the map.
     if (windows.size > 10_000 && time >= nextSweep) {
       nextSweep = time + 1000
       for (const [stale, entry] of windows) if (entry.resetAt <= time) windows.delete(stale)

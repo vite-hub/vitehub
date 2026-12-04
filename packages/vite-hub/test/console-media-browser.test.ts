@@ -81,7 +81,6 @@ it("shows the grid as a list of controls and exposes the picked file", async () 
   cleanup = () => { app.unmount(); container.remove() }
   app.mount(container)
   await vi.waitFor(() => expect(container.querySelector(".vitehub-media-tile__button")).not.toBeNull())
-  // A listbox option cannot hold the tile's button and checkbox, so the grid is a plain list.
   expect(container.querySelector('[role="listbox"], [role="option"]')).toBeNull()
   expect(container.querySelector(".vitehub-media-tile__button")?.getAttribute("aria-pressed")).toBe("true")
 })

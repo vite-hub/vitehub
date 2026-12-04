@@ -105,7 +105,7 @@ export function usesWebhooks(options: { projectRoot: string, serverDirs?: readon
 
 /**
  * What another package's Vite plugin puts in `vitehub.webhooks` to use Webhooks with no `server/webhooks/` files, such
- * as Comments with `send: true`. A function gets the project roots and the sibling plugins, and returns `undefined` when
+ * as a package that sends to members. A function gets the project roots and the sibling plugins, and returns `undefined` when
  * its feature is off.
  *
  * ```ts

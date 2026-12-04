@@ -28,7 +28,6 @@ function runtime(runId: string, annotations?: Record<string, boolean | number | 
   return {
     memo: vi.fn(),
     run: { annotations, runId },
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     runtime: "unknown" as const,
     waitUntil: vi.fn(),
   }
@@ -78,7 +77,6 @@ describe("Agent Invocations", () => {
     const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
     try {
       await expect(store.list({ limit: 0 })).rejects.toMatchObject({ code: "AGENT_R0629" })
-      // SAFETY: Deliberately violates the typed input to check runtime validation.
       await expect(store.list({ search: 1 } as unknown as AgentInvocationListOptions)).rejects.toMatchObject({ code: "AGENT_R0630" })
       await expect(store.list({ search: "x".repeat(257) })).rejects.toMatchObject({ code: "AGENT_R0631" })
       await expect(store.list({ cursor: "01" })).rejects.toMatchObject({ code: "AGENT_R0635" })
@@ -214,7 +212,6 @@ describe("Agent Invocations", () => {
   ])("redacts bounded custom authorization headers: %s", async (prefix, credential, suffix) => {
     const invocations = defineAgentInvocations({
       content: "content",
-      // Every character also emits a tool event. Keep the complete test trace.
       observations: { maxCount: 1024 },
       store: createMemoryAgentInvocationStore(),
     })
@@ -223,7 +220,6 @@ describe("Agent Invocations", () => {
       driver: { async run(context) {
         for (const character of [padding, ...(prefix + credential + suffix)]) {
           await context.traceLog?.append({ name: "agent.message.delta", type: "run", attributes: { "message.id": "custom-auth", "message.content": character } })
-          // Force each retained header fragment through an intervening-event flush.
           await context.traceLog?.append({ name: "tool.call", type: "run", attributes: {} })
         }
         return "done"
@@ -1158,7 +1154,6 @@ describe("Agent Invocations", () => {
         store: {
           ...memory,
           update(id, input, claimId) {
-            // Fail the first late write so persistLateObservation retries the redacted observation.
             if (input.observation?.attributes?.["late"] === true && observationWrites++ === 0) return undefined
             return memory.update(id, input, claimId)
           },
@@ -1476,7 +1471,6 @@ describe("Agent Invocations", () => {
       const completed = await invocations.getByRunId(`finalizer-race-${backend}`)
       expect(completed?.status).toBe("completed")
       rejectFailed = false
-      // The losing finalizer retains its bounded retry under runtime custody.
       await vi.advanceTimersByTimeAsync(60_000)
       await Promise.all(recoveryTasks)
       const settled = await invocations.getByRunId(`finalizer-race-${backend}`)
@@ -1791,8 +1785,6 @@ describe("Agent Invocations", () => {
       runtime: false,
     })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
-    // SAFETY: This fixture supplies the custom Trace Event Log shape accepted by the runtime boundary.
     await expect(runAgentWithContext(agent, { ...runtime("malformed-trace"), traceLog } as never, {})).resolves.toBe("done")
     await expect(invocations.getByRunId("malformed-trace")).resolves.toMatchObject({ status: "completed" })
   })
@@ -1808,14 +1800,12 @@ describe("Agent Invocations", () => {
       entries: () => [],
     }
     const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    // SAFETY: This fixture supplies a valid custom Trace Event Log with a deliberately pending append.
     const journal = await bindAgentInvocations(invocations, { ...runtime("pending-malformed-trace"), traceLog } as never)
     if (!journal) throw new Error("Expected the invocation journal to be configured.")
     const unhandled = vi.fn()
     process.on("unhandledRejection", unhandled)
 
     try {
-      // SAFETY: This malformed event deliberately bypasses the Trace Event timestamp contract.
       const appended = journal.context.traceLog?.append({
         name: "malformed",
         timestamp: new Date(Number.NaN),
@@ -1847,7 +1837,6 @@ describe("Agent Invocations", () => {
       runtime: false,
     })
 
-    // SAFETY: This fixture supplies the runtime trace-log contract and intentionally makes append reject.
     await expect(runAgentWithContext(agent, { ...runtime("rejecting-trace"), traceLog } as never, {})).resolves.toBe("done")
     const persisted = await invocations.getByRunId("rejecting-trace")
     expect(persisted).toMatchObject({ status: "completed" })
@@ -2599,7 +2588,6 @@ describe("Agent Invocations", () => {
     expect(valueOf).not.toHaveBeenCalled()
   })
 
-  // Node.js 22 structuredClone() turns a File into a Blob, so the payload stays private there.
   it.skipIf(nodeMajor < 24)("serializes public Blob, File, and boxed primitive payload values before persistence", async () => {
     const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
     const journal = await bindAgentInvocations(invocations, runtime("remaining-structured-public-payload"))
@@ -2990,7 +2978,6 @@ describe("Agent Invocations", () => {
 
     const configured = (await invocations.getByRunId("tool-descriptions"))?.observations
       .findLast(entry => entry.name === "vitehub.agent.configured")
-    // SAFETY: The invocation configuration event owns the asserted, JSON-compatible tools projection.
     const configuration = configured?.attributes?.["vitehub.agent.configuration"] as { tools?: { description?: string, name: string }[] } | undefined
     expect(configuration?.tools).toEqual([expect.objectContaining({
       description: `  Find matching records.\n${"Detailed guidance. ".repeat(20)}  `,
@@ -3844,7 +3831,6 @@ describe("Agent Invocations", () => {
   })
 
   it("bounds a saturated pending queue containing only outcome evidence", async () => {
-    // Admission bounds are independent of wall-clock store timeout recovery.
     vi.useFakeTimers()
     try {
       let releaseActive!: () => void
@@ -3965,7 +3951,6 @@ describe("Agent Invocations", () => {
   })
 
   it("requeues an in-flight earliest fatal observation when its write fails", async () => {
-    // This test covers retry ordering and the count limit, not the wall-clock flush deadline.
     vi.useFakeTimers({ toFake: ["Date"] })
     try {
       let releaseFatal!: () => void
@@ -4995,7 +4980,6 @@ describe("Agent Invocations", () => {
       ...runtime("phased-trace"),
       traceLog: createTraceEventLog({ content: "content" }),
     }, {})
-    // SAFETY: this driver is an async generator, so streamAgent returns its async iterable.
     for await (const _event of stream as AsyncIterable<unknown>) {}
 
     const observations = (await invocations.getByRunId("phased-trace"))?.observations ?? []
@@ -5059,7 +5043,6 @@ describe("Agent Invocations", () => {
       runtime: false,
     })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await runAgentWithContext(agent, { ...runtime("custom-sequence"), traceLog } as never, {})
     const observations = (await invocations.getByRunId("custom-sequence"))?.observations || []
     expect(observations.map(observation => observation.sequence)).toEqual([1, 2, 3, 4])
@@ -5284,7 +5267,6 @@ describe("Agent Invocations", () => {
     const store: AgentInvocationStore = {
       ...memory,
       async update(id, input, claimId) {
-        // A D1 primary in another region needs several round trips for one update.
         if (input.status === "running") await new Promise(resolve => setTimeout(resolve, 1_200))
         return memory.update(id, input, claimId)
       },
@@ -5302,7 +5284,6 @@ describe("Agent Invocations", () => {
     let attempts = 0
     const open = vi.fn(async () => {
       attempts++
-      // A lazy journal loads its driver and creates tables on first use, which can take longer than one operation.
       await new Promise(resolve => setTimeout(resolve, 100))
       if (attempts === 1) throw new Error("first open failed")
     })
@@ -5895,15 +5876,12 @@ describe("Agent Invocations", () => {
     const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
     let listedRecord: unknown
     let listedSummary: unknown
-    // SAFETY: the proxy forwards every Client member and only observes the list query result.
     const observingClient = new Proxy(client, {
       get(target, property) {
         const value = Reflect.get(target, property)
         if (property !== "execute") return value instanceof Function ? value.bind(target) : value
         return async (...args: unknown[]) => {
-          // SAFETY: the proxy receives the arguments of Client.execute and forwards them unchanged.
           const result = await (client.execute as (...executeArgs: unknown[]) => Promise<{ rows: Array<{ record?: unknown, summary?: unknown }> }>)(...args)
-          // SAFETY: Client.execute accepts a SQL string or a statement whose sql member is the SQL string.
           const statement = String((args[0] as { sql?: unknown } | undefined)?.sql ?? args[0] ?? "")
           if (statement.includes("ORDER BY sequence DESC LIMIT ?")) {
             listedRecord = result.rows[0]?.record
@@ -5977,9 +5955,9 @@ describe("Agent Invocations", () => {
     const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-retention-"))
     const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
     const unboundedStore = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
-    const store = createLibsqlAgentInvocationStore({ client, maxAge: 1_000, maxRecords: 2 })
+    const store = createLibsqlAgentInvocationStore({ client, maxAge: 60_000, maxRecords: 2 })
     const recent = new Date().toISOString()
-    const expired = new Date(Date.now() - 2_000).toISOString()
+    const expired = new Date(Date.now() - 120_000).toISOString()
     const record = (id: string, status: "completed" | "running", updatedAt = recent) => ({
       createdAt: updatedAt,
       id,
@@ -6046,7 +6024,6 @@ describe("Agent Invocations", () => {
   it("applies the SQLite count limit only on sampled prunes", async () => {
     const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-sampled-retention-"))
     const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
-    // 200 records sample the count limit on 1 in 2 prunes.
     const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: 200 })
     const timestamp = new Date().toISOString()
     const terminalCount = async () => Number((await client.execute(`SELECT count(*) AS count FROM vitehub_agent_invocations
@@ -6261,14 +6238,10 @@ describe("Agent Invocations", () => {
 
   it("validates and disables SQLite invocation retention limits", async () => {
     for (const value of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
-      // SAFETY: invalid retention options throw before the client is accessed.
       expect(() => createLibsqlAgentInvocationStore({ client: {} as Client, maxAge: value })).toThrow("maxAge must be a positive duration")
-      // SAFETY: invalid retention options throw before the client is accessed.
       expect(() => createLibsqlAgentInvocationStore({ client: {} as Client, maxRecords: value })).toThrow("maxRecords")
     }
-    // SAFETY: invalid retention options throw before the client is accessed.
     expect(() => createLibsqlAgentInvocationStore({ client: {} as Client, maxAge: Number.MAX_SAFE_INTEGER })).toThrow("maxAge must be a positive duration")
-    // SAFETY: constructing the store does not access the client.
     expect(() => createLibsqlAgentInvocationStore({ client: {} as Client, maxRecords: Number.MAX_SAFE_INTEGER })).not.toThrow()
 
     const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-unbounded-retention-"))
@@ -6335,13 +6308,11 @@ describe("Agent Invocations", () => {
       const inspectionsComplete = new Promise<void>((resolve) => {
         releaseInspections = resolve
       })
-      // SAFETY: the proxy forwards every Client member and only wraps execute with the same call contract.
       const synchronizeInspection = (client: Client): Client => new Proxy(client, {
         get(target, property) {
           const value = Reflect.get(target, property)
           if (property !== "execute") return value instanceof Function ? value.bind(target) : value
           return async (...args: unknown[]) => {
-            // SAFETY: the proxy receives the arguments of Client.execute and forwards them unchanged.
             const result = await (client.execute as (...executeArgs: unknown[]) => Promise<unknown>)(...args)
             const statement = Object.prototype.toString.call(args[0]) === "[object String]" ? String(args[0]) : undefined
             if (statement?.startsWith("PRAGMA table_info") && inspections < 2) {
@@ -6480,7 +6451,6 @@ describe("Agent Invocations", () => {
       const backfillReleased = new Promise<void>((resolve) => {
         releaseBackfill = resolve
       })
-      // SAFETY: The proxy forwards every Client member and only pauses the v3 search-backfill query.
       const stalledClient = new Proxy(client, {
         get(target, property) {
           const value = Reflect.get(target, property)
@@ -6494,7 +6464,6 @@ describe("Agent Invocations", () => {
               markBackfillStarted()
               await backfillReleased
             }
-            // SAFETY: The proxy receives Client.execute arguments and forwards them unchanged.
             return await (client.execute as (...executeArgs: unknown[]) => Promise<unknown>)(...args)
           }
         },
@@ -6580,7 +6549,6 @@ describe("Agent Invocations", () => {
         releaseBackfill = resolve
       })
       let summaryBackfillQueries = 0
-      // SAFETY: The proxy forwards every Client member and only pauses the summary-backfill query.
       const stalledClient = new Proxy(client, {
         get(target, property) {
           const value = Reflect.get(target, property)
@@ -6595,7 +6563,6 @@ describe("Agent Invocations", () => {
               markBackfillStarted()
               await backfillReleased
             }
-            // SAFETY: The proxy receives Client.execute arguments and forwards them unchanged.
             return await (client.execute as (...executeArgs: unknown[]) => Promise<unknown>)(...args)
           }
         },
@@ -6669,7 +6636,6 @@ describe("Agent Invocations", () => {
       const firstBackfillFailure = new Promise<never>((_resolve, reject) => {
         failFirstBackfill = () => reject(new Error("temporarily unavailable"))
       })
-      // SAFETY: The proxy forwards every Client member and fails only the first summary-backfill batch.
       const transientClient = new Proxy(client, {
         get(target, property) {
           const value = Reflect.get(target, property)
@@ -6685,7 +6651,6 @@ describe("Agent Invocations", () => {
             if (isSummaryBackfill && summaryBackfillAttempts++ === 0) {
               return await firstBackfillFailure
             }
-            // SAFETY: The proxy receives Client.batch arguments and forwards them unchanged.
             return await (client.batch as (...batchArgs: unknown[]) => Promise<unknown>)(...args)
           }
         },

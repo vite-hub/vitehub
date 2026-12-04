@@ -32,7 +32,6 @@ export function agentChannelEnvPlugin(options: { simulate?: boolean } = {}): Plu
           rootDir: resolve(config.root || process.cwd()),
           // SAFETY: ViteHub framework integrations set this private server-directory key.
           serverDirs: (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS],
-          // Same rule as the Agent runtime: `vite dev` with `agent.channels.simulate` or `VITEHUB_CHANNELS=simulate`, never in production.
           simulate: command === "serve" && !cliDiscovery && process.env.NODE_ENV !== "production"
             && (options.simulate === true || process.env.VITEHUB_CHANNELS === "simulate"),
         }

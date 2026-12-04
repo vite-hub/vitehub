@@ -30,6 +30,7 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 | `vitehub content get <collection> [id]` | Print one document's stored file and field issues. |
 | `vitehub content status [collection] [id]` | Print the state of all documents, one collection, or one document, with field issues and schedules. |
 | `vitehub content diff <collection> [id]` | Print a unified diff of one document from `published` to `draft`, with frontmatter. |
+| `vitehub content share <collection> [id]` | Print the link that opens the draft of one document on its page. |
 | `vitehub content revisions <collection> [id]` | List the revisions that saved, removed, restored, or published one document, newest first. |
 | `vitehub content edit <collection> [id]` | Edit the draft of one document in your editor, or save it from a file. |
 | `vitehub content delete <collection> [id]` | Delete one document from the draft. The next publish removes it from the site. |
@@ -145,6 +146,16 @@ Each line is a [`status()` state](/docs/content/server-api#status), `collection/
 ```
 
 The diff compares stored files, so it shows frontmatter keys without a field and works for invalid documents. An unpublished document diffs from `/dev/null`, a deleted one to `/dev/null`. When both sides match, stdout is empty and stderr says so. `--json` adds `path`, `state`, both raw texts with digests, and the `diff` string.
+
+## Share
+
+```txt [Output]
+https://example.com/blog/hello?vitehub=content
+```
+
+`share` prints the page URL of one document with `?vitehub=content` when its published version is at the same address. For an unpublished draft or one whose URL has changed, it prints a link that opens the document preview through the Console without first loading the public page. The link holds no token and the recipient must have draft read access. See [Draft and Published on the page](/docs/content/preview#draft-and-published-on-the-page). The command needs the same `read-draft` access as the other draft reads, and `--json` prints `{ "url" }`.
+
+The document must exist on the draft, and its collection must have a page `url`. Relative page URLs use `seo.site` or, if unset, the request origin and app base path. Direct Console preview links use the app URL from the request, or `seo.site` when there is no suitable request URL. If the required URL cannot be built, the command fails with [`CONTENT_PAGE_URL_MISSING`](/docs/content/diagnostics/content_page_url_missing). A missing or deleted document fails with `CONTENT_NOT_FOUND`.
 
 ## Revisions
 

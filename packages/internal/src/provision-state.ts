@@ -49,7 +49,6 @@ export function redactProvisionState(state: ProvisionState): ProvisionState {
   return redacted
 }
 
-// Reads a single provisioned identifier, e.g. ("cloudflare", "d1", "primary").
 export function readProvisionedId(state: ProvisionState, provider: keyof ProvisionState, category: string, key: string): string | undefined {
   if (!Object.hasOwn(state, provider)) return
   const categories = state[provider]

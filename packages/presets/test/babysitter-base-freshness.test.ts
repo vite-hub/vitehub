@@ -30,7 +30,6 @@ function reader(responses: { files?: string[][]; compare?: { ahead: number; file
     async page(path) {
       paths.push(path);
       if (path.endsWith("/actions/runs/77")) return { created_at: "2026-10-18T10:00:00Z" };
-      // The push must be at least two minutes older than the run start.
       if (path.includes("/activity?")) return responses.activity ?? [
         { timestamp: "2026-10-18T09:59:00Z", after: "e".repeat(40) },
         { timestamp: "2026-10-18T09:58:00Z", after: tested },
@@ -113,9 +112,7 @@ describe("Babysitter base freshness", () => {
     expect(await baseFixedSinceFailure(reader({ compare: { ahead: 3 } }), snapshot("failure"), failedConclusions, signal)).toBe(3);
     expect(await baseFixedSinceFailure(reader({ compare: { ahead: 0 } }), snapshot("failure"), failedConclusions, signal)).toBeUndefined();
     expect(await baseFixedSinceFailure(reader({ compare: { ahead: 3 }, baseFailures: ["test"] }), snapshot("failure"), failedConclusions, signal)).toBeUndefined();
-    // A base that fails other checks, such as a release proposal, still fixed this one.
     expect(await baseFixedSinceFailure(reader({ compare: { ahead: 3 }, baseFailures: ["release"] }), snapshot("failure"), failedConclusions, signal)).toBe(3);
-    // Passing checks are not the failures this retest is for.
     expect(await baseFixedSinceFailure(reader({ compare: { ahead: 3 } }), snapshot("success"), failedConclusions, signal)).toBeUndefined();
   });
 });

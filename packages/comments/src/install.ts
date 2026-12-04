@@ -7,8 +7,6 @@ import { tenantCommentsStore } from "./operations-core/tenant-store.ts"
 import { commentsSchemaGate } from "./migrate.ts"
 import { commentsSchema } from "./operations-core/database.ts"
 import { createForgeSync, logSyncFailure } from "./forge/sync.ts"
-import { commentSendsTables } from "./send/database.ts"
-import { createCommentSendService } from "./send/service.ts"
 import { pendingKey, runtimes } from "./installed.ts"
 
 import type { SharedRateLimit } from "@vite-hub/internal/runtime/client-rate-limit"
@@ -20,7 +18,6 @@ import type { CommentsSchemaOwner } from "./migrate.ts"
 import type { TenantCommentsStoreOptions } from "./operations-core/tenant-store.ts"
 import type { CommentThread, CommentsRequestEvent } from "./types.ts"
 import type { Installed } from "./installed.ts"
-import type { CommentSendWebhooks } from "./send/service.ts"
 
 export interface InstallCommentsOptions {
   database: CommentsDatabase
@@ -43,13 +40,9 @@ export interface InstallCommentsOptions {
   /** The SQL dialect of `database`. Default `sqlite`: SQLite, libSQL, and D1. */
   dialect?: "sqlite" | "postgresql"
   /**
-   * Loads `@vite-hub/webhooks`, for `defineComments({ send })`. The generated plugin passes it when `send` is on.
-   * Without it, the Send routes answer `COMMENTS_SEND_OFF`.
-   */
-  webhooks?: () => Promise<CommentSendWebhooks>
-  /**
    * Loads `@vite-hub/comments/realtime`, when the app has the page presence rooms. After each change of a thread, it
-   * tells the open pages of the thread to load their threads again. The generated plugin passes it.
+   * tells the open pages of the thread to load their threads again. The generated plugin passes it. With `tenant`, pass
+   * a notifier whose rooms belong to the tenant, such as the rooms of `hostedCommentNoticeRoom()`.
    */
   realtime?: () => Promise<{ notifyCommentsChange: (thread: CommentThread) => Promise<void> }>
   /**
@@ -60,7 +53,6 @@ export interface InstallCommentsOptions {
   tenant?: TenantCommentsStoreOptions
 }
 
-/** The store, after the tables are ready: each method waits for `ready` first. */
 function gated(store: CommentsStore, ready: () => Promise<void>): CommentsStore {
   const wrapped: Partial<Record<keyof CommentsStore, unknown>> = {}
   for (const key of Object.keys(store) as Array<keyof CommentsStore>) {
@@ -99,7 +91,6 @@ export function installComments(comments: Comments, install: InstallCommentsOpti
           identify: async (event: unknown) => {
             // SAFETY: The operation surfaces pass the request of the call: a Request, an H3 event, or an event with Standard Context.
             const requestEvent = event as CommentsRequestEvent
-            // `identify` reads `event["~standard"]`. Set it when Nitro did not, such as for a Request from a test.
             getStandardContext(requestEvent)
             return await identify({ event: requestEvent }) ?? null
           },
@@ -112,7 +103,7 @@ export function installComments(comments: Comments, install: InstallCommentsOpti
     ...(install.rateLimit ? { rateLimit: install.rateLimit } : {}),
   }
   const realtime = install.realtime
-  if (realtime && !install.tenant) runtime.changed = async thread => (await realtime()).notifyCommentsChange(thread)
+  if (realtime) runtime.changed = async thread => (await realtime()).notifyCommentsChange(thread)
   let sync: Installed["sync"]
   if (comments.options.forge) {
     const forge = createForgeSync(comments.options.forge, { database: install.database, store, waitUntil: track, ...(install.tables?.commentForge ? { table: install.tables.commentForge } : {}) })
@@ -126,12 +117,7 @@ export function installComments(comments: Comments, install: InstallCommentsOpti
       },
     }
   }
-  const send = comments.options.send && install.webhooks && (install.dialect ?? "sqlite") === "sqlite"
-    ? createCommentSendService({ comments, database: install.database, webhooks: install.webhooks, ...(install.schema === "comments" ? { createTables: commentSendsTables } : {}) })
-    : undefined
-  if (send) runtime.reopened = thread => send.reopened(thread)
-  runtimes.set(comments, { runtime, ...(sync ? { sync } : {}), ...(send ? { send } : {}) })
-  // The comment operations of the Console, the CLI, and MCP share the runtime.
+  runtimes.set(comments, { runtime, ...(sync ? { sync } : {}) })
   if (!install.tenant) installCommentsRuntime(runtime)
   return runtime
 }

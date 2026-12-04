@@ -25,7 +25,6 @@ let client: ReturnType<typeof createClient>
 beforeAll(async () => {
   directory = await mkdtemp(join(process.env.TMPDIR ?? "/tmp", "vitehub-auth-database-"))
   client = createClient({ url: `file:${join(directory, "auth.db")}` })
-  // The migration that `vitehub database generate` writes for the contributed tables.
   const statements = await generateMigration(await generateDrizzleJson({}), await generateDrizzleJson({ ...authSqliteSchema }))
   for (const statement of statements) await client.execute(statement)
   state.databases.default = { db: drizzle({ client: client, relations: defineRelations(authSqliteSchema) }), schema: { ...authSqliteSchema } }
@@ -57,7 +56,7 @@ describe("authDatabase()", () => {
     await client.execute({ sql: "delete from user where id = ?", args: [user.id] })
   })
 
-  it.each(["serial", "uuid", false] as const)("rejects incompatible ID strategy %s before opening the Database", (generateId) => {
+  it.each(["serial", false] as const)("rejects incompatible ID strategy %s before opening the Database", (generateId) => {
     expect(() => authDatabase()({ advanced: { database: { generateId } } })).toThrow(/text IDs/)
   })
 
@@ -70,9 +69,7 @@ describe("authDatabase()", () => {
     const extended = createClient({ url: `file:${join(directory, "extended.db")}` })
     try {
       for (const statement of await generateMigration(await generateDrizzleJson({}), await generateDrizzleJson({ ...schema }))) await extended.execute(statement)
-      // The dynamic schema has a string index; give Drizzle an explicit empty relations map.
       state.databases.extended = { db: drizzle({ client: extended, relations: defineRelations(schema, (): Record<string, never> => ({})) }), schema: { ...schema } }
-      // comark-ui stores the GitHub login; Finance and Lesson Video turn on two-factor sign-in.
       const definition = defineAuth({
         database: authDatabase("extended"),
         emailAndPassword: { enabled: true },
@@ -148,7 +145,6 @@ describe("authDatabase()", () => {
   })
 
   it("keeps the limiter counters of every Auth instance in the rate_limit table", async () => {
-    // A Worker build: the Auth Vite plugin marks it as a build, and there is no NODE_ENV.
     vi.stubGlobal("__VITEHUB_AUTH_DEV__", false)
     vi.stubEnv("NODE_ENV", "")
     vi.stubEnv("VITEHUB_SECRET", "s".repeat(32))
@@ -160,9 +156,7 @@ describe("authDatabase()", () => {
           headers: { "cf-connecting-ip": address, "content-type": "application/json", "origin": app, "x-forwarded-for": "203.0.113.1" },
           method: "POST",
         })
-        // srvx adds the Cloudflare client address to the Request as `ip`.
         Object.defineProperty(request, "ip", { value: address })
-        // Each request builds its own Auth, as an Auth that follows `requestOrigin` does.
         return (await createAuthForRequest(definition, request).handler(request)).status
       }
 

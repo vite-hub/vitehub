@@ -107,10 +107,6 @@ function headerValue(headers: WorkspaceDevHeaders, name: string, expectedToken?:
   const constructor = prototype
     ? Object.getOwnPropertyDescriptor(prototype, "constructor")?.value
     : undefined
-  // `Symbol.toStringTag` is user-controllable, so it cannot establish the
-  // Headers brand on its own. A genuine cross-realm Headers instance exposes
-  // its own constructor on the prototype; use that signal before invoking any
-  // inherited getter.
   const constructorSource = typeof constructor === "function"
     ? Function.prototype.toString.call(constructor)
     : ""
@@ -349,7 +345,6 @@ export function defineWorkspaceFileHandler<Name extends WorkspaceName>(
     async fetch(request) {
       const pathname = new URL(request.url).pathname
       if (baseURL !== undefined && !pathname.startsWith(prefix)) return workspaceFileNotFound()
-      // Preserve the existing route search when no application prefix is supplied.
       const start = baseURL === undefined ? pathname.indexOf(prefix) : 0
       if (start < 0) return workspaceFileNotFound()
       let path: string
@@ -392,7 +387,6 @@ export async function runWorkspaceDevCommand<Name extends WorkspaceName>(
     if (!session) throw workspaceErrorDiagnostics.WORKSPACE_R0042({ message: "Workspace Dev Session did not start." })
     result = input.args
       ? await session.exec(command, input.args, execOptions)
-      // Not a login shell: a profile, such as Debian's /etc/profile, would set PATH again and drop the session's PATH.
       : await session.exec("sh", ["-c", command], execOptions)
     const diff = result.exitCode === 0 ? await session.diff() : undefined
     if (diff?.entries.length) {

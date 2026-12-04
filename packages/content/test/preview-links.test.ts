@@ -15,7 +15,7 @@ import { runContentCli } from "../src/cli.ts"
 import { documents } from "../src/collections.ts"
 import { contentRefTokenParameter, contentSource, defineContent, defineContentPreset, registerContentKV } from "../src/index.ts"
 import { contentOperations } from "../src/operations.ts"
-import { contentPreviewComment, contentPreviewCommentMarker } from "../src/preview-comment.ts"
+import { contentPreviewComment, contentPreviewCommentMarker, postContentPreviewComment } from "../src/preview-comment.ts"
 
 import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
 import type { ContentPreviewLinks } from "../src/index.ts"
@@ -58,7 +58,6 @@ function useFake(owner: string, repo: string) {
   vi.stubGlobal("fetch", vi.fn(fake.fetch))
 }
 
-/** Plain JSON of `previewLinks()`, as the `content.previews` operation returns it. */
 function plain(links: ContentPreviewLinks) {
   return { ...links, expiresAt: links.expiresAt?.toISOString() ?? null }
 }
@@ -68,7 +67,6 @@ function tokenOf(url: string): string {
 }
 
 describe("CMS publish with publish: 'pr' and previews", { timeout: 30_000 }, () => {
-  // The CMS GitHub store edits the files that the github() Source of the site reads, as a docs site with the CMS does.
   const pullRequests = defineContentPreset({ name: "pull-requests", options: { workspace: "content" }, configure: options => ({ workspace: options.workspace, publish: "pr" }) })
 
   function cms(options: { previews?: boolean, url?: string } = {}) {
@@ -99,15 +97,12 @@ describe("CMS publish with publish: 'pr' and previews", { timeout: 30_000 }, () 
     const after = Date.now()
     expect(first.pullRequest?.number).toBe(1)
     expect(first.previews).toEqual([{ collection: "posts", id: "b", url: expect.stringMatching(/^\/pr\/1\/posts\/b\?vitehub-content-token=/), expiresAt: expect.any(Date) }])
-    // One hour, the default of content.preview, from the moment publish() signs the link: somewhere between `before`
-    // and `after`, and the token rounds it down to the second.
     const expiresAt = first.previews![0]!.expiresAt.getTime()
     expect(expiresAt).toBeGreaterThan(before + 3600_000 - 1000)
     expect(expiresAt).toBeLessThanOrEqual(after + 3600_000)
 
     const link = new Request(`https://docs.example${first.previews![0]!.url}`)
     expect(await content.sources.allow("pr/1", link, "site")).toMatchObject({ allowed: true, reason: "token" })
-    // CMS publish branches are private, so the link without its token opens nothing.
     expect(await content.sources.allow("pr/1", new Request("https://docs.example/pr/1/posts/b"), "site")).toMatchObject({ allowed: false, reason: "private" })
 
     await posts.save("c", { data: { title: "C" }, body: "Other\n" })
@@ -117,7 +112,6 @@ describe("CMS publish with publish: 'pr' and previews", { timeout: 30_000 }, () 
     const otherLink = new Request(`https://docs.example/pr/2/posts/c?${contentRefTokenParameter}=${encodeURIComponent(tokenOf(first.previews![0]!.url))}`)
     expect(await content.sources.allow("pr/2", otherLink, "site")).toMatchObject({ allowed: false, reason: "private" })
 
-    // The preview route serves the page of the pull request to the link.
     const served = await content.sources.route(link, async () => {
       const current = content.sources.current()
       return new Response(`${current?.pull?.number} ${current?.path}`)
@@ -152,16 +146,11 @@ describe("CMS publish with publish: 'pr' and previews", { timeout: 30_000 }, () 
     const opened = await keyless.content.publish()
     expect(opened.pullRequest?.number).toBe(1)
     expect(opened.previews).toBeUndefined()
-    // The warning prints the signing error as its cause.
     const warning = vi.mocked(console.warn).mock.calls.find(([, message]) => String(message).includes("CONTENT_R0076"))
     expect(warning?.[2]).toMatchObject({ code: "CONTENT_R0010" })
   })
 })
 
-/**
- * The docs repository: `main` has `guide.md` and `kv.md`. Pull request 1 comes from `feat/kv` in the same repository,
- * pull request 2 from a CMS publish branch, and pull request 3 from a fork without the `preview:enabled` label.
- */
 function docs() {
   useFake("acme", "docs")
   fake.commit("main", { "guide.md": page("Guide"), "kv.md": page("KV") })
@@ -309,6 +298,14 @@ describe("vitehub content previews comment", { timeout: 30_000 }, () => {
     const writes = fake.requests.filter(request => request.path.includes("/comments") && request.method !== "GET").map(request => request.method)
     expect(writes).toEqual(["POST", "PATCH"])
     for (const request of fake.requests.filter(entry => entry.path.includes("/comments"))) expect(request.headers.get("authorization")).toBe("Bearer token")
+  })
+
+  it("fails with CONTENT_R0078 when GitHub refuses the comment", async () => {
+    const refused = vi.fn(async () => Response.json({ message: "Resource not accessible by integration" }, { status: 403 }))
+    await expect(postContentPreviewComment("body", { repo: "acme/docs", pull: 2, token: "token", fetch: refused })).rejects.toMatchObject({
+      code: "CONTENT_R0078",
+      message: expect.stringContaining("GitHub answered 403 when Content tried to list the preview comment of acme/docs#2."),
+    })
   })
 
   it("needs VITEHUB_GITHUB_TOKEN to post", async () => {

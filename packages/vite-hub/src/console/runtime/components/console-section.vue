@@ -3,23 +3,11 @@ import { RollNumber } from "@vite-hub/ui";
 import { computed, useId, useTemplateRef } from "vue";
 import ConsoleBadge from "./console-badge.vue";
 
-/**
- * A titled section inside a Console page or detail panel, such as "Sessions" in a user or "Breakdown" in Usage. Every
- * section heading in the Console is this component, so headings have one size, weight, and color: 14px medium in
- * `text-highlighted`, with an optional count badge, a one-line description, and actions on the right. A page title is
- * ConsolePageHeader, not a section.
- *
- * `level` keeps the outline right: 2 under a page title, 3 under a panel title such as a slideover's.
- * We chose a component over a class convention because the heading row (title, count, description, and actions) was
- * written out in many different ways, not only its classes.
- */
 const props = withDefaults(
   defineProps<{
     count?: number | string;
     description?: string;
-    /** Lets code move focus to the heading with `focus()`, such as after a page change. */
     focusable?: boolean;
-    /** The id of the heading, for a link or a test that finds it. Defaults to a generated one. */
     headingId?: string;
     level?: 2 | 3 | 4;
     title: string;
@@ -29,14 +17,12 @@ const props = withDefaults(
 defineSlots<{
   actions?: () => unknown;
   default?: () => unknown;
-  /** Extra text after the title, such as a period ("30 days"). */
   title?: () => unknown;
 }>();
 const generatedId = useId();
 const id = computed(() => props.headingId ?? generatedId);
 const heading = useTemplateRef<HTMLElement>("heading");
 defineExpose({
-  /** Scrolls the section to the top and moves focus to its heading. Needs `focusable`. */
   focus(): void {
     heading.value?.scrollIntoView({ block: "start" });
     heading.value?.focus({ preventScroll: true });

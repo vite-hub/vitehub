@@ -292,7 +292,6 @@ function createWorkspaceSessionShellDriver(starter: WorkspaceSessionStarter): Sh
       })
       let observation: ShellObservation
       try {
-        // Not a login shell: a profile, such as Debian's /etc/profile, would set PATH again and drop the one in `env`.
         const result = await session.exec("sh", ["-c", command], {
           cwd: execOptions.cwd || workspaceMountPoint,
           env: execOptions.env,
@@ -732,7 +731,6 @@ export function createWorkspaceTools<Operations extends WorkspaceToolOperations 
   }
 
   if (resolved.materialize) {
-    // Display metadata for Agent traces and the Console; the model does not receive it.
     result.materialize_sources = Object.assign(tool({
       description: [
         "Materialize complete workspace source snapshots as an explicit tool step before shell inspection.",
@@ -772,7 +770,6 @@ export function createWorkspaceTools<Operations extends WorkspaceToolOperations 
     }
   }
 
-  // Resolved flags select the shell, materialize_sources, and write tool contracts declared by WorkspaceTools.
   // SAFETY: These flags match its type parameters; Source requests require an executor and empty configurations throw above.
   return result as WorkspaceTools<Operations, SourceRequests>
 }

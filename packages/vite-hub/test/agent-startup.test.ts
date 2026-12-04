@@ -8,7 +8,6 @@ import { expect, it } from "vitest"
 
 import { vitehub } from "vite-hub"
 
-/** The source of every output file that `file` imports statically, as a Worker loads them at startup. */
 async function startupSources(file: string, seen = new Map<string, string>()): Promise<Map<string, string>> {
   if (seen.has(file)) return seen
   const source = await readFile(file, "utf8")
@@ -18,18 +17,15 @@ async function startupSources(file: string, seen = new Map<string, string>()): P
   return seen
 }
 
-/** The modules that Rolldown wrote into `sources`, from the `// <module>` line that starts each one. */
 function bundledModules(sources: Iterable<string>): string[] {
   return [...sources].flatMap(source => [...source.matchAll(/^\/\/ (\S+)$/gm)].map(match => match[1]!))
 }
 
 interface CloudflareAgentApp {
   files: string[]
-  /** Every module in the server output. */
   output: string[]
   root: string
   server: string
-  /** The modules that the Worker entry loads at startup. */
   startup: string[]
   wrangler: {
     compatibility_flags?: string[]
@@ -38,14 +34,10 @@ interface CloudflareAgentApp {
   }
 }
 
-/** The part of a Cloudflare Workflow binding that this test reads. */
 interface WorkflowBinding {
   create(options: { id: string, params: unknown }): Promise<{ status(): Promise<{ error?: unknown, output?: unknown, status: string }> }>
 }
 
-/**
- * Build an app with one Agent for Cloudflare. `driver` is the source of its `run` Driver.
- */
 async function buildCloudflareAgentApp({ driver, workflow }: { driver: string[], workflow?: true }): Promise<CloudflareAgentApp> {
   const root = await mkdtemp(join(tmpdir(), "vitehub-agent-startup-"))
   await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir")
@@ -99,10 +91,8 @@ export default defineEventHandler(async (event) => {
   }
 }
 
-/** Run the built Worker in workerd. Wrangler uploads every file that its `rules` match, so the Worker can import the lazy chunks. */
 function startWorker(app: CloudflareAgentApp): Miniflare {
   return new Miniflare({
-    // The build writes today's date. The pinned workerd binary can be older.
     compatibilityDate: "2026-04-20",
     compatibilityFlags: [...new Set([...app.wrangler.compatibility_flags ?? [], "nodejs_compat"])],
     durableObjects: Object.fromEntries(app.wrangler.durable_objects.bindings.map(binding => [binding.name, binding.class_name])),
@@ -156,7 +146,6 @@ it("builds the Node Agent routes without mixed static and dynamic imports", asyn
 }, 180_000)
 
 it("loads the Agent routes and Agent Definitions on the first request, not at Worker startup", async () => {
-  // An Agent that runs as a Workflow also loads through the Cloudflare Workflow classes. The next test covers them.
   const app = await buildCloudflareAgentApp({
     driver: [
       "async *run() {",
@@ -171,7 +160,6 @@ it("loads the Agent routes and Agent Definitions on the first request, not at Wo
     expect(app.output).toContainEqual(expect.stringMatching(routes))
     expect(app.startup).toContainEqual(expect.stringMatching(/agent\/dist\/cloudflare\/state\.js$/))
     expect(app.startup.filter(module => definition.test(module) || routes.test(module))).toEqual([])
-    // The Agent routes import the Workspace runtime. Nothing else at startup does.
     expect(app.output).toContainEqual(expect.stringMatching(workspace))
     expect(app.startup.filter(module => workspace.test(module))).toEqual([])
 
@@ -192,20 +180,17 @@ it("loads the Agent routes and Agent Definitions on the first request, not at Wo
 }, 300_000)
 
 it("loads the Agent runtime of a Workflow Agent on its first run, not when the Worker exports the Workflow classes", async () => {
-  // A Workflow Run returns JSON, so this Driver returns its reply instead of streaming it.
   const app = await buildCloudflareAgentApp({ driver: ["run: () => \"Hello from the Agent\","], workflow: true })
   let worker: Miniflare | undefined
   try {
     expect(app.wrangler.workflows?.length).toBeGreaterThan(0)
     expect(app.startup).toContainEqual(expect.stringMatching(/virtual:vitehub-workflow-cloudflare-exports$/))
-    // The Workflow registry runtime holds the Agent setup and the Definition loaders.
     const registryRuntime = /\/\.vitehub\/workflow\/registry-runtime\.mjs$/
     const agentWorkflowRuntime = /agent\/dist\/runtime\/workflow\.js$/
     const lazy = [definition, routes, registryRuntime, agentWorkflowRuntime, workspace]
     expect(app.startup.filter(module => lazy.some(pattern => pattern.test(module)))).toEqual([])
     for (const pattern of lazy) expect(app.output).toContainEqual(expect.stringMatching(pattern))
 
-    // Run the Agent's Workflow as Cloudflare runs it: the Worker's exported class loads the registry runtime and the Agent.
     worker = startWorker(app)
     const binding = app.wrangler.workflows?.find(workflow => !workflow.class_name.includes("InvocationRecovery"))?.binding
     if (!binding) throw new Error("Expected the Agent's Workflow binding.")

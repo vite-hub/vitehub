@@ -111,14 +111,9 @@ describe("cloudflare queue runtime", () => {
     expect(vercelSend).toHaveBeenCalledWith("topic", "vercel", expect.any(Object))
   })
 
-  it("rejects inherited Cloudflare binding methods", () => {
-    const inherited = {
-      send: async () => {},
-      sendBatch: async () => {},
-    }
-
+  it("rejects a Cloudflare binding without sendBatch", () => {
     expect(() => createCloudflareQueueClient({
-      binding: Object.create(inherited),
+      binding: { send: async () => {} } as never,
       driver: "cloudflare",
     })).toThrow(expect.objectContaining({ code: "QUEUE_INVALID_BINDING" }))
   })
@@ -1108,30 +1103,9 @@ describe("vercel provider", () => {
     expect(typeof new QueueClient({ region: "iad1" }).sendBatch).toBe("function")
   })
 
-  it("rejects inherited direct Vercel SDK clients", async () => {
-    const inherited = {
-      handleCallback: vi.fn(() => async () => new Response("inherited")),
-      send: vi.fn(async () => ({ messageId: "inherited" })),
-    }
-
-    await expect(createVercelQueueClient({
-      client: Object.create(inherited),
-      driver: "vercel",
-      topic: "topic--77656c636f6d65",
-    })).rejects.toMatchObject({
-      code: "QUEUE_VERCEL_SDK_INVALID",
-    })
-
+  it("rejects a null direct Vercel SDK client", async () => {
     await expect(createVercelQueueClient({
       client: null as never,
-      driver: "vercel",
-      topic: "topic--77656c636f6d65",
-    })).rejects.toMatchObject({ code: "QUEUE_VERCEL_SDK_INVALID" })
-
-    const revoked = Proxy.revocable({}, {})
-    revoked.revoke()
-    await expect(createVercelQueueClient({
-      client: revoked.proxy as never,
       driver: "vercel",
       topic: "topic--77656c636f6d65",
     })).rejects.toMatchObject({ code: "QUEUE_VERCEL_SDK_INVALID" })

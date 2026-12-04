@@ -52,9 +52,7 @@ const endpointKinds = ["url", "inbox"] as const satisfies readonly MemberEndpoin
 export const webhookEndpoints = sqliteTable("vitehub_webhook_endpoints", {
   id: text("id").primaryKey(),
   owner: text("owner").notNull(),
-  /** The name of the owner that people read, such as `Ana Ruiz`. */
   ownerName: text("owner_name"),
-  /** The verified email of the owner at connect time, not proof of their current identity. */
   ownerEmail: text("owner_email"),
   name: text("name").notNull(),
   address: text("address").notNull().default(""),
@@ -63,7 +61,6 @@ export const webhookEndpoints = sqliteTable("vitehub_webhook_endpoints", {
   host: text("host"),
   sealed: text("sealed"),
   disabledAt: integer("disabled_at"),
-  /** Who disabled it, such as the name of an admin. */
   disabledBy: text("disabled_by"),
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
@@ -528,7 +525,6 @@ export function createDrizzleWebhookEndpointStore(database: WebhooksDatabase | (
       return await db().select().from(t).where(where).orderBy(asc(t.createdAt), asc(t.id)).limit(Math.min(Math.max(options.limit ?? 500, 1), 500))
     }),
     disable: (id, now, by) => guarded("disable a member endpoint", async () => {
-      // Disabling twice keeps the first time and the first person.
       const [row] = await db().update(t)
         .set({ disabledAt: sql`coalesce(${t.disabledAt}, ${now})`, disabledBy: sql`CASE WHEN ${t.disabledAt} IS NULL THEN ${by} ELSE ${t.disabledBy} END`, updatedAt: now })
         .where(eq(t.id, id))

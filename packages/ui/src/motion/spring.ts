@@ -8,9 +8,8 @@ export interface SpringPreset {
 
 /** The named springs of docs/design/motion.md. Use them, not numbers of your own. */
 export const springs = {
-  /** Moves and resizes: an indicator that travels, a width that follows its label. */
   snappy: { stiffness: 520, damping: 34 },
-  /** Wobbles and settles: a toggled icon, a knob that lands. */
+  glide: { stiffness: 800, damping: 57 },
   soft: { stiffness: 380, damping: 20 },
 } as const satisfies Record<string, SpringPreset>;
 
@@ -74,8 +73,6 @@ export function getMotionSlowFactor(): number {
   return slowFactor;
 }
 
-// One frame of every live spring and frame step. The time step is at most 32ms, so a tab that comes back does not throw a spring far
-// past its target. Each step runs in 6 parts, as the prototype does, so stiff springs stay stable.
 function frame(time: number): void {
   const step = Math.min(0.032, lastTime ? (time - lastTime) / 1000 : 0.016) / slowFactor;
   lastTime = time;

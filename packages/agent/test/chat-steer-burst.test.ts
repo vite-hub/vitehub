@@ -34,7 +34,6 @@ function mockTelegramApi() {
     if (url.includes("/getBusinessConnection")) return Response.json({ ok: true, result: { id: "connection", is_enabled: true, rights: { can_reply: true }, user: bot } })
     if (url.includes("/sendChatAction")) return Response.json({ ok: true, result: true })
     if (url.includes("/sendMessage") || url.includes("/sendRichMessage")) {
-      // SAFETY: The Telegram adapter sends a JSON object body to sendMessage.
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
       sent.push(body)
       return Response.json({ ok: true, result: { chat, date: telegramDate, from: bot, message_id: nextMessageId++, text: body.text } })
@@ -108,8 +107,6 @@ describe("steer concurrency with debounceMs", () => {
     ])
 
     expect(model.doGenerateCalls).toHaveLength(1)
-    // Since #2388 each chat message starts with a readable header that names its message ID.
-    // Two webhooks sent at once reach the burst queue in whichever order their admissions finish.
     const texts = promptUserTexts(model.doGenerateCalls[0]!.prompt)
     expect(texts).toHaveLength(2)
     expect(texts).toEqual(expect.arrayContaining([
@@ -204,7 +201,6 @@ describe("steer concurrency with debounceMs", () => {
     const firstHeld = deferred<void>()
     const writeHeld = deferred<void>()
     const releaseWrite = deferred<void>()
-    // Hold the delivery record of the second update, as a slow State does.
     const setIfNotExists = state.setIfNotExists.bind(state)
     vi.spyOn(state, "setIfNotExists").mockImplementation(async (key, ...rest) => {
       if (key.startsWith("deliveries:source:") && key.includes("8212")) {
@@ -243,7 +239,6 @@ describe("steer concurrency with debounceMs", () => {
       await firstHeld.promise
       const second = webhook(handler, 8_212, "Second")
       await writeHeld.promise
-      // The active run finishes and releases the thread lock while the second delivery record is still being written.
       releaseFirst.resolve()
       await first
       releaseWrite.resolve()

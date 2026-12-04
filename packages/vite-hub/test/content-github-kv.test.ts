@@ -37,10 +37,8 @@ async function pluginNames(root: string, options: Record<string, unknown> = {}) 
   return { config, names: config.plugins.map(plugin => plugin.name) }
 }
 
-/** The code that the Content plugin adds at the top of `server/content.ts` on the server. */
 async function contentPrelude(plugins: readonly Plugin[], root: string) {
   const content = plugins.find(plugin => plugin.name === "@vite-hub/content/vite")!
-  // SAFETY: The Content plugin declares `transform` as an object hook with a handler.
   const { handler } = content.transform as { handler: (this: unknown, code: string, id: string) => Promise<{ code: string } | undefined> }
   const result = await handler.call({ environment: { config: { consumer: "server", command: "serve" } } }, githubContent, join(root, "server/content.ts"))
   return result?.code.slice(0, result.code.length - githubContent.length) ?? ""

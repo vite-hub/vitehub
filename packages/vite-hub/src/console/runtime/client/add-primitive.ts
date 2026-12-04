@@ -13,7 +13,6 @@ export function openConsoleAddPrimitive(choice?: ConsoleSectionId): void {
   consoleAddPrimitiveOpen.value = true
 }
 
-/** Sections that come with Agents, so the dialog offers Agents instead of them. */
 const agentSections: readonly ConsoleSectionId[] = ["channels", "skills", "usage"]
 
 /** The primitives that the app can add: every primitive except the enabled sections and the sections that come with Agents. */

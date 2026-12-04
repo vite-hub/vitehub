@@ -3,10 +3,8 @@ import { contentField } from "vite-hub/content/client"
 
 import type { DocsDocument } from "@vite-hub/docs"
 
-// One release of the changelog: the version and the date on the left, the notes on the right.
 const props = defineProps<{
   release: { id: string, url: string, version: string, title: string, date: string, breaking: boolean, document: DocsDocument }
-  /** The heading level of the version: 1 on the page of one release, 2 in the list. */
   level?: 1 | 2
 }>()
 

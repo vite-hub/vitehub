@@ -1,10 +1,3 @@
-// Measures the workspace parts in headless Chromium and checks their rects against the approved prototype. The page
-// is `workspace-parts/`: it mounts one fixture from `workspace-parts/fixtures/` by name, with the ui-sdk set and the
-// fake WebContainer of the ui-sdk page. Each file in `workspace-parts/checks/` adds its tests, so a new part needs a
-// fixture and a check file and no change here. The prototype numbers are in `workspace-parts/prototype.mjs`.
-//
-// Run: pnpm --filter @vite-hub/ui test:workspace-parts
-// Set WORKSPACE_PARTS_SCREENSHOTS=<dir> to save a screenshot of each part that a check opens.
 import assert from "node:assert/strict"
 import { mkdirSync, readdirSync } from "node:fs"
 import { join } from "node:path"
@@ -29,7 +22,6 @@ const server = await createServer({
   plugins: [
     registrySourceStyles(), vue(),
     {
-      // The parts render their controls through the ui-sdk set, so a Nuxt UI import fails the page, as on the ui-sdk page.
       name: "no-nuxt-ui",
       enforce: "pre",
       resolveId: id => id.startsWith("@nuxt/ui/") ? `\0no-nuxt-ui:${id}` : undefined,
@@ -78,7 +70,6 @@ async function open(part, params = {}) {
   const page = await context.newPage()
   const entry = { errors: [], page }
   opened.push(entry)
-  // The first error ends the wait, so a broken fixture fails with its message and not with a timeout.
   const failed = new Promise((_, reject) => {
     const fail = (message) => {
       entry.errors.push(message)
@@ -110,7 +101,6 @@ function rects(page, selectors) {
   })), Object.entries(selectors))
 }
 
-/** Passes when `actual` is within `tolerance` CSS pixels of `expected`. */
 function near(actual, expected, label, tolerance = 1) {
   assert.equal(typeof actual, "number", `${label}: no element`)
   assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: ${actual} is not ${expected} (±${tolerance})`)

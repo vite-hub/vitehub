@@ -10,7 +10,6 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-/** Send the Console client's calls to one RPC handler instance. */
 function serveWith(handler: typeof consoleRpcHandler): void {
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(new URL(input, "http://vitehub.local"), init)
@@ -19,8 +18,6 @@ function serveWith(handler: typeof consoleRpcHandler): void {
   })
 }
 
-// This file resets the module registry. A module that a call imports after the reset comes from the new registry, so
-// each handler instance serves its calls before the next reset, as a Worker isolate does with its own modules.
 it("serves consecutive calls from different handler instances", async () => {
   installConsoleSections("/console-rpc-test", ["agents", "usage"])
   installConsoleProjectName("/console-rpc-test", "Stateless Console")
@@ -31,7 +28,6 @@ it("serves consecutive calls from different handler instances", async () => {
   }
 
   vi.resetModules()
-  // A fresh module graph has no state from the first handler, like a second Worker isolate.
   const { default: secondHandler } = await import("../src/console/runtime/server/rpc.ts")
   expect(secondHandler).not.toBe(consoleRpcHandler)
   serveWith(secondHandler)

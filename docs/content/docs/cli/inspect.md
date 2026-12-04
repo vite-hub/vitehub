@@ -72,7 +72,7 @@ For the Vercel Blob store, the id is `BLOB_STORE_ID`, which Vercel sets for the 
 
 A Workflow or Schedule that the standalone Provider Output runs has `standalone: true` in `--json`. Its binding or cron trigger is in the Wrangler config of the standalone Worker, not in Nitro's.
 
-`inspect routes` lists the server routes and middleware that ViteHub and other Vite plugins add to the build, with the method, the path, the owner, and the handler file. The owner is the ViteHub area of a generated handler, such as `blob` or `queue`, the package of a package file, or `app`. Routes in `server/routes` and `server/api` are not listed. Like `inspect output`, it loads the configuration that a production build uses.
+`inspect routes` lists the server routes and middleware that ViteHub and other Vite plugins add to the build, with the method, the path, the owner, and the handler file. The owner is the ViteHub area of a generated handler, such as `blob` or `queue`, the package of a package file, or `app`. Routes in `server/routes` and `server/api` are not listed. Like `inspect output`, it loads the configuration that a production build uses. The CLI writes the generated handlers into `.vitehub/cli`, so the files that a running dev server reads in `.vitehub` do not change.
 
 ```bash [Terminal]
 pnpm vitehub inspect routes
@@ -81,7 +81,7 @@ pnpm vitehub inspect routes --json
 
 ```txt [Output]
 METHOD  PATH                      OWNER           HANDLER
-*       /**                       queue           .vitehub/nitro/queue/middleware.ts  (middleware)
+*       /**                       queue           .vitehub/cli/nitro/queue/middleware.ts  (middleware)
 *       /_vitehub/blob-signed/**  @vite-hub/blob  @vite-hub/blob/dist/runtime/signed.js
 ```
 

@@ -30,7 +30,6 @@ describe("Console display helpers", () => {
       { kind: "time", value: "2026-10-15T11:00:00.000Z" },
       { kind: "text", value: "." },
     ])
-    // A date without a time stays text, and so does an impossible timestamp.
     expect(consoleValueParts("2026-10-15")).toEqual([{ kind: "text", value: "2026-10-15" }])
     expect(consoleValueParts("2026-13-45T99:99Z")).toEqual([{ kind: "text", value: "2026-13-45T99:99Z" }])
   })

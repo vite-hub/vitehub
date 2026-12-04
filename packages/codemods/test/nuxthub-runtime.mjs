@@ -1,4 +1,3 @@
-// Load sibling runtime sources without adding them to the codemods TypeScript project.
 import { join } from "node:path"
 
 import { defineEventHandler, H3 } from "h3"

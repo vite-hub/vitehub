@@ -5,7 +5,6 @@ import { consoleSidebarOpen, toggleConsoleSidebar } from "../client/sidebar";
 import Icon from "./console-icon.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
-/** The button at the start of the page header that opens and closes the sidebar, as in shadcn/ui. The `[` key does too. */
 </script>
 
 <template>

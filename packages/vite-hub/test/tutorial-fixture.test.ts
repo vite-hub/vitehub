@@ -18,8 +18,6 @@ interface DocumentedRequest {
   response: unknown
 }
 
-// Each tutorial page names its request and expected response in labelled code blocks.
-// The agents fixture backs the Agent package tests and has no page of its own.
 const tutorials: Array<{ fixture: string, request: DocumentedRequest | { page: string } }> = [
   { fixture: "server-primitives", request: { page: "getting-started/first-server-primitive.md" } },
   { fixture: "first-agent", request: { page: "getting-started/first-agent.md" } },
@@ -84,7 +82,6 @@ async function requestWhenReady(url: string, body: string) {
 
 describe("tutorial fixtures", () => {
   it("memoizes values by key for one invocation", async () => {
-    // SAFETY: The tutorial module owns this tested export and the fixture verifies its public callable shape below.
     const { createMemo } = await import(resolve(tutorialsRoot, "agents/src/memo.ts")) as {
       createMemo: () => <T>(key: string, create: () => T) => T
     }
@@ -99,7 +96,6 @@ describe("tutorial fixtures", () => {
     const fixtureRoot = resolve(tutorialsRoot, fixture)
     const expected = "page" in request ? await documentedRequest(request.page) : request
     const manifest: { scripts: { build: string, start: string } } = JSON.parse(await readFile(resolve(fixtureRoot, "package.json"), "utf8"))
-    // The pages run `pnpm build` and `pnpm start`; these are the commands behind them.
     expect(manifest.scripts).toMatchObject({ build: "vite build", start: "node .output/server/index.mjs" })
 
     const { stdout, stderr } = await execFileAsync(resolve(repoRoot, "node_modules/.bin/vp"), ["build"], { cwd: fixtureRoot })

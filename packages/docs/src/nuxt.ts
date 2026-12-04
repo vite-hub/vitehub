@@ -246,8 +246,6 @@ export interface DocsPublicConfig {
   ogImage: { component: string } | false
 }
 
-// `useRuntimeConfig().public.docs` is typed in the app and in Nitro server code. Nuxt types Nitro's runtime config as
-// its own when its server types load. Package code and server files without them get the same `public` here.
 declare module "nuxt/schema" {
   interface PublicRuntimeConfig { docs: DocsPublicConfig }
 }
@@ -287,7 +285,6 @@ interface NitroInstance {
   }
 }
 
-/** The parts of Nuxt's Vite dev server that reload the docs pages. Nitro runs as the `nitro` environment. */
 interface DocsViteServer {
   watcher: { emit: (event: "change", file: string) => unknown }
   environments?: Record<string, {
@@ -320,7 +317,6 @@ interface AgentDiscoveryOptions {
   discovery?: { links?: Array<{ href: string, rel: string, type?: string, title?: string, anchor?: string, header?: boolean }>, mcpServerCard?: false | { endpoint: string, name?: string } }
 }
 
-/** Options of the modules that the docs module installs. Their own option types load only with their runtime. */
 interface DocsNuxtOptions {
   rootDir: string
   appConfig: { ui?: DocsThemeUi }
@@ -347,14 +343,9 @@ function docsContentOf(options: DocsModuleOptions, rootDir: string) {
 const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
   meta: { configKey: "docs", name: "@vite-hub/docs" },
   defaults: {},
-  // Nuxt installs these after this module, so the options that the setup writes reach them. Most resolve from this
-  // package, so the app does not list them.
   moduleDependencies: async (nuxt) => {
-    // Nuxt passes the inline options only to setup, so read them from the `modules` entry too.
     // SAFETY: the `docs` key and the inline entry options of this module are its options.
     const docs = (await readModuleOptions(nuxt, ["@vite-hub/docs", "@vite-hub/docs/nuxt", "vite-hub/docs/nuxt"], "docs") ?? {}) as DocsModuleOptions
-    // Nuxt UI may already have queued its own fonts path when it precedes docs in the app's modules.
-    // Redirect both that path and future name resolutions before Nuxt loads dependency modules.
     const fontsPath = dependency("@nuxt/fonts")
     const uiFontsPath = createRequire(dependency("@nuxt/ui")).resolve("@nuxt/fonts")
     nuxt.options.alias["@nuxt/fonts"] = fontsPath
@@ -365,21 +356,11 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     const vitehubDefaults = { ...comments["vite-hub/nuxt"]?.defaults, ...webContainer }
     return {
       ...Object.keys(vitehubDefaults).length > 0 ? { "vite-hub/nuxt": { optional: true, defaults: vitehubDefaults } } : {},
-      // Pages render with Nuxt UI prose components, and search and the outline are Nuxt UI content components.
-      // Nuxt UI asks for @nuxt/fonts 0.14, which writes empty font files on a Nitro 3 build.
-      // Resolve the shared dependency to this package's Nitro 3-compatible version in either module order.
       "@nuxt/fonts": { defaults: { throwOnError: false } },
-      // A peer dependency: the app's own copy, so the app and the shell share one Nuxt UI.
       "@nuxt/ui": { defaults: { prose: true, content: true } },
       [dependency("@vite-hub/ui/nuxt")]: {},
       [dependency("nuxt-agent-discovery")]: {},
-      // Site name, URL, and description for every Nuxt SEO module: the link checker, share images, and Schema.org.
       [dependency("nuxt-site-config")]: { defaults: { name: docs.site?.name ?? "Docs", url: docs.site?.url, description: docs.site?.description, defaultLocale: "en" } },
-      // Images render while the build prerenders, so the server bundle carries no renderer and a Worker stays small.
-      // Disabled setup still registers the no-op composable imported by useDocsSeo.
-      // No runtime cache: its default `lru-cache` storage makes Nitro install `lru-cache` into the app on the first `nuxt dev`.
-      // The default Takumi worker in dev and prerender loads `@takumi-rs/core` from the app, which may not have it.
-      // The in-process renderer imports it from nuxt-og-image, which gets this package's copy.
       [dependency("nuxt-og-image")]: {
         defaults: {
           enabled: docs.ogImage !== false,
@@ -390,7 +371,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
         },
       },
       [dependency("nuxt-schema-org")]: {},
-      // Installed after the app's modules and just before the link checker, so links to their redirect rules pass.
       ...docs.linkChecker === false ? {} : {
         [fileURLToPath(new URL("./link-checker-redirects.js", import.meta.url))]: {},
         [dependency("nuxt-link-checker")]: { defaults: { failOnError: true, fetchRemoteUrls: false, showLiveInspections: false } },
@@ -400,32 +380,20 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
   async setup(options, nuxt) {
     const resolver = createResolver(import.meta.url)
     const runtime = resolver.resolve("./runtime")
-    // Nuxt transpiles the package of the module path it loaded. Through `vite-hub/docs/nuxt` that is `vite-hub`, so this
-    // package must be listed itself: its Vue app runtime ships as `.vue` and `.ts` source that imports `#imports`.
     const packageRoot = resolver.resolve("..")
     nuxt.options.build.transpile.push(packageRoot)
-    // The shell renders with Comark, comark-ui and its block packages, and VueUse. They go into the app's server bundle
-    // so that they share its copy of Vue. Nitro would bundle them with a second copy that has no app, and Markdown would
-    // render on the server without the app's prose components.
     nuxt.options.build.transpile.push(/^(?:@comark\/|comark(?:-[\w-]+)?(?:\/|$))/, "@vueuse/core")
-    // Nuxt auto-imports composables only outside node_modules. The shell components use them, so an app that installs
-    // this package needs its files included, or they fail with `useRoute is not defined`.
     const transform = nuxt.options.imports.transform ??= {}
     transform.include ??= []
     transform.include.push(new RegExp(`^${packageRoot.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/`))
     const { contentDir, sources, resolveBase, base, manifestOptions } = docsContentOf(options, nuxt.options.rootDir)
-    // The server cannot read a Content Source, such as `github()`, so the build copies its pages here.
     const sourcesDir = join(nuxt.options.buildDir, "docs/sources")
     /** The folder that the server reads each source's pages from, by page `source` name. */
     const sourceDirs = sources?.map((source, index) => source.dir ?? join(sourcesDir, `docs-${index}`))
     const contentDirsToWatch = sources ? sources.flatMap(source => source.dir ?? []) : [contentDir]
     const agentDir = join(nuxt.options.buildDir, "docs/agent")
     const config = publicConfig(options, base, nuxt.options.app.baseURL)
-    // Without an `app.vue` of its own, the app is the docs site: the docs `app.vue` draws the site header, search, and
-    // head on every page. An app with its own `app.vue` keeps it, and the docs layouts draw them on docs pages only.
     const ownsApp = !hasAppComponent(nuxt.options._layers.map(layer => layer.config.srcDir), nuxt.options.extensions)
-    // `nuxi build` and `nuxi dev` write the types before the templates, so Nuxt finds no `.d.mts` beside a `#docs/*`
-    // template then, and a site's typecheck reads the module's JavaScript.
     nuxt.hook("prepare:types", ({ tsConfig, sharedTsConfig, serverTsConfig }) => {
       const templates = new Set(nuxt.options.build.templates.map(template => template.dst))
       for (const paths of [tsConfig, sharedTsConfig, serverTsConfig].map(config => config?.compilerOptions?.paths)) {
@@ -435,16 +403,9 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
         }
       }
     })
-    // Pages outside the sections are plain articles. In the docs site they use the `default` layout, which an app
-    // page uses too. In an app with its own `app.vue`, they get a layout of their own, so app pages keep theirs.
-    // The declaration names that one layout, so a site's typecheck accepts it as a layout of the app.
     const articleLayout = ownsApp ? "default" : "docs-article"
     nuxt.options.alias["#docs/shell"] = addTemplate({ filename: "docs/shell.mjs", write: true, getContents: () => `export const ownsApp = ${ownsApp}\nexport const articleLayout = ${JSON.stringify(articleLayout)}\n` }).dst
     addTemplate({ filename: "docs/shell.d.mts", write: true, getContents: () => `export declare const ownsApp: boolean\nexport declare const articleLayout: ${JSON.stringify(articleLayout)}\n` })
-    // comark-ui's blocks add their styles when they mount. The page links them instead, so the first paint, before the
-    // app hydrates, shows no raw blocks, such as an anchor's screen reader text or a tab row as plain text, and nothing
-    // moves when it does. They are one static file, because Vite's CSS pipeline does not parse some of their newer
-    // syntax, such as `interpolate-size`.
     const stylesDir = join(nuxt.options.buildDir, "docs/styles")
     const { css: comarkCss, names: comarkCssNames } = comarkStylesheet()
     const comarkCssFile = `comark-${createHash("sha256").update(comarkCss).digest("hex").slice(0, 10)}.css`
@@ -453,14 +414,11 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       writeFileSync(join(stylesDir, comarkCssFile), comarkCss)
     }
     writeComarkCss()
-    // A production build empties the build directory before it starts, so the file is written again after that.
     nuxt.hook("build:before", writeComarkCss)
     if (config.github && !nuxt.options.dev) config.github.stars = await githubStars(config.github.repo)
     nuxt.options.runtimeConfig.public.docs = config
-    // Nuxt types runtime config from its value, and that type has no fields for objects in arrays, such as `socials`.
     addTypeTemplate({ filename: "types/vite-hub-docs.d.ts", getContents: () => docsRuntimeConfigTypes })
     setupDocsAssistant(nuxt, config)
-    // The panel calls `useChat()` from `vite-hub/nuxt`, so without the assistant `DocsAssistant` renders nothing.
     addComponent({ name: "DocsAssistant", filePath: join(runtime, config.assistant ? "app/assistant/DocsAssistant.vue" : "app/assistant/DocsAssistantOff.vue") })
     if (config.assistant) addComponent({ name: "DocsAssistantPanel", filePath: join(runtime, "app/assistant/DocsAssistantPanel.vue") })
     const moduleOptions: DocsNuxtOptions = nuxt.options
@@ -503,7 +461,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     const pageFile = (page: DocsPage): string => join(page.source ? sourceDirs![Number(page.source.slice(5))]! : contentDir, page.file)
     const readPage = (page: DocsPage): string => sourcePages.get(`${page.source}/${page.file}`) ?? readFileSync(pageFile(page), "utf8")
     const runnable = options.runnable || docsManifestPages(manifest).some(page => isDocsWorkspaceLayout(page.layout))
-      // Lessons read their pages by URL, from `dir` or `sources`, so a lesson can live in any Content Source.
       ? await setupDocsRunnable(options.runnable ?? {}, {
         nuxt,
         content: {
@@ -544,14 +501,8 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       }
       return written
     }
-    // Development lists these files in `#docs/files` when it generates the module, so the watcher compares them.
     let agentCopies: string[] = []
     nuxt.hook("build:before", async () => { agentCopies = await writeAgentSources() })
-    // The link checker counts a link as built only when it was prerendered or sits in `public/`, and fetches any other
-    // from the live site. The Markdown copies are neither, so it is told that every page has one.
-    // A build that prerenders only some routes, such as a bundle analysis, also has indexed pages that are not on the
-    // live site yet, like a new section. The manifest has them, so they are valid too. Only the link checker module
-    // skips them, including links with queries or fragments: `checkDocsLinks()` still checks the built pages.
     const indexedPagePaths = docsManifestPages(manifest).filter(docsPageIndexed).map(page => docsAppPath(page.path, config.appBase))
     const indexedPageExclusions = new Set<string | RegExp>(indexedPagePaths)
     if (indexedPagePaths.length)
@@ -563,36 +514,26 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
         ...options.linkChecker?.excludeLinks ?? [],
         ...config.mcp ? [/^(?:cursor:\/\/anysphere\.cursor-deeplink\/mcp\/install|vscode:mcp\/install)\?/] : [],
         ...docsManifestPages(manifest).map(page => docsAppPath(docsRawPath(page.path), config.appBase)),
-        // A page with `seo.index: false` is not prerendered, but the manifest has it, so links to it are valid.
         ...docsManifestPages(manifest).filter(page => !docsPageIndexed(page)).map(page => docsAppPath(page.path, config.appBase)),
         ...indexedPageExclusions,
       ]
     }
 
-    // Nuxt UI prose headings read the heading anchor settings of @nuxtjs/mdc, which this site does not install.
     moduleOptions.runtimeConfig.public.mdc ??= { headings: { anchorLinks: { h1: false, h2: true, h3: true, h4: true, h5: false, h6: false } } }
-    // A docs site gets the design in its app config. An app with its own `app.vue` keeps its app config, and the docs
-    // layouts wrap the docs pages in `<UTheme>` with the design instead.
     const design = docsUi(config.site.name)
     moduleOptions.appConfig.ui = docsAppConfigUi(ownsApp ? design : docsThemeAdditions(design), moduleOptions.appConfig.ui, moduleOptions._layers.map(layer => layer.config.appConfig?.ui))
     nuxt.options.alias["#docs/theme"] = addTemplate({ filename: "docs/theme.mjs", write: true, getContents: () => `export default ${JSON.stringify(ownsApp ? { ui: {}, props: {} } : docsThemeScope(design))}\n` }).dst
     addTemplate({ filename: "docs/theme.d.mts", write: true, getContents: () => `import type { DocsThemeScope } from "@vite-hub/docs/nuxt"\ndeclare const theme: DocsThemeScope\nexport default theme\n` })
 
-    // The design system lists "Geist Variable" first, the font that the Console bundles. @nuxt/fonts, which Nuxt UI
-    // installs, serves only the first family of a declaration, so it served no Geist. The docs ask for both families.
     const fonts = moduleOptions.fonts ??= {}
     const families = fonts.families ??= []
     for (const name of ["Geist", "Geist Mono"]) {
       if (!families.some(family => family.name === name)) families.push({ name, global: true })
     }
 
-    // The error page replaces `app.vue`, so the head that every page needs is part of the app's head config. In an app
-    // with its own `app.vue`, the head stays the app's, and the docs layouts set the docs head on docs pages.
     if (ownsApp) setDocsHead(nuxt.options.app.head, config.site.name)
 
     const discovery: AgentDiscoveryOptions = {
-      // Content serves the copies at `/raw/<page>.md`. nuxt-agent-discovery negotiates `.md` twins and
-      // `Accept: text/markdown` to them, and answers Markdown 404s.
       source: false,
       siteName: config.site.name,
       siteUrl: config.site.url,
@@ -603,24 +544,17 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
           { href: "/llms.txt", rel: "service-desc", type: "text/plain", anchor: "/", header: false },
           { href: "/llms-full.txt", rel: "describedby", type: "text/plain", title: "llms-full.txt: the full documentation as a single file" },
           { href: "/llms-full.txt", rel: "service-desc", type: "text/plain", anchor: "/", header: false },
-          // At the site root nuxt-agent-discovery writes the robots.txt Sitemap line, but only for the exact link
-          // `/sitemap.xml`. Mounted below a path, the app does not own the host's robots.txt, so the link is absolute.
           { href: config.appBase === "/" ? "/sitemap.xml" : `${config.site.url}${docsAppPath("/sitemap.xml", config.appBase)}`, rel: "sitemap", type: "application/xml", title: "Sitemap (XML)" },
         ],
         mcpServerCard: config.mcp ? { endpoint: `${config.site.url}${docsAppPath("/mcp", config.appBase)}`, name: config.mcp.name } : false,
       },
     }
     const agentDiscoveryOptions: AgentDiscoveryOptions = defu(moduleOptions.agentDiscovery, discovery)
-    // Nuxt's inline HTML errors bypass Agent Discovery's Nitro Markdown error handler.
     if (agentDiscoveryOptions.errors !== false) nuxt.options.experimental.inlineErrorRendering = false
-    // A page outside the manifest has no Markdown twin, so by default only the manifest pages negotiate.
     const discoveryRoutes = (pages: DocsManifest) => {
       const standalone = pages.pages.map(page => page.path).filter(path => path !== "/")
       return config.appBase === "/"
-        // `/` only when it is a docs page: an app's own home page has no Markdown twin.
         ? [...new Set([...pages.root?.path === "/" || pages.pages.some(page => page.path === "/") ? ["/"] : [], config.base, `${config.base.replace(/\/+$/, "")}/**`, ...standalone])]
-        // Discovery currently accepts only an origin as siteUrl. Give it explicit public raw destinations for both
-        // Nitro's app-relative request paths and the public paths returned by the content source.
         : docsManifestPages(pages).flatMap(page => [...new Set([page.path, docsAppPath(page.path, config.appBase).replace(/(.)\/$/, "$1")])]
             .map(path => ({ path, raw: docsAppPath(docsRawPath(page.path), config.appBase) })))
     }
@@ -640,7 +574,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     ])
     let packDevFiles = false
 
-    // The `llms` option for Content's `llms.txt`. Server code only, so it stays out of the page payload.
     const agentFile = addTemplate({
       filename: "docs/agent.mjs",
       write: true,
@@ -651,16 +584,9 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       },
     }).dst
 
-    // The manifest is data, not code: the server imports the whole manifest, and the app a copy with only the page
-    // fields that it reads. Both are written from the same manifest, so both see a content change.
-    // `JSON.parse` of a string parses much faster than an object literal of the same size, and every page loads it.
     const manifestSource = () => `export default JSON.parse(${JSON.stringify(JSON.stringify(manifest))})\n`
     const manifestFile = addTemplate({ filename: "docs/manifest.mjs", getContents: () => afterContentRead(manifestSource), write: true }).dst
-    // Types `#docs/manifest` in server code. Nitro 2 maps the alias to `docs/manifest` without an extension, so the
-    // declaration is `.d.ts`, not `.d.mts`. Nuxt finds a `.d.ts` beside the module too.
     addTemplate({ filename: "docs/manifest.d.ts", getContents: () => `import type { DocsManifest } from "@vite-hub/docs"\ndeclare const manifest: DocsManifest\nexport default manifest\n`, write: true })
-    // Each panel's pages get their own module, which the app loads when a reader opens the panel. Development keeps
-    // them in the manifest, since a content change there can add a panel after the templates exist.
     const builtApp = nuxt.options.dev ? undefined : docsAppManifest(manifest, { panels: true })
     const appManifest = () => builtApp?.manifest ?? docsAppManifest(manifest, { panels: false }).manifest
     nuxt.options.alias["#docs/manifest"] = addTemplate({ filename: "docs/app-manifest.mjs", getContents: () => afterContentRead(() => docsAppManifestSource(appManifest())), write: true }).dst
@@ -680,8 +606,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     nuxt.options.alias["#docs/primitive-rail"] = resolver.resolve("./primitive-rail.js")
     nuxt.options.alias["#docs/comark-css"] = addTemplate({ filename: "docs/comark-css.mjs", write: true, getContents: () => `export default ${JSON.stringify(comarkCssFile)}\nexport const names = ${JSON.stringify(comarkCssNames)}\n` }).dst
     addTemplate({ filename: "docs/comark-css.d.mts", write: true, getContents: () => "declare const file: string\nexport default file\nexport declare const names: string[]\n" })
-    // The page route reads drafts through the app's Content runtime, the module that ViteHub's Content routes import.
-    // Without `server/content.ts` the route imports `undefined` and bundles nothing more.
     const contentEntry = await findContentEntry({ projectRoot: nuxt.options.rootDir, serverDirs: [nuxt.options.serverDir] })
     const contentFile = addTemplate({
       filename: "docs/content.mjs",
@@ -689,8 +613,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       getContents: () => contentEntry ? `export { default as content } from ${JSON.stringify(contentEntry)}\n` : "export const content = undefined\n",
     }).dst
 
-    // The page route and search import the parser options. Without `parser` they parse with the built-in plugins only.
-    // `githubRepo` is the site's repository, where `#123` in a page links.
     const parserEntry = options.parser ? resolve(nuxt.options.rootDir, options.parser) : null
     const parserFile = addTemplate({
       filename: "docs/parser.mjs",
@@ -698,10 +620,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       getContents: () => `${parserEntry ? `export { default } from ${JSON.stringify(parserEntry)}` : "export default {}"}\nexport const githubRepo = ${JSON.stringify(options.github ? options.github.repo : null)}\n`,
     }).dst
 
-    // comark-ui cannot measure an image of the site, such as `/screenshots/console.png`, from its path, so the picture
-    // took its room only once it loaded and pushed the page down. The build measures the pictures of every public
-    // folder, and the parser gives each image its size. The app's own file wins over a layer's. The Worker that parses
-    // drafts has no files, so it reads the sizes from this module too.
     const publicDirs = () => nuxt.options._layers.map(layer => resolve(layer.cwd, layer.config.dir?.public ?? "public"))
     const imageSizesFile = addTemplate({
       filename: "docs/image-sizes.mjs",
@@ -712,14 +630,11 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     const componentsEntry = options.components ? resolve(nuxt.options.rootDir, options.components) : null
     nuxt.options.alias["#docs/custom-components"] = addTemplate({ filename: "docs/custom-components.mjs", write: true, getContents: () => componentsEntry ? `export { default } from ${JSON.stringify(componentsEntry)}\n` : "export default {}\n" }).dst
     addTemplate({ filename: "docs/custom-components.d.mts", write: true, getContents: () => `import type { Component } from "vue"\ndeclare const components: Record<string, Component>\nexport default components\n` })
-    // An app page in the docs layout picks its sidebar in `definePageMeta`, like the `sidebar` frontmatter of a docs page.
     addTypeTemplate({
       filename: "types/docs-page-meta.d.ts",
       getContents: () => `declare module "#app" {\n  interface PageMeta {\n    /** \`false\` hides the docs sidebar. \`"collapsed"\` shows a narrow strip with a button that opens it. */\n    sidebar?: boolean | "collapsed"\n  }\n}\nexport {}\n`,
     })
 
-    // `::example{name}` shows a Vue file of the examples folder. The page loads the component, and the parser reads
-    // its source, so the server bundle carries every source as a string.
     const examplesDir = resolve(nuxt.options.srcDir, options.examples ?? "examples")
     const exampleFiles = () => existsSync(examplesDir) ? readdirSync(examplesDir).filter(file => file.endsWith(".vue")).sort() : []
     nuxt.options.alias["#docs/examples"] = addTemplate({
@@ -737,7 +652,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       if (resolve(nuxt.options.srcDir, path).startsWith(`${examplesDir}${sep}`)) await updateTemplates({ filter: template => template.filename.startsWith("docs/example") })
     })
 
-    // Nuxt watches the app folder, and the content folder usually sits beside it, so the module watches it in development.
     if (nuxt.options.dev) {
       nuxt.options.watch = [...new Set([...(nuxt.options.watch ?? []), examplesDir])]
       let timer: ReturnType<typeof setTimeout> | undefined
@@ -748,9 +662,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       nuxt.hook("vite:serverCreated", (server) => { viteServer = server })
       const shape = startupShape(manifest)
       const isContentFile = (file: string) => /(\.md|\.navigation\.yml)$/.test(file) && contentDirsToWatch.some(dir => resolve(file).startsWith(`${dir}${sep}`))
-      // Nitro reloads its server code when a file that it imports changes. A page change can also change the manifest,
-      // and a second reload while the first one runs fails, so the watcher below reloads Nitro once, after the manifest.
-      // `addVitePlugin()` leaves out the `nitro` environment.
       nuxt.hook("vite:extend", ({ config }) => {
         (config.plugins ??= []).push({
           name: "vite-hub:docs-content",
@@ -771,20 +682,15 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
         if (!viteServer || !nitro) return false
         if (change.manifest) {
           await updateTemplates({ filter: template => template.filename === "docs/manifest.mjs" || template.filename === "docs/app-manifest.mjs" })
-          // Nitro reads the server manifest from disk. Nuxt writes the files of a run when it ends, and a run for an added
-          // file may still be going, so the new manifest is written here before Nitro reloads.
           const source = manifestSource()
           if (!existsSync(manifestFile) || readFileSync(manifestFile, "utf8") !== source) writeFileSync(manifestFile, source)
         }
         const modules = [...change.files.flatMap(file => [...nitro.moduleGraph.getModulesByFile(file) ?? []]), ...change.list ? [nitro.moduleGraph.getModuleById("#docs/files")] : []]
         for (const module of modules) if (module) nitro.moduleGraph.invalidateModule(module)
-        // Nuxt's watcher skips the build folder, so Vite learns about the server manifest only from here. Nitro then
-        // reloads its server code once, and the next request reads the new pages.
         if (change.manifest || modules.length) viteServer.watcher.emit("change", manifestFile)
         return true
       }
       const logError = (error: unknown) => useLogger("@vite-hub/docs").error(error)
-      // Do not await restart here: Nuxt closes the watcher and drains these runs before restarting.
       const restart = () => { void Promise.resolve(nuxt.callHook("restart")).catch(logError) }
       /** The changed files since the last run, or null when a watcher did not name one. */
       let changed: Set<string> | null = new Set()
@@ -799,7 +705,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
         timer = setTimeout(() => {
           const files = changed
           changed = new Set()
-          // Serialize transforms, but let reads finish even while Nuxt is generating templates that wait for them.
           const result = reading.then(async () => {
             if (closed) return
             try {
@@ -807,14 +712,12 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
               const next = await readDocsContent(manifestOptions)
               const previous = JSON.stringify(manifest)
               const copies = await writeAgentSources(next)
-              // `#docs/files` imports each file through Vite, and lists the agent copies when it is generated.
               const copiesChanged = copies.join("\n") !== agentCopies.join("\n")
               agentCopies = copies
               read = next
               manifest = next.manifest
               const manifestChanged = JSON.stringify(manifest) !== previous
               return {
-                // Without a file name, every page may have changed.
                 files: [...files ?? docsManifestPages(manifest).map(pageFile), ...copies],
                 copies,
                 copiesChanged,
@@ -824,7 +727,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
               }
             }
             catch (error) {
-              // A half-typed frontmatter must not stop the server. The site keeps the last valid pages until the file is fixed.
               logError(error)
             }
             finally {
@@ -842,13 +744,11 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
               list: change.listChanged,
             })
             if (reloaded) return
-            // Nuxt's watcher skips the build folder, so Vite learns about changed copies only from here.
             for (const file of change.copies) viteServer?.watcher.emit("change", file)
             if (change.manifestChanged || change.copiesChanged) restart()
           }).catch(logError)
         }, 100)
       }
-      // Nuxt runs this hook before it generates the app for an added or removed file, so that run waits for the read.
       nuxt.hook("builder:watch", (_event, path) => {
         const file = resolve(nuxt.options.srcDir, path)
         if (isContentFile(file)) schedule(file)
@@ -875,11 +775,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       })
     }
 
-    // Tailwind scans the app; the docs components and the Markdown pages live outside it. Nuxt UI's `#build/ui.css`
-    // lists the folders that Tailwind scans, so the docs folders go there. An app with its own `@import "@nuxt/ui"`
-    // then builds the docs classes in its one Tailwind build. A second build would put its utilities after the docs
-    // ones, so `flex` would win over `xl:hidden`. An app without one gets the Tailwind build of the docs.
-    // Tailwind reads the design's classes from this file. In the package build, `theme.js` only re-exports a hashed chunk.
     const designClasses = addTemplate({ filename: "docs/design.json", write: true, getContents: () => JSON.stringify(design, null, 1) }).dst
     const cssSources = [join(runtime, "app"), designClasses, ...sourceDirs ?? [contentDir]].map(source => `@source "${source}";`).join("\n")
     nuxt.hook("app:templates", (app) => {
@@ -897,11 +792,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       filename: "docs/docs.css",
       write: true,
       getContents: (): string => [
-        // comark-ui styles its blocks in `comark`, and the kit styles the ViteHub UI parts in `kit`, both above Tailwind's
-        // base. Not in `ui-sdk`: ui-sdk puts a `<style>` with that layer first in `<head>`, so it always comes first.
         `@layer theme, base, kit, comark, components, utilities;`,
-        // Absolute paths, like the theme below: the app may not depend on either package, and Nuxt can read this
-        // template from outside the app (a custom `buildDir`), where a bare name does not resolve.
         ...importsNuxtUi(nuxt.options.css, nuxt.options.alias, docsCss.dst) ? [] : [`@import "${stylesheet("tailwindcss")}";`, `@import "${stylesheet("@nuxt/ui")}";`],
         `@import "${scopedTheme?.dst ?? sharedTheme}";`,
         `@import "${dependency("@vite-hub/kit/styles/default.scoped.css")}" layer(kit);`,
@@ -911,9 +802,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     })
     nuxt.options.css.unshift(docsCss.dst)
 
-    // @nuxt/icon bundles only the icons it finds in the app, so add the shell's icons, the configured ones, and the ones
-    // that pages name, such as `icon="i-lucide-lock"` on a block. The browser loads an icon outside the bundle from the
-    // `/api/_nuxt_icon` endpoint, so the icon is blank until that request ends.
     Reflect.apply(nuxt.hook, nuxt, ["icon:clientBundleIcons", (icons: Set<string>) => {
       const names = [
         ...docsManifestPages(manifest).flatMap(page => readPage(page).match(markdownIconName) ?? []),
@@ -932,9 +820,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       }
     }])
 
-    // App components with the same name replace these, so a site can restyle one piece without forking the shell.
-    // Components in `components/content/` are the blocks that Markdown pages use, such as `::tutorial-step`. Nuxt scans
-    // a folder once, so the content folders register before the folders that contain them.
     const contentDirs = [join(runtime, "app/components/content"), ...nuxt.options._layers.map(layer => join(layer.config.srcDir, "components/content")).filter(dir => existsSync(dir))]
     addComponentsDir({ path: contentDirs[0]!, pathPrefix: false, priority: -1 })
     addComponentsDir({ path: join(runtime, "app/components"), pathPrefix: false, priority: -1, ignore: ["content/**"] })
@@ -950,7 +835,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       write: true,
       getContents: () => [
         `export default {\n${contentComponents.map(component => `  ${JSON.stringify(component.kebabName)}: () => import(${JSON.stringify(component.filePath)}),`).join("\n")}\n}`,
-        // The app's own blocks, not the package's. A `home` page draws them at full width.
         `export const pageBlocks = ${JSON.stringify(contentComponents.filter(component => !component.filePath.startsWith(`${contentDirs[0]}/`)).map(component => component.kebabName))}`,
         "",
       ].join("\n"),
@@ -961,14 +845,8 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       app.layouts.docs ??= { file: join(runtime, "app/layouts/docs.vue"), name: "docs" }
       app.layouts[articleLayout] ??= { file: join(runtime, "app/layouts/default.vue"), name: articleLayout }
     })
-    // A prerendered page has a payload, and the sidebar links every page, so Nuxt's default of prefetching each link in
-    // view downloaded every payload in the sidebar on the first visit, megabytes on a large site. A link prefetches when
-    // the reader points at it or focuses it instead, unless the app chose when links prefetch.
     if (!nuxt.options._layers.some(layer => layer.config.experimental?.defaults?.nuxtLink?.prefetchOn))
       nuxt.options.experimental.defaults.nuxtLink.prefetchOn = { visibility: false, interaction: true }
-    // Nuxt also prefetches every lazy chunk of the app when the browser is idle: the CMS editor, every comark block, and
-    // the panels, about 500 kB gzip on each page. A page loads the chunks that it renders, and a link loads its page when
-    // the reader points at it.
     nuxt.hook("build:manifest", (chunks) => {
       for (const chunk of Object.values(chunks)) chunk.prefetch = false
     })
@@ -982,16 +860,11 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     let appReplacesDocs = false
     extendPages((pages) => {
       appPageLinks = docsAppPageLinks(pages)
-      // The docs page answers below the docs mount only, such as `/docs/:slug(.*)*`. An app catch-all page at the same
-      // prefix replaces it. Vue Router prefers the longer static prefix, so a root catch-all of the app does not hide it.
       const mount = docsMount(manifest)
       appReplacesDocs = replacesDocsPage(pages, mount)
       if (appReplacesDocs) return
       pages.push({ name: "docs-page", path: `${mount === "/" ? "" : mount}/:slug(.*)*`, file: join(runtime, "app/pages/docs-page.vue") })
     })
-    // The docs site replaces Nuxt's own defaults: the welcome page, the `app.vue` of the pages module, and the error
-    // page. An app with its own `app.vue` keeps its error page. Compare paths, as Nuxt does: the package is
-    // `nuxt-nightly` on Nuxt 5 nightlies.
     const nuxtApp = [resolve(nuxt.options.appDir, "components/welcome.vue"), resolve(nuxt.options.appDir, "../pages/runtime/app.vue")]
     const nuxtErrorPage = resolve(nuxt.options.appDir, "components/nuxt-error-page.vue")
     nuxt.hook("app:resolve", (app) => {
@@ -999,20 +872,16 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       if (ownsApp && (!app.errorComponent || app.errorComponent === nuxtErrorPage)) app.errorComponent = join(runtime, "app/error.vue")
       if (!ownsApp && app.mainComponent) warnAppComponent(app.mainComponent)
     })
-    // The shell moves between `app.vue` and the docs layouts when the app adds or removes its `app.vue`.
     nuxt.hook("builder:watch", (event, path) => {
       if ((event === "add" || event === "unlink") && /(^|\/)app\.\w+$/i.test(path) && hasAppComponent(nuxt.options._layers.map(layer => layer.config.srcDir), nuxt.options.extensions) === ownsApp) {
         void Promise.resolve(nuxt.callHook("restart")).catch(error => useLogger("@vite-hub/docs").error(error))
       }
     })
 
-    // Nitro mounts handlers, public assets, and prerender fetches below app.baseURL itself.
     addServerHandler({ route: "/api/_docs/page/**", handler: resolver.resolve("./runtime/server/page.js") })
     addServerHandler({ route: "/api/_docs/search.json", handler: resolver.resolve("./runtime/server/search.js") })
     addServerHandler({ route: "/sitemap.xml", handler: resolver.resolve("./runtime/server/sitemap.js") })
-    // One URL per page: the canonical link and the sitemap name `/docs/kv`, so `/docs/kv/` redirects there.
     addServerHandler({ middleware: true, route: "/**", handler: resolver.resolve("./runtime/server/trailing-slash.js") })
-    // Content serves the agent files. HEAD too: link checkers probe with it, and a GET-only route answers it with a 404.
     for (const method of ["get", "head"] as const) {
       for (const route of ["/llms.txt", "/llms-full.txt", "/sitemap.md"]) addServerHandler({ route, method, handler: resolver.resolve("./runtime/server/llms.js") })
     }
@@ -1028,21 +897,17 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       return [
         ...docsIndexedPages(manifest).flatMap(page => [
           page.path,
-          // Client navigation reads the parsed page, so static hosts serve it instead of parsing on each request.
           `/api/_docs/page${page.path === "/" ? "/index" : page.path}.json`,
         ]),
-        // The agent copy of every page, also of the pages that search engines skip, so static hosts serve them as files.
         ...docsManifestPages(manifest).map(page => docsRawPath(page.path)),
         "/api/_docs/search.json",
         "/sitemap.xml",
-        // Content serves the agent indexes per request. Their pages are known at build time.
         "/sitemap.md",
         "/llms.txt",
         "/llms-full.txt",
       ]
     }
 
-    // Nuxt types Nitro hooks only when Nitro's types load.
     const buildingHints = () => !nuxt.options.dev && !Reflect.get(nuxt.options, "_prepare") && !Reflect.get(nuxt.options, "vitehubCliDiscovery")
     const hintsConfig = () => ({ root: nuxt.options.rootDir, command: "build" as const, logger: useLogger("@vite-hub/docs") })
     const startHints = () => {
@@ -1082,9 +947,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
           titleTemplate: `%s · ${config.site.name}`,
         })
       })()
-      // All nitro:config hooks have run, including those registered by modules installed after the docs module.
       if (options.linkChecker !== false && building) {
-        // A target that a server route of the app answers, such as Auth's `/api/auth/**`, is no missing page.
         const serverRoutes = docsServerRoutes(nitro.routing?.routes.routes ?? [], resolver.resolve("./runtime"))
         const problems = docsRedirectProblems(manifest, redirects, serverRoutes)
         if (problems.length) throw docsRedirectError(problems)
@@ -1104,7 +967,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
         })
       }
       if (seoAudit && building) {
-        // Only what the check needs stays in memory, not the HTML of every page.
         const origin = `${config.site.url || "http://docs.invalid"}${config.appBase.replace(/\/+$/, "")}`
         const pages: DocsSeoPage[] = []
         let sitemap: string[] = []
@@ -1113,11 +975,9 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
           if (route.route === "/sitemap.xml") sitemap = docsSitemapPaths(route.contents, origin)
           else if (route.fileName?.endsWith(".html") && route.contentType?.includes("text/html")) pages.push(readDocsSeoPage(route.route, route.contents, origin))
         })
-        // A Source with a `frontmatter` adapter gives the page other fields than its file, so the HTML check keeps them.
         const adapted = new Set((sources ?? []).flatMap((source, index) => source.frontmatter ? [`docs-${index}`] : []))
         nitro.hooks?.hook("prerender:done", async () => {
           const rendered = new Set(pages.map(page => page.path))
-          // A page of the app at the same path, such as its own home page, renders instead of the Markdown.
           const candidates = appReplacesDocs ? [] : docsManifestPages(manifest).filter(page => rendered.has(page.path) && !appPage(page.path) && !(page.source && adapted.has(page.source)))
           const problems = docsSeoProblems(pages, sitemap, {
             endpoints: config.mcp ? ["/mcp"] : [],
@@ -1139,8 +999,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
         } }
       }
       if (config.appBase !== "/") {
-        // Discovery builds its default resource registry after all modules load. Its Link headers and public resource
-        // links are browser URLs, unlike Nitro's route keys, so prefix the generated registry here too.
         for (const link of [...nitro.runtimeConfig?.agentDiscovery?.links ?? [], ...nitro.runtimeConfig?.public?.agentDiscovery?.resources ?? []]) {
           link.href = docsAppPath(link.href, config.appBase)
           if (link.anchor) link.anchor = docsAppPath(link.anchor, config.appBase)
@@ -1151,15 +1009,10 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
           }
         }
       }
-      // The `/raw/**` route goes to Nitro directly: nuxt-agent-discovery skips the prerender of raw copies that an app
-      // route of Nuxt serves, and the build prerenders them.
       nitro.handlers = [...nitro.handlers ?? [], ...(["get", "head"] as const).map(method => ({ route: "/raw/**", method, handler: resolver.resolve("./runtime/server/raw.js") }))]
       nitro.alias = {
         ...nitro.alias,
         "#docs/manifest": manifestFile, "#docs/content": contentFile, "#docs/parser": parserFile, "#docs/example-sources": exampleSourcesFile, "#docs/image-sizes": imageSizesFile, "#docs/agent": agentFile,
-        // nuxt-og-image replaces `bufferutil`, `utf-8-validate`, and other optional server packages with virtual modules
-        // that import `mocked-exports/proxy`. Nitro resolves that import from the app, and a pnpm app has no such
-        // dependency, so the build failed when a package such as `ws` imported one of them.
         "mocked-exports/proxy": mockedExportsProxy(),
       }
       const stores = [...sourceDirs ? sourceDirs.map((dir, index) => ({ name: `docs-${index}`, dir })) : [{ name: "docs", dir: contentDir }], { name: "docs-agent", dir: agentDir }]
@@ -1171,13 +1024,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
           : docsFilesModule(stores, order()),
       }
       nitro.publicAssets = [...nitro.publicAssets ?? [], { baseURL: "/_docs", dir: stylesDir, maxAge: 31_536_000 }]
-      // `docs/kv.html` beside the `docs/kv/` folder, and every linked page, as static hosts expect. Development
-      // prerenders nothing, and Nuxt would turn listed routes into prerender route rules there.
-      // Docs below a prefix of an app list every page and crawl nothing, so the build does not prerender the app's
-      // own pages that the docs link to, such as its home page.
       nitro.prerender = defu(nitro.prerender, { crawlLinks: docsMount(manifest) === "/", autoSubfolderIndex: false, routes: nuxt.options.dev ? [] : prerenderRoutes() })
-      // A page with `seo.index: false` renders on request, so a site with thousands of them still builds fast. The
-      // crawler would otherwise follow the links to them.
       const unindexed = new Set(docsManifestPages(manifest).filter(page => !docsPageIndexed(page)).flatMap(page => [page.path, `/api/_docs/page${page.path}.json`]))
       if (unindexed.size) {
         const prefix = config.appBase.replace(/\/+$/, "")
@@ -1190,7 +1037,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
   },
 })
 
-/** Match Nitro's prerender policy, including the Console exclusions installed by vite-hub/nuxt. */
 function docsRuntimePath(nitro: NitroOptions, appBase: string, mount: string): (pathname: string) => boolean {
   const routes = createRouter<{ prerender?: boolean }>()
   for (const [path, rule] of Object.entries(nitro.routeRules ?? {})) addRoute(routes, undefined, path, rule)
@@ -1200,22 +1046,17 @@ function docsRuntimePath(nitro: NitroOptions, appBase: string, mount: string): (
   const base = appBase.replace(/\/+$/, "")
   return (pathname) => {
     const appPath = pathname === base ? "/" : pathname.startsWith(`${base}/`) ? pathname.slice(base.length) : undefined
-    // Nitro can hand ignore filters either the public path or the path with app.baseURL removed.
     if ([...new Set([pathname, appPath])].some(path => path !== undefined && ignored.some(pattern => {
       if (typeof pattern === "function") return pattern(path) === true
       pattern.lastIndex = 0
       return pattern.test(path)
     }))) return true
     if (appPath === undefined) return false
-    // Docs below a prefix share the site with the app. The app renders its own pages, such as `/`, on request, and the
-    // build crawls none of them. The Markdown copies below `/raw` are files, so links to them are still checked.
     if (mount !== "/" && !isDocsPath(appPath, mount) && !appPath.startsWith("/raw/")) return true
-    // Match Nitro's precedence: a more specific explicit true overrides a broader false.
     return findAllRoutes(routes, undefined, appPath).reverse().find(route => route.data.prerender !== undefined)?.data.prerender === false
   }
 }
 
-/** Icons of the shell components. The icons of the theme come from `vitehubTheme`. */
 const shellIcons = [
   "i-lucide-arrow-left", "i-lucide-arrow-right", "i-lucide-book-open", "i-lucide-check", "i-lucide-chevron-down", "i-lucide-chevron-right", "i-lucide-copy", "i-lucide-file",
   "i-lucide-folder-open", "i-lucide-link", "i-lucide-panel-left", "i-lucide-plug", "i-lucide-search", "i-lucide-x",
@@ -1226,38 +1067,27 @@ const shellIcons = [
   "i-vscode-icons-file-type-vue", "i-vscode-icons-file-type-yaml",
 ]
 
-/** An icon name in Markdown, such as `i-lucide-sun`. A name that is no icon is dropped when @nuxt/icon cannot resolve it. */
 const markdownIconName = /(?<![\w-])i-[a-z0-9]+(?:-[a-z0-9]+)+/g
 
-/**
- * `i-lucide-sun` as @nuxt/icon bundles it: `lucide:sun`. Collection names with one hyphen end in `-icons`, such as
- * `simple-icons`. Rail icon names such as `kv` are not Iconify names and return `null`.
- */
 function iconifyName(icon: string): string | null {
   const match = /^i-([a-z0-9]+(?:-icons)?)-(.+)$/.exec(icon)
   return match ? `${match[1]}:${match[2]}` : icon.includes(":") ? icon : null
 }
 
-/** The head of every page of a docs site. */
 function setDocsHead(head: Nuxt["options"]["app"]["head"], siteName: string): void {
   const meta = head.meta ??= []
   const viewport = meta.find(tag => tag.name === "viewport")
-  // Content may use the area around a notch, and `100dvh` shrinks when the phone keyboard opens. A viewport that
-  // the app set itself stays.
   if (!viewport?.content || viewport.content === "width=device-width, initial-scale=1") {
     if (viewport) meta.splice(meta.indexOf(viewport), 1)
     meta.push({ name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" })
   }
   meta.push({ name: "color-scheme", content: "light dark" })
-  // The design applies below `.vh-docs`. A docs site has it on every page, the error page too.
   head.htmlAttrs = { lang: "en", dir: "ltr", ...head.htmlAttrs, class: [head.htmlAttrs?.class, "vh-docs"].filter(Boolean).join(" ") }
-  // `app.vue` sets the full title template. The error page uses this one: "Page not found · ViteHub".
   head.titleTemplate ??= `%s · ${siteName}`
 }
 
 const pictures = /\.(?:avif|gif|jpe?g|png|svg|webp)$/i
 
-/** The size of each picture in the folders, by its URL path, such as `/screenshots/console.png`. The first folder wins. */
 async function publicImageSizes(dirs: string[]): Promise<DocsImageSizes> {
   const sizes: Record<string, [number, number]> = {}
   for (const dir of dirs) {
@@ -1272,12 +1102,10 @@ async function publicImageSizes(dirs: string[]): Promise<DocsImageSizes> {
   return sizes
 }
 
-/** Whether a layer has an `app.vue`, as Nuxt looks for it: `app` or `App` with any Nuxt extension. */
 function hasAppComponent(srcDirs: string[], extensions: string[]): boolean {
   return srcDirs.some(dir => ["app", "App"].some(name => extensions.some(extension => existsSync(join(dir, `${name}${extension}`)))))
 }
 
-/** The docs pages need Nuxt UI's `<UApp>` and a `<NuxtLayout>` in the app's own `app.vue`. Say so when one is missing. */
 function warnAppComponent(file: string): void {
   if (!existsSync(file)) return
   const source = readFileSync(file, "utf8")
@@ -1285,7 +1113,6 @@ function warnAppComponent(file: string): void {
   if (missing.length) useLogger("@vite-hub/docs").warn(`${file} has no ${missing.join(", and no ")}. Wrap \`<NuxtPage />\` in both, or remove app.vue to use the docs one.`)
 }
 
-/** Whether a stylesheet of the app imports Nuxt UI, and so starts a Tailwind build of its own. */
 function importsNuxtUi(css: ReadonlyArray<string | { src?: string }>, alias: Record<string, string>, docsCss: string): boolean {
   return css.some((entry) => {
     const src = typeof entry === "string" ? entry : entry.src
@@ -1296,19 +1123,15 @@ function importsNuxtUi(css: ReadonlyArray<string | { src?: string }>, alias: Rec
   })
 }
 
-/** A module that this package depends on, by file path, so Nuxt finds it and transpiles its runtime. */
 function dependency(name: string): string {
   return fileURLToPath(import.meta.resolve(name))
 }
 
-/** The ESM proxy of `mocked-exports`, from the copy that nuxt-og-image depends on. */
 function mockedExportsProxy(): string {
   return createRequire(dependency("nuxt-og-image")).resolve("mocked-exports/proxy-mjs")
 }
 
-/** The file a CSS `@import "<name>"` loads: the package's `style` export. */
 function stylesheet(name: string): string {
-  // `@nuxt/ui` does not export its package.json, so walk up from its entry.
   let root = dirname(fileURLToPath(import.meta.resolve(name)))
   while (!existsSync(join(root, "package.json")) || JSON.parse(readFileSync(join(root, "package.json"), "utf8")).name !== name) {
     if (dirname(root) === root) throw invariantError(`a resolved package has a package.json above its entry, but ${name} has none`)
@@ -1324,7 +1147,6 @@ function docsLogo(logo: DocsSiteOptions["logo"], appBase: string): DocsLogo | nu
   return { src: docsAppPath(logo.light, appBase), dark: logo.dark ? docsAppPath(logo.dark, appBase) : null, mask: false }
 }
 
-// The icon plugin sets `icon.customize`. Nuxt types the app config from its values, and a function is not one of them.
 const docsRuntimeConfigTypes = `import type { DocsPublicConfig } from "@vite-hub/docs"
 
 declare module "nuxt/schema" {
@@ -1371,13 +1193,6 @@ function publicConfig(options: DocsModuleOptions, base: string, appBase: string)
   }
 }
 
-/**
- * comark-ui's `style.css` for the page to link, and the names to mark the link with. A comark-ui component adds its
- * styles on mount unless the page has a `link` or `style` with `data-comark-<name>`. The file holds the styles of every
- * comark-* package comark-ui depends on, the Mermaid wrapper's, and the issues box's. comark-time's component still adds
- * its own, since they hold a query the file leaves out. The file names the layer order first, the same as the app's CSS,
- * so it can load before or after it.
- */
 function comarkStylesheet(): { css: string, names: string[] } {
   const layers = "@layer theme, base, kit, comark, components, utilities;"
   const require = createRequire(import.meta.url)
@@ -1386,7 +1201,6 @@ function comarkStylesheet(): { css: string, names: string[] } {
     ui = require.resolve("comark-ui/package.json")
   }
   catch {
-    // An app that installs the module without its dependencies, as the module tests do, gets the layer order alone.
     return { css: layers, names: [] }
   }
   const { dependencies = {} } = JSON.parse(readFileSync(ui, "utf8")) as { dependencies?: Record<string, string> }
@@ -1394,7 +1208,6 @@ function comarkStylesheet(): { css: string, names: string[] } {
   return { css: `${layers}\n${readFileSync(require.resolve("comark-ui/style.css"), "utf8")}`, names: [...names, "mermaid", "issues"] }
 }
 
-// The header shows the star count next to the GitHub link. One request per build; a failure only drops the count.
 async function githubStars(repo: string): Promise<number | null> {
   try {
     const response = await fetch(`https://api.github.com/repos/${repo}`, {

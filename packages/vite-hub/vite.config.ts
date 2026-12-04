@@ -32,7 +32,6 @@ export function distributionEntriesFromManifest(value: unknown): string[] {
     ...new Set(
       v
         .parse(manifestStringLeavesSchema, value)
-        // A browser script such as `./dist/page/pill.iife.js` has its own build below.
         .filter((target) => target.startsWith("./dist/") && target.endsWith(".js") && !target.endsWith(".iife.js"))
         .map((target) => target.replace(/^\.\/dist\//, "src/").replace(/\.js$/, ".ts")),
     ),
@@ -57,7 +56,6 @@ const distributionEntries = [
 
 const runtimeEntries = [
   ...distributionEntries,
-  // Generated code imports these modules by path. They are not package exports.
   "src/_internal/auth/internal/server.ts",
   "src/_internal/auth/runtime/server.ts",
   "src/_internal/runtime/browser-errors.ts",
@@ -67,7 +65,6 @@ const runtimeEntries = [
   "src/internal/agent-invocations-libsql.ts",
   "src/internal/disabled-upstash-driver.ts",
   "src/internal/disabled-redis-driver.ts",
-  // `vite-hub/test/register` loads these files by path: the module hooks and the worker of the Vite server.
   "src/internal/test-loader.ts",
   "src/internal/test-server.ts",
   "src/_internal/runtime/redirects.ts",
@@ -142,7 +139,6 @@ const runtimeEntries = [
   "src/console/runtime/rpc.ts",
   "src/console/runtime/sections.ts",
   "src/console/runtime/skills.ts",
-  // The generated Console app module imports these with the first Console request. Own files keep each route small.
   "src/console/runtime/server/access-policy.ts",
   "src/console/runtime/server/agent-console.ts",
   "src/console/runtime/operation-loader.ts",
@@ -173,14 +169,11 @@ const runtimeEntries = [
   "src/console/runtime/server/setup.ts",
   "src/agent/console/invocations.usage.ts",
   "src/agent/console/status.get.ts",
-  // The Console segment of the Comments pill. Comments installs it at startup, and it reads the visitor on the first
-  // page tools session request.
   "src/console/runtime/server/pill.ts",
   "src/console/runtime/server/site-visitor.ts",
   "src/console/runtime/server/site.ts",
 ];
 
-// Optional owner packages. The root declarations inline their option types, so an app without the package still type-checks.
 const configurationOwners = /^@vite-hub\/(?:agent|auth|blob|browser|channels|comments|connections|database|email|i18n|kv|mcp|queue|rate-limit|realtime|sandbox|schedule|web-container|workflow|workspace)(?:\/|$)/;
 const agentDeclarationRoot = `${resolve(import.meta.dirname, "../agent/dist").replaceAll("\\", "/")}/`;
 
@@ -326,6 +319,10 @@ export default defineConfig({
         },
         {
           from: "src/console/runtime/components/console-account-snippet.vue",
+          to: "dist/console/runtime/components",
+        },
+        {
+          from: "src/console/runtime/components/console-account-t3-code.vue",
           to: "dist/console/runtime/components",
         },
         {
@@ -558,7 +555,6 @@ export default defineConfig({
         { from: "src/console/runtime/components/console-app-logo.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/components/console-app-crumb.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/client/document-cache.ts", to: "dist/console/runtime/client" },
-        // The copied invocation helpers import the formatters as TypeScript.
         { from: "src/console/runtime/client/format.ts", to: "dist/console/runtime/client" },
         { from: "src/console/runtime/client/highlight-languages.ts", to: "dist/console/runtime/client" },
         { from: "src/console/runtime/components/console-auth-overview.vue", to: "dist/console/runtime/components" },
@@ -625,12 +621,10 @@ export default defineConfig({
         { from: "templates/cloudflare-workers.d.ts", to: "dist" },
       ],
       deps: {
-        // Agent-only apps need the client-free journal constructor without installing the optional Database package.
         neverBundle: ["vite", "#vitehub/console/app", /^@vite-hub\/(?!internal(?:\/|$)|database\/runtime\/libsql-drizzle$)/],
         alwaysBundle: [/^@vite-hub\/internal/, "@vite-hub/database/runtime/libsql-drizzle"],
         onlyBundle: false,
       },
-      // Root declarations are emitted separately so feature exports cannot pull optional types into them.
       dts: { entry: runtimeEntries.filter(entry => !["src/index.ts", "src/nuxt.ts"].includes(entry)) },
       plugins: [
         {
@@ -725,7 +719,6 @@ export default defineConfig({
           delete exports["./console/runtime/server/site"];
           delete exports["./console/runtime/server/site-visitor"];
           for (const key of Object.keys(exports)) if (/^\.\/[^/]+\/console\//.test(key)) delete exports[key];
-          // Generated code imports `src/internal/*` entries by path. They are not public API.
           for (const key of Object.keys(exports)) if (/^\.\/_?internal\//.test(key)) delete exports[key];
           delete exports["./task/operations"];
           delete exports["./cache/operations"];
@@ -738,7 +731,6 @@ export default defineConfig({
           return normalizePackageExports({
             ...frameworkPackageManifest.exports,
             ...exports,
-            // A browser script, not a module: no types and no `import` condition.
             "./page/pill.js": { default: "./dist/page/pill.iife.js" },
             "./ui/styles.css": "./dist/ui/styles.css",
             "./ui/theme.css": "./dist/ui/theme.css",
@@ -760,8 +752,6 @@ export default defineConfig({
           order: "pre",
           handler(code, id) {
             if (!id.replaceAll("\\", "/").startsWith(agentDeclarationRoot) || !id.endsWith(".d.ts")) return;
-            // Agent runtime augmentations retain optional model and Workspace tool types.
-            // The framework root only inlines configuration types from this owner.
             const augmentations = parseProgram(code).program.body.filter(node => node.type === "TSModuleDeclaration" && node.kind !== "namespace");
             if (!augmentations.length) return;
             let result = code;
@@ -788,10 +778,19 @@ export default defineConfig({
       outExtensions: () => ({ dts: ".d.ts", js: ".js" }),
     },
     {
-      // The Console segment of the page tools pill. The ViteHub Console serves it at `/page/<version>/page-tool.js`.
       deps: { alwaysBundle: [/./], onlyBundle: false },
       dts: false,
       entry: { "console/runtime/page-tool/page-tool": "src/page/console.ts" },
+      minify: true,
+      outExtensions: () => ({ js: ".js" }),
+      platform: "browser",
+      target: browserTarget,
+      tsconfig: "tsconfig.build.json",
+    },
+    {
+      deps: { alwaysBundle: [/./], onlyBundle: false },
+      dts: false,
+      entry: { "console/runtime/page-tool/content-tool": "src/page/content.ts" },
       minify: true,
       outExtensions: () => ({ js: ".js" }),
       platform: "browser",
@@ -810,7 +809,6 @@ export default defineConfig({
       tsconfig: "tsconfig.build.json",
     },
     {
-      // The page pill for other tools' bars, as one script that declares `ViteHubPagePill` (see src/page/pill.ts).
       alias: motionCoreAlias,
       deps: { alwaysBundle: [/./], onlyBundle: false },
       dts: false,

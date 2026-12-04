@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// Builds the Nuxt lab with nuxt-safe-runtime-config, migrates a copy with the codemod, builds the copy with
-// vite-hub/nuxt, and checks that both servers return the same typed values for the same NUXT_* variables.
-// Run `corepack pnpm exec vp run --cache -t vite-hub#build` and `-t @vite-hub/codemods#build` first.
 import { spawn, spawnSync } from "node:child_process"
 import { cp, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"

@@ -20,7 +20,6 @@ const runtime = () => ({
   waitUntil: vi.fn(),
 })
 
-/** A fake MCP client that serves tools and `skill://` resources, one list page per array entry. */
 function skillServer(pages: string[][], files: Record<string, string> = {}) {
   return {
     close: vi.fn(async () => undefined),
@@ -53,7 +52,6 @@ async function resolveWithWorkspace(capability: ReturnType<typeof mcp>, sources:
     workspaceDefinition: { ...definition, name },
   })
   const inspection = getAgentTelemetryConfiguration(context)?.value.capabilities?.find(item => item.id === "mcp")?.inspection
-  // SAFETY: mcp() publishes its inspection state as a list of server records.
   const servers = (inspection?.state as { servers: Array<Record<string, unknown>> } | undefined)?.servers ?? []
   return { resolved, skills: Object.fromEntries(servers.map(server => [server.name, server.skills])), workspace }
 }
@@ -145,7 +143,6 @@ describe("mcp() Skills", () => {
       "__vitehubAgentSkill:.agents/skills/review/SKILL.md": { content: "# Own review", materialize: "startup", mount: "", workspacePath: ".agents/skills/review/SKILL.md" },
     })
     try {
-      // The provider Driver writes the Agent's own Skill into its working directory, so the Workspace does not hold it.
       await expect(resolved.workspace!.fs.exists(".agents/skills/review/SKILL.md")).resolves.toBe(false)
       await expect(resolved.workspace!.fs.readFile(".agents/skills/extra/SKILL.md")).resolves.toBe("# Extra")
     }

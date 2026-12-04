@@ -38,7 +38,6 @@ it("stops a reconcile whose GitHub read never answers, names the step, and lets 
     });
     const reconcile = () => runtime.reconcile("test", { track: async work => await work });
 
-    // Without the stall bound this await never settles, and the process host never starts another reconcile.
     const stalling = reconcile();
     await vi.waitFor(() => expect(runtime.scheduler()).toMatchObject({ status: "ok", running: { reason: "test", step: "bootstrap", subject: repository } }));
     await expect(stalling).rejects.toMatchObject({ code: "PRESETS_BABYSITTER_RECONCILE_STALLED" });
@@ -48,13 +47,11 @@ it("stops a reconcile whose GitHub read never answers, names the step, and lets 
       reason: "test", step: "bootstrap", subject: repository, active_owners: [], ready: 0,
     })));
 
-    // The next reconcile gets past the stuck step and reads the open pull requests again.
     const stalledCalls = calls.length;
     await reconcile();
     expect(calls.slice(stalledCalls).some(call => call.path === "/graphql")).toBe(true);
     expect(runtime.scheduler()).toMatchObject({ status: "ok", lastFinishedAt: expect.any(String), lastStall: { step: "bootstrap", count: 1 } });
 
-    // The stopped reconcile ends at its next step when its read finally answers, so it claims nothing.
     const before = calls.length;
     answerHungRead([]);
     await new Promise(resolve => setTimeout(resolve, 50));

@@ -12,8 +12,6 @@ const serverRoot = resolve(docsRoot, ".output/server");
 const workerConfig: Unstable_RawConfig = JSON.parse(readFileSync(resolve(serverRoot, "wrangler.json"), "utf8"));
 const server = createTestHarness({
   root: serverRoot,
-  // Nitro 3 emits thousands of modules. Bundle them for the local runtime to avoid
-  // Miniflare's slow serialization of the separate modules into its config.
   workers: [{ config: { ...workerConfig, no_bundle: false, rules: [] } }],
 });
 
@@ -27,8 +25,6 @@ describe("Cloudflare docs artifact", () => {
     const serverDir = resolve(docsRoot, ".output/server");
     const config: unknown = JSON.parse(readFileSync(resolve(serverDir, "wrangler.json"), "utf8"));
     expect(config).toMatchObject({ upload_source_maps: false });
-    // Zero maps keeps the upload below Cloudflare's 60 MiB encoded-sourcemap limit.
-    // Wrangler's test harness writes its own maps under .wrangler after server.listen().
     expect(readdirSync(serverDir, { recursive: true }).filter(file => !file.startsWith(`.wrangler${sep}`) && file.endsWith(".map"))).toEqual([]);
   });
 
@@ -39,7 +35,6 @@ describe("Cloudflare docs artifact", () => {
     { name: "HTML 404", path: "/missing-docs-artifact-smoke", status: 404, type: "text/html", content: "Page not found", accept: "text/html" },
     { name: "static logo", path: "/vitehub-logo.svg", status: 200, type: "image/svg+xml", content: "<svg", accept: "*/*" },
     { name: "Markdown twin", path: "/docs/getting-started.md", status: 200, type: "text/markdown", content: "# Introduction", accept: "*/*" },
-    // The home page has its own Markdown copy, `content/index.md`. llms.txt stays the index of every page.
     { name: "Markdown home", path: "/", status: 200, type: "text/markdown", content: "# The server layer for Vite apps", accept: "text/markdown" },
     { name: "Markdown 404", path: "/missing-docs-artifact-smoke", status: 404, type: "text/markdown", content: "404", accept: "text/markdown" },
   ])("serves $name", async ({ path, status, type, content, accept }) => {
@@ -108,7 +103,6 @@ describe("Cloudflare docs artifact", () => {
     const response = await server.fetch("/docs/getting-started", { headers: { accept: "text/html" } });
     const html = await response.text();
     const content = html.slice(html.indexOf(`class="comark-content"`), html.indexOf(`class="vh-product-footer`));
-    // Nuxt UI's prose link, as the browser renders it after hydration.
     expect(content).toMatch(/<a href="\/docs\/[^"]+" class="[^"]*underline/);
   });
 
@@ -116,7 +110,6 @@ describe("Cloudflare docs artifact", () => {
     const robots = readFileSync(resolve(docsRoot, ".output/public/robots.txt"), "utf8");
     const config: unknown = JSON.parse(readFileSync(resolve(docsRoot, ".output/server/wrangler.json"), "utf8"));
     expect(config).toMatchObject({ assets: { run_worker_first: expect.arrayContaining(["!/robots.txt"]) } });
-    // nuxt-agent-discovery adds a Content-Signal line that allows search, AI input, and AI training.
     expect(robots).toMatch(/^User-agent: \*\s*\n(?:Content-Signal: [^\n]+\n)?Allow: \/\s*$/m);
     expect(robots).toMatch(/^Sitemap: https:\/\/vitehub\.dev\/sitemap\.xml\s*$/m);
 
@@ -134,7 +127,6 @@ describe("Cloudflare docs artifact", () => {
     const strings = (value: unknown): string[] => typeof value === "string"
       ? value.split(/\s+/)
       : value && typeof value === "object" ? Object.values(value).flatMap(strings) : [];
-    // Utilities only: icon names and plain words such as `vertical` are not classes.
     const classes = new Set(strings(docsUi("ViteHub")).filter(name => /[-:[]/.test(name) && !name.startsWith("i-")));
     const selector = (name: string) => `.${name.replace(/[^\w-]/g, character => `\\${character}`)}`;
     expect([...classes].filter(name => !css.includes(selector(name)))).toEqual([]);

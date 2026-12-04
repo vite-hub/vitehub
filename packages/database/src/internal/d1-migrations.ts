@@ -4,7 +4,7 @@ import { copyFile, mkdir } from "node:fs/promises"
 import { join } from "pathe"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
-import { applyD1MigrationFiles, createD1QueryAt, d1MigrationNamesFile, defaultD1MigrationsTable, readD1LedgerOf } from "./d1-ledger.ts"
+import { applyD1MigrationFiles, createD1QueryAt, d1MigrationNamesFile, defaultD1MigrationsTable, hasObjectTag, readD1LedgerOf } from "./d1-ledger.ts"
 import { numberMigrationFolders } from "./migration-ledger.ts"
 
 import type { AdoptedMigration, D1Ledger, D1Query } from "./d1-ledger.ts"
@@ -58,10 +58,9 @@ export function readD1MigrationNames(migrationsDir: string): Record<string, stri
     value = JSON.parse(readFileSync(file, "utf8"))
   }
   catch {
-    // For example the markers of a merge conflict.
     throw databaseErrorDiagnostics.DATABASE_D1_MIGRATION_INVALID({ problem: `${file} is not valid JSON. Fix the JSON. ${shape}` })
   }
-  const valid = isRecord(value) && !Array.isArray(value) && Object.values(value).every(name => typeof name === "string" && name.endsWith(".sql"))
+  const valid = hasObjectTag(value) && !Array.isArray(value) && Object.values(value).every(name => typeof name === "string" && name.endsWith(".sql"))
   if (!valid) throw databaseErrorDiagnostics.DATABASE_D1_MIGRATION_INVALID({ problem: shape })
   return value as Record<string, string>
 }
@@ -88,7 +87,6 @@ export function listD1Migrations(migrationsDir: string): D1MigrationFile[] {
     .filter(entry => entry.isDirectory() && existsSync(join(migrationsDir, entry.name, "migration.sql")))
     .map(entry => entry.name)
     .sort((a, b) => a.localeCompare(b))
-  // Without the file, number every folder in order from 0000, as Drizzle Kit 0.x did, flat files aside.
   const files: D1MigrationFile[] = numberMigrationFolders(folders, recorded, flat).map(file => ({ ...file, source: join(migrationsDir, file.tag, "migration.sql") }))
   for (const name of flat) {
     const folder = files.find(file => file.name === name)
@@ -127,9 +125,9 @@ function readLegacyJournal(migrationsDir: string) {
   const file = join(migrationsDir, "meta", "_journal.json")
   if (!existsSync(file)) return []
   const journal: unknown = JSON.parse(readFileSync(file, "utf8"))
-  if (!isRecord(journal) || !Array.isArray(journal.entries)) throw databaseErrorDiagnostics.DATABASE_MIGRATION_CONVERSION_FAILED({ problem: `Invalid migration journal: ${file}.` })
+  if (!hasObjectTag(journal) || !Array.isArray(journal.entries)) throw databaseErrorDiagnostics.DATABASE_MIGRATION_CONVERSION_FAILED({ problem: `Invalid migration journal: ${file}.` })
   return journal.entries.map((entry: unknown) => {
-    if (!isRecord(entry) || typeof entry.tag !== "string" || typeof entry.when !== "number" || !Number.isSafeInteger(entry.when) || entry.when < 0 || entry.when >= Date.UTC(10000, 0, 1)) {
+    if (!hasObjectTag(entry) || typeof entry.tag !== "string" || typeof entry.when !== "number" || !Number.isSafeInteger(entry.when) || entry.when < 0 || entry.when >= Date.UTC(10000, 0, 1)) {
       throw databaseErrorDiagnostics.DATABASE_MIGRATION_CONVERSION_FAILED({ problem: `Invalid migration journal entry: ${file}.` })
     }
     return { tag: entry.tag, when: entry.when }
@@ -160,7 +158,6 @@ export function planFlatMigrationFolders(migrationsDir: string, now = Date.now()
   }
   const listed = files.map(file => anchors.get(file))
   const first = listed.findIndex(second => second !== undefined)
-  // Files before the first listed one count back from it. Without a listed file, the last one takes the second of `now`.
   const start = first < 0 ? Math.floor(now / 1000) * 1000 - (files.length - 1) * 1000 : listed[first]! - first * 1000
   const seconds: number[] = []
   for (const [index, second] of listed.entries()) {
@@ -195,10 +192,10 @@ export async function copyD1MigrationFiles(migrationsDir: string, outputDir: str
 /** Reads the applied migrations of `migrationsDir` from the ledgers on the database. See `readD1LedgerOf()`. */
 export async function readD1Ledger(
   query: D1Query,
-  { cloudflare, migrationsDir }: { cloudflare?: { migrationsTable?: string }, migrationsDir: string },
+  { cloudflare, migrationsDir, name }: { cloudflare?: { migrationsTable?: string }, migrationsDir: string, name: string },
   migrations: readonly MigrationEntry[],
 ): Promise<D1Ledger> {
-  return await readD1LedgerOf(query, cloudflare?.migrationsTable ?? defaultD1MigrationsTable, listD1Migrations(migrationsDir), migrations)
+  return await readD1LedgerOf(query, name, cloudflare?.migrationsTable ?? defaultD1MigrationsTable, listD1Migrations(migrationsDir), migrations)
 }
 
 /** Applies the pending migrations of `migrationsDir` like `wrangler d1 migrations apply --remote`. */
@@ -209,10 +206,7 @@ export async function applyD1Migrations(
   onApplied: (name: string) => void,
   onAdopted: (migration: AdoptedMigration) => void,
 ): Promise<void> {
-  const batches = recordD1MigrationNames(migrationsDir).map(file => [{ name: file.name, sql: () => readFileSync(file.source, "utf8") }])
+  const batches = recordD1MigrationNames(migrationsDir).map(file => [{ name: file.name, sql: () => readFileSync(file.source, "utf8"), tag: file.tag }])
   await applyD1MigrationFiles(query, ledger, batches, onApplied, onAdopted)
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Object.prototype.toString.call(value) === "[object Object]"
-}

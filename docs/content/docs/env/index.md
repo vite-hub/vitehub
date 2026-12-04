@@ -106,7 +106,7 @@ document.title = appName
 ```
 
 ```ts [server/api/issues.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useServerEnv } from 'vite-hub/env'
 
 export default defineEventHandler(async () => {
@@ -123,7 +123,7 @@ export default defineEventHandler(async () => {
 ```
 
 ```ts [server/api/publish.post.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { useServerEnv } from 'vite-hub/env'
 
 export default defineEventHandler(() => {

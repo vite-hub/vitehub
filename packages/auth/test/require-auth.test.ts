@@ -101,7 +101,6 @@ describe("Auth inline guards", () => {
     it("starts the access.signIn redirect for an HTML request, with its cookies", async () => {
       const { app } = signedInApp(signInDefinition)
       providerMocks.getSession.mockResolvedValue(null)
-      // The session marker reads the session cookie name from the context when a response sets cookies.
       providerMocks.betterAuth.mockReturnValue({
         $context: Promise.resolve({ authCookies: { sessionToken: { name: "session" } }, options: {} }),
         api: { getSession: returnHeaders(providerMocks.getSession) },
@@ -223,7 +222,6 @@ describe("Auth inline guards", () => {
     })
 
     it("rejects an authorize value that is not true or a function", () => {
-      // SAFETY: The test deliberately violates the input contract to prove the runtime guard.
       expect(() => requireAuthorization(new Request("https://example.com/"), false as never, definition)).toThrow(expect.objectContaining({ code: "AUTH_R0014" }))
     })
   })

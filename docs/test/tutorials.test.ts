@@ -13,7 +13,6 @@ import { learnPages } from "./workspace-pages";
 
 const docsRoot = resolve(import.meta.dirname, "..");
 const fixturesRoot = resolve(docsRoot, "../fixtures/tutorials");
-// The shared docs shell, including the tutorial layout, ships with @vite-hub/docs.
 const packageApp = resolve(docsRoot, "../packages/docs/runtime/app");
 
 function normalize(source: string) {
@@ -222,12 +221,10 @@ describe("runnable tutorials", () => {
     const lesson = await readFile(resolve(docsRoot, `content${tutorial.page}.md`), "utf8");
     const installation = frameworkView(await readFile(resolve(docsRoot, "content/docs/getting-started/installation.md"), "utf8"), "Vite");
 
-    // The docs page links to this copy, and the steps are the page's steps.
     expect(lesson).toContain(`::run-tutorial{to="${pages[index]!.path}"}`);
     expect(slug).toBe(`learn-${pages[index]!.path.split("/").at(-1)}`);
     expect(tutorial.steps.map(step => step.title)).toEqual([...lesson.matchAll(/^::tutorial-step\{title="([^"]+)"\}/gm)].map(match => match[1]));
 
-    // Step 1 starts from the app of Installation. Every file code block of a step is the fixture file.
     expect(normalize(tutorial.files["vite.config.ts"]!)).toEqual(codeBlocks(installation, "vite.config.ts")[0]);
     for (const step of tutorial.steps) {
       for (const [path, contents] of Object.entries(step.files)) {
@@ -235,7 +232,6 @@ describe("runnable tutorials", () => {
       }
     }
 
-    // The last solution is the whole fixture, so the workspace ends where `tutorial-fixture.test.ts` builds and runs.
     const final = tutorialStepFiles(tutorial, tutorial.steps.length - 1, "solution");
     for (const path of Object.keys(final)) {
       if (path === "package.json") continue;
@@ -251,11 +247,9 @@ describe("runnable tutorials", () => {
     const created = Object.keys(solution).filter(path => !(path in start));
     expect(created.length).toBeGreaterThan(0);
 
-    // "Show in editor" opens these tutorial files empty before they belong to the baseline.
     const current = { ...start, ...Object.fromEntries(created.map(path => [path, ""])), "reader-notes.txt": "Keep these notes" };
     expect(tutorialWorkspaceFiles(tutorial, current, start)).toEqual({ ...start, "reader-notes.txt": "Keep these notes" });
 
-    // Loading any step must also restore its state, whether or not the old baseline owned the opened files.
     for (let step = 0; step < tutorial.steps.length; step++) {
       const target = tutorialStepFiles(tutorial, step, "start");
       expect(tutorialWorkspaceFiles(tutorial, current, target)).toEqual({ ...target, "reader-notes.txt": "Keep these notes" });
@@ -268,7 +262,6 @@ describe("runnable tutorials", () => {
     const current = { ...tutorialStepFiles(tutorial, tutorial.steps.length - 1, "solution"), "reader-notes.txt": "Keep these notes" };
     const target = tutorialStepFiles(tutorial, 0, "start");
 
-    // "Keep mine" can change the baseline to an earlier step without changing the workspace files.
     expect(tutorialWorkspaceFiles(tutorial, current, target)).toEqual({ ...target, "reader-notes.txt": "Keep these notes" });
   });
 
@@ -278,7 +271,6 @@ describe("runnable tutorials", () => {
     const before = tutorialStepFiles(tutorial, pageStep, "start");
     const after = tutorialStepFiles(tutorial, pageStep, "solution");
 
-    // Nitro finds `index.html` only when its process starts. Vite restarts on its own for `vite.config.ts`.
     expect(restartsDevServer(before, after)).toBe(true);
     expect(restartsDevServer(after, before)).toBe(true);
     expect(restartsDevServer(after, { ...after, "index.html": "<!doctype html>" })).toBe(false);

@@ -1,6 +1,3 @@
-// The default Agent Invocation journal with its libSQL driver: local SQLite or libSQL, or D1 on Cloudflare.
-// libSQL loads on the first read or write, so a server that records no run does not load it.
-// Hosts that know at build time that the journal is D1 or memory import `default-core` and pass no driver.
 import { createDefaultAgentInvocations as createDefaultAgentInvocationsCore } from "./default-core.ts"
 
 import type { AgentInvocations } from "../invocations.ts"

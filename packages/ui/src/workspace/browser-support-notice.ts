@@ -39,7 +39,6 @@ export const BrowserSupportNotice = defineComponent({
     const mounted = ref(false);
     const detected = ref<UnsupportedBrowser>("unknown");
     const why = ref(false);
-    // The notice keeps its own buttons, so it shares only the clipboard logic of CopyButton.
     const { copied, copy: copyText } = useCopy();
     const whyId = useId();
     const root = ref<HTMLElement | null>(null);
@@ -57,7 +56,6 @@ export const BrowserSupportNotice = defineComponent({
     async function copy(event: MouseEvent) {
       const button = event.currentTarget;
       const url = props.url ?? location.href;
-      // Some browsers block the clipboard. The link is still in the address bar.
       if (!await copyText(url)) return;
       emit("copied", url);
       if (button instanceof HTMLElement) ring(button);

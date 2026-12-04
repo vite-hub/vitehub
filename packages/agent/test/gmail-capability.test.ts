@@ -46,13 +46,11 @@ function context(primitive: unknown) {
 
 async function tools(capability: AgentCapabilityDefinition, primitive: unknown, abortSignal?: AbortSignal): Promise<Record<string, AgentToolDefinition>> {
   if (typeof capability.tools !== "function") throw new Error("gmail capability must expose a tool resolver")
-  // SAFETY: The Gmail tools read only the fields that the fake context sets.
   return await capability.tools({ ...context(primitive), abortSignal } as never) as Record<string, AgentToolDefinition>
 }
 
 async function run(tool: AgentToolDefinition | undefined, input: unknown): Promise<unknown> {
   if (!tool?.execute) throw new Error("expected an executable tool")
-  // SAFETY: The Gmail tools do not read the execution options.
   return await tool.execute(input as never, {} as never)
 }
 
@@ -123,7 +121,6 @@ describe("gmail capability", () => {
     expect(Object.keys(draftTools).sort()).toEqual(["gmail_draft", "gmail_search"])
     expect(draftTools.gmail_draft?.metadata).toEqual({ connection: { name: "work-google", operation: "gmail.users.drafts.create" } })
 
-    // Model Drivers can use Gmail because the Connection runs on the server.
     expect(() => validateAgentCapabilityComposition([draft], { driverKind: "model", hasWorkspace: false })).not.toThrow()
     const inspected = createAgentInspectionMetadata(defineAgent({ capabilities: [draft], driver: codexDriver(), workspace: { mode: "write" } }))
     expect(inspected.tools).toContainEqual(expect.objectContaining({
@@ -215,7 +212,6 @@ describe("gmail capability", () => {
     })
     const readTools = await tools(gmail(), primitive)
     expect(await run(readTools.gmail_read, { id: "m1" })).toMatchObject({ text: "Grüße" })
-    // An unknown charset falls back to UTF-8 instead of failing.
     expect(await run(readTools.gmail_read, { id: "unknown" })).toMatchObject({ text: expect.any(String) })
   })
 

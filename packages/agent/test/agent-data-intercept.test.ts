@@ -22,7 +22,6 @@ function runtime(content: "content" | "metadata" = "content") {
   }
 }
 
-// Custom-run Drivers receive the parsed data as `unknown`.
 function labeller(run = vi.fn((_context: { input: { data?: unknown } }) => ({ label: "jev" })), finish = vi.fn()) {
   return defineAgent({
     data: emailSchema,
@@ -485,6 +484,62 @@ describe("Agent data and intercept", () => {
     expect(error).toBeUndefined()
     expect(result?.output).toEqual({ url: new URL("https://example.com/original") })
     expect(run).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ["keeps", () => {}, undefined],
+    ["validates", (data: { count: number }) => { data.count = -1 }, "Invalid Agent input data"],
+  ])("%s data that holds a function", async (_name, change, failure) => {
+    const format = () => "2 items"
+    const run = vi.fn(({ input }: { input: { data?: unknown } }) => input.data)
+    const agent = defineAgent({
+      data: v.object({ count: v.pipe(v.number(), v.minValue(0)), format: v.function() }),
+      driver: { run },
+      intercept: ({ data }) => {
+        change(data)
+        return undefined
+      },
+      runtime: false,
+    })
+
+    const [error, result] = await runAgent(agent, { data: { count: 2, format } })
+
+    if (failure) {
+      expect(String(error?.cause)).toContain(failure)
+      expect(run).not.toHaveBeenCalled()
+    }
+    else {
+      expect(error).toBeUndefined()
+      expect(result?.output).toEqual({ count: 2, format })
+    }
+  })
+
+  it.each([false, true])("reparses transformed RegExp data only after mutation (%s)", async (mutate) => {
+    const run = vi.fn(() => "ran")
+    const agent = defineAgent({
+      data: v.pipe(v.string(), v.transform((text) => {
+        const pattern = /a/g
+        pattern.exec(text)
+        return pattern
+      })),
+      driver: { run },
+      intercept: ({ data }) => {
+        if (mutate) data.lastIndex = 0
+        return undefined
+      },
+      runtime: false,
+    })
+
+    const [error, result] = await runAgent(agent, { data: "aa" })
+
+    if (mutate) {
+      expect(String(error?.cause)).toContain("Invalid Agent input data")
+      expect(run).not.toHaveBeenCalled()
+    }
+    else {
+      expect(error).toBeUndefined()
+      expect(result?.output).toBe("ran")
+    }
   })
 
   it("does not reparse unchanged custom class data", async () => {

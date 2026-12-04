@@ -13,7 +13,6 @@ import type { GitHubOrgMemberErrorCode } from "./github.ts"
 /** Why `checkAuthMember()` did not let a user in. */
 export type AuthMemberErrorCode = "AUTH_NOT_MEMBER" | "AUTH_GITHUB_UNAVAILABLE"
 
-// Reuse a confirmed organization membership for this long, as `access.policy` reuses an allowed answer.
 const orgCacheMs = 300_000
 
 /** The variable that lists who may sign up and sign in. */
@@ -26,7 +25,6 @@ export type MemberEntry =
   | { kind: "domain", domain: string }
   | { kind: "github-org", org: string }
 
-// Keep published codes stable. The docs build writes a page for each code.
 const memberErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/auth/diagnostics",
   codes: {
@@ -68,7 +66,6 @@ function parseEntry(entry: string): MemberEntry {
   if (!providerId || !value) throw invalidEntry(entry, "It is not an email, a domain, or `<provider>:<account id>`.")
   if (providerId === "github-org") return { kind: "github-org", org: value }
   if (providerId === "email" || providerId === "credential") throw invalidEntry(entry, "Write an email entry as the email alone, such as `ada@example.com`.")
-  // A GitHub login can change, and someone else can take the old one. The numeric id stays with the account.
   if (providerId === "github" && !/^\d+$/.test(value)) throw invalidEntry(entry, "A GitHub entry needs the numeric account id, not the login.")
   return { kind: "account", providerId, accountId: value }
 }
@@ -112,7 +109,6 @@ export function notMemberError(): ResultError<"AUTH_NOT_MEMBER"> {
   return memberErrors.AUTH_NOT_MEMBER()
 }
 
-/** The answer that Auth sends for a refused sign-up or sign-in. */
 function notMember(): APIError {
   const error = notMemberError()
   return new APIError("FORBIDDEN", { code: error.code, message: error.why })
@@ -122,7 +118,6 @@ type GitHubUnavailable = ResultError<"AUTH_GITHUB_UNAVAILABLE">
 
 const isGitHubUnavailable = (error: ResultError<GitHubOrgMemberErrorCode | AuthMemberErrorCode>): error is GitHubUnavailable => error.code === "AUTH_GITHUB_UNAVAILABLE"
 
-// A GitHub outage must not let anyone in, and must not end a session either: the request fails instead.
 const unavailable = (error: GitHubUnavailable) => new APIError("SERVICE_UNAVAILABLE", { code: error.code, message: error.why })
 
 type MemberUser = Pick<User, "id" | "email" | "emailVerified"> & Record<string, unknown>
@@ -227,9 +222,7 @@ export function createMembersGate(members: readonly MemberEntry[], admins: reado
     databaseHooks: context => ({
       user: {
         create: {
-          // Better Auth creates the user before its first account, so an account or organization entry decides then.
           before: async (user, endpoint) => {
-            // The app's own hooks run after this one and can give the admin role, so with `admin()` the account decides.
             if (!emailListed(user.email) && !adminRole && !accounts.length && !orgs.length) throw notMember()
             if (endpoint && typeof user.email === "string") signUpOf(endpoint).emails.add(user.email.toLowerCase())
           },
@@ -240,15 +233,12 @@ export function createMembersGate(members: readonly MemberEntry[], admins: reado
       },
       account: {
         create: {
-          // Only this endpoint's new users need signup validation; linking never deletes an existing user.
-          // The email can be unverified here: Auth creates no session until the email is verified.
           before: async (account, endpoint) => {
             if (!endpoint) return
             const user = await context.internalAdapter.findUserById(account.userId)
             if (!user || !isSignUp(endpoint, user)) return
             const answer = emailListed(user.email) || isAdmin(user) || accountListed(account) || await orgMember(context, account)
             if (answer === true) return
-            // Without a transaction, Better Auth would keep the user of a refused sign-up.
             await cleanup(context, user.id, endpoint)
             throw answer ? unavailable(answer) : notMember()
           },

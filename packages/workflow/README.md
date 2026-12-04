@@ -173,7 +173,7 @@ Keep this process running while it should consume queued runs, and do not start 
 ```ts fragment
 // server/api/onboard.post.ts
 import { getWorkflowRun, startWorkflow } from "@vite-hub/workflow";
-import { defineEventHandler, readBody } from "h3";
+import { defineEventHandler, readBody } from "nitro/h3";
 import { installWorkflowRuntime } from "../workflow-runtime.ts";
 
 installWorkflowRuntime();

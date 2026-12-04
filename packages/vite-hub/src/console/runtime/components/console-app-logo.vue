@@ -7,7 +7,6 @@ import { computed, ref, watch } from "vue";
 
 import type { ConsoleAppIdentity } from "../client/app-identity";
 
-/** The favicon of an app in a frame, or the first letter of its name when the site has no favicon. */
 const props = defineProps<{ app: ConsoleAppIdentity }>();
 
 const icons = computed(() => props.app.icons ?? []);

@@ -48,13 +48,9 @@ export type ForgeToolPolicy =
   | ((context: AgentToolPolicyContext) => MaybePromise<AgentToolPolicyDecision>)
 
 interface ForgeBaseOptions {
-  /** Default "github". */
   forge?: ForgeKind
-  /** API base for GitHub. Instance root for GitLab and Forgejo. */
   baseUrl?: string
-  /** Repository names or owner patterns. Default: the triggering pull request repository. */
   repositories?: readonly string[]
-  /** Character cap for files, patches and logs. Default 20000. */
   maxOutputLength?: number
 }
 
@@ -223,7 +219,6 @@ const optionsSchema = v.strictObject({
 })
 const repositoryPattern = /^[^\s/*\\?#]+(?:\/[^\s/*\\?#]+)*\/(?:[^\s/*\\?#]+|\*)$/
 
-/** Remove raw Forge payloads from tool results. */
 function normalized(value: unknown): unknown {
   if (value instanceof Date) return value.toISOString()
   if (Array.isArray(value)) return value.map(normalized)
@@ -411,7 +406,6 @@ function write(
 /** Read and write repository data through one Forge API. Credentials come from Server Env. */
 export function forge(options: ForgeCapabilityOptions = {}): AgentCapabilityDefinition {
   const parsed = v.safeParse(optionsSchema, options)
-  // Valibot accepts arrays as objects, so reject them here.
   if (!parsed.success || Array.isArray(options)) throw agentDiagnostics.AGENT_C0011()
   const mode = normalizeMode(parsed.output.mode, "forge()")
   const { forge: kind, maxOutputLength: max, baseUrl, policy } = parsed.output
@@ -502,7 +496,6 @@ export function forge(options: ForgeCapabilityOptions = {}): AgentCapabilityDefi
           })
       }
       const allowedRepositories = repositories
-      // Capability discovery does not need credentials or a repository request.
       const { forgeProvider } = await loadForge()
       const support = await forgeProvider({
         forge: kind,
@@ -547,7 +540,6 @@ export function forge(options: ForgeCapabilityOptions = {}): AgentCapabilityDefi
             signal?.throwIfAborted()
             try {
               const config = await forgeConnection(context, { forge: kind, repository, baseUrl, signal })
-              // The pinned client has no signal option on most write verbs. Bind it at the transport.
               const fetcher = globalThis.fetch
               const provider = await forgeProvider({
                 ...config,
@@ -569,7 +561,6 @@ export function forge(options: ForgeCapabilityOptions = {}): AgentCapabilityDefi
             }
             catch (error) {
               if (signal?.aborted) signal.throwIfAborted()
-              // Only ViteHub diagnostics pass through. Forge and transport errors become AGENT_R0944.
               if (error instanceof Diagnostic) throw error
               const status = forgeErrorStatus(error)
               throw agentDiagnostics.AGENT_R0944({

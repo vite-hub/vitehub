@@ -1,4 +1,6 @@
 export { defineAuth } from "./definition.ts"
+export { extendAuth } from "./extension.ts"
+export type { AuthExtension, AuthExtensionOptions, ExtendedAuthDefinition } from "./extension.ts"
 export { checkGitHubOrgMember } from "./github.ts"
 export { checksOwnAccess } from "./own-access.ts"
 export { hasRole } from "./roles.ts"
@@ -42,6 +44,7 @@ export type {
   AuthSessionRefreshContext,
   AuthSessionRefreshFields,
   AuthSignInConfiguration,
+  AuthSourceSummary,
   AuthViteHubOptions,
   DiscoveredAuthDefinition,
   RegisteredAuth,

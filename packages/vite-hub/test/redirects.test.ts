@@ -45,9 +45,7 @@ describe("canonicalRedirect", () => {
       expect(redirect(`https://example.com${path}`, { trailingSlash: "remove" }), path).toBeUndefined()
       expect(redirect(`https://example.com${path.replace(/\/$/, "")}`, { trailingSlash: "add" }), path).toBeUndefined()
     }
-    // Webhooks and API clients do not always follow a redirect.
     expect(redirect("https://example.com/hooks/stripe/", { trailingSlash: "remove" }, { method: "POST" })).toBeUndefined()
-    // Local hosts keep their origin, but the path still becomes canonical.
     expect(redirect("http://localhost:3000/docs/", { trailingSlash: "remove", host: "example.com" })).toEqual({ status: 301, location: "http://localhost:3000/docs" })
   })
 
@@ -127,7 +125,6 @@ describe("resolveRedirectsPolicy", () => {
       expect(() => resolveRedirectsPolicy({ host }), host).toThrow(expect.objectContaining({ name: "VITE_HUB_REDIRECTS_HOST_INVALID" }))
     }
     expect(() => resolveRedirectsPolicy({ host: "example.com", previewHosts: ["https://staging.example.com"] })).toThrow(expect.objectContaining({ name: "VITE_HUB_REDIRECTS_PREVIEW_HOST_INVALID" }))
-    // SAFETY: a JavaScript config can pass any value.
     expect(() => resolveRedirectsPolicy({ trailingSlash: "strip" as "remove" })).toThrow(expect.objectContaining({ name: "VITE_HUB_REDIRECTS_TRAILING_SLASH_INVALID" }))
   })
 })

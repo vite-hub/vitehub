@@ -6,29 +6,11 @@ import Icon from "./console-icon.vue";
 import ConsoleDashboardNavbar from "./console-dashboard-navbar.vue";
 import { useConsoleDashboard } from "./console-dashboard";
 
-/**
- * The header of every Console page: the sidebar button, the app, the pages above this one, the title, a quiet mono
- * description such as a collection's glob or a store name, the tabs of the page, and the actions on the right. Content,
- * KV, Database, Blob, and the contributed sections share it, so titles keep one weight, one height, and one place for the
- * next action.
- *
- * Ancestors hide on small screens; Back then leads one level up. A `UTabs` view switch goes in the `tabs` slot, after the
- * title, never in `right`. Tabs keep their full labels. On a phone they move to their own row under the title, without
- * their icons.
- *
- * On a phone, a page with a section sidebar shows its title as the button that opens that sidebar, and a button in
- * `right` with `data-compact` shows only its icon. Its label stays its accessible name. Leave the primary action without
- * it.
- */
 withDefaults(defineProps<{
-  /** One level up. Pages with ancestors usually pass the last one. */
   back?: { label: string, to: RouteLocationRaw };
-  /** Shown after the title on wide screens, such as `posts/**\/*.md`. */
   description?: string;
   title: string;
-  /** Pages above this one, outermost first. */
   trail?: readonly { label: string, to: RouteLocationRaw }[];
-  /** Show the button that opens the section sidebar on small screens. Pages without a sidebar turn it off. */
   toggle?: boolean;
 }>(), { toggle: true, trail: () => [] });
 

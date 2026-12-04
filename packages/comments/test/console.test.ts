@@ -15,7 +15,6 @@ describe("readCommentsConsoleRecords", () => {
     Reflect.set(globalThis, runtimeKey, comments)
     const [, open] = await comments.create({ page: "/pricing", anchor, body: "Typo here", author: ada })
     await comments.reply(open!.id, { body: "Fixed", author: grace })
-    // The resolved thread has the newest activity, and still comes second.
     const [, resolved] = await comments.create({ page: "/", anchor, body: "Done already", author: ada })
     await comments.resolve(resolved!.id, { by: grace })
 

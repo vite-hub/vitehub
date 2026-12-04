@@ -31,7 +31,6 @@ vi.mock("../src/console/runtime/components/console-menu.vue", async () => {
 
 import Inspector from "../src/console/runtime/components/console-session-inspector.vue"
 
-// Run the real component setup and watchers without the presentation components.
 const renderer = createRenderer({
   createComment: () => ({}),
   createElement: () => ({}),

@@ -20,29 +20,17 @@ defineOptions({ name: "ConsoleSchemaField" });
 // Date fields carry the date, time and calendar parts. They load when a form has one.
 const ConsoleSchemaDateInput = defineAsyncComponent(() => import("./console-schema-date-input.vue"));
 
-/**
- * One schema form field as a property row. The control follows the JSON Schema of the field: text, long text, number,
- * switch, choice, date and time, tags, a nested object as a one-line summary of its fields that expands in place, an
- * image object `{ src, alt }` with a preview, a list of items, a Blob reference chosen from the media library, or JSON
- * for a value without a shape.
- */
 const props = defineProps<{
-  /** Nesting level inside object fields and list items, so values line up with the top level. */
   depth?: number;
   disabled?: boolean;
-  /** Server issues keyed by dotted field path, such as `author.name`. */
   errors: Readonly<Record<string, string[]>>;
   field: ConsoleSchemaField;
-  /** Dotted path of the parent object field, or empty at the top level. */
   parent?: string;
-  /** Label of the parent object field, so a nested issue reads `Author name is required.` */
   parentLabel?: string;
-  /** Whether the parent object field is optional. Its required children may stay empty while the whole object is. */
   parentOptional?: boolean;
 }>();
 
 const emit = defineEmits<{
-  /** ⌘Enter in a text area. */
   submit: [];
 }>();
 
@@ -52,7 +40,6 @@ const path = computed(() => (props.parent ? `${props.parent}.${props.field.name}
 const inputId = computed(() => `field-${path.value.replace(/[^a-zA-Z0-9_-]/g, "-")}`);
 const error = computed(() => {
   const own = props.errors[path.value] ?? [];
-  // Issues inside a list or JSON value, such as `tags.0`, belong to this field.
   const nested = props.field.kind === "object" ? [] : Object.entries(props.errors)
     .filter(([key]) => key.startsWith(`${path.value}.`))
     .flatMap(([, messages]) => messages);
@@ -84,15 +71,12 @@ const icon = computed(() => {
 });
 const level = computed(() => props.depth ?? 0);
 
-// Text-like fields validate when focus leaves them, then clear the message as soon as the value is valid again.
-// Choices and dates leave validation to the save, since their menus move focus while someone is still choosing.
 const blurValidated = computed(() => ["integer", "number", "string", "string-list", "text"].includes(props.field.kind));
 const blurIssue = ref<string>();
 const labelled = computed(() => (props.parentLabel ? { ...props.field, label: `${props.parentLabel} ${props.field.label.toLowerCase()}` } : props.field));
 
 function validate(): void {
   if (!blurValidated.value) return;
-  // An optional object such as Author may stay empty; the save reports a half-filled one.
   const field = props.parentOptional ? { ...labelled.value, required: false } : labelled.value;
   blurIssue.value = consoleFieldValueIssue(field, model.value);
 }
@@ -148,7 +132,6 @@ const enumValue = computed({
   },
 });
 
-// JSON fields keep their text while it is invalid, so a half-typed value is not lost.
 const jsonText = ref("");
 const jsonError = ref<string>();
 watch(
@@ -188,7 +171,6 @@ const blob = computed(() => {
   return { accept, kind: hint.kind === "image" ? "image" as const : "file" as const, store: String(hint.store) === hint.store ? hint.store : undefined };
 });
 
-// A nested object reads as one line of its filled fields, such as `Label Book a demo  To /demo`, and expands in place.
 const expanded = ref(false);
 watch(nestedError, (invalid) => {
   if (invalid) expanded.value = true;
@@ -196,7 +178,6 @@ watch(nestedError, (invalid) => {
 const parts = computed(() => consoleValueParts(props.field, model.value));
 const summary = computed(() => consoleValueSummary(props.field, model.value));
 
-// An image object shows its picture. A source that does not load, such as one from another origin, shows the icon.
 const imageSource = computed(() => {
   const source = props.field.image ? record(model.value)[props.field.image.src] : undefined;
   return String(source) === source && source.trim() ? source.trim() : undefined;

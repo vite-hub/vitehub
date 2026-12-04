@@ -104,12 +104,10 @@ it("reads the configured nested root after a build without loading the config", 
   const comparison = await run(["--against", "before.json", "--json"])
   expect(JSON.parse(comparison.stdout).client.delta.bytes).toBe(0)
 
-  // Rebuilding at the workspace root must replace the old nested location.
   await writeFile(join(root, "entry.js"), 'console.log("workspace app")')
   const workspaceReport = await buildAt(".")
   expect(JSON.parse((await run(["--json"])).stdout).build).toBe(workspaceReport.build)
 
-  // A new nested build must take priority over the report still at the workspace root.
   const nextReport = await buildAt("packages/web")
   expect(JSON.parse((await run(["--json"])).stdout).build).toBe(nextReport.build)
 }, 30_000)

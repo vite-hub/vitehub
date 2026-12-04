@@ -75,11 +75,6 @@ export function uiMessageStreamFromResponse(response: Response & { body: Readabl
   }))
 }
 
-/**
- * The error chunk text. A diagnostic with a documented fix, such as `AGENT_R1016`, starts with its code, so a client can
- * show that fix. Diagnostics that only wrap another layer's message keep the message as it is.
- */
-/** Codes whose message is the text of another layer, such as the provider. The stream shows that text as it is. */
 const relayedErrorCodes = new Set(["AGENT_R0784", "AGENT_R0785", "AGENT_R0786", "AGENT_R0789", "AGENT_R0800", "AGENT_R0856", "AGENT_R0857"])
 
 function uiMessageStreamErrorText(error: unknown): string {
@@ -89,19 +84,8 @@ function uiMessageStreamErrorText(error: unknown): string {
   return typeof code === "string" && typeof fix === "string" && !relayedErrorCodes.has(code) ? diagnosticErrorText(code, error.message) : error.message
 }
 
-/**
- * Diagnostics whose message and fix are built only from the developer's configuration, never from provider, process, or
- * user text, so a chat client may show them in full.
- */
 const publicDiagnosticCodes = new Set(["AGENT_R1016", "AGENT_R1017", "AGENT_R1018", "AGENT_R1019", "AGENT_R1020", "AGENT_R1026"])
 
-/**
- * The `onError` text of an AI SDK UI message stream, which also becomes the `errorText` of a failed tool call. The AI SDK
- * default hides every error, because a provider or tool error can quote a secret. A ViteHub diagnostic names its code,
- * so the developer can find the failure; a reviewed public diagnostic also shows its message and fix. Other diagnostic
- * messages can quote provider or process text, so only the code leaves the server. Every other error keeps the default.
- * A tool that throws a diagnostic arrives wrapped in AGENT_R0009, so the tool's own diagnostic is read from its cause.
- */
 function uiMessageStreamOnErrorText(thrown: unknown): string {
   const gateway = chatgptGatewayDiagnostic(thrown) ?? aiGatewayAuthenticationDiagnostic(thrown)
   if (gateway) return gateway

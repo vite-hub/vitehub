@@ -32,7 +32,13 @@ describe("Auth option resolution", () => {
     expect(resolveAuthOptions(definition).providerOptions.advanced).toMatchObject({ cookiePrefix: "acme", trustedProxyHeaders: true })
   })
 
-  it.each(["serial", "uuid", false] as const)("rejects runtime ID strategy %s for owned text IDs", (generateId) => {
+  it("keeps the `uuid` ID strategy for the adapter, which compares it with the ID columns", () => {
+    const database = Object.assign(() => { throw new Error("Adapter must not run") }, { vitehubDatabase: "default" })
+    const definition = defineAuth(() => ({ database, advanced: { database: { generateId: "uuid" as const } } }))
+    expect(resolveAuthOptions(definition).providerOptions.advanced?.database?.generateId).toBe("uuid")
+  })
+
+  it.each(["serial", false] as const)("rejects runtime ID strategy %s for owned text IDs", (generateId) => {
     const database = Object.assign(() => { throw new Error("Adapter must not run") }, { vitehubDatabase: "default" })
     const definition = defineAuth(() => ({ database, advanced: { database: { generateId } } }))
     expect(() => resolveAuthOptions(definition).providerOptions).toThrow(/text IDs/)
@@ -79,7 +85,6 @@ describe("Auth option resolution", () => {
       const plugins = [admin({ schema: { user: { fields: { role: "admin_role" } } } })]
       expect(() => resolveAuthOptions(defineAuth({ database, plugins })).providerOptions).toThrow(/user.role cannot map/)
     } finally {
-      // Better Auth's schema mapping mutates its shared admin schema.
       admin({ schema: { user: { fields: { role: "role" } } } })
     }
   })
@@ -106,7 +111,6 @@ describe("Auth option resolution", () => {
     expect(resolved.requestRuntimeOptions).toMatchObject({ baseURL: "https://auth.example.com", trustedOrigins: ["https://auth.example.com"] })
     expect(resolved.providerOptions).toMatchObject({ appName: "ViteHub", basePath: "/auth", secret: "env-secret" })
     for (const name of ["access", "secondaryStorage"]) expect(resolved.providerOptions).not.toHaveProperty(name)
-    // Without a database adapter, Better Auth gets the shared in-memory store.
     expect(resolved.providerOptions.database).toBeTypeOf("function")
     expect(runtime).toHaveBeenCalledOnce()
     expect(env).toHaveBeenCalledExactlyOnceWith(event)

@@ -15,9 +15,6 @@ import type { AgentProviderCredentialContext, BuiltInAgentDriverName } from "../
 const codexProviderId = "vitehub"
 const codexApiKeyEnvironment = "VITEHUB_GATEWAY_API_KEY"
 const gatewayProviderId = "vitehub"
-// A gateway can answer 200 and then relay an upstream error, such as `server_is_overloaded`.
-// Codex then sees a stream that closes before `response.completed`, and only Codex can retry it.
-// Its default of 5 retries backs off for about 6 seconds in total; 10 backs off for about 3.5 minutes.
 const codexGatewayStreamRetries = 10
 
 export interface ResolvedAgentDriverGateway {
@@ -31,6 +28,9 @@ export interface ResolvedAgentDriverGateway {
   home?: { env: string, files: Readonly<Record<string, string>> }
   /** The model id the session selects when the gateway configuration renames `driver.model`. */
   model?: string
+  /** The label of the key that a list of keys selected, such as `anthropic#2`. It never holds the secret. */
+  keyLabel?: string
+  pooledApiKey?: string
 }
 
 /** The model the provider session selects. */
@@ -124,11 +124,9 @@ function claudeGateway({ apiKey, auth, baseURL, headers }: AiGatewayResolvedRout
   return {
     environment: {
       ANTHROPIC_BASE_URL: baseURL,
-      // Claude Code prefers ANTHROPIC_API_KEY when it is non-empty, so set only the variable for the selected header.
       ...(auth === "x-api-key"
         ? { ANTHROPIC_API_KEY: apiKey, ANTHROPIC_AUTH_TOKEN: "" }
         : { ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: apiKey }),
-      // Own this variable even without extra headers, just like the authentication variables.
       ANTHROPIC_CUSTOM_HEADERS: headers.map(([name, value]) => `${name}: ${value}`).join("\n"),
     },
   }
@@ -244,7 +242,7 @@ export async function resolveAgentDriverGateway(
   gateway: AiGatewayDefinition | ChatGPTGateway,
   driver: BuiltInAgentDriverName,
   context: AgentProviderCredentialContext,
-  options: { model?: string, providerSettings?: Record<string, unknown> } = {},
+  options: { model?: string, peek?: boolean, providerSettings?: Record<string, unknown>, avoidApiKey?: string } = {},
 ): Promise<ResolvedAgentDriverGateway> {
   const routeKey = assertAgentDriverGatewaySupports(gateway, driver, options.providerSettings)
   if (isChatGPTGateway(gateway)) return await resolveChatGPTGateway(gateway, context)
@@ -253,15 +251,18 @@ export async function resolveAgentDriverGateway(
   const route = await resolveAiGatewayRoute(gateway, routeKey, {
     ...context,
     env: async (preset, field) => await gatewayEnvValue(preset, field, context),
-  })
-  switch (profile.gateway.delivery) {
-    case "codex-config": return codexGateway(gateway, route)
-    case "anthropic-env": return claudeGateway(route)
-    case "opencode-config": return opencodeGateway(gateway, route, options.model)
-    case "pi-models": return piGateway(gateway, route, options.model)
-    case "gemini-settings": return geminiGateway(route, options.model)
-    case "kimi-config": return kimiGateway(gateway, route, options.model)
-  }
+  }, { peek: options.peek, avoidApiKey: options.avoidApiKey })
+  const resolved = (() => {
+    switch (profile.gateway.delivery) {
+      case "codex-config": return codexGateway(gateway, route)
+      case "anthropic-env": return claudeGateway(route)
+      case "opencode-config": return opencodeGateway(gateway, route, options.model)
+      case "pi-models": return piGateway(gateway, route, options.model)
+      case "gemini-settings": return geminiGateway(route, options.model)
+      case "kimi-config": return kimiGateway(gateway, route, options.model)
+    }
+  })()
+  return route.keyLabel ? { ...resolved, keyLabel: route.keyLabel, pooledApiKey: route.apiKey } : resolved
 }
 
 /** Write the gateway configuration folder to `directory` and name it in the gateway environment. */

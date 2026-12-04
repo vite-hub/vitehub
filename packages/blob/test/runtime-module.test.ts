@@ -133,7 +133,6 @@ function stubVercelBlobApi() {
   return fetchMock
 }
 
-// Test values only. A store reads its credentials from env, so the generated output keeps only these names.
 const testCredentialEnv = {
   TEST_ASSETS_BLOB_TOKEN: "assets-token",
   TEST_DEFAULT_BLOB_TOKEN: "default-token",
@@ -216,7 +215,6 @@ describe("Blob Nitro runtime module", () => {
 
   it("uses the R2 binding in generated output without the HTTP credential env variables that the config names", async () => {
     const rootDir = await createWorkspaceTempDir("vitehub-blob-r2-binding-secrets-")
-    // Test values only. The binding does not use the HTTP credentials, so the server can leave them out.
     const resolved = normalizeBlobOptions({ accessKeyId: "test-key", binding: "MEDIA", bucketName: "media", driver: "cloudflare", secretAccessKey: "test-secret" }, {
       env: { TEST_MEDIA_KEY: "test-key", TEST_MEDIA_SECRET: "test-secret" },
     })
@@ -458,7 +456,6 @@ describe("Blob Nitro runtime module", () => {
     })
     if (!resolved) throw new Error("Blob config must resolve to a store.")
     const file = join(rootDir, "runtime.mjs")
-    // Expose the eager factory only in this fixture so both generated selectors run.
     await writeFile(file, `${renderBlobRuntimeModule(file, resolved, "cloudflare")}\nexport { createGeneratedBlobStorage }\n`, "utf8")
     const runtimeModule = await import(pathToFileURL(file).href) as { blob: BlobStorage, createGeneratedBlobStorage: () => BlobStorage }
     const storage = kind === "lazy" ? runtimeModule.blob : runtimeModule.createGeneratedBlobStorage()
@@ -485,7 +482,6 @@ describe("Blob Nitro runtime module", () => {
     const [signError, signed] = await signedReader.sign("q1.txt", { expiresIn: 60, method: "GET" })
     expect(signError).toBeUndefined()
     expect(signed).toMatchObject({ method: "GET", url: expect.stringContaining("X-Amz-Signature=") })
-    // JavaScript callers can bypass the public option types.
     await expect(Reflect.apply(signedReader.sign, signedReader, ["q1.txt", { expiresIn: 60, method: "PUT" }])).rejects.toMatchObject({ code: "BLOB_R0037" })
     expect(() => Reflect.apply(storage.store, storage, ["reports", { mode: "readonly" }])).toThrow(expect.objectContaining({ code: "BLOB_R0038" }))
     expect(typeof storage.store("reports").put).toBe("function")
@@ -569,7 +565,6 @@ describe("Blob Nitro runtime module", () => {
       server.once("error", reject)
       server.listen(0, "127.0.0.1", resolve)
     })
-    // SAFETY: This server listens on a TCP host and port, so Node returns AddressInfo rather than a pipe name.
     const address = server.address() as AddressInfo | null
     if (!address) throw new Error("Missing MinIO test server address.")
     const endpoint = `http://127.0.0.1:${address.port}`

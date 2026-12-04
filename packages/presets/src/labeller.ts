@@ -245,7 +245,6 @@ function decision(message: GmailMessage, rules: Readonly<Record<string, Labeller
 type LabellerDefinition = AgentDefinition<AgentRuntimeConfig, unknown, AgentInvoker, AgentInvocationContextValues, LabellerResult | LabellerDecision> & { readonly channels: { readonly gmail: GmailChannel } }
 export type LabellerAgent = ConfiguredAgentDefinition<LabellerOptions, LabellerDefinition>
 
-// defineAgent materializes the template once before consumers supply their options.
 let materializingTemplate = true
 
 /** Gmail labelling preset: ordered rules first, then a constrained Jev choice. */
@@ -260,7 +259,6 @@ export const labeller: LabellerAgent = defineAgent({
     // SAFETY: Consumer validation checks each cleanup rule against the declared labels.
     cleanup: {} as Readonly<Record<string, LabellerCleanupRule>>,
     bodyLimit: 10_000,
-    // Safe for notifications and first replays. Set false only when writes are intended.
     dryRun: true,
     hideUnmanagedLabels: false,
     maxAttempts: undefined,
@@ -274,7 +272,6 @@ export const labeller: LabellerAgent = defineAgent({
     if (materializingTemplate) {
       materializingTemplate = false
       return defineAgent({
-        // The template has its Gmail Channel too, so `channels.gmail` exists on every Labeller Agent.
         channels: { gmail: gmail({ dryRun: true }) },
         driver: { run: (): LabellerResult => { throw presetsErrorDiagnostics.PRESETS_LABELLER_LABEL_COUNT_INVALID() } },
         intercept: (): LabellerDecision | undefined => undefined,
@@ -282,7 +279,6 @@ export const labeller: LabellerAgent = defineAgent({
     }
     validateOptions(options)
     const { labels, rules, actions, bodyLimit, hideUnmanagedLabels, maxAttempts, minConfidence, relabel, trashEnabled, client, connection } = options
-    // Push deliveries inherit the safe default; replay callers still choose dry-run per invocation.
     const channelOptions: GmailChannelOptions = { labels, bodyLimit, client, hideUnmanagedLabels, ...(maxAttempts === undefined ? {} : { maxAttempts }), ...(connection === undefined ? {} : { connection }) }
     if (options.dryRun) channelOptions.dryRun = true
     const channel = gmail(channelOptions)
@@ -351,7 +347,6 @@ export interface CleanupLabellerResult {
   rules: LabellerCleanupRuleResult[]
 }
 
-/** Gmail's largest search page. A later run finds the rest. */
 const cleanupLimit = 500
 const trashConcurrency = 5
 const messageList = v.object({ messages: v.optional(v.array(v.object({ id: v.string() }))) })
@@ -369,7 +364,6 @@ export async function cleanupLabeller(agent: LabellerAgent, options: CleanupLabe
   const client = await gmailClient(channel, options.runtime ? { runtime: options.runtime } : {})
   const results: LabellerCleanupRuleResult[] = []
   for (const [rule, { label, olderThan }] of rules) {
-    // Quotes keep spaces and nested label names exact.
     const query = `label:"${label}" older_than:${olderThan}d -is:starred -in:trash`
     const page = v.parse(messageList, await client({ method: "GET", path: "messages", query: { includeSpamTrash: true, maxResults: cleanupLimit, q: query } }))
     const messageIds = (page.messages ?? []).map(message => message.id)
@@ -377,7 +371,6 @@ export async function cleanupLabeller(agent: LabellerAgent, options: CleanupLabe
       await Promise.all(messageIds.slice(start, start + trashConcurrency).map(async (id) => {
         try { await client({ method: "POST", path: `messages/${encodeURIComponent(id)}/trash` }) }
         catch (error) {
-          // A message deleted after the search needs no cleanup.
           if (!isRuntimeRecord(error) || error.status !== 404) throw error
         }
       }))

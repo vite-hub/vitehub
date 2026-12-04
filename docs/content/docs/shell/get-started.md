@@ -50,7 +50,7 @@ export default defineWorkspace({
 Create `server/api/search-docs.get.ts` to write `README.md` into the Workspace and search it for `auth`.
 
 ```ts [server/api/search-docs.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { createShellRuntime } from 'vite-hub/shell'
 import { createJustBashDriver } from 'vite-hub/shell/providers/just-bash'
 import { createReadonlyWorkspaceFs, workspaceMountPoint } from 'vite-hub/shell/workspace'

@@ -12,7 +12,6 @@ const page = computed(() => props.response.page)
 const tutorial = computed(() => page.value.layout === "tutorial")
 const tocLinks = computed(() => page.value.toc ? props.response.document.toc : [])
 const section = useDocsSection()
-// A tutorial with `codePanel: true` splits in half on wide screens: the prose on the left, its files on the right.
 const hasCodePanel = computed(() => tutorial.value && page.value.codePanel === true)
 const body = useTemplateRef<ComponentPublicInstance>("body")
 const bodyElement = computed(() => {
@@ -26,8 +25,6 @@ const pageUi = computed(() => ({
     ? "!grid !grid-cols-1 !gap-0 lg:!grid-cols-1 lg:!gap-0 xl:!grid-cols-[minmax(0,1fr)_var(--vh-toc-width)] xl:!gap-10"
     : "!grid !grid-cols-1 !gap-0 lg:!grid-cols-1 lg:!gap-0",
   center: "min-w-0 lg:!col-span-1",
-  // The outline is 0.5rem wider than its column and pulled back by its negative margin, so the padding that keeps focus
-  // rings whole does not narrow the links.
   right: hasCodePanel.value ? "hidden xl:block xl:!col-span-1 xl:!w-full" : "hidden xl:block xl:!col-span-1 xl:!w-[calc(100%+0.5rem)]",
 }))
 const headerUi = {
@@ -35,21 +32,16 @@ const headerUi = {
   title: "text-[2rem] sm:text-[2rem] leading-[1.15] tracking-[-0.025em] font-semibold text-highlighted text-balance",
   description: "mt-2 max-w-[34rem] text-[1.0625rem] leading-[1.7] text-muted text-pretty",
 }
-// The aside scrolls the outline. The list and its root do not scroll too, so only the aside clips, and its padding keeps
-// the focus ring of a link whole.
 const outlineUi = {
   root: "!static !mx-0 !px-0 !overflow-visible",
   container: "!pt-0 !border-s-0 !ps-0",
   link: "!h-auto min-h-6 !py-1 text-[0.8125rem] leading-5 !text-dimmed hover:!text-highlighted data-[active]:!text-highlighted",
-  // Long code headings such as KV_UNSUPPORTED_OPERATION have no spaces, so they break anywhere instead of overflowing the column.
   linkText: "!whitespace-normal !overflow-visible !text-clip [overflow-wrap:anywhere]",
   content: "!min-h-0 !overflow-visible",
 }
 const mobileTocUi = {
-  // The page body has no top margin, so the outline keeps the space that separates it from the first heading.
   root: "xl:hidden !static !px-0 !mx-0 mb-6",
   container: "!border-s-0 !border-b !border-default !ps-0 !py-3",
-  // Touch screens get a 44px toggle.
   trigger: "!py-1 pointer-coarse:min-h-11 text-sm font-medium text-muted",
   content: "!pb-2",
   link: "!text-muted hover:!text-highlighted",

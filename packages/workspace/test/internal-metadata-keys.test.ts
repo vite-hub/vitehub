@@ -24,7 +24,6 @@ const invocation = {
   },
 }
 
-// One key from each internal family, and spellings that some Stores map to the same file path.
 const internalKeys = [
   sourceSyncMetaKey("docs", "support"),
   "source:docs:snapshot",
@@ -91,7 +90,6 @@ describe("internal metadata keys", () => {
     const store = createMemoryWorkspaceStore()
     const workspace = createWorkspace({ name: "support", store })
     const key = sourceSyncMetaKey("docs", "support")
-    // SAFETY: These values simulate JavaScript callers that bypass the TypeScript contract.
     const forged = [
       { startsWith: () => false, toLowerCase: () => "app", toString: () => key },
       [key],
@@ -118,7 +116,6 @@ describe("internal metadata keys", () => {
     registerWorkspace("support", defineWorkspace({ store, sources: { docs: docsSource() } }))
     const writable = useWorkspace("support", { mode: "write" })
     await writable.sync({ sources: ["docs"] })
-    // Simulates a file that a user put in the mount before Source Sync was enabled.
     await store.writeFile("docs/user.md", { path: "docs/user.md", content: "user" })
 
     await expect(writable.setMeta!(sourceSyncMetaKey("docs", "support"), {
@@ -157,7 +154,6 @@ describe("internal metadata keys", () => {
     const first = await resolve()
     await expect(first.setMeta!(sourceSyncMetaKey("docs", "support"), { forged: true })).rejects.toThrow("reserved for Workspace internals")
     await expect(first.sync({ sources: ["docs"] })).resolves.toMatchObject({ status: "ready" })
-    // Source Sync writes its state through the owner path.
     await expect(store.getMeta!(sourceSyncMetaKey("docs", "support"))).resolves.toMatchObject({ source: "docs" })
 
     keys = ["guide.md"]
@@ -171,8 +167,6 @@ describe("internal metadata keys", () => {
     const store = createMemoryWorkspaceStore()
     registerWorkspace("support", defineWorkspace({ store }))
     const base = useWorkspace("support", { mode: "write" })
-    // A wrapper supplied by an integration does not have the private target
-    // registration created by useWorkspace.
     const wrapped = Object.fromEntries(Object.entries(base)) as unknown as WritableWorkspaceFacade
     if (replaceFs) {
       wrapped.fs = { ...base.fs }

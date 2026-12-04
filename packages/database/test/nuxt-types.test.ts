@@ -17,13 +17,11 @@ async function writeModule(file: string, lines: string[]) {
   await writeFile(file, [...lines, ""].join("\n"))
 }
 
-// Inside the repository, so that the app resolves `@vite-hub/database` and Drizzle.
 async function createApp() {
   const baseDir = join(import.meta.dirname, "../../../.vitest-tmp")
   await mkdir(baseDir, { recursive: true })
   const root = await mkdtemp(join(baseDir, "nuxt-types-"))
   tempDirs.push(root)
-  // The config marks the project root, so ViteHub does not climb to the repository.
   await writeModule(join(root, "nuxt.config.ts"), ["export default {}"])
   await writeModule(join(root, "server/databases/default.ts"), [
     "import { defineDatabase } from '@vite-hub/database'",
@@ -36,7 +34,6 @@ async function createApp() {
   return root
 }
 
-// Reads tables through `schema` and through the registry. A `@ts-expect-error` fails when the types are `any`.
 const tableChecks = [
   "import type { schema, useDatabase } from '@vite-hub/database'",
   "export type Note = typeof schema.notes.$inferSelect",
@@ -56,7 +53,6 @@ describe("Database types in a Nuxt app", () => {
     await mkdir(baseDir, { recursive: true })
     const root = await mkdtemp(join(baseDir, "nuxt-types-empty-"))
     tempDirs.push(root)
-    // The config marks the project root, so ViteHub does not climb to the repository and find its example Definitions.
     await writeModule(join(root, "nuxt.config.ts"), ["export default {}"])
     const buildDir = join(root, ".nuxt")
     const hooks: Array<(config: Record<string, unknown>) => Promise<void> | void> = []
@@ -83,12 +79,10 @@ describe("Database types in a Nuxt app", () => {
       },
       options,
     })
-    // `nuxt prepare` resolves the Nitro config and runs no Vite build.
     for (const hook of hooks) await hook({ alias: {}, preset })
 
     const generatedTypes = join(root, ".vitehub/types/database.d.ts")
     await expect(readFile(generatedTypes, "utf8")).resolves.toContain("interface DatabaseRegistry")
-    // Nuxt resolves tsconfig includes from the build directory.
     const typeContext: {
       references: { path: string }[]
       sharedTsConfig: { include?: string[] }
@@ -147,12 +141,10 @@ describe("Database types in a Nuxt app", () => {
       "// @ts-expect-error A Drizzle Pool has no totalCount.",
       "export const total = () => db.$client.totalCount",
     ] },
-    { dev: true, driver: "node-postgres", name: "node-postgres with a PGlite fallback", packages: ["pg", "@types/pg", "@electric-sql/pglite"], checks: [
-      "import { Pool } from 'pg'",
-      "const client = db.$client",
-      "// @ts-expect-error A PGlite client has no totalCount.",
-      "export const unchecked = () => client.totalCount",
-      "export const count = () => client instanceof Pool ? client.totalCount : client.closed",
+    { dev: true, driver: "node-postgres", name: "node-postgres in development, without a PGlite fallback", packages: ["pg", "@types/pg", "@electric-sql/pglite"], checks: [
+      "import type { Pool } from 'pg'",
+      "export const client: Pool = db.$client",
+      "export const count = () => db.$client.totalCount",
     ] },
   ])("types db.$client for $name", async ({ dev, driver, packages, checks }) => {
     const root = await createApp()
@@ -208,11 +200,9 @@ describe("Database types in a Nuxt app", () => {
     })
     for (const hook of hooks) await hook({ alias: {}, preset: "cloudflare-module" })
 
-    // The app's tsconfig reaches the generated middleware, and `vite-hub/nuxt` adds this declaration on Cloudflare.
     const middleware = join(root, ".vitehub/nitro/database/middleware.ts")
     const source = await readFile(middleware, "utf8")
     expect(source).toContain("from 'cloudflare:workers'")
-    // An app that does not list `@vite-hub/database` resolves the runtime too: the import is a path.
     expect(source).not.toMatch(/from ["']@vite-hub\//)
     const program = createProgram({
       options: {

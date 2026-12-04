@@ -30,7 +30,6 @@ const headers = {
   origin: "http://localhost:3000",
 };
 
-/** One Auth Console call as its `auth.*` operation, in the old `{ operation }` or `{ action }` command shape. */
 async function call(command: Record<string, unknown>, extra: Record<string, string> = {}): Promise<Response> {
   const { action, activity, operation, query, ...fields } = command;
   const name = typeof operation === "string"
@@ -44,7 +43,6 @@ async function call(command: Record<string, unknown>, extra: Record<string, stri
   }));
 }
 
-/** The value of a successful operation call. */
 async function value(response: Promise<Response>): Promise<unknown> {
   const body: unknown = await operationRpcResponseResult(await response);
   expect(body).toMatchObject({ ok: true });
@@ -177,7 +175,6 @@ describe("Auth Console client", () => {
       { body: { kind: "impersonate", target: { action: "start", userId: "u1" } }, path: "/api/projects/p%201/site/open" },
       { body: { kind: "impersonate", target: { action: "stop" } }, path: "/api/projects/p%201/site/open" },
     ]);
-    // The tab opens before the call and cannot reach the Console page.
     expect(opened).toEqual(["https://app.example.com/_vitehub/site?intent=4", "https://app.example.com/_vitehub/site?intent=5"]);
     expect(tab.opener).toBeNull();
     expect(tab.close).not.toHaveBeenCalled();

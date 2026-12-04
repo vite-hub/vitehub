@@ -12,7 +12,6 @@ import type { Nuxt, NuxtConfig } from "nuxt/schema"
 interface LinkReport { route: string, reports: Array<{ link: string, error: Array<{ name: string }>, warning: Array<{ name: string }> }> }
 
 async function buildSite(links: string, routeRules: NonNullable<NuxtConfig["routeRules"]>, moduleRules: NonNullable<NuxtConfig["routeRules"]> = {}, { nitroRules = {}, nitroHandlers = [], nitroRoutes = {}, files = {}, buildApp = true }: { nitroRules?: NitroConfig["routeRules"], nitroHandlers?: NonNullable<NitroConfig["handlers"]>, nitroRoutes?: Record<string, string>, files?: Record<string, string>, buildApp?: boolean } = {}) {
-  // Inside the package, so the build resolves Tailwind and Nuxt UI as an installed app does.
   const root = await mkdtemp(join(import.meta.dirname, ".tmp-redirects-"))
   const docs = (await import(pathToFileURL(join(import.meta.dirname, "../dist/nuxt.js")).href)).default as never
   let nuxt: Awaited<ReturnType<typeof loadNuxt>> | undefined
@@ -29,7 +28,6 @@ async function buildSite(links: string, routeRules: NonNullable<NuxtConfig["rout
     const config: NuxtConfig & { linkChecker: object } = {
       dev: false,
       devtools: { enabled: false },
-      // A module after the docs module adds its own redirect rules, as a redirect table module does.
       modules: [[docs, { mcp: false, ogImage: false, site: { name: "Lumen", url: "https://lumen.example.com" } }], (_options: unknown, nuxt: { options: { routeRules?: NuxtConfig["routeRules"] }, hook: Nuxt["hook"] }) => {
         nuxt.options.routeRules = { ...moduleRules, ...nuxt.options.routeRules }
         Reflect.apply(nuxt.hook, nuxt, ["nitro:config", (nitro: NitroConfig) => {
@@ -65,7 +63,6 @@ it("passes links to redirect route rules that lead to a page", async () => {
     },
     { "/docs/setup": { redirect: "/docs/guide/install" } },
   )
-  // Without the docs module, each link reports "Should not redirect".
   expect(report.flatMap(route => route.reports.map(entry => [entry.link, [...entry.error, ...entry.warning].map(issue => issue.name)]))).toEqual([])
 }, 180_000)
 
@@ -98,7 +95,6 @@ it.each<{ name: string, rules: NonNullable<NitroConfig["routeRules"]>, problem: 
     problem: "The redirect from /docs/old comes back to /docs/old and never reaches a page.",
   },
 ])("rejects $name from a later module's Nitro config hook", async ({ rules, problem }) => {
-  // Validation happens while initializing Nitro, before compiling the production app or crawling links.
   await expect(buildSite("", {}, {}, { nitroRules: rules, buildApp: false })).rejects.toThrow(problem)
 }, 30_000)
 
@@ -110,7 +106,6 @@ it("accepts a chain completed by a later module's Nitro config hook", async () =
 }, 30_000)
 
 it("accepts a redirect into a docs section that a server route of the app answers", async () => {
-  // A module adds Nitro handlers and routes, as Auth does for `/api/auth/**`, and files in `server/routes/` add the others.
   const route = "export default () => \"ok\"\n"
   const files = {
     "server/auth.ts": route,
@@ -128,7 +123,6 @@ it("accepts a redirect into a docs section that a server route of the app answer
     "/export": { redirect: "/docs/guide/export" },
     "/report": { redirect: "/docs/guide/report" },
   }, {}, options)).resolves.toEqual([])
-  // A POST route, a route of the dev server, a root catch-all, and an `/index` path that Nitro does not serve keep the check strict.
   const rejected = buildSite("", {
     "/form": { redirect: "/docs/guide/form" },
     "/preview": { redirect: "/docs/guide/preview" },

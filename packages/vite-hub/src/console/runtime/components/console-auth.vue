@@ -44,7 +44,6 @@ import ConsoleAvatar from "./console-avatar.vue";
 import ConsoleTabs from "./console-tabs.vue";
 import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 const props = defineProps<{ sectionsBase: string }>();
-// The rail's Search button and Cmd+K open the search of the page. Its API routes sit next to the sections route.
 const apiBase = props.sectionsBase.replace(/\/sections$/, "");
 const route = useRoute();
 const router = useRouter();
@@ -63,7 +62,6 @@ const agents = shallowRef<AuthConsoleAgent[]>([]);
 const total = ref(0);
 const limit = 25;
 const filters: ReadonlyArray<NonNullable<AuthConsoleQuery["filter"]>> = ["all", "admins", "banned", "agents"];
-// The search, filter, page, open user, and open organization live in the URL, so a reload or a shared link opens the same view.
 const { filter, offset, org: selectedOrgId, q: search, user: selectedUser } = useConsoleQuery({
   filter: queryChoice(filters, "all"),
   offset: queryInteger(0, { history: "push" }),
@@ -83,7 +81,6 @@ const error = shallowRef<unknown>();
 const orgError = shallowRef<unknown>();
 const action = ref<AuthConsoleAction>();
 const actionId = ref<string>();
-/** The email of the user that a Sessions or Agents row action changes, for the confirmation. */
 const actionName = ref<string>();
 const labels: Record<AuthConsolePage, string> = {
   overview: "Overview",
@@ -101,7 +98,6 @@ const icons: Record<AuthConsolePage, string> = {
   organizations: "i-lucide-building-2",
   agents: "i-lucide-bot",
 };
-// With Console Auth, the app session of this browser can be an impersonation session while the Console stays open.
 const impersonating = computed(() => description.value?.impersonation?.active ?? undefined);
 const appRoot = computed(() => (impersonating.value ? projectAppUrl("/") : "/"));
 const stopping = ref(false);
@@ -215,7 +211,6 @@ watch([search, filter], () => {
   timer = setTimeout(() => void refresh(), 200);
 });
 watch(offset, () => void refresh());
-// The destination URL owns the open organization, including history across Auth pages.
 watch(selectedOrgId, (id) => {
   if (!id) closeOrganization();
   else if (selectedOrg.value?.id !== id) void openOrganization(id);

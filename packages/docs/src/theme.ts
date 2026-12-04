@@ -1,5 +1,6 @@
 import { vitehubTheme } from "@vite-hub/ui/theme"
 import { defu } from "defu"
+import { isRecord } from "@vite-hub/internal/object"
 
 export { docsThemeScope, type DocsThemeScope } from "../runtime/app/utils/docs-theme.ts"
 
@@ -15,8 +16,6 @@ export function docsAppConfigUi(design: DocsThemeUi, current: DocsThemeUi | unde
   return [...configured, design, current].reduce<DocsThemeUi>((merged, layer) => defu(merged, layer ?? {}), {})
 }
 
-// Nuxt UI tints callout text, code, and links with the callout color, and amber or green text on a 10% tint is below
-// 4.5:1. Callouts keep body text, and only the icon carries the status color.
 function callout(icon: string) {
   return {
     base: "border-default bg-muted text-default dark:text-default [&>ul]:marker:text-muted [&_code]:text-default dark:[&_code]:text-default [&_code]:border-default [&_a]:text-default [&_a]:hover:text-highlighted [&_a]:hover:border-default [&_a]:hover:[&>code]:border-default [&_a]:hover:[&>code]:text-highlighted",
@@ -24,7 +23,6 @@ function callout(icon: string) {
   }
 }
 
-// Code groups and tabs are one framed box: the underline tabs of the theme sit on the top rule, and the panel fills the rest.
 const framedTabs = "my-5 gap-0 rounded-lg border border-default"
 
 /**
@@ -45,7 +43,6 @@ export function docsUi(siteName: string): DocsThemeUi {
       },
       slots: {
         root: "vh-grain-surface border-b border-default h-(--ui-header-height) sticky top-0 z-50",
-        // The side columns never get narrower than their links, so the search field gives up width instead of covering them.
         container: "flex items-center justify-between gap-4 h-full max-w-none !ps-[1.125rem] !pe-4 lg:grid lg:grid-cols-[minmax(max-content,1fr)_minmax(12rem,24rem)_minmax(max-content,1fr)]",
         left: "flex min-w-0 items-center gap-8",
         center: "hidden lg:flex lg:w-full lg:items-center",
@@ -76,8 +73,6 @@ export function docsUi(siteName: string): DocsThemeUi {
         },
       },
     },
-    // Nuxt UI makes a menu icon as tall as the line (16px beside 12px text). Icons near 1.15 times the font size
-    // read as part of the label.
     dropdownMenu: {
       slots: {
         item: "items-center",
@@ -124,7 +119,6 @@ export function docsUi(siteName: string): DocsThemeUi {
         root: "relative border-b-0 px-4 pt-10 pb-2 sm:px-8",
         container: "flex flex-col",
         headline: "mb-2 text-[0.8125rem] font-normal text-dimmed",
-        // A row that wraps: the title takes the line, and the page actions follow it or drop below it.
         wrapper: "flex flex-row flex-wrap items-center lg:items-center justify-between gap-x-6 gap-y-3",
         title: "min-w-0 flex-[1_1_18rem] text-[2rem] sm:text-[2rem] leading-[1.15] tracking-[-0.015em] text-balance font-semibold text-highlighted",
         description: "mt-2 max-w-[34rem] text-[1.0625rem] leading-[1.7] text-pretty text-muted",
@@ -152,7 +146,6 @@ export function docsUi(siteName: string): DocsThemeUi {
     contentSearch: {
       defaultVariants: {
         placeholder: "Search",
-        // A command palette opens and closes at once, without the scale and fade of a modal.
         transition: false,
       },
       slots: {
@@ -166,7 +159,6 @@ export function docsUi(siteName: string): DocsThemeUi {
       },
       slots: {
         root: "sticky top-(--ui-header-height) z-10 overflow-y-auto max-h-[calc(100vh-var(--ui-header-height))] lg:mx-0",
-        // Nuxt UI draws a dashed rule under the folded outline on phones. Rules are solid in the design system.
         container: "flex flex-col pt-10 pb-8 border-solid",
         title: "text-xs font-medium text-highlighted",
         link: "py-1 text-[0.8125rem] text-dimmed hover:text-highlighted data-[active]:text-highlighted",
@@ -201,7 +193,6 @@ export function docsUi(siteName: string): DocsThemeUi {
       },
       h2: {
         slots: {
-          // A hairline above each section, as on the comark-ui site.
           base: "relative mt-14 mb-4 border-t border-default pt-5 text-lg/[1.3] tracking-[-0.01em] text-highlighted font-semibold scroll-mt-[calc(1rem+var(--ui-header-height))]",
           leading: "hidden",
           link: "group",
@@ -214,8 +205,6 @@ export function docsUi(siteName: string): DocsThemeUi {
           link: "group",
         },
       },
-      // Prose tabs render `UTabs`, so the triggers and the underline come from the theme. Only the frame is added.
-      // The theme's list sits 1px into the panel, where the panel's first block would paint over the rule.
       tabs: {
         slots: {
           root: framedTabs,
@@ -225,7 +214,6 @@ export function docsUi(siteName: string): DocsThemeUi {
       tabsItem: {
         base: "p-0",
       },
-      // Code groups render their own tab list. It copies the underline tabs of the theme.
       codeGroup: {
         slots: {
           root: framedTabs,
@@ -240,11 +228,9 @@ export function docsUi(siteName: string): DocsThemeUi {
       pre: {
         slots: {
           root: "relative my-5 group",
-          // The copy button sits over the end of the header, so long file names wrap before it.
           header: "flex items-center gap-1.5 border border-default bg-muted border-b-0 relative rounded-t-lg ps-4 pe-12 py-2.5 text-[0.8125rem]",
           filename: "min-w-0 wrap-anywhere",
           base: "group font-mono text-[0.8125rem]/6 border border-default bg-muted rounded-lg [[data-slot=header]+&]:rounded-t-none px-[0.9rem] py-[0.8rem] whitespace-pre-wrap wrap-break-word overflow-x-auto",
-          // Touch screens cannot reveal the hover-only copy button, so keep it visible and larger.
           copy: "pointer-coarse:opacity-100 pointer-coarse:size-9 pointer-coarse:justify-center pointer-coarse:top-[5px] pointer-coarse:end-[5px]",
         },
       },
@@ -261,6 +247,3 @@ export function docsThemeAdditions(theme: DocsThemeUi): DocsThemeUi {
   return isRecord(prose.codeIcon) ? { prose: { codeIcon: prose.codeIcon } } : {}
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}

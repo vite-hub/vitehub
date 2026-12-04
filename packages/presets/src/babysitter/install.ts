@@ -38,7 +38,6 @@ async function detectInstallCommand(cwd: string): Promise<string[] | undefined> 
     const manifest: unknown = JSON.parse(await readFile(join(cwd, "package.json"), "utf8"));
     manager = isRuntimeRecord(manifest) && hasRuntimeType(manifest.packageManager, "string") ? manifest.packageManager : "";
   } catch {}
-  // Yarn 1 has no --immutable; later versions deprecate --frozen-lockfile.
   return !manager || manager.startsWith("yarn@1.")
     ? ["yarn", "install", "--frozen-lockfile", "--ignore-scripts"]
     : ["yarn", "install", "--immutable", "--mode=skip-builds"];
@@ -68,7 +67,6 @@ export async function pnpmInstallKey(cwd: string, repository = cwd): Promise<str
   return hash.digest("hex").slice(0, 32);
 }
 
-/** node_modules trees of the workspace root and its packages, relative to `cwd`. */
 async function nodeModulesTrees(cwd: string): Promise<string[]> {
   const trees: string[] = [];
   const walk = async (directory: string, depth: number) => {
@@ -101,22 +99,15 @@ function untilSettled(running: Promise<void>, signal: AbortSignal): Promise<void
 
 function resolveCache(install: BabysitterInstall, env: Record<string, string | undefined>) {
   const cache = isRuntimeRecord(install) ? install.cache : undefined;
-  // Reflink copies need GNU `cp --reflink=auto`; a custom command installs without the cache.
   if (cache === false || process.platform !== "linux" || (isRuntimeRecord(install) && install.command)) return undefined;
   const configured = isRuntimeRecord(cache) ? cache : {};
   return {
     directory: configured.directory ?? (env.BABYSITTER_INSTALL_CACHE || join(tmpdir(), "vitehub-install-cache")),
     entries: configured.entries ?? Math.max(1, Math.floor(Number(env.BABYSITTER_INSTALL_CACHE_ENTRIES)) || 8),
-    // An empty environment value means "use the default"; only a non-empty
-    // value is an explicit opt-in to caching on any filesystem.
     configured: configured.directory !== undefined || Boolean(env.BABYSITTER_INSTALL_CACHE),
   };
 }
 
-/**
- * Without reflinks, a restore and a save each write the full node_modules trees again. On ext4 that
- * cost more than a frozen install from the pnpm store, so the default cache needs reflinks.
- */
 async function supportsReflinks(directory: string, destination: string): Promise<boolean> {
   const probe = join(directory, `.reflink-probe-${process.pid}-${Date.now()}`);
   const copy = join(destination, `.reflink-probe-${process.pid}-${Date.now()}.copy`);
@@ -145,8 +136,6 @@ async function supportsReflinks(directory: string, destination: string): Promise
 export function createBabysitterInstaller(install: BabysitterInstall, env: Record<string, string | undefined> = process.env, repository?: string) {
   const cache = resolveCache(install, env);
   const inFlight = new Map<string, Promise<void>>();
-  // A configured directory opts in on any filesystem. Probe the default cache once per
-  // destination filesystem because one installer can serve workspaces on different mounts.
   const cacheUsable = new Map<number, Promise<boolean>>();
   const useCache = async (cwd: string) => {
     if (!cache) return false;
@@ -165,7 +154,6 @@ export function createBabysitterInstaller(install: BabysitterInstall, env: Recor
     const entry = join(cache.directory, key);
     const trees: unknown = await readFile(join(entry, "trees.json"), "utf8").then(text => JSON.parse(text), () => undefined);
     if (!Array.isArray(trees) || !trees.every(tree => hasRuntimeType(tree, "string") && !isAbsolute(tree) && !tree.split(sep).includes(".."))) return false;
-    // A reused checkout keeps its own trees; copying over them would nest the cached tree inside.
     for (const tree of trees) if (await exists(join(cwd, tree))) return false;
     for (const tree of trees) {
       await mkdir(dirname(join(cwd, tree)), { recursive: true });
@@ -191,11 +179,9 @@ export function createBabysitterInstaller(install: BabysitterInstall, env: Recor
       await writeFile(join(staging, "trees.json"), JSON.stringify(trees));
       await rename(staging, entry);
     } catch {
-      // Another filesystem or a concurrent save: the next pass installs without the cache.
       await rm(staging, { force: true, recursive: true }).catch(() => {});
       return;
     }
-    // Keep the most recently used entries.
     const names = (await readdir(cache.directory).catch(() => [])).filter(name => /^[a-f0-9]{32}$/.test(name));
     const used = await Promise.all(names.map(async name => ({ name, at: (await stat(join(cache.directory, name)).catch(() => undefined))?.mtimeMs ?? 0 })));
     for (const old of used.sort((left, right) => right.at - left.at).slice(cache.entries)) {
@@ -265,7 +251,6 @@ export function createBabysitterInstaller(install: BabysitterInstall, env: Recor
           result = await run(args);
         } catch (error) {
           if (cacheState !== "hit" || isAbortError(error) || signal.aborted) throw error;
-          // A restored tree that fails offline verification gets a clean full install.
           cacheState = "verify-failed";
           await removeNodeModules(cwd);
           result = await run(command.slice(1));
@@ -283,7 +268,6 @@ export function createBabysitterInstaller(install: BabysitterInstall, env: Recor
         outcome = { ok: false, exitCode: failure.code, output: `${String(failure.stdout ?? "").slice(-2000)}\n${String(failure.stderr ?? error).slice(-4000)}` };
       }
     } finally {
-      // Waiting passes continue whether this install succeeded, failed or was aborted.
       releaseFlight();
     }
     return { command: [program, ...ran].join(" "), ...outcome, cache: cacheState, durationMs: Date.now() - startedAt, waitMs, restoreMs, installMs, saveMs };

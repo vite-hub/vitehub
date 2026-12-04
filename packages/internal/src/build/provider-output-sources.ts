@@ -99,7 +99,6 @@ export async function rebasePublishedProviderSourceLinks(
   await visit(stagedSourcesDir)
 }
 
-/** Lists the existing published source paths that `contents` names, in every form that the rewrite reads. */
 function referencedProviderSourcePaths(contents: string, publishedSourcesDir: string): string[] {
   const prefixes = [
     { decode: (path: string) => path, prefix: publishedSourcesDir },
@@ -108,7 +107,6 @@ function referencedProviderSourcePaths(contents: string, publishedSourcesDir: st
   const literals: string[] = []
   walk(scanModule(contents).program, (node) => {
     if (node.type === "Literal" && typeof node.value === "string") literals.push(node.value)
-    // Only the first quasi names a known path when code appends a computed suffix.
     if (node.type === "TemplateLiteral") {
       const prefix = node.quasis[0]?.value.cooked
       if (prefix !== null && prefix !== undefined) literals.push(prefix)
@@ -128,10 +126,8 @@ function referencedProviderSourcePaths(contents: string, publishedSourcesDir: st
   return [...references].filter(reference => ![...references].some(parent => parent !== reference && pathContains(parent, reference)))
 }
 
-/** Dotenv files (`.env*`, Wrangler `.dev.vars*`), registry credentials, and Wrangler state hold local secrets. */
 const localSecretFile = /^(?:\.env|\.dev\.vars)(?:\..*)?$|^\.(?:netrc|npmrc|wrangler)$/
 
-/** A retained snapshot and a deployment never receive local secret files, even inside a directory that the code names. */
 function isLocalSecretFile(path: string): boolean {
   return localSecretFile.test(basename(path))
 }
@@ -246,10 +242,6 @@ function pathContains(parent: string, child: string): boolean {
   return !nested || (!nested.startsWith(`..${sep}`) && nested !== ".." && !isAbsolute(nested))
 }
 
-/**
- * Creates a check that tells whether a path belongs to a dependency: a named package installed under `node_modules`,
- * or a named package outside the configured roots, such as a linked workspace package.
- */
 function createDependencySourceCheck(roots: readonly string[]): (path: string) => boolean {
   const namedPackages = new Map<string, boolean>()
   const isNamedPackage = (directory: string): boolean => {
@@ -418,7 +410,6 @@ function resolveComputedModuleSource(file: string, specifier: string, resolveFro
   }
 }
 
-/** The index of the delimiter that closes the one at `open`. `masked` has no literals or comments. */
 function matchingDelimiter(masked: string, open: number): number | undefined {
   let depth = 0
   for (let index = open; index < masked.length; index++) {
@@ -428,7 +419,6 @@ function matchingDelimiter(masked: string, open: number): number | undefined {
   }
 }
 
-/** Splits `source.slice(start, end)` at top-level commas. */
 function splitTopLevel(source: string, masked: string, start: number, end: number): string[] {
   const parts: string[] = []
   let depth = 0
@@ -653,7 +643,6 @@ function traceComputedModuleSources(
 async function traceImportedSources(paths: string[], root: string, configuredRoots: string[], aliases?: Record<string, string>): Promise<Set<string>> {
   const entries = paths.filter(path => traceableSourceExtensions.has(extname(path)))
   if (!entries.length) return new Set()
-  // Load Rolldown when a trace runs, so code that only imports these helpers does not load it.
   const { rolldown } = await importRolldown()
   const resolvingTraceHint = "vitehubResolvingTraceHint"
   const physicalRoot = realpathSync(root)
@@ -664,7 +653,6 @@ async function traceImportedSources(paths: string[], root: string, configuredRoo
     { conditions: ["vitehub-hosted", "workerd", "worker", "browser", "default"], platform: "neutral" as const },
     { conditions: ["vitehub-hosted", "node", "default"], platform: "node" as const },
   ]
-  // Each build variant loads the same modules again. Parse every module once per trace.
   const computedModuleSources = new Map<string, { paths: string[], requests: RuntimeModuleRequest[], source: string }>()
   const traceComputedModuleSourcesOnce = (file: string, source: string) => {
     const cached = computedModuleSources.get(file)
@@ -694,8 +682,6 @@ async function traceImportedSources(paths: string[], root: string, configuredRoo
           : undefined
       const isProjectSource = (path: string | undefined): path is string => Boolean(path && existsSync(path)
         && !relative(root, path).split(sep).includes("node_modules"))
-      // A retained root can pull in the full application graph. Run its host-condition variants
-      // sequentially so the two-root worker limit also bounds concurrent Rolldown graphs.
       for (const variant of traceBuildVariants) {
         const inputs = new Set<string>()
         const tracePlugin: Rolldown.Plugin = {
@@ -817,7 +803,6 @@ async function traceImportedSources(paths: string[], root: string, configuredRoo
     return importedSources
   }
   catch {
-    // Requested entries remain available even when Vite-specific resolution cannot be traced here.
     return new Set(entries)
   }
 }
@@ -845,12 +830,6 @@ function packageMetadataSourcesForPath(root: string, path: string): string[] {
   return sources
 }
 
-/**
- * Generated Provider Output can import a package by the physical pnpm store path
- * that Vite resolved during the source build. Retained source trees do not copy
- * `node_modules/.pnpm`, so keep only the store package directories that the
- * traced source graph actually references.
- */
 function pnpmStorePackageRoot(root: string, source: string): string | undefined {
   const segments = relative(root, source).split(sep)
   let nodeModulesIndex = -1
@@ -1046,9 +1025,6 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
     }
     const requestedSymlinks = [...new Set([root, ...materializedSources].flatMap(path => symlinkSourcesForRequestedPath(root, path)))]
       .sort((left, right) => relative(root, left).split(sep).length - relative(root, right).split(sep).length)
-    // The trace names a module behind a requested link by its target path. Name it by its path under the link too,
-    // so the link's copy keeps the modules that a linked file imports, such as the Sandbox Task definitions that
-    // `.vitehub/sandbox-task/runtime/sandbox-task-registry.mjs` imports from its generation folder.
     const physicalRoot = realpathSync(root)
     materializedSources.push(...requestedSymlinks.flatMap((link) => {
       const physicalTarget = realpathSync(link)
@@ -1088,7 +1064,6 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
           : generatedOutputIndex
       return [resolve(scopedRoot, ...segments.slice(0, outputRootIndex + 1))]
     })
-    // The root can be a whole monorepo. Outside the configured roots, copy only the packages that the build references.
     const outsideConfiguredRoots = (path: string): boolean => !nestedConfiguredRoots.some(configuredRoot => pathContains(configuredRoot, path))
     const referencedSources = nestedConfiguredRoots.length ? materializedSources.filter(outsideConfiguredRoots) : []
     const referencedPackages = new Set(referencedSources.map(source => packageRoot(source))
@@ -1101,7 +1076,6 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
         if (directory === root) break
       }
     }
-    // A linked workspace package is a whole source folder with tests and fixtures. Copy only what it publishes.
     const referencedSourceSet = new Set(referencedSources)
     const publishedPaths = new Map([...referencedPackages].map(sourcePackage => [sourcePackage, publishedPackagePaths(sourcePackage)]))
     const isReferencedSource = (path: string): boolean => {
@@ -1156,7 +1130,6 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
         const nestedGeneratedOutput = scopedSegments
           .some(segment => ignoredGeneratedDirectories.has(segment))
         const ignoredIndex = scopedSegments.findIndex(segment => ignoredSourceDirectories.has(segment))
-        // A retained package keeps its top-level build output: its exports can point there.
         const packageOutput = scopedSegments[ignoredIndex] === "dist" && !containingConfiguredRoot
           && (ignoredIndex === 0 ? packageRoots.has(root) : referencedPackages.has(resolve(root, ...scopedSegments.slice(0, ignoredIndex))))
         if (nestedGeneratedOutput || (ignoredIndex !== -1 && !packageOutput)) {
@@ -1223,19 +1196,12 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
       const retainedPnpmPackages = new Set<string>()
       for (const source of materializedSources) {
         const packageRoot = pnpmStorePackageRoot(root, source)
-        // Sources outside the selected root are materialized under the capture
-        // container above. Their pnpm roots must not be rebased through
-        // `retainedRoot`, since a `..` relative path would escape the retained
-        // artifact and could target the build workspace instead.
         if (packageRoot && pathContains(root, packageRoot) && existsSync(packageRoot)) {
           retainedPnpmPackages.add(packageRoot)
         }
       }
       await Promise.all([...retainedPnpmPackages].map(async (source) => {
         const target = resolve(retainedRoot, relative(root, source))
-        // Dependency links may have created symlinked ancestors under the
-        // retained root. Materialize the package into real directories so the
-        // copy never follows a link back into the build workspace.
         let directory = dirname(target)
         while (pathContains(retainedRoot, directory)) {
           try {
@@ -1275,7 +1241,6 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
     }
     await retainNextRoot()
   }
-  // Each root fans out across several esbuild traces. Two workers bound memory without serializing large consumer builds.
   await Promise.all(Array.from({ length: Math.min(2, roots.length) }, async () => {
     try {
       await retainNextRoot()
@@ -1291,16 +1256,13 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
     resolve(path) {
       if (!isAbsolute(path)) return path
       const resolvedPath = resolve(path)
-      // A retained project directory links its dependencies instead of copying them, so it only covers project files.
       const requestedDirectory = requestedDirectories.find(directory => pathContains(directory, resolvedPath)
         && (isDependencySource(directory) || !isDependencySource(resolvedPath)))
       const requestedRoot = sourceRootByPath.get(resolvedPath)
         ?? (requestedDirectory ? sourceRootByPath.get(requestedDirectory) : undefined)
-      // Explicit sources keep their own layout even when another root also traced them.
       if (requestedRoot) return resolve(retainedRoots.get(requestedRoot)!, relative(requestedRoot, resolvedPath))
       const retainedPath = retainedPaths.get(resolvedPath)
       if (retainedPath) return retainedPath
-      // Retained roots link their dependencies instead of copying them. An unrequested dependency stays in place.
       if (isDependencySource(resolvedPath)) return path
       const root = roots.filter(candidate => pathContains(candidate, resolvedPath)).sort((left, right) => right.length - left.length)[0]
       return root ? resolve(retainedRoots.get(root)!, relative(root, resolvedPath)) : path

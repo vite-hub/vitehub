@@ -15,7 +15,6 @@ function sparseArray<T>(): T[] {
 function malformedListClient(response: unknown): McpResourcesClient {
   return {
     async listResources() {
-      // SAFETY: This fixture reproduces malformed responses from a caller-owned MCP client.
       return response as { nextCursor?: string, resources: McpResourceDescriptor[] }
     },
     async readResource() {
@@ -30,7 +29,6 @@ function malformedReadClient(response: unknown): McpResourcesClient {
       return { resources: [{ name: "item.txt", uri: "resource://example/item.txt" }] }
     },
     async readResource() {
-      // SAFETY: This fixture reproduces malformed responses from a caller-owned MCP client.
       return response as { contents: McpResourceContent[] }
     },
   }

@@ -2,9 +2,6 @@ import { ConsoleRequestError, requestConsoleOperation } from "./request"
 
 import type { ConsoleOperationTone } from "../definitions"
 
-// These types mirror `WebhookInfo`, `WebhookDelivery`, and `MemberEndpointRow` of `@vite-hub/webhooks`. Console runtime
-// files ship as source and cannot import an optional owner package.
-
 /** One webhook, as `webhooks.list` answers. It names the variables, never their values. */
 export interface ConsoleWebhook {
   name: string

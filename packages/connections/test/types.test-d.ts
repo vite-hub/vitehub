@@ -7,6 +7,7 @@ import { google } from "../src/google.ts"
 import { useConnection } from "../src/runtime/state.ts"
 
 import type { GmailClassificationLabelFieldValue, GmailClassificationLabelValue, GmailDraft, GmailLabel, GmailMessagePartBody, GmailMethods } from "../src/google.ts"
+import type { ConnectionAccessRule } from "../src/index.ts"
 import type { ConnectionDefinitionName } from "../src/registry-types.ts"
 import type { ConnectionClient, ConnectionDefinition, ConnectionFetchInit, ConnectionInstancesDefinition, ConnectionMethod, ConnectionProvider, ConnectionStatus } from "../src/types.ts"
 
@@ -226,4 +227,16 @@ it("needs a client id and endpoints, or an MCP endpoint to discover them from", 
   expectTypeOf<{ id: "portal", mcp: string, clientName: string }>().toMatchTypeOf<ConnectionProvider>()
   expectTypeOf<{ id: "crm", authorizationEndpoint: string, tokenEndpoint: string }>().not.toMatchTypeOf<ConnectionProvider>()
   expectTypeOf<{ id: "crm", authorizationEndpoint: string, tokenEndpoint: string, clientId: string, clientName: string }>().not.toMatchTypeOf<ConnectionProvider>()
+})
+
+describe("Connection access rules", () => {
+  it("accepts write: false", () => {
+    expectTypeOf<{ read: true, write: false }>().toExtend<ConnectionAccessRule>()
+    defineConnection({
+      access: { "agent:reader": { read: true, write: false } },
+      api: { gmail: ["users.messages.list"] },
+      provider: google({ clientId: "id", clientSecret: () => "secret" }),
+      scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+    })
+  })
 })

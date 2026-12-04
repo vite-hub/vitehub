@@ -1,5 +1,3 @@
-import { existsSync, statSync } from "node:fs"
-import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { createExecutionContext } from "@vite-hub/runtime"
 
@@ -14,6 +12,7 @@ import { readColocatedAgentInstructions } from "./colocated-agent-instructions.t
 import { readColocatedAgentSkills } from "./colocated-agent-skills.ts"
 import { devModuleRunners } from "./dev-module-runners.ts"
 import { setViteHubDevResponseHeaders } from "@vite-hub/internal/dev-endpoint"
+import { resolveDiscoveredAgentSourceRoot } from "@vite-hub/internal/build/colocated-agent-files"
 import { isRecord } from "@vite-hub/internal/object"
 import { normalizePath } from "vite"
 import { ESModulesEvaluator, ModuleRunner } from "vite/module-runner"
@@ -49,13 +48,6 @@ function resolveAgentModule(module: unknown): AgentInput<ViteAgentRuntimeContext
   return module as AgentInput<ViteAgentRuntimeContext> | undefined
 }
 
-function workspaceSourceRoot(file: string): string {
-  const workspaceDirectory = join(dirname(file), "workspace")
-  return existsSync(workspaceDirectory) && statSync(workspaceDirectory).isDirectory()
-    ? workspaceDirectory
-    : dirname(file)
-}
-
 function colocatedSkills(file: string) {
   return decodeColocatedAgentSkills(readColocatedAgentSkills(file))
 }
@@ -70,7 +62,6 @@ export type ViteAgentModuleServer = Pick<ViteDevServer, "config" | "ssrLoadModul
  */
 export async function importViteDevModule(server: ViteAgentModuleServer, url: string): ReturnType<ViteDevServer["ssrLoadModule"]> {
   const ssr = server.environments?.ssr
-  // Vite's `isRunnableDevEnvironment()` is an `instanceof` check. It fails when the app and ViteHub load different Vite copies.
   if (!ssr || "runner" in ssr) return await server.ssrLoadModule(url)
   const environment = server.environments?.nitro ?? ssr
   let runner = devModuleRunners.get(environment)?.runner
@@ -80,8 +71,6 @@ export async function importViteDevModule(server: ViteAgentModuleServer, url: st
       sourcemapInterceptor: "prepareStackTrace",
       transport: { invoke: payload => environment.hot.handleInvoke(payload) },
     }, new ESModulesEvaluator())
-    // Nitro's worker shares the module graph and can transform an edited file first, so the graph alone does not tell
-    // this runner that the file changed. Drop the modules that it ran, as Vite's SSR runner does on a full reload.
     const drop = (file: string) => {
       if (created.evaluatedModules.getModulesByFile(normalizePath(file))?.size) created.clearCache()
     }
@@ -123,14 +112,11 @@ export function createViteWorkspaceAgentLoader(
 ) {
   return async () => {
     const module = await importViteDevModule(server, pathToFileURL(definition.handler).href)
-    // defineAgent() keeps the journal lazy, so the definition reads the app-wide journal that the generated plugin installs.
     const authored = module.default
     const hostPlugins = server.config.plugins ?? []
     const usesJournal = hostPlugins.some(plugin => plugin.name === "vite-hub/agent-invocations")
     const usesConsole = hostPlugins.some(plugin => plugin.name === "vite-hub/console")
     if (usesJournal || usesConsole) {
-      // Nitro runs its plugins in another module runner. Initialize the same generated
-      // journal and Console configuration in this runner before resolving the journal.
       // SAFETY: Nitro extends Vite's open config with its registered runtime plugins.
       const nitro = (server.config as typeof server.config & { nitro?: { plugins?: unknown[] } }).nitro
       const generated = (pattern: RegExp) => nitro?.plugins?.find((plugin): plugin is string => typeof plugin === "string" && pattern.test(plugin))
@@ -140,16 +126,16 @@ export function createViteWorkspaceAgentLoader(
       if (bootstrap) await importViteDevModule(server, bootstrap)
     }
     const colocatedInstructions = await readColocatedAgentInstructions(definition.handler)
+    const { sourceRootDir, projectSourceRoot } = resolveDiscoveredAgentSourceRoot(definition)
     const agent = workspaceAgentWithSourceRoot(
       withColocatedAgentSkills(
         agentWithColocatedInstructions(authored, colocatedInstructions),
         colocatedSkills(definition.handler),
       ),
-      workspaceSourceRoot(definition.handler),
+      sourceRootDir,
       colocatedInstructions,
+      projectSourceRoot,
     )
-    // Workspace decoration spreads values and can drop the non-enumerable journal getter.
-    // Keep that binding, including an explicitly authored journal, on the loaded definition.
     for (const key of ["invocations", agentInvocationsFallbackKey]) {
       const descriptor = Object.getOwnPropertyDescriptor(authored, key)
       if (descriptor) Object.defineProperty(agent, key, descriptor)

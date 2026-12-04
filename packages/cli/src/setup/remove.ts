@@ -8,7 +8,8 @@ import { featureIds, features, featureSupport, impliedFeatures } from "@vite-hub
 import { dirname, join, relative } from "pathe"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
-import { confirmSetupChange, isRecord, readFeatureId, setupDiff } from "./add.ts"
+import { confirmSetupChange, readFeatureId, setupDiff } from "./add.ts"
+import { isRecord } from "@vite-hub/internal/object"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { readSetupProject } from "./project.ts"
 import { rateLimitUsesVercelKV, setupFeaturePackages, setupStatus, uninstallArgs } from "./status.ts"

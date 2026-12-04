@@ -14,17 +14,9 @@ import ConsoleState from "./console-state.vue";
 import type { ConsoleMcpCandidate, ConsoleMcpConnection } from "../mcp-client";
 import ConsoleDialog from "./console-dialog.vue";
 
-/**
- * Connect to an MCP server. OAuth needs nothing from the person until the server asks for it: the authorization
- * server of the app's own `/mcp` sees the session of this browser, so a signed-in person only approves the client.
- * A token is the fallback for servers without OAuth, or to act as someone whose sign-in this browser does not have.
- * ViteHub MCP needs neither: the Console sends it the session of each request.
- */
 const props = defineProps<{
-  /** Fill the form for this server, such as "Add an account" on a server in the sidebar. */
   preset?: { another?: boolean, server: string };
   servers: readonly ConsoleMcpCandidate[];
-  /** The Console uses the app's own sign-in. See `ConsoleMcpOverview.sharedSession`. */
   sharedSession: boolean;
 }>();
 
@@ -39,7 +31,6 @@ const label = ref("");
 const pending = ref(false);
 const error = ref<unknown>();
 
-// The app origin, where the Console's own session lives.
 const appOrigin = new URL(projectAppUrl("/"), window.location.href).origin;
 const sameOrigin = computed(() => {
   try {
@@ -49,7 +40,6 @@ const sameOrigin = computed(() => {
     return false;
   }
 });
-// Signing in as someone else at this origin would also replace the Console's own session.
 const anotherBlocked = computed(() => props.sharedSession && sameOrigin.value);
 const usesSession = computed(() => {
   try {
@@ -87,7 +77,6 @@ async function submit(): Promise<void> {
       ...(usesSession.value ? {} : method.value === "token" ? { token: token.value.trim() } : another.value && !anotherBlocked.value ? { prompt: "login" } : {}),
     });
     if (result.authorizationUrl) {
-      // The authorization server sends the browser back to the Console's callback page, which finishes the sign-in.
       window.location.assign(result.authorizationUrl);
       return;
     }
@@ -97,7 +86,6 @@ async function submit(): Promise<void> {
   catch (cause) {
     error.value = cause;
   }
-  // A sign-in keeps the button busy until the browser leaves the page.
   pending.value = false;
 }
 </script>

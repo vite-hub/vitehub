@@ -94,7 +94,6 @@ export async function hydrateFailedCiEvidence(inbox: PullRequestInbox, claim: Cl
       if (!cached || cached.retryAt !== undefined && cached.retryAt <= now) {
         const unavailable = { value: { error: 'Job log unavailable or expired; this is an API read failure, not an additional CI failure.' }, retryAt: now + 120_000, fetchedAt: now }
         try {
-          // An empty response counts as an unavailable log, as a failed read does.
           const log = await readers.readLog(`repos/${repository}/actions/jobs/${job.id}/logs`, repository)
           cached = log ? { value: { log: compactCiLog(log) }, fetchedAt: now } : unavailable
         } catch {
@@ -112,6 +111,5 @@ export async function hydrateFailedCiEvidence(inbox: PullRequestInbox, claim: Cl
     }
     if (!matched) evidence.push({ ...common, status: 'unavailable', reason: 'No completed failed job matched the current PR head; pending, skipped, successful and other-head jobs were not downloaded.', sourceURL: check.html_url })
   }
-  // A webhook received during I/O wins, including pending-check revisions.
   return inbox.hydrate(claim, { ciEvidence: evidence })
 }

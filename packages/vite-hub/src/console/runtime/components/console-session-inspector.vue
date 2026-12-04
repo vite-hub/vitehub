@@ -22,13 +22,11 @@ import ConsoleTabs, { type ConsoleTabsItem } from "./console-tabs.vue";
 const ConsoleFileTree = defineAsyncComponent(() => import("./console-lazy-views").then(module => module.FileTree));
 const ConsolePatchDiff = defineAsyncComponent(() => import("./console-lazy-views").then(module => module.PatchDiff));
 const ConsoleFileDiff = defineAsyncComponent(() => import("./console-lazy-views").then(module => module.FileDiff));
-// JSON Render and Zod load with the Capabilities tab, not with every session.
 const AgentCapabilityInspector = defineAsyncComponent(() => import("./invocation/agent-capability-inspector").then(module => module.AgentCapabilityInspector));
 
 type InspectorTab = "details" | "trace" | "workspace" | "capabilities" | "diff";
 type WorkspaceChange = { path: string; status: "added" | "deleted" | "modified" };
 type WorkspaceDescriptor = {
-  /** The head of the ref that `changes` compares with, such as `main`. */
   base?: { ref: string; revision: string };
   changes?: WorkspaceChange[];
   paths: string[];
@@ -44,7 +42,6 @@ const props = withDefaults(
     invocation: AgentInvocationView;
     maximized?: boolean;
     maximizable?: boolean;
-    /** Show only this view, without the tab strip, for a layout that has its own tabs such as AgentSession. */
     view?: InspectorTab;
     workspaceBase?: string;
   }>(),
@@ -62,7 +59,6 @@ const workspaceLoading = ref(false);
 const file = ref<WorkspaceFile>();
 const fileError = ref<string>();
 const fileLoading = ref(false);
-// The selected file at the base revision, for the diff of a changed file.
 const baseFile = ref<{ content: string; path: string }>();
 const diffOpen = ref(true);
 const viewMeta: Record<
@@ -95,7 +91,6 @@ const viewMeta: Record<
     label: "Diff",
   },
 };
-// A tab with nothing to show is left out. Tools without a Capability are listed in the Details tab.
 const inspectorViews = computed<InspectorTab[]>(() => [
   "details",
   ...(props.invocation.configuration?.capabilities?.length ? (["capabilities"] as const) : []),
@@ -152,7 +147,6 @@ const workspaceLabel = computed(() =>
 );
 const changes = computed(() => workspace.value?.changes ?? []);
 const selectedChange = computed(() => changes.value.find(change => change.path === selectedPath.value));
-// A changed file opens as its diff against the base. "File" shows the whole file again.
 const showDiff = computed(() => Boolean(diffOpen.value && selectedChange.value && workspace.value?.base && file.value));
 const changeLabels: Record<WorkspaceChange["status"], string> = { added: "Added", deleted: "Deleted", modified: "Modified" };
 const workspaceSources = computed(() => props.invocation.configuration?.workspace?.sources
@@ -253,7 +247,6 @@ watch(
 watch(selectedPath, (path) => {
   if (path) {
     if (!openPaths.value.includes(path)) openPaths.value = [...openPaths.value, path];
-    // The URL can restore a view and retain its last file. Opening a file explicitly selects Workspace.
     if (tab.value === "workspace") activeSurface.value = `file:${path}`;
     void loadFile(path);
   }
@@ -265,15 +258,11 @@ watch(
     if (items.some((item) => String(item.value) === activeSurface.value)) return;
     const fallback = items.at(-1)?.value;
     if (fallback !== undefined) activateSurface(fallback);
-    // An open panel always shows something: the Details tab when no other tab is open, such as a link to a tab
-    // that this session does not have.
     else openView("details");
   },
   { flush: "post", immediate: true },
 );
 
-// A single-view inspector opens its view once the default Details tab is in place, and keeps a file that the caller
-// asked for, since opening the Workspace view clears the selection.
 watch(
   () => props.view,
   (view) => {
@@ -298,8 +287,6 @@ watch(activeSurface, async () => {
     scroller.scrollLeft += tabBounds.right - scrollerBounds.right;
 });
 
-// Opening a tab from the launcher replaces the launcher, and closing a tab removes its button. Move keyboard focus to
-// the active tab, so it does not fall to the page body.
 async function focusActiveTab() {
   await nextTick();
   tabstrip.value?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
@@ -477,7 +464,6 @@ async function loadFile(path: string) {
   }
 }
 
-/** Reads the base revision of a modified file. An added file has no base, so its diff starts empty. */
 async function loadBaseFile(path: string, controller: AbortController) {
   baseFile.value = undefined;
   const base = workspace.value?.base;

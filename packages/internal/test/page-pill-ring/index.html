@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Collapsed page pill ring</title>
+<style>html,body{margin:0;height:100%}</style>
+<script type="module">
+  import { forceReducedMotion } from "@vite-hub/ui/motion/core"
+  import { mountViteHubPagePill, viteHubPageMarkPath, viteHubPageSvgIcon } from "../../src/runtime/page-pill.ts"
+
+  const query = new URLSearchParams(location.search)
+  document.documentElement.style.background = query.get("page") ?? "#000"
+  forceReducedMotion(true)
+  localStorage.clear()
+  const pill = mountViteHubPagePill({
+    name: "ring-pill",
+    label: "Ring tools",
+    mark: viteHubPageSvgIcon("0 0 20 18", viteHubPageMarkPath, { fill: "currentColor" }),
+    slots: [],
+    storage: { collapsed: "ring-collapsed", dock: "ring-dock" },
+    initial: { dock: { edge: query.get("edge") ?? "bottom", at: Number(query.get("at") ?? 50) }, collapsed: true },
+    signal: new AbortController().signal,
+  })
+  pill.setAttribute("data-ready", "")
+</script>

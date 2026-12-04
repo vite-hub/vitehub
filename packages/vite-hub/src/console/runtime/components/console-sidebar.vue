@@ -7,29 +7,18 @@ import ConsoleMark from "./console-mark.vue";
 import ConsoleSidebarItem from "./console-sidebar-item.vue";
 import ConsoleKbd from "./console-kbd.vue";
 
-/**
- * The sidebar of every Console page, for the team and for an app. It is a 52px icon rail that the person opens to a
- * 232px sidebar with the button in the page header or the `[` key. It never opens on hover. Top to bottom: the brand
- * row, which leads to the apps of the team, Search, the `app` slot, the pages, and the `footer` slot with the user menu.
- *
- * On a narrow screen the rail stays, and the open sidebar covers the page as a drawer.
- */
 withDefaults(defineProps<{
-  /** Where the brand row leads: the apps of the team, or the Overview of the only app. */
   homeHref: string;
   homeLabel: string;
-  /** Show the Search row. Pages without a search palette, such as the pages of a team, turn it off. */
   search?: boolean;
 }>(), { search: true });
 
 const emit = defineEmits<{ home: [event: MouseEvent], search: [] }>();
 
-// The labels fade only after the first paint, so a sidebar that was open on the last visit does not fade in on load.
 const ready = ref(false);
 
 const surface = useTemplateRef<HTMLElement>("surface");
 
-// `[` opens and closes the sidebar on every page, as in Linear. It does not run while a field has focus.
 defineShortcuts({ "[": toggleConsoleSidebar });
 
 function onKeydown(event: KeyboardEvent): void {
@@ -38,7 +27,6 @@ function onKeydown(event: KeyboardEvent): void {
   document.querySelector<HTMLElement>(".vitehub-sidebar-trigger")?.focus();
 }
 
-// A drawer that opens takes focus to its current row, so the keyboard continues in the drawer.
 watch(consoleSidebarOpen, (open) => {
   if (!open || !consoleSidebarDrawer.value) return;
   void nextTick(() => surface.value?.querySelector<HTMLElement>(".vitehub-sidebar__item[aria-current='page'], .vitehub-sidebar__item")?.focus());

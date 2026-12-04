@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises"
 import { asSchema, type ToolSet } from "ai"
 
 import type { McpEvalCase, McpEvalCaseKind, McpEvalCaseStatus } from "./grade.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 export interface McpEvalRunCase {
   id: string
@@ -60,10 +61,6 @@ export async function measureSize(tools: ToolSet, instructions: string | undefin
   })))
   const instructionsChars = instructions?.length ?? 0
   return { version: 1, surface, chars: instructionsChars + Object.values(sizes).reduce((total, chars) => total + chars, 0), instructionsChars, tools: sizes }
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function sorted(value: unknown): unknown {

@@ -3,7 +3,6 @@ import { agentDiagnostics } from "../agent-diagnostics.ts"
 import type { AgentChannelDefinition, AgentChannels, AgentRuntimeConfig } from "../types.ts"
 
 const definitionsKey = Symbol.for("vitehub.agent.channelDefinitions")
-// Copied with Channel records; layer merges combine names for the surviving entries.
 const channelNamesKey = Symbol.for("vitehub.agent.channelNames")
 
 type DefinitionsHolder = typeof globalThis & { [definitionsKey]?: Map<string, unknown> }

@@ -78,7 +78,6 @@ export function parseContentRef(ref: unknown): ParsedContentRef {
     if (!segment) throw invalid(ref, "a branch name cannot start or end with / or contain //")
     if (segment.startsWith(".")) throw invalid(ref, "a part of a branch name cannot start with .")
     if (segment.endsWith(".lock") || segment.endsWith(".")) throw invalid(ref, "a part of a branch name cannot end with .lock or .")
-    // `/tree/<ref>/-/<path>` separates the ref from the document path with a `-` part.
     if (segment === "-") throw invalid(ref, "a branch name cannot have a part that is only -")
   }
   return { ref, kind: "branch", lookup: { branch: ref } }

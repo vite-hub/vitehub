@@ -81,7 +81,6 @@ describe("Comments activation from the Console", () => {
       expect(route).toBe(`${mount}/_vitehub/comments`)
       expect(config.nitro!.handlers).toEqual(expect.arrayContaining([expect.objectContaining({ route: `${mount}/_vitehub/page/tools` })]))
 
-      // The hosted Console opens no page session of the app. Comments keeps its own route.
       const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
         if (init?.method === "POST") return Response.json({ ok: true, value: { sections: ["comments"], contributions: describeConsoleContributedSections(["comments"]) } })
         return new Response()

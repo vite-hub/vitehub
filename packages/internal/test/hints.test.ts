@@ -51,7 +51,6 @@ describe("ViteHub hints", () => {
 
   it("prints each hint once with its fix and docs, and lists it in the report", async () => {
     const resolved = await config()
-    // A Vite environment passes its own config object for the same project.
     const environment = { ...resolved }
     reportViteHubHint(resolved, diagnostics.DEMO_B0001())
     reportViteHubHint(environment, diagnostics.DEMO_B0001())
@@ -80,10 +79,8 @@ describe("ViteHub hints", () => {
     const first = await config()
     startViteHubHints(first)
     reportViteHubHint(first, diagnostics.DEMO_B0001())
-    // A second plugin of the same build keeps the hint.
     startViteHubHints(first)
     expect((await read(first.root)).hints).toHaveLength(1)
-    // The next build of the same project, with the problem fixed, writes an empty report and warns again when needed.
     const second = { ...first, logger: { warn: vi.fn() } }
     startViteHubHints(second)
     expect((await read(first.root)).hints).toEqual([])

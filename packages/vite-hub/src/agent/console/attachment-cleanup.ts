@@ -24,7 +24,6 @@ export async function rollbackConsoleAttachments(storage: Pick<BlobStorage, "put
   const errors: Error[] = []
   if (!paths.length) return errors
   const ids = paths.map(path => v.parse(idSchema, path.slice(consoleAttachmentPrefix.length)))
-  // A single object registers the entire batch before any per-object work starts.
   const marker = ids.length === 1 ? `${cleanupPrefix}${ids[0]}` : `${cleanupPrefix}batch/${crypto.randomUUID()}`
   let recordError: Error | undefined
   try {
@@ -43,7 +42,6 @@ export async function rollbackConsoleAttachments(storage: Pick<BlobStorage, "put
     if (recordError) errors.push(recordError)
     return errors
   }
-  // Keep the whole batch until every deletion succeeds; retries are idempotent.
   try {
     const [failure] = await storage.delete(marker)
     if (failure) errors.push(failure)
@@ -91,7 +89,6 @@ export async function retryConsoleAttachmentCleanup(storage: Pick<BlobStorage, "
   }
 }
 
-/** The attachment ids of a cleanup record, or the body of a batch record that cannot be read, so it is quarantined. */
 async function cleanupIds(storage: Pick<BlobStorage, "get">, pathname: string, cleanupPrefix: string): Promise<string[] | { corrupt: string } | undefined> {
   const suffix = pathname.slice(cleanupPrefix.length)
   if (!suffix.startsWith("batch/")) {
@@ -102,8 +99,6 @@ async function cleanupIds(storage: Pick<BlobStorage, "get">, pathname: string, c
   const [failure, blob] = await storage.get(pathname)
   if (failure) throw failure
   if (!blob) return undefined
-  // An unreadable record may still own pending deletions. Fail closed so its
-  // images cannot be reused and then removed when a later retry reads it.
   const body = await blob.text()
   let data: unknown
   try { data = JSON.parse(body) }
@@ -126,17 +121,14 @@ export async function isConsoleAttachmentPendingCleanup(storage: Pick<BlobStorag
       for (const blob of result.blobs) {
         if (!blob.pathname.startsWith(`${cleanupPrefix}batch/`)) continue
         const ids = await cleanupIds(storage, blob.pathname, cleanupPrefix)
-        // A corrupt record may own the image, so it stays pending until the cleanup quarantines the record.
         if (ids && ("corrupt" in ids || ids.includes(id))) return true
       }
       if (!result.hasMore) break
-      // A Blob driver that returns the same cursor twice would loop forever.
       invariant(result.cursor && result.cursor !== cursor, "a Blob listing with more pages returns a new cursor")
       cursor = result.cursor
     } while (cursor)
     const [quarantineError, quarantine] = await storage.list({ prefix: quarantinePrefixes[index], limit: 1 })
     if (quarantineError) throw quarantineError
-    // Cleanup fails closed while a quarantined record exists.
     if (quarantine.blobs.length) throw viteHubErrorDiagnostics.VITE_HUB_CONSOLE_ATTACHMENT_CLEANUP_QUARANTINED()
   }
   return false

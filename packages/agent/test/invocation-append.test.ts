@@ -26,7 +26,6 @@ it.each(["memory", "sqlite"] as const)("appends concurrent live and terminal evi
     const pending = { name: "report.pending", type: "capability" as const, timestamp, attributes: { "report.uuid": "fixture-report" } }
     await Promise.all(Array.from({ length: 8 }, (_, index) => invocations[index % invocations.length]!.appendObservation("fixture", pending, { id: "pending:fixture-report" })))
     expect((await store.get("fixture"))?.observations).toHaveLength(1)
-    // The live journal can have allocated the same sequence before the external append.
     await store.update("fixture", { observation: { name: "journal.event", type: "run", timestamp, sequence: 1 }, timestamp }, "owner")
     await store.update("fixture", { status: "failed", timestamp }, "owner")
     await Promise.all(Array.from({ length: 8 }, (_, index) => invocations[index % invocations.length]!.appendObservation("fixture", { ...pending, name: "report.delivered" }, { id: `ack:${index}` })))
@@ -54,7 +53,6 @@ it.each(["metadata", "content"] as const)("applies %s policy to external observa
   const timestamp = "2026-01-01T00:00:00.000Z"
   await store.create({ id: "fixture", observations: [], status: "completed", createdAt: timestamp, updatedAt: timestamp, traceId: "fixture-trace" })
   const invocations = defineAgentInvocations({ content, store })
-  // JavaScript callers can carry extra fields on a private payload.
   const privatePayload = { visibility: "private" as const, value: "must-not-persist" }
   const saved = await invocations.appendObservation("fixture", {
     name: "report", type: "capability", timestamp,

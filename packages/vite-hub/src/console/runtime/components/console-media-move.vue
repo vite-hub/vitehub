@@ -11,20 +11,12 @@ import Icon from "./console-icon.vue";
 import ConsoleDialog from "./console-dialog.vue";
 import ConsoleInput from "./console-input.vue";
 
-/**
- * Chooses a destination folder, and a new name when one file or folder moves. The tree loads each level when it opens.
- * A folder cannot move into itself.
- */
 const props = defineProps<{
   client: ConsoleMediaClient;
-  /** The folder that holds what moves, opened and selected at first. */
   folder: string;
-  /** A folder that moves, which the tree leaves out with everything inside it. */
   moving?: string;
-  /** The current name when one file or folder moves. */
   name?: string;
   title: string;
-  /** Uses (warns) before the move, such as `Used in 2 documents. Their links will break.` */
   warning?: string;
 }>();
 
@@ -64,7 +56,6 @@ watch(open, async (value) => {
   error.value = undefined;
   busy.value = false;
   children.value = {};
-  // Open the path down to the current folder.
   const parts = props.folder.split("/").filter(Boolean);
   const trail = ["", ...parts.map((_part, index) => parts.slice(0, index + 1).join("/"))];
   expanded.value = new Set(trail);
@@ -103,7 +94,6 @@ function confirm(): void {
 }
 
 defineExpose({
-  /** Ends the busy state after a failed move, so the person can try another destination. */
   failed(message: string) {
     busy.value = false;
     error.value = message;

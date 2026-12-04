@@ -16,7 +16,6 @@ function copyContent(content: ConsoleSectionContent): ConsoleSectionContent {
   if (content.kind === "auth-management") return { kind: "auth-management" };
   if (content.kind === "webhooks") return { kind: "webhooks" }
   if (content.kind === "document-editor") {
-    // The build-time setup hints, such as a missing scheduled publish runner, stay; collections are read per request.
     const setup = parseConsoleDocumentSetup(content.setup)
     return setup ? { collections: [], kind: "document-editor", setup } : { collections: [], kind: "document-editor" }
   }

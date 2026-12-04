@@ -102,6 +102,8 @@ export interface GitHubPullRequestOperationsOptions {
   restrictCommentMentions?: boolean
   /** Host-owned prefix that correlates comment webhooks with this worker's activity. */
   commentPrefix?: string
+  /** Wrap the validated metadata PATCH at the point it is sent. */
+  sendMetadata?: (update: { title?: string; body?: string }, send: () => Promise<void>) => Promise<void>
   /** Host-owned checkout push, already bound to its source branch and expected-head lease. */
   push?: () => Promise<string>
   /** Host-owned report of dependency inputs that changed since the last install. */
@@ -154,7 +156,6 @@ export function reviewerLabeledSevere(body: unknown): boolean {
   return typeof body === "string" && /^[\s*_]*(?:<sub>\s*)*(?:!\[)?P[01]\b/i.test(body)
 }
 
-/** A declined reason that names its finding P0 or P1, as the outcome instructions ask ("P1: ..."). */
 const severeDeclineReason = /^[\s*_]*P[01]\b/i
 
 /**
@@ -203,10 +204,7 @@ function nonempty(value: string, name: string): string {
   return value
 }
 
-// Managed users add one underscore and an alphanumeric enterprise shortcode of 3-8 characters.
 const githubLoginPattern = /^(?=.{1,39}$)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?:_[A-Za-z0-9]{3,8})?$/
-// GitHub renders mentions in Markdown, blockquotes, and quoted text. Keep
-// URL paths, email-like text, and adjacent at-signs out of the token stream.
 const githubMentionPattern = /(^|[^A-Za-z0-9@])@([A-Za-z0-9][A-Za-z0-9_-]{0,38}\/ent:[A-Za-z0-9][A-Za-z0-9_-]*|\/ent:[A-Za-z0-9][A-Za-z0-9_-]*|[A-Za-z0-9][A-Za-z0-9_-]{0,38}(?:\/[A-Za-z0-9][A-Za-z0-9_-]*)?)(?=$|[^A-Za-z0-9_-])/g
 
 export function normalizeGitHubMentionAllowlist(logins: readonly string[] = []): string[] {
@@ -219,16 +217,11 @@ export function normalizeGitHubMentionAllowlist(logins: readonly string[] = []):
 }
 
 async function githubMentionTokens(body: string): Promise<string[]> {
-  // Parse CommonMark with HTML structure, without automatic closing of incomplete
-  // code spans. Only rendered text can notify; code examples must stay usable.
   const document = await parseMarkdown(body, {
     registerDefaultPlugins: false,
-    // GitHub autolinks URLs without a scheme, such as www.example.com.
     plugins: [linkify({ fuzzyLink: true, urlAuth: true }), html(), {
       name: "github-mention-comments",
       markdownItPlugins: [((md) => {
-        // Remove actual inline comments before Comark falls back to raw text.
-        // Escaped or entity-encoded delimiters remain visible text tokens.
         md.core.ruler.after("linkify", "github-mention-comments", (state: GitHubMentionState) => {
           for (const token of state.tokens) {
             if (!token.children) continue
@@ -236,8 +229,6 @@ async function githubMentionTokens(body: string): Promise<string[]> {
             for (let index = 0; index < token.children.length; index++) {
               const child = token.children[index]!
               if (child.type === "link_open" && child.info === "auto") child.attrSet("data-github-autolink", "true")
-              // Markdown-It ends fuzzy URLs at quotes, while GitHub keeps
-              // their adjacent path text inside the same non-notifying link.
               const label = token.children[index - 1]
               const suffix = token.children[index + 1]
               if (child.type === "link_close" && child.markup === "linkify" && label?.type === "text" && /^(?:https?:\/\/|www\.)/i.test(label.content) && suffix?.type === "text") {
@@ -254,10 +245,6 @@ async function githubMentionTokens(body: string): Promise<string[]> {
   const mentions: string[] = []
   function collectMentions(node: MarkdownNode): void {
     if (typeof node === "string") {
-      // The Markdown parser bounds automatic URL links. Remove email text
-      // using GFM local-part and domain characters only. Consume the complete
-      // domain before checking its final character so an invalid suffix cannot
-      // backtrack into a shorter valid email and hide a live mention.
       const text = node
         .replace(/[A-Za-z0-9._+-]+@[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+/g, email => /[A-Za-z0-9]$/.test(email) ? " " : email)
       for (const match of text.matchAll(githubMentionPattern)) mentions.push(match[2]!.toLowerCase())
@@ -265,8 +252,6 @@ async function githubMentionTokens(body: string): Promise<string[]> {
     }
     const [tag, attributes, ...children] = node
     if (tag === "code" || tag === "pre" || tag === null) return
-    // GitHub linkifies scheme URLs and www. URLs, including quote characters
-    // and entities in their paths. Fuzzy bare domains remain ordinary text.
     if (tag === "a" && children.length === 1) {
       const label = String(children[0])
       if (attributes["data-github-autolink"] === "true" && /^(?:[A-Za-z][A-Za-z0-9+.-]*:|www\.)/i.test(label)) return
@@ -374,14 +359,12 @@ export function createGitHubPullRequestOperations(
   }
 
   async function requestAutoMerge(): Promise<GitHubAutoMergeResult> {
-    // Check before resolving credentials or reading remote state.
     if (options.autoMerge !== true) return { status: "blocked", reason: "disabled" }
     const current = await snapshot()
     const pullRequest = current.pullRequest
     if (pullRequest.isDraft) return { status: "blocked", reason: "draft" }
     if (!current.autoMergeAllowed) return { status: "blocked", reason: "repository-disabled" }
     const { provider, repo } = await forge()
-    // Active rulesets, including organization rulesets, and classic branch protection.
     const rules = await forgeBranchRules(provider, repo, pullRequest.baseRefName, { signal })
     const details = githubBranchRuleDetails(rules)
     if (!rules.requiredChecks.length && !details.requiredWorkflows) return { status: "blocked", reason: "required-checks-missing" }
@@ -400,8 +383,6 @@ export function createGitHubPullRequestOperations(
       ["REBASE", "rebase", current.rebaseMergeAllowed],
     ] as const).find(([, ruleMethod, enabled]) => enabled && (!details.mergeMethods || details.mergeMethods.includes(ruleMethod)))?.[0]
     if (!method) return { status: "blocked", reason: "merge-method-unavailable" }
-    // Recheck admission after the paginated eligibility reads. GitHub compares the
-    // expected head atomically with enabling auto-merge, including concurrent pushes.
     const finalState = await snapshot()
     if (finalState.pullRequest.headRefOid !== pullRequest.headRefOid
       || finalState.pullRequest.baseRefName !== pullRequest.baseRefName) {
@@ -411,8 +392,6 @@ export function createGitHubPullRequestOperations(
     if (finalState.pullRequest.reviewDecision === "CHANGES_REQUESTED"
       || finalState.pullRequest.latestOpinionatedReviews.nodes.some(review => review.state === "CHANGES_REQUESTED" && review.author?.__typename !== "Bot")) return { status: "blocked", reason: "changes-requested" }
     if (!await preservesChildren(finalState)) return { status: "blocked", reason: "stacked-branch-cleanup" }
-    // forges `threads.merge()` cannot enable native auto-merge: GitHub offers it only through GraphQL
-    // (https://github.com/danielroe/forges/issues/298).
     const result = v.parse(v.object({ enablePullRequestAutoMerge: v.object({ pullRequest: v.object({ id: v.string(), state: v.string(), headRefOid: v.string(), autoMergeRequest: v.nullable(v.object({ enabledAt: v.string() })) }) }) }), await graphQL(`mutation EnablePullRequestAutoMerge($id:ID!,$method:PullRequestMergeMethod!,$head:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$id,mergeMethod:$method,expectedHeadOid:$head}){pullRequest{id state headRefOid autoMergeRequest{enabledAt}}}}`, { id: pullRequest.id, method, head: pullRequest.headRefOid }))
     const confirmed = result.enablePullRequestAutoMerge.pullRequest
     if (confirmed.id !== pullRequest.id || confirmed.headRefOid !== pullRequest.headRefOid) throw presetsErrorDiagnostics.PRESETS_AUTO_MERGE_HEAD_UNCONFIRMED()
@@ -425,10 +404,6 @@ export function createGitHubPullRequestOperations(
     if (!options.expectedBaseOid) throw presetsErrorDiagnostics.PRESETS_OPERATION_BASE_MISSING()
     const { pullRequest } = await snapshot()
     if (pullRequest.baseRefOid === options.expectedBaseOid) return options.expectedBaseOid
-    // A busy default branch moves every few minutes. CI evidence for the assigned commit stays valid while the
-    // base branch still contains it. Compare with the branch, not the PR's `baseRefOid`: GitHub stops moving that
-    // on a conflicted PR, while a conflict repair is assigned the live branch tip. A recorded base can be
-    // many commits behind, and an exact match would refuse every repair pass.
     const { provider } = await forge()
     const comparison = (await provider.request<unknown>("GET", `/repos/${repository}/compare/${options.expectedBaseOid}...${pullRequest.baseRefName}`, { query: { per_page: 1 }, signal })).data
     if (isRecord(comparison) && (comparison.status === "ahead" || comparison.status === "identical") && comparison.behind_by === 0) return options.expectedBaseOid
@@ -462,7 +437,6 @@ export function createGitHubPullRequestOperations(
       const { provider, repo } = await forge()
       const [checks, runsResponse] = await Promise.all([
         provider.checks.list(repo, base, { signal }),
-        // forges `ci.runs()` cannot filter by commit (https://github.com/danielroe/forges/issues/302).
         provider.request<unknown>("GET", `/repos/${repository}/actions/runs`, { query: { head_sha: base, per_page: 100 }, signal }),
       ])
       if (checks.warnings?.length) throw presetsErrorDiagnostics.PRESETS_CHECKS_READ_INCOMPLETE({ warnings: checks.warnings.map(warning => warning.message).join("; ") })
@@ -521,7 +495,6 @@ export function createGitHubPullRequestOperations(
       if (await hasGitHubMention(message)) throw presetsErrorDiagnostics.PRESETS_MENTION_BODY_MENTION()
       await snapshot()
       const { provider, pullRequest } = await forge()
-      // Keep block Markdown at the start of the validated body on its own line.
       await provider.threads.createComment(pullRequest, `${options.commentPrefix ?? ""}@${targetLogin}\n\n${message}`, { signal })
     },
     async resolveThread(id, answer) {
@@ -529,11 +502,7 @@ export function createGitHubPullRequestOperations(
       const outcome = answer?.outcome
       if (outcome !== undefined && !isReviewThreadOutcome(outcome)) throw presetsErrorDiagnostics.PRESETS_REVIEW_OUTCOME_INVALID()
       const reason = answer?.reason?.trim()
-      // A finding closed without a code change needs its reason on the thread: it is the record the
-      // author and the reviewer read, and the outcome marker is what review metrics count.
       if (outcome !== undefined && outcome !== "fixed" && !reason) throw presetsErrorDiagnostics.PRESETS_REVIEW_REASON_REQUIRED({ outcome })
-      // A worker must not decline a P0 or P1 finding, for example because the review push budget is spent:
-      // the PR would merge with the bug.
       if (outcome === "declined" && severeDeclineReason.test(reason ?? "")) throw presetsErrorDiagnostics.PRESETS_REVIEW_SEVERE_DECLINED()
       const body = outcome === undefined ? undefined : `${options.commentPrefix ?? ""}<!-- vitehub-babysitter-outcome:${outcome} -->\n**${reviewThreadOutcomes[outcome]}.**${reason ? ` ${reason}` : ""}`
       if (body !== undefined && options.restrictCommentMentions && await hasGitHubMention(body)) throw presetsErrorDiagnostics.PRESETS_REVIEW_MENTION_FORBIDDEN()
@@ -548,16 +517,12 @@ export function createGitHubPullRequestOperations(
       if (found.resolved && body === undefined) return { held: false }
       const thread = body === undefined ? undefined : await threadComments(id)
       const answered = body === undefined || thread!.comments.some(comment => comment.author?.login === thread!.viewer && comment.body === body)
-      // A worker may class a reviewer's P0 or P1 lower, but that call needs a person: a wrong relabel lets a
-      // security bug merge. A person's reply releases it.
       const [opening, ...replies] = thread?.comments ?? []
       const held = outcome === "declined" && reviewerLabeledSevere(opening?.body)
         && !replies.some(comment => comment.author && comment.author.login !== thread!.viewer && comment.author.__typename !== "Bot")
       const first = found.comments[0]
       if (!answered && !first) throw presetsErrorDiagnostics.PRESETS_REVIEW_COMMENT_MISSING()
       if (found.resolved && answered) return { held: false }
-      // The thread lookup may race a push or closure. Its ownership is not evidence
-      // that this pass still owns the current PR head.
       await snapshot()
       const { provider: writer, pullRequest } = await forge()
       if (!answered && first && body !== undefined) {
@@ -583,7 +548,9 @@ export function createGitHubPullRequestOperations(
         if (rechecked.pullRequest.body !== current.pullRequest.body) throw presetsErrorDiagnostics.PRESETS_PULL_REQUEST_BODY_CHANGED()
       }
       const { provider, pullRequest } = await forge()
-      await provider.threads.update(pullRequest, update, { signal })
+      const send = async () => { await provider.threads.update(pullRequest, update, { signal }) }
+      if (options.sendMetadata) await options.sendMetadata(update, send)
+      else await send()
     },
     async checkDependencies() {
       return await options.checkDependencies?.() ?? { current: true, changedInputs: [], reason: "This worker has no host dependency install." }

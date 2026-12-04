@@ -302,7 +302,6 @@ describe("HTML-only blocks", () => {
     const source = `${diff}\n:::example\n\`\`\`\`md\n${diff}\`\`\`\`\n:::\n\n${quiz}\n${quiz.replace("callback", "next-callback")}\nRun :suggestion[npm]{to="pnpm" mark="pen"} and :suggestion[yarn]{to="pnpm" mark="pen"}.\n`
     const htmlOf = (nodes: ComarkNode[]): string => nodes.map(node => typeof node === "string" ? "" : node[0] === "comark-html" ? String(node[1].html) : htmlOf(node.slice(2) as ComarkNode[])).join("")
 
-    // Reusing the parser, also concurrently, must give each page its own complete assets.
     for (const { nodes } of await Promise.all([parse(source), parse(source)])) {
       const html = htmlOf(nodes)
       for (const asset of ["diff", "quiz", "comments", "comments-font"]) {
