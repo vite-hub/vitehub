@@ -21,7 +21,7 @@ export interface QueueListResult {
    * on this host, but not a move to another host or a new container. `shared` jobs are in Postgres, and every
    * instance of the app runs them.
    */
-  storage?: { base: string, deadLimit: number, durability: LocalQueueStatus["durability"] }
+  storage?: { base: string, deadLimit?: number, durability: LocalQueueStatus["durability"] }
   /** `dead`, `pending`, and `running` are job counts of the local and postgres providers. Hosted providers do not report a backlog. */
   queues: Array<{ dead?: number, name: string, pending?: number, running?: number }>
   /** The postgres provider only: whether this server process runs jobs. `QUEUE_WORKERS=false` sets it to `false`. */
@@ -102,7 +102,7 @@ export async function listQueues(): Promise<QueueListResult> {
         provider: config.driver,
         ...(config.driver === "local" && config.rules && config.rules !== "local" ? { rules: config.rules } : {}),
         queues: names.map(name => ({ name, ...empty, ...status.queues[name] })),
-        storage: { base: status.base, deadLimit: status.deadLimit, durability: status.durability },
+        storage: { base: status.base, ...(status.deadLimit === undefined ? {} : { deadLimit: status.deadLimit }), durability: status.durability },
         ...(workers === undefined ? {} : { workers }),
       }
     }
