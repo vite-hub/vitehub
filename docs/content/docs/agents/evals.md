@@ -22,7 +22,7 @@ Do not score Evals on the [AI emulator](/docs/agents/no-ai-key). It returns the 
 Install the Eval runner:
 
 ```bash [Terminal]
-pnpm add -D evalite vitest
+pnpm add -D evalite@1.0.0-beta.16 vitest@5.1.0
 ```
 
 Create the Eval next to its Agent:
@@ -243,10 +243,13 @@ codex-eval/
           SKILL.md
 ```
 
-Install ViteHub, the Eval runner, and the MCP client:
+Install ViteHub and its optional Agent, Gateways, and Workspace packages at
+matching versions. Use Node.js 24.15 or newer and a compatible Evalite release;
+Evalite 0.x does not provide the setup entry used by the runner.
 
 ```bash [Terminal]
-pnpm add -D vite-hub evalite vitest @ai-sdk/mcp
+pnpm add -D vite-hub @vite-hub/agent @vite-hub/gateways @vite-hub/workspace \
+  evalite@1.0.0-beta.16 vitest@5.1.0 @ai-sdk/mcp@2.0.103
 ```
 
 Define the Agent next to the Eval:
