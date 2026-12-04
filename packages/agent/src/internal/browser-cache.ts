@@ -9,7 +9,6 @@ export async function assertTrustedBrowserCache(root: string, options: { content
   const reject = (path: string): never => {
     throw agentDiagnostics.AGENT_BROWSER_CACHE_UNTRUSTED({ path })
   }
-  // A root-owned sticky directory such as /tmp cannot replace our owned child.
   for (let path = dirname(root);; path = dirname(path)) {
     const info = await lstat(path)
     if (!info.isDirectory() || (info.uid !== uid && info.uid !== 0)
@@ -20,7 +19,6 @@ export async function assertTrustedBrowserCache(root: string, options: { content
     const info = await lstat(path)
     if (info.uid !== uid) reject(path)
     if (info.isSymbolicLink()) {
-      // npm's command shims are links. Only allow targets in this validated tree.
       const target = relative(root, await realpath(path))
       if (path === root || target === ".." || target.startsWith("../") || isAbsolute(target)) reject(path)
       return
@@ -30,7 +28,6 @@ export async function assertTrustedBrowserCache(root: string, options: { content
       for (const entry of await readdir(path)) await visit(join(path, entry))
     }
   }
-  // Atomically reserve a missing name before treating its contents as trusted.
   try {
     await mkdir(root, { mode: 0o700 })
   }

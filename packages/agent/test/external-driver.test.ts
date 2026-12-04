@@ -49,7 +49,6 @@ describe("external Agent Driver", () => {
   })
 
   it("rejects a Workflow runtime", () => {
-    // SAFETY: The type allows only `runtime: false`; this fixture checks the runtime validation for JavaScript callers.
     expect(() => defineAgent({ driver: "external", runtime: { kind: "workflow" } as never })).toThrow(expect.objectContaining({ code: "AGENT_EXTERNAL_DRIVER_RUNTIME" }))
   })
 })

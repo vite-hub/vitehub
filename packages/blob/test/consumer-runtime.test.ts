@@ -139,7 +139,6 @@ describe("hosted Blob consumer runtime", () => {
         expect(consumerManifest.dependencies).not.toHaveProperty("files-sdk")
         expect(consumerManifest.dependencies).not.toHaveProperty("@vercel/blob")
         for (const name of awsRuntimePackages) expect(consumerManifest.dependencies).not.toHaveProperty(name)
-        // A test value only. The fixture reads it from env, so the build output has the mask, and the probe reads it at runtime.
         const previousToken = process.env.BLOB_READ_WRITE_TOKEN
         process.env.BLOB_READ_WRITE_TOKEN = "vercel_blob_rw_test"
         try {

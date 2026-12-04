@@ -67,7 +67,6 @@ interface ContentDocumentRecord {
   nodes?: unknown[]
   path: string
   revision: string
-  /** The source locale version on the same revision, in a collection with locales. */
   source?: { digest: string, path: string }
   updatedAt: string | null
 }
@@ -110,20 +109,14 @@ interface ContentReadOptions {
   ref?: ContentRef
 }
 
-/**
- * The parts of a Content collection or singleton that the Capability calls. `@vite-hub/content` collections satisfy
- * it. A singleton takes its own `id` first like a collection, so every call passes an id.
- */
 interface ContentCollectionHandle {
   fields: readonly string[]
   format: "json" | "markdown" | "yaml"
   get: (id: string, options?: ContentReadOptions) => Promise<ContentDocumentRecord | null>
-  /** The document id of a singleton. */
   id?: string
   kind: "documents" | "singleton"
   label: string
   list: (options?: Record<string, unknown>) => Promise<ContentListPage>
-  /** Locales of a translated collection, source locale first. */
   locales?: readonly string[]
   name: string
   path: string
@@ -151,7 +144,6 @@ interface ContentScheduleRecord {
   status: string
 }
 
-/** The Content runtime exported from `server/content.ts`, as the `content` primitive. */
 interface ContentPrimitive {
   can: (context: { action: ContentAction, actor?: AgentInvoker, collection: string, id?: string, user: ContentCapabilityUser | null }) => Promise<boolean>
   collections: () => ContentCollectionHandle[]
@@ -164,7 +156,6 @@ interface ContentPrimitive {
   unschedule: (id: string, options?: { metadata?: Record<string, unknown> }) => Promise<void>
 }
 
-/** The `auth` primitive from `@vite-hub/auth/agent`, present when Auth is configured. */
 interface AuthPrimitive {
   user: (invoker: AgentInvoker | undefined) => Promise<ContentCapabilityUser | null>
 }
@@ -264,12 +255,10 @@ function collectionSchema(names: readonly string[]): JsonSchema {
   return { description: "Content collection or singleton name.", enum: [...names], type: "string" }
 }
 
-/** Every locale of the collections that have locales. */
 function localesOf(collections: readonly ContentCollectionHandle[]): string[] {
   return [...new Set(collections.flatMap(collection => collection.locales ?? []))]
 }
 
-/** The `locale` input of collections with locales, null for the source locale. Absent when no collection has locales. */
 function localeProperty(collections: readonly ContentCollectionHandle[], description: string, sourceOnly = false): Record<string, JsonSchema> {
   const locales = sourceOnly
     ? [...new Set(collections.flatMap(collection => collection.locales?.slice(0, 1) ?? []))]
@@ -278,7 +267,6 @@ function localeProperty(collections: readonly ContentCollectionHandle[], descrip
   return { locale: { anyOf: [{ enum: locales, type: "string" }, { type: "null" }], description } }
 }
 
-/** The `sourceDigest` input of a translation save. Absent when no collection has locales. */
 function sourceDigestProperty(collections: readonly ContentCollectionHandle[]): Record<string, JsonSchema> {
   if (!localesOf(collections).length) return {}
   return {
@@ -298,7 +286,6 @@ function idSchema(singletons: boolean, suffix = ""): JsonSchema {
   }
 }
 
-/** Field schema for save input. One collection uses its schema; several are offered as titled alternatives. */
 function dataSchema(collections: readonly ContentCollectionHandle[]): JsonSchema {
   const description = "Fields of the document, validated by the collection's field schema. Send every field, not only changed ones."
   if (collections.length === 1) return { ...collections[0]!.schema, description }
@@ -308,7 +295,6 @@ function dataSchema(collections: readonly ContentCollectionHandle[]): JsonSchema
   }
 }
 
-/** Entries of `content_publish` and `content_schedule`: reviewed drafts, pinned by digest. */
 function nullableIdSchema(allowNull: boolean): JsonSchema {
   const schema = idSchema(allowNull)
   return allowNull ? { anyOf: [schema, { type: "null" }], description: schema.description } : schema
@@ -365,18 +351,15 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message.replace(/^\[vitehub\]\s*/, "") : String(error)
 }
 
-/** A tool input the model can correct, returned as a `CONTENT_INVALID` result like a field issue. */
 function invalidInput(path: string, message: string) {
   return { error: { code: "CONTENT_INVALID", issues: [{ message, path: [path] }], message }, ok: false as const }
 }
 
-/** The documents of a `CONTENT_INVALID` from `publish()` or `schedule()`, each with its field issues. */
 function invalidDocuments(details: Record<string, unknown>): unknown[] {
   if (Array.isArray(details.documents)) return details.documents
   return details.collection === undefined ? [] : [{ collection: details.collection, id: details.id, issues: details.issues, path: details.path }]
 }
 
-/** The person or room that holds the edit lease, from the details of `CONTENT_LEASE_HELD`. */
 function leaseHolder(details: Record<string, unknown>) {
   const holder = isRuntimeRecord(details.holder) ? details.holder : {}
   const user = isRuntimeRecord(holder.user) ? holder.user : {}
@@ -397,10 +380,6 @@ const hints = {
   savedWithIssues: "The draft is saved, but it cannot be published or scheduled until these issues are fixed. Save again with valid fields and ifDigest set to document.digest.",
 }
 
-/**
- * Validation issues, digest conflicts, held leases, changed drafts, and missing documents are results the model can act
- * on. Other errors stay errors.
- */
 function recoverable(error: unknown, operation: "get" | "publish" | "save" | "schedule") {
   const code = errorCode(error)
   const details = errorDetails(error)
@@ -442,7 +421,6 @@ function isAuthPrimitive(value: unknown): value is AuthPrimitive {
   return isRuntimeRecord(value) && value.user instanceof Function
 }
 
-/** The Auth user behind the Invoker, read through the `auth` primitive when Auth is configured. */
 async function authUser(context: AgentCapabilityContext): Promise<ContentCapabilityUser | null> {
   const auth = primitiveHandle(context, "auth")
   if (!context.invoker || !isAuthPrimitive(auth)) return null
@@ -450,13 +428,11 @@ async function authUser(context: AgentCapabilityContext): Promise<ContentCapabil
   return isRuntimeRecord(user) ? user : null
 }
 
-/** Every document status of a collection in one locale, or the one status of a singleton. */
 async function statusesOf(collection: ContentCollectionHandle, id?: string, locale?: string): Promise<ContentStatusRecord[]> {
   const result = locale === undefined ? await collection.status(id) : id === undefined ? await collection.status({ locale }) : await collection.status(id, { locale })
   return Array.isArray(result) ? result : result ? [result] : []
 }
 
-/** A schedule as the tools show it. `expect` becomes `documents`, as in the `content_schedule` input. */
 function scheduleView(schedule: ContentScheduleRecord) {
   return {
     at: schedule.at,
@@ -492,7 +468,6 @@ function contentTools(
   const names = scoped.map(collection => collection.name)
   const allSingletons = scoped.every(collection => collection.kind === "singleton")
 
-  // Resolve the Invoker's Auth user once per Invocation.
   let user: Promise<ContentCapabilityUser | null> | undefined
   const contentUser = () => user ??= (async () => {
     const resolved = options.user ? await options.user(context.invoker) : await authUser(context)
@@ -508,7 +483,6 @@ function contentTools(
   const authorize = async (action: ContentAction, collection: string, id?: string) => {
     if (!await can(action, collection, id)) throw denied(action, collection, id)
   }
-  /** The ids the user may read. Lists, counts, and schedules never show a document that `authorize` hides. */
   const readableIds = async (collection: string, ids: Iterable<string>): Promise<Set<string>> => {
     const list = [...new Set(ids)]
     const allowed = await Promise.all(list.map(id => can("read-draft", collection, id)))
@@ -520,7 +494,6 @@ function contentTools(
     if (!found) throw agentDiagnostics.AGENT_R1012({ message: `[vitehub] Unknown Content collection ${JSON.stringify(name)}. Use one of ${JSON.stringify(names)}.` })
     return found
   }
-  /** The document id of an input: required for a collection, optional for a singleton. Undefined when it is missing or wrong. */
   const documentId = (target: ContentCollectionHandle, id: unknown): string | undefined => {
     if (id === null) id = undefined
     if (target.kind === "singleton") return id === undefined || id === target.id ? target.id : undefined
@@ -529,7 +502,6 @@ function contentTools(
   const idProblem = (target: ContentCollectionHandle, path = "id") => target.kind === "singleton"
     ? invalidInput(path, `${target.name} is a singleton with the id ${JSON.stringify(target.id)}. Omit id.`)
     : invalidInput(path, `${target.name} is a collection. Pass the document id.`)
-  /** The `locale` option of an input: none for null or a missing locale, else one of the collection's locales. */
   const localeOption = (target: ContentCollectionHandle, locale: unknown, path = "locale"): { locale?: string } | ReturnType<typeof invalidInput> => {
     if (locale === undefined || locale === null) return {}
     if (!target.locales?.length) return invalidInput(path, `${target.name} has no locales. Omit locale.`)
@@ -537,7 +509,6 @@ function contentTools(
     return { locale }
   }
   const isProblem = (value: object): value is ReturnType<typeof invalidInput> => "ok" in value
-  /** Pinned entries of `content_publish` and `content_schedule`, with the id of each singleton filled in. */
   const pinned = (documents: unknown, sourceOnly = false): ScheduledDocument[] | ReturnType<typeof invalidInput> => {
     if (!Array.isArray(documents) || !documents.length) return invalidInput("documents", "List at least one document with its reviewed draft digest.")
     const expected: ScheduledDocument[] = []
@@ -558,10 +529,6 @@ function contentTools(
     }
     return expected
   }
-  /**
-   * Who made a change: the Agent and its Invoker, and as `author` the user that `authorize` checked, with the fields that
-   * the Console records for its own saves. Without a user there is no `author`.
-   */
   const authorMetadata = async () => {
     const user = await contentUser()
     const author = Object.fromEntries(["id", "name", "email"].flatMap((key) => {
@@ -576,10 +543,7 @@ function contentTools(
       ...(Object.keys(author).length ? { author } : {}),
     }
   }
-  /** The schedule with this id, or undefined when it already ran or was cancelled. */
   const findSchedule = async (id: unknown) => String(id) === id ? (await runtime.schedules()).find(schedule => schedule.id === id) : undefined
-  // Check access before the policy so a denied call fails at once instead of waiting for an approval.
-  // The tools check again when they run, because an approved call executes later.
   const permitted = async (tool: WriteTool, input: unknown): Promise<boolean> => {
     const value = isRuntimeRecord(input) ? input : {}
     if (tool === "save") {
@@ -591,7 +555,6 @@ function contentTools(
     for (const entry of entries) {
       const document = isRuntimeRecord(entry) ? entry : {}
       const target = findCollection(document.collection)
-      // A schedule may publish documents outside this Capability's collections. The Agent may not cancel it.
       if (!target) {
         if (tool === "unschedule") return false
         continue
@@ -640,7 +603,6 @@ function contentTools(
         const locale = localeOption(target, input?.locale)
         if (isProblem(locale)) return locale
         await authorize("read-draft", target.name)
-        // A locale lists its translations and, for documents without one, the source locale version.
         const statuses = [...await statusesOf(target), ...locale.locale ? await statusesOf(target, undefined, locale.locale) : []]
         const readable = await readableIds(target.name, statuses.map(status => status.id))
         const filter = isRuntimeRecord(input.filter) ? { ...input.filter } : {}
@@ -657,7 +619,6 @@ function contentTools(
           limit: input.limit ?? 20,
           signal: execution?.abortSignal ?? context.abortSignal,
         })
-        // Ids match case-insensitively, so keep only the exact readable ones.
         return { items: page.items.filter(item => readable.has(item.id)), nextCursor: page.nextCursor, ref, total: page.total }
       },
       icon: "i-lucide-files",
@@ -709,7 +670,6 @@ function contentTools(
         }
         catch (error) {
           const result = recoverable(error, "get")
-          // A stored file that no longer validates is returned as text, with the digest to save the repair over.
           const raw = result.error.code === "CONTENT_INVALID" ? await target.raw(id, { ref, ...locale }) : null
           return raw ? { ...result, error: { ...result.error, digest: raw.digest, text: raw.text } } : result
         }
@@ -805,7 +765,6 @@ function contentTools(
           ...(target && input.id !== undefined ? { id: documentId(target, input.id) } : {}),
           ...(input?.status ? { status: input.status } : {}),
         })
-        // Show a schedule only when the user may read every document it publishes.
         const readable = new Map<string, Set<string>>()
         for (const name of names) {
           const ids = schedules.flatMap(schedule => schedule.expect.filter(document => document.collection === name).map(document => document.id))
@@ -851,9 +810,6 @@ function contentTools(
             return invalidInput("sourceDigest", "sourceDigest must be source.digest from content_get_document, such as sha256-<64 hex characters>. It is not the document digest.")
           }
         }
-        // The strict-provider schema uses `null` to represent an omitted body for
-        // data collections. Normalize it to an empty Markdown body as well so a
-        // schema-valid nullable value never trips this guard for Markdown.
         if (target.format === "markdown" && input.body === null) input.body = ""
         if (target.format === "markdown" && String(input.body) !== input.body) {
           return invalidInput("body", `${target.name} stores Markdown. Send the full body, or an empty string for none.`)
@@ -971,7 +927,6 @@ function contentTools(
         const schedule = await findSchedule(input?.schedule)
         const gone = { error: { code: "CONTENT_NOT_FOUND", message: `No schedule ${JSON.stringify(input?.schedule)}. It already ran or was cancelled.` }, ok: false as const }
         if (!schedule) return gone
-        // Cancelling decides what gets published, so it needs publish access to every document of the schedule.
         for (const document of schedule.expect) {
           if (!findCollection(document.collection)) throw denied("publish", document.collection, document.id)
           await authorize("publish", document.collection, document.id)

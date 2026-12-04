@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 
 const dist = fileURLToPath(new URL("../dist/", import.meta.url));
 
-// Nitro transforms server chunks with an es2019 target, which rejects top-level await.
 function topLevelAwaits(code: string): string[] {
   const found: string[] = [];
   const visit = (node: unknown): void => {

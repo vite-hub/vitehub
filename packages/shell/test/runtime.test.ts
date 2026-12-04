@@ -674,7 +674,6 @@ describe("@vite-hub/shell just-bash runtime", () => {
 
     await session.startProcess("one")
     await session.startProcess("two")
-    // SAFETY: dispose rejects with AggregateError when multiple process stops fail.
     const failure = await session.dispose().catch(error => error) as AggregateError
 
     expect(failure).toBeInstanceOf(AggregateError)

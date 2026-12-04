@@ -21,7 +21,6 @@ async function fixture() {
 }
 
 async function invoke(root: string, content: string) {
-  // Each invocation starts without the previous process's Workspace Store cache.
   const { stdout } = await promisify(execFile)(process.execPath, [
     "--experimental-transform-types",
     fileURLToPath(new URL("./fixtures/browser-skill-restart.mjs", import.meta.url)), root, content,

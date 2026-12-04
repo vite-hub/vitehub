@@ -10,11 +10,6 @@ import ConsolePageHeader from "./console-page-header.vue";
 
 import type { ConsoleMediaAccess, ConsoleMediaClient, ConsoleMediaFile } from "../client/media-library";
 
-/**
- * The Media page of a document editor section: the files of the served Blob Store with folders, uploads, bulk moves and
- * deletes, and a detail panel for alt text, the focal point, and crops. The folder, the open file, the search, and the
- * type filter live in the URL, so a link opens the same view.
- */
 const props = defineProps<{
   client: ConsoleMediaClient;
   label: string;
@@ -45,14 +40,12 @@ const folder = computed({
 
 watch(folder, value => rememberConsoleMediaFolder(props.section, value), { immediate: true });
 
-// The folders above the open one, as links: Media, then each parent folder.
 const trail = computed(() => consoleFolderTrail(folder.value).slice(0, -1).map(path => ({
   label: path ? consoleFolderName(path) : props.label,
   to: { query: path ? { folder: path } : {} },
 })));
 const actions = ref<HTMLElement | null>(null);
 
-// `?file=` opens the details of one file, also after a reload.
 watch(file, async (pathname) => {
   if (!pathname) {
     active.value = undefined;

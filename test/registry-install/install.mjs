@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -9,6 +9,7 @@ import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { packedWorkspacePackages } from "../../packages/internal/test-utils/published-types.ts";
 
 const run = promisify(execFile);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -23,9 +24,11 @@ const versions = {
   tailwind: "^4.1.0",
   typescript: "^6.0.0",
   nuxt: "npm:nuxt-nightly@5.0.0-2611222336-0ed8910",
-  nuxtUI: "^4.13.0",
+  nuxtUI: "4.13.0",
+  vueVirtual: "3.13.52",
 };
 
+execFileSync(process.execPath, [join(root, "packages/ui/registry/build.ts")], { stdio: "inherit" });
 const index = JSON.parse(readFileSync(join(published, "registry.json"), "utf8"));
 const publishedOnly = process.env.REGISTRY_PUBLISHED === "1";
 const stableOnly = process.env.REGISTRY_PUBLISHED === "stable";
@@ -127,6 +130,9 @@ const nuxtFiles = (modules = []) => ({
       tailwindcss: versions.tailwind,
     },
     devDependencies: { typescript: versions.typescript },
+    ...(modules.includes("@nuxt/ui") ? {
+      overrides: { "@nuxt/ui": { "@tanstack/vue-virtual": versions.vueVirtual } },
+    } : {}),
   }, null, 2),
   "nuxt.config.ts": modules.includes("@nuxt/ui")
     ? `export default defineNuxtConfig({
@@ -211,13 +217,13 @@ async function exec(command, args, cwd, env = {}) {
 }
 
 async function packPreviewPackages(directory) {
-  const packages = { ui: "diffs", comments: "client" };
+  const packages = await packedWorkspacePackages(root, ["ui", "comments"]);
   const tarballs = new Map();
-  for (const [part, entry] of Object.entries(packages)) {
-    const name = `@vite-hub/${part}`;
+  for (const part of packages) {
+    const name = part === "vite-hub" ? part : `@vite-hub/${part}`;
     const source = join(root, "packages", part);
     const destination = join(directory, part);
-    assert.ok(existsSync(join(source, `dist/${entry}.js`)), `build ${name} first: the items install it from this checkout`);
+    assert.ok(existsSync(join(source, "dist")), `build ${name} first: the items install it from this checkout`);
     await mkdir(destination, { recursive: true });
     await exec("pnpm", ["pack", "--pack-destination", destination], source);
     const file = readdirSync(destination).find((entry) => entry.endsWith(".tgz"));
@@ -485,6 +491,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
   let registry;
   let base;
   let browser;
+  let tarballs = new Map();
   const keep = Boolean(process.env.REGISTRY_INSTALL_DIR);
 
   before(async () => {
@@ -494,7 +501,8 @@ describe("@vitehub registry install", { concurrency: false }, () => {
     else {
       const pack = join(base, "pack");
       await rm(pack, { force: true, recursive: true });
-      registry = await serveRegistry(await packPreviewPackages(pack));
+      tarballs = await packPreviewPackages(pack);
+      registry = await serveRegistry(tarballs);
       browser = await chromium.launch();
     }
   });
@@ -510,12 +518,22 @@ describe("@vitehub registry install", { concurrency: false }, () => {
     if (!app) throw new Error(`REGISTRY_APPS names an unknown app: ${name}`);
 
     it(npmOnly ? `${name}: builds the ${stableOnly ? "stable registry" : "code"} examples against published npm packages` : `${name}: installs every item, builds, and renders every example`, { timeout: 15 * 60_000 }, async () => {
-      const url = `http://127.0.0.1:${registry.address().port}/r/{name}.json`;
+      const origin = `http://127.0.0.1:${registry.address().port}`;
+      const url = `${origin}/r/{name}.json`;
       const cwd = join(base, name);
       await rm(cwd, { force: true, recursive: true });
       for (const [path, content] of Object.entries(app.files(url))) {
         await mkdir(dirname(join(cwd, path)), { recursive: true });
         await writeFile(join(cwd, path), content);
+      }
+      if (tarballs.size > 0) {
+        const path = join(cwd, "package.json");
+        const manifest = JSON.parse(await readFile(path, "utf8"));
+        manifest.overrides = {
+          ...manifest.overrides,
+          ...Object.fromEntries([...tarballs].map(([name, pack]) => [name, `${origin}${pack.url}`])),
+        };
+        await writeFile(path, JSON.stringify(manifest, null, 2));
       }
       await exec("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error"], cwd);
       for (const args of app.init(url)) await exec("npx", ["--yes", shadcn, ...args], cwd);

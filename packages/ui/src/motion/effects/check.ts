@@ -9,13 +9,10 @@ import type { IconShape } from "./icon-shape.ts";
 
 interface Check {
   element: HTMLElement;
-  /** How much of the mark is drawn, from 0 to 1. */
   drawn: Spring;
   icon: IconShape | undefined;
   lengths: number[];
-  /** The element whose opacity follows the spring: the mark under reduced motion, or the copy that draws out. */
   fade: HTMLElement | SVGElement | undefined;
-  /** The part of the checkbox that holds the mark, such as Nuxt UI's indicator, kept to draw it out once it is gone. */
   indicator: Element | undefined;
   ghost: Element | undefined;
   reduced: boolean;
@@ -31,15 +28,12 @@ function styleable(node: Element | undefined): HTMLElement | SVGElement | undefi
   return node instanceof HTMLElement || node instanceof SVGElement ? node : undefined;
 }
 
-/** The child of `element` that holds `node`. */
 function childOf(element: HTMLElement, node: Element): Element {
   let child = node;
   while (child.parentElement && child.parentElement !== element) child = child.parentElement;
   return child;
 }
 
-// Nuxt UI removes its indicator with the check, a moment after the state changes. A copy of it takes its place while
-// the check draws out, then goes.
 function keepGhost(check: Check): void {
   const { indicator } = check;
   if (check.drawn.target || check.ghost || !indicator || indicator.isConnected) return;
@@ -65,7 +59,6 @@ function draw(check: Check, value: number): void {
   if (check.fade) writeMotionStyle(check.fade, { opacity: String(drawn) });
 }
 
-// The spring settled: the mark is as the stylesheet draws it, and a copy that drew out is gone.
 function finish(check: Check): void {
   check.icon?.restore();
   check.icon = undefined;
@@ -95,7 +88,6 @@ function checkOf(element: HTMLElement, wasOn: boolean): Check {
   return check;
 }
 
-/** Points the spring at the mark of `icon`, and puts back the mark that it drew before. */
 function bind(check: Check, icon: HTMLElement | SVGSVGElement | undefined, fade: HTMLElement | SVGElement | undefined): boolean {
   check.icon?.restore();
   if (check.fade && check.fade !== fade) writeMotionStyle(check.fade, { opacity: null });
@@ -118,7 +110,6 @@ export const check: MotionEffect = {
     if (isOn(value)) {
       const icon = findIcons(element)[0];
       check.indicator = icon && childOf(element, icon);
-      // A new mark, such as the minus after the check, draws from the start. A mark that was drawing out draws back in.
       if (isOn(oldValue)) check.drawn.set(0);
       if (!bind(check, icon, check.reduced ? styleable(check.indicator) : undefined)) return;
       draw(check, check.drawn.value);

@@ -1,6 +1,3 @@
-// The default Agent Invocation journal without a libSQL driver: D1 or memory, plus local SQLite or libSQL through the
-// `libsql` loader. It never references `@libsql/client`, so a Worker build that passes no loader does not ship it.
-// It imports no Node builtin, so a Worker that selects D1 or memory starts without Node compatibility.
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { d1ChatStreamSql, libsqlChatStreamSql, registerChatStreamSql } from "../internal/chat-stream-sql.ts"
 import { isWorkersRuntime } from "../internal/workers-runtime.ts"
@@ -25,10 +22,8 @@ export const defaultAgentInvocationsMetadataContent: readonly string[] = [
   "input.data",
   "input.messages",
   "input.prompt",
-  // The message that started the run, kept whole when the history leaves older messages out.
   "input.trigger.message",
   "message.content",
-  // The values before and after a change the `page()` Capability made, for the Console and `vitehub agent invocations get`.
   "page.change.content",
   "result.output",
   "result.text",
@@ -121,7 +116,6 @@ function runtimeEnv(options: Pick<DefaultAgentInvocationsOptions, "env">): Reado
   return options.env ?? globalThis.process?.env ?? {}
 }
 
-/** The selected store before the file system is read. `url` is undefined for the default file. */
 type DefaultAgentInvocationsTarget =
   | { kind: "d1", url: string }
   | { kind: "database", url: string }
@@ -139,7 +133,6 @@ function selectTarget(options: Omit<DefaultAgentInvocationsOptions, "observation
     const authToken = env[defaultAgentInvocationsAuthTokenEnv]
     return authToken ? { authToken, kind: "remote", url } : { kind: "remote", url }
   }
-  // A Worker without a configured store has no durable journal. An explicit file URL is a configuration error.
   if (isWorkersRuntime()) {
     if (url) throw agentDiagnostics.AGENT_R1029()
     return { kind: "memory", url: "memory:" }
@@ -170,7 +163,6 @@ export function defaultAgentInvocationsDatabase(invocations: AgentInvocations): 
   return databases.get(invocations)
 }
 
-/** A store that opens its backing store on the first call. */
 function lazyAgentInvocationStore(open: () => Promise<Required<Omit<AgentInvocationStore, "open">> & Pick<AgentInvocationStore, "open">>): Required<AgentInvocationStore> {
   return {
     open: async () => { await (await open()).open?.() },
@@ -210,14 +202,12 @@ function d1Journal(d1: DefaultAgentInvocationsD1, options: DefaultAgentInvocatio
   if (maxSize !== undefined && maxSize !== false) {
     throw agentDiagnostics.AGENT_R1027({ message: "[vitehub] agent.invocations.retention.maxSize is not supported by the D1 journal, because D1 reports the size of the whole app database. Use maxAge or maxRecords, or set agent.invocations.databaseUrl to a SQLite file." })
   }
-  // Check retention at startup, while the store code loads on the first read or write.
   d1AgentInvocationRetention(limits)
   let d1Store: Promise<typeof import("./d1.ts")> | undefined
   const loadD1 = () => d1Store ??= import("./d1.ts").catch((error: unknown) => {
     d1Store = undefined
     throw error
   })
-  // Keep only completed initialization; Worker requests cannot share pending I/O.
   const migrated = new WeakSet<DefaultAgentInvocationsD1Database>()
   const open = async () => {
     const binding = (await d1.env())[d1.binding]
@@ -252,7 +242,6 @@ function databaseJournal(database: DefaultAgentInvocationsDatabaseStore, options
 function libsqlJournal(target: DefaultAgentInvocationsTarget, options: DefaultAgentInvocationsCoreOptions): AgentInvocations {
   const loadLibsql = options.libsql
   if (!loadLibsql) throw agentDiagnostics.AGENT_R1036()
-  // Concurrent first uses share one open. A failed open lets the next use try again.
   let opened: ReturnType<typeof openDefaultLibsqlJournal> | undefined
   const open = () => opened ??= Promise.all([loadLibsql(), resolveTarget(options.projectRoot, target)])
     .then(async ([{ openDefaultLibsqlJournal }, location]) => await openDefaultLibsqlJournal(location, options.retention))
@@ -261,7 +250,6 @@ function libsqlJournal(target: DefaultAgentInvocationsTarget, options: DefaultAg
       throw error
     })
   const invocations = journal(lazyAgentInvocationStore(async () => (await open()).store), options.observations)
-  // The store creates its tables on its first operation. Run a cheap read, so that other readers of the client see them.
   let ready: Promise<Client> | undefined
   const database = () => ready ??= open()
     .then(async ({ client, store }) => {

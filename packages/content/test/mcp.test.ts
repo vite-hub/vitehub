@@ -53,14 +53,12 @@ async function call(handler: ReturnType<typeof defineContentMcpHandler>, method:
     headers: { "content-type": "application/json", "mcp-protocol-version": "2025-11-25" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   }))
-  // SAFETY: The tests read only the fields that MCP defines for these methods.
   return { status: response.status, body: await response.json() as McpResponse["body"] }
 }
 
 const tool = async (handler: ReturnType<typeof defineContentMcpHandler>, name: string, args: Record<string, unknown> = {}) =>
   (await call(handler, "tools/call", { name, arguments: args })).body.result!
 
-/** The tool text of a JSON value: two-space JSON, as the MCP server of `@vite-hub/docs` sent it before docs moved onto this server. */
 async function docsText(value: unknown): Promise<string> {
   return JSON.stringify(value, null, 2)
 }
@@ -75,7 +73,6 @@ describe("seo.mcp for collections", () => {
         posts: documents({ path: "posts/*.md", url: "/blog/:id", fields: { title: z.string(), description: z.string().optional(), seo: seo() } }),
         data: documents({ path: "data/*.json", url: "/data/:id", fields: { title: z.string() } }),
       },
-      // SAFETY: Some tests pass an invalid option on purpose.
       seo: { site: "https://example.com", mcp } as never,
     })
     cleanup.push(() => content.dispose())
@@ -92,7 +89,6 @@ describe("seo.mcp for collections", () => {
     await content.collection("data").save("numbers", { data: { title: "Numbers" } })
     await content.publish({ collection: "posts", ids: ["hello", "guide", "hidden"] })
     await content.publish({ collection: "data" })
-    // A draft change after the publish stays out.
     await posts.save("hello", { data: { title: "Draft title" }, body: "Draft body\n" })
     const handler = defineContentMcpHandler(content)
 
@@ -114,7 +110,6 @@ describe("seo.mcp for collections", () => {
       content: "# Hello\n\n> First post\n\nRead [the guide](https://example.com/blog/guide).\n",
       url: "https://example.com/blog/hello",
     }))
-    // The path may be a URL, end in a slash or `.md`, or differ in case.
     for (const path of ["https://example.com/blog/guide", "/blog/guide/", "blog/guide.md", "/Blog/Guide"]) {
       expect(JSON.parse((await tool(handler, "get-page", { path })).content![0]!.text)).toMatchObject({ path: "/blog/guide", content: "# Own heading\n\nSteps.\n" })
     }
@@ -129,7 +124,6 @@ describe("seo.mcp for collections", () => {
     for (const path of ["/blog/missing", "/blog/draft", "/data/numbers"]) {
       expect(await tool(handler, "get-page", { path })).toEqual({ content: [{ type: "text", text: `[404] No page at ${path}` }], isError: true })
     }
-    // A noindex page has a `.md` copy, so get-page reads it by its path. list-pages does not list it.
     expect(await content.page("/blog/hidden")).toMatchObject({ path: "/blog/hidden", content: "# Hidden\n\nUnlisted\n" })
     expect((await content.pages()).map(page => page.path)).not.toContain("/blog/hidden")
     expect((await tool(handler, "get-page", {})).isError).toBe(true)

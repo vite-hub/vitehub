@@ -30,7 +30,6 @@ import {
 } from "../src/console/runtime/client/schema-form.ts"
 import { ConsoleRequestError } from "../src/console/runtime/client/request.ts"
 
-// The frontmatter schema that Content builds for a typical posts collection.
 const posts = {
   type: "object",
   properties: {
@@ -78,11 +77,9 @@ describe("Console schema form model", () => {
     expect(fields.find(field => field.name === "author")?.fields?.map(field => [field.name, field.required])).toEqual([["name", true], ["url", false]])
     expect(fields.find(field => field.name === "readingTime")?.minimum).toBe(1)
     expect(fields.find(field => field.name === "publishedOn")?.label).toBe("Published on")
-    // A list of dates edits each date; objects without properties have no shape, so they stay JSON.
     expect(fields.find(field => field.name === "days")?.item).toMatchObject({ kind: "date", label: "Item", required: true })
   })
 
-  // Site settings as a marketing site keeps them, from the Quiver site.
   const site = {
     type: "object",
     properties: {
@@ -120,7 +117,6 @@ describe("Console schema form model", () => {
       ["menu", "enum", false],
     ])
     expect(fields.productMenu?.fields?.[0]).toMatchObject({ kind: "list", item: { kind: "object" } })
-    // A table row is a list of tags, and a list of choices is a list of choice fields.
     expect(fields.rows).toMatchObject({ kind: "list", item: { kind: "string-list" } })
     expect(fields.menus).toMatchObject({ kind: "list", item: { kind: "enum", enum: ["product", "company"] } })
   })
@@ -137,7 +133,6 @@ describe("Console schema form model", () => {
     expect(consoleItemTitle(item, { to: "/product", label: "Product", menu: "product" })).toEqual({ detail: "/product", title: "Product" })
     expect(consoleItemTitle(item, { to: "/about" })).toEqual({ title: "/about" })
     expect(consoleItemTitle(item, {})).toEqual({ title: "" })
-    // A group of links has no second text field, so its detail counts its links.
     const group = describeConsoleSchemaFields({ type: "object", properties: { footer: { type: "array", items: { type: "object", properties: { title: { type: "string" }, links: site.properties.navigation } } } } })[0]!.item!
     expect(consoleItemTitle(group, { title: "Company", links: [{ label: "About", to: "/about" }] })).toEqual({ detail: "Links 1", title: "Company" })
     const enumItem = describeConsoleSchemaFields(site).find(field => field.name === "menus")!.item!
@@ -164,9 +159,7 @@ describe("Console schema form model", () => {
   it("drops empty optional values before a save", () => {
     const fields = describeConsoleSchemaFields(posts)
     expect(compactConsoleFieldValues(fields, { title: "", summary: "", readingTime: undefined, author: { name: "", url: "" }, tags: [] })).toEqual({ title: "", tags: [] })
-    // A required value stays, so its validator reports it.
     expect(compactConsoleFieldValues(fields, { title: "A", author: { name: "", url: "https://a.dev" } })).toEqual({ title: "A", author: { name: "", url: "https://a.dev" } })
-    // Each item of a list drops its empty optional values too, such as a link without a menu.
     const navigation = describeConsoleSchemaFields({
       type: "object",
       properties: { navigation: { type: "array", items: { type: "object", properties: { label: { type: "string" }, menu: { type: "string" } }, required: ["label"] } } },
@@ -189,7 +182,6 @@ describe("Console schema form model", () => {
     })
     const issues = consoleFieldIssues(error)
     expect(issues).toHaveLength(4)
-    // List items belong to their field; nested object keys to the nested field.
     expect(groupConsoleFieldIssues(issues!)).toEqual({ "author.name": ["Required"], "navigation.0.label": ["Required"], "tags.1": ["Expected string"], title: ["Required"] })
     expect(consoleFieldIssues(new ConsoleRequestError(409, "Conflict", { code: "WORKSPACE_CONFLICT" }))).toBeUndefined()
   })
@@ -200,7 +192,6 @@ describe("Console schema form model", () => {
       details: { documents: [{ id: "hello", expected: "a", actual: "b" }, { id: "gone", expected: "c", actual: null }, { expected: "x" }] },
     })
     expect(consolePublishMismatches(moved)).toEqual([{ id: "hello", expected: "a", actual: "b" }, { id: "gone", expected: "c", actual: null }])
-    // A save conflict names no documents.
     expect(consolePublishMismatches(new ConsoleRequestError(409, "Changed", { code: "WORKSPACE_CONFLICT", details: { actual: "b" } }))).toBeUndefined()
     const invalid = new ConsoleRequestError(422, "hello has invalid fields.", { code: "CONTENT_INVALID", details: { id: "hello", issues: [] } })
     expect(consoleInvalidDocument(invalid)).toBe("hello")
@@ -215,7 +206,6 @@ describe("Console schema form model", () => {
     expect(consoleFieldIssueMessage("Url", "Invalid URL")).toBe("Url must be a valid URL.")
     expect(consoleFieldIssueMessage("Category", "Invalid option: expected one of \"guide\"|\"release\"")).toBe("Category must be one of the listed options.")
     expect(consoleFieldIssueMessage("Featured", "Invalid input: expected boolean, received string")).toBe("Featured must be on or off.")
-    // Messages the collection author wrote stay as written.
     expect(consoleFieldIssueMessage("Title", "Add a title.")).toBe("Add a title.")
     expect(consoleFieldIssueMessage("Summary", "Keep the summary under 280 characters.")).toBe("Keep the summary under 280 characters.")
 
@@ -234,7 +224,6 @@ describe("Console schema form model", () => {
     expect(consoleFieldValueIssue(fields.summary!, "x".repeat(501))).toBe("Summary must be at most 500 characters.")
     expect(consoleFieldValueIssue(fields.readingTime!, 0)).toBe("Reading time must be at least 1.")
     expect(consoleFieldValueIssue(fields.readingTime!, 1.5)).toBe("Reading time must be a whole number.")
-    // Optional empty values and shapes the form cannot check pass.
     expect(consoleFieldValueIssue(fields.summary!, "")).toBeUndefined()
     expect(consoleFieldValueIssue(fields.author!, {})).toBeUndefined()
     const url = fields.author!.fields!.find(field => field.name === "url")!
@@ -247,7 +236,6 @@ describe("Console schema form model", () => {
     const view = parseConsoleListQuery({ q: "launch", state: "draft", sort: "id:asc", "filter.category": "story", "filter.nope": "x" }, options)
     expect(view).toEqual({ filters: { category: "story" }, search: "launch", sort: "id:asc", state: "draft" })
     expect(consoleListQuery(view, "date:desc")).toEqual({ "filter.category": "story", q: "launch", sort: "id:asc", state: "draft" })
-    // Unknown values fall back to the defaults, and defaults leave the query empty.
     const fallback = parseConsoleListQuery({ state: "archived", sort: "title:asc" }, options)
     expect(fallback).toEqual({ filters: {}, search: "", sort: "date:desc", state: "all" })
     expect(consoleListQuery(fallback, "date:desc")).toEqual({})
@@ -278,7 +266,6 @@ describe("Console schema form model", () => {
     expect(consoleSingularLabel({ label: "News" })).toBe("Document")
     expect(consoleSingularLabel({ label: "Glass" })).toBe("Document")
     expect(consoleSingularLabel({ label: "Release notes" })).toBe("Document")
-    // The owner names irregular plurals, so People gets "New person" instead of "New document".
     expect(consoleSingularLabel({ label: "People" })).toBe("Document")
     expect(consoleSingularLabel({ label: "People", singularLabel: "Person" })).toBe("Person")
   })
@@ -300,10 +287,8 @@ describe("Console schema form model", () => {
       },
     })[0]!
     expect(consoleValueSummary(place, { city: "London", country: "GB", position: { lat: 51.5, lng: -0.12 } })).toBe("London · GB · 51.5, -0.12")
-    // A switch that is on shows its label, and a Blob reference its file name.
     expect(consoleValueSummary(place, { city: "London", capital: true, photo: { pathname: "places/london.jpg" } })).toBe("London · Capital · london.jpg")
     expect(consoleValueSummary(place, { city: "Bath", capital: false, position: {} })).toBe("Bath")
-    // Values without a schema, such as extra keys of a JSON field, summarise by their values.
     expect(consoleValueSummary(undefined, { tags: ["a", "b"], nested: { deep: { value: 1 } } })).toBe("a, b · 1")
     expect(consoleValueSummary(place, undefined)).toBe("")
     expect(consoleValueSummary(place, {})).toBe("")
@@ -320,7 +305,6 @@ describe("Console schema form model", () => {
       save("f", "2026-10-14T10:56:00.000Z"),
       save("g", "2026-10-14T10:30:00.000Z"),
     ])
-    // Wes's save, the publish, and a save after a 26-minute pause each break the run.
     expect(runs.map(run => run.revisions.map(entry => entry.id).join(""))).toEqual(["abc", "d", "e", "f", "g"])
   })
 })

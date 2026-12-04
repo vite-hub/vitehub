@@ -6,12 +6,6 @@ import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
 
 import type { LoadHook, ResolveHook } from "node:module"
 
-/**
- * The module hooks of `vite-hub/test/register`. They ask the app's Vite server for the modules that `vitehub()`
- * generates, and for app imports that Node cannot resolve. Node resolves and loads every other module itself.
- */
-
-/** The module that runs the test setup files of the ViteHub plugins, such as the Queue and Workflow registries. */
 const setupSpecifier = "vitehub-test:setup"
 const virtualScheme = "vitehub-test-virtual:"
 
@@ -28,7 +22,6 @@ async function ask<T>(path: string, query: Record<string, string | undefined> = 
   return await response.json() as T
 }
 
-/** The id that Vite knows a module by: a file path, or the id of a virtual module. */
 function importerId(parentURL: string | undefined): string | undefined {
   if (parentURL?.startsWith(virtualScheme)) return decodeURIComponent(parentURL.slice(virtualScheme.length))
   return parentURL?.startsWith("file:") ? fileURLToPath(parentURL) : undefined
@@ -43,8 +36,6 @@ async function resolveWithVite(specifier: string, parentURL: string | undefined)
 
 export const resolve: ResolveHook = async (specifier, context, nextResolve) => {
   if (specifier === setupSpecifier) return { shortCircuit: true, url: setupSpecifier }
-  // A ViteHub package imports the modules that `vitehub()` generates, such as `#vitehub/database/databases`.
-  // A generated module imports packages from the app root. Vite gives `cloudflare:workers` a stub that Node can load.
   if (specifier.startsWith("#vitehub/") || specifier.startsWith("cloudflare:") || context.parentURL?.startsWith(virtualScheme)) {
     const resolved = await resolveWithVite(specifier, context.parentURL)
     if (resolved) return resolved
@@ -53,7 +44,6 @@ export const resolve: ResolveHook = async (specifier, context, nextResolve) => {
     return await nextResolve(specifier, context)
   }
   catch (error) {
-    // App code imports without extensions and through aliases, as Vite and Nitro resolve them.
     const parent = importerId(context.parentURL)
     if (!parent || parent.includes("/node_modules/")) throw error
     const resolved = await resolveWithVite(specifier, context.parentURL)

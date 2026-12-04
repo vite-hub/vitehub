@@ -1,6 +1,7 @@
 import vm from "node:vm"
 import { describe, expect, it, vi } from "vitest"
-import { resolveAgentCapabilities, snapshotCapabilityData } from "../src/capability-runtime.ts"
+import { resolveAgentCapabilities } from "../src/capability-runtime.ts"
+import { snapshotCapabilityData } from "../src/internal/capability-data-snapshot.ts"
 
 function runtime() {
   return { capabilities: {}, memo: vi.fn(), runtime: "unknown" as const, runtimeConfig: {}, waitUntil: vi.fn() }
@@ -40,7 +41,6 @@ describe("capability input snapshots", () => {
   })
 
   it.each(["local", "foreign"])("snapshots %s records with tagged Object prototypes", async (realm) => {
-    // The VM expression returns the same record shape as the local fixture.
     const value = realm === "local" ? { nested: { count: 1 } } : vm.runInNewContext("({ nested: { count: 1 } })") as { nested: { count: number } }
     const prototype = Object.getPrototypeOf(value)
     const original = Object.getOwnPropertyDescriptor(prototype, Symbol.toStringTag)

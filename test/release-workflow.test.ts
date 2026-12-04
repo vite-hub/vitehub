@@ -9,6 +9,7 @@ import viteConfig from "../vite.config.ts"
 
 const repoRoot = resolve(import.meta.dirname, "..")
 const workflow = readFileSync(resolve(repoRoot, ".github/workflows/release.yml"), "utf8")
+const consoleImage = readFileSync(resolve(repoRoot, ".github/workflows/console-image.yml"), "utf8")
 const verifier = readFileSync(resolve(repoRoot, ".github/actions/verify-release/action.yml"), "utf8")
 const ciWorkflow = readFileSync(resolve(repoRoot, ".github/workflows/ci.yml"), "utf8")
 const previewWorkflow = ciWorkflow.slice(ciWorkflow.indexOf("  publish-preview:\n"))
@@ -107,6 +108,16 @@ describe("release workflow authority", () => {
     expect(verify).toContain("exact: ${{ steps.release.outputs.publish }}")
     expect(verifier).toContain('root.version !== process.env.RELEASE_VERSION')
     expect(verifier).toContain('manifest.version !== process.env.RELEASE_VERSION')
+  })
+
+  it("publishes the Console image from the verified release, including a tag dispatch", () => {
+    const publishConsole = job("publish-console")
+    expect(publishConsole).toContain("needs: github-release")
+    expect(publishConsole).toContain("startsWith(github.ref, 'refs/tags/v')")
+    expect(publishConsole).toContain("uses: ./.github/workflows/console-image.yml")
+    expect(consoleImage).toContain("  workflow_call:\n")
+    expect(consoleImage).toContain("  push:\n    branches: [main]\n")
+    expect(consoleImage).not.toContain('    tags: ["v*"]')
   })
 })
 

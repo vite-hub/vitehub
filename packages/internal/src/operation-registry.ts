@@ -1,9 +1,5 @@
 import type { OperationRegistry, OperationSectionResolver } from "./operations.ts"
 
-// The process slots of the installed operations. They have no other imports, so a server can install a registry
-// loader when it starts without loading the operation runtime.
-
-/** Where a registry is installed for code that has no import path to it, such as agent capabilities. */
 const registryKey: unique symbol = Symbol.for("vitehub.operations.registry")
 const registryLoaderKey: unique symbol = Symbol.for("vitehub.operations.registry-loader")
 const scope = globalThis as typeof globalThis & { [registryKey]?: OperationRegistry, [registryLoaderKey]?: () => Promise<void> }

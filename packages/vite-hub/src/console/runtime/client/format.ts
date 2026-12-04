@@ -1,8 +1,3 @@
-// Display helpers that every Console section shares, so one value reads the same on every page.
-//
-// Dates, times, and numbers use English ("en"), whatever the browser language: the Console copy is English, and most
-// Console values already used it. Times show in the viewer's own time zone unless a function says UTC.
-
 /**
  * A size such as `512 B`, `11.5 KB`, or `64 MB`. Units are powers of 1024, as in Blob `maxSize` options. Values under
  * 10 keep one decimal.
@@ -59,7 +54,6 @@ export function consoleInitials(name: string): string {
   return (words.length > 1 ? `${words[0]![0]}${words.at(-1)![0]}` : (words[0] ?? "?").slice(0, 2)).toUpperCase()
 }
 
-/** An ISO 8601 timestamp with a time, such as `2026-10-15T11:00:00.000Z`. Dates without a time stay text. */
 const timestampPattern = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})/g
 
 /**
@@ -106,7 +100,6 @@ const statusWords: Record<string, Omit<ConsoleStatusValue, "label">> = {
   active: { tone: "success" },
   cancelled: { tone: "neutral" },
   canceled: { tone: "neutral" },
-  // Email deliveries. `Captured only` is a message that the development outbox kept without sending it.
   "captured only": { tone: "neutral" },
   completed: { tone: "success" },
   disabled: { tone: "neutral" },
@@ -179,7 +172,6 @@ export function consoleRelativeTime(value: string | undefined, now: number | und
   }
 }
 
-/** The calendar day of a timestamp in `timeZone`, as `YYYY-MM-DD`. */
 function dayKey(time: number, timeZone?: string): string {
   const parts = new Intl.DateTimeFormat("en-US", { day: "2-digit", month: "2-digit", timeZone, year: "numeric" }).formatToParts(time)
   const values = Object.fromEntries(parts.filter(part => part.type !== "literal").map(part => [part.type, part.value]))

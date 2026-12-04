@@ -5,7 +5,6 @@ import History from "../src/console/runtime/components/console-workspace-history
 
 import type { App } from "vue"
 
-// Nuxt UI stand-ins that render the props a reader sees: labels, item labels, and link targets.
 function stubs(app: App): void {
   app.component("UIcon", { props: { name: String }, template: "<span />" })
   app.component("UFormField", defineComponent({ props: { label: String }, setup: (props, { slots }) => () => h("label", [h("span", props.label), slots.default?.()]) }))

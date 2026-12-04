@@ -34,7 +34,6 @@ describe("Workflow preparation Invocation journal", () => {
         ...await import("@vite-hub/workflow"),
         createWorkflow: () => {
           if (stage === "definition") throw failure
-          // SAFETY: This fixture only creates a handle; invalid input must fail before run.
           return { start: providerRun } as never
         },
       }),
@@ -168,12 +167,10 @@ it.each(["preparation", "provider-preparation", "provider"] as const)("signals i
   const onInputHandoff = vi.fn()
   const providerRun = vi.fn(async () => {
     const state = await import("@vite-hub/workflow/runtime/state")
-    // SAFETY: startAgentInvocation owns the event surrounding this mocked Workflow handle.
     const event = state.getWorkflowRuntimeEvent() as { onDispatch?: () => void }
     expect(onInputHandoff).not.toHaveBeenCalled()
     if (stage === "provider") {
       event.onDispatch?.()
-      // A recovery Workflow can reuse the event without taking input ownership again.
       event.onDispatch?.()
     }
     throw failure
@@ -182,7 +179,6 @@ it.each(["preparation", "provider-preparation", "provider"] as const)("signals i
     state: stage === "preparation" ? async () => { throw failure } : workflowState,
     workflow: async () => ({
       ...await import("@vite-hub/workflow"),
-      // SAFETY: The provider fails before returning a run; no other handle operations are used.
       createWorkflow: () => ({ start: providerRun }) as never,
     }),
   })

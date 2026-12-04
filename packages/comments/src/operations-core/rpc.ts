@@ -73,7 +73,6 @@ export function createRpcTransport(options: RpcTransportOptions = {}): CommentsT
       const { message, ...failure } = outcome.error
       throw commentsAnswerError({ ...failure, why: message, retryAfter: retryAfterOf(outcome.answer.response) })
     }
-    // Host middleware, such as the Console sign-in check, answers with the diagnostic body and no birpc reply.
     const { body, response } = outcome.answer
     const retryAfter = retryAfterOf(response)
     if (!isRecord(body) || typeof body.code !== "string" || typeof body.message !== "string") throw commentsUnansweredError(response.status, undefined, retryAfter)

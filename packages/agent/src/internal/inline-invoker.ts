@@ -7,8 +7,6 @@ export function sameInlineInvoker(left: unknown, right: unknown, pairs = new Map
     const prototype = Object.getPrototypeOf(left)
     if (prototype !== Object.getPrototypeOf(right)) return false
     pairs.set(left, right)
-    // Read Date's internal value without calling user overrides, then compare
-    // its own metadata with the same descriptor rules as records and arrays.
     if (prototype === Date.prototype) {
       if (!Object.is(Date.prototype.getTime.call(left), Date.prototype.getTime.call(right))) return false
     } else if (prototype === Map.prototype || prototype === Set.prototype) {
@@ -41,7 +39,6 @@ export function sameInlineInvoker(left: unknown, right: unknown, pairs = new Map
       const b = bytes(right)
       if (a.length !== b.length || !a.every((value, index) => value === b[index])) return false
     } else if (prototype !== Object.prototype && prototype !== Array.prototype && prototype !== null) {
-      // Unsupported objects, functions, and symbols retain reference identity.
       return false
     }
     const keys = Reflect.ownKeys(left)

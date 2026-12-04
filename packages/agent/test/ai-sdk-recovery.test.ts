@@ -105,7 +105,6 @@ const toolInputSchema = {
 }
 
 function languageModel(fakeModel: ReturnType<typeof model>) {
-  // SAFETY: This test double implements the AI SDK language model methods exercised by Agent generation.
   return fakeModel as never
 }
 
@@ -273,7 +272,7 @@ describe("AI SDK recovery", () => {
     })
     if (!isAsyncIterable(result)) throw new TypeError("Expected an Agent event stream")
     await expect((async () => {
-      for await (const _event of result) { /* consume until the budget error aborts the stream */ }
+      for await (const _event of result) {  }
     })()).rejects.toMatchObject({ counter: "retries", code: "RUNTIME_EXECUTION_BUDGET_EXCEEDED" })
     expect(repair).not.toHaveBeenCalled()
     expect(fakeModel.calls).toHaveLength(1)
@@ -433,7 +432,7 @@ describe("AI SDK recovery", () => {
     })
     if (!isAsyncIterable(result)) throw new TypeError("Expected an Agent event stream")
     await expect((async () => {
-      for await (const _event of result) { /* consume until the budget error aborts the stream */ }
+      for await (const _event of result) {  }
     })()).rejects.toMatchObject({ counter: "retries", code: "RUNTIME_EXECUTION_BUDGET_EXCEEDED" })
     expect(fakeModel.calls).toHaveLength(1)
   })

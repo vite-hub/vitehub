@@ -1,7 +1,5 @@
-// The Better Auth tables that Auth adds to the app Database, built with Drizzle from the specs of `table-specs.ts`. The
-// generated Database schema imports it when the server starts, and Drizzle Kit loads it to write migrations.
 import { defineRelationsPart, isTable, sql } from "drizzle-orm"
-import { bigint as pgBigint, boolean, foreignKey as pgForeignKey, index as pgIndex, integer as pgInteger, jsonb, pgTable, text as pgText, timestamp, uniqueIndex as pgUniqueIndex } from "drizzle-orm/pg-core"
+import { bigint as pgBigint, boolean, foreignKey as pgForeignKey, index as pgIndex, integer as pgInteger, jsonb, pgTable, text as pgText, timestamp, uniqueIndex as pgUniqueIndex, uuid } from "drizzle-orm/pg-core"
 import { customType, foreignKey as sqliteForeignKey, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 
 import { authSqlName, authTableSpecs, resolveAuthTableSpecs } from "./table-specs.ts"
@@ -12,10 +10,9 @@ import type { AuthCoreModel, AuthCoreTableSpecs, AuthPluginSchemas, AuthSchemaOp
 export { authPluginSchemas, authTableSpecs, resolveAuthTableSpecs } from "./table-specs.ts"
 export type { AuthCoreModel, AuthCoreTableSpecs, AuthPluginSchemas, AuthSchemaOptions, AuthSchemaPlugin, AuthTableField, AuthTableName, AuthTableSpec } from "./table-specs.ts"
 import type { $Type, AnyRelation, AnyRelations, BuildColumns, ExtractTablesFromSchema, ExtractTablesWithRelationsParts, HasDefault, IsPrimaryKey, Many, NotNull, One, RelationsRecord, Table } from "drizzle-orm"
-import type { PgBigInt53Builder, PgBooleanBuilder, PgBuildColumns, PgColumn, PgIntegerBuilder, PgJsonbBuilder, PgTableWithColumns, PgTextBuilder, PgTimestampBuilder } from "drizzle-orm/pg-core"
+import type { PgBigInt53Builder, PgBooleanBuilder, PgBuildColumns, PgColumn, PgIntegerBuilder, PgJsonbBuilder, PgTableWithColumns, PgTextBuilder, PgTimestampBuilder, PgUUIDBuilder } from "drizzle-orm/pg-core"
 import type { SQLiteBooleanBuilder, SQLiteColumn, SQLiteIntegerBuilder, SQLiteTableWithColumns, SQLiteTextBuilder, SQLiteTextJsonBuilder, SQLiteTimestampBuilder } from "drizzle-orm/sqlite-core"
 
-// The column builders of both dialects share these methods. Each builder returns itself, so the chain keeps one type.
 interface ColumnChain<TColumn> {
   notNull(): ColumnChain<TColumn>
   unique(name?: string): ColumnChain<TColumn>
@@ -29,14 +26,11 @@ type ForeignKeyAction = "cascade" | "no action" | "restrict" | "set default" | "
 interface Dialect<TColumn, TTable> {
   column(name: string, field: AuthTableField): ColumnChain<TColumn>
   now: unknown
-  /** The current time in milliseconds, for a `number` column. */
   nowMs: unknown
-  /** A column default from its SQL text. */
   raw(sqlText: string): unknown
   table(name: string, columns: Record<string, ColumnChain<TColumn>>, extras: (table: Record<string, TColumn>) => unknown[]): TTable
   index(name: string, unique: boolean, columns: TColumn[]): unknown
   foreignKey(name: string, columns: TColumn[], foreignColumns: TColumn[], actions: { onDelete: ForeignKeyAction, onUpdate: ForeignKeyAction }): unknown
-  id(): ColumnChain<TColumn>
 }
 
 const sameColumns = (left: readonly string[], right: readonly string[]) => left.length === right.length && left.every((column, index) => column === right[index])
@@ -51,12 +45,10 @@ function buildTables<TColumn, TTable>(dialect: Dialect<TColumn, TTable>, specs: 
   }
   const modelBySqlName = new Map(Object.keys(specs).map(model => [authSqlName(model), model]))
   for (const [model, spec] of Object.entries(specs)) {
-    // A table that the Database has already keeps what only a table rebuild could change. See `existing-tables.ts`.
     const current = existing && Object.hasOwn(existing, authSqlName(model)) ? existing[authSqlName(model)] : undefined
-    const columns: Record<string, ColumnChain<TColumn>> = { id: dialect.id() }
+    const columns: Record<string, ColumnChain<TColumn>> = {}
     const indexed: { name: string, unique: boolean, fields: readonly string[] }[] = []
     const foreignKeys: { name: string, fields: readonly string[], model: string, foreignFields: readonly string[], onDelete: ForeignKeyAction, onUpdate: ForeignKeyAction }[] = []
-    // The name of an index that the table has on the same columns, so that the index is not dropped and created again.
     const indexName = (fields: readonly string[], unique: boolean, name: string) =>
       current?.indexes.find(entry => entry.unique === unique && sameColumns(entry.columns, fields.map(authSqlName)))?.name ?? name
     for (const [key, field] of Object.entries(spec.fields)) {
@@ -66,16 +58,13 @@ function buildTables<TColumn, TTable>(dialect: Dialect<TColumn, TTable>, specs: 
       if (column) {
         if (column.default !== undefined) builder = builder.default(dialect.raw(column.default))
       }
-      else if (field.defaultValue !== undefined) {
+      else if (field.defaultValue !== undefined && !(current && field.unique && !field.required)) {
         builder = builder.default(field.defaultValue === "now" && field.type !== "string" ? field.type === "number" ? dialect.nowMs : dialect.now : field.defaultValue)
       }
       if (field.onUpdate) builder = builder.$onUpdate(() => new Date())
-      // Existing columns keep their nullability, including optional Auth fields. SQLite adds a new NOT NULL column
-      // only with a default; Better Auth writes required fields, so other additions can stay nullable.
       if (column ? column.notNull : field.required && (!current || field.defaultValue !== undefined)) builder = builder.notNull()
       if (field.unique) {
         const constraint = current?.uniques.find(entry => sameColumns(entry.columns, [name]))
-        // A unique index is added and dropped without a rebuild; a UNIQUE constraint is not.
         if (!current || constraint) builder = builder.unique(constraint?.name)
         else if (!field.index) indexed.push({ name: indexName([key], true, `${model}_${key}_uidx`), unique: true, fields: [key] })
       }
@@ -92,13 +81,11 @@ function buildTables<TColumn, TTable>(dialect: Dialect<TColumn, TTable>, specs: 
         else if (foreignKey) {
           builder = builder.references(() => tableColumns(reference.model)[reference.field]!, { onDelete: foreignKeyAction(foreignKey.onDelete), onUpdate: foreignKeyAction(foreignKey.onUpdate) })
         }
-        // Without a foreign key on the column, the table stays without one: adding it needs a rebuild.
       }
       if (field.index) indexed.push({ name: indexName([key], Boolean(field.unique), `${model}_${key}_${field.unique ? "uidx" : "idx"}`), unique: Boolean(field.unique), fields: [key] })
       columns[key] = builder
     }
     for (const fields of spec.unique ?? []) indexed.unshift({ name: indexName(fields, true, `${model}_${fields.join("_")}_uidx`), unique: true, fields })
-    // Other indexes of the table stay too, such as a unique index that the app added, so the migration drops no index.
     const fieldOf = (column: string) => column === "id" ? "id" : Object.keys(spec.fields).find(key => authSqlName(key) === column)
     for (const index of current?.indexes ?? []) {
       const fields = index.columns.map(fieldOf)
@@ -106,7 +93,6 @@ function buildTables<TColumn, TTable>(dialect: Dialect<TColumn, TTable>, specs: 
       const constraint = index.unique && fields.length === 1 && current?.uniques.some(entry => sameColumns(entry.columns, index.columns))
       if (!constraint) indexed.push({ name: index.name, unique: index.unique, fields: fields as string[] })
     }
-    // Foreign keys of the table on other columns, to another Auth table, stay too.
     for (const foreignKey of current?.foreignKeys ?? []) {
       const fields = foreignKey.columns.map(fieldOf)
       const target = modelBySqlName.get(foreignKey.tableTo)
@@ -130,8 +116,6 @@ export type AuthSqliteTable = SQLiteTableWithColumns<{ name: string, schema: und
 /** A Better Auth table in a Postgres Database, with untyped columns. */
 export type AuthPostgresTable = PgTableWithColumns<{ name: string, schema: undefined, columns: Record<string, PgColumn>, dialect: "pg", isAlias: false }>
 
-// The column types of the core tables come from the literal of `authTableSpecs`, so app queries and app foreign keys to
-// `user` or `organization` are typed.
 type FieldData<F> = F extends { type: "boolean" } ? boolean
   : F extends { type: "date" } ? Date
     : F extends { type: "number" } ? number
@@ -159,10 +143,10 @@ type SqliteBuilder<F> = F extends { type: "boolean" } ? SQLiteBooleanBuilder
       : F extends { type: "string" } ? SQLiteTextBuilder<[string, ...string[]]>
         : $Type<SQLiteTextJsonBuilder, FieldData<F>>
 
-type PostgresBuilder<F> = F extends { type: "boolean" } ? PgBooleanBuilder
+type PostgresBuilder<F, TUuidIds extends boolean> = F extends { type: "boolean" } ? PgBooleanBuilder
   : F extends { type: "date" } ? PgTimestampBuilder
     : F extends { type: "number" } ? F extends { bigint: true } ? PgBigInt53Builder : PgIntegerBuilder
-      : F extends { type: "string" } ? PgTextBuilder
+      : F extends { type: "string" } ? [TUuidIds, F] extends [true, { references: { field: "id" } }] ? PgUUIDBuilder : PgTextBuilder
         : F extends { type: "json" } ? PgJsonbBuilder
           : $Type<PgTextBuilder, FieldData<F>>
 
@@ -176,7 +160,8 @@ type SqliteColumns<TFields, TExistingColumns> = { id: IsPrimaryKey<SQLiteTextBui
   -readonly [K in keyof TFields]: WithSqliteConstraints<SqliteBuilder<TFields[K]>, TFields[K], TExistingColumns, SqlName<K & string>>
 }
 
-type PostgresColumns<TFields> = { id: IsPrimaryKey<PgTextBuilder> } & { -readonly [K in keyof TFields]: WithConstraints<PostgresBuilder<TFields[K]>, TFields[K]> }
+type PostgresColumns<TFields, TUuidIds extends boolean> = { id: TUuidIds extends true ? HasDefault<IsPrimaryKey<PgUUIDBuilder>> : IsPrimaryKey<PgTextBuilder> }
+  & { -readonly [K in keyof TFields]: WithConstraints<PostgresBuilder<TFields[K], TUuidIds>, TFields[K]> }
 
 /** A SQLite table with a typed column for each field of `TFields`. */
 export type AuthSqliteTableOf<TFields, TExistingColumns = never> = SQLiteTableWithColumns<{
@@ -187,11 +172,11 @@ export type AuthSqliteTableOf<TFields, TExistingColumns = never> = SQLiteTableWi
   isAlias: false
 }>
 
-/** A Postgres table with a typed column for each field of `TFields`. */
-export type AuthPostgresTableOf<TFields> = PgTableWithColumns<{
+/** A Postgres table with a typed column for each field of `TFields`. `TUuidIds` types the `uuid` IDs and references. */
+export type AuthPostgresTableOf<TFields, TUuidIds extends boolean = false> = PgTableWithColumns<{
   name: string
   schema: undefined
-  columns: PgBuildColumns<string, PostgresColumns<TFields>>
+  columns: PgBuildColumns<string, PostgresColumns<TFields, TUuidIds>>
   dialect: "pg"
   isAlias: false
 }>
@@ -208,14 +193,8 @@ export type AuthSqliteSchema = { readonly [TModel in AuthTableName]: AuthSqliteC
 /** The Better Auth tables for Postgres. Auth adds them to the app Database. */
 export type AuthPostgresSchema = { readonly [TModel in AuthTableName]: AuthPostgresCoreTable<TModel> }
 
-// The tables of `createAuthSqliteSchema(options)` and `createAuthPostgresSchema(options)`, typed from the literal of
-// `options` as the Auth Vite plugin writes it: the plugin tables, and the plugin and additional columns of each table.
-// Options with a wide type, such as a variable of type `AuthSchemaOptions`, give the core tables.
-
-/** The fields of a union of field records, keyed by every key of the union. */
 type MergeFields<TUnion> = { [K in TUnion extends unknown ? keyof TUnion : never]: TUnion extends { readonly [P in K]: infer TField } ? TField : never }
 
-/** `TFirst` wins a key that both have, as `resolveAuthTableSpecs()` keeps the column that a table has already. */
 type Prefer<TFirst, TSecond> = TFirst & Omit<TSecond, keyof TFirst>
 
 type HasPlugin<TPlugins, TPlugin> = TPlugins extends readonly [infer TFirst, ...infer TRest]
@@ -254,11 +233,12 @@ type TableFields<TOptions, TModel extends AuthTableName> = Prefer<
 type PluginTableFields<TOptions, TTable extends keyof PluginTables<SchemaPlugins<TOptions>>> =
   PluginTables<SchemaPlugins<TOptions>>[TTable] extends { fields: infer TFields } ? TFields : never
 
+type UuidIds<TOptions> = [TOptions] extends [{ generateId: "uuid" }] ? true : false
+
 type Lower = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "l" | "m" | "n" | "o" | "p" | "q" | "r" | "s" | "t" | "u" | "v" | "w" | "x" | "y" | "z"
 type Upper = Uppercase<Lower>
 type Digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
 
-/** The same word boundaries as `authSqlName()`, for lookup in a migration snapshot. */
 type SqlName<TName extends string, TPrevious extends string = "", TResult extends string = ""> =
   TName extends `${infer TChar}${infer TRest}`
     ? SqlName<TRest, TChar, `${TResult}${TChar extends Upper
@@ -276,8 +256,8 @@ export type AuthSqliteSchemaFor<TOptions extends AuthSchemaOptions, TExisting ex
 
 /** The Better Auth tables for Postgres, with the plugin tables and the plugin and additional columns of `TOptions`. */
 export type AuthPostgresSchemaFor<TOptions extends AuthSchemaOptions> =
-  & { readonly [TModel in AuthTableName]: AuthPostgresTableOf<TableFields<TOptions, TModel>> }
-  & { readonly [TTable in keyof PluginTables<SchemaPlugins<TOptions>>]: AuthPostgresTableOf<PluginTableFields<TOptions, TTable>> }
+  & { readonly [TModel in AuthTableName]: AuthPostgresTableOf<TableFields<TOptions, TModel>, UuidIds<TOptions>> }
+  & { readonly [TTable in keyof PluginTables<SchemaPlugins<TOptions>>]: AuthPostgresTableOf<PluginTableFields<TOptions, TTable>, UuidIds<TOptions>> }
 
 type CoreAuthRelationConfig = {
   user: {
@@ -492,17 +472,16 @@ const sqliteDialect: Dialect<SQLiteColumn, AuthSqliteTable> = {
               : sqliteJsonArray(name)
     return builder as unknown as ColumnChain<SQLiteColumn>
   },
-  id: () => text("id").primaryKey() as unknown as ColumnChain<SQLiteColumn>,
   index: (name, unique, columns) => (unique ? uniqueIndex(name) : index(name)).on(...columns as [SQLiteColumn, ...SQLiteColumn[]]),
   foreignKey: (name, columns, foreignColumns, actions) => sqliteForeignKey({ name, columns: columns as [SQLiteColumn, ...SQLiteColumn[]], foreignColumns: foreignColumns as [SQLiteColumn, ...SQLiteColumn[]] }).onDelete(actions.onDelete).onUpdate(actions.onUpdate),
   now: sql`(cast(unixepoch('subsecond') * 1000 as integer))`,
   nowMs: sql`(cast(unixepoch('subsecond') * 1000 as integer))`,
   raw: sqlText => sql.raw(sqlText),
   // SAFETY: Drizzle builds columns from runtime specs; the shared dialect erases builder types and schema tests verify the resulting tables.
-  table: (name, columns, extras) => sqliteTable(name, columns as never, table => extras(table as unknown as Record<string, SQLiteColumn>) as never) as unknown as AuthSqliteTable,
+  table: (name, columns, extras) => sqliteTable(name, { id: text("id").primaryKey(), ...columns } as never, table => extras(table as unknown as Record<string, SQLiteColumn>) as never) as unknown as AuthSqliteTable,
 }
 
-const postgresDialect: Dialect<PgColumn, AuthPostgresTable> = {
+const postgresDialect = (uuidIds: boolean): Dialect<PgColumn, AuthPostgresTable> => ({
   column(name, field) {
     const builder = field.type === "boolean"
       ? boolean(name)
@@ -511,22 +490,27 @@ const postgresDialect: Dialect<PgColumn, AuthPostgresTable> = {
         : field.type === "number"
           ? field.bigint ? pgBigint(name, { mode: "number" }) : pgInteger(name)
           : field.type === "string"
-            ? pgText(name)
+            ? uuidIds && field.references?.field === "id" ? uuid(name) : pgText(name)
             : field.type === "string[]"
               ? pgText(name).array()
               : field.type === "number[]"
-                ? pgInteger(name).array()
+                ? (field.bigint ? pgBigint(name, { mode: "number" }) : pgInteger(name)).array()
                 : jsonb(name)
     return builder as unknown as ColumnChain<PgColumn>
   },
-  id: () => pgText("id").primaryKey() as unknown as ColumnChain<PgColumn>,
   index: (name, unique, columns) => (unique ? pgUniqueIndex(name) : pgIndex(name)).on(...columns as [PgColumn, ...PgColumn[]]),
   foreignKey: (name, columns, foreignColumns, actions) => pgForeignKey({ name, columns: columns as [PgColumn, ...PgColumn[]], foreignColumns: foreignColumns as [PgColumn, ...PgColumn[]] }).onDelete(actions.onDelete).onUpdate(actions.onUpdate),
   now: sql`now()`,
   nowMs: sql`(extract(epoch from now()) * 1000)::bigint`,
   raw: sqlText => sql.raw(sqlText),
   // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- Drizzle builds columns from runtime specs; the shared dialect erases builder types and schema tests verify the resulting tables.
-  table: (name, columns, extras) => pgTable(name, columns as never, table => extras(table as unknown as Record<string, PgColumn>) as never) as unknown as AuthPostgresTable,
+  table: (name, columns, extras) => pgTable(name, { id: uuidIds ? uuid("id").defaultRandom().primaryKey() : pgText("id").primaryKey(), ...columns } as never, table => extras(table as unknown as Record<string, PgColumn>) as never) as unknown as AuthPostgresTable,
+})
+
+declare global {
+  namespace ViteHub {
+    interface AuthRegistry {}
+  }
 }
 
 function capitalize(value: string): string {
@@ -629,11 +613,13 @@ function buildAuthRelations(
   })
 }
 
+type RegisteredAuthSchema<TExport extends string, TCore> = ViteHub.AuthRegistry extends { schema: { readonly [K in TExport]: infer TSchema } } ? TSchema : TCore
+
 // SAFETY: `buildTables()` builds each table of `authTableSpecs` with the columns that `AuthSqliteSchema` types.
-export const authSqliteSchema: AuthSqliteSchema = buildTables(sqliteDialect, authTableSpecs) as unknown as AuthSqliteSchema
+export const authSqliteSchema: RegisteredAuthSchema<"authSqliteSchema", AuthSqliteSchema> = buildTables(sqliteDialect, authTableSpecs) as unknown as RegisteredAuthSchema<"authSqliteSchema", AuthSqliteSchema>
 
 // SAFETY: `buildTables()` builds each table of `authTableSpecs` with the columns that `AuthPostgresSchema` types.
-export const authPostgresSchema: AuthPostgresSchema = buildTables(postgresDialect, authTableSpecs) as unknown as AuthPostgresSchema
+export const authPostgresSchema: RegisteredAuthSchema<"authPostgresSchema", AuthPostgresSchema> = buildTables(postgresDialect(false), authTableSpecs) as unknown as RegisteredAuthSchema<"authPostgresSchema", AuthPostgresSchema>
 
 /** Drizzle v1 relations for `authSqliteSchema`. */
 export const authSqliteRelations: AuthSqliteRelations = buildAuthRelations(authSqliteSchema, authTableSpecs) as AuthSqliteRelations
@@ -655,10 +641,13 @@ export function createAuthSqliteSchema<const TOptions extends AuthSchemaOptions,
   return buildTables(sqliteDialect, resolveAuthTableSpecs(options), existing) as unknown as AuthSqliteSchemaFor<TOptions, TExisting>
 }
 
-/** The Better Auth tables for Postgres, with the plugins and additional fields of `options`, typed from its literal. */
+/**
+ * The Better Auth tables for Postgres, with the plugins and additional fields of `options`, typed from its literal. With
+ * `generateId: "uuid"`, each `id` is `uuid` with a `gen_random_uuid()` default, and each column that references one is `uuid`.
+ */
 export function createAuthPostgresSchema<const TOptions extends AuthSchemaOptions>(options: TOptions): AuthPostgresSchemaFor<TOptions> {
   // SAFETY: `resolveAuthTableSpecs()` builds the tables and fields that `AuthPostgresSchemaFor` reads from the same options.
-  return buildTables(postgresDialect, resolveAuthTableSpecs(options)) as unknown as AuthPostgresSchemaFor<TOptions>
+  return buildTables(postgresDialect(options.generateId === "uuid"), resolveAuthTableSpecs(options)) as unknown as AuthPostgresSchemaFor<TOptions>
 }
 
 /** Drizzle v1 relations for the Better Auth tables created by `createAuthSqliteSchema()` or `createAuthPostgresSchema()`. */

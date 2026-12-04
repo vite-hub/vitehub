@@ -18,7 +18,6 @@ import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
 
 const cleanup: Array<() => Promise<void> | void> = []
 let fake: FakeGitHub
-/** When true, the fake GitHub API answers 403 with a spent rate limit, as GitHub does. */
 let rateLimited = false
 
 const page = (title: string) => `---\ntitle: ${title}\n---\nBody\n`
@@ -63,7 +62,6 @@ function stream() {
   }
 }
 
-/** The app: Content with one `github()` Source, behind a fake dev server that answers the operation RPC. */
 function app(sources: Record<string, ReturnType<typeof github>> = { docs: github({ repo: "acme/docs", ref: "main" }) }, access: OperationAccess = { mode: "local", sections: "all" }) {
   const content = defineContent({ sources, access: "public", logger: false })
   cleanup.push(() => content.dispose())
@@ -153,13 +151,11 @@ describe("vitehub content head", { timeout: 30_000 }, () => {
     expect(JSON.parse(recovered.stdout)).toMatchObject({ sha: first, pinned: false, rejected: { sha: bad }, diagnostic: null })
     expect(await run("advance")).toMatchObject({ code: 0 })
 
-    // Recovery is stored in KV and survives a new server instance.
     vi.mocked(console.warn).mockClear()
     const restarted = app()
     const shown = await restarted.run("head", "--json")
     expect(JSON.parse(shown.stdout)).toMatchObject({ heads: [{ sha: first, rejected: { sha: bad }, diagnostic: null }] })
     expect(console.warn).not.toHaveBeenCalled()
-    // Returning to the invalid commit must make its rejection active again.
     fake.branch("main", "rejected")
     const blocked = await restarted.run("advance", "--json")
     expect(blocked.code).toBe(1)

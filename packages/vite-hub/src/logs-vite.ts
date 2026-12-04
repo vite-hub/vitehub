@@ -50,8 +50,6 @@ export function logsVitePlugin(options: LogsOptions): Plugin {
         nitroValue instanceof Object ? Object.fromEntries(Object.entries(nitroValue)) : undefined,
       );
       const file = resolve(root, ".vitehub/nitro/logs/plugin.mjs");
-      // A `vitehub` command loads this config while the dev server runs. A rewrite of the same bytes reloads the
-      // dev server's Nitro worker, and the reloaded plugin starts a new, empty log buffer.
       await writeFileIfChanged(
         file,
         renderLogsPlugin(

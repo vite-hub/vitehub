@@ -5,7 +5,6 @@ type LanguageModule = { default: LanguageRegistration[] };
 
 const ansiLanguage = { name: "ansi", scopeName: "source.ansi", patterns: [] } as unknown as LanguageRegistration;
 
-// The languages of shadcn/ui's highlighter. Each one loads the first time it is used. Other languages render as plain text.
 const languages: Record<string, () => Promise<LanguageModule>> = {
   bash: () => import("shiki/langs/bash.mjs"),
   css: () => import("shiki/langs/css.mjs"),
@@ -36,14 +35,12 @@ function loadHighlighter(): Promise<HighlighterCore> {
   ]).then(([{ createHighlighterCore }, { createJavaScriptRegexEngine }, light, dark]) =>
     createHighlighterCore({ engine: createJavaScriptRegexEngine(), langs: [], themes: [light.default, dark.default] }),
   ).catch((error: unknown) => {
-    // A failed load, such as a chunk that a flaky network did not deliver, lets the next render try again.
     highlighter = undefined;
     throw error;
   });
   return highlighter;
 }
 
-// Strip CSI and OSC terminal control sequences from the plain fallback.
 // eslint-disable-next-line no-control-regex
 const ansiEscapes = /(?:\u001B\]|\u009D)(?:[^\u0007\u001B\u009C]|\u001B(?!\\))*?(?:\u0007|\u001B\\|\u009C)|(?:\u001B\[|\u009B)[0-?]*[ -/]*[@-~]|\u0090[^\u009C\u001B]*(?:\u001B\\|\u009C)/g;
 
@@ -76,7 +73,6 @@ export function useHighlightedCode(code: MaybeRefOrGetter<string>, language: May
     }
     const instance = await loadHighlighter();
     if (!instance.getLoadedLanguages().includes(lang)) await instance.loadLanguage(lang === "ansi" ? [ansiLanguage] : (await languages[lang]!()).default);
-    // Every theme color is a CSS variable; styles.css picks the light or dark one.
     const highlightSource = lang === "ansi" ? stripAnsi(source) : source;
     const { tokens } = instance.codeToTokens(highlightSource.replace(/\n$/, ""), {
       defaultColor: false,

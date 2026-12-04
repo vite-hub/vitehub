@@ -17,7 +17,6 @@ afterEach(async () => {
   for (const task of cleanup.splice(0)) await task()
 })
 
-// Loading the project runs every ViteHub plugin, and the server files that they write make a running dev server rebuild.
 it("runs connections commands against the running app without loading the project", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-connections-cli-"))
   cleanup.push(() => rm(root, { force: true, recursive: true }))
@@ -42,7 +41,6 @@ it("runs connections commands against the running app without loading the projec
   expect(requests).toEqual(["POST /_vitehub/connections"])
 })
 
-// Inspection of the AI emulator must not need an app: an explicit target is enough, also in an empty directory.
 it("runs agent emulator against VITEHUB_EMULATE_URL from an empty directory", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-agent-emulator-cli-"))
   cleanup.push(() => rm(root, { force: true, recursive: true }))
@@ -68,12 +66,10 @@ it("runs agent emulator against VITEHUB_EMULATE_URL from an empty directory", as
   expect(requests.sort()).toEqual(["GET /_ai/calls", "GET /_ai/rules"])
 })
 
-// A project can set a Vite `root` and `agent.cli: false`. Only the loaded project knows both, so default discovery loads it.
 it("loads the project for agent emulator without an explicit emulator, and not with --url", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-agent-emulator-project-"))
   cleanup.push(() => rm(root, { force: true, recursive: true }))
   await writeFile(join(root, "vite.config.mjs"), "throw new Error('the project config was loaded')\n")
-  // One server is both the dev server (its Agent Dev Loop discovery names the emulator) and the emulator.
   let url = ""
   const server = createServer((request, response) => {
     const body = request.url === "/_ai/rules" ? { rules: [], strict: false } : request.url === "/_ai/calls" ? [] : { emulator: { url } }

@@ -66,7 +66,6 @@ export interface ContentLlmsSectionsContext {
 /** A page of the llms files. `translation` is its locale when that is not the source locale of its collection. */
 export type ContentLlmsFilePage = ContentLlmsPage & { translation?: string }
 
-/** Pages grouped by section, with the home page split out. Without an app order, each group is in URL order. */
 function sections<TPage extends ContentLlmsPage>(pages: readonly TPage[], urlOrder: boolean): { home?: TPage, groups: Map<string, TPage[]> } {
   const groups = new Map<string, TPage[]>()
   let home: TPage | undefined
@@ -91,10 +90,6 @@ const escapeLabel = (label: string) => label.replace(/\\/g, "\\\\").replace(/\[/
 const singleLine = (text: string) => text.trim().replace(/\s*\n\s*/g, " ")
 const quote = (text: string) => text.trim().split("\n").map(line => line.trim() ? `> ${line.trim()}` : ">").join("\n")
 
-/**
- * The head of `llms.txt` and `llms-full.txt`: the title, the description as a quote, and the details. Every line of the
- * description is in the quote.
- */
 function llmsHead(options: { title: string, description?: string, details?: string }): string[] {
   return [`# ${singleLine(options.title)}`, ...options.description?.trim() ? [quote(options.description)] : [], ...options.details?.trim() ? [options.details.trim()] : []]
 }

@@ -1,7 +1,3 @@
-/** The environment variables that postgres.js reads when it gets no connection URL. */
-// Keep this list in sync with postgres.js' `parseOptions`: every PG* value it
-// reads must participate in the cache key so environment changes replace the
-// shared client instead of reusing options from the old environment.
 export const postgresEnvNames = [
   "PGHOST",
   "PGPORT",
@@ -33,8 +29,8 @@ export function readPostgresEnvKey(env: NodeJS.ProcessEnv | undefined = globalTh
 
 /**
  * Reports whether a Postgres Database runs on PGlite in development and in `vitehub database migrate`: it sets
- * `driver: "pglite"`, or it has no URL and no PG* variables.
+ * `driver: "pglite"`, or it sets no `driver` and has no URL and no PG* variables.
  */
 export function runsOnPglite(driver: string | undefined, url: string | undefined, env?: NodeJS.ProcessEnv) {
-  return driver === "pglite" || (!url?.trim() && !readPostgresEnvKey(env))
+  return driver === "pglite" || (driver === undefined && !url?.trim() && !readPostgresEnvKey(env))
 }

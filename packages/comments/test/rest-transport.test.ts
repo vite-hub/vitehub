@@ -10,11 +10,9 @@ import type { CommentsUser, DefineCommentsOptions } from "../src/types.ts"
 
 const origin = "http://site.test"
 
-/** A transport against the real Comments API, as a browser on the same origin sends it. */
 async function setup(options: DefineCommentsOptions = {}, attachments?: Map<string, Blob>) {
   const comments = await createComments({
     subjects: [defineCommentSubject({ kind: "drop", scope: id => `drop:${id}` })],
-    // A share link names its reader in a header, as Drop's links do.
     identify: ({ event }) => {
       const token = event["~standard"].req.headers.get("x-share-token")
       return token === "ada" ? { id: "ada", name: "Ada" } : token === "ben" ? { id: "ben", name: "Ben" } : null
@@ -34,7 +32,6 @@ async function setup(options: DefineCommentsOptions = {}, attachments?: Map<stri
   const app = new H3().all("/_vitehub/comments/**", createCommentsHandler({ comments, realtime: false }))
   const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(new URL(String(input), origin), init)
-    // Browsers send Origin on writes.
     if (request.method !== "GET") request.headers.set("origin", origin)
     return await app.fetch(request)
   }) as typeof globalThis.fetch
@@ -184,7 +181,6 @@ describe("createRestTransport", () => {
     const created = await guest.create({ subject: { kind: "page", id: "/pricing" }, anchor, body: "From a share link" })
     expect(created.author).toEqual({ id: "guest:7", name: "Visitor", guest: true })
     await expect(guest.delete({ threadId: created.id })).rejects.toMatchObject({ code: "COMMENTS_FORBIDDEN" })
-    // A guest without a name cannot write.
     await expect(as(undefined).reply({ threadId: created.id, body: "Who?" })).rejects.toMatchObject({ code: "COMMENTS_FORBIDDEN" })
   })
 
@@ -209,7 +205,6 @@ describe("createRestTransport", () => {
     expect(url).toBe("/_vitehub/comments/attachments/files/1/shot.png")
 
     const read = (token: string, path = url) => app.fetch(new Request(`${origin}${path}`, { headers: { "x-share-token": token } }))
-    // Nobody reads a file before a message lists it.
     expect((await read("ada")).status).toBe(404)
     await ada.create({ subject: { kind: "drop", id: "1" }, anchor: { kind: "page" }, body: "", attachments: [stored.key] })
 
@@ -222,7 +217,6 @@ describe("createRestTransport", () => {
       "content-security-policy": "default-src 'none'; sandbox",
     })
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(png)
-    // Ben may not read Ada's thread, so the file is not found for him.
     const denied = await read("ben")
     expect(denied.status).toBe(404)
     expect(await denied.json()).toMatchObject({ error: { code: "COMMENTS_R0020" } })
@@ -232,7 +226,6 @@ describe("createRestTransport", () => {
     const key = "files/shared.txt"
     const files = new Map([[key, new Blob(["Shared file"], { type: "text/plain" })]])
     const { comments, app } = await setup({ authorize: ({ thread }) => !thread || thread.subject.id === "/public" }, files)
-    // Increasing ids put the readable reference after the first store page as well as the old 20-row cap.
     let sequence = 0
     const uuid = vi.spyOn(crypto, "randomUUID").mockImplementation(() => `00000000-0000-4000-8000-${String(++sequence).padStart(12, "0")}`)
     try {

@@ -98,7 +98,6 @@ describe("direct uploads on the fs driver", () => {
     const signed = await sign(blob, { contentType: "text/plain", name: "../notes.txt", size: 5 }, options)
     expect(onBeforeUpload).toHaveBeenCalledWith(expect.objectContaining({ contentType: "text/plain", pathname: "notes.txt", size: 5 }))
     expect(signed).toMatchObject({ action: "sign", pathname: "avatars/notes.txt", request: { headers: { "Content-Type": "text/plain" }, method: "PUT" } })
-    // `fs` binds the `maxSize` of `ensure` into the link.
     expect(signed.request.url).toContain("max-size=1024")
 
     const put = await handleSignedBlobRequest(new Request(new URL(signed.request.url, origin), { body: "hello", headers: signed.request.headers, method: "PUT" }))
@@ -125,7 +124,6 @@ describe("direct uploads on the fs driver", () => {
   it("deletes the object and fails at complete when the stored file breaks ensure", async () => {
     const onCompleted = vi.fn()
     const options = { ensure: { maxSize: "1KB" }, onCompleted } satisfies BlobUploadOptions
-    // The client declares 10 bytes. A provider that cannot bind `maxSize`, such as S3, stores what the client sends.
     const signed = await sign(blob, { contentType: "text/plain", name: "lie.txt", size: 10 }, options)
     ok(await blob.put(signed.pathname, "x".repeat(4096), { contentType: "text/plain" }))
 
@@ -137,7 +135,6 @@ describe("direct uploads on the fs driver", () => {
   it("accepts only its own ticket for an object that was stored", async () => {
     const signed = await sign(blob, { contentType: "text/plain", name: "a.txt", size: 1 })
     await expect(complete(blob, signed.ticket)).rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining("is not in the store") })
-    // Change the last hex digit of the signature. Setting it to a fixed digit is no change when the digit is already that.
     const tampered = `${signed.ticket.slice(0, -1)}${signed.ticket.endsWith("0") ? "1" : "0"}`
     await expect(complete(blob, tampered)).rejects.toMatchObject({ statusCode: 403 })
     await expect(complete(blob, signed.ticket, {}, `${origin}/api/other`)).rejects.toMatchObject({ statusCode: 403 })
@@ -198,7 +195,6 @@ describe("direct uploads on Vercel Blob", () => {
       maximumSizeInBytes: 8 * 1024 * 1024,
       pathname: "cat.png",
     })
-    // Vercel checks the HMAC that `@vercel/blob/client` computes with the read-write token.
     const [signature, payload] = Buffer.from(clientToken.split("_").pop()!, "base64").toString().split(".")
     expect(signature).toBe(createHmac("sha256", token).update(payload!).digest("hex"))
   })
@@ -249,7 +245,6 @@ describe("uploadFiles({ direct: true })", () => {
       headers: { authorization: "Bearer app" },
     })
     expect(objects).toMatchObject([{ pathname: "a.txt", size: 5 }, { pathname: "b.txt", size: 3 }])
-    // The signed PUT does not carry the app headers.
     const puts = fetch.mock.calls.filter(([, init]) => init?.method === "PUT")
     expect(puts).toHaveLength(2)
     for (const [, init] of puts) expect(new Headers(init?.headers).has("authorization")).toBe(false)

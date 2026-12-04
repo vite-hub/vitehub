@@ -6,16 +6,13 @@ import { consoleUsageChartState, consoleUsageChartTicks, describeConsoleUsageCha
 import Icon from "./console-icon.vue";
 
 const props = defineProps<{
-  /** Text for a period range where every period reports zero. */
   empty: string;
   format: (value: number) => string;
   from: string;
   points: ConsoleUsageChartPoint[];
   title: string;
   to: string;
-  /** Text for a period range where no period has evidence for the metric. */
   unavailable: string;
-  /** Column heading for the values in the data table. */
   valueLabel: string;
 }>();
 
@@ -46,7 +43,6 @@ const plotted = computed(() =>
     y: y(point.value),
   })),
 );
-// A period without evidence breaks the line, so an unknown value never reads as zero.
 const segments = computed(() => {
   const result: Array<typeof plotted.value> = [];
   let current: typeof plotted.value = [];
@@ -69,7 +65,6 @@ const segments = computed(() => {
 });
 const partialPoints = computed(() => plotted.value.filter(point => point.evidence === "partial"));
 
-// Pointer hover shows one period. Keyboard and screen reader users read the same values in the data table.
 const hoverIndex = ref<number>();
 const hovered = computed(() => (hoverIndex.value === undefined ? undefined : plotted.value[hoverIndex.value]));
 function hover(event: PointerEvent): void {

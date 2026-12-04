@@ -32,7 +32,6 @@ describe("viteHubPageToolsBase", () => {
     expect(viteHubPageToolsBase({ base: "/portal/", nitro: { baseURL: "/portal/" } }, {})).toEqual({ base: "/portal", mount: "" })
     expect(viteHubPageToolsBase({ base: "/portal/" }, { NITRO_APP_BASE_URL: "/portal/" })).toEqual({ base: "/portal", mount: "" })
     expect(viteHubPageToolsBase({ base: "/a/b/", nitro: { baseURL: "/a/" } }, {})).toEqual({ base: "/a/b", mount: "/b" })
-    // Nuxt: the module sets ViteHub's app base constant, and Nitro serves below `app.baseURL`.
     expect(viteHubPageToolsBase({ define: { __VITEHUB_APP_BASE_URL__: "\"/docs/\"" }, nitro: { baseURL: "/docs/" } }, {})).toEqual({ base: "/docs", mount: "" })
     expect(viteHubPageToolsBase({ base: "/_nuxt/", [VITEHUB_APP_BASE_URL]: "/docs/", nitro: { baseURL: "/docs/" } }, {})).toEqual({ base: "/docs", mount: "" })
   })
@@ -55,7 +54,6 @@ describe("viteHubPageToolsBase", () => {
 describe("viteHubPageToolsIndexHtml", () => {
   const html = "<!doctype html><html><body><main id=\"app\"></main></body></html>"
 
-  /** Runs the added script with a page URL and cookie, and returns the URLs that it imports. */
   function run(page: string, path: string, cookie = ""): string[] {
     const script = /<script type="module" data-vitehub-page-tools>(.*?)<\/script>/.exec(page)?.[1]
     if (!script) return []
@@ -66,7 +64,6 @@ describe("viteHubPageToolsIndexHtml", () => {
   }
 
   it("adds one hint check for any number of owner packages", () => {
-    // Comments, then the Console: Vite passes the HTML of one hook to the next.
     const first = viteHubPageToolsIndexHtml(html, "/")
     expect(first).toBeDefined()
     expect(viteHubPageToolsIndexHtml(first!, "/")).toBeUndefined()
@@ -76,13 +73,11 @@ describe("viteHubPageToolsIndexHtml", () => {
 
   it("imports the loader only with the hint", () => {
     const page = viteHubPageToolsIndexHtml(html, "/")!
-    // The loader URL points into the asset route above, with a cache-busting version.
     expect(viteHubPageToolsLoader).toMatch(/^\/_vitehub\/page\/assets\/loader\.js\?v=\d+$/)
     expect(run(page, "/")).toEqual([])
     expect(run(page, "/", "theme=dark")).toEqual([])
     expect(run(page, "/?vitehub")).toEqual([viteHubPageToolsLoader])
     expect(run(page, "/pricing", "theme=dark; vitehub-tools=1")).toEqual([viteHubPageToolsLoader])
-    // A link to a comment thread loads the tools too, also after the person turned them off.
     expect(run(page, "/pricing?comment=3", "vitehub-tools=0")).toEqual([viteHubPageToolsLoader])
     expect(run(page, "/pricing?commentary=3")).toEqual([])
   })

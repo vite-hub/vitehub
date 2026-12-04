@@ -1,7 +1,6 @@
 import { effectScope, nextTick, ref } from "vue"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-// Better Auth's client, recorded: which options it was created with, and every call it answered.
 const betterAuth = vi.hoisted(() => ({
   created: [] as unknown[],
   calls: [] as unknown[][],
@@ -24,13 +23,11 @@ vi.mock("better-auth/vue", () => ({
       signIn: { social: async (input: unknown) => { betterAuth.calls.push(["signIn.social", input]); return { data: input } } },
       signOut: async (...args: unknown[]) => {
         betterAuth.calls.push(["signOut", ...args])
-        // Better Auth calls the success hook of the merged fetch options, as its client proxy does.
         const fetchOptions: unknown = typeof args[0] === "object" && args[0] !== null ? Reflect.get(args[0], "fetchOptions") : undefined
         const onSuccess: unknown = typeof fetchOptions === "object" && fetchOptions !== null ? Reflect.get(fetchOptions, "onSuccess") : undefined
         if (typeof onSuccess === "function") await onSuccess({ data: betterAuth.signOutResult })
         return betterAuth.signOutResult
       },
-      // Better Auth reads the session when its `useSession()` hook first mounts.
       useSession: () => {
         betterAuth.subscriptions++
         betterAuth.calls.push(["useSession"])
@@ -42,9 +39,8 @@ vi.mock("better-auth/vue", () => ({
   },
 }))
 
-// The app's `auth.client.ts`, which `hubAuth()` serves as `#vitehub/auth/client`.
 const appClient = vi.hoisted(() => ({ options: { plugins: [{ id: "admin-client" }] } }))
-vi.mock("#vitehub/auth/client", () => ({ default: appClient.options }))
+vi.mock("#vitehub/auth/client", () => ({ default: appClient.options, extensions: undefined }))
 
 const { authClient, createAuthClient, loadAuthClient, onSignOut, setDefaultAuthBasePath, setNuxtAppResolver, setSessionSeedResolver, setSignOutHandler, useAuthClient, useUserSession } = await import("../src/vue.ts")
 
@@ -52,7 +48,6 @@ const signedIn = { session: { id: "s" }, user: { id: "u", name: "Ada" } }
 
 type Browser = { window: EventTarget, page: EventTarget & { visibilityState: string } }
 
-/** A browser with the events that can change the session: `storage` and `online` on `window`, `visibilitychange` on `document`. */
 function stubBrowser(): Browser {
   const browser = { window: new EventTarget(), page: Object.assign(new EventTarget(), { visibilityState: "visible" }) }
   vi.stubGlobal("window", browser.window)
@@ -60,13 +55,11 @@ function stubBrowser(): Browser {
   return browser
 }
 
-/** Lets a dynamic import and its watchers run. */
 async function settle(): Promise<void> {
   for (let tick = 0; tick < 5; tick++) await new Promise(resolve => setTimeout(resolve, 0))
 }
 
 beforeEach(() => {
-  // Better Auth's session atom before its first read: pending, with no data.
   betterAuth.session = ref({ data: null, error: null, isPending: true, isRefetching: false, refetch: async () => {} })
 })
 
@@ -137,10 +130,8 @@ describe("Vue Auth composables", () => {
   })
 
   it("creates the default client with the path that the Nuxt module set, when it loads", async () => {
-    // A new module, so the default client of the other tests stays as it is.
     vi.resetModules()
     const vue = await import("../src/vue.ts")
-    // The Nuxt plugin sets the path after this entry loads: `defineAuth({ basePath: '/auth' })` below `app.baseURL` `/app/`.
     vue.setDefaultAuthBasePath("/app/auth")
     await vue.useUserSession().signOut()
     expect(betterAuth.created).toEqual([{ basePath: "/app/auth", plugins: [{ id: "admin-client" }] }])
@@ -183,7 +174,6 @@ describe("Vue Auth composables", () => {
     expect(session.loggedIn.value).toBe(true)
     expect(session.user.value).toEqual({ id: "u" })
 
-    // The state belongs to the app, not to the first component, so the next component still sees sign-out.
     scope.stop()
     real.value = { ...real.value, data: null }
     await nextTick()
@@ -224,8 +214,6 @@ describe("Vue Auth composables", () => {
     vi.stubGlobal("window", {})
     const signedIn = { session: { id: "s" }, user: { id: "u" } }
     const real = ref({ data: null as unknown, error: null, isPending: false, isRefetching: false, refetch: async () => {} })
-    // Better Auth cancels a read when it starts another one, such as after a sign-in. The cancelled read resolves
-    // without an answer while the later read is still running.
     real.value.refetch = async () => {
       real.value = { ...real.value, isRefetching: true }
       await Promise.resolve()
@@ -295,7 +283,6 @@ describe("Vue Auth composables", () => {
     page.dispatchEvent(new Event("visibilitychange"))
     await vi.waitFor(() => expect(betterAuth.created).toHaveLength(1))
     await nextTick()
-    // Better Auth starts pending with no data. The page must not flash signed out.
     expect(session.loggedIn.value).toBe(true)
     real.value = { ...real.value, isPending: false, data: null }
     await nextTick()
@@ -338,7 +325,6 @@ describe("Vue Auth composables", () => {
     trigger(browser)
     await settle()
     expect(betterAuth.created).toHaveLength(1)
-    // Both hooks share one store, which follows Better Auth's session atom once. The atom reads the session when it mounts.
     expect(betterAuth.calls).toEqual([["useSession"]])
     expect(session.loggedIn.value).toBe(true)
     scope.stop()
@@ -392,7 +378,6 @@ describe("Vue Auth composables", () => {
     useUserSession(createAuthClient())
     page.dispatchEvent(new Event("visibilitychange"))
     await settle()
-    // Better Auth then keeps the session when its read fails, as it does after its own first read.
     expect(betterAuth.hydrated).toEqual([signedIn])
   })
 
@@ -414,7 +399,6 @@ describe("Vue Auth composables", () => {
     browser.page.dispatchEvent(new Event("visibilitychange"))
     browser.window.dispatchEvent(Object.assign(new Event("storage"), { key: "better-auth.message" }))
     await settle()
-    // Better Auth could not load offline, and a failed load would stay failed.
     expect(betterAuth.created).toEqual([])
     navigator.onLine = true
     browser.window.dispatchEvent(new Event("online"))
@@ -459,10 +443,8 @@ describe("Vue Auth composables", () => {
 })
 
 describe("signOut() of useUserSession()", () => {
-  // `location.assign()` of the browser: a full page load.
   const pageLoads = vi.fn()
 
-  /** A signed-in browser, with Better Auth's session store, which every `useSession()` of a client follows. */
   function signedIn({ browser = true } = {}) {
     pageLoads.mockClear()
     if (browser) vi.stubGlobal("window", {})
@@ -494,7 +476,6 @@ describe("signOut() of useUserSession()", () => {
 
     await signOut({ redirectTo: "/goodbye", fetchOptions: { headers: { "x-reason": "menu" } } })
 
-    // The session store follows Better Auth's session atom before the call runs.
     expect(betterAuth.calls).toEqual([["useSession"], ["signOut", { disableRedirect: true, fetchOptions: { headers: { "x-reason": "menu" }, body: { disableRedirect: true }, onSuccess: expect.any(Function) } }]])
     expect(pageLoads).toHaveBeenCalledExactlyOnceWith("/goodbye")
   })
@@ -588,7 +569,6 @@ describe("signOut() of useUserSession()", () => {
     expect(pageLoads).not.toHaveBeenCalled()
   })
 
-  // The provider's sign-out page, as the server answers it with `disableRedirect: true`.
   const logout = "https://idp.example.com/logout?id_token_hint=token"
 
   it.each([
@@ -611,7 +591,6 @@ describe("signOut() of useUserSession()", () => {
     const result = await session.signOut({ redirectTo: "/goodbye" })
     stop()
 
-    // Without `disableRedirect`, Better Auth opens the page inside its `signOut()`, before the listeners run.
     expect(betterAuth.calls.at(-1)).toEqual(["signOut", { disableRedirect: true, fetchOptions: { body: { disableRedirect: true }, onSuccess: expect.any(Function) } }])
     expect(steps).toEqual(["listener done", `open ${logout}`])
     expect(result).toEqual(returned)

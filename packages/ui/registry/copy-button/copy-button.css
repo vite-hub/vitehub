@@ -115,7 +115,7 @@
     width: 1.25rem;
   }
 
-  [data-slot="copy-button"][data-loading] [data-slot="copy-button-icon"] {
+  [data-slot="copy-button"][data-loading] [data-copy-button-loader] {
     animation: copy-button-spin 1s linear infinite;
   }
 
@@ -130,7 +130,7 @@
       transition: none;
     }
 
-    [data-slot="copy-button"][data-loading] [data-slot="copy-button-icon"] {
+    [data-slot="copy-button"][data-loading] [data-copy-button-loader] {
       animation: none;
     }
   }

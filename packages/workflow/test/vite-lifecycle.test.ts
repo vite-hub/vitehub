@@ -51,6 +51,7 @@ vi.mock("@vite-hub/internal/build/provider-output-sources", () => ({
 
 vi.mock("@vite-hub/internal/build/vite", async importOriginal => ({
   VITEHUB_NITRO_CONFIG_CONTEXT: "__vitehubNitroConfigContext",
+  VITEHUB_PROJECT_ROOT: "__vitehubProjectRoot",
   VITEHUB_SERVER_DIRS: "__vitehubServerDirs",
   collectViteHubProviderImportAliases: () => ({}),
   createNoExternalAddition: () => (value: unknown) => value,
@@ -89,7 +90,6 @@ import { hubWorkflow } from "../src/vite.ts"
 
 function functionHook(hook: unknown, name: string): (...args: unknown[]) => unknown {
   if (typeof hook !== "function") throw new TypeError(`Expected ${name} hook`)
-  // SAFETY: The runtime check above proves this Vite hook is callable.
   return hook as (...args: unknown[]) => unknown
 }
 
@@ -160,7 +160,8 @@ describe("Workflow Provider Output lifecycle", () => {
       await functionHook(plugin.buildEnd, "buildEnd").call(context)
       expect(lifecycle.writeProviderEntries).toHaveBeenLastCalledWith(
         projectRoot, workflow, expect.anything(), configs[index]!.__vitehubServerDirs,
-        undefined, undefined, projectRoot, expect.any(String), expect.any(Map), true,
+        undefined, undefined, projectRoot, expect.any(String), expect.any(Map), true, projectRoot,
+        { projectRoot, sourcesDir: expect.stringMatching(/[\\/]sources$/) },
       )
       expect(lifecycle.contribute).toHaveBeenLastCalledWith(catalogs[index], expect.anything(), undefined)
       await closeBundleHook(plugin).call(context)
@@ -297,7 +298,7 @@ describe("Workflow Provider Output lifecycle", () => {
     expect(lifecycle.retainSources).not.toHaveBeenCalled()
     expect(lifecycle.writeProviderEntries).toHaveBeenCalledWith(
       projectRoot, undefined, expect.anything(), undefined,
-      undefined, undefined, projectRoot, expect.any(String), expect.any(Map), false,
+      undefined, undefined, projectRoot, expect.any(String), expect.any(Map), false, projectRoot, undefined,
     )
     expect(lifecycle.contribute).toHaveBeenCalledOnce()
     expect(lifecycle.finalize).toHaveBeenCalledOnce()

@@ -58,7 +58,6 @@ describe("blob.delete({ prefix }) on fs", () => {
     const storage = await fsStorage()
     await storage.put("photos/a.txt", "x")
     const driver = createFsDriver({ base: tempDirs[0]!, driver: "fs" })
-    // The derived cache keys a variant by the hash of its source pathname.
     await driver.put(`_vitehub/derived/${await sha256(JSON.stringify("photos/a.txt"))}/variant`, "cached")
 
     const [, result] = await storage.delete({ prefix: "photos/" })

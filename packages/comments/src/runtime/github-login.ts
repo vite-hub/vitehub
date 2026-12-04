@@ -3,6 +3,7 @@ import { hkdfSync } from "node:crypto"
 import { defineAuth } from "@vite-hub/auth"
 import { stateless } from "@vite-hub/auth/presets"
 import { getActiveCloudflareBinding } from "@vite-hub/internal/runtime/cloudflare-env"
+import { clientRequest } from "@vite-hub/internal/runtime/client-request"
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { readViteHubSecret, viteHubSecretMinimumLength, viteHubSecretSalt } from "@vite-hub/internal/secret"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
@@ -21,10 +22,8 @@ export const githubLoginEnv = { clientId: "VITEHUB_GITHUB_CLIENT_ID", clientSecr
 /** Where Better Auth serves the GitHub sign-in of Comments. */
 export const githubLoginPath: string = `${commentsRoute}/auth`
 
-/** How long a sign-in lasts. The session is in an encrypted cookie, so it cannot be revoked before then. */
 const sessionLifetime = "7d"
 
-/** How long Comments trusts the repository access that GitHub reported for a person. */
 const accessLifetime = 5 * 60_000
 
 const userResponse = v.object({ login: v.string() })
@@ -46,11 +45,6 @@ function serverEnv(name: string): string | undefined {
   return typeof value === "string" && value ? value : undefined
 }
 
-/**
- * The secret of the session cookies: derived from `VITEHUB_SECRET` for Comments alone, so the app's own Auth cookies
- * and these never open each other. Without a root secret, Better Auth uses its development secret, and fails in
- * production.
- */
 function sessionSecret(): string | undefined {
   const root = readViteHubSecret({ VITEHUB_SECRET: serverEnv("VITEHUB_SECRET") })
   if (!root) return
@@ -77,12 +71,11 @@ export function createCommentsGitHubLogin(options: { repository?: string, apiUrl
   const instances = new Map<string, BetterAuth>()
   const access = new Map<string, CommentsGitHubAccess & { until: number }>()
 
-  // Better Auth loads on the first GitHub sign-in request, not when the Comments runtime starts.
   async function auth(event: CommentsRequestEvent, request: Request): Promise<BetterAuth> {
     const clientId = serverEnv(githubLoginEnv.clientId)!
     const clientSecret = serverEnv(githubLoginEnv.clientSecret)!
     const secret = sessionSecret()
-    const origin = applicationRequestOrigin(request)
+    const origin = applicationRequestOrigin(clientRequest(request))
     const key = [origin, clientId, clientSecret, secret].join("\0")
     let instance = instances.get(key)
     if (!instance) {
@@ -95,12 +88,9 @@ export function createCommentsGitHubLogin(options: { repository?: string, apiUrl
           github: {
             clientId,
             clientSecret,
-            // Better Auth needs an email, and GitHub hides it unless the App may read email addresses. GitHub's own
-            // noreply address keeps sign-in working without that permission.
             mapProfileToUser: (profile: { id: string | number, login: string, email?: string | null }) => profile.email ? {} : { email: `${profile.id}+${profile.login}@users.noreply.github.com` },
           },
         },
-        // The app's own Auth may use Better Auth's default cookie names.
         advanced: { cookiePrefix: "vitehub_comments" },
       }))
       instance = (await import("@vite-hub/auth/internal/server")).createAuthForRequest(definition, request, event)
@@ -129,7 +119,6 @@ export function createCommentsGitHubLogin(options: { repository?: string, apiUrl
       options.repository ? github(token, `/repos/${options.repository}`) : undefined,
     ])
     const login = v.parse(userResponse, user).login
-    // GitHub answers 404 for a private repository that the person cannot see.
     const write = repository === undefined ? false : v.parse(repositoryResponse, repository).permissions?.push === true
     const result: CommentsGitHubAccess = { login, ...(options.repository ? { repository: options.repository } : {}), write }
     if (access.size > 1000) access.clear()
@@ -148,7 +137,6 @@ export function createCommentsGitHubLogin(options: { repository?: string, apiUrl
       const session = await instance.api.getSession({ headers: request.headers })
       const user: unknown = session?.user
       if (!user || typeof user !== "object" || !("id" in user) || typeof user.id !== "string") return null
-      // The GitHub token is in the account cookie of the session. Without it, Comments cannot check the repository.
       const accessToken = await instance.api.getAccessToken({ body: { useAccountCookie: true }, headers: request.headers })
         .then(tokens => tokens.accessToken, () => undefined)
       if (!accessToken) return null
@@ -163,7 +151,6 @@ export function createCommentsGitHubLogin(options: { repository?: string, apiUrl
       }
       const instance = await auth(request, request)
       const url = new URL(request.url)
-      // Starts the GitHub sign-in, then comes back to the page with comment mode on.
       if (path === "/auth/github" && request.method === "GET") {
         const response = await instance.api.signInSocial({ body: { provider: "github", callbackURL: safeReturn(url.searchParams.get("return")), disableRedirect: true }, headers: request.headers, asResponse: true })
         const body: unknown = await response.json().catch(() => undefined)

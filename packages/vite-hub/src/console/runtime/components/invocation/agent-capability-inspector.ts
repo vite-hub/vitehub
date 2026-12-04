@@ -89,8 +89,6 @@ function catalogComponent(render: (props: Record<string, unknown>, children: VNo
   });
 }
 
-// The public `vite-hub/console/ui` entry emits declarations with isolatedDeclarations, so the
-// exported component spells out the prop and emit options that `defineComponent` infers.
 type AgentCapabilityInspectorPropOptions = {
   invocation: { type: PropType<AgentInvocationView>; required: true };
 };
@@ -102,7 +100,6 @@ type AgentCapabilityInspectorEmits = {
 const agentCapabilityInspector = defineComponent({
   name: "AgentCapabilityInspector",
   emits: {
-    /** Emitted with the first recorded call of a tool the viewer selects. */
     selectActivity: (id: string) => Boolean(id),
   },
   props: {

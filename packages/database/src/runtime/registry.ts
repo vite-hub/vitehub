@@ -39,10 +39,6 @@ type RegisteredDatabaseDialect<Name extends keyof DatabaseRegistry> = DatabaseRe
 
 type RegisteredDatabaseClient<Name extends keyof DatabaseRegistry> = DatabaseRegistry[Name] extends { client: infer TClient } ? TClient : unknown
 
-/**
- * A registry entry sets `relations` to one relations object, or to a list of parts that merge like Nuxt layers, lowest
- * precedence first. The generated registry lists the parts of contributed tables and of each layer.
- */
 type RegisteredDatabaseRelations<Name extends keyof DatabaseRegistry> = DatabaseRegistry[Name] extends { relations: infer TRelations }
   ? TRelations extends readonly unknown[]
     ? MergeDatabaseRelations<RegisteredDatabaseSchema<Name>, TRelations>
@@ -61,17 +57,12 @@ type RuntimeDatabaseLookup = RuntimeDatabaseRegistry & {
   default: DefaultDatabaseEntry
 } & Record<string, RuntimeDatabaseEntry<Record<string, unknown>>>
 
-/**
- * An object that forwards every read to `resolve()`. Database Definitions import this module, and the generated
- * registry imports the Definitions, so the registry must not be read while the modules load.
- */
 function deferred<T extends object>(resolve: () => T, bindMethods = false): T {
   // SAFETY: Every trap forwards to the resolved object, so the proxy behaves as that object.
   return new Proxy({} as T, {
     get: (_, property) => {
       const target = resolve()
       const value: unknown = Reflect.get(target, property, target)
-      // A Drizzle method reads its own instance through `this`.
       return bindMethods && property !== "$client" && typeof value === "function" ? value.bind(target) : value
     },
     getOwnPropertyDescriptor: (_, property) => {
@@ -103,7 +94,6 @@ export const schema = deferred(() => virtualSchema) as DefaultDatabaseEntry["sch
 
 type IsUnion<T, U = T> = T extends unknown ? ([U] extends [T] ? false : true) : never
 
-/** The Database that `useDatabase()` returns without a name: `default`, else the only one. */
 type DefaultDatabaseName = "default" extends keyof RuntimeDatabaseRegistry
   ? "default"
   : true extends IsUnion<keyof RuntimeDatabaseRegistry> ? never : keyof RuntimeDatabaseRegistry
@@ -174,7 +164,6 @@ export function getPostgresConnectionUrl(name = "default"): string | undefined {
  * await ensureMigrations()
  */
 export function ensureMigrations(name?: keyof RuntimeDatabaseRegistry & string): Promise<void> {
-  // A dynamic import keeps the migration SQL out of the server start until a call needs it.
   const load = () => import("#vitehub/database/migrations").then(module => module.default)
   return ensureDatabaseMigrations({ databases, load }, name === undefined ? undefined : [name])
 }

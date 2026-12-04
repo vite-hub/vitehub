@@ -29,11 +29,9 @@ it("adds canonical sources for discovered gateway and Channel fields", async () 
       'export default defineAgent({ driver: codexDriver({ gateway: cliproxy({ headers: cloudflareAccess() }) }), channels: { telegram: telegram() } })',
     ].join("\n"))
     const envPlugin = hubEnv()
-    // Match the framework integration: discovery runs before Server Env reads the config.
     const configHook = envPlugin.config
     if (!configHook) throw new Error("Expected the Server Env config hook")
     envPlugin.config = { order: "post", handler: "handler" in configHook ? configHook.handler : configHook }
-    // SAFETY: hubEnv uses the same Vite plugin API across workspace peer dependency contexts.
     await resolveConfig({ root, configFile: false, plugins: [agentChannelEnvPlugin(), envPlugin as Plugin] }, "build")
     const description = await readFile(join(root, ".vitehub", "env", "description.mjs"), "utf8")
     expect(description).toContain("VITEHUB_CLIPROXY_API_KEY")
@@ -46,7 +44,6 @@ it("adds canonical sources for discovered gateway and Channel fields", async () 
     const server = await readFile(join(root, ".vitehub", "env", "server.mjs"), "utf8")
     expect(server).toContain("VITEHUB_CLIPROXY_API_KEY")
     expect(server).toContain("CLIPROXY_API_KEY")
-    // A Telegram Channel does not need the optional Forge package.
     expect(assertFeaturePackages).not.toHaveBeenCalled()
   }
   finally {
@@ -68,7 +65,6 @@ it("declares only the Slack names that the adapter reads, beside a flat app decl
     const configHook = envPlugin.config
     if (!configHook) throw new Error("Expected the Server Env config hook")
     envPlugin.config = { order: "post", handler: "handler" in configHook ? configHook.handler : configHook }
-    // SAFETY: hubEnv uses the same Vite plugin API across workspace peer dependency contexts.
     await resolveConfig({ root, configFile: false, plugins: [agentChannelEnvPlugin(), envPlugin as Plugin] }, "build")
     const description = await readFile(join(root, ".vitehub", "env", "description.mjs"), "utf8")
     expect(description).toContain("SLACK_SIGNING_SECRET")
@@ -118,14 +114,11 @@ it.each([
       const configHook = envPlugin.config
       if (!configHook) throw new Error("Expected the Server Env config hook")
       envPlugin.config = { order: "post", handler: "handler" in configHook ? configHook.handler : configHook }
-      // SAFETY: hubEnv uses the same Vite plugin API across workspace peer dependency contexts.
       await resolveConfig({ root, configFile: false, plugins: [agentChannelEnvPlugin(options), envPlugin as Plugin] }, command)
       const { describeServerEnv } = await import(`${join(root, ".vitehub", "env", "description.mjs")}?${command}`) as { describeServerEnv: () => { entries: { path?: string, required: boolean }[] } }
       return describeServerEnv().entries.find(entry => entry.path?.endsWith("telegram.botToken"))
     }
-    // The simulated chat needs no bot token, so `useServerEnv()` must not fail without it.
     expect(await botToken("serve")).toMatchObject({ required: false })
-    // A build talks to the real Telegram, so the token stays required.
     expect(await botToken("build")).toMatchObject({ required: true })
   }
   finally {

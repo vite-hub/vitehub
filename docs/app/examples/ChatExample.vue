@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { UIMessage } from "ai";
 
-// A short exchange with a tool call, as `useChat()` would hold it after two turns.
 const messages: UIMessage[] = [
   {
     id: "user-1",

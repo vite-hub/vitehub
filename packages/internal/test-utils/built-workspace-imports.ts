@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises"
 import { resolveModuleURL } from "exsolve"
 
-/** Follow static imports without tree shaking, including external Workspace package entries. */
 export async function readBuiltWorkspaceImports(entry: URL): Promise<{ imports: string[], code: string }> {
   const seen = new Set<string>()
   const imports = new Set<string>()

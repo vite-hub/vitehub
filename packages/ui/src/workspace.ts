@@ -1,5 +1,3 @@
-// Outside the root barrel, so chat pages never load CodeMirror or xterm. `Workspace` with a runner is the whole
-// workspace. The parts build other layouts, and render the state of `useWebContainer()` from `@vite-hub/web-container/vue`.
 export { BrowserSupportNotice, detectUnsupportedBrowser, type UnsupportedBrowser } from "./workspace/browser-support-notice.ts";
 export {
   ConnectPanel,
@@ -27,7 +25,6 @@ export {
 } from "./workspace/workspace.ts";
 export { WorkspaceBar } from "./workspace/workspace-bar.ts";
 export { bootChecklist, WorkspaceBootStatus, type BootStepState, type BootStepView } from "./workspace/workspace-boot-status.ts";
-// The checklist formats its step times with the shared duration formatter. It stays public under its first name.
 export { formatDuration as formatElapsed } from "./internal/format.ts";
 export { WorkspaceEditor } from "./workspace/workspace-editor.ts";
 export { WorkspaceEditorHead } from "./workspace/workspace-editor-head.ts";

@@ -6,15 +6,9 @@ import { consoleStatusValue, consoleValueParts } from "../client/format";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleCodeText from "./console-code-text.vue";
 
-/**
- * A text value from an owner package, shown the Console way: a status word such as `Enabled` or `failed` as a status
- * dot, `succeeded at <timestamp>` as a status and a relative time, every other timestamp as a relative time with the
- * exact time in a tooltip, and text in backticks as code. Other text shows as it is.
- */
 const props = defineProps<{ value: string }>();
 
 const status = computed(() => consoleStatusValue(props.value));
-// `succeeded at 2026-10-15T11:00:00.000Z`, as Schedule's last run reads.
 const statusAt = computed(() => {
   const parts = consoleValueParts(props.value);
   const [first, time] = parts;

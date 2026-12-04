@@ -62,7 +62,6 @@ describe("configured ability clients", () => {
     expect(ability!.can("posts.edit", ownPost)).toBe(true)
     expect(root.innerHTML).toContain("Edit")
 
-    // Hydration keeps the server's session without a read. A refresh reads it at the custom path.
     expect(requests).toEqual([])
     await refresh!()
     expect(requests.length).toBeGreaterThan(0)
@@ -71,7 +70,6 @@ describe("configured ability clients", () => {
     expect(root.innerHTML).toContain("Edit")
     expect(requests.every(url => url.endsWith("/auth/get-session"))).toBe(true)
 
-    // A second answer proves the hooks follow the browser client rather than retaining only the SSR seed.
     answer = null
     await refresh!()
     await vi.waitFor(() => expect(ability!.can("posts.edit", ownPost)).toBe(false))

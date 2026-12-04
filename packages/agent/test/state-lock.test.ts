@@ -40,7 +40,6 @@ async function durableState() {
     },
   }
   const { ViteHubAgentStateDO } = await import("../src/cloudflare/state.ts")
-  // SAFETY: The fixture supplies the Durable Object storage and initialization interfaces used by this implementation.
   const actor = new ViteHubAgentStateDO({ blockConcurrencyWhile: (run: () => Promise<void>) => { void run() }, storage } as never, {})
   return { actor, sql }
 }

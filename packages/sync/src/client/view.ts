@@ -1,4 +1,3 @@
-// Pure decisions of the Sync client. The store calls them and does the side effects.
 import { syncErrors } from "../errors.ts"
 import { provisionalAccount } from "./account.ts"
 import { SyncError } from "./types.ts"
@@ -74,10 +73,6 @@ function singleValues(values: SyncValues | undefined): SyncValues {
   return single
 }
 
-/**
- * `true` when the write belongs to `account`, or was made before the first pull. A write of an account waits for the
- * pull that tells the account, such as after `clearSync({ keepWrites: true })`.
- */
 function isOwn(write: SyncNewWrite, account: string | undefined): boolean {
   return write.account === null || write.account === account
 }
@@ -100,7 +95,6 @@ function generationOf(value: { account: string, scope: { id: string }, version: 
   return JSON.stringify([value.account, value.scope.id, value.version, subset])
 }
 
-/** The row of an insert on the wire: the single scope values, then the caller's value, then the key. */
 function wireRow(write: Extract<SyncNewWrite, { op: "insert" }>, meta: SyncMeta | undefined): SyncRow {
   const column = keyColumnOf(meta)
   return { ...singleValues(meta?.scope.values), ...write.value, ...(column === undefined ? {} : { [column]: write.key }) }
@@ -115,10 +109,6 @@ function insertedRow(value: SyncRow, key: SyncKey, meta: SyncMeta | undefined, w
   return { ...meta?.defaults, ...where, ...singleValues(meta?.scope.values), ...(column === undefined ? { id: key } : {}), ...value, ...(column === undefined ? {} : { [column]: key }) }
 }
 
-/**
- * A row write of an optimistic function. `row` of an update with `local.sync()` is the whole row after the patch, so a
- * store of another subset can show a row that moves into it.
- */
 type SyncLocalWrite =
   | { op: "insert", key: SyncKey, value: SyncRow }
   | { op: "update", key: SyncKey, patch: SyncRow, row?: SyncRow }
@@ -166,12 +156,10 @@ interface SyncView {
   outgoing: ReadonlyMap<string, readonly SyncLinkedWrite[]>
 }
 
-/** The key of the row number `index` that an optimistic action inserts without a key. */
 function actionKey(id: string, index: number): SyncKey {
   return index ? `${id}-${index}` : id
 }
 
-/** `true` when an inserted row belongs to the subset: it has each value of the subset. */
 function inSubset(value: SyncRow, where: SyncValues): boolean {
   return Object.entries(where).every(([column, wanted]) => value[column] === wanted)
 }
@@ -217,7 +205,6 @@ function buildView(confirmed: ReadonlyMap<SyncKey, SyncRow>, writes: readonly Sy
       if (row) rows().set(write.key, { ...row, ...write.patch })
     }
   }
-  // The rows of each other Sync name as the optimistic functions changed them, in order: `null` after a delete.
   const changes = new Map<string, Map<SyncKey, SyncRow | null>>()
   for (const write of writes) {
     if (!(context.active ? context.active(write) : isActive(write, account))) continue
@@ -234,7 +221,6 @@ function buildView(confirmed: ReadonlyMap<SyncKey, SyncRow>, writes: readonly Sy
       return typeof given === "string" && given ? given : actionKey(write.id, inserted++)
     }
     const handed = context.handed?.has(write.id) ?? false
-    // `local.sync(name)` of this function, by name.
     const linked = new Map<string, SyncLocal<SyncRow>>()
     const storesOf = (name: string): SyncLocal<SyncRow> => {
       const found = linked.get(name)
@@ -300,7 +286,6 @@ function buildView(confirmed: ReadonlyMap<SyncKey, SyncRow>, writes: readonly Sy
     }
     open = false
   }
-  // The writes of applied actions do not show as pending: the server has them.
   for (const write of context.held ?? []) linkWrite(rows(), write, context.where, meta)
   return { rows: view ?? confirmed, pending, outgoing }
 }
@@ -336,7 +321,6 @@ function pullChange(meta: SyncMeta | undefined, pull: SyncPullResponse, writes: 
     return next === write ? [] : [next]
   })
   const seqs = provisional ? writes.filter(write => write.account === provisional).map(write => write.seq) : []
-  // A page of a snapshot says where the next one starts. Other pulls, such as the one in a push answer, keep it.
   const after = pull.after !== undefined ? pull.after ?? undefined : pull.reset ? undefined : meta?.after
   return {
     meta: { key: pull.key, cursor: pull.cursor, scope: pull.scope, account: pull.account, version: pull.version, defaults: pull.defaults, ...(after === undefined ? {} : { after }) },

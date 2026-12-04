@@ -180,14 +180,11 @@ function publicError(
   return { code, ...(details ? { details } : {}), error }
 }
 
-// Codex and similar providers report "... try again at Sep 15th, 2026 1:23 AM." in the failure text.
-// A date without a zone is read in the server's local time zone, the same clock the provider process used.
 function quotaResetDetails(message: unknown): AgentPublicErrorDetails | undefined {
   if (typeof message !== "string") return
   const afterPrompt = message.match(/try again at\s+(.+)/i)?.[1]
   if (!afterPrompt) return
 
-  // Match timestamps first to keep periods in abbreviations and explicit zones.
   const timestamp = afterPrompt.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,\s*|\s+)\d{4}\s+\d{1,2}:\d{2}\s+[ap]\.?m\.?(?:\s+(?:UTC|GMT|UT|[ECMP][DS]T|CET|CEST|EET|EEST|BST|IST|JST|AEST|AEDT|[+-]\d{2}:?\d{2}))?)(?=\.(?!\d)|\s*$)/i)?.[1]
   const resetText = timestamp?.replace(/\.$/, "")
   if (!resetText || resetText.length > 64) return
@@ -198,27 +195,18 @@ function quotaResetDetails(message: unknown): AgentPublicErrorDetails | undefine
     ? Number(isoDate[2]) - 1
     : ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].indexOf(namedDate?.[1]?.slice(0, 3).toLowerCase() ?? "")
   const day = Number(isoDate?.[3] ?? namedDate?.[2])
-  // Date.parse applies legacy 1900-based conversion to named years below 100.
-  // Reject them rather than publishing an instant for a different calendar year.
   if (namedDate && year < 100) return
   const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
   const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month]
-  // Date.parse normalizes overflow days, so validate the provider's calendar date first.
   if (daysInMonth === undefined || day < 1 || day > daysInMonth) return
   const namedTime = namedDate && resetText.match(/\s(\d{1,2}):(\d{2})\s+([ap])\.?m\.?(?:\s+(.+))?$/i)
-  // Date.parse can normalize invalid clock fields in named dates too.
   if (namedTime && (Number(namedTime[1]) < 1 || Number(namedTime[1]) > 12 || Number(namedTime[2]) > 59)) return
   const isoTime = isoDate && resetText.match(/T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?/i)
-  // Date.parse can normalize invalid ISO clock fields too.
   if (isoTime && (Number(isoTime[1]) > 23 || Number(isoTime[2]) > 59 || Number(isoTime[3] ?? 0) > 59)) return
-  // `resetAt` is serialized with millisecond precision. Reject finer input so
-  // the public text and instant cannot describe different times.
   if (isoTime?.[4] && isoTime[4].length > 3) return
   const offset = resetText.match(/[+-](\d{2}):?(\d{2})$/)
   if (offset && (Number(offset[1]) > 14 || Number(offset[2]) > 59 || Number(offset[1]) === 14 && Number(offset[2]) !== 0)) return
   const namedZone = resetText.match(/\s(UTC|GMT|UT|[ECMP][DS]T|CET|CEST|EET|EEST|BST|IST|JST|AEST|AEDT)$/i)?.[1]
-  // These abbreviations identify different offsets in different regions.
-  // Without provider locale context, no single reset instant is safe to publish.
   if (namedZone && /^(?:BST|IST|CST|CDT|EST|EDT|MST|PST)$/i.test(namedZone)) return
   const namedZoneOffsets: Record<string, string> = {
     aest: "+10:00",
@@ -241,8 +229,6 @@ function quotaResetDetails(message: unknown): AgentPublicErrorDetails | undefine
     .replace(/\b(\d{1,2})(?:st|nd|rd|th)\b/gi, "$1")
     .replace(/\b([ap])\.m\.?/gi, "$1m"))
   if (!Number.isFinite(time)) return
-  // Date.parse normalizes nonexistent local wall times during DST transitions.
-  // Do not publish a reset instant that differs from the provider's unzoned clock.
   if (namedTime && !namedTime[4] && !namedZone || isoTime && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(resetText)) {
     const parsed = new Date(time)
     const hour = namedTime
@@ -258,9 +244,6 @@ function quotaResetDetails(message: unknown): AgentPublicErrorDetails | undefine
       || parsed.getMinutes() !== minute
       || parsed.getSeconds() !== second
       || parsed.getMilliseconds() !== millisecond) return
-    // During a DST fall-back transition, the same local wall time occurs twice.
-    // Date.parse chooses one occurrence, but an unzoned provider timestamp does
-    // not identify which instant it means, so omit the reset details.
     const localPartsMatch = (candidate: Date) => candidate.getFullYear() === year
       && candidate.getMonth() === month
       && candidate.getDate() === day
@@ -358,14 +341,8 @@ function aiSdkProviderPublicError(error: unknown): AgentPublicError | undefined 
   }
 }
 
-// A spending limit or cap counts only when the same sentence says it was reached.
-// Messages that only mention one, such as probe notes, are not quota failures.
 const providerQuotaMessage = /usage limit|quota (?:is )?(?:exhausted|exceeded)|insufficient (?:quota|credits)|credit balance.*(?:low|exhausted)|spend(?:ing)?[\s_-]?(?:limit|cap)s?\b[^.]*\b(?:reached|exceeded|hit)\b|\b(?:reached|exceeded|hit)\b[^.]*\bspend(?:ing)?[\s_-]?(?:limit|cap)|(?:billing|spending) budget (?:is )?exceeded/i
 
-/**
- * The ChatGPT gateway diagnostics. Their fix is for the site owner, such as a sign-in or a Codex install, and they
- * carry no secrets, so a chat client can show them. A chat stream shows them in the same `CODE: message` form.
- */
 const chatgptGatewayDiagnosticCodes = new Set([
   "AGENT_R1015", "AGENT_R1016", "AGENT_R1017", "AGENT_R1018", "AGENT_R1019", "AGENT_R1020",
   "AGENT_R1021", "AGENT_R1022", "AGENT_R1023", "AGENT_R1024", "AGENT_R1026",
@@ -389,11 +366,6 @@ export function chatgptGatewayDiagnostic(error: unknown): string | undefined {
   return diagnosticErrorText(code, message)
 }
 
-/**
- * The AI emulator diagnostics. They stop a run before any provider call, their fix is a dev or test setting, and they
- * carry no secrets, so every public error surface shows them with their own code, in the `CODE: message` form.
- * A value replaces the message of a diagnostic that quotes a host value.
- */
 const emulationDiagnostics: Readonly<Record<AgentEmulationErrorCode, string | undefined>> = {
   AGENT_MODELS_EMULATE_ASK_UNSUPPORTED: undefined,
   AGENT_MODELS_EMULATE_CLAUDE_CODE_UNSUPPORTED: undefined,
@@ -423,7 +395,6 @@ function emulationPublicError(error: unknown): AgentPublicError | undefined {
   return publicError(emulationCode, diagnosticErrorText(emulationCode, message))
 }
 
-/** The failure inside a `runAgent()` error. Its own code only says that the run failed or stopped. */
 function runFailureCause(error: unknown): unknown {
   const code = readAgentErrorProperty(error, "code")
   return code === "AGENT_RUN_FAILED" || code === "AGENT_RUN_CANCELLED" || code === "AGENT_MODEL_GATEWAY_UNAUTHENTICATED"
@@ -439,10 +410,7 @@ export function toAgentPublicError(failure: unknown, context: AgentPublicErrorCo
     const providerError = aiSdkProviderPublicError(error)
     if (providerError) return providerError
     const chatgptError = chatgptGatewayDiagnostic(error)
-    // AGENT_R1017 is the plan usage limit. Like other exhausted quotas, a retry cannot succeed before the limit resets.
     if (chatgptError) return publicError(readAgentErrorProperty(error, "code") === "AGENT_R1017" ? "PROVIDER_QUOTA_EXHAUSTED" : "PROVIDER_UNAVAILABLE", chatgptError)
-    // Only provider runtime diagnostics may opt into text-based quota classification.
-    // Other internal failures can mention quotas without being provider failures.
     if (readAgentErrorProperty(error, "code") === "AGENT_R0726") {
       const message = readAgentErrorProperty(error, "message")
       if (typeof message === "string"
@@ -450,7 +418,6 @@ export function toAgentPublicError(failure: unknown, context: AgentPublicErrorCo
         return quotaExhausted(message)
       }
     }
-    // Chat and queued webhook timeouts. The same diagnostic also reports a lost inline turn, which is not a timeout.
     if (readAgentErrorProperty(error, "code") === "AGENT_R0820") {
       const message = readAgentErrorProperty(error, "message")
       if (typeof message === "string" && /\btimed out\b/.test(message)) {

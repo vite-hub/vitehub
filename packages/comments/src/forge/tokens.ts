@@ -1,4 +1,3 @@
-/** How long the GitHub token of a person's last request stays usable for the pull request sync that it started. */
 const tokenLifetime = 10 * 60_000
 
 const tokens = new Map<string, { token: string, until: number }>()

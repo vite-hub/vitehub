@@ -8,7 +8,6 @@ function isObjectLike(value: unknown): value is object {
   return value !== null && (typeof value === "object" || typeof value === "function")
 }
 
-/** A Web Request, also from another realm. A request event has no string `url` and `method` of its own. */
 function isAuthRequest(input: AuthRequestInput): input is AuthRequest {
   if (input instanceof Request) return true
   if ("~standard" in input) return false

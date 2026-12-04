@@ -73,7 +73,6 @@ export function github(input: GitHubSourceInput): WorkspaceSource {
       await prepareWorkspaceSource(source, ctx)
     },
     async checkAccess(ctx) {
-      // Without a token at build, a token that only the deployed app has can still read a private repository.
       if (!await resolveGitHubAuth(resolvedOptions.auth, ctx.rootDir)) return
       await (await getSourceForRoot(ctx.rootDir)).resolveRevision?.(ctx)
     },
@@ -97,7 +96,6 @@ export function github(input: GitHubSourceInput): WorkspaceSource {
       const { cache, ignore, include: sourceInclude, ref, repo, root } = options
       const subset = github({ auth: options.auth, cache, ignore, include: [...include], ref, repo, root })
       if (!sourceInclude) return subset
-      // Keep the subset inside the items this Source holds.
       const holds = (key: string) => matchesAny(key, typeof sourceInclude === "string" ? sourceInclude : [...sourceInclude])
       const getKeys = async (ctx: Parameters<WorkspaceSource["getKeys"]>[0]) => (await subset.getKeys(ctx)).filter(holds)
       return {

@@ -1,17 +1,3 @@
-// Copy of the skill's render.mjs with a page colour: --bg <hex> renders the card (or the sheet) on that colour,
-// so a transparent card is checked on the page it is made for. Run it from .tmp/illustrations (Playwright lives there).
-// Headless renders for hand-written SVG illustration cards. Never opens a window.
-//
-//   node render.mjs card.svg card.png                     whole card at 2x
-//   node render.mjs card.svg hand.png --zoom 210,180,60,45 --scale 8
-//                                                         re-render one region (SVG units) at 8x
-//   node render.mjs --sheet sheet.png ref-a.svg ref-b.svg new.svg
-//                                                         cards side by side at 1x, labelled, for the
-//                                                         "does it belong to the set?" check
-//
-// Needs `playwright` or `playwright-core` (npm i -D playwright-core) and a Chromium.
-// Chromium is found in this order: $CHROME_PATH, Playwright's own download, the newest
-// ~/Library/Caches/ms-playwright/chromium-*, then a system Chrome.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,8 +5,6 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { execSync } from 'node:child_process';
 
-// Resolve Playwright next to this script, then from the current folder, then from the global npm root,
-// so the script works from an installed skill folder as well as from a project.
 async function loadPlaywright() {
   for (const name of ['playwright', 'playwright-core']) {
     try { return norm(await import(name)); } catch {}

@@ -44,7 +44,6 @@ function declarationDiagnostics({ displayDirectory, options, packageName, rootNa
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  // SAFETY: The consumer contract passes a JSON-encoded DeclarationProgram.
   const program = JSON.parse(process.argv[2]!) as DeclarationProgram
   process.stdout.write(JSON.stringify(declarationDiagnostics(program)))
 }

@@ -10,7 +10,6 @@ function consoleRouter() {
     history: createMemoryHistory(),
     routes: [consolePendingSectionRoute, { component: empty, name: "vitehub-console", path: "/" }],
   })
-  // The navigation response arrives after the first navigation starts, like on a deep link.
   router.beforeEach(to => resolveConsoleSectionDeepLink(router, to, async () => {
     await new Promise(resolve => setTimeout(resolve, 1))
     if (!router.hasRoute("vitehub-console-queues")) router.addRoute({ component: empty, name: "vitehub-console-queues", path: "/queues" })

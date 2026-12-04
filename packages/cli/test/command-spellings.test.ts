@@ -14,8 +14,6 @@ it("uses canonical CLI paths in repository source, documentation, and scripts", 
   for (const file of files) {
     if (!existsSync(join(repoRoot, file))) continue;
     if (/(?:^|\/)(?:test|tests)\//.test(file) || /\.(?:test|spec)\./.test(file)) continue;
-    if (file === "packages/codemods/src/renamed-apis/index.ts" || file.startsWith("packages/codemods/src/cli-") || file === "packages/codemods/README.md" || file === "docs/content/docs/codemods/upgrade-vitehub.md") continue;
-    if (file === "packages/cli/src/renamed-commands.ts") continue;
     if (!/\.(?:md|[cm]?[jt]sx?|vue|svelte|json|ya?ml|sh)$/.test(file)) continue;
     for (const [index, line] of readFileSync(join(repoRoot, file), "utf8").split("\n").entries()) {
       if (removedCommand.test(line)) violations.push(`${file}:${index + 1}: ${line.trim()}`);

@@ -36,7 +36,6 @@ describe.each([
     const run = await runCodemod("nuxt-cron", { cwd: input, dryRun: true })
     for (const edit of run.result.edits) {
       if (edit.before !== undefined) expect(edit.before).toBe(await readFile(join(input, edit.path), "utf8"))
-      // The report lists deleted files. Only kept and new files have an output snapshot.
       if (edit.after !== null) await expect(withVersionPlaceholder(edit.after)).toMatchFileSnapshot(join(fixtures, name, "output", edit.path))
     }
     await expect(formatReport(run)).toMatchFileSnapshot(join(fixtures, name, "output", "report.txt"))

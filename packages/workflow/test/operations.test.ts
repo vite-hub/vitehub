@@ -139,7 +139,6 @@ describe("workflow operations", () => {
     expect(await call("workflow.runs-clear", {}, ["workflows:read"])).toMatchObject({ ok: false, status: 403 })
     expect(await call("workflow.runs-clear", {})).toEqual({ ok: true, value: { cleared: 1 } })
     expect(await call("workflow.runs-list", {})).toMatchObject({ ok: true, value: { runs: [] } })
-    // `workflow.get` still reads the run from the provider, without steps: clear removes only the dev history.
     const read = await call("workflow.get", { runId: id })
     expect(read).toMatchObject({ ok: true, value: { run: { id, status: "completed" } } })
     expect(read.ok && (read.value as { run: object }).run).not.toHaveProperty("steps")

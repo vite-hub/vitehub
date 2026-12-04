@@ -13,8 +13,6 @@ import type { DocsPageResponse } from "../../page.ts"
 /** `/api/_docs/page/docs/kv.json` is the page at `/docs/kv`. The `.json` suffix lets static hosts store every page beside its folder. */
 const handler: EventHandler<EventHandlerRequest, Promise<DocsPageResponse>> = defineHandler(async (event) => {
   const path = `/${(getRouterParam(event, "_") ?? "").replace(/\.json$/, "")}`
-  // A preview cookie or a Console preview frame reads the draft from the app's Content collection. Only those requests
-  // load the code that reads drafts.
   if (content && (content.preview.active() || content.preview.frame())) {
     const { docsDraftResponse } = await import("../../draft.ts")
     const draft = await docsDraftResponse(content, manifest, path, parseDocsDocument)

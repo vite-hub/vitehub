@@ -4,8 +4,6 @@ import type { AgentRegistry } from "../types.ts"
 /** The generated `metadata` export: the identity of each discovered Agent. */
 export type AgentRegistryMetadata = Record<string, { name: string, workspace?: string }>
 
-// Vite resolves `#vitehub/agent/registry` to the generated registry. Node resolves it here through the package
-// `imports` field, which happens in `vite dev` because ViteHub loads this package without Vite there.
 let registry: AgentRegistry = {}
 let metadata: AgentRegistryMetadata = {}
 let hostLoader: (() => Promise<void>) | undefined

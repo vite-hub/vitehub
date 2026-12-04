@@ -19,7 +19,6 @@ export default defineSchedule({
 })
 `
 
-// Registers each Deno.cron call and stubs the server, then runs the registered callback once.
 const probe = `
 const crons = []
 Object.defineProperty(Deno, "cron", { configurable: true, value: (name, schedule, handler) => { crons.push({ handler, name, schedule }) } })
@@ -33,7 +32,6 @@ console.log(JSON.stringify({ crons: crons.map(({ name, schedule }) => ({ name, s
 Deno.exit(0)
 `
 
-// Nuxt runs its Nitro build apart from Vite. The Deno output must still register the Schedules with Deno.cron.
 it("registers Nuxt Schedules with Deno.cron in the Deno host output", async () => {
   const cache = resolve(import.meta.dirname, "../../../.cache")
   await mkdir(cache, { recursive: true })
@@ -42,7 +40,6 @@ it("registers Nuxt Schedules with Deno.cron in the Deno host output", async () =
     const packageRoot = resolve(import.meta.dirname, "..")
     await mkdir(join(root, "server/schedules"), { recursive: true })
     await mkdir(join(root, "node_modules/@vite-hub"), { recursive: true })
-    // vite-hub is linked like a workspace package, with its tests and the temporary folders that other tests create.
     for (const name of ["@vite-hub/schedule", "nuxt", "vite-hub", "vue"]) {
       const target = name === "vite-hub" ? packageRoot : await realpath(join(packageRoot, "node_modules", name))
       await symlink(target, join(root, "node_modules", name), "dir")
@@ -67,7 +64,6 @@ it("registers Nuxt Schedules with Deno.cron in the Deno host output", async () =
       tasks: { start: "deno run --unstable-cron -A ./main.ts" },
     })
     await expect(readFile(join(output, "schedule/deno-cron.mjs"), "utf8")).resolves.toContain("Deno.cron(")
-    // The retained Schedule sources hold vite-hub's published files, not its tests.
     const retainedPackage = join(root, ".vitehub/schedule/sources/0/packages/vite-hub")
     expect(existsSync(join(retainedPackage, "dist"))).toBe(true)
     expect(existsSync(join(retainedPackage, "test"))).toBe(false)

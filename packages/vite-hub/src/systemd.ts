@@ -36,7 +36,6 @@ export interface SystemdUnit {
   workingDirectory: string
 }
 
-/** The settle and close time that ViteHub adds after the drain budget, plus 5 seconds of margin. */
 const shutdownOverheadSeconds = 30
 const unitName = /^[\w.:-]+$/
 const variableName = /^[A-Z_a-z]\w*$/
@@ -79,7 +78,6 @@ export function resolveSystemdUnit(options: {
 }): SystemdUnit {
   const { systemd } = options
   if (systemd.workingDirectory !== undefined && !systemd.workingDirectory.startsWith("/")) invalid("systemd.workingDirectory must be an absolute path.")
-  // Nitro's root ends with a slash.
   const workingDirectory = resolve(systemd.workingDirectory ?? options.rootDir)
   for (const [name, value] of Object.entries(systemd.environment ?? {})) {
     if (!variableName.test(name)) invalid(`systemd.environment has an invalid variable name ${JSON.stringify(name)}.`)
@@ -90,7 +88,6 @@ export function resolveSystemdUnit(options: {
     if (typeof value === "string") escapeValue(field, value)
   }
   const environmentFile = systemd.environmentFile === false ? undefined : resolve(workingDirectory, systemd.environmentFile ?? ".env")
-  // The runtime reads the budget from this variable before the configured default.
   const configuredDrain = Number(systemd.environment?.VITEHUB_SHUTDOWN_DRAIN_MS)
   return {
     name: options.name,
@@ -118,20 +115,16 @@ export function renderSystemdUnit(unit: SystemdUnit): string {
     ...(unit.user ? [`User=${escapeValue("user", unit.user)}`] : []),
     ...(unit.group ? [`Group=${escapeValue("group", unit.group)}`] : []),
     `WorkingDirectory=${escapeValue("workingDirectory", unit.workingDirectory)}`,
-    // `env` finds `node` on the unit's PATH, so a Node.js upgrade does not leave a stale path in the unit.
     `ExecStart=/usr/bin/env node ${execArgument("entry", unit.entry)}`,
     ...(unit.environmentFile ? [`EnvironmentFile=-${escapeValue("environmentFile", unit.environmentFile)}`] : []),
     ...Object.entries(unit.environment).map(([name, value]) => `Environment=${quoteAssignment(name, value)}`),
-    // Without it, the journal names the process after `env`.
     `SyslogIdentifier=${unit.name}`,
-    // ViteHub drains on SIGTERM and exits once; KillMode=mixed keeps child processes alive until then.
     "KillMode=mixed",
     `TimeoutStopSec=${systemdStopTimeoutSeconds(unit.drainMs)}`,
     "Restart=on-failure",
     "RestartSec=5s",
     "",
     "[Install]",
-    // multi-user.target starts a system unit at boot, default.target a user unit at login.
     "WantedBy=multi-user.target default.target",
     "",
   ]

@@ -21,7 +21,6 @@ async function appManifest(files: Record<string, string>, panels = false): Promi
     const split = docsAppManifest(full, { panels })
     writeFileSync(join(dir, "app-manifest.mjs"), docsAppManifestSource(split.manifest))
     split.panels.forEach((panel, index) => writeFileSync(join(dir, `panel-${index}.mjs`), docsAppPanelSource(panel)))
-    // SAFETY: the module default-exports the app manifest that docsAppManifestSource() writes.
     const app = (await import(join(dir, "app-manifest.mjs")) as { default: DocsManifest<DocsAppPage> }).default
     const pages = await Promise.all(split.panels.map(async (_, index) => await import(join(dir, `panel-${index}.mjs`)) as { default: DocsAppPage[] }))
     const loaders: DocsPanelLoaders = Object.fromEntries(split.panels.map((panel, index) => [panel.path, async () => pages[index]!]))
@@ -82,7 +81,6 @@ describe("docsAppManifestSource", () => {
     }, true)
     const section = app.sections[0]!
     const fullSection = full.sections[0]!
-    // Every page loads the section's own pages and the panel's Overview, which knows how many pages it lists.
     expect(section.pages.map(page => page.id).sort()).toEqual(["diagnostics", "index", "usage"])
     expect(docsSectionPanels(section)).toEqual(docsSectionPanels(fullSection).map(entry => ({ ...entry, page: expect.objectContaining({ path: entry.page.path, panelSize: 2 }) })))
     expect(findDocsPage(app, "/docs/kv/diagnostics/kv_invalid_ttl")).toBeNull()

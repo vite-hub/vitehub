@@ -9,7 +9,6 @@ import { migratePostgresDatabases } from "../src/internal/migration-plan.ts"
 
 import type { ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
 
-/** The codes that replaced plain errors in the Nuxt module and the migration CLI. */
 const codes = [
   "DATABASE_D1_MIGRATIONS_DIR_INVALID",
   "DATABASE_D1_MIGRATIONS_DIR_OVERLAP",
@@ -18,7 +17,6 @@ const codes = [
 ] as const
 
 it.each(codes)("gives %s a fix and its own docs page", (code) => {
-  // Each code takes its own params. One object that has all of them fits every code.
   const create = databaseErrorDiagnostics[code] as (params: { first: string, name: "pg", second: string }) => Error & { docs?: string, fix?: string }
   const error = create({ first: "DB", name: "pg", second: "CONTENT_DB" })
   expect(error.fix).toMatch(/\S/)
@@ -29,12 +27,10 @@ it("reports a missing Postgres driver of `vitehub database migrate` with its cod
   const root = await mkdtemp(join(tmpdir(), "vitehub-database-driver-"))
   try {
     await writeFile(join(root, "package.json"), "{\"private\":true}")
-    // pnpm puts its own packages on NODE_PATH, so give the project a `pg` that cannot load instead of none.
     await mkdir(join(root, "node_modules/pg"), { recursive: true })
     await writeFile(join(root, "node_modules/pg/package.json"), JSON.stringify({ main: "index.js", name: "pg" }))
     await writeFile(join(root, "node_modules/pg/index.js"), "throw new Error('pg is not installed')\n")
     await mkdir(join(root, "migrations"))
-    // SAFETY: The migration plan reads only these fields of a resolved Database config.
     const database = { connection: { url: "postgres://127.0.0.1:1/app" }, dialect: "postgresql", driver: "node-postgres", migrationsDir: join(root, "migrations"), name: "default" } as ResolvedDrizzleDatabaseConfig
     const error = await migratePostgresDatabases([database], { allowDataLoss: false, env: {}, projectRoot: root }, () => {})
     expect(error).toMatchObject({

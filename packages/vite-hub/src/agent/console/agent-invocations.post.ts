@@ -105,7 +105,6 @@ const agentInvocationsHandler: (event: ConsoleRequestEvent, access: ConsoleAcces
       const ids = new Set<string>()
       for (const message of messages) {
         if (message.role !== "user" && message.role !== "assistant") throw viteHubErrorDiagnostics.VITE_HUB_R0116({ message: "History requires user or assistant messages." })
-        // Supplied history cannot assert tool execution or approval, even inside an assistant Message.
         if (message.parts.some(part => part.type !== "text" && !isAttachmentPart(part))) throw viteHubErrorDiagnostics.VITE_HUB_R0117({ message: "History requires text or attachment parts." })
         if (ids.has(message.id)) throw viteHubErrorDiagnostics.VITE_HUB_R0118({ message: "History message ids must be unique." })
         ids.add(message.id)

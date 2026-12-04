@@ -30,7 +30,6 @@ export interface WorkspaceSplits {
   guide: number;
 }
 
-// The files take 199px and their 1px line, so the editor starts at 200px.
 const defaultSplits: Record<WorkspaceLayout, WorkspaceSplits> = {
   "side": { files: 199, code: 50, guide: 46 },
   "guide-top": { files: 199, code: 54, guide: 46 },
@@ -38,7 +37,6 @@ const defaultSplits: Record<WorkspaceLayout, WorkspaceSplits> = {
 };
 
 const limits: Record<keyof WorkspaceSplits, [number, number, number]> = {
-  // [min, max, keyboard step]
   files: [120, 420, 16],
   code: [25, 75, 5],
   guide: [15, 75, 5],
@@ -75,10 +73,6 @@ function readSplits(key: string | false, layout: WorkspaceLayout): WorkspaceSpli
   return fallback;
 }
 
-/**
- * A resize handle. It uses pointer capture so a drag over the preview iframe keeps working,
- * and it moves by a step with the arrow keys.
- */
 function separator(options: {
   name: keyof WorkspaceSplits
   label: string
@@ -213,8 +207,6 @@ export const WorkspaceShell = defineComponent({
       if (!layoutSlots.has(name) && !name.startsWith("tab-")) return renderSlot(slots, name, slotProps());
     }
 
-    // UTabs draws the strip and moves between tabs with the arrow keys. The panels stay here, mounted and laid over each
-    // other, so the terminal keeps its size and output and the preview keeps its page while another tab shows.
     function output(): VNode | undefined {
       if (tabs.value.length === 0) return undefined;
       const panels = tabs.value.map(name => h("div", {
@@ -246,7 +238,6 @@ export const WorkspaceShell = defineComponent({
       const layout = props.layout;
       const body = () => root.value?.querySelector<HTMLElement>(".vh-ws-body") ?? null;
 
-      // The files and the editor column: the head row, the editor, and the status line.
       const code = (style?: Record<string, string>) => h("div", { class: "vh-ws-pane vh-ws-code", ref: codePane, style }, [
         ...slots.files
           ? [
@@ -284,12 +275,10 @@ export const WorkspaceShell = defineComponent({
 
       let children: (VNode | undefined)[];
       if (layout === "guide-side") {
-        // The output does not need the full height, so it takes a fixed part and the code sits under it.
         children = [guide(), h("div", { class: "vh-ws-pane vh-ws-stack" }, [output(), code()])];
       }
       else {
         const panels = output();
-        // Without an output the code takes the full width.
         const width = panels ? { flex: `0 0 ${s.code}%` } : undefined;
         const column = layout === "guide-top" && slots.guide
           ? h("div", { class: "vh-ws-pane vh-ws-column", style: width }, [

@@ -112,12 +112,10 @@ function isBareSpecifier(id: string): boolean {
   return !/^(?:\.{1,2}(?:[\\/]|$)|[\\/]|[A-Za-z]:[\\/]|\0|#|[a-z][a-z0-9+.-]*:)/i.test(id)
 }
 
-/** The folder that a relative import of `importer` resolves from, as esbuild's `resolveDir`. */
 function importerDir(importer: string | undefined, workingDir: string): string {
   return importer && isAbsolute(importer) ? dirname(importer) : workingDir
 }
 
-/** Rolldown resolves a specifier from an importer file. A bundle entry has none, so use a file in the working folder. */
 function importerFor(importer: string | undefined, workingDir: string): string {
   return importer ?? join(workingDir, "__vitehub_entry__.js")
 }
@@ -178,11 +176,6 @@ interface ResolveRequest {
   kind: ImportKind | undefined
 }
 
-/**
- * Resolves `specifier` from a resolveId hook without running that hook again. `flag` in `custom` also skips the hook in
- * resolutions that other plugins start from this one. `skipSelf` is still needed: when two equal resolutions run at the
- * same time, Rolldown 1.2 can give one of them no `custom`, and the hook would then wait on its own resolution.
- */
 function resolveFrom(context: PluginContext, specifier: string, request: ResolveRequest, workingDir: string, flag: string): Promise<ResolvedId | null> {
   return context.resolve(specifier, importerFor(request.importer, workingDir), {
     custom: { ...request.custom, [flag]: true },
@@ -247,7 +240,6 @@ export function createResolvedAliasPlugin(aliases: Record<string, string> | unde
           : canonicalSpecifier === canonicalAlias)
       }
       if (!match && (resolveEntryPackageAliases || !extra.isEntry) && isAbsolute(source)) {
-        // Start every alias resolution at once. Awaiting them one by one costs one resolver round trip per alias.
         const candidates: Array<{ alias: typeof aliases[number], resolution: Promise<ResolvedBareAliasPaths | undefined> }> = []
         for (const alias of aliases) {
           if (isAbsolute(alias.specifier) || (alias.prefix && alias.specifier.startsWith("#"))) continue
@@ -273,13 +265,11 @@ export function createResolvedAliasPlugin(aliases: Record<string, string> | unde
             alias.specifier,
             alias.prefix,
             resolutionScope,
-            // An exports match depends on the path inside the package, so two files of one package need two entries.
             normalizedSpecifier,
             importer,
             extra.kind,
             extra.isEntry,
           ].join("\0")
-          // Custom resolver options are opaque state of other plugins, so they cannot be part of a stable cache key.
           const cacheable = !extra.custom || !Object.keys(extra.custom).length
           let resolution = cacheable ? resolvedBareAliasPaths.get(cacheKey) : undefined
           if (!resolution) {
@@ -331,7 +321,6 @@ export function createResolvedAliasPlugin(aliases: Record<string, string> | unde
           }
           candidates.push({ alias, resolution })
         }
-        // The loop below stops at the first match, so settle every resolution before it reads them in order.
         await Promise.allSettled(candidates.map(candidate => candidate.resolution))
         for (const { alias, resolution } of candidates) {
           const paths = await resolution
@@ -508,9 +497,6 @@ function createWasmModulePlugin(outdir: string, workingDir: string, copy: boolea
   }
 }
 
-/**
- * Leaves package imports external. Resolve package.json import mappings first, and preserve unmapped host imports.
- */
 function createExternalPackagesPlugin(): Plugin {
   return {
     name: "vitehub-external-packages",
@@ -560,7 +546,6 @@ function createOptionalImportPlugin(): Plugin {
       order: "post",
       filter: { code: /\bimport\s*(?:\(|\/)/ },
       async handler(code, id) {
-        // A dynamic import, so a package whose `vite` peer is optional can bundle this file and still load without Vite.
         const { parseSync } = await import("vite")
         const module = parseSync(id, code, { lang: moduleLanguage(id), preserveParens: false, sourceType: "module" })
         if (module.errors.length) return
@@ -582,7 +567,6 @@ function createOptionalImportPlugin(): Plugin {
   }
 }
 
-/** Matches import paths as esbuild's `external` does: `*` is a wildcard, and a package name also matches its subpaths. */
 function createExternalMatcher(patterns: string[] | undefined): ((id: string) => boolean) | undefined {
   if (!patterns?.length) return
   const matchers = patterns.map((pattern) => {
@@ -597,9 +581,7 @@ function createExternalMatcher(patterns: string[] | undefined): ((id: string) =>
   return id => matchers.some(matches => matches(id))
 }
 
-/** Returns the modules of the chunks that no chunk loaded from the entry chunk imports. */
 function findUnusedChunkModules(chunks: Rolldown.OutputChunk[]): Set<string> {
-  // Chunk metadata can list imports that the code no longer has (rolldown/rolldown#11213), so read the code.
   const used = new Set(chunks.filter(chunk => chunk.isEntry))
   for (const chunk of used) {
     for (const other of chunks) {
@@ -623,7 +605,6 @@ export async function bundleEsmEntry(
   outfile: string,
   options: BundleEsmEntryOptions = {},
 ): Promise<void> {
-  // Load Rolldown when an entry is bundled, so code that only imports these helpers does not load it.
   const { rolldown } = await importRolldown()
   options.signal?.throwIfAborted()
   const format = options.format || "esm"
@@ -671,12 +652,9 @@ export async function bundleEsmEntry(
     cwd: workingDir,
     external: isExternal ? id => isExternal(id) : undefined,
     input: entryFile,
-    // Rolldown keeps an import that it cannot resolve as an import and only warns. The bundle would fail when it runs,
-    // so stop the build, as esbuild did. Other warnings stay silent.
     onLog(level, log) {
       if (log.code === "UNRESOLVED_IMPORT") throw Object.assign(new Error(log.message), { code: log.code })
     },
-    // On Node.js, a WASM import becomes its bytes, and packages such as @vite-hub/shell compile them.
     moduleTypes: platform === "node" ? { ".wasm": "binary" } : undefined,
     platform,
     plugins: [...extraPlugins, ...plugins],
@@ -695,10 +673,8 @@ export async function bundleEsmEntry(
     chunkFileNames: codeSplitting ? "chunk-[hash].js" : undefined,
     codeSplitting,
     format,
-    // Syntax and identifier minification can change function and class names.
     keepNames: options.keepNames ?? Boolean(options.minifySyntax || options.minifyIdentifiers),
     minify,
-    // The banner defines `require` for Node.js, as esbuild did, so the bundle needs no `createRequire` import.
     polyfillRequire: !(format === "esm" && platform === "node"),
     sourcemap: false,
   })).output
@@ -706,10 +682,6 @@ export async function bundleEsmEntry(
   let bundle = await build()
   let output: Rolldown.RolldownOutput["output"]
   try {
-    // Rolldown keeps the targets of dynamic imports in code that tree-shaking removed (rolldown/rolldown#11213,
-    // rolldown/rolldown#11692). With code splitting off, it inlines them, so a Schedule that never runs an Agent still
-    // gets the whole Agent registry. Generate with code splitting first: no used chunk loads the chunks of those targets.
-    // A single chunk can be used as-is unless it imports itself by its generated filename.
     output = await generate(bundle, true)
     const chunks = output.filter(file => file.type === "chunk")
     if (chunks.length > 1 || chunks.some(chunk => chunk.dynamicImports.includes(chunk.fileName))) {
@@ -717,7 +689,6 @@ export async function bundleEsmEntry(
       const unusedModules = findUnusedChunkModules(chunks)
       if (unusedModules.size) {
         await bundle.close()
-        // The first build already checked the imports, so this build may shim the exports of the emptied modules.
         bundle = await build([createEmptyModulesPlugin(unusedModules)], true)
       }
       output = await generate(bundle, false)
@@ -727,7 +698,6 @@ export async function bundleEsmEntry(
     await bundle.close()
   }
   options.signal?.throwIfAborted()
-  // Code splitting is off, so the entry is the only chunk that the bundle uses.
   const chunk = output.find((file): file is Rolldown.OutputChunk => file.type === "chunk" && file.isEntry)!
   await mkdir(dirname(outfile), { recursive: true })
   await writeFile(outfile, chunk.code, { signal: options.signal })

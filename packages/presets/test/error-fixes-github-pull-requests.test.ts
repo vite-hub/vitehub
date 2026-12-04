@@ -41,7 +41,6 @@ const codes = [
   "PRESETS_WORKSPACE_OVERLAPS_CHECKOUT",
 ] as const
 
-/** Operations whose checks fail before any GitHub request. */
 function operations(options: { mentionAllowlist?: string[], restrictCommentMentions?: boolean } = {}) {
   const github = { forge: async () => { throw new Error("The test makes no GitHub request.") } }
   return createGitHubPullRequestOperations(github, { repository: "acme/app", number: 12, expectedHeadOid: "a".repeat(40), ...options })
@@ -49,7 +48,6 @@ function operations(options: { mentionAllowlist?: string[], restrictCommentMenti
 
 it("gives each GitHub pull request operation code a fix and its own docs page", () => {
   for (const code of codes) {
-    // SAFETY: Each code reads only the params that its `why` names; the loop checks the static fields.
     const error = (presetsErrorDiagnostics[code] as (params: { message: string }) => Error & { fix?: string, docs?: string })({ message: "m" })
     expect(error.fix, code).toMatch(/\S/)
     expect(error.docs, code).toBe(`https://vitehub.dev/docs/presets/diagnostics/${code.toLowerCase()}`)

@@ -28,11 +28,9 @@ export interface ConsoleUsageSegment {
   value: number;
 }
 
-/** A neutral step between background and text, so a mix never looks like a status color. */
 const ink = (percent: number) =>
   `color-mix(in oklab, var(--foreground) ${percent}%, var(--background))`;
 
-/** Adjacent segments keep a visible contrast step in light and dark mode. */
 const segmentColors = {
   cacheRead: ink(28),
   cacheWrite: ink(76),
@@ -306,7 +304,6 @@ export function consoleUsageChartTicks(peak: number, count = 4): number[] {
   const magnitude = 10 ** Math.floor(Math.log10(rough));
   const normalized = rough / magnitude;
   const step = (normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10) * magnitude;
-  // Round each tick to the step precision, so 3 × 0.1 shows as 0.3.
   const digits = Math.max(0, -Math.floor(Math.log10(step)));
   return Array.from({ length: Math.ceil(peak / step - 1e-9) + 1 }, (_, index) => Number((index * step).toFixed(digits)));
 }

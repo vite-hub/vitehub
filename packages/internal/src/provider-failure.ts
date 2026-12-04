@@ -25,12 +25,10 @@ export interface ProviderFailureInput {
   status?: number
 }
 
-// https://developers.cloudflare.com/r2/api/error-codes/
 const r2Codes: Readonly<Record<number, ProviderFailureKind>> = {
   10001: "unavailable",
   10002: "unauthorized",
   10003: "unauthorized",
-  // Not in the R2 table. The REST API returns it with 400 when the account already owns the bucket.
   10004: "conflict",
   10005: "invalid",
   10006: "not-found",
@@ -61,12 +59,9 @@ const r2Codes: Readonly<Record<number, ProviderFailureKind>> = {
 }
 
 const kvCodes: Readonly<Record<number, ProviderFailureKind>> = {
-  // "a namespace with this account ID and title already exists", returned with 400.
-  // https://github.com/cloudflare/workers-sdk/issues/14284
   10014: "conflict",
 }
 
-// https://developers.cloudflare.com/queues/reference/error-codes/
 const queuesCodes: Readonly<Record<number, ProviderFailureKind>> = {
   10104: "not-found",
   10106: "unauthorized",
@@ -86,7 +81,6 @@ const queuesCodes: Readonly<Record<number, ProviderFailureKind>> = {
   15000: "unavailable",
 }
 
-// D1 does not document numeric REST error codes, so D1 failures use the HTTP status.
 const cloudflareCodes: Readonly<Record<CloudflareProduct, Readonly<Record<number, ProviderFailureKind>>>> = {
   d1: {},
   kv: kvCodes,
@@ -94,7 +88,6 @@ const cloudflareCodes: Readonly<Record<CloudflareProduct, Readonly<Record<number
   r2: r2Codes,
 }
 
-// https://vercel.com/docs/rest-api/errors
 const vercelCodes: Readonly<Record<string, ProviderFailureKind>> = {
   bad_request: "invalid",
   conflict_aliases: "conflict",
@@ -102,7 +95,6 @@ const vercelCodes: Readonly<Record<string, ProviderFailureKind>> = {
   internal_server_error: "unavailable",
   method_unknown: "invalid",
   not_found: "not-found",
-  // Vercel answers "already exists" for a domain with this code.
   not_modified: "conflict",
   rate_limited: "throttled",
   service_unavailable: "unavailable",

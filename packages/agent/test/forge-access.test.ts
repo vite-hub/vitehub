@@ -26,9 +26,7 @@ function tokenSource(token = "installation-token") {
 }
 
 async function resolve(context: unknown, repository = "acme/app"): Promise<string | undefined> {
-  // SAFETY: the Driver run context is the Agent runtime context, an object.
   const access = readForgeAccess(context as object)
-  // SAFETY: the test token sources do not read the callback context.
   return (await access?.(runtime() as AgentCallbackContext, { repository }))?.token
 }
 
@@ -66,9 +64,8 @@ describe("Agent forge access", () => {
       runtime: false,
     })
 
-    // SAFETY: streamAgent returns an async iterable for a driver that yields text.
     const stream = await streamAgentInline(agent, runtime(), {}) as AsyncIterable<unknown>
-    for await (const _event of stream) { /* consume the stream */ }
+    for await (const _event of stream) {  }
 
     expect(seen).toHaveLength(2)
     expect(seen[0]).toBeTypeOf("function")
@@ -125,7 +122,6 @@ describe("Agent forge access", () => {
   it("commits as the github() Channel App identity without user Git configuration", async () => {
     const identity = { login: "quiver-bot[bot]", email: "294442778+quiver-bot[bot]@users.noreply.github.com" }
     const channel = github({ app: { token: tokenSource(), identity: { ...identity, appId: 294442778 } } })
-    // SAFETY: the test token source does not read the callback context.
     const env = await forgeGitEnvironment(runtime() as AgentCallbackContext, { [forgeAccessKey]: readForgeAccess(channel) }, { repository: "acme/app" })
     expect(env).toMatchObject({
       GIT_AUTHOR_NAME: identity.login,
@@ -151,7 +147,6 @@ describe("Agent forge access", () => {
     const identity = { login: "quiver-bot[bot]", email: "294442779+quiver-bot[bot]@users.noreply.github.com" }
     const resolveIdentity = vi.fn(async () => ({ ...identity, appId: 294442778 }))
     const channel = github({ app: { token: tokenSource(), identity: resolveIdentity } })
-    // SAFETY: the test token source does not read the callback context.
     const env = await forgeGitEnvironment(runtime() as AgentCallbackContext, { [forgeAccessKey]: readForgeAccess(channel) }, { repository: "acme/app" })
     expect(env).toMatchObject({ GIT_AUTHOR_NAME: identity.login, GIT_AUTHOR_EMAIL: identity.email, GIT_COMMITTER_NAME: identity.login, GIT_COMMITTER_EMAIL: identity.email })
     expect(resolveIdentity).toHaveBeenCalled()
@@ -159,7 +154,6 @@ describe("Agent forge access", () => {
 
   it("sets no commit identity when the github() Channel App has none", async () => {
     const channel = github({ app: { token: tokenSource() } })
-    // SAFETY: the test token source does not read the callback context.
     const env = await forgeGitEnvironment(runtime() as AgentCallbackContext, { [forgeAccessKey]: readForgeAccess(channel) }, { repository: "acme/app" })
     expect(env.GH_TOKEN).toBe("installation-token")
     expect(Object.keys(env).filter(key => key.startsWith("GIT_AUTHOR_") || key.startsWith("GIT_COMMITTER_"))).toEqual([])
@@ -168,7 +162,6 @@ describe("Agent forge access", () => {
   it("asks the github() Channel App for a token that lasts most of the hour for git and gh", async () => {
     const token = tokenSource()
     const channel = github({ app: { token } })
-    // SAFETY: the test token source does not read the callback context.
     await forgeGitEnvironment(runtime() as AgentCallbackContext, { [forgeAccessKey]: readForgeAccess(channel) }, { repository: "acme/app" })
     expect(token).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ repository: "acme/app", minLifetime: 55 * 60_000 }))
   })

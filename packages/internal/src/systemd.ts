@@ -1,5 +1,3 @@
-// Escaping for values of systemd unit files. `lineBreak` reports a value with a line break, which would end the setting.
-
 /** systemd expands `%` specifiers in every value, and a line break ends the setting. */
 export function systemdValue(value: string, lineBreak: () => never): string {
   if (/[\n\r]/.test(value)) lineBreak()

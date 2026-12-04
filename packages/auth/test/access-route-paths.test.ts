@@ -13,7 +13,6 @@ import { createAuthAccessRouteMatcher, createLazyAuthAccessHandler } from "../sr
 
 const access = [{ route: "/api/billing" }, { route: "/api/admin/**" }, { route: "/café" }]
 
-// Spellings of a guarded path that H3 and rou3 route to the same handler.
 const paths = [
   "/api/billing",
   "/api/billing/",
@@ -41,7 +40,6 @@ describe("Auth access route paths", () => {
 
     for (const path of paths) {
       const request = new Request(`https://app.example${path}`)
-      // Nitro routes on the pathname of the H3 event, with the compiled rou3 router.
       const handler = find("GET", new H3Event(request).url.pathname)?.data
       expect(handler && guarded.has(handler), path).toBe(true)
       expect(match(request), path).not.toEqual([])
@@ -120,7 +118,6 @@ describe("Auth access route paths", () => {
   )
 
   it("does not let an H3 app run a handler that a rejected route names", async () => {
-    // Without the build check, these routes guard a literal path while H3 routes the request to the named handler.
     const app = new H3()
       .get("/api/x/../billing", () => "SECRET")
       .get("/api/users/:id", () => "SECRET")

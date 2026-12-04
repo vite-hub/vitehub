@@ -14,7 +14,6 @@ import { defineFixedAuth } from "./fixed-auth.ts"
 
 const secret = "abcdefghijklmnopqrstuvwxyz0123456789"
 
-// A TLS-terminating proxy in front of the Node server: the server sees http on the internal address.
 function proxiedRequest(headers: Record<string, string> = {}) {
   return new Request("http://127.0.0.1:3000/api/auth/session", {
     headers: { "x-forwarded-proto": "https", "x-forwarded-host": "app.example.com", ...headers },

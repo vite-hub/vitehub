@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { CopyButton } from "@vite-hub/ui";
 import { computed } from "vue";
 
@@ -12,13 +13,8 @@ import type { ConsoleMediaFile } from "../client/media-library";
 import ConsoleStatGrid from "./console-stat-grid.vue";
 import Icon from "./console-icon.vue";
 
-/**
- * The raw metadata of one Blob object, next to the Blob browser: what the store recorded, HTTP metadata, and custom
- * metadata. A double click in the list opens the contents.
- */
 const props = defineProps<{
   file: ConsoleMediaFile;
-  /** The raw object, once a listing returned it. */
   object?: ConsoleBlobObject;
   store: string;
 }>();
@@ -36,7 +32,6 @@ const recorded = computed(() => [
   { label: "ETag", mono: Boolean(props.object?.httpEtag), value: props.object?.httpEtag ?? "Not recorded" },
   { label: "Provider URL", value: props.object?.urlAvailable ? "Available" : "Not available" },
 ]);
-// The full pathname wraps after a slash, so a folder or file name stays on one line.
 const pathSegments = computed(() => props.file.pathname.split(/(?<=\/)/));
 const sorted = (entries: Record<string, string> | undefined) =>
   Object.entries(entries ?? {}).sort(([left], [right]) => left.localeCompare(right)).map(([label, value]) => ({ label, mono: true, value }));
@@ -51,10 +46,10 @@ const customMetadata = computed(() => sorted(props.object?.customMetadata));
       <h2 class="min-w-0 flex-1 truncate text-sm font-semibold text-highlighted" :title="file.pathname">{{ file.name }}</h2>
       <!-- The list opens a file with a double click. This button is the keyboard and touch way to do the same. -->
       <UTooltip text="Open in a new tab">
-        <UButton variant="ghost" size="sm" icon="i-lucide-arrow-up-right" :aria-label="`Open ${file.name} in a new tab`" @click="emit('open')" />
+        <Button :aria-label="`Open ${file.name} in a new tab`" data-variant="ghost" data-size="sm" data-square @click="emit('open')"><Icon name="i-lucide-arrow-up-right" data-slot="leadingIcon" /></Button>
       </UTooltip>
       <UTooltip text="Close" :kbds="['esc']">
-        <UButton variant="ghost" icon="i-lucide-x" aria-label="Close details" @click="emit('close')" />
+        <Button aria-label="Close details" data-variant="ghost" data-size="sm" data-square @click="emit('close')"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
       </UTooltip>
     </header>
     <div class="grid min-h-0 flex-1 content-start gap-6 overflow-y-auto p-4" @keydown.esc="emit('close')">

@@ -1,7 +1,8 @@
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { cp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { parse } from "@babel/parser"
 import { subset } from "semver"
 import { glob } from "tinyglobby"
 import { afterAll, describe, expect, it } from "vitest"
@@ -30,6 +31,7 @@ describe.each([
   ["nuxthub-starter", "nuxt-hub/starter: database, KV, Blob, and cache with a Wrangler config"],
   ["nuxthub-chat", "nuxt-ui-templates/chat: database relations, hub:db:schema type imports, and Blob"],
   ["nuxthub-atinotes", "atinux/atinotes: KV on Cloudflare and a legacy hubBlob() call"],
+  ["nuxthub-layer", "a Nuxt layer with @nuxthub/core as a peer dependency and no hub key: no edits"],
 ])("nuxthub with %s", (name, label) => {
   it(`migrates ${label}`, async () => {
     const input = join(fixtures, name, "input")
@@ -39,7 +41,6 @@ describe.each([
       if (edit.before !== undefined) expect(edit.before).toBe(await readFile(join(input, edit.path), "utf8"))
       if (edit.after !== null) await expect(withVersionPlaceholder(edit.after)).toMatchFileSnapshot(join(output, edit.path))
     }
-    // The output folder holds exactly the written files and the report.
     const written = run.result.edits.filter(edit => edit.after !== null).map(edit => edit.path)
     expect((await glob(["**/*"], { cwd: output, dot: true })).filter(file => file !== "report.txt").sort()).toEqual(written.sort())
     await expect(formatReport(run)).toMatchFileSnapshot(join(output, "report.txt"))
@@ -70,6 +71,31 @@ describe("nuxthub", () => {
     expect(result.edits.find(edit => edit.path === "server/api/rows.ts")?.after).toContain("vite-hub/kv")
   })
 
+  it.each([
+    ["a dependency and no hub key", { dependencies: { "@nuxthub/core": "^0.10.0" } }, ""],
+    ["a peer dependency and a dependency", { dependencies: { "@nuxthub/core": "^0.10.0" }, peerDependencies: { "@nuxthub/core": "^0.10.0" } }, ""],
+    ["a peer dependency and a hub key", { peerDependencies: { "@nuxthub/core": "^0.10.0" } }, ", hub: { kv: true }"],
+  ])("migrates an app with %s", async (_, manifest, hub) => {
+    const cwd = await app("not-a-layer", {
+      "nuxt.config.ts": `export default defineNuxtConfig({ modules: ['@nuxthub/core']${hub} })\n`,
+      "package.json": JSON.stringify(manifest),
+    })
+    const { result } = await runCodemod("nuxthub", { cwd, dryRun: true })
+    expect(result.edits.find(edit => edit.path === "nuxt.config.ts")?.after).toContain("vitehub")
+  })
+
+  it.each([
+    ["$production", "$production: { hub: { kv: true } }", /\$production:\s*\{\s*vitehub:\s*\{\s*kv: true/],
+    ["$env.staging", "$env: { staging: { hub: { kv: true } } }", /\$env:\s*\{\s*staging:\s*\{\s*vitehub:\s*\{\s*kv: true/],
+  ])("migrates a peer-only app with hub under %s", async (_, scope, migrated) => {
+    const cwd = await app("peer-env-app", {
+      "nuxt.config.ts": `export default defineNuxtConfig({ modules: ['@nuxthub/core'], ${scope} })\n`,
+      "package.json": JSON.stringify({ peerDependencies: { "@nuxthub/core": "^0.10.0" } }),
+    })
+    const { result } = await runCodemod("nuxthub", { cwd, dryRun: true })
+    expect(result.edits.find(edit => edit.path === "nuxt.config.ts")?.after).toEqual(expect.stringMatching(migrated))
+  })
+
   it.each([undefined, "^0.45.4", "^1.0.0-rc.4", "^1.0.0-rc.5", "1.0.0-rc.5", "^1.0.0"])("selects a supported Drizzle version from %s", async (version) => {
     const directory = await app(`drizzle-${version ?? "missing"}`, {
       "nuxt.config.ts": "export default defineNuxtConfig({ modules: ['@nuxthub/core'], hub: { db: 'sqlite' } })\n",
@@ -79,7 +105,6 @@ describe("nuxthub", () => {
     const manifest = JSON.parse(run.result.edits.find(edit => edit.path === "package.json")?.after ?? "{}")
     for (const name of ["drizzle-orm", "drizzle-kit"] as const) {
       const selected = manifest.dependencies[name]
-      // Every version the app can install is one that Database accepts, snapshot builds such as 1.0.0-rc.5-ab785fc too.
       expect(subset(selected, databasePackage.peerDependencies[name], { includePrerelease: true })).toBe(true)
       expect(selected).toBe(version === "1.0.0-rc.5" || version === "^1.0.0" ? version : "1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0")
     }
@@ -94,7 +119,6 @@ describe("nuxthub", () => {
       "modules/history.ts": hook("hub:db:migrations:dirs"),
       "layers/reports/nuxt.config.ts": "export default defineNuxtConfig({ hooks: { [`hub:db:queries:paths`]: () => {} } })\n",
       "base/modules/nested/tables.mjs": hook("hub:db:schema:extend"),
-      // Not a module or layer config: the codemod does not run it as a Nuxt hook.
       "server/utils/names.ts": "export const name = 'hub:db:schema:extend'\n",
       "node_modules/@evlog/nuxthub/package.json": JSON.stringify({ name: "@evlog/nuxthub", peerDependencies: { "@nuxthub/core": "^0.10.12" } }),
       "node_modules/@evlog/nuxthub/modules/x.ts": hook("hub:db:schema:extend"),
@@ -151,7 +175,6 @@ describe("nuxthub", () => {
       "})",
       "",
     ].join("\n"))
-    // NuxtHub switched to Turso only when both variables were set.
     expect(await definition(urlOnly)).not.toContain("connection")
   })
 
@@ -176,6 +199,150 @@ describe("nuxthub", () => {
     const run = await runCodemod("nuxthub", { cwd: directory, dryRun: true })
     expect(run.result.edits.some(edit => edit.path.startsWith("server/"))).toBe(false)
     expect(run.result.followUps).toContainEqual({ file: definition, message: `${definition} already exists, so the codemod did not move the schema in server/db/schema.ts. Add its tables to this Definition by hand.` })
+  })
+
+  it("moves hub under Nuxt environment keys to vitehub and names what it cannot move", async () => {
+    const directory = await app("env-overrides", {
+      "nuxt.config.ts": [
+        "const shared = { kv: true }",
+        "export default defineNuxtConfig({",
+        "  modules: ['@nuxthub/core'],",
+        "  hub: {",
+        "    blob: true,",
+        "    db: 'postgresql',",
+        "  },",
+        "  $production: {",
+        "    hub: {",
+        "      blob: {",
+        "        driver: 'cloudflare-r2',",
+        "        binding: 'BLOB',",
+        "        bucketName: 'my-bucket',",
+        "      },",
+        "      db: {",
+        "        dialect: 'postgresql',",
+        "        connection: {",
+        "          hyperdriveId: '00000000000000000000000000000000',",
+        "        },",
+        "      },",
+        "    },",
+        "  },",
+        "  $development: { hub: { blob: false, kv: true, db: 'sqlite', dir: '.hub' } },",
+        "  $test: { hub: shared },",
+        "  $env: {",
+        "    staging: { hub: { kv: true }, vitehub: { host: 'node' } },",
+        "    preview: { hub: { db: true } },",
+        "  },",
+        "})",
+        "",
+      ].join("\n"),
+      "package.json": JSON.stringify({ dependencies: { "@nuxthub/core": "^0.10.0", "nuxt": "npm:nuxt-nightly@5x" } }, null, 2),
+    })
+    const { result } = await runCodemod("nuxthub", { cwd: directory, dryRun: true })
+    expect(result.edits.find(edit => edit.path === "nuxt.config.ts")?.after).toBe([
+      "const shared = { kv: true }",
+      "export default defineNuxtConfig({",
+      "  modules: ['vite-hub/nuxt'],",
+      "  vitehub: {",
+      "    host: 'node',",
+      "    database: true,",
+      "    blob: true,",
+      "  },",
+      "  $production: {",
+      "    vitehub: {",
+      "      database: true,",
+      "      blob: true,",
+      "    },",
+      "  },",
+      "  $development: { vitehub: {",
+      "    database: true,",
+      "    kv: true,",
+      "    blob: false",
+      "  } },",
+      "  $test: { hub: shared },",
+      "  $env: {",
+      "    staging: { hub: { kv: true }, vitehub: { host: 'node' } },",
+      "    preview: { vitehub: {",
+      "      database: true",
+      "    } },",
+      "  },",
+      "})",
+      "",
+    ].join("\n"))
+    expect(result.followUps.filter(followUp => followUp.file === "nuxt.config.ts" && followUp.message.startsWith("$")).map(followUp => [followUp.line, followUp.message])).toEqual([
+      [12, "$production.hub.blob was { driver: 'cloudflare-r2', binding: 'BLOB', bucketName: 'my-bucket', }. The codemod set blob: true, which uses the default driver of the host. NuxtHub and ViteHub name drivers differently, so set the driver options under vitehub.blob by hand. See https://vitehub.dev/docs/blob."],
+      [11, "$production.hub.db also set connection: { hyperdriveId: '00000000000000000000000000000000', }. ViteHub reads the connection, the Cloudflare binding, and the Drizzle options from server/databases/default/index.ts, which is the same in every environment. Move them there by hand. See https://vitehub.dev/docs/database/configure."],
+      [15, "$development.hub.dir set the local data folder. ViteHub keeps local data in .vitehub/data/. Set dataDir under vitehub to keep another folder. The codemod dropped it."],
+      [16, "$development.hub.db uses sqlite, but the codemod selected postgresql for the shared Database Definition (server/databases/default/index.ts). Set the dialect and the connection for $development there by hand before deploying. See https://vitehub.dev/docs/database/configure."],
+      [20, "$test.hub is still in nuxt.config.ts, because it is an expression. ViteHub does not read it. Move its options to $test.vitehub by hand, as the codemod did for hub."],
+      [22, "$env.staging.hub is still in nuxt.config.ts, because $env.staging has vitehub too. ViteHub does not read it. Move its options to $env.staging.vitehub by hand, as the codemod did for hub."],
+    ])
+    expect(JSON.parse(result.edits.find(edit => edit.path === "package.json")!.after!).dependencies).toHaveProperty("@vite-hub/kv")
+  })
+
+  it("reports dialect conflicts when the shared database is selected from an environment", async () => {
+    const directory = await app("env-dialects", {
+      "nuxt.config.ts": [
+        "export default defineNuxtConfig({",
+        "  modules: ['@nuxthub/core'],",
+        "  $development: { hub: { db: 'sqlite' } },",
+        "  $production: { hub: { db: 'postgresql' } },",
+        "  $env: { preview: { hub: { db: 'postgresql' } } },",
+        "})",
+      ].join("\n"),
+    })
+    const { result } = await runCodemod("nuxthub", { cwd: directory, dryRun: true })
+    const conflicts = result.followUps.filter(note => note.message.includes("selected sqlite"))
+    expect(conflicts).toEqual([
+      expect.objectContaining({ file: "nuxt.config.ts", line: 7, message: expect.stringContaining("$production.hub.db uses postgresql") }),
+      expect.objectContaining({ file: "nuxt.config.ts", line: 10, message: expect.stringContaining("$env.preview.hub.db uses postgresql") }),
+    ])
+  })
+
+  it("warns when environment KV may need Redis before deploying", async () => {
+    const directory = await app("env-redis", {
+      "nuxt.config.ts": "export default defineNuxtConfig({ modules: ['@nuxthub/core'], $production: { hub: { kv: true } }, $test: { hub: { kv: false } } })\n",
+      ".env": "REDIS_URL=redis://localhost:6379\n",
+    })
+    const { result } = await runCodemod("nuxthub", { cwd: directory, dryRun: true })
+    const notes = result.followUps.filter(note => note.message.includes("REDIS_URL"))
+    expect(notes).toEqual([expect.objectContaining({
+      file: "nuxt.config.ts",
+      line: expect.any(Number),
+      message: expect.stringMatching(/\$production\.hub\.kv.*\.env.*REDIS_URL.*\$production\.vitehub\.kv.*driver: 'redis'/),
+    })])
+  })
+
+  it("leaves opaque environment settings alone and reports where to check for legacy hub options", async () => {
+    const directory = await app("opaque-env", {
+      "nuxt.config.ts": [
+        "const production = { hub: { kv: true } }",
+        "const shared = { vitehub: { host: 'cloudflare' } }",
+        "export default defineNuxtConfig({",
+        "  modules: ['@nuxthub/core'],",
+        "  $production: production,",
+        "  $development: { ...shared, hub: { kv: true } },",
+        "  $test: { [key]: shared, hub: { blob: true } },",
+        "  $env: { staging: production, ...otherEnvironments, preview: { hub: { cache: true } } },",
+        "})",
+      ].join("\n"),
+    })
+    const { result } = await runCodemod("nuxthub", { cwd: directory, dryRun: true })
+    const config = result.edits.find(edit => edit.path === "nuxt.config.ts")!.after!
+    expect(config).toContain("$development: { ...shared, hub: { kv: true } }")
+    expect(config).toContain("$test: { [key]: shared, hub: { blob: true } }")
+    expect(config).toContain("preview: { vitehub: {")
+    const notes = result.followUps.filter(note => note.file === "nuxt.config.ts" && note.message.startsWith("$"))
+    expect(notes.map(note => [note.line, note.message.split(" ")[0]])).toEqual([
+      [5, "$production"], [6, "$development.hub"], [7, "$test.hub"], [8, "$env.staging"], [8, "$env"],
+    ])
+  })
+
+  it("reports an expression-valued $env map", async () => {
+    const directory = await app("opaque-env-map", {
+      "nuxt.config.ts": "export default defineNuxtConfig({ modules: ['@nuxthub/core'], $env: environments })\n",
+    })
+    const { result } = await runCodemod("nuxthub", { cwd: directory, dryRun: true })
+    expect(result.followUps).toContainEqual(expect.objectContaining({ file: "nuxt.config.ts", line: 3, message: expect.stringMatching(/^\$env .*hub/) }))
   })
 
   it("rewrites the statement and async return forms of KV and Blob calls", async () => {
@@ -294,7 +461,6 @@ describe("nuxthub", () => {
     expect((await migrate("config-reference", { "nuxt.config.ts": `${config("true")}// queue: process.env.REDIS_URL\n` })).config).toContain("kv: { driver: 'redis' }")
     expect((await migrate("driver", { "nuxt.config.ts": config("{ driver: 'redis' }") })).config).toContain("kv: { driver: 'redis' }")
 
-    // NuxtHub selected Upstash before Redis, a plain KV_URL is not Redis, and Workers have no Redis client.
     expect((await migrate("upstash-first", { "nuxt.config.ts": config("true"), ".env": "REDIS_URL=redis://localhost:6379\nKV_REST_API_URL=https://example.upstash.io\nKV_REST_API_TOKEN=token\n" })).config).toContain("kv: true")
     expect((await migrate("plain-kv-url", { "nuxt.config.ts": config("true"), ".env": "KV_URL=redis://localhost:6379\n" })).config).toContain("kv: true")
     expect((await migrate("redis-cloudflare", { "nuxt.config.ts": config("true"), ".env": "REDIS_URL=redis://localhost:6379\n", "wrangler.jsonc": "{}" })).config).not.toContain("redis")
@@ -414,7 +580,7 @@ describe("nuxthub", () => {
       expect(definitionOf(result)).toContain(dialect === "sqlite" ? 'process.env["CF-D1-ID"]' : 'process.env["CF-HYPERDRIVE-ID"]')
     })
 
-    it("keeps the Postgres URL variables, the PGlite folder, and migrations at start", async () => {
+    it("keeps the Postgres URL variables and explains how to restore local PGlite", async () => {
       const result = await migrate("postgres-url", {
         "nuxt.config.ts": nuxtConfig("'postgresql'"),
         "server/db/schema.ts": "export const tables = {}\n",
@@ -432,9 +598,143 @@ describe("nuxthub", () => {
         "})",
         "",
       ].join("\n"))
-      expect(messages(result)).toContainEqual(expect.stringContaining("cp -R .data/db/pglite .vitehub/data/database/pglite"))
+      expect(messages(result)).toContainEqual(expect.stringMatching(/pgDump.*_hub_migrations.*restore.*\.vitehub\/data\/database\/pglite/))
       expect(messages(result).join("\n")).not.toContain("sqlite.db")
       expect(messages(result)).toContainEqual(expect.stringContaining("migrateOnStart: false"))
+    })
+
+    it("carries a literal hub.db.migrationsSchema into the Definition", async () => {
+      const result = await migrate("migrations-schema-literal", {
+        "nuxt.config.ts": nuxtConfig("{ dialect: 'postgresql', migrationsSchema: 'app_migrations' }"),
+        "server/db/schema.ts": "export const tables = {}\n",
+      })
+      expect(definitionOf(result)).toContain('  dialect: "postgresql",\n  migrationsSchema: "app_migrations",\n')
+      expect(messages(result).join("\n")).not.toContain("hub.db also set")
+    })
+
+    it("reports an environment-backed migration schema instead of writing an invalid Definition", async () => {
+      const result = await migrate("migrations-schema-env", {
+        "nuxt.config.ts": nuxtConfig("{ dialect: 'postgresql', migrationsSchema: process.env.MIGRATIONS_SCHEMA, applyMigrationsDuringBuild: false }"),
+        "server/db/schema.ts": "export const tables = {}\n",
+      })
+      expect(definitionOf(result)).not.toContain("migrationsSchema:")
+      const report = messages(result).join("\n")
+      expect(report).toMatch(/process\.env\.MIGRATIONS_SCHEMA.*string literal.*_hub_migrations/)
+      expect(report).toContain("migrateOnStart: false")
+    })
+
+    it("keeps Postgres migration history and reports environment-specific migration options", async () => {
+      const result = await migrate("postgres-environment-history", {
+        "nuxt.config.ts": [
+          "export default defineNuxtConfig({",
+          "  modules: ['@nuxthub/core'],",
+          "  hub: { db: { dialect: 'postgresql', migrationsSchema: 'local_history' } },",
+          "  $production: { hub: { db: { migrationsSchema: 'production_history', migrationsDirs: ['server/db/prod/'] } } },",
+          "})",
+        ].join("\n"),
+        "server/db/schema.ts": "export const tables = {}\n",
+        "server/db/migrations/postgresql/0000_init.sql": "SELECT 1;\n",
+      })
+      expect(definitionOf(result)).toContain('migrationsSchema: "local_history"')
+      expect(result.edits).toContainEqual(expect.objectContaining({ path: "server/databases/default/migrations/0000_init.sql", after: "SELECT 1;\n" }))
+      expect(messages(result)).toEqual(expect.arrayContaining([
+        expect.stringMatching(/\$production\.hub\.db\.migrationsSchema.*production_history.*_hub_migrations/),
+        expect.stringMatching(/\$production\.hub\.db\.migrationsDirs.*server\/db\/prod\//),
+        expect.stringMatching(/environment override.*replace true with \{ migrateOnStart: false \}/),
+      ]))
+    })
+
+    it("keeps NuxtHub's Postgres migrations with the names that _hub_migrations lists", async () => {
+      const result = await migrate("postgres-history", {
+        "nuxt.config.ts": nuxtConfig("'postgresql'"),
+        "server/db/schema.ts": "export const tables = {}\n",
+        "server/db/migrations/postgresql/0000_init.sql": "CREATE TABLE \"users\" (\"id\" serial PRIMARY KEY);\n",
+        "server/db/migrations/postgresql/meta/_journal.json": "{\"entries\":[]}\n",
+        "server/db/migrations/0001_seed.postgresql.sql": "INSERT INTO users DEFAULT VALUES;\n",
+        "server/db/migrations/0001_seed.sqlite.sql": "SELECT 1;\n",
+        "server/db/migrations/0002_view.sql": "CREATE VIEW v AS SELECT 1;\n",
+        "server/db/migrations/sqlite/0000_init.sql": "SELECT 1;\n",
+      })
+      const written = result.edits.filter(edit => edit.after !== null && edit.path.startsWith("server/databases/default/migrations/")).map(edit => edit.path).sort()
+      expect(written).toEqual([
+        "server/databases/default/migrations/0000_init.sql",
+        "server/databases/default/migrations/0001_seed.sql",
+        "server/databases/default/migrations/0002_view.sql",
+        "server/databases/default/migrations/meta/_journal.json",
+      ])
+      expect(result.edits.filter(edit => edit.after === null).map(edit => edit.path)).not.toContain("server/db/migrations/sqlite/0000_init.sql")
+      const report = messages(result).join("\n")
+      expect(report).toContain("Keep NuxtHub's migration files")
+      expect(report).toContain("vitehub database up")
+      expect(report).toContain("reads NuxtHub's _hub_migrations")
+      expect(report).not.toMatch(/generate --name baseline|IF NOT EXISTS/)
+      expect(result.notes.join("\n")).not.toContain("baseline")
+
+      const sqlite = await migrate("sqlite-history", {
+        "nuxt.config.ts": nuxtConfig("'sqlite'"),
+        "server/db/schema.ts": "export const tables = {}\n",
+        "server/db/migrations/sqlite/0000_init.sql": "SELECT 1;\n",
+        "wrangler.jsonc": "{ \"d1_databases\": [{ \"binding\": \"DB\", \"database_id\": \"d1-id\", \"migrations_table\": \"_hub_migrations\" }] }\n",
+      })
+      expect(sqlite.edits.map(edit => edit.path)).not.toContain("server/databases/default/migrations/0000_init.sql")
+      expect(sqlite.edits.find(edit => edit.path === "wrangler.jsonc")?.after).not.toContain("_hub_migrations")
+      expect(messages(sqlite).join("\n")).toContain("generate --name baseline")
+    })
+
+    it("does not assume Postgres history is empty when custom directories or layers provide it", async () => {
+      const result = await migrate("postgres-custom-history", {
+        "nuxt.config.ts": nuxtConfig("{ dialect: 'postgresql', migrationsDirs: ['server/db/custom-migrations/'] }"),
+        "server/db/schema.ts": "export const tables = {}\n",
+        "server/db/custom-migrations/0000_init.sql": "CREATE TABLE users (id serial PRIMARY KEY);\n",
+        "layers/example/server/db/migrations/postgresql/0001_layer.sql": "SELECT 1;\n",
+        "modules/history.ts": "export default defineNuxtModule(nuxt => nuxt.hook('hub:db:migrations:dirs', () => {}))\n",
+      })
+      expect(result.edits.filter(edit => edit.path.includes("migrations/")).map(edit => edit.path)).toEqual([])
+      const report = [...messages(result), ...result.notes].join("\n")
+      expect(report).toMatch(/migrationsDirs.*layers.*SQL.*journal/)
+      expect(report).toContain("server/db/custom-migrations/")
+      expect(report).toContain("ViteHub does not call this hook. Preserve the existing Postgres SQL")
+      expect(report).not.toMatch(/database generate|Delete the old folder/)
+    })
+
+    it.each(["existing Definition", "populated target"])("preserves Postgres history with a %s", async (reason) => {
+      const sql = "server/db/migrations/0000_init.postgresql.sql"
+      const journal = "server/db/migrations/postgresql/meta/_journal.json"
+      const snapshot = "server/db/migrations/postgresql/meta/0000_snapshot.json"
+      const result = await migrate(`postgres-move-${reason}`, {
+        "nuxt.config.ts": nuxtConfig("'postgresql'"),
+        "server/db/schema.ts": "export const tables = {}\n",
+        [sql]: "SELECT 1;\n",
+        [journal]: "{}\n",
+        [snapshot]: "{}\n",
+        ...(reason === "existing Definition"
+          ? { "server/databases/default/index.ts": "export default {}\n" }
+          : { "server/databases/default/migrations/0000_init.sql": "SELECT 2;\n" }),
+      })
+      expect(result.edits.filter(edit => edit.path.includes("migrations/")).map(edit => edit.path)).toEqual([])
+      const report = [...messages(result), ...result.notes].join("\n")
+      for (const file of [sql, journal, snapshot]) expect(report).toContain(file)
+      expect(report).toMatch(/without overwriting[\s\S]*database up[\s\S]*database migrate --dry-run/)
+      expect(report).not.toMatch(/generate --name baseline|Delete the old folder/)
+    })
+
+    it("rewrites NuxtHub's no-transaction marker in the Postgres migrations it moves", async () => {
+      const files = {
+        "nuxt.config.ts": nuxtConfig("'postgresql'"),
+        "server/db/migrations/postgresql/0003_index.sql": "-- nuxthub:no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS a ON t (a);\n",
+        "server/db/migrations/postgresql/0004_index.sql": "\n-- add an index\n  -- nuxthub:no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS b ON t (b);\n",
+        "server/db/migrations/postgresql/0005_plain.sql": "CREATE TABLE x (a int);\n-- nuxthub:no-transaction\n",
+      }
+      const result = await migrate("no-transaction", { ...files, "server/db/schema.ts": "export const tables = {}\n" })
+      const moved = (name: string) => result.edits.find(edit => edit.path === `server/databases/default/migrations/${name}`)?.after
+      expect(moved("0003_index.sql")).toBe("-- vitehub:no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS a ON t (a);\n")
+      expect(moved("0004_index.sql")).toBe("-- vitehub:no-transaction\n\n-- add an index\nCREATE INDEX CONCURRENTLY IF NOT EXISTS b ON t (b);\n")
+      expect(moved("0005_plain.sql")).toBe(files["server/db/migrations/postgresql/0005_plain.sql"])
+      expect(messages(result)).toContainEqual(expect.stringContaining("with `-- vitehub:no-transaction` in server/databases/default/migrations/0003_index.sql, server/databases/default/migrations/0004_index.sql."))
+
+      const kept = await migrate("no-transaction-kept", files)
+      expect(kept.edits.map(edit => edit.path).filter(path => path.includes("migrations"))).toEqual([])
+      expect(messages(kept)).toContainEqual(expect.stringContaining("with `-- vitehub:no-transaction` in server/db/migrations/postgresql/0003_index.sql, server/db/migrations/postgresql/0004_index.sql."))
     })
 
     it("moves the Hyperdrive id and the D1 HTTP driver to the Definition", async () => {
@@ -487,6 +787,97 @@ describe("nuxthub", () => {
       expect(layers[0]?.message).toContain("layers/blog/server/databases/default.ts")
     })
 
+    it("reports the schema and the NuxtHub imports of a layer that extends names by package", async () => {
+      const layer = {
+        "package.json": JSON.stringify({ name: "@acme/layer", main: "./nuxt.config.ts" }),
+        "nuxt.config.ts": "export default defineNuxtConfig({})\n",
+        "server/db/schema.ts": "export const notes = 1\n",
+        "server/api/notes.get.ts": "// The notes route.\nimport { db, schema } from '@nuxthub/db'\n",
+      }
+      const at = (directory: string) => Object.fromEntries(Object.entries(layer).map(([file, code]) => [`${directory}/${file}`, code]))
+      const root = await app("package-layers", {
+        "pnpm-workspace.yaml": "packages:\n  - apps/*\n  - packages/*\n",
+        "apps/web/nuxt.config.ts": "export default defineNuxtConfig({\n  extends: ['@acme/layer', ['@acme/installed', {}], '@acme/missing'],\n  modules: ['@nuxthub/core'],\n  hub: { db: 'sqlite' },\n})\n",
+        "apps/web/package.json": JSON.stringify({ dependencies: { "@nuxthub/core": "0.10.13" } }),
+        ...at("packages/layer"),
+        ...Object.fromEntries(Object.entries(at("apps/web/node_modules/@acme/installed")).map(([file, code]) => [file, code.replace("@acme/layer", "@acme/installed")])),
+      })
+      const cwd = join(root, "apps/web")
+      const expected = [
+        ["../../packages/layer/server/db/schema.ts", undefined, "NuxtHub merged the schema of the layer @acme/layer"],
+        ["../../packages/layer/server/api/notes.get.ts", 2, "The layer @acme/layer uses \"@nuxthub/db\" here"],
+        ["node_modules/@acme/installed/server/db/schema.ts", undefined, "NuxtHub merged the schema of the layer @acme/installed"],
+        ["node_modules/@acme/installed/server/api/notes.get.ts", 2, "The layer @acme/installed uses \"@nuxthub/db\" here"],
+        ["nuxt.config.ts", 2, "The codemod could not find the layer @acme/missing on disk"],
+      ]
+      const found = (followUps: Array<{ file?: string, line?: number, message: string }>) => expected.map(([file, line, message]) => followUps.some(followUp => followUp.file === file && followUp.line === line && followUp.message.startsWith(String(message))))
+      const { result } = await runCodemod("nuxthub", { cwd, dryRun: true })
+      expect(found(result.followUps)).toEqual(expected.map(() => true))
+      expect(result.followUps.find(followUp => followUp.file === expected[0]![0])?.message).toContain("../../packages/layer/server/databases/default.ts")
+      const migration = await runMigration({ cwd, dryRun: true })
+      expect(found(migration.steps.flatMap(step => step.result?.followUps ?? []))).toEqual(expected.map(() => true))
+    })
+
+    it("resolves conditional and extensionless package entries and reports inherited schemas", async () => {
+      const cwd = await app("package-entries", {
+        "package.json": JSON.stringify({ dependencies: { "@nuxthub/core": "0.10.13" } }),
+        "nuxt.config.ts": "export default defineNuxtConfig({\n  extends: ['example-layer', 'example-layer/secondary', 'example-layer/missing'],\n  modules: ['@nuxthub/core'],\n})\n",
+        "node_modules/example-layer/package.json": JSON.stringify({ exports: { ".": { import: "./dist/nuxt.config.mjs" }, "./secondary": "./secondary/config", "./missing": "./secondary/missing.mjs" } }),
+        "node_modules/example-layer/dist/nuxt.config.mjs": "export default { hub: { db: 'sqlite' } }\n",
+        "node_modules/example-layer/dist/server/db/schema.sqlite.ts": "export const notes = 1\n",
+        "node_modules/example-layer/dist/server/api/notes.get.mjs": "import { db } from '@nuxthub/db'\n",
+        "node_modules/example-layer/secondary/config": "export default {}\n",
+        "node_modules/example-layer/secondary/server/db/schema.ts": "export const notes = 1\n",
+      })
+      const { result } = await runCodemod("nuxthub", { cwd, dryRun: true })
+      expect(result.followUps.map(({ file }) => file)).toEqual(expect.arrayContaining([
+        "node_modules/example-layer/dist/server/db/schema.sqlite.ts",
+        "node_modules/example-layer/secondary/server/db/schema.ts",
+      ]))
+      expect(result.followUps).toContainEqual(expect.objectContaining({ file: "nuxt.config.ts", line: 2, message: expect.stringContaining("example-layer/missing") }))
+      expect(result.followUps).toContainEqual(expect.objectContaining({ file: "node_modules/example-layer/dist/server/api/notes.get.mjs", line: 1, message: expect.stringContaining('@nuxthub/db') }))
+      expect(result.followUps.some(({ message }) => message.includes("dialect and casing"))).toBe(true)
+    })
+
+    it("reports actual module references without rewriting a linked package layer below the app", async () => {
+      const layerFile = "packages/layer/server/api/notes.get.ts"
+      const cwd = await app("linked-layer", {
+        "package.json": JSON.stringify({ dependencies: { "@nuxthub/core": "0.10.13" } }),
+        "nuxt.config.ts": "export default defineNuxtConfig({ extends: [{ source: `example-layer` as const, options: {} }], modules: ['@nuxthub/core'], hub: { db: 'sqlite' } })\n",
+        "packages/layer/package.json": JSON.stringify({ name: "example-layer", main: "./nuxt.config.ts" }),
+        "packages/layer/nuxt.config.ts": "export default {}\n",
+        [layerFile]: "// 'hub:comment'\nconst hook = 'hub:db:schema:extend'; import { db } from '@nuxthub/db'; export { kv } from 'hub:kv'\n",
+        "packages/layer/app.vue": "<template>hub:not-an-import</template>\n<script setup lang=\"ts\">\nimport { db } from '@nuxthub/db'\n</script>\n",
+        "server/api/app.get.ts": "import { db } from '@nuxthub/db'\n",
+      })
+      await mkdir(join(cwd, "node_modules"))
+      await symlink(join(cwd, "packages/layer"), join(cwd, "node_modules/example-layer"), "junction")
+      const { result } = await runCodemod("nuxthub", { cwd, dryRun: true })
+      const migration = await runMigration({ cwd, dryRun: true })
+      for (const run of [result, { edits: migration.edits, followUps: migration.steps.flatMap(step => step.result?.followUps ?? []) }]) {
+        expect(run.edits.map(edit => edit.path)).not.toContain(layerFile)
+        expect(run.edits.map(edit => edit.path)).toContain("server/api/app.get.ts")
+        expect(run.followUps.filter(item => item.file?.startsWith("packages/layer/")).map(({ file, line, message }) => [file, line, /uses "([^"]+)"/.exec(message)?.[1]])).toEqual([
+          ["packages/layer/app.vue", 3, "@nuxthub/db"],
+          [layerFile, 2, "@nuxthub/db"],
+          [layerFile, 2, "hub:kv"],
+        ])
+      }
+    })
+
+    it("finds the pnpm workspace root package before install", async () => {
+      const root = await app("root-package-layer", {
+        "pnpm-workspace.yaml": "packages:\n  - apps/*\n",
+        "package.json": JSON.stringify({ name: "root-layer" }),
+        "nuxt.config.ts": "export default {}\n",
+        "server/db/schema.ts": "export const notes = 1\n",
+        "apps/web/package.json": JSON.stringify({ dependencies: { "@nuxthub/core": "0.10.13" } }),
+        "apps/web/nuxt.config.ts": "export default defineNuxtConfig({ extends: ['root-layer' as const], modules: ['@nuxthub/core'], hub: { db: 'sqlite' } })\n",
+      })
+      const { result } = await runCodemod("nuxthub", { cwd: join(root, "apps/web"), dryRun: true })
+      expect(result.followUps).toContainEqual(expect.objectContaining({ file: "../../server/db/schema.ts" }))
+    })
+
     it("reports where callbacks and the Drizzle casing", async () => {
       const result = await migrate("query-callbacks", {
         "nuxt.config.ts": nuxtConfig("{ dialect: 'sqlite', casing: 'snake_case' }"),
@@ -504,8 +895,131 @@ describe("nuxthub", () => {
         ["server/api/users.get.ts", 2],
         ["server/api/users.get.ts", 4],
       ])
-      expect(messages(result)).toContainEqual(expect.stringContaining("snakeCase.table() from drizzle-orm/sqlite-core"))
-      expect(messages(result).join("\n")).not.toContain("hub.db also set")
+      expect(messages(result).join("\n")).not.toMatch(/hub\.db also set|hub\.db\.casing/)
+    })
+
+    it("moves hub.db.casing to each Postgres table, view, schema, and table creator", async () => {
+      const result = await migrate("casing-postgres", {
+        "nuxt.config.ts": nuxtConfig("{ dialect: 'postgresql', casing: 'snake_case' }"),
+        "server/db/schema.ts": [
+          "import { index, integer, pgMaterializedView, pgSchema, pgTable, pgTableCreator, pgView as view, text } from 'drizzle-orm/pg-core'",
+          "import * as pg from 'drizzle-orm/pg-core'",
+          "",
+          "export const users = pgTable('users', {",
+          "  id: integer().primaryKey(),",
+          "  displayName: text().notNull(),",
+          "  legacyId: text('legacyId'),",
+          "}, table => [index('users_display_name_idx').on(table.displayName)])",
+          "export const secrets = pgTable.withRLS('secrets', { ownerId: integer() })",
+          "export const audit = pgSchema('audit')",
+          "export const names = view('names').as(qb => qb.select({ displayName: users.displayName }).from(users))",
+          "export const counts = pgMaterializedView('counts', { userCount: integer() }).existing()",
+          "export const prefixed = pgTableCreator(name => `app_${name}`)",
+          "export const notes = pg.pgTable('notes', { authorId: integer() })",
+          "export const tables = { pgTable }",
+          "",
+        ].join("\n"),
+      })
+      expect(result.edits.find(edit => edit.path === "server/databases/default/schema.ts")?.after).toBe([
+        "import { index, integer, snakeCase, pgTableCreator, text } from 'drizzle-orm/pg-core'",
+        "import * as pg from 'drizzle-orm/pg-core'",
+        "",
+        "export const users = snakeCase.table('users', {",
+        "  id: integer().primaryKey(),",
+        "  displayName: text().notNull(),",
+        "  legacyId: text('legacyId'),",
+        "}, table => [index('users_display_name_idx').on(table.displayName)])",
+        "export const secrets = snakeCase.table.withRLS('secrets', { ownerId: integer() })",
+        "export const audit = snakeCase.schema('audit')",
+        "export const names = snakeCase.view('names').as(qb => qb.select({ displayName: users.displayName }).from(users))",
+        "export const counts = snakeCase.materializedView('counts', { userCount: integer() }).existing()",
+        "export const prefixed = pgTableCreator(name => `app_${name}`, 'snake_case')",
+        "export const notes = pg.snakeCase.table('notes', { authorId: integer() })",
+        "export const tables = { pgTable: snakeCase.table }",
+        "",
+      ].join("\n"))
+      expect(messages(result).join("\n")).not.toContain("hub.db.casing")
+    })
+
+    it("uses one collision-free helper and only rewrites Drizzle import bindings", async () => {
+      const result = await migrate("casing-bindings", {
+        "nuxt.config.ts": nuxtConfig("{ dialect: 'postgresql', casing: 'snake_case' }"),
+        "server/db/schema.ts": [
+          "import { pgTable, pgTableCreator, text } from 'drizzle-orm/pg-core'",
+          "import { pgView } from 'drizzle-orm/pg-core'",
+          "import * as pg from 'drizzle-orm/pg-core'",
+          "export { pgTable }",
+          "export const snakeCase = 1",
+          "export const notes = pgTable('notes', { titleText: text() })",
+          "export const views = pgView('views')",
+          "export function local(pgTable: () => void, pgTableCreator: (name: string) => void, pg: { pgTable: () => void }) {",
+          "  pgTable(); pgTableCreator('local'); pg.pgTable()",
+          "}",
+          "export function nested(drizzleSnakeCase: () => void) { return pgTable('more', {}) }",
+        ].join("\n"),
+      })
+      const schema = result.edits.find(edit => edit.path === "server/databases/default/schema.ts")?.after ?? ""
+      expect(() => parse(schema, { sourceType: "module", plugins: ["typescript"] })).not.toThrow()
+      expect(schema).toContain("export { pgTable }")
+      expect(schema).toContain("snakeCase as drizzleSnakeCase2")
+      expect(schema).toContain("notes = drizzleSnakeCase2.table('notes'")
+      expect(schema).toContain("views = drizzleSnakeCase2.view('views')")
+      expect(schema).toContain("pgTable(); pgTableCreator('local'); pg.pgTable()")
+      expect(schema).toContain("return drizzleSnakeCase2.table('more', {})")
+    })
+
+    it.each([
+      ["snake_case", "snakeCase", "caf_name"],
+      ["camelCase", "camelCase", "cafName"],
+    ])("rewrites the SQLite view alias with %s and flags unresolved builders and legacy column names", async (casing, helper, column) => {
+      const result = await migrate("casing-manual", {
+        "nuxt.config.ts": nuxtConfig(`{ casing: '${casing}' }`),
+        "server/db/schema.ts": [
+          "import { integer, view } from 'drizzle-orm/sqlite-core'",
+          "import * as sqlite from 'drizzle-orm/sqlite-core'",
+          "export { sqliteTable as table } from 'drizzle-orm/sqlite-core'",
+          "export const counts = view('counts', { caféName: integer() }).existing()",
+          "export const more = sqlite['sqliteTable']('more', {})",
+          "export const { sqliteView } = sqlite",
+        ].join("\n"),
+      })
+      const schema = result.edits.find(edit => edit.path === "server/databases/default/schema.ts")?.after
+      expect(schema).toContain(`${helper}.view('counts', { caféName: integer() })`)
+      expect(result.followUps).toEqual(expect.arrayContaining([3, 5, 6].map(at => expect.objectContaining({
+        file: "server/databases/default/schema.ts",
+        line: at,
+        message: expect.stringContaining("The codemod cannot rewrite this reference."),
+      }))))
+      expect(result.followUps).toContainEqual(expect.objectContaining({
+        file: "server/databases/default/schema.ts",
+        line: 4,
+        message: expect.stringContaining(`set its SQL name to "${column}"`),
+      }))
+    })
+
+    it("moves camelCase to SQLite tables and lists what it cannot rewrite", async () => {
+      const result = await migrate("casing-sqlite", {
+        "nuxt.config.ts": nuxtConfig("{ casing: 'camelCase' }"),
+        "server/db/schema.ts": [
+          "import { camelCase, integer, sqliteTable } from \"drizzle-orm/sqlite-core\"",
+          "import { shared } from \"../utils/shared\"",
+          "",
+          "export const notes = sqliteTable(\"notes\", { author_id: integer() })",
+          "export { sqliteTable, shared }",
+          "",
+        ].join("\n"),
+        "server/utils/shared.ts": "export const shared = 1\n",
+        "layers/base/server/db/schema.ts": "export {}\n",
+      })
+      const schema = result.edits.find(edit => edit.path === "server/databases/default/schema.ts")?.after
+      expect(schema).toContain("import { camelCase, integer, sqliteTable } from \"drizzle-orm/sqlite-core\"")
+      expect(schema).toContain("export const notes = camelCase.table(\"notes\", { author_id: integer() })")
+      expect(result.followUps.filter(followUp => followUp.message.includes("hub.db.casing")).map(({ file, line, message }) => [file, line, message.split(" hub.db.casing")[0]])).toEqual([
+        ["server/databases/default/schema.ts", 2, "The codemod did not move server/utils/shared.ts. If it declares tables,"],
+        ["server/databases/default/schema.ts", 5, "The codemod cannot rewrite this reference."],
+        ["layers/base/server/db/schema.ts", undefined, "The codemod did not move the schema of the layer layers/base."],
+      ])
+      expect(messages(result)).toContainEqual(expect.stringContaining("declare its tables with camelCase.table() from drizzle-orm/sqlite-core"))
     })
   })
 })

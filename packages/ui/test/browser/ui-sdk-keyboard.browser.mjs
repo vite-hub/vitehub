@@ -1,4 +1,3 @@
-// Run from packages/ui: node --test test/browser/ui-sdk-keyboard.browser.mjs
 import assert from "node:assert/strict"
 import { realpathSync } from "node:fs"
 import { after, test } from "node:test"

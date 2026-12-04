@@ -36,7 +36,6 @@ export function readEnvFileKeys(source: string): EnvFileKey[] {
     const sensitive = publicMark ? publicMark[1] === "false" : sensitiveMark ? sensitiveMark[1] !== "false" : true
     keys.push({ key: match[1], line: index + 1, sensitive })
     comments = []
-    // A quoted value can span lines. Skip to its closing quote.
     const value = (match[2] ?? "").trim()
     const quote = value[0]
     if ((quote === "'" || quote === "\"" || quote === "`") && !value.slice(1).includes(quote)) {
@@ -47,7 +46,6 @@ export function readEnvFileKeys(source: string): EnvFileKey[] {
   return keys
 }
 
-/** The output name rule of `envSchema()` in `@vite-hub/env`. */
 function envOutputName(name: string): string {
   return name.split("_").filter(Boolean).map((word, index) => {
     const normalized = word === word.toUpperCase() ? word.toLowerCase() : word

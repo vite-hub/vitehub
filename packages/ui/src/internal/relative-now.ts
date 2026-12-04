@@ -28,7 +28,6 @@ export function startRelativeClock(now: Ref<number>): () => void {
   };
 }
 
-// The clock of an app that gives none. It runs while at least one RelativeTime is mounted.
 const shared = ref(0);
 let holders = 0;
 let stopShared: (() => void) | undefined;

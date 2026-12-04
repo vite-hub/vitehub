@@ -104,7 +104,6 @@ describe("Auth below an application base path", () => {
     const definition = defineFixedAuth({ access: { routes: ["/"] }, appName: "ViteHub", secret })
     const access = createAuthAccessHandler([{ route: "/" }], definition)
 
-    // rou3 ignores one trailing slash, so Nitro sends both paths to the root handler.
     expect((await access(new Request("https://example.com/app/")))?.status).toBe(401)
     expect((await access(new Request("https://example.com/app")))?.status).toBe(401)
     expect(await access(new Request("https://example.com/app/page"))).toBeUndefined()
@@ -112,7 +111,6 @@ describe("Auth below an application base path", () => {
 
   it("keeps a base path that already includes the application base path", () => {
     vi.stubGlobal("__VITEHUB_AUTH_APP_BASE_URL__", "/app/")
-    // Console Auth mounts its Definition below the app base path itself.
     const definition = defineAuth({ appName: "Console", basePath: "/app/_vitehub/api/auth" })
 
     expect(resolveAuthOptions(definition).providerOptions.basePath).toBe("/app/_vitehub/api/auth")
@@ -138,7 +136,6 @@ describe("Auth below an application base path", () => {
     const root = await createProject()
     const plugin = hubAuth()
     const input = { root, nitro: { baseURL: "/app/" } }
-    // SAFETY: hubAuth defines a synchronous function config hook.
     const config = mergeConfig(input, (plugin.config as unknown as (config: typeof input) => Record<string, unknown>)(input))
 
     expect(config).toMatchObject({
@@ -154,7 +151,6 @@ describe("Auth below an application base path", () => {
     const root = await createProject()
     const plugin = hubAuth()
     const input = { base: "/app/", root }
-    // SAFETY: hubAuth defines a synchronous function config hook.
     const config = (plugin.config as unknown as (config: typeof input) => { define?: unknown, nitro?: unknown })(input)
     const nitro = (input as typeof input & { nitro?: { replace?: unknown } }).nitro
 
@@ -165,7 +161,6 @@ describe("Auth below an application base path", () => {
   it("marks the server bundle of a dev server for the limiter", async () => {
     const root = await createProject()
     const input = { root }
-    // SAFETY: hubAuth defines a synchronous function config hook.
     const config = (hubAuth().config as unknown as (config: typeof input, env: { command: "serve" }) => { define?: unknown })(input, { command: "serve" })
     const nitro = (input as typeof input & { nitro?: { replace?: unknown } }).nitro
 

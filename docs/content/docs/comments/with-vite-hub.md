@@ -120,11 +120,11 @@ pnpm vite dev
 
 Open `http://localhost:5173/?vitehub`. `?vitehub` turns on comment mode, and a toolbar shows at the bottom. The `vitehub-tools` cookie keeps comment mode on other pages until you close the toolbar.
 
-1. Press <kbd>C</kbd>, or select **Comments** in the toolbar. The button says **Click anywhere** while comment mode is on. As a guest, type your name first. The browser keeps it for the next pages.
+1. Press <kbd>C</kbd>, or select **Comments** in the toolbar. The button stays pressed while comment mode is on. As a guest, type your name first. The browser keeps it for the next pages.
 2. Click a heading on the page. A comment box opens at that point.
 3. Type a comment, and press <kbd>Enter</kbd>. A numbered pin shows where you clicked.
 4. Select the pin, type `@` in a reply, and pick a person. With [Auth](/docs/auth), the list shows the users of Auth that may read the thread. Send the reply. The server checks the mention, and `onMention` gets the person. See [Notify mentioned people](/docs/comments/configure#notify-mentioned-people).
-5. Select **Resolve**, the check mark on the thread. The pin goes away. Select **All comments** in the toolbar and then **Resolved** to see it again.
+5. Select **Resolve**, the check mark on the thread. The pin goes away. To see it again, open the menu at the end of the toolbar, select **All comments**, and then **Resolved**.
 
 Resize the window. The pin stays on the heading, because it is stored relative to the element, not the window.
 
@@ -169,7 +169,7 @@ export default defineContent({
 Return the published title from a route:
 
 ```ts [server/api/about.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import content from '../content'
 
 export default defineEventHandler(async () => {

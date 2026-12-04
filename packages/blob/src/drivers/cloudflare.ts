@@ -95,7 +95,6 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
     delete: pathnames => activeDriver().delete(pathnames),
     get: pathname => activeDriver().get(pathname),
     getArrayBuffer: pathname => activeDriver().getArrayBuffer(pathname),
-    // Without a binding, the HTTP driver still reads the whole object.
     async getStream(pathname, streamOptions = {}) {
       if (getOptionalBucket(options)) return nativeDriver.getStream!(pathname, streamOptions)
       const driver = activeDriver()
@@ -104,7 +103,6 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
       if (streamOptions.etag && object.httpEtag !== streamOptions.etag) return false
       const body = await driver.get(pathname)
       if (!body) return null
-      // Two calls are not one snapshot: a replacement between them makes serve() read again.
       const after = await driver.head(pathname)
       if (!after) return null
       if (after.httpEtag !== object.httpEtag || after.contentType !== object.contentType) return false

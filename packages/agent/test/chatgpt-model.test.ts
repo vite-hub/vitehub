@@ -85,7 +85,6 @@ it("inherits the ChatGPT plan for capability models and preserves explicit model
       expect(model).toMatchObject({ provider: "chatgpt", modelId: "gpt-6.1-sol" })
       const result = await generateText({ model: model as LanguageModelV4, prompt: "Capability greeting." })
       expect(result.text).toBe("Hello from the local ChatGPT fake.")
-      // An explicit capability model keeps its own gateway selection.
       expect(await context.model.resolve(() => "openai/other-model"))
         .toMatchObject({ provider: "gateway", modelId: "openai/other-model" })
     },
@@ -162,7 +161,6 @@ it("maps plan errors to the ChatGPT diagnostics", async () => {
 })
 
 it("stops with AGENT_R1016 when the host gives the Agent no Connections", async () => {
-  // Builds without Connections replace @ai-sdk/openai with a stub, so the model must stop before it uses the package.
   const test = await fixture()
   const { capabilities: _capabilities, ...host } = test.host
   const calls = createOpenAI.calls

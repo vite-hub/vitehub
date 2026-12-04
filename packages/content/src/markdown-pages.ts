@@ -1,9 +1,6 @@
-// The Markdown copy of an app page that is not a Content document: the HTML that the app renders, converted with mdream.
-// The Markdown middleware loads this module on the first request that needs a converted copy.
 import { htmlToMarkdown } from "@mdream/js"
 import { filterPlugin, isolateMainPlugin } from "@mdream/js/plugins"
 
-/** Elements that a reader does not see, or that are controls and not text. */
 const excluded = [
   "script",
   "style",
@@ -22,7 +19,6 @@ const excluded = [
 
 function pageTitle(html: string): string | undefined {
   const title = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]
-  // The title element holds text only. Convert it to decode its character references.
   const text = title ? htmlToMarkdown(`<p>${title.replace(/</g, "&lt;")}</p>`).trim() : ""
   return text || undefined
 }

@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm"
-import { pgTable, text as pgText } from "drizzle-orm/pg-core"
+import { pgTable, text as pgText, uuid } from "drizzle-orm/pg-core"
 import { sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { describe, expectTypeOf, it } from "vitest"
 
@@ -40,6 +40,21 @@ describe("Auth table types", () => {
     expectTypeOf<typeof authSqliteSchema.passkey.$inferInsert>().toHaveProperty("counter").toEqualTypeOf<number>()
   })
 
+  it("types `uuid` IDs and references for `generateId: \"uuid\"` on Postgres", () => {
+    const { session, user } = createAuthPostgresSchema({ generateId: "uuid", plugins: ["twoFactor"] })
+    const order = pgTable("order", {
+      userId: uuid("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    })
+    expectTypeOf(order.userId).not.toBeAny()
+    expectTypeOf(user.id._.dataType).toEqualTypeOf<"string uuid">()
+    expectTypeOf(session.userId._.dataType).toEqualTypeOf<"string uuid">()
+    expectTypeOf(session.token._.dataType).toEqualTypeOf<"string">()
+    expectTypeOf(createAuthPostgresSchema({ generateId: "uuid", plugins: ["twoFactor"] }).twoFactor.userId._.dataType).toEqualTypeOf<"string uuid">()
+    expectTypeOf<typeof user.$inferInsert>().toHaveProperty("id").toEqualTypeOf<string | undefined>()
+    expectTypeOf(authPostgresSchema.user.id._.dataType).toEqualTypeOf<"string">()
+    expectTypeOf(createAuthPostgresSchema({}).session.userId._.dataType).toEqualTypeOf<"string">()
+  })
+
   it("types app queries on the Auth tables", async () => {
     const db = {} as SQLiteAsyncDatabase<"async", unknown>
     const { member, user } = authSqliteSchema
@@ -48,7 +63,6 @@ describe("Auth table types", () => {
   })
 
   it("types the additional fields and plugin tables of the generated schema", async () => {
-    // `.vitehub/auth/schema.ts` passes the fields of `server/auth.ts` as a literal, as ViteHub Brief declares them.
     const schema = createAuthSqliteSchema({
       plugins: ["apiKey", "twoFactor"],
       additionalFields: {

@@ -69,7 +69,6 @@ describe("docs product navigation", () => {
     for (const sectionId of excludedSectionIds) {
       expect(railSectionIds).not.toContain(sectionId);
     }
-    // Every section has a known category, so the rail has one group per category that it keeps.
     expect(rail.map(group => group[0]?.category)).toEqual(categories.filter(category => !railExclude.includes(category)));
     expect(rail.find(group => group[0]?.category === "Agents")?.map(candidate => candidate.id)).toEqual(["agents", "presets"]);
     expect(rail.find(group => group[0]?.category === "UI")?.map(candidate => candidate.id)).toEqual(["ui", "docs-site"]);
@@ -92,7 +91,6 @@ describe("docs product navigation", () => {
   });
 
   it("orders every Server Primitive section by the product page template", () => {
-    // A primitive that runs only in the browser, such as Device, has a Browser API page in place of the Server API page.
     const template = ["Overview", "Get started", "Configure", "Server API", "Browser API", "Agent capability", "Hosts", "Limits and errors"];
 
     for (const sectionId of serverPrimitiveSections) {
@@ -105,7 +103,6 @@ describe("docs product navigation", () => {
       expect(titles[0], sectionId).toBe("Overview");
       expect(templateTitles, sectionId).toContain("Get started");
       expect(templateTitles.filter(title => title === "Server API" || title === "Browser API"), sectionId).toHaveLength(1);
-      // Template pages appear in template order. Product-specific pages such as Env Bridge come after them.
       expect(templateTitles, sectionId).toEqual(template.filter(title => templateTitles.includes(title)));
       expect(titles.slice(templateTitles.length).some(title => template.includes(title)), sectionId).toBe(false);
 
@@ -171,7 +168,6 @@ describe("docs product navigation", () => {
 
   it("lists each topic once inside a section", () => {
     for (const candidate of docsManifest.sections) {
-      // UI components are named after the feature they render.
       if (candidate.id === "ui") continue;
       const pathsByTitle = new Map<string, string[]>();
 
@@ -203,7 +199,6 @@ describe("docs product navigation", () => {
       const overview = candidate.pages.find(page => page.id === "index");
       expect(overview?.layout, candidate.id).toBe(landingSections.includes(candidate.id) ? "landing" : "article");
     }
-    // The frontmatter sets the layout, so the raw Markdown and the Console editor see it too.
     for (const sectionId of landingSections) {
       expect(readFileSync(resolve(docsRoot, `content/docs/${sectionId}/index.md`), "utf8"), sectionId).toMatch(/^---\n[\s\S]*?^layout: landing$[\s\S]*?^---$/m);
     }

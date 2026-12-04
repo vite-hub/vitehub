@@ -1,9 +1,3 @@
-// CSS anchor positioning places CommentLayer's thread cards and AgentSession's floating details card. This runs the page
-// `anchored/` in Chromium, Firefox, and WebKit, and checks where each card lands against the real card size.
-//
-// Run: pnpm --filter @vite-hub/ui test:anchored
-// It needs the Playwright browsers of the workspace's playwright-core: `pnpm exec playwright-core install chromium firefox webkit`.
-// Set ANCHORED_SCREENSHOTS=<dir> to save a screenshot of each case.
 import assert from "node:assert/strict"
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
@@ -23,7 +17,6 @@ await server.listen()
 const base = server.resolvedUrls.local[0]
 after(() => server.close())
 
-/** Opens a thread on a pin at `x`, `y`, and returns the box of its spot and of its card. */
 async function openThread(page, x, y) {
   return page.evaluate(async ([x, y]) => {
     const spot = document.querySelector("#spot")
@@ -37,7 +30,6 @@ async function openThread(page, x, y) {
     const item = document.querySelector("[data-slot=comment-layer-item]:has(> [data-slot=comment-layer-popover]:not([data-preview]))")
     const card = item.querySelector(":scope > [data-slot=comment-layer-popover]").getBoundingClientRect()
     const at = item.getBoundingClientRect()
-    // The side that the corner pointing at the pin follows.
     const flip = ["x", "y"].filter(axis => item.getAttribute(`data-flip-${axis}`) === "true").join("") || "none"
     return { card: { left: card.left, top: card.top, right: card.right, bottom: card.bottom, height: card.height }, flip, spot: { x: at.left, y: at.top } }
   }, [x, y])
@@ -189,7 +181,6 @@ for (const [name, type] of [["chromium", chromium], ["firefox", firefox], ["webk
       near(card.y, body.y, "top")
       near(card.x + card.width, body.x + body.width - 12, "right")
       await shot(page, "session-details-moved")
-      // It follows the session when the container moves while it is open.
       await page.evaluate(() => { document.querySelector(".session").style.translate = "40px 20px"; window.dispatchEvent(new Event("resize")) })
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       [card, body] = await place()

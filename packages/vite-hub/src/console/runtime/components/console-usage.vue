@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { RollNumber } from "@vite-hub/ui";
 import { consoleNumber } from "../client/format";
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
@@ -160,8 +161,6 @@ const window = computed<UsageWindow>({
   },
   set: value => setFilter("window", value),
 });
-// The section, metric, and breakdown live in the query, so a reload or a shared link keeps the view.
-// Each setter keeps the other query values, including the filters.
 const section = computed<UsageSection>({
   get: () => {
     const parsed = v.safeParse(v.picklist(["overview", "sessions", "accounts"]), route.query.section);
@@ -169,7 +168,6 @@ const section = computed<UsageSection>({
   },
   set: value => setFilter("section", value === "overview" ? "" : value),
 });
-// An explicit choice stays in the query. Without one, the page shows cost when the Agents record it.
 const metric = computed<UsageMetric>({
   get: () => {
     const parsed = v.safeParse(v.picklist(["cost", "sessions", "tokens"]), route.query.metric);
@@ -185,7 +183,6 @@ const breakdown = computed<UsageBreakdown>({
   },
   set: value => setFilter("breakdown", value === "model" ? "" : value),
 });
-// Each tab renders its panel through the item slot, so every tab controls a real `tabpanel`.
 const sections = [
   { label: "Overview", value: "overview", slot: "overview" as const },
   { label: "Sessions", value: "sessions", slot: "sessions" as const },
@@ -253,7 +250,6 @@ const accounts = computed(() => {
   for (const status of statuses.value) {
     const id = status.account ? `${status.provider}:${status.account.id}` : `agent:${status.agent}`;
     const previous = groups.get(id);
-    // A failing or stale sample must not be hidden by another agent's ready sample.
     const current = !previous || status.readiness === "unavailable" || (status.readiness === previous.readiness && status.checkedAt > previous.checkedAt) ? status : previous;
     groups.set(id, { ...current, agents: [...(previous?.agents || []), status.agent] });
   }
@@ -263,7 +259,6 @@ const statusError = ref<string>();
 const runCursor = ref<string>();
 const previousCursors = ref<Array<string | undefined>>([]);
 const costSupported = computed(() => summary.value?.costSupported === true);
-// A partial total keeps its "recorded" note, but the note is quieter than the number it qualifies.
 const totals = computed(() => {
   const value = summary.value;
   if (!value) return [];
@@ -302,7 +297,6 @@ function runRoute(run: { id: string; agent: string }) {
 }
 
 const historyHeading = useTemplateRef<HTMLElement>("historyHeading");
-// The page buttons are disabled while a page loads, so focus moves to the heading at the start of the new rows.
 async function showHistoryPage(page: Promise<void>): Promise<void> {
   await page;
   if (error.value) return;
@@ -321,7 +315,6 @@ function previousRuns() {
 
 let request: AbortController | undefined;
 
-// The range picker offers the common views. A link can still ask for 24 hours or 90 days.
 const windowOptions: Array<{ label: string; value: UsageWindow }> = [
   { label: "7 days", value: "7d" },
   { label: "14 days", value: "14d" },
@@ -334,7 +327,6 @@ const metricOptions = computed<Array<{ label: string; value: UsageMetric }>>(() 
   { label: "Tokens", value: "tokens" },
   ...(costSupported.value ? [{ label: spendLabel.value, value: "cost" as const }] : []),
 ]);
-// The big numbers of the period. Each one also picks the metric of the chart and the ranking.
 const headline = computed(() => {
   const value = summary.value;
   if (!value) return [];
@@ -347,7 +339,6 @@ const headline = computed(() => {
       : formatConsoleUsageValue(value.totals, option.value).replace(/^~/, ""),
   }));
 });
-/** Neutral steps from the text color, so the share bar reads by rank and never looks like a status color. */
 const shareColors = [100, 72, 52, 36, 24, 16].map(percent => `color-mix(in oklab, var(--foreground) ${percent}%, var(--background))`);
 const modelSegments = computed(() => breakdownModels.value
   .map((model, index) => ({ color: shareColors[Math.min(index, shareColors.length - 1)]!, key: model.model, label: model.model, value: consoleUsageMetricValue(model, metric.value) }))
@@ -364,7 +355,6 @@ const chartPoints = computed<ConsoleUsageChartPoint[]>(() =>
 );
 const partialChart = computed(() => chartPoints.value.some(point => point.evidence === "partial"));
 const chartTitle = computed(() => `${summary.value?.resolution === "hour" ? "Hourly" : "Daily"} ${metric.value === "cost" ? "spend" : metric.value}`);
-// Unknown cost is not zero. When no period has cost evidence, offer the token trend instead.
 const tokenEvidence = computed(() => Boolean(summary.value && (summary.value.totals.totalTokensAvailable || summary.value.totals.totalTokens > 0)));
 const breakdownBuckets = computed(() =>
   (summary.value?.buckets ?? [])
@@ -375,11 +365,9 @@ const breakdownBuckets = computed(() =>
     .toReversed(),
 );
 const breakdownModels = computed(() => sortConsoleUsageModels(summary.value?.models ?? [], metric.value));
-// Row bars scale to the largest model, so the ranking reads at a glance.
 const breakdownPeak = computed(() =>
   Math.max(0, ...breakdownModels.value.map(model => consoleUsageMetricValue(model, metric.value))),
 );
-// Header and chart summary show the totals. This grid splits processed tokens by type.
 const tokenTypeStats = computed(() => {
   const totals = summary.value?.totals;
   if (!totals) return [];
@@ -391,7 +379,6 @@ const tokenTypeStats = computed(() => {
     { label: "Reasoning", note: "Included in output", value: totals.reasoningTokens, available: totals.reasoningTokensAvailable },
   ];
 });
-// Agents first, then models. The kind label tells the two apart in one list.
 const averageRows = computed(() => [
   ...(summary.value?.agents ?? []).map(row => ({ ...row, key: `agent:${row.agent}`, kind: "Agent", label: row.agent })),
   ...(summary.value?.models ?? []).map(row => ({ ...row, key: `model:${row.model}`, kind: "Model", label: row.model })),
@@ -413,7 +400,6 @@ function modelShare(model: (typeof breakdownModels.value)[number]): string {
 
 function modelBarWidth(model: (typeof breakdownModels.value)[number]): string {
   const recorded = consoleUsageMetricValue(model, metric.value);
-  // A short minimum keeps a tiny share visible as a dash, not a dot.
   return recorded > 0 && breakdownPeak.value > 0 ? `max(0.5rem, ${(recorded / breakdownPeak.value) * 100}%)` : "0";
 }
 
@@ -470,7 +456,6 @@ async function loadPage(page: { cursor: string | undefined; previous: Array<stri
     if (value instanceof Object && "name" in value && value.name === "AbortError") return;
     if (request === controller) {
       error.value = value;
-      // The numbers of another period must not stay next to the error.
       if (keptSummary.value) summary.value = undefined;
       keptSummary.value = false;
     }
@@ -499,8 +484,6 @@ watch(
   ([base], previous) => {
     runCursor.value = undefined;
     previousCursors.value = [];
-    // Another period or filter keeps the numbers on the page until the new ones arrive, so the headline stays and its
-    // digits roll to the new totals. Another usage endpoint starts empty.
     if (base !== previous?.[0]) summary.value = undefined;
     keptSummary.value = Boolean(summary.value);
     selectedModelName.value = undefined;
@@ -518,9 +501,9 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
       <ConsolePageHeader title="Usage" :toggle="false">
         <template #right>
           <span v-if="updatedAt && !keptSummary" class="hidden text-xs text-dimmed tabular-nums sm:inline">Updated {{ updatedAt }}</span>
-          <UButton class="md:hidden" aria-label="Open agent sessions" color="neutral" icon="i-lucide-list" label="Sessions" size="sm" variant="ghost" data-compact @click="emit('open-sessions')" />
+          <Button class="md:hidden" aria-label="Open agent sessions" data-variant="ghost" data-size="sm" data-compact @click="emit('open-sessions')"><Icon name="i-lucide-list" data-slot="leadingIcon" /><span data-slot="label">Sessions</span></Button>
           <UTooltip text="Refresh usage">
-            <UButton aria-label="Refresh usage" color="neutral" icon="i-lucide-refresh-cw" size="sm" variant="ghost" :loading="loading" @click="refresh(); loadStatus();" />
+            <Button aria-label="Refresh usage" data-variant="ghost" data-size="sm" data-square :disabled="loading" :aria-busy="loading || undefined" @click="refresh(); loadStatus();"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
           </UTooltip>
         </template>
       </ConsolePageHeader>
@@ -596,7 +579,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
                 :to="formatPeriod(summary.to, summary.resolution)"
               >
                 <template #unavailable>
-                  <UButton v-if="metric === 'cost' && tokenEvidence" label="Show tokens" color="neutral" variant="outline" size="xs" @click="metric = 'tokens'" />
+                  <Button v-if="metric === 'cost' && tokenEvidence" data-variant="outline" data-size="xs" @click="metric = 'tokens'"><span data-slot="label">Show tokens</span></Button>
                 </template>
               </ConsoleUsageChart>
 
@@ -711,8 +694,8 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
               <div v-if="summary.sessions.length || previousCursors.length" class="mt-3 flex items-center justify-between gap-3 text-xs text-muted">
                 <span>{{ summary.sessions.length ? `${previousCursors.length * 50 + 1}–${previousCursors.length * 50 + summary.sessions.length} of ${summary.sessionCount}` : `${summary.sessionCount} sessions` }}{{ summary.totals.invocationsAvailable ? '' : ' recorded' }}</span>
                 <div class="flex gap-1">
-                  <UButton label="Previous" aria-label="Previous history page" color="neutral" variant="ghost" size="xs" :disabled="!previousCursors.length || loading" @click="previousRuns" />
-                  <UButton label="Next" aria-label="Next history page" color="neutral" variant="ghost" size="xs" :disabled="!summary.cursor || loading" @click="nextRuns" />
+                  <Button aria-label="Previous history page" data-variant="ghost" data-size="xs" :disabled="!previousCursors.length || loading" @click="previousRuns"><span data-slot="label">Previous</span></Button>
+                  <Button aria-label="Next history page" data-variant="ghost" data-size="xs" :disabled="!summary.cursor || loading" @click="nextRuns"><span data-slot="label">Next</span></Button>
                 </div>
               </div>
             </section>

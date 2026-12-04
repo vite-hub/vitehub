@@ -6,10 +6,6 @@ import { describe, expect, it } from "vitest"
 const contentRoot = resolve(import.meta.dirname, "../content/docs")
 const frameworks = ["Nuxt", "Nitro", "Vite"]
 
-/**
- * Config blocks that stay without framework tabs, with the reason. A block here shows something that exists in one
- * framework only, so a tab for the others would show code that does not work.
- */
 const singleFramework: Record<string, string> = {
   "development/testing.md vite.config.ts": "Vitest reads a Vite plugin config, including when the app uses Nuxt.",
   "frameworks-hosts/node-self-hosted.md vite.config.ts": "The systemd unit is checked for vitehub() in vite.config.ts builds only, not for the Nuxt module yet.",
@@ -52,7 +48,6 @@ async function markdownFiles(directory: string): Promise<string[]> {
   const files: string[] = []
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const path = resolve(directory, entry.name)
-    // Diagnostic pages are generated from package catalogs and show rule-specific config fragments.
     if (entry.isDirectory() && entry.name !== "diagnostics") files.push(...await markdownFiles(path))
     else if (entry.name.endsWith(".md")) files.push(path)
   }
@@ -62,7 +57,6 @@ async function markdownFiles(directory: string): Promise<string[]> {
 interface ConfigBlock { label: string, line: number, code: string, tab?: string, group?: number }
 interface TabsGroup { id: number, line: number, labels: string[], optional?: boolean }
 
-/** The config code blocks of a page, with the framework tab and tabs group each one sits in. */
 function configBlocks(source: string): { blocks: ConfigBlock[], groups: TabsGroup[], unlabeled: number[] } {
   const lines = source.replaceAll("\r\n", "\n").split("\n")
   const blocks: ConfigBlock[] = []
@@ -78,7 +72,6 @@ function configBlocks(source: string): { blocks: ConfigBlock[], groups: TabsGrou
       while (++index < lines.length && lines[index]!.trim() !== close);
       const label = fence[3]
       const code = lines.slice(start + 1, index).join("\n")
-      // A snippet without a file name that calls vitehub() with options or defines a config hides which file it is.
       if (!label && /^(?:ts|js)$/.test(fence[2]!) && /\bvitehub\(\{|\bdefine(?:Nuxt)?Config\(/.test(code)) unlabeled.push(start + 1)
       if (label && /(?:^|\/)(?:vite|nuxt)\.config\.ts$/.test(label)) {
         const tab = stack.findLast(entry => entry.name === "tabs-item" || entry.name === "framework")?.tab
@@ -94,7 +87,6 @@ function configBlocks(source: string): { blocks: ConfigBlock[], groups: TabsGrou
         entry.group = groups.length
         groups.push({ id: groups.length, line: index + 1, labels: [] })
       }
-      // A landing hero's `::code-tree` holds one `::framework{name}` block per framework instead of tabs.
       if (entry.name === "code-tree") {
         entry.group = groups.length
         groups.push({ id: groups.length, line: index + 1, labels: [], optional: true })
@@ -116,14 +108,12 @@ function configBlocks(source: string): { blocks: ConfigBlock[], groups: TabsGrou
   return { blocks, groups, unlabeled }
 }
 
-/** Removes the indent that every line shares, such as the two spaces of a block inside a landing hero. */
 function dedent(code: string): string {
   const lines = code.split("\n")
   const indent = Math.min(...lines.filter(line => line.trim()).map(line => line.length - line.trimStart().length))
   return lines.map(line => line.slice(Math.min(indent, line.length - line.trimStart().length))).join("\n")
 }
 
-/** Index just past the bracket that closes the one at `open`, skipping strings and line comments. */
 function closing(code: string, open: number): number {
   let depth = 0
   for (let at = open; at < code.length; at++) {
@@ -137,7 +127,6 @@ function closing(code: string, open: number): number {
   return code.length
 }
 
-/** The top-level `key: value` entries of the object literal at `open`, with normalized values. */
 function entries(code: string, open: number): Map<string, string> {
   const body = code.slice(open + 1, closing(code, open) - 1).replace(/\/\/[^\n]*/g, "")
   const out = new Map<string, string>()
@@ -161,7 +150,6 @@ function entries(code: string, open: number): Map<string, string> {
   return out
 }
 
-/** Compare nested object options per key so a Nuxt mode can override one field. */
 function flattenOptions(options: Map<string, string>, prefix = ""): Map<string, string> {
   const out = new Map<string, string>()
   for (const [key, value] of options) {
@@ -175,19 +163,13 @@ function flattenOptions(options: Map<string, string>, prefix = ""): Map<string, 
   return out
 }
 
-/**
- * The ViteHub options of a config as `key=value` lines: the argument of `vitehub(...)`, or the `vitehub` key of a
- * Nuxt config. A Vite config declares Env at its top level and Nuxt under `vitehub.env`, so `env` compares per key.
- */
 function vitehubOptions(source: string, mode: "development" | "production"): string | undefined {
-  // Resolve the literal command condition used by the development-only Console auth example.
   const code = dedent(source).replace(/command\s*===\s*(['"])serve\1\s*\?\s*(false|true|'[^']*'|"[^"]*"|\{[^{}]*\})\s*:\s*(false|true|'[^']*'|"[^"]*"|\{[^{}]*\})/g, mode === "development" ? "$2" : "$3")
   let options: Map<string, string>
   let overrides = new Map<string, string>()
   let env = new Map<string, string>()
   const nuxt = code.indexOf("defineNuxtConfig(")
   if (nuxt >= 0) {
-    // Only the key of defineNuxtConfig itself, at two spaces, not a `vitehub` key of a plugin object above it.
     const key = /^ {2}vitehub:\s*/m.exec(code.slice(nuxt))
     if (!key) return code.includes("vite-hub/nuxt") ? "" : undefined
     options = entries(code, nuxt + key.index + key[0].length)
@@ -206,7 +188,6 @@ function vitehubOptions(source: string, mode: "development" | "production"): str
     const topEnv = config ? /^ {2}env:\s*/m.exec(code.slice(config.index)) : null
     if (config && topEnv) {
       const at = config.index + topEnv.index + topEnv[0].length
-      // A value such as envSchema(...) compares as a whole.
       if (code[at] === "{") env = entries(code, at)
       else options.set("env", code.slice(at, closing(code, code.indexOf("(", at))).replace(/\s+/g, " "))
     }
@@ -220,7 +201,6 @@ function vitehubOptions(source: string, mode: "development" | "production"): str
   for (const [key, value] of env) options.set(`env.${key}`, value)
   options = flattenOptions(options)
   for (const [key, value] of flattenOptions(overrides)) {
-    // A scalar and an object both replace the previous value at the same path.
     for (const path of options.keys()) if (key.startsWith(`${path}.`) || path.startsWith(`${key}.`)) options.delete(path)
     options.set(key, value)
   }

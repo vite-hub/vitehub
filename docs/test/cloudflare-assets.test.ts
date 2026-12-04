@@ -3,7 +3,6 @@ import { H3, getCookie } from "h3";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import staticAssets, { shouldServePrerenderedAsset } from "../server/middleware/static-assets";
 
-// Nitro builds `#docs/manifest` from the content folder. The test reads the same folder.
 vi.mock("#docs/manifest", async () => {
   const { createDocsManifest } = await import("@vite-hub/docs/server");
   return { default: await createDocsManifest({ dir: resolve(import.meta.dirname, "../content"), base: "/docs" }) };
@@ -12,14 +11,12 @@ vi.mock("#docs/manifest", async () => {
 const fetchAsset = vi.fn<(request: Request) => Promise<Response>>(() => Promise.resolve(new Response("prerendered: hidden", {
   headers: { "Cache-Control": "public, max-age=3600", Vary: "Accept-Encoding" },
 })));
-// Matches the Workers asset binding, which is not a plain object.
 class Fetcher {
   readonly [Symbol.toStringTag] = "Fetcher";
   fetch = fetchAsset;
 }
 vi.mock("nuxt/server", () => ({
   useRuntimeConfig: () => ({ agentDiscovery: { userAgents: ["GPTBot"] } }),
-  // Nitro matches the route rules of nuxt.config.ts. The Learn rule is the only one with headers.
   getRouteRules: (event: { path: string }) => event.path.startsWith("/learn")
     ? { headers: { "Cross-Origin-Embedder-Policy": "credentialless", "Cross-Origin-Opener-Policy": "same-origin" } }
     : {},
@@ -27,7 +24,6 @@ vi.mock("nuxt/server", () => ({
 const app = new H3()
   .use(staticAssets)
   .use(event => getCookie(event, "vh-tutorial-navigation") === "true" ? "rendered: open" : "rendered: hidden");
-// Nitro's Worker entry decorates the Request before passing it to H3.
 const request = (input: Request) => app.fetch(Object.assign(input, {
   runtime: { cloudflare: { env: { ASSETS: new Fetcher() }, context: {} } },
 }));

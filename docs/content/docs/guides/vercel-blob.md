@@ -137,7 +137,7 @@ Add `VERCEL_TEAM_ID` or `VERCEL_ORG_ID` if the token needs a team scope. See [Pr
 ### Upload and read files
 
 ```ts [server/api/avatars.post.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { blob } from 'vite-hub/blob'
 
 // Check who may upload before this call
@@ -153,7 +153,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/avatars/[...path].get.ts]
-import { defineEventHandler, getRouterParam, HTTPError } from 'h3'
+import { defineEventHandler, getRouterParam, HTTPError } from 'nitro/h3'
 import { blob } from 'vite-hub/blob'
 
 export default defineEventHandler(async (event) => {

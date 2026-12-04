@@ -1,4 +1,3 @@
-// A package import, not a relative one, so Nuxt and hosted builds can alias the registry to their generated runtime.
 import { useDatabase } from "@vite-hub/database/runtime/registry"
 
 import { runIdempotent } from "./runtime/idempotency.ts"

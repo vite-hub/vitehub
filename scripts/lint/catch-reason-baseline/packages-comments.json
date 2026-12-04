@@ -1,0 +1,8 @@
+{
+  "packages/comments/src/anchor.ts": 1,
+  "packages/comments/src/embed/frame.ts": 1,
+  "packages/comments/src/embed/host.ts": 2,
+  "packages/comments/src/forge/render.ts": 1,
+  "packages/comments/src/guest.ts": 1,
+  "packages/comments/src/overlay/app.ts": 3
+}

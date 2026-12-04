@@ -9,7 +9,6 @@ vi.mock("@vite-hub/realtime/client", () => ({
 
 const tool = { id: "comments", label: "Comments", icon: "i-lucide-message-square-text", hotkey: "c", script: "/overlay.js" }
 
-/** The page tools session and the Comments API of a site where this person may `read`, and `comment` when `comment`. */
 function site(can: { read: boolean, comment: boolean }, realtime = false) {
   vi.stubGlobal("fetch", vi.fn(async (input: string) => {
     const path = new URL(String(input), location.href).pathname
@@ -59,16 +58,26 @@ describe("the Comments page tool", () => {
     const serve = fetch
     let respond!: (response: Response) => void
     const pending = new Promise<Response>((resolve) => { respond = resolve })
-    const request = vi.fn((input: string) => String(input).startsWith(`/_vitehub/comments/${stage}`) ? pending : serve(input))
+    const request = vi.fn((input: string, init?: RequestInit) => {
+      if (!input.startsWith(`/_vitehub/comments/${stage}`)) return serve(input)
+      if (stage === "session" || !init?.signal) return pending
+      return new Promise<Response>((resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true })
+        void pending.then(resolve)
+      })
+    })
     vi.stubGlobal("fetch", request)
     const originalPush = history.pushState
     const originalReplace = history.replaceState
     const { pill, bar } = await start()
     await vi.waitFor(() => expect(request.mock.calls.some(([path]) => path.startsWith(`/_vitehub/comments/${stage}`))).toBe(true))
+    if (stage === "threads") await vi.waitFor(() => expect(comment(bar)).toBeTruthy())
     if (action === "exit") pill.shadowRoot!.querySelector<HTMLButtonElement>("button.exit")!.click()
     else document.querySelector("vitehub-comments")!.remove()
-    // Let the pill finish its exit before watching for work from the stopped overlay.
     await new Promise(resolve => setTimeout(resolve, 0))
+    const threads = () => request.mock.calls.filter(([path]) => path.startsWith("/_vitehub/comments/threads"))
+    expect(threads()).toHaveLength(1)
+    expect(threads()[0]?.[1]?.signal?.aborted).toBe(true)
 
     const documentListeners = vi.spyOn(document, "addEventListener")
     const windowListeners = vi.spyOn(window, "addEventListener")
@@ -89,10 +98,8 @@ describe("the Comments page tool", () => {
     expect(poll).not.toHaveBeenCalled()
     expect(connectRealtimeRoom).not.toHaveBeenCalled()
     expect(document.querySelector("vitehub-comments")).toBeNull()
-    if (stage === "session") {
-      expect(bar.hidden).toBe(true)
-      expect(request.mock.calls.some(([path]) => path.startsWith("/_vitehub/comments/threads"))).toBe(false)
-    }
+    expect(threads()).toHaveLength(1)
+    if (stage === "session") expect(bar.hidden).toBe(true)
   })
 
   it("keeps the launch button's place, busy, until the session answers, so the pill does not shrink first", async () => {
@@ -118,7 +125,6 @@ describe("the Comments page tool", () => {
     expect(bar.hidden).toBe(false)
     expect(bar.shadowRoot!.querySelector("[role=group]")!.getAttribute("aria-label")).toBe("Comments")
     expect(bar.shadowRoot!.querySelector("[aria-label=\"Leave comment mode\"]")).toBeNull()
-    // Pins, cursors, and cards stay in the overlay element, outside the pill.
     const overlay = document.querySelector("vitehub-comments")!
     expect(overlay.shadowRoot!.querySelector(".toolbar")).toBeNull()
     expect(pill.contains(overlay)).toBe(false)
@@ -140,7 +146,6 @@ describe("the Comments page tool", () => {
     const { pill, bar } = await start()
     await vi.waitFor(() => expect(comment(bar)).toBeTruthy())
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "c" }))
-    // In comment mode a click on the page starts a comment. A click on the pill does not.
     pill.shadowRoot!.querySelector<HTMLButtonElement>("button[aria-label=\"Turn off ViteHub tools\"]")!.click()
     expect(document.querySelector("vitehub-comments")).toBeNull()
     expect(document.documentElement.classList.contains("vitehub-comment-mode")).toBe(false)
@@ -153,7 +158,6 @@ describe("the Comments page tool", () => {
     site({ read: false, comment: false })
     const { bar } = await start()
     await vi.waitFor(() => expect(bar.hidden).toBe(true))
-    // A page load says nothing: there is nothing this person can do about it.
     expect(document.querySelector("vitehub-comments")!.shadowRoot!.querySelector(".toast")).toBeNull()
   })
 })

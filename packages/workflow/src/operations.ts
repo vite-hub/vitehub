@@ -66,7 +66,6 @@ function json(value: unknown): string {
   return JSON.stringify(value ?? null, null, 2)
 }
 
-/** The steps of a run that `vite dev` recorded. A run of another runtime has no steps. */
 function stepLines(steps: WorkflowRunDetailView["steps"] | undefined): string[] {
   if (!steps) return []
   if (!steps.length) return ["Steps: none"]

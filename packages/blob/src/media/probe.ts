@@ -1,5 +1,3 @@
-// Pure-JS image header parsing. Runs on Node, Workers, and browsers without native modules.
-
 export type ImageProbeFormat = "avif" | "gif" | "jpeg" | "png" | "svg" | "webp"
 
 /** What `probeImage()` reads from the image header. Dimensions are display dimensions after EXIF or `irot` rotation. */
@@ -67,7 +65,6 @@ function probeWebp(bytes: Uint8Array): ImageProbe | undefined {
   return undefined
 }
 
-/** Reads the EXIF orientation from an APP1 segment. Returns undefined when absent. */
 function exifOrientation(bytes: Uint8Array, start: number, end: number): number | undefined {
   if (ascii(bytes, start, 6) !== "Exif\0\0") return undefined
   const tiff = start + 6
@@ -88,14 +85,12 @@ function exifOrientation(bytes: Uint8Array, start: number, end: number): number 
   return undefined
 }
 
-/** Reads the stored frame size and the EXIF orientation of a JPEG. */
 function readJpegFrame(bytes: Uint8Array): { height: number, orientation: number, width: number } | undefined {
   let offset = 2
   let orientation = 1
   while (offset + 4 <= bytes.length) {
     if (bytes[offset] !== 0xFF) return undefined
     const marker = bytes[offset + 1]!
-    // Fill bytes and markers without a length.
     if (marker === 0xFF) {
       offset++
       continue
@@ -107,7 +102,6 @@ function readJpegFrame(bytes: Uint8Array): { height: number, orientation: number
     const length = u16be(bytes, offset + 2)
     if (length < 2) return undefined
     if (marker === 0xE1) orientation = exifOrientation(bytes, offset + 4, Math.min(bytes.length, offset + 2 + length)) ?? orientation
-    // SOF0-SOF15 except DHT (C4), JPG (C8), and DAC (CC) carry the frame size.
     if (marker >= 0xC0 && marker <= 0xCF && marker !== 0xC4 && marker !== 0xC8 && marker !== 0xCC) {
       if (offset + 9 > bytes.length) return undefined
       return { height: u16be(bytes, offset + 5), orientation, width: u16be(bytes, offset + 7) }
@@ -132,7 +126,6 @@ export function jpegOrientation(bytes: Uint8Array): number {
   return Number.isInteger(orientation) && orientation >= 1 && orientation <= 8 ? orientation : 1
 }
 
-/** Walks ISO BMFF boxes for the largest `ispe` (primary image size) and an `irot` rotation. */
 function probeAvif(bytes: Uint8Array): ImageProbe | undefined {
   let width = 0
   let height = 0
@@ -164,8 +157,6 @@ function probeAvif(bytes: Uint8Array): ImageProbe | undefined {
         rotation = bytes[offset + header]! & 0x03
       }
       else if (containers.has(type)) {
-        // `meta` is a full box: version and flags precede its children.
-        // Resume siblings after the children to preserve file order without recursion.
         if (offset + size < end) pending.push({ start: offset + size, end })
         pending.push({ start: offset + header + (type === "meta" ? 4 : 0), end: offset + size })
         break
@@ -211,7 +202,6 @@ export function probeImage(input: Uint8Array | ArrayBuffer): ImageProbe | undefi
   if (bytes[0] === 0xFF && bytes[1] === 0xD8) return probeJpeg(bytes)
   if (ascii(bytes, 0, 4) === "GIF8") return probeGif(bytes)
   if (ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 4) === "WEBP") return probeWebp(bytes)
-  // The major brand or a compatible brand of the `ftyp` box names AVIF.
   if (ascii(bytes, 4, 4) === "ftyp" && /avif|avis/.test(ascii(bytes, 8, Math.min(u32be(bytes, 0), 64) - 8))) return probeAvif(bytes)
   const head = new TextDecoder().decode(bytes.subarray(0, 1024)).trimStart()
   if (head.startsWith("<svg") || ((head.startsWith("<?xml") || head.startsWith("<!--") || head.startsWith("<!DOCTYPE")) && head.includes("<svg"))) return probeSvg(bytes)

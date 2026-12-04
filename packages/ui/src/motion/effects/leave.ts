@@ -5,7 +5,6 @@ import { createSpring } from "../spring.ts";
 import type { Spring } from "../spring.ts";
 import { createGhost, pinGhost } from "./ghost.ts";
 
-// The numbers of the list mover: a removed item folds back to 90% on (260, 28), and it is gone below 2%.
 const fold = { stiffness: 260, damping: 28 };
 const slotScale = 0.9;
 const crossfade = 0.15;
@@ -30,7 +29,6 @@ function stop(element: HTMLElement): void {
  */
 export const leave: MotionEffect = {
   name: "leave",
-  // Every element: when the page shows the mark again, it removes the attribute, and the copy must go too.
   selector: "*",
   state(element, { attribute, value }) {
     if (attribute !== "data-leaving") return;
@@ -39,7 +37,6 @@ export const leave: MotionEffect = {
     element.setAttribute("data-motion-leave-managed", "");
     const rect = element.getBoundingClientRect();
     const ghost = createGhost(element, element.parentNode, element.nextSibling);
-    // A mark that the page places itself, with `absolute` or `fixed`, stays where it is. Any other leaves the flow.
     const position = getComputedStyle(element).position;
     if (position !== "absolute" && position !== "fixed") pinGhost(ghost, rect);
     writeMotionStyle(element, { opacity: "0" });

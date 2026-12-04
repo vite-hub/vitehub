@@ -138,7 +138,6 @@ export function browser(options: BrowserCapabilityOptions = {}): AgentCapability
   }
   const skillPath = normalizeSkillPath(options.skillPath || ".agents/skills/agent-browser/SKILL.md")
   const sourceKey = options.sourceKey || "skill.browser"
-  // An unset runtime with the default command is resolved per invocation: external when driver.launch runs the provider elsewhere, otherwise managed.
   const runtimeMode = options.runtime ?? (command === "agent-browser" ? undefined : "external")
   const invocationSkillContentKey = "vitehub.browser.skill-content"
   const defaultSkillContent = options.skillContent || defaultBrowserSkillContent.replaceAll("agent-browser", command)
@@ -154,8 +153,6 @@ export function browser(options: BrowserCapabilityOptions = {}): AgentCapability
     requires: [{ primitive: "workspace", workspace: { mode: "write", required: true } }],
     async prepare(context) {
       if (context.driver?.kind !== "provider") throw agentDiagnostics.AGENT_R0026({ message: "[vitehub] browser() requires a Provider Agent Driver." })
-      // Inspection also receives a synthetic invocation, so use the resolver's
-      // trusted phase marker before allocating browser resources.
       if (isCapabilityInspection(context)) return
       const driver = isRuntimeRecord(context.agentDriver) && isRuntimeRecord(context.agentDriver.driver)
         ? context.agentDriver.driver

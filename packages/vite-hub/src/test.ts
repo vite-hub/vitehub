@@ -70,21 +70,17 @@ export function setupViteHubTest(options: ViteHubTestOptions = {}): ViteHubTest 
   const mode = enableViteHubTestMode(options)
   let scheduleRuns = 0
   return {
-    // Email and Queue store their test state under these keys in test mode.
     get emails() { return mode.peek<{ messages: TestEmailMessage[] }>("email")?.messages ?? [] },
     get jobs() { return mode.peek<ViteHubTestJob[]>("queue") ?? [] },
     get workflows() { return mode.peek<ViteHubTestWorkflowRun[]>("workflow") ?? [] },
     async deliverChannel(agent, channel, body, options) {
-      // Only a test that drives an Agent loads the Agent package.
       const { deliverChannel } = await import("@vite-hub/agent/test")
       // SAFETY: Accept the Agent's structural entry without importing its optional declarations into the facade.
       return await deliverChannel(agent as Parameters<typeof deliverChannel>[0], channel, body, options)
     },
     async runSchedule(definition, options = {}) {
-      // Only a test that runs a Schedule loads the Schedule package.
       const { createMemoryScheduleRunStore, executeSchedule } = await import("@vite-hub/schedule/runtime")
       const name = options.name ?? "schedule"
-      // Each call is its own run, so a test can run the same occurrence twice.
       const runIdSuffix = `test${++scheduleRuns}`
       return await executeSchedule({
         definition,
@@ -97,7 +93,6 @@ export function setupViteHubTest(options: ViteHubTestOptions = {}): ViteHubTest 
       })
     },
     async signIn(user) {
-      // Only a test that signs in loads the Auth package.
       const { signIn } = await import("@vite-hub/auth/test")
       return await signIn(user)
     },

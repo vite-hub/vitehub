@@ -16,7 +16,7 @@ The [runtime methods](/docs/comments/server-api#runtime-methods) return `[error,
 - `docs`: a link to the code in [Comments diagnostics](/docs/comments/diagnostics).
 
 ```ts [server/api/threads/[id].get.ts] fragment
-import { defineEventHandler, getRouterParam, HTTPError } from 'h3'
+import { defineEventHandler, getRouterParam, HTTPError } from 'nitro/h3'
 import { comments } from '../../comments'
 
 export default defineEventHandler(async (event) => {
@@ -71,7 +71,7 @@ A failure in `onComment`, `onMention`, or the pull request sync never fails the 
 | `thread` | The thread id. |
 | `code` | The `code` of the error, else its class name. |
 
-`onComment` runs before the answer, so its failure goes on the wide event of the request. `onMention` and the sync run after the answer, so each failure is its own evlog event, `{ action: "comments", message, comments }`. The event has a fixed message and the `code`, never the error's message, the comment text, or a token. Without evlog, or with evlog's `enabled: false`, Comments prints the failure to the server console.
+`onComment` runs before the answer, so its failure goes on the wide event of the request. `onMention`, the sync, and the work that `onComment` gave to `waitUntil` run after the answer, so each failure is its own evlog event, `{ action: "comments", message, comments }`. The event has a fixed message and the `code`, never the error's message, the comment text, or a token. Without evlog, or with evlog's `enabled: false`, Comments prints the failure to the server console.
 
 ## Runtime errors
 

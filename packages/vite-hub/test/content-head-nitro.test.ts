@@ -12,7 +12,6 @@ it("registers KV in Nitro 3's separate prerender compilation", async () => {
   const root = await createProject({
     "package.json": '{"type":"module"}',
     "kv.ts": `const values = new Map(); export const kv = { get: async key => [null, values.get(key)], set: async (key, value) => { values.set(key, value); return [null, null] } }`,
-    // The Source stays offline; only the host's Content/KV registration is under test here.
     "server/content.ts": `
       import { defineContent } from '@vite-hub/content'
       export default defineContent({ logger: false, access: "public", sources: { docs: {

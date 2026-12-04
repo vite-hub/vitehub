@@ -39,7 +39,6 @@ function isNodeTypeSelected(editor: Editor, types: string[]): boolean {
 
 const hasExtension = (editor: Editor, name: string): boolean => editor.extensionManager.extensions.some(extension => extension.name === name);
 
-// Text blocks take no formatting while an image is selected or the caret is in inline code.
 const blocked = (editor: Editor): boolean => isNodeTypeSelected(editor, ["image"]) || editor.isActive("code");
 
 function blockHandler(name: string, toggle: (chain: ChainedCommands) => ChainedCommands, can: (editor: Editor) => boolean): EditorHandler {
@@ -61,7 +60,6 @@ function listHandler(type: (typeof listItemTypes)[number]): EditorHandler {
     execute: (editor) => {
       const { selection } = editor.state;
       let chain = editor.chain().focus();
-      // A block selected by the block handle turns into a list with its text selected.
       if (selection instanceof NodeSelection) {
         const first = selection.node.firstChild?.firstChild;
         const last = selection.node.lastChild?.lastChild;
@@ -83,7 +81,6 @@ function listHandler(type: (typeof listItemTypes)[number]): EditorHandler {
   };
 }
 
-// The block at `pos`, which the block menu acts on, with its position.
 function blockAt(editor: Editor, item: EditorItem) {
   const node = item.pos == null ? null : editor.state.doc.nodeAt(item.pos);
   return node && item.pos != null ? { node, pos: item.pos } : undefined;

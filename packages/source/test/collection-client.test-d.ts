@@ -66,7 +66,6 @@ type ReservedFilters = { cursor?: string; limit?: string }
 type ReservedUnionFilters = { author?: string } | { limit: string }
 
 function defineQueryFixture<TInput extends object>(querySchema: StandardSchemaV1<TInput, TInput>) {
-  // SAFETY: This type-only fixture declares the rows returned by its synthetic loader.
   return defineCollection(async () => [] as Array<{ id: string }>, {
     access: "public",
     cursor: row => row.id,
@@ -108,7 +107,6 @@ const mixedQuery = defineQueryFixture(mixedFilterSchema)
 const reservedQuery = defineQueryFixture(reservedFilterSchema)
 const reservedUnionQuery = defineQueryFixture(reservedUnionFilterSchema)
 
-// SAFETY: This type-only fixture declares the rows its loader would return.
 const articles = defineCollection(async () => [] as Article[], {
   access: "public",
   cursor: article => article.id,
@@ -116,17 +114,14 @@ const articles = defineCollection(async () => [] as Article[], {
   querySchema: v.object({ author: v.optional(v.string()) }),
 })
 
-// SAFETY: This type-only fixture declares the rows its loader would return.
 const events = defineCollection(async () => [] as Array<{ at: Date; id: bigint }>, {
   access: "public",
   cursor: event => event.at.toISOString(),
   cursorSchema: v.string(),
 })
 
-// SAFETY: This type-only fixture covers JSON coercion and omission at the HTTP boundary.
 const jsonValues = defineCollection(
   async () => {
-    // SAFETY: This type-only fixture declares the JSON-shaped rows its loader would return.
     return [] as JSONValueRow[]
   },
   {
@@ -136,7 +131,6 @@ const jsonValues = defineCollection(
   },
 )
 
-// SAFETY: This type-only fixture covers item-level JSON array coercion.
 const toJSONOmittedItems = defineCollection(async () => [] as Array<{ toJSON(): undefined }>, {
   access: "public",
   cursor: () => "done",
@@ -145,7 +139,6 @@ const toJSONOmittedItems = defineCollection(async () => [] as Array<{ toJSON(): 
 
 const toJSONValues = defineCollection(
   async () => {
-    // SAFETY: This type-only fixture declares built-in and custom toJSON() rows for client projection coverage.
     return [] as Array<{ custom: { toJSON(): { id: string } }; url: URL }>
   },
   {
@@ -155,14 +148,12 @@ const toJSONValues = defineCollection(
   },
 )
 
-// SAFETY: This type-only fixture declares rows whose root serializer returns a known non-plain object.
 const toJSONDateItems = defineCollection(async () => [] as Array<{ toJSON(): Date }>, {
   access: "public",
   cursor: () => "done",
   cursorSchema: v.string(),
 })
 
-// SAFETY: This type-only fixture declares rows whose serialized child gets its own toJSON step.
 const toJSONNestedDateItems = defineCollection(async () => [] as Array<{ toJSON(): { nested: Date } }>, {
   access: "public",
   cursor: () => "done",
@@ -183,7 +174,6 @@ type UnsupportedItem =
 
 const nonPlainItems = defineCollection(
   async () => {
-    // SAFETY: This type-only fixture declares statically detectable unsupported rows for client projection coverage.
     return [] as UnsupportedItem[]
   },
   {

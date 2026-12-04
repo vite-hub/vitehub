@@ -333,9 +333,7 @@ interface GrowableOptionBuffer extends SharedArrayBuffer {
   readonly maxByteLength: number
   grow(byteLength: number): void
 }
-// SAFETY: Node.js 24.15 and newer implement these ES2024 constructors; the repository targets older TypeScript library declarations.
 const ResizableOptionBuffer = ArrayBuffer as unknown as { new (byteLength: number, options: { maxByteLength: number }): ResizableOptionBuffer }
-// SAFETY: Node.js 24.15 and newer implement growable SharedArrayBuffer with this constructor contract.
 const GrowableOptionBuffer = SharedArrayBuffer as unknown as { new (byteLength: number, options: { maxByteLength: number }): GrowableOptionBuffer }
 
 it.each(["resizable", "growable"] as const)("preserves %s buffers and view length behavior atomically", kind => {
@@ -346,7 +344,6 @@ it.each(["resizable", "growable"] as const)("preserves %s buffers and view lengt
   const fixedData = new DataView(buffer, 2, 6)
   Object.defineProperty(buffer, "view", { value: tracking })
   Object.defineProperty(tracking, "self", { value: tracking })
-  // Application properties must not hide the backing store's actual resizing behavior.
   Object.defineProperty(buffer, kind, { value: false })
   const options = { buffer, tracking, fixed, trackingData, fixedData }
   const configure = vi.fn((_options: typeof options) => defineAgent({ driver: codexDriver() }))

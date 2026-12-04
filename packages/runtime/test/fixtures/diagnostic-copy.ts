@@ -10,7 +10,6 @@ interface DiagnosticCopy {
 
 /** Bundles the installed Nostics dependency so its Diagnostic constructor differs from the test's copy. */
 export async function loadDiagnosticCopy(packageRoot: URL): Promise<DiagnosticCopy> {
-  // SAFETY: This fixture exports a constructor wrapper from the installed Nostics dependency.
   return await loadBundledCopy(packageRoot, 'import { Diagnostic } from "nostics"; export function create(init) { return new Diagnostic(init) }') as DiagnosticCopy
 }
 

@@ -19,7 +19,6 @@ const timeZone = process.env.TZ;
 const mounted: App[] = [];
 
 afterEach(() => {
-  // Unmounting stops the shared clock, so the next test starts it again under its own fake timers.
   for (const app of mounted.splice(0)) app.unmount();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -27,7 +26,6 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-// Renders on a server at `server`, then hydrates that HTML in a browser at `client`, and returns Vue's hydration warnings.
 async function hydrate(server: { now: number, timeZone: string }, client: { now: number, timeZone: string }) {
   const app = () => createSSRApp({ render: () => h(CommentReply, { compact: true, message }) });
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });

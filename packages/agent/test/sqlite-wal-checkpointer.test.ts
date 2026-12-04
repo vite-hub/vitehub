@@ -14,7 +14,6 @@ afterEach(async () => {
   directory = undefined
 })
 
-// The WAL index header in the -shm file holds the WAL's last frame at byte 16.
 const walFrames = async (path: string) => (await readFile(`${path}-shm`)).readUInt32LE(16)
 
 it("checkpoints on a worker thread so the next commit restarts the WAL", async () => {
@@ -42,8 +41,6 @@ it("checkpoints on a worker thread so the next commit restarts the WAL", async (
 }, 30_000)
 
 const checkpointerUrl = new URL("../src/internal/sqlite-wal-checkpointer.ts", import.meta.url).href
-// Starts a 20 ms checkpointer in a child, keeps it busy long enough for the worker to spawn, then lets it end.
-// The child runs a file: under --input-type=module the eval worker would inherit ESM and lose require().
 async function runChild(flags: string[], directory: string) {
   const script = join(directory, "child.mjs")
   await writeFile(script, `import { startWalCheckpointer } from ${JSON.stringify(checkpointerUrl)}

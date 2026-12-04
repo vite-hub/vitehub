@@ -12,8 +12,6 @@ import { afterAll, describe, expect, it } from "vitest"
 const execFileAsync = promisify(execFile)
 const fixture = fileURLToPath(new URL("./fixtures/local-sqlite-writer.ts", import.meta.url))
 const roots: string[] = []
-// Each write creates and deletes a journal file. On a busy disk that costs tens of milliseconds, so the file goes to
-// tmpfs when the machine has one.
 const tmpRoot = existsSync("/dev/shm") ? "/dev/shm" : tmpdir()
 
 afterAll(async () => {
@@ -36,7 +34,6 @@ describe("local libSQL client across processes", () => {
     await setup.execute("create table writes (pid integer not null, n integer not null)")
     setup.close()
 
-    // Without a busy timeout, this load gives SQLITE_BUSY errors, and libSQL drops writes that it reported as done.
     const writes = 300
     const startAt = Date.now() + 1500
     const outputs = await Promise.all(Array.from({ length: 4 }, () =>

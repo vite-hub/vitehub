@@ -22,7 +22,6 @@ interface Parsed {
   url?: string
 }
 
-/** The absolute path of a file that the server named, or an error when it leaves the directory. The server is not trusted with paths. */
 function insideDirectory(directory: string, path: unknown): string {
   const resolved = typeof path === "string" && path && !path.includes("\0") ? resolve(directory, path) : undefined
   const relation = resolved ? relative(directory, resolved) : undefined
@@ -102,7 +101,6 @@ export async function runConversationsExportCli(args: string[], context: Pick<Vi
     if (exists) throw agentDiagnostics.AGENT_CONVERSATIONS_EXPORT_OUTPUT_EXISTS({ directory })
     const staging = await mkdtemp(join(dirname(directory), `.${basename(directory)}-`))
     try {
-      // Resolve every path first, so a bad one writes nothing.
       const target = insideDirectory(staging, exported.filename)
       const files = exported.media.map(file => ({ bytes: Buffer.from(file.base64, "base64"), path: insideDirectory(staging, file.path) }))
       await writeFile(target, exported.text)

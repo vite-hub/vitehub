@@ -1,0 +1,14 @@
+{
+  "packages/workspace/test/checkout.test.ts": 1,
+  "packages/workspace/test/cloudflare-artifacts-store.test.ts": 2,
+  "packages/workspace/test/empty-directory-removal.test.ts": 1,
+  "packages/workspace/test/github-provider-retry.test.ts": 1,
+  "packages/workspace/test/hooks.test.ts": 1,
+  "packages/workspace/test/inferred-source-retry.test.ts": 1,
+  "packages/workspace/test/local-file-mode.test.ts": 1,
+  "packages/workspace/test/local-lock-contention.test.ts": 1,
+  "packages/workspace/test/local-metadata-cache.test.ts": 1,
+  "packages/workspace/test/local-store.test.ts": 1,
+  "packages/workspace/test/source-loader-publisher.test.ts": 1,
+  "packages/workspace/test/vite.test.ts": 2
+}

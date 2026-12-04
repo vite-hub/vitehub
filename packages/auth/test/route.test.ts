@@ -31,7 +31,6 @@ function authRequest(path: string, body?: unknown, headers: Record<string, strin
     : { body: JSON.stringify(body), headers: { "content-type": "application/json", origin, ...headers }, method: "POST" })
 }
 
-/** A Request as Nitro passes it to a Fetchable route: it carries the Standard Context of its H3 event. */
 function nitroRequest(request: Request, env?: Record<string, unknown>): Request {
   requestEvent(request, env)
   return request
@@ -81,13 +80,11 @@ describe("Auth route", () => {
   })
 
   it("limits each client address of the Request's Standard Context in its own bucket", async () => {
-    // A Worker build: no NODE_ENV, and the Auth Vite plugin marked the bundle as a build.
     vi.stubGlobal("__VITEHUB_AUTH_DEV__", false)
     vi.stubEnv("NODE_ENV", "")
     useDefinition()
     const send = (address: string) => {
       const request = authRequest("sign-in/email", { email: "nobody@example.com", password: "wrong-password" }, { "x-forwarded-for": "203.0.113.1" })
-      // A host adapter reports the peer address as `context.clientAddress`. Better Auth does not read it itself.
       return authRoute.fetch(nitroRequest(Object.assign(request, { context: { clientAddress: address } })))
     }
 

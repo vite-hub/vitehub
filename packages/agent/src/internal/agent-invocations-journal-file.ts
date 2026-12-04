@@ -46,7 +46,6 @@ export async function openAgentInvocationJournalFile(path: string, tablePrefix =
   }
   const db: DatabaseSync = new sqlite.DatabaseSync(path, { readOnly: true })
   try {
-    // The app keeps writing while the CLI reads. Wait for its write lock instead of failing at once.
     db.exec("PRAGMA busy_timeout = 5000")
     const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(row => row.name))
     if (!tables.has(table)) throw agentDiagnostics.AGENT_INVOCATIONS_JOURNAL_TABLE_MISSING({ table, location: path })

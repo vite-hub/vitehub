@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs"
+import { readdirSync } from "node:fs"
 import { basename, dirname, extname, isAbsolute, relative, resolve } from "node:path"
 import { transformWithOxc } from "vite"
 
@@ -10,7 +10,9 @@ import {
   mergeDefinitions,
   normalizeSuffixDefinitionName,
 } from "@vite-hub/internal/definition-catalog"
-import { argumentExpression, exportNames, findProperty, moduleTokens, objectProperties, scanModule, staticValue, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
+import { argumentExpression, exportNames, findProperty, moduleTokens, objectProperties, scanModuleText, scanSourceFile, staticValue, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
+import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
+import { flatAgentProjectSourceRoot } from "@vite-hub/internal/build/colocated-agent-files"
 
 import type { CallExpression, Expression, Node, ObjectExpression, Program, ScannedModule } from "@vite-hub/internal/build/scan-module"
 
@@ -82,13 +84,13 @@ function stripComments(source: string) {
  * identifier escapes are decoded because they name the same bindings at runtime.
  */
 export function tokenizeAgentSource(source: string, file?: string): { tokens: string[], lineBreaks: Set<number> } {
-  return moduleTokens(scanModule(source, file))
+  return moduleTokens(scanModuleText(source, file ?? "module.ts"))
 }
 
 /** The specifiers of the static imports and re-exports that load a value. Type-only ones are left out. */
 export function valueModuleSpecifiers(source: string, file: string): string[] {
   const specifiers: string[] = []
-  for (const statement of scanModule(source, file).program.body) {
+  for (const statement of scanModuleText(source, file).program.body) {
     if (statement.type === "ImportDeclaration") {
       if (statement.importKind === "type") continue
       if (statement.specifiers.length && statement.specifiers.every(specifier => specifier.type === "ImportSpecifier" && specifier.importKind === "type")) continue
@@ -163,7 +165,7 @@ export async function discoverProcessHostAgentNames(definitions: readonly Discov
   function readModule(file: string) {
     const cached = modules.get(file)
     if (cached) return cached
-    const bindings = processHostBindings(scanModule(readFileSync(file, "utf8"), file).program)
+    const bindings = processHostBindings(scanSourceFile(file).program)
     modules.set(file, bindings)
     return bindings
   }
@@ -224,11 +226,6 @@ function exportName(node: { type: "Identifier", name: string } | { type: "Litera
   return node.type === "Identifier" ? node.name : typeof node.value === "string" ? node.value : undefined
 }
 
-/**
- * A binding that discovery can follow without running the module: a `const`, or a `let` or `var` that no assignment
- * changes, with the scope of its initializer. `factory` and `namespace` are imports from the Agent entry. Other
- * bindings, such as parameters, functions, and other imports, are `opaque`.
- */
 type Binding =
   | { kind: "value", init: Expression, scope: Scope }
   | { kind: "factory" | "namespace" | "opaque" }
@@ -238,7 +235,6 @@ interface Scope {
   parent?: Scope
 }
 
-/** The names that a binding pattern declares, such as `a` and `c` in `{ a, b: [c] }`. */
 function patternNames(pattern: Node | null): string[] {
   if (!pattern) return []
   switch (pattern.type) {
@@ -252,14 +248,12 @@ function patternNames(pattern: Node | null): string[] {
   }
 }
 
-/** The names that a statement declares in its block. */
 function statementNames(statement: Node): string[] {
   if (statement.type === "VariableDeclaration") return statement.declarations.flatMap(declarator => patternNames(declarator.id))
   if ((statement.type === "FunctionDeclaration" || statement.type === "ClassDeclaration") && statement.id) return [statement.id.name]
   return []
 }
 
-/** The names that an assignment changes anywhere in the module. Discovery does not follow a `let` or `var` with such a name. */
 function assignedNames(program: Node): Set<string> {
   const names = new Set<string>()
   walk(program, (node) => {
@@ -272,7 +266,6 @@ function assignedNames(program: Node): Set<string> {
   return names
 }
 
-/** Adds the bindings that a statement declares to its scope. */
 function declareBindings(scope: Scope, statement: Node, assigned: ReadonlySet<string>): void {
   if (statement.type === "ExportNamedDeclaration" || statement.type === "ExportDefaultDeclaration") {
     if (statement.declaration) declareBindings(scope, statement.declaration, assigned)
@@ -303,7 +296,6 @@ function declareBindings(scope: Scope, statement: Node, assigned: ReadonlySet<st
   for (const name of statementNames(statement)) scope.bindings.set(name, { kind: "opaque" })
 }
 
-/** The scope that a function, block, loop, or catch clause opens for the code inside it. Undefined for other nodes. */
 function openScope(node: Node, parent: Scope, assigned: ReadonlySet<string>): Scope | undefined {
   const scope: Scope = { bindings: new Map(), parent }
   let names: string[]
@@ -332,7 +324,6 @@ function lookupBinding(scope: Scope | undefined, name: string): Binding | undefi
   }
 }
 
-/** Follows an expression through the bindings that hold it, such as `options` in `const options = {}`. */
 function resolveValue(node: Expression, scope: Scope, seen = new Set<Binding>()): { node: Expression, scope: Scope } {
   node = unwrapExpression(node)
   const binding = node.type === "Identifier" ? lookupBinding(scope, node.name) : undefined
@@ -341,10 +332,6 @@ function resolveValue(node: Expression, scope: Scope, seen = new Set<Binding>())
   return resolveValue(binding.init, binding.scope, seen)
 }
 
-/**
- * True for `defineAgent` from the Agent entry, a member of its namespace, a binding that holds either, or the bare name
- * when no binding declares it (an auto-import). A local binding with the same name, such as a parameter, hides it.
- */
 function isAgentFactory(callee: Expression, scope: Scope): boolean {
   const { node, scope: at } = resolveValue(callee, scope)
   if (node.type === "Identifier") {
@@ -357,7 +344,6 @@ function isAgentFactory(callee: Expression, scope: Scope): boolean {
 
 interface AgentFactoryCall {
   call: CallExpression
-  /** The scope that the call reads its bindings from. */
   scope: Scope
 }
 
@@ -367,9 +353,8 @@ interface AgentModule {
   scope: Scope
 }
 
-/** The `defineAgent()` calls of a module, in source order. */
 function readAgentModule(source: string, file: string): AgentModule {
-  const module = scanModule(source, file)
+  const module = scanModuleText(source, file)
   const assigned = assignedNames(module.program)
   const scope: Scope = { bindings: new Map() }
   for (const statement of module.program.body) declareBindings(scope, statement, assigned)
@@ -387,7 +372,6 @@ function readAgentModule(source: string, file: string): AgentModule {
   return { calls, module, scope }
 }
 
-/** The options object of a `defineAgent()` call, inline or through a binding, with the scope that it reads bindings from. */
 function agentOptions({ call, scope }: AgentFactoryCall): { node: ObjectExpression, scope: Scope } | undefined {
   const argument = argumentExpression(call.arguments[0])
   if (!argument) return
@@ -395,10 +379,6 @@ function agentOptions({ call, scope }: AgentFactoryCall): { node: ObjectExpressi
   return node.type === "ObjectExpression" ? { node, scope: at } : undefined
 }
 
-/**
- * The `defineAgent()` calls that the module can export as default: the call itself, a binding that holds it, or either
- * branch of a conditional. Undefined when the module has no default export.
- */
 function defaultAgentCalls({ calls, module, scope }: AgentModule): AgentFactoryCall[] | undefined {
   let exported: Expression | undefined
   for (const statement of module.program.body) {
@@ -420,10 +400,6 @@ function defaultAgentCalls({ calls, module, scope }: AgentModule): AgentFactoryC
   return exported && results(exported, scope, new Set())
 }
 
-/**
- * True when Agent options declare a Workspace that the Agent owns: a `workspace` key whose value is not `undefined`,
- * `null`, a Workspace name, or a `{ name }` reference to a shared Workspace. Bindings are followed for each value.
- */
 function declaresOwnedWorkspace(options: ObjectExpression, scope: Scope): boolean {
   const property = findProperty(options, "workspace")?.value
   if (property === undefined) return false
@@ -435,10 +411,6 @@ function declaresOwnedWorkspace(options: ObjectExpression, scope: Scope): boolea
   return name === undefined || typeof staticValue(resolveValue(name, workspace.scope).node) !== "string"
 }
 
-/**
- * A folder Agent owns a Workspace when its `defineAgent()` options have a `workspace` key. Discovery reads the key
- * without running the module. The default export decides; a module without one is read through all its calls.
- */
 function isWorkspaceAgentDefinition(source: string, file: string): boolean {
   const agentModule = readAgentModule(source, file)
   return (defaultAgentCalls(agentModule) ?? agentModule.calls).some((call) => {
@@ -514,7 +486,7 @@ function chatAdapterCapabilities(value: Expression, scope: Scope): AgentFactoryC
 }
 
 function namedChatAdapterCapabilities(file: string): AgentFactoryCall[] | undefined {
-  const { module, scope } = readAgentModule(readFileSync(file, "utf8"), file)
+  const { module, scope } = readAgentModule(readSourceText(file), file)
   const exported = module.program.body.find(statement => statement.type === "ExportDefaultDeclaration")
   if (!exported || exported.declaration.type === "FunctionDeclaration" || exported.declaration.type === "ClassDeclaration" || exported.declaration.type === "TSInterfaceDeclaration") return
   return chatAdapterCapabilities(exported.declaration, scope)
@@ -632,7 +604,7 @@ function isAgentDefinitionSource(source: string): boolean {
 function isInsideFolderAgent(file: string, folderAgentDirs: Set<string>): boolean {
   const directory = dirname(file)
   if (folderAgentDirs.has(directory) && indexDefinitionPattern.test(basename(file))) return false
-  if (isAgentDefinitionSource(readFileSync(file, "utf8"))) return false
+  if (isAgentDefinitionSource(readSourceText(file))) return false
   for (const agentDir of folderAgentDirs) {
     const path = relative(agentDir, directory)
     if (path === "" || (!path.startsWith("..") && path !== "..")) return true
@@ -673,7 +645,7 @@ function discoverFolderAgentDefinitions(scanDirs: string[]): DiscoveredAgentDefi
       }
 
       if (!entry.isFile() || (!folderAgentPattern.test(basename(file)) && !indexDefinitionPattern.test(basename(file)))) continue
-      const source = readFileSync(file, "utf8")
+      const source = readSourceText(file)
       const agent = normalizeDiscoveredAgentName(relative(agentsRoot, dirname(file)).replace(/\\/g, "/"))
       if (!agent || agent === ".") continue
       const workspace = isWorkspaceAgentDefinition(source, file)
@@ -696,7 +668,7 @@ function discoverFolderAgentDefinitions(scanDirs: string[]): DiscoveredAgentDefi
     return isColocatedAgentResourcePath(path)
   }) ? [definition.handler] : []))
   const nestedHelperIndexes = new Set(candidates.flatMap(definition => indexDefinitionPattern.test(basename(definition.handler))
-    && !isAgentDefinitionSource(readFileSync(definition.handler, "utf8"))
+    && !isAgentDefinitionSource(readSourceText(definition.handler))
     && candidates.some((parent) => {
       if (parent === definition) return false
       const path = relative(dirname(parent.handler), dirname(definition.handler)).replace(/\\/g, "/")
@@ -718,14 +690,14 @@ function discoverFolderAgentDefinitions(scanDirs: string[]): DiscoveredAgentDefi
 export async function assertAgentDefaultExport(definition: Pick<DiscoveredAgentDefinition, "handler" | "name">): Promise<void> {
   const file = definition.handler
   if (/\.c[jt]s$/i.test(file)) return
-  const source = readFileSync(file, "utf8")
+  const source = readSourceText(file)
   if (exportNames(source, file).includes("default")) {
     if (!/\.(?:m)?ts$/i.test(file)) return
-    const { code } = await transformWithOxc(source, file, { sourcemap: false, tsconfig: false })
+    const { code } = await deriveFromSource("agent-oxc-transform", file, source, () => transformWithOxc(source, file, { sourcemap: false, tsconfig: false }))
     if (exportNames(code, file).includes("default")) return
   }
   if (!/\.m[jt]s$/i.test(file)) {
-    const { program } = scanModule(source, file)
+    const { program } = scanModuleText(source, file)
     if (!program.body.some(statement => statement.type === "ImportDeclaration" || statement.type.startsWith("Export"))) {
       let commonJs = false
       walk(program, (node) => {
@@ -743,11 +715,12 @@ export async function assertAgentDefaultExport(definition: Pick<DiscoveredAgentD
 
 export function discoverAgentDefinitions(options:
   | { mode?: "vite-suffix", rootDir: string, scanDirs?: string[] }
-  | { mode: "server-agents", scanDirs: string[] }
+  | { mode: "server-agents", rootDir?: string, scanDirs: string[] }
 ): DiscoveredAgentDefinition[] {
   if (options.mode === "server-agents") {
     const folderDefinitions = discoverFolderAgentDefinitions(options.scanDirs)
     const folderAgentDirs = new Set(folderDefinitions.map(definition => dirname(definition.handler)))
+    const applicationServerDir = options.scanDirs[0]
     const directoryDefinitions = discoverDefinitions("agent", [
       createDirectoryDefinitionSource<DiscoveredAgentDefinition>("server-agents", options.scanDirs, "agents", {
         normalizeName(directory, file) {
@@ -762,10 +735,12 @@ export function discoverAgentDefinitions(options:
           return normalizeDiscoveredAgentName(relative(directory, file).replace(/\.(?:c|m)?[jt]s$/i, "").replace(/\/index$/i, ""))
         },
         createDefinition({ file, name }) {
+          const sourceRootDir = flatAgentProjectSourceRoot(file, applicationServerDir, options.rootDir)
           return {
             handler: file,
             name,
             source: "server-agents",
+            ...(sourceRootDir ? { sourceRootDir } : {}),
           }
         },
       }),

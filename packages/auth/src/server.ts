@@ -10,6 +10,7 @@ export function hasAuthMembers(context: Pick<AuthContext, "options">): boolean {
 export {
   AbilityError,
   aggregateAuthEvents,
+  authMiddleware,
   can,
   checkAuthMember,
   createAuthHandler,

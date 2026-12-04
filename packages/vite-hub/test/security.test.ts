@@ -46,6 +46,11 @@ describe("security.headers", () => {
   it("refuses a header that a response cannot hold", () => {
     expect(() => resolveSecurityHeaders({ "X-Robots-Tag": "noindex\r\nSet-Cookie: a=1" })).toThrow(expect.objectContaining({ name: "VITE_HUB_SECURITY_HEADER_INVALID" }))
     expect(() => resolveSecurityHeaders({ "Bad Name": "1" })).toThrow(expect.objectContaining({ name: "VITE_HUB_SECURITY_HEADER_INVALID" }))
+    expect(() => resolveSecurityHeaders({ "X-Robots-Tag": "no\u0001index" })).toThrow(expect.objectContaining({ name: "VITE_HUB_SECURITY_HEADER_INVALID" }))
+  })
+
+  it("keeps the value that a response sends", () => {
+    expect(resolveSecurityHeaders({ "X-Robots-Tag": " noindex\n" }).at(-1)).toEqual(["X-Robots-Tag", "noindex"])
   })
 
   it("adds only the headers that a response does not set itself", () => {
@@ -151,7 +156,6 @@ describe("security.maxBodySize on a fetch host", () => {
   it("still answers 413 for a form over the limit", async () => {
     const big = new FormData()
     big.set("file", new File(["x".repeat(2048)], "big.txt"))
-    // Streamed without Content-Length, so the limiter counts the bytes while the route reads them.
     const serialized = new Response(big)
     const bytes = await serialized.text()
     const headers = { "content-type": serialized.headers.get("content-type") ?? "" }

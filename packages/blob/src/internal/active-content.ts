@@ -1,5 +1,3 @@
-// Browsers read a type up to the first space, `;`, or `(`, and use the last valid type of a comma-separated list.
-// Check every item, so a type such as `image/png,text/html` cannot pass as a plain image.
 function mediaTypeEssences(contentType: string): string[] {
   return contentType.split(",").map(item => /^\s*([^\s;(]*)/.exec(item)![1]!.toLowerCase())
 }
@@ -16,13 +14,11 @@ export function isActiveContentType(contentType: string): boolean {
     ACTIVE_ESSENCES.has(essence) || essence.endsWith("+xml") || essence.startsWith("multipart/"))
 }
 
-// RFC 5987 `attr-char` keeps letters, digits, and !#$&+-.^_`|~. encodeURIComponent() keeps ' ( ) * too.
 function encodeAttrValue(value: string): string {
   return encodeURIComponent(value).replace(/['()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
 }
 
 export function normalizeDownloadName(filename: string): string {
-  // A lone surrogate becomes U+FFFD, because encodeURIComponent() throws on it.
   // eslint-disable-next-line no-control-regex -- the header must not carry control characters.
   return (filename.split(/[\\/]/).pop() ?? "").replace(/[\u0000-\u001F\u007F]/g, "").replace(/\p{Cs}/gu, "\uFFFD").trim() || "file"
 }

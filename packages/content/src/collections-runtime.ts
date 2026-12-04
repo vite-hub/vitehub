@@ -64,7 +64,6 @@ const titleFieldNames = ["title", "name", "label", "heading"]
 const lineageDigestPattern = /^sha256-[0-9a-f]{64}$/
 
 
-/** The first of `title`, `name`, `label`, and `heading` that is a string field, then the first required string field. */
 function defaultTitleField(schema: Record<string, unknown>): string | undefined {
   const properties: unknown = schema.properties
   const isString = (field: string) => {
@@ -453,31 +452,17 @@ export interface ContentRevisionsResult {
   scanned: number
 }
 
-/** What every Content collection describes about itself, for forms, tools, and the Console. */
 interface ContentCollectionInfo {
   readonly name: string
-  /** Display name: `label` from the definition, or the name in title case, such as `Posts` or `Settings`. */
   readonly label: string
-  /**
-   * The string field that names a document, such as `title`: `titleField` from the definition, or the first of
-   * `title`, `name`, `label`, and `heading` that is a string field, then the first required string field.
-   */
   readonly titleField?: string
-  /** How documents are stored: Markdown with frontmatter and a body, or JSON or YAML data without a body. */
   readonly format: ContentFormat
-  /** Field names, in definition order. */
   readonly fields: readonly string[]
-  /** JSON Schema of the fields, built from each field's Standard JSON Schema. Forms and tools read it. */
   readonly schema: Record<string, unknown>
-  /** Whether documents have a public URL from the definition's `url`. Their reads carry `url`. */
   readonly routable: boolean
-  /** The `url` pattern, such as `/blog/:id`, when the definition gives one as a string. A `url()` function leaves it out. */
   readonly urlPattern?: string
-  /** The name of the `seo()` field, when the collection has one. */
   readonly seo?: string
-  /** How sessions edit documents together. `lease: false` comes from `editing: { lease: false }` in the definition. */
   readonly editing: { readonly lease: boolean }
-  /** Locales from the definition, source locale first. Absent when the collection has none. */
   readonly locales?: readonly string[]
 }
 
@@ -560,9 +545,6 @@ export interface ContentSingleton<TFields extends ContentFields = ContentFields>
 /** A collection or a singleton from `defineContent({ collections })`. Narrow it with `kind`. */
 export type AnyContentCollection<TFields extends ContentFields = ContentFields> = ContentCollection<TFields> | ContentSingleton<TFields>
 
-// Caches
-
-/** Least-recently-used map bounded by total weight. */
 class BoundedCache<TValue> {
   #entries = new Map<string, { value: TValue, weight: number }>()
   #weight = 0
@@ -601,7 +583,6 @@ class BoundedCache<TValue> {
   }
 }
 
-/** Run a promise-returning lookup once per key while it is in flight and cache successes. */
 function memoize<TValue>(cache: BoundedCache<Promise<TValue>>, key: string, load: () => Promise<TValue>): Promise<TValue> {
   const cached = cache.get(key)
   if (cached) return cached
@@ -626,7 +607,6 @@ async function mapLimit<TItem, TResult>(items: readonly TItem[], limit: number, 
 interface OpenedRevision {
   revision: WorkspaceRevision
   view: WorkspaceRevisionView
-  /** Every file path in the revision with its SHA-256 digest. */
   files: ReadonlyMap<string, string>
 }
 
@@ -635,16 +615,11 @@ interface RefState {
   opened?: OpenedRevision
 }
 
-/**
- * A stored file read back: valid; parsed with field issues, which a draft may hold; or malformed, which no ref may hold
- * because the file has no object of fields to edit.
- */
 type ParsedText =
   | { data: Record<string, unknown>, body: string, issues?: undefined, malformed?: undefined, derivedFrom?: ContentDerivedFrom }
   | { data: Record<string, unknown>, body: string, issues: ContentFieldIssue[], malformed?: undefined, derivedFrom?: ContentDerivedFrom }
   | { data?: undefined, body?: undefined, issues: ContentFieldIssue[], malformed: true, derivedFrom?: undefined }
 
-/** `derivedFrom` of stored fields, when it is `{ path, digest }` with two strings. */
 function derivedFromOf(fields: Record<string, unknown>): ContentDerivedFrom | undefined {
   const value: unknown = fields.derivedFrom
   if (value === null || Object(value) !== value) return
@@ -659,8 +634,6 @@ interface CollectionEntry {
   path: string
   digest: string
 }
-
-// Shared runtime
 
 /** A Comark Source over one ref of a collection. `loadedRevision` is the head its last enumeration read. */
 export type ContentHistorySource = ComarkContentSource & { readonly loadedRevision?: string | null }
@@ -687,6 +660,7 @@ export interface ContentCollectionsOptions {
 export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime, "documentSchedules"> {
   readonly collections: ReadonlyMap<string, AnyContentCollection>
   collection(name: string): AnyContentCollection
+  draftDigest(collection: string, id: string): Promise<string | null>
   publish(options?: ContentPublishOptions): Promise<ContentPublishResult>
   /**
    * The document that an app path shows, such as `/blog/hello`, or null. Each `documents()` collection maps a document
@@ -744,18 +718,11 @@ function revisionDocuments(revision: WorkspaceRevision): unknown[] {
   return Array.isArray(documents) ? documents.filter(document => document !== null && Object(document) === document) : []
 }
 
-/** Whether a Content revision changed one document. A document without `locale` in the metadata is in the source locale. */
 function revisionTouches(revision: WorkspaceRevision, collection: string, id: string, locale?: string, sourceLocale?: string): boolean {
   return revisionDocuments(revision).some(document => Reflect.get(Object(document), "collection") === collection && Reflect.get(Object(document), "id") === id
     && (Reflect.get(Object(document), "locale") ?? sourceLocale) === locale)
 }
 
-/**
- * What a draft commit recorded for each document it changed: the digest that the document had when the draft first
- * changed it (null when it did not exist), as `content.bases` of the revision metadata. A document that has no entry is
- * as it was when the draft started, so a difference from `published` there is a change made on `published`.
- * Undefined when the commit has no record, as on a Store whose draft is a copy of `published`.
- */
 function draftBases(revision: WorkspaceRevision | null | undefined): Record<string, string | null> | undefined {
   const content: unknown = revision?.metadata?.content
   const bases: unknown = content !== null && Object(content) === content ? Reflect.get(Object(content), "bases") : undefined
@@ -768,33 +735,27 @@ function draftBases(revision: WorkspaceRevision | null | undefined): Record<stri
   return result
 }
 
-/** The published revision that the draft last merged, or started from, as `content.synced` of the revision metadata. */
 function draftSynced(revision: WorkspaceRevision | null | undefined): string | undefined {
   const content: unknown = revision?.metadata?.content
   const synced: unknown = content !== null && Object(content) === content ? Reflect.get(Object(content), "synced") : undefined
   return String(synced) === synced && synced ? synced : undefined
 }
 
-/** Text as inline code, so Markdown, mentions, and issue references in it do nothing. */
 function markdownCode(text: string): string {
   return `\`${text.replaceAll("`", "'")}\``
 }
 
-/** Text as a code block that its own backticks cannot close. */
 function markdownFence(text: string): string {
   const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map(match => match[0].length))
   const fence = "`".repeat(longest + 1)
   return `${fence}\n${text}\n${fence}`
 }
 
-/** One line of at most 200 characters, with no mention or issue reference that GitHub would link. */
 function pullRequestTitle(message: string): string {
   // eslint-disable-next-line no-control-regex
   const line = message.replace(/[\u0000-\u001F\u007F\s]+/g, " ").trim().replace(/[@#]/g, character => `${character}\u200B`)
   return line.length > 200 ? `${line.slice(0, 199)}…` : line || "Publish Content documents"
 }
-
-/** Publish branches of `publish: 'pr'` start with this. */
 
 function writeMetadata(metadata: Record<string, unknown> | undefined, content: Record<string, unknown>): Record<string, unknown> {
   if (metadata !== undefined && (metadata === null || Object(metadata) !== metadata || Array.isArray(metadata))) {
@@ -803,7 +764,6 @@ function writeMetadata(metadata: Record<string, unknown> | undefined, content: R
   return { ...metadata, content }
 }
 
-/** The text of a write, or undefined when it has no content or its bytes are not UTF-8. */
 function textOf(content: WorkspaceWriteInput["content"]): string | undefined {
   if (content === undefined) return
   if (typeof content === "string") return content
@@ -815,7 +775,6 @@ function textOf(content: WorkspaceWriteInput["content"]): string | undefined {
   }
 }
 
-/** An app path without its query string, hash, and trailing slash, percent-decoded, with a leading slash. */
 function normalizeRoute(path: string): string {
   const raw = path.split(/[?#]/, 1)[0]!
   let decoded = raw
@@ -828,16 +787,11 @@ function normalizeRoute(path: string): string {
   return `/${decoded.replace(/^\/+|\/+$/g, "")}`
 }
 
-/** The default app path of a document: its encoded id segments after a slash, without a trailing `/index`. */
 function defaultRoute(id: string): string {
   const path = id === "index" ? "" : id.replace(/\/index$/, "")
   return `/${path.split("/").map(segment => encodeURIComponent(segment)).join("/")}`
 }
 
-/**
- * Set while Content commits. `publish`: its own `publish()`, the one writer that may delete documents from `published`.
- * `write`: a save, a seed, or a sync of the draft, which checked the edit lease of its caller already.
- */
 const contentWrites = new AsyncLocalStorage<"publish" | "write">()
 
 /** Create the document runtime for every collection and install validation on their Workspace paths. */
@@ -849,12 +803,12 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   const texts = new BoundedCache<string>(32 * 1024 * 1024, text => text.length * 2)
   const lineages = new BoundedCache<Promise<{ digest: string, derivedFrom?: ContentDerivedFrom }>>(10_000)
   const revisions = new BoundedCache<Promise<OpenedRevision>>(16)
+  const revisionViews = new BoundedCache<Promise<WorkspaceRevisionView>>(16)
   const publishListeners: Array<(collections: string[]) => Promise<void> | void> = []
   let historyPromise: Promise<WorkspaceRetainedHistory> | undefined
 
   function history(): Promise<WorkspaceRetainedHistory> {
     historyPromise ??= (async () => {
-      // A GitHub Workspace store keeps the GitHub answers that never change in the same KV store, for every server instance.
       registerWorkspaceKV(contentKV())
       // SAFETY: Content accepts any Workspace name; the registry rejects unknown names when the facade resolves.
       const workspace = useWorkspaceFiles(workspaceName as never, { mode: "write" })
@@ -896,6 +850,10 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     }
   }
 
+  function revisionView(id: string): Promise<WorkspaceRevisionView> {
+    return memoize(revisionViews, id, async () => await (await history()).open(id))
+  }
+
   /**
    * Only the document paths of collections: a repository root holds many other files that Content never reads. The
    * `schedules` ref holds files that are not documents, so schedules open every file.
@@ -903,9 +861,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   async function openRevision(revision: WorkspaceRevision | string, scope: "documents" | "all" = "documents"): Promise<OpenedRevision> {
     const id = typeof revision === "string" ? revision : revision.id
     return await memoize(revisions, scope === "all" ? `all:${id}` : id, async () => {
-      const view = await (await history()).open(id)
+      const view = await revisionView(id)
       const files = new Map<string, string>()
-      // Document paths are under the folders of the collection globs, so only those folders are listed.
       const listed = scope === "all" ? [""] : documentFolders()
       await Promise.all((await Promise.all(listed.map(folder => view.list(folder, { recursive: true })))).flat().map(async (entry) => {
         if (entry.type !== "file" || (scope === "documents" && !isDocumentPath(entry.path))) return
@@ -917,7 +874,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
 
   async function refState(ref: ContentRef): Promise<RefState> {
     const retained = await history()
-    // An empty draft mirrors the published ref until the first save.
     const head = await retained.head({ ref }) ?? (ref === "draft" ? await retained.head({ ref: "published" }) : null)
     return head ? { revision: head, opened: await openRevision(head) } : { revision: null }
   }
@@ -1047,7 +1003,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       scanned++
       const earlier = revision.id === id ? undefined : updatedAtKnown.get(revision.id)
       if (earlier) {
-        // Pending documents did not change after this revision, so they keep its answer.
         for (const path of pending.keys()) {
           if (!earlier.has(path)) continue
           known.set(path, earlier.get(path) ?? null)
@@ -1085,7 +1040,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           for (const path of new Set([...current.files.keys(), ...parent.files.keys()])) {
             const before = parent.files.get(path) ?? null
             if ((current.files.get(path) ?? null) === before) continue
-            // A prior publish can have made this file equal on both sides before the ordinary commit edited it.
             if (!Object.hasOwn(bases, path) || before === (published?.files.get(path) ?? null)) bases[path] = before
           }
         }
@@ -1106,7 +1060,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     const receipts = new Map<string, Set<string>>()
     const retained = await history()
     for (const path of Object.keys(bases)) {
-      // An unpublished edit whose published base is still current needs no receipt lookup.
       if ((published.files.get(path) ?? null) === bases[path]) continue
       const remember = (revision: WorkspaceRevision) => {
         const metadata = Object(revision.metadata?.content)
@@ -1117,7 +1070,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         receipts.set(source, paths)
       }
       remember(published.revision)
-      // Filter by document so unrelated repository commits do not make every status/save scan the whole repository.
       let cursor: string | undefined = published.revision.id
       do {
         const page = await retained.list({ ref: "published", path, cursor, limit: 100 })
@@ -1158,7 +1110,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     }
     if (reviewed !== undefined) next[path] = reviewed
     else if (!Object.hasOwn(next, path)) next[path] = current
-    // A draft that starts now starts from `opened`, the published revision that `ifDigest` was checked against.
     const synced = draftHead ? draftSynced(draftHead) : opened?.revision.id
     return { bases: next, ...(synced ? { synced } : {}) }
   }
@@ -1178,12 +1129,10 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (revision.id === boundary) return matched
       const opened = await openRevision(revision)
       if ((opened.files.get(path) ?? null) === (digest ?? null)) matched = true
-      // An ordinary Git commit may have no metadata. Keep walking until the recorded boundary is known.
       const content = revision.metadata?.content
       if (content && typeof content === "object" && "action" in content && content.action === "sync") {
         const parent: OpenedRevision | undefined = revision.parentId ? await openRevision(revision.parentId) : undefined
         if (!parent || parent.files.get(path) !== opened.files.get(path)) return matched
-        // An unrelated sync must not hide a version still waiting in a publish PR.
         boundary = undefined
         revision = parent.revision
         continue
@@ -1191,7 +1140,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (boundary && matched) return true
       revision = revision.parentId ? (await retained.open(revision.parentId)).revision : undefined
     }
-    // Without a recorded boundary, inherited published history cannot prove a draft publish.
     return false
   }
 
@@ -1218,7 +1166,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const synced = draftSynced(draftHead)
       const [published, previous] = await Promise.all([openRevision(publishedHead), synced ? openRevision(synced) : undefined])
       const carried = await trackedDraftBases(draftHead, published)
-      // A document that `published` changed since the last sync moves its base along with the merge. Others keep theirs.
       const bases: Record<string, string | null> = {}
       for (const [path, base] of Object.entries(carried)) {
         const digest = published.files.get(path) ?? null
@@ -1241,9 +1188,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
                 bases[path] = theirs
                 continue
               }
-              // Edits to different fields or words merge. The result stays in the draft, so a person sees it before
-              // it is published; it now builds on the published version.
-              // Git's base advances even when an earlier sync kept a conflict. Use the unresolved Content base.
               const base = carried[path] ?? null
               if (base !== null && ours !== null && theirs !== null) {
                 const [baseText, oursText, theirsText] = await Promise.all([base, ours, theirs].map(async digest => new TextDecoder().decode(await read(digest))))
@@ -1270,7 +1214,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         conflictKey = key
         return
       }
-      // The draft head moves with a merge. An up-to-date answer leaves it, so remember the pair.
       mergedKey = key
     }
     catch (error) {
@@ -1294,7 +1237,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     const requests = await retained.pullRequests({ headPrefix: publishBranchPrefix })
     if (!requests.length) return pending
     const published = (await refState("published")).opened?.files
-    // Newest first: a document that two pull requests change shows the newest.
     for (const request of requests) {
       if (request.base !== "published") continue
       const head = await retained.head({ ref: request.head })
@@ -1310,7 +1252,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     return pending
   }
 
-  // Seed an empty draft from the published ref so a first save does not drop every published document.
   async function seedDraft(retained: WorkspaceRetainedHistory): Promise<void> {
     const published = await retained.head({ ref: "published" })
     if (!published) return
@@ -1370,13 +1311,10 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
 
   const plugin = registerWorkspacePlugin(workspaceName, {
     id: "vitehub.content",
-    // A rule for each collection glob. A Workspace at a repository root denies every other path with a `**` rule, and
-    // the more specific glob of a collection wins over it.
     get rules() {
       return Object.fromEntries(Object.values(options.collections).flatMap(definition => definition.paths.map(path => [path, { write: true }] as const)))
     },
     hooks: {
-      // Every Workspace writer, including Agents, Sessions, and other history commits, goes through this check.
       "write:validate": async (input) => {
         const path = input.path.replace(/^\/+/, "")
         for (const collection of collections.values()) {
@@ -1384,7 +1322,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           const id = collection.idFor(path)
           await assertNoHeldLeases(input)
           if (input.operation === "rm") {
-            // Like remove(): a document leaves the draft, and leaves `published` only when publish() publishes that.
             if (input.ref === "published" && contentWrites.getStore() !== "publish") {
               throw contentErrorDiagnostics.CONTENT_R0013({
                 message: `[vitehub] Content document ${JSON.stringify(`${collection.name}/${id}`)} leaves the published site only through content.publish(). Remove it from the draft with remove(), then publish the deletion.`,
@@ -1400,8 +1337,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
             throw contentInvalid(collection.name, id, path, [{ message: input.content === undefined ? "The write has no file content." : "The file is not UTF-8 text. Content documents are Markdown, JSON, or YAML text.", path: [] }])
           }
           const parsed = await collection.parseText(text)
-          // The draft holds work in progress: only a file that cannot be parsed is refused there. Every other ref,
-          // `published` above all, and the working tree get full field validation.
           if (parsed.issues && (parsed.malformed || input.ref !== "draft")) throw contentInvalid(collection.name, collection.idFor(path), path, parsed.issues)
         }
       },
@@ -1415,7 +1350,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     const compiled: CompiledDocumentsPath = single ?? compileDocumentsPath(definition.paths)
     const locales = definition.kind === "documents" ? definition.locales : undefined
     const sourceLocale = locales?.[0]
-    // Each locale has its own folder, so ids stay the same across locales.
     const localeCompiled = new Map((locales ?? []).map(locale => [locale, compileDocumentsPath(localeGlobs(definition.kind === "documents" ? definition.localePaths ?? [] : [], locale))]))
     const format = compiled.format
     const fieldNames = new Set(Object.keys(definition.fields))
@@ -1440,7 +1374,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         const type = Reflect.get(Object(Reflect.get(Object(schema.properties), field)), "type")
         return type === "string" || (Array.isArray(type) && type.includes("string")) || type === undefined
       }),
-      // Only Markdown has a body to search.
       ...(format === "markdown" ? ["body"] : []),
     ]).map(fieldPath)
 
@@ -1568,9 +1501,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         await parseEntries(opened, listed.map(([, entry]) => entry))
         const documents = await mapLimit(listed, 8, async ([id, entry]) => {
           const parsed = await parseEntry(opened, entry)
-          // list() fills `updatedAt` for the documents it returns.
           if (listable(opened, parsed)) return documentOf(id, entry, parsed, opened.revision, null, locale)
-          // Listing skips a document that cannot be read as fields; get() reports why.
           console.warn(contentInvalid(name, id, entry.path, parsed.issues).message)
           return undefined
         })
@@ -1604,7 +1535,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     /** The document of this collection that the current preview frame reads as a draft, for a read without `ref` or `revision`. */
     function framed(options: ContentReadOptions): { id: string, path: string, document?: { data: Record<string, unknown>, body?: string } } | undefined {
       if (options.ref !== undefined || options.revision !== undefined) return
-      // A preview frame shows the source locale version.
       if (localeOf(options.locale) !== sourceLocale) return
       const frame = previewFrame()
       if (frame?.collection !== name) return
@@ -1612,7 +1542,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         return { id: frame.id, path: pathFor(frame.id), document: frame.document }
       }
       catch {
-        // A signed id outside the collection previews nothing.
         return undefined
       }
     }
@@ -1626,7 +1555,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (!opened) return null
       const updatedAt = (await updatedAtOf(opened, [target.path])).get(target.path) ?? null
       const frontmatter = target.document && normalizeFrontmatter(target.document.data)
-      // Fields that are not data render the stored draft.
       if (target.document && frontmatter && "data" in frontmatter) {
         let posted: { text: string, document: IndexedDocument } | undefined
         try {
@@ -1656,7 +1584,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const state = await refState(assertRef(options.ref, defaultRef()))
       let stored = state.opened ? await index(state.opened, locale) : []
       if (state.opened && locale !== sourceLocale) {
-        // Documents without a translation list in the source locale.
         const translated = new Set(stored.map(item => item.id))
         const fallbacks = (await index(state.opened, sourceLocale)).filter(item => !translated.has(item.id)).map(item => fallbackOf(item, locale))
         stored = [...stored, ...fallbacks].sort((left, right) => left.id.localeCompare(right.id))
@@ -1664,7 +1591,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const target = framed(options)
       const draftItem = target && await frameDraft(target)
       const query = queryOf(options)
-      // `updatedAt` walks the history of each document. Read it for the page only, unless the order, a filter, or a facet uses it.
       const allDates = options.sort?.field === "updatedAt" || Object.hasOwn(query, "updatedAt") || options.facets?.includes("updatedAt") === true
       if (allDates && state.opened) stored = await withUpdatedAt(state.opened, stored)
       const items = target
@@ -1707,7 +1633,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const opened = await openFor("get", options)
       if (!opened) return null
       if (opened.files.has(path)) return await withLocales(await read(opened, id, locale), opened)
-      // A locale without a translation reads the source locale version.
       if (locale === sourceLocale) return null
       const source = await read(opened, id, sourceLocale)
       return await withLocales(source && fallbackOf(source, locale), opened)
@@ -1791,17 +1716,13 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const documents = [{ collection: name, id, ...localeKey(locale) }]
       const metadata = writeMetadata(writeOptions.metadata, { action, documents })
       const message = writeOptions.message ?? `${action[0]!.toUpperCase()}${action.slice(1)} ${name}/${id}${locale !== sourceLocale ? ` (${locale})` : ""}`
-      // Edit leases and live rooms belong to the source locale document. A translation has no editor session yet.
       const translation = locale !== sourceLocale
       if (writeOptions.lease !== "override" && !translation) {
-        // A write is checked once before it commits. `ifDigest` still guards the bytes; the lease guards who writes.
         const holder = await sessions.holder(sessionCollection, id, writeOptions.session)
         if (holder) throw contentLeaseHeld(name, id, holder)
       }
       const retained = await history()
-      // A Store that starts a missing draft from the published ref needs no seed commit: the first save creates it.
       const baseRef = await retained.forksFrom?.("draft")
-      // A rejected explicit recovery must not move the draft through sync first.
       if (writeOptions.ifPublishedDigest !== undefined) {
         const publishedHead = await retained.head({ ref: baseRef ?? "published" })
         const published = publishedHead ? await openRevision(publishedHead) : undefined
@@ -1905,19 +1826,14 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         throw contentErrorDiagnostics.CONTENT_SOURCE_DIGEST_INVALID({ problem: `[vitehub] Content sourceDigest must be the source.digest of the get() you translated, "sha256-" and 64 hex characters. Received ${JSON.stringify(sourceDigest)}.` })
       }
       if (locales) {
-        // derivedFrom is reserved in a collection with locales: Content writes it, never the fields.
         delete frontmatter.derivedFrom
         if (locale !== sourceLocale) {
-          // A translation records the source locale version it was made from, so a later source change marks it stale.
           const derivedFrom = sourceDigest === undefined ? await translationSource(id, locale) : { path: pathFor(id, sourceLocale), digest: sourceDigest }
           if (derivedFrom) frontmatter.derivedFrom = derivedFrom
         }
       }
-      // Drafts accept fields in progress. The issues come back with the document, and publish() refuses it until they are fixed.
       const validated = await validateFields(definition.fields, frontmatter)
-      // Fields are stored in definition order, then other keys, so the same values give the same bytes from any writer.
       const text = renderDocumentFile(inFieldOrder(frontmatter), body, format)
-      // Read the stored text back so `body` and `data` match what get() returns.
       const stored = parseDocumentFile(text, format)
       if ("issues" in stored) throw contentInvalid(name, id, path, stored.issues)
       const derivedFrom = derivedFromOf(stored.frontmatter)
@@ -1960,7 +1876,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (!opened.files.has(path)) throw contentNotFound(name, id)
       const text = await readText(opened, path)
       const parsed = await parseText(text)
-      // An earlier version with invalid fields restores as a draft in progress; a file that cannot be parsed does not.
       if (parsed.malformed) throw contentInvalid(name, id, path, parsed.issues)
       // SAFETY: A put always returns the stored document.
       return (await commitDocument(id, path, { text, digest: opened.files.get(path)!, data: parsed.data, body: parsed.body, issues: parsed.issues, derivedFrom: parsed.derivedFrom }, writeOptions, "restore", locale))!
@@ -1990,14 +1905,12 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const [draft, published, scheduled, pending] = await Promise.all([
         refState("draft"),
         refState("published"),
-        // The GitHub Store keeps no schedules, so it asks for no `schedules` ref.
         supportsScheduling().then(supported => supported ? schedules.documentSchedules() : new Map<string, ContentDocumentSchedule>()),
         pendingPublishes(),
       ])
       const bases = (await history().then(retained => retained.forksFrom?.("draft"))) === undefined ? undefined : await trackedDraftBases(draft.revision, published.opened)
       const draftEntries = draft.opened ? entries(draft.opened.files, locale) : new Map<string, CollectionEntry>()
       const publishedEntries = published.opened ? entries(published.opened.files, locale) : new Map<string, CollectionEntry>()
-      // Issue counts of the drafts, from the parse cache that list() shares.
       const issueCounts = new Map<string, number>()
       const counted = id === undefined ? [...draftEntries] : draftEntries.has(id) ? [[id, draftEntries.get(id)!] as const] : []
       if (draft.opened) await parseEntries(draft.opened, counted.map(([, entry]) => entry))
@@ -2005,7 +1918,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         const parsed = await parseEntry(draft.opened!, entry)
         if (parsed.issues?.length) issueCounts.set(documentId, parsed.issues.length)
       })
-      // Documents that publish() refuses because both sides changed them, by the rule that publish() applies.
       const conflicts = new Map<string, string | null>()
       if (bases && draft.revision) {
         const ids = id === undefined ? new Set([...draftEntries.keys(), ...publishedEntries.keys()]) : new Set([id])
@@ -2018,7 +1930,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           conflicts.set(documentId, bases[path] ?? null)
         })
       }
-      // The translation states of each source locale document on the draft.
       const translations = new Map<string, Record<string, ContentTranslationState>>()
       if (locales && locale === sourceLocale && draft.opened) {
         const opened = draft.opened
@@ -2033,7 +1944,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         const draftDigest = draftEntries.get(documentId)?.digest ?? null
         const publishedDigest = publishedEntries.get(documentId)?.digest ?? null
         if (draftDigest === null && publishedDigest === null) return null
-        // A document that only `published` changed is not a change of the draft: publish() leaves it alone.
         const publishedOnly = bases !== undefined && draftDigest !== publishedDigest && !Object.hasOwn(bases, pathFor(documentId, locale))
         const state: ContentDocumentState = publishedOnly
           ? publishedDigest === null ? "deleted" : "published"
@@ -2043,7 +1953,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         const status: ContentDocumentStatus = { collection: name, id: documentId, ...localeKey(locale), state, draft: draftDigest, published: publishedDigest }
         const issues = issueCounts.get(documentId)
         if (issues) status.issues = issues
-        // Schedules publish source locale documents.
         const schedule = locale === sourceLocale ? scheduled.get(contentScheduleKey(name, documentId)) : undefined
         if (schedule) status.schedule = schedule
         const pullRequest = pending.get(pathFor(documentId, locale))
@@ -2057,7 +1966,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       return [...new Set([...draftEntries.keys(), ...publishedEntries.keys()])].sort().map(statusOf).filter(entry => entry !== null)
     }
 
-    // The read-only Collection contract over `published`, for defineCollectionHandler() and useCollection().
     const published = defineCollection({
       source: {
         ...array<ContentDocumentSummary, string>([], { filters: [...fieldNames, "id"], search: searchFields }),
@@ -2093,7 +2001,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     }
     let collection: AnyContentCollection
     if (single) {
-      // A singleton takes every method without its id. A string first argument is the id, as generic code passes it.
       const id = single.id
       const isId = (value: unknown): value is string => String(value) === value
       const singleton: ContentSingleton = {
@@ -2128,7 +2035,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
      */
     async function routes(opened: OpenedRevision): Promise<Array<[path: string, id: string, locale: string | undefined]>> {
       const url = definition.url
-      // Every locale has a page for each document: its translation, or the source locale version as a fallback.
       const source = entries(opened.files, sourceLocale)
       const found = (locales ?? [undefined]).flatMap((locale) => {
         const own = locale === sourceLocale ? source : entries(opened.files, locale)
@@ -2151,7 +2057,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           if (path !== null) result.push([path, document.id, document.locale])
         }
         catch (error) {
-          // One document with a failing url does not hide the others.
           if (!warnedUrl) {
             warnedUrl = true
             console.warn(`[vitehub] The url of Content collection ${JSON.stringify(name)} failed for document ${JSON.stringify(document.id)}. resolve() skips documents whose url fails: ${error instanceof Error ? error.message : String(error)}`)
@@ -2161,7 +2066,18 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       return result
     }
 
-    return { name, single, compiled, comarkSchema, collection, entries, idFor, locales, localeOf, parseEntry, parseText, pathFor, routes: single ? undefined : routes, sessionCollection }
+    async function resolveFrame(path: string): Promise<ContentResolved | undefined> {
+      const target = framed({})
+      if (!target || single) return
+      const document = await frameDraft(target)
+      if (!document) return
+      const url = definition.url === undefined ? defaultRoute(document.id) : document.url
+      if (typeof url === "string" && normalizeRoute(url) === path) {
+        return { collection: name, id: document.id, ...localeKey(document.locale) }
+      }
+    }
+
+    return { name, single, compiled, comarkSchema, collection, entries, idFor, locales, localeOf, parseEntry, parseText, pathFor, resolveFrame, routes: single ? undefined : routes, sessionCollection }
   }
 
   for (const [name, definition] of Object.entries(options.collections)) {
@@ -2211,7 +2127,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (entry === null || Object(entry) !== entry) throw invalidExpectation(`Each ${method}({ expect }) entry must be { collection, id, digest }.`)
       const digest: unknown = Reflect.get(Object(entry), "digest")
       const collection = requireCollection(Reflect.get(Object(entry), "collection"))
-      // A singleton needs no id.
       const id: unknown = Reflect.get(Object(entry), "id") ?? collection.single?.id
       const locale = collection.localeOf(Reflect.get(Object(entry), "locale"))
       if (method === "schedule" && locale !== collection.locales?.[0]) {
@@ -2263,7 +2178,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         })
       }
       const published = publishedHead ? await openRevision(publishedHead) : undefined
-      // An empty draft mirrors published, as status() reports it.
       const draft = draftHead ? await openRevision(draftHead) : published
       if (expectations) {
         const mismatches: ContentPublishMismatch[] = []
@@ -2281,7 +2195,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (!expectations) {
         for (const collection of selected) {
           const found = new Set<string>()
-          // A collection with locales publishes every locale of the documents, the source locale first.
           for (const locale of collection.locales ?? [undefined]) {
             const ids = publishOptions.ids ?? [...new Set([
               ...collection.entries(draft.files, locale).keys(),
@@ -2289,13 +2202,11 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
             ])].sort()
             for (const id of ids) {
               const path = collection.pathFor(id, locale)
-              // A document with no version in this locale has nothing to publish there.
               if (!draft.files.has(path) && !published?.files.has(path)) continue
               found.add(id)
               targets.push({ collection, id, ...(locale === undefined ? {} : { locale }), path })
             }
           }
-          // A requested id is missing only when no locale has it, so a translation without a source still publishes.
           const missing = publishOptions.ids?.find(id => !found.has(id))
           if (missing !== undefined) throw contentNotFound(collection.name, missing)
         }
@@ -2305,19 +2216,14 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const documents: ContentPublishedDocument[] = []
       const invalid: ContentInvalidDocument[] = []
       const moved: ContentPublishMismatch[] = []
-      // On a Store whose draft is a branch of its own, missing metadata must not disable publish protection.
       const bases = (await retained.forksFrom?.("draft")) === undefined ? undefined : await trackedDraftBases(draftHead, published)
       for (const { collection, id, locale, path } of targets) {
         const localized = locale === undefined ? {} : { locale }
         const draftDigest = draft.files.get(path)
         const publishedDigest = published?.files.get(path)
-        // Unchanged documents, and an expected deletion of a document that was never published, publish nothing.
         if (draftDigest === publishedDigest) continue
         if (bases) {
-          // The draft did not change this document, so it differs because `published` changed. Leave it as it is.
           if (!Object.hasOwn(bases, path)) continue
-          // Both sides changed it: refuse, so the edit on `published` is not overwritten or deleted.
-          // The version on `published` may be the draft's own earlier publish, which the draft has since edited.
           if ((publishedDigest ?? null) !== bases[path] && !await draftHeld(path, publishedDigest, draftHead)) {
             moved.push({ collection: collection.name, id, ...localized, expected: bases[path] ?? null, actual: publishedDigest ?? null })
             continue
@@ -2329,7 +2235,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           continue
         }
         const bytes = await draft.view.readFile(path, { encoding: "binary" })
-        // A file written before the validation hook was installed must not reach `published`.
         const parsed = await collection.parseText(new TextDecoder().decode(bytes))
         if (parsed.issues) {
           invalid.push({ collection: collection.name, id, path, issues: parsed.issues })
@@ -2345,7 +2250,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           documents: moved.map(entry => ({ ...entry })),
         })
       }
-      // A draft in progress never reaches `published`. Every invalid document is named, and nothing is published.
       if (invalid.length) throw contentInvalidDocuments("publish", invalid)
       if (!documents.length) return { revision: null, documents: [] }
       const commitMessage = publishOptions.message ?? `Publish ${documents.length} Content document${documents.length === 1 ? "" : "s"}`
@@ -2373,7 +2277,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         if (!retained.openPullRequest) {
           throw contentErrorDiagnostics.CONTENT_PUBLISH_PR_UNSUPPORTED({ workspace: workspaceName })
         }
-        // A document that an open pull request already publishes is not published a second time.
         const pending = await pendingPublishes()
         const clashes = documents.flatMap(({ collection, id, locale }) => {
           const request = pending.get(requireCollection(collection).pathFor(id, locale))
@@ -2383,7 +2286,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           const lines = clashes.map(({ collection, id, number, url }) => `- ${collection}/${id}: pull request #${number} (${url})`)
           throw contentErrorDiagnostics.CONTENT_R0017({ message: `[vitehub] publish() published nothing, because open pull requests already publish these documents:\n${lines.join("\n")}\nMerge or close the pull request, then publish again.` })
         }
-        // The branch starts from the published head that the changes were checked against.
         const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14)
         const branch = `${publishBranchPrefix}${draftHead.id.slice(0, 7)}-${stamp}-${randomUUID()}`
         const revision = await contentWrites.run("publish", () => retained.commit({
@@ -2404,7 +2306,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
             reservation: { headPrefix: publishBranchPrefix, paths: documents.map(({ collection, id, locale }) => requireCollection(collection).pathFor(id, locale)) },
             title: pullRequestTitle(commitMessage),
             body: `${lines.join("\n")}\n\nMessage:\n\n${markdownFence(commitMessage)}\n\nPublished from the Content draft ${markdownCode(draftHead.id.slice(0, 7))}. The documents go live when this pull request merges.`,
-            // Clean up a definitive refusal; unknown outcomes keep the branch for reconciliation.
             deleteHeadOnFailure: true,
           })
         }
@@ -2414,7 +2315,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           }
           throw error
         }
-        // Listeners run when `published` changes, which is when the pull request merges.
         return { revision, documents, pullRequest: { number: pullRequest.number, url: pullRequest.url }, pending: true }
       }
       const release = await acquireMutation()
@@ -2424,9 +2324,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         if ((latestDraftHead?.id ?? null) !== (draftHead?.id ?? null)) {
           const latestDraft = latestDraftHead ? await openRevision(latestDraftHead) : undefined
           const moved = expectations?.some(({ path, digest }) => (latestDraft?.files.get(path) ?? null) !== (digest ?? null)) ?? true
-          if (!moved) {
-            // An unrelated draft write does not invalidate the reviewed documents.
-          }
+          if (!moved) {}
           else {
           throw contentConflict("[vitehub] The draft Content changed before publish().", {
             ref: "draft", expected: draftHead?.id ?? null, actual: latestDraftHead?.id ?? null,
@@ -2435,9 +2333,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
             })) } : {}),
           })
           }
-          // An unrelated draft write is allowed. Do not bind the published
-          // commit to that unrelated head, since another harmless draft write
-          // may occur while the provider constructs the transaction.
           draftExpectation = undefined
         }
         if (beforeCommit && !await beforeCommit()) throw contentScheduleCancelled()
@@ -2458,7 +2353,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
             })),
           })
         }
-        // Without ifHead, a concurrent publish only moves the base: recompute against the new head and check `expect` again.
         if (isWorkspaceConflict(error) && conflictRef(error) === "published" && publishOptions.ifHead === undefined && attempt < maxCommitAttempts) continue
         throw error
       }
@@ -2472,6 +2366,11 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   async function resolve(path: string, resolveOptions: ContentResolveOptions = {}): Promise<ContentResolved | null> {
     if (String(path) !== path) throw contentErrorDiagnostics.CONTENT_RESOLVE_PATH_INVALID()
     const target = normalizeRoute(path)
+    const frame = resolveOptions.ref === undefined ? previewFrame() : undefined
+    if (frame) {
+      const match = await collections.get(frame.collection)?.resolveFrame(target)
+      if (match) return match
+    }
     const state = await refState(assertRef(resolveOptions.ref, defaultRef()))
     if (!state.opened) return null
     const opened = state.opened
@@ -2527,7 +2426,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     const touched = id as string
     const retained = await history()
     if (assertRef(revisionOptions.ref, "draft") === "published" && await retained.forksFrom?.("draft") !== undefined) {
-      // A pull request merged by squash or rebase leaves a commit without Content metadata, so read the history of the file itself.
       const limit = revisionOptions.limit ?? 20
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
         throw contentErrorDiagnostics.CONTENT_REVISIONS_LIMIT_INVALID({ option: "limit" })
@@ -2618,6 +2516,22 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   return {
     collections: new Map([...collections].map(([name, runtime]) => [name, runtime.collection])),
     collection: name => requireCollection(name).collection,
+    async draftDigest(name, id) {
+      const collection = requireCollection(name)
+      const paths = (collection.locales ?? [undefined]).map(locale => collection.pathFor(id, locale))
+      const retained = await history()
+      const head = await retained.head({ ref: "draft" }) ?? await retained.head({ ref: "published" })
+      if (!head) return null
+      const view = await revisionView(head.id)
+      const digests = await Promise.all(paths.map(async (path) => {
+        const entry = await view.stat(path).catch((error: unknown) => {
+          if (error instanceof ViteHubError && error.code === "WORKSPACE_NOT_FOUND") return undefined
+          throw error
+        })
+        return entry?.type === "file" ? entry.digest ?? await sha256(await view.readFile(path)) : null
+      }))
+      return digests.some(digest => digest !== null) ? digests.map(digest => digest ?? "none").join(".") : null
+    },
     publish,
     resolve,
     supportsScheduling,

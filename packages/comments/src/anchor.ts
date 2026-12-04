@@ -96,7 +96,6 @@ function sameLabel(element: Element, label: string): boolean {
   return labelOf(element) === label
 }
 
-/** An element of the same tag whose label matches, for anchors whose CSS path moved. */
 function findByLabel(label: string): Element | undefined {
   const tag = label.split(" ", 1)[0]
   if (!tag || tag === label) return
@@ -124,7 +123,6 @@ export function placeAnchor(anchor: ElementAnchor): PlacedAnchor {
   let element: Element | undefined
   if (anchor.field) {
     element = query(attributeSelector(fieldAttribute, anchor.field))
-    // A field rendered more than once: prefer the path, which names the copy.
     const byPath = query(anchor.selector)
     if (element && byPath && fieldElementOf(byPath)?.getAttribute(fieldAttribute) === anchor.field) element = byPath
   }

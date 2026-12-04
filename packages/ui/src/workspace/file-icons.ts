@@ -1,12 +1,5 @@
-// One icon per file type, as in the Seti theme of VS Code: a short glyph in the color of the type, and the Vue logo.
-// The file tree draws them from a sprite sheet in its shadow DOM, and the editor head draws the same shapes inline.
 import { h, type VNode } from "vue";
 
-/**
- * The colors of the file types: the brand colors of the languages, as in the Seti theme of VS Code, for light and dark
- * pages. They are data, like brand logos, so they live here and not in the theme. A `--vh-ws-file-<type>` token on the
- * page replaces one.
- */
 const colors = {
   astro: ["#7c3aed", "#a78bfa"],
   js: ["#a16207", "#eab308"],
@@ -24,7 +17,6 @@ function color(type: keyof typeof colors): string {
   return `var(--vh-ws-file-${type}, light-dark(${light}, ${dark}))`;
 }
 
-/** The glyph and its color, by file extension. */
 const glyphs: Record<string, readonly [glyph: string, color: keyof typeof colors]> = {
   astro: ["A", "astro"],
   cjs: ["JS", "js"],
@@ -54,7 +46,6 @@ function extension(path: string): string {
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
 }
 
-/** The inner SVG of the icon of `path`, in a 16x16 box. */
 function iconBody(path: string): string {
   const type = extension(path);
   if (type === "vue") return vueLogo;
@@ -64,7 +55,6 @@ function iconBody(path: string): string {
 
 const symbolIds = { other: "vh-ws-file-other", vue: "vh-ws-file-vue", ...Object.fromEntries(Object.keys(glyphs).map(type => [type, `vh-ws-file-${type}`])) };
 
-/** The symbols that `fileTreeIcons` names, for the `spriteSheet` of a Pierre tree. */
 const spriteSheet = `<svg xmlns="http://www.w3.org/2000/svg" style="display: none">${
   Object.entries(symbolIds).map(([type, id]) => `<symbol id="${id}" viewBox="0 0 16 16">${iconBody(type === "other" ? "" : `file.${type}`)}</symbol>`).join("")
 }</svg>`;

@@ -3,7 +3,6 @@ import { createExecutionContext, createRuntimeContext } from "@vite-hub/runtime"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
 import { agentErrorMessage } from "./agent-error.ts"
 import { channelsConsoleHost } from "./channels-console-host.ts"
-// The root entry installs the internal Agent runners and Channel item reservation.
 import "./index.ts"
 import { channelItemRetryFailure, reserveAgentChannelItem } from "./internal/channel-item-reservation.ts"
 import { runAgentWithContext } from "./internal/agent-run.ts"
@@ -98,7 +97,6 @@ export interface ChannelHistoryDescription {
 
 interface ResolvedChannelHistory {
   history: AgentChannelHistory
-  /** Clears replayed items from the Channel's skipped list. */
   status?: AgentChannelStatusDefinition
   triggerId: string
   triggerName: string
@@ -140,16 +138,11 @@ export function describeChannelHistory<TRuntimeConfig extends AgentRuntimeConfig
     query = history.collection.querySchema ? agentToolJsonSchema(history.collection.querySchema, "input") : undefined
   }
   catch {
-    // A schema without JSON Schema conversion still validates on the server.
     query = undefined
   }
   return { channel, ...(query ? { query } : {}), trigger: triggerName }
 }
 
-/**
- * Removes replayed items from the Channel's skipped list, such as Gmail messages that failed every sync.
- * The Channel State comes from the webhook routes of this process. Without them there is no State to clear.
- */
 async function clearSkippedChannelItems<TRuntimeConfig extends AgentRuntimeConfig>(
   history: ResolvedChannelHistory,
   agentName: string | undefined,
@@ -169,7 +162,6 @@ async function clearSkippedChannelItems<TRuntimeConfig extends AgentRuntimeConfi
     await status.clear(await handler.channelState(request, channel, host.options(name, env)), ids)
   }
   catch (error) {
-    // The Invocations already ran. The items stay listed until a later replay clears them.
     console.error(JSON.stringify({ error: agentErrorMessage(error).slice(0, 500), event: "skipped.clear.failed", scope: "vitehub.channel.replay" }))
   }
 }
@@ -205,7 +197,6 @@ function createMemo(): AgentRuntimeContext["memo"] {
   }
 }
 
-/** A Workflow runtime returns its run handle instead of the Agent output. */
 function isWorkflowRun(value: unknown): boolean {
   return isRuntimeRecord(value) && typeof value.id === "string" && typeof value.provider === "string" && typeof value.status === "string"
 }
@@ -225,14 +216,12 @@ interface ChannelItemRun<TRuntimeConfig extends AgentRuntimeConfig> {
   triggerId: string
 }
 
-/** Runs one Channel item through a trigger with the item's stable Invocation ID. */
 async function runChannelItem<TRuntimeConfig extends AgentRuntimeConfig>(
   run: ChannelItemRun<TRuntimeConfig>,
   key: string,
   item: unknown,
 ): Promise<ReplayChannelItem> {
   const stableId = channelMessageRunId(run.channel, key, run)
-  // Predecessor replay IDs joined the raw Channel and key without escaping.
   const legacyPrefix = run.dryRun ? "channel-replay-dry-run" : "channel-replay"
   const legacyId = `${legacyPrefix}:${run.channel}:${key}`
   let legacy: Awaited<ReturnType<NonNullable<typeof run.invocations>["getByRunId"]>> | undefined
@@ -259,7 +248,6 @@ async function runChannelItem<TRuntimeConfig extends AgentRuntimeConfig>(
   if (existing && !retryPending && !((existing.status === "pending" || existing.status === "running") && existing.annotations?.[pendingAgentInvocationAnnotation] === true)) {
     return { id: stableId, invocationStatus: existing.status, key, reason: "existing", status: "skipped" }
   }
-  // A forced run needs a new ID because the stable one already has an Invocation.
   const id = run.force ? `${stableId}:${crypto.randomUUID()}` : stableId
   let reservation: AgentInvocationJournal<TRuntimeConfig> | undefined
   try {
@@ -272,11 +260,9 @@ async function runChannelItem<TRuntimeConfig extends AgentRuntimeConfig>(
     // SAFETY: Execution context normalization supplies the resolved runtime configuration.
     const triggerContext = createExecutionContext(itemRuntime) as ResolvedAgentRuntimeContext<TRuntimeConfig>
     const resolved = await resolveAgentTriggerInvocation(run.agent, triggerContext, run.triggerId, item, { verifyWebhook: run.verifyWebhook })
-    // Replay records each item in the replaying Agent's Invocation journal, so it cannot start another Agent's Invocation.
     if (!isResolvedAgentTriggerHandledInvocation(resolved) && resolved.agent && resolved.agent !== run.agent) {
       throw agentDiagnostics.AGENT_REPLAY_TASK_OTHER_AGENT({ task: resolved.task })
     }
-    // Preparation and task callbacks must use the same run ID as execution.
     const replayInvocation = isResolvedAgentTriggerHandledInvocation(resolved)
       ? resolved
       : { ...resolved, run: { ...resolved.run, runId: id } }
@@ -339,7 +325,6 @@ export async function replayChannel<TRuntimeConfig extends AgentRuntimeConfig = 
   let flushWaitUntil: (() => Promise<void>) | undefined
   if (options.runtime) runtime = options.runtime
   else {
-    // Outside a host request, replay owns the background work of its Invocations.
     const created = createRuntimeContext({ runtime: "unknown" })
     runtime = { memo: created.memo, runtime: created.runtime, waitUntil: created.waitUntil }
     flushWaitUntil = () => created.flushWaitUntil()
@@ -371,7 +356,6 @@ export async function replayChannel<TRuntimeConfig extends AgentRuntimeConfig = 
         })
       }
       catch (error) {
-        // A Source collection names its cursor error `CollectionCursorError`. The Gmail history raises AGENT_R0936 without the Channel name.
         if (cursor && isRuntimeRecord(error) && (error.name === "CollectionCursorError" || error.code === "AGENT_R0936")) {
           throw agentDiagnostics.AGENT_R0936({ message: `[vitehub] Invalid Channel "${channel}" history cursor.` })
         }
@@ -421,7 +405,6 @@ export async function dispatchChannelItems<TRuntimeConfig extends AgentRuntimeCo
   if (!definition?.triggers || !Object.hasOwn(definition.triggers, options.trigger)) {
     throw agentDiagnostics.AGENT_DISPATCH_TRIGGER_UNKNOWN({ channel, trigger: options.trigger })
   }
-  // Items do not inherit the webhook request, its delivery record, or its run.
   const base: AgentRuntimeContext<TRuntimeConfig> = {
     ...(runtime.agentIdentity ? { agentIdentity: runtime.agentIdentity } : {}),
     ...(runtime.capabilities ? { capabilities: runtime.capabilities } : {}),
@@ -520,7 +503,6 @@ export async function handleChannelReplayRequest<TRuntimeConfig extends AgentRun
       ...(options.runtime ? { runtime: options.runtime } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
     })
-    // Agent output can quote the private data of an item. The CLI prints only IDs and statuses.
     return replayJson({ ...result, items: result.items.map(({ output: _output, ...item }) => item) })
   }
   catch (error) {

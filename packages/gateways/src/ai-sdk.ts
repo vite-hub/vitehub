@@ -1,4 +1,5 @@
-import { aiGatewayLanguageModel, aiGatewayOpenAIChat, aiGatewayResponsesRoute, aiGatewayStructuredOutputs, aiGatewaySupports, isRecord, resolveAiGatewayModelRoute } from "./definition.ts"
+import { isRecord } from "@vite-hub/internal/object"
+import { aiGatewayLanguageModel, aiGatewayOpenAIChat, aiGatewayResponsesRoute, aiGatewayStructuredOutputs, aiGatewaySupports, resolveAiGatewayModelRoute } from "./definition.ts"
 import { gatewayDiagnostics } from "./diagnostics.ts"
 
 import type { LanguageModelV4, LanguageModelV4CallOptions } from "@ai-sdk/provider"

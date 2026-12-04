@@ -1,8 +1,5 @@
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 
-// A copy of `describeTime` from comark-time (comark-ui, `packages/time/src/describe.ts`), so that `RelativeTime` and a
-// Markdown `:time` read the same words. Keep the two in step: `test/relative-time.test.ts` checks the shared cases.
-
 export type DescribeTimeOptions = {
   /** The moment to measure from, as a date, an ISO string, or milliseconds. Defaults to the moment of the call. */
   now?: Date | string | number;
@@ -85,7 +82,6 @@ export function describeTime(
     // SAFETY: the formatter above asks for exactly these six numeric fields, so each is present.
     return found as Record<"year" | "month" | "day" | "hour" | "minute" | "second", number>;
   };
-  // How far the zone is ahead of UTC at `moment`, in milliseconds.
   const offsetAt = (moment: number) => {
     const p = parts(moment);
     return (
@@ -93,7 +89,6 @@ export function describeTime(
       Math.floor(moment / 1e3) * 1e3
     );
   };
-  // A date alone is a calendar day (`wall`), and a time with no offset is the zone's.
   const read = (value: string): { at: number; wall: boolean } | undefined => {
     const match =
       /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i.exec(
@@ -113,7 +108,6 @@ export function describeTime(
       Number((match[7] ?? "").slice(0, 3).padEnd(3, "0")),
     );
     const check = new Date(stamp);
-    // Date.UTC rolls 31 February into March, so a date that doesn't come back as written isn't one.
     if (
       check.getUTCFullYear() !== year ||
       check.getUTCMonth() !== month - 1 ||
@@ -136,7 +130,6 @@ export function describeTime(
         wall: false,
       };
     }
-    // Check both sides of a transition: gaps have no match, and folds use the earlier instant.
     const candidates = new Set(
       [stamp - DAY, stamp, stamp + DAY].map((moment) => stamp - offsetAt(moment)),
     );
@@ -146,7 +139,6 @@ export function describeTime(
     return found === undefined ? undefined : { at: found, wall: false };
   };
 
-  // A bad zone throws here, before any date is read.
   const today = Math.floor((now + offsetAt(now)) / DAY);
   const instant = typeof at === "string" ? Number.NaN : new Date(at).getTime();
   const when =
@@ -157,9 +149,7 @@ export function describeTime(
         : undefined;
   if (!when) return undefined;
 
-  // A date alone counts whole days from today, whatever the time of day.
   const distance = when.wall ? (when.at / DAY - today) * DAY : when.at - now;
-  // A date alone is never closer than today, so it reads "today", not "now". The number is cut toward now.
   const size = when.wall ? Math.max(Math.abs(distance), DAY) : Math.abs(distance);
   const [name, per]: [Intl.RelativeTimeFormatUnit, number] =
     size < MINUTE
@@ -176,7 +166,6 @@ export function describeTime(
                 ? ["month", MONTH]
                 : ["year", YEAR];
   const words = relative.format(Math.trunc(distance / per) || 0, name);
-  // A date alone is formatted in UTC, so no zone moves its day.
   const format = (extra: Intl.DateTimeFormatOptions) =>
     new Intl.DateTimeFormat(locale, { timeZone: when.wall ? "UTC" : zone, ...extra }).format(
       when.at,

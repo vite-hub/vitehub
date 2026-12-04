@@ -54,7 +54,6 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  // Chat starts async component imports that must finish before the test environment closes.
   await vi.dynamicImportSettled();
 });
 

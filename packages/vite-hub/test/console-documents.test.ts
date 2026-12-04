@@ -32,7 +32,6 @@ import { requestEvent } from "./console-event.ts"
 import { generatedModules } from "../src/internal/generated-modules.ts"
 import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
 
-// Content contributes its Console actions by the path of its own file.
 const contentConsoleModule = ownModule(new URL("../../content/package.json", import.meta.url).href, "runtime/console")
 
 const policyKey = Symbol.for("vitehub.console.access")
@@ -86,12 +85,10 @@ function install(actions: ConsoleDocumentActions, sections: readonly string[] = 
   installConsoleDefinitions("/app", { content: { collections: [], kind: "document-editor" } }, [])
 }
 
-/** Signs each call of a test that takes only signed calls. */
 let signAs: ((request: Request) => Promise<Request>) | undefined
 
 async function call(operation: string, input: Record<string, unknown>, headers: Record<string, string> = {}): Promise<{ body: Record<string, unknown>, status: number }> {
   const unsigned = new Request("http://localhost/_vitehub/rpc", {
-    // The client puts the operation first, so a large document body can be classified within the ordinary limit.
     body: operationRpcBody(operation, input),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1", ...headers },
     method: "POST",
@@ -149,7 +146,6 @@ describe("Console document editor route", () => {
     installConsoleAccess({ authorize: () => ({ sections: ["content"] }), mode: "open" })
     install(fakeActions({ list: () => ({ changes: [], items: [], nextCursor: null, states: { changed: 0, deleted: 0, draft: 0, published: 0 }, total: 0 }) }))
     await expect(documents("list", { collection: "posts" })).resolves.toMatchObject({ status: 200 })
-    // `scoped` tells the Overview that other sections may exist but are hidden from this user.
     await expect(call("sections.list", {})).resolves.toMatchObject({ body: { value: { scoped: true, sections: ["content"] } } })
     for (const method of ["agents.list", "env.get"]) {
       await expect(call(method, {}), method).resolves.toMatchObject({ status: 403 })
@@ -194,7 +190,6 @@ describe("Console document editor route", () => {
   })
 
   it("serves the dashboard and search actions of every section page with the section access", async () => {
-    // Pages have no access scope of their own: `{ sections: ['content'] }` reaches the dashboard, search, and Media.
     installConsoleAccess({ authorize: () => ({ sections: ["content"] }), mode: "open" })
     const overview = vi.fn(() => ({ activity: [], collections: [] }))
     const search = vi.fn((input: unknown) => ({ items: [], input }))
@@ -259,7 +254,6 @@ describe("Console document editor route", () => {
       },
     }))
     const result = await documents("get", {})
-    // The Console diagnostic of the status replaces the owner code and details, which never reach the browser.
     expect(result).toEqual({ body: { code: "CONSOLE_REQUEST_FAILED", docs: expect.any(String), fix: expect.any(String), message: "The document action failed. Check the server log.", ok: false, status: 500 }, status: 500 })
     expect(log).toHaveBeenCalled()
   })
@@ -268,7 +262,6 @@ describe("Console document editor route", () => {
     installConsoleAccess({ mode: "open" })
     install(fakeActions())
     await expect(documents("collections", {})).resolves.toMatchObject({ status: 400 })
-    // The Console calls `mediaAccess` itself before media changes; the browser cannot.
     await expect(documents("mediaAccess", {})).resolves.toMatchObject({ status: 400 })
     await expect(call("documents.action", { action: "get", body: {}, section: "kv" })).resolves.toMatchObject({ status: 404 })
   })
@@ -310,7 +303,6 @@ describe("Console document editor discovery", () => {
     expect(withConsoleDocumentEditorSections(["kv"], empty)).toEqual(["kv"])
 
     await mkdir(join(root, "server"), { recursive: true })
-    // Read-only Sources have nothing to edit.
     await writeFile(join(root, "server/content.ts"), `import { defineContent } from "vite-hub/content"\nexport default defineContent({ source: "content" })\n`)
     const sourcesOnly = await discoverConsoleBuildCatalog({ discoveryRoot: root, projectRoot: root, sections: ["kv"] })
     expect(sourcesOnly.documents).toEqual({})
@@ -318,7 +310,6 @@ describe("Console document editor discovery", () => {
     await writeFile(join(root, "server/content.ts"), `import { defineContent } from "vite-hub/content"\nimport { documents } from "vite-hub/content/collections"\nexport default defineContent({ workspace: "site", collections: { posts: documents({ path: "posts/*.md", fields: {} }) } })\n`)
     const catalog = await discoverConsoleBuildCatalog({ discoveryRoot: root, projectRoot: root, sections: ["env", "kv"] })
     expect(catalog.documents).toEqual({ content: join(root, "server/content.ts") })
-    // Without Schedule, nothing runs scheduled publishes, so Content names the fix.
     expect(catalog.content.content).toEqual({ collections: [], kind: "document-editor", setup: { schedule: expect.objectContaining({ message: expect.stringContaining("Enable Schedule") }) } })
     expect(withConsoleDocumentEditorSections(["env", "kv"], catalog)).toEqual(["content", "env", "kv"])
     expect(consoleDocumentEditorSectionIds).toEqual(["content"])

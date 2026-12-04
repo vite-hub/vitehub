@@ -1,3 +1,4 @@
+import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { defineAgent } from "./index.ts"
 import { runAgentInline } from "./internal/agent-run.ts"
 import { resolveAgentUsageRecord } from "./agent-output.ts"
@@ -203,11 +204,7 @@ function stringifyToolOutput(output: unknown): string {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
-
-function readString(record: Record<string, unknown>, ...keys: string[]): string | undefined {
+function firstStringField(record: Record<string, unknown>, ...keys: string[]): string | undefined {
   for (const key of keys) {
     const value = record[key]
     if (typeof value === "string" && value) return value
@@ -221,8 +218,8 @@ function readValue(record: Record<string, unknown>, ...keys: string[]): unknown 
 }
 
 function readToolName(record: Record<string, unknown>, toolNames: Map<string, string>): string | undefined {
-  const id = readString(record, "toolCallId", "id")
-  const name = readString(record, "toolName", "name") ?? (id ? toolNames.get(id) : undefined)
+  const id = firstStringField(record, "toolCallId", "id")
+  const name = firstStringField(record, "toolName", "name") ?? (id ? toolNames.get(id) : undefined)
   if (!name) return
   const normalized = name === "bash" ? "shell" : name
   if (id) toolNames.set(id, normalized)
@@ -230,12 +227,12 @@ function readToolName(record: Record<string, unknown>, toolNames: Map<string, st
 }
 
 function appendToolStepItem(items: AgentToolStepItem[], value: unknown, toolNames: Map<string, string>) {
-  if (!isRecord(value)) return
+  if (!isRuntimeRecord(value)) return
   const toolName = readToolName(value, toolNames)
   if (!toolName) return
   const input = readValue(value, "input", "args")
   const output = readValue(value, "output", "result")
-  const toolCallId = readString(value, "toolCallId", "id")
+  const toolCallId = firstStringField(value, "toolCallId", "id")
   items.push({
     ...(toolCallId ? { toolCallId } : {}),
     ...(input !== undefined ? { input } : {}),
@@ -250,7 +247,7 @@ function appendToolStepItems(items: AgentToolStepItem[], value: unknown, toolNam
 }
 
 function toolStepFromRawStep(value: unknown, toolNames: Map<string, string>): AgentToolStep | undefined {
-  if (!isRecord(value)) return
+  if (!isRuntimeRecord(value)) return
   const toolCalls: AgentToolStepItem[] = []
   const toolErrors: AgentToolStepItem[] = []
   const toolResults: AgentToolStepItem[] = []
@@ -260,7 +257,7 @@ function toolStepFromRawStep(value: unknown, toolNames: Map<string, string>): Ag
 
   const parts = Array.isArray(value.content) ? value.content : [value]
   for (const part of parts) {
-    if (!isRecord(part)) continue
+    if (!isRuntimeRecord(part)) continue
     const type = String(part.type || "")
     if (type === "tool-call" || type === "tool-input-available" || type === "tool-input-start") {
       appendToolStepItem(toolCalls, part, toolNames)
@@ -287,7 +284,7 @@ function toolStepsFromRaw(value: unknown): AgentToolStep[] {
   const toolNames = new Map<string, string>()
   const seen = new Set<unknown>()
   const collect = (source: unknown) => {
-    if (!isRecord(source) || seen.has(source)) return
+    if (!isRuntimeRecord(source) || seen.has(source)) return
     seen.add(source)
     if (Array.isArray(source.steps)) {
       for (const step of source.steps) {
@@ -462,7 +459,6 @@ export async function deliverChannel(
       tasks.push(Promise.resolve(task))
     },
   })
-  // A task can start more tasks, so the loop reads the length again after each one.
   for (let index = 0; index < tasks.length; index += 1) await tasks[index]
   return response
 }

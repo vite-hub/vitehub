@@ -1,14 +1,3 @@
-// Behavior parity of the headless parts across engines, in headless Chromium.
-// Each engine renders one fixture per component (`parity/<engine>/<component>.vue`, registered in `parity/engines.ts`),
-// and `parity/scripts/<component>.mjs` drives every engine through the same keyboard and pointer steps. After each step
-// the check records the accessibility tree, the focused element, the live regions and the ARIA relations.
-//
-// - Every engine must match its snapshot in `parity/snapshots/<component>.<engine>.json`.
-// - Every engine must match the `reka` engine step by step, except for the entries of `parity/allowed-differences.json`:
-//   `{ "component", "engine", "step", "field", "reason" }`, where `field` is `focus`, `tree`, `live` or `relations`.
-//
-// Run: pnpm --filter @vite-hub/ui test:parity
-// Set PARITY_UPDATE=1 to write the snapshots instead of checking them.
 import assert from "node:assert/strict"
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { after, test } from "node:test"
@@ -52,7 +41,6 @@ async function settle(page) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 50)))))
 }
 
-// The first line of an ARIA snapshot names the element itself, such as `tab "Files" [selected]`.
 async function focused(page) {
   if (await page.evaluate(() => !document.activeElement || document.activeElement === document.body)) return "(body)"
   const snapshot = await page.locator(":focus").ariaSnapshot()
@@ -60,7 +48,6 @@ async function focused(page) {
 }
 
 function readRegions() {
-  // Each text node is a word group of its own, as a screen reader reads it.
   const text = (element) => {
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
     const parts = []

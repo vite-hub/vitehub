@@ -16,7 +16,7 @@ interface AgentCapacityScope {
   scheduler?: AgentCapacityScheduler
 }
 
-const agentCapacityScope = Symbol("vitehub.agentCapacityScope")
+export const agentCapacityScope: unique symbol = Symbol("vitehub.agentCapacityScope")
 const sharedAgentCapacity = Symbol.for("vitehub.agent.shared-capacity")
 const sharedAgentCapacityScopes = new WeakMap<object, AgentCapacityScope>()
 

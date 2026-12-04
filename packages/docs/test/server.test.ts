@@ -9,7 +9,6 @@ import type { DocsPublicConfig } from "../src/nuxt.ts"
 const fixtures = resolve(import.meta.dirname, "fixtures/content")
 const readFixture = async (key: string) => readFileSync(join(fixtures, key), "utf8")
 const getItem = vi.fn<(key: string) => Promise<string | null>>(readFixture)
-// The pages that the `rawMarkdown` option rewrote at build time.
 const rewritten = new Map<string, string>()
 const read = vi.fn(async (store: string, file: string) => store === "docs-agent" ? rewritten.get(file) ?? null : await getItem(file))
 const docsConfig: Pick<DocsPublicConfig, "site" | "sitemap" | "appBase" | "mcp"> = {
@@ -19,12 +18,10 @@ const docsConfig: Pick<DocsPublicConfig, "site" | "sitemap" | "appBase" | "mcp">
   mcp: { name: "fixture", url: "https://docs.example.com/mcp", guide: null },
 }
 
-// The handlers use the real `nitro/h3`. The files and runtime config need a Nitro build, so they are fakes.
 vi.mock("#docs/files", () => ({ default: { read } }))
 vi.mock("nitro/runtime-config", () => ({ useRuntimeConfig: () => ({ public: { docs: docsConfig } }) }))
 vi.mock("#docs/content", () => ({ content: undefined }))
 vi.mock("#docs/agent", () => ({ default: { llms: { details: "Rules for agents.", sections: [{ title: "Links", links: [{ title: "API", href: "https://docs.example.com/openapi.json" }] }] } } }))
-// The app's `parser` module: a Comark plugin that adds a paragraph, so the test sees which parser ran.
 vi.mock("#docs/example-sources", () => ({ default: {} }))
 vi.mock("#docs/image-sizes", () => ({ default: {} }))
 vi.mock("#docs/parser", () => ({
@@ -48,7 +45,6 @@ const { docsCanonicalUrl, docsIndexedPages, findDocsPage } = await import("../sr
 const { default: manifest } = await import("#docs/manifest")
 const app = new H3().get("/raw/**", raw).get("/sitemap.xml", sitemap).get("/llms.txt", llms).get("/llms-full.txt", llms).get("/sitemap.md", llms).post("/mcp", mcp)
 
-/** The copy of a fixture page, from the file as the build bundles it. */
 async function copyOf(path: string, siteUrl = "https://docs.example.com") {
   const found = findDocsPage(manifest, path)!.page
   return docsAgentCopy(manifest, found, await readFixture(found.file), siteUrl)
@@ -80,7 +76,6 @@ describe("parser option", () => {
     const response = await app.fetch(new Request("https://docs.example.com/api/_docs/page/docs/kv.json"))
     const { nodes } = (await response.json()).document
     expect(nodes).toContainEqual(["p", {}, "Added by the app plugin"])
-    // `docs.github.repo` is the repository that `#12` links to.
     expect(JSON.stringify(nodes)).toContain("https://github.com/vite-hub/vitehub/issues/12")
     const index = await app.fetch(new Request("https://docs.example.com/api/_docs/search.json"))
     expect(await index.json()).toContainEqual(expect.objectContaining({ id: expect.stringMatching(/^\/docs\/kv/), content: expect.stringContaining("Added by the app plugin") }))
@@ -130,7 +125,6 @@ describe("sitemap route", () => {
     expect(locations).toContain("https://docs.example.com/about")
     expect(locations).toContain("https://docs.example.com/docs/kv/configure")
     expect(locations).toContain("https://docs.example.com/tutorials")
-    // `navigation: false` hides a page from the sidebar, not from crawlers.
     expect(locations).toContain("https://docs.example.com/docs/kv/draft")
     expect(locations).toContain("https://docs.example.com/a&amp;b")
   })
@@ -144,13 +138,11 @@ describe("one URL per page", () => {
     ...docsConfig.sitemap.map(path => docsCanonicalUrl("https://docs.example.com", path, appBase)),
   ])].sort()
 
-  // Search engines report a page whose sitemap URL and canonical link differ as "Duplicate, Google chose different canonical".
   it.each(["/", "/portal/"])("lists each page at the URL of its canonical link under %s", async (appBase) => {
     docsConfig.appBase = appBase
     const prefix = appBase.replace(/\/+$/, "")
     const based = new H3().get(`${prefix}/sitemap.xml`, sitemap)
     expect(await locations(request => based.fetch(request), `https://docs.example.com${prefix}/sitemap.xml`)).toEqual(canonicalLinks(appBase))
-    // Nitro serves an app only below its base, so the home of a mounted app keeps its slash.
     expect(docsCanonicalUrl("https://docs.example.com", "/", appBase)).toBe(`https://docs.example.com${appBase}`)
     expect(docsCanonicalUrl("https://docs.example.com", "/docs/kv/", appBase)).toBe(`https://docs.example.com${prefix}/docs/kv`)
     expect(docsCanonicalUrl("https://docs.example.com", "/docs/kv/index/", appBase)).toBe(`https://docs.example.com${prefix}/docs/kv`)
@@ -171,7 +163,6 @@ describe("one URL per page", () => {
     expect(await answer("/docs/kv")).toBe(200)
     expect(await answer("/")).toBe(200)
     expect(await answer("/docs/kv/", "POST")).toBe(200)
-    // Not a docs page: the app owns it.
     expect(await answer("/dashboard/")).toBe(200)
   })
 })

@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest"
 
 const contentRoot = resolve(import.meta.dirname, "../content/docs")
 
-/** Sentences that an open pull request already removes, with that pull request. */
 const pending: Record<string, string> = {
   "queue/get-started.md Did you choose Nuxt in Installation?": "#3896 removes this sentence.",
 }
@@ -20,7 +19,6 @@ async function markdownFiles(directory: string): Promise<string[]> {
   return files
 }
 
-/** The prose paragraphs of a page, without code blocks and block markers, with the line where each one starts. */
 function paragraphs(source: string): { line: number, text: string }[] {
   const lines = source.replaceAll("\r\n", "\n").split("\n")
   const out: { line: number, text: string }[] = []
@@ -37,7 +35,6 @@ function paragraphs(source: string): { line: number, text: string }[] {
       current = undefined
       continue
     }
-    // A list item starts a new paragraph.
     const item = /^\s*(?:>\s*)?(?:[-*]|\d+\.)\s+/.exec(line)
     const text = line.slice(item?.[0].length ?? 0).replace(/^\s*>\s*/, "").trim()
     if (!current || item) {
@@ -49,10 +46,6 @@ function paragraphs(source: string): { line: number, text: string }[] {
   return out
 }
 
-/**
- * A sentence that tells Nuxt readers where to put the config. On a page with a Nuxt framework tab, the tab is the
- * Nuxt path, so such a sentence repeats the tab or contradicts it.
- */
 function nuxtLeftover(sentence: string): boolean {
   if (/^Did you choose Nuxt\b/.test(sentence)) return true
   const lead = /^(?:If you use Nuxt\b|(?:In|For|With) Nuxt,|Select the Nuxt tab\b)/.test(sentence)

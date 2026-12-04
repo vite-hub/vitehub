@@ -31,7 +31,6 @@ describe("defineComments", () => {
 
   it("lists by page, subject, scope, and status, newest activity first", async ({ onTestFinished }) => {
     const comments = await createComments({ subjects: [defineCommentSubject({ kind: "doc", scope: id => `doc:${id}` })] })
-    // Give each activity a distinct timestamp instead of relying on wall-clock gaps.
     vi.useFakeTimers({ toFake: ["Date"], now: 1_000 })
     onTestFinished(() => { vi.useRealTimers() })
     const [, first] = await comments.create({ page: "/", anchor, body: "First", author: ada })
@@ -100,10 +99,8 @@ describe("defineComments", () => {
 
   it("lets in only vetted people by default, and follows authorize", async () => {
     expect(await defineComments().can({ user: null, action: "read" })).toBe(false)
-    // A user of the app's own sign-in waits for a policy in a production build, but not on the dev server.
     expect(await defineComments().can({ user: { id: "ada" }, action: "resolve" })).toBe(false)
     expect(await defineComments().can({ user: { id: "ada" }, action: "resolve" }, { development: true })).toBe(true)
-    // The Console admitted them, or GitHub says they can push.
     expect(await defineComments().can({ user: { id: "ada" }, action: "resolve" }, { console: true })).toBe(true)
     expect(await defineComments().can({ user: { id: "ada", github: { login: "ada", write: true } }, action: "delete" })).toBe(true)
     expect(await defineComments().can({ user: null, action: "read" }, { console: true })).toBe(false)
@@ -126,7 +123,6 @@ describe("defineComments", () => {
   })
 
   it("allows only when the policy returns true", async () => {
-    // SAFETY: a JavaScript policy may return nothing, which TypeScript forbids.
     const comments = defineComments({ authorize: (({ action }: { action: string }) => action === "read" ? true : undefined) as never })
     const user = { id: "ada" }
     expect(await comments.can({ user, action: "read" })).toBe(true)
@@ -135,7 +131,6 @@ describe("defineComments", () => {
 
   it("suggests earlier authors for @, without guests", async () => {
     const comments = await createComments()
-    // Each comment gets its own millisecond, so "newest first" has one order.
     vi.useFakeTimers({ toFake: ["Date"], now: 1_000 })
     await comments.create({ page: "/", anchor, body: "Hi", author: ada })
     vi.setSystemTime(2_000)
@@ -204,7 +199,6 @@ describe("thread metadata, page context, and revisions", () => {
     const many = Object.fromEntries(Array.from({ length: 51 }, (_, index) => [`k${index}`, index]))
     expect((await comments.create({ page: "/", metadata: many, body: "Hi", author: ada }))[0]?.why).toContain("50 metadata fields")
     expect((await comments.create({ page: "/", metadata: { long: "x".repeat(4_001) }, body: "Hi", author: ada }))[0]?.code).toBe("COMMENTS_INVALID_INPUT")
-    // SAFETY: JavaScript callers can pass any value.
     expect((await comments.create({ page: "/", metadata: { nested: {} as never }, body: "Hi", author: ada }))[0]?.code).toBe("COMMENTS_INVALID_INPUT")
     expect((await comments.create({ page: "/", revision: 1.5, body: "Hi", author: ada }))[0]?.why).toContain("revision")
   })

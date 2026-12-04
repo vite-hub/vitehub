@@ -69,6 +69,11 @@ export const consoleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Sign in again. For a token, connect again with a new one.",
       data: ({ status }: ConsoleMcpFailure) => ({ status }),
     },
+    CONSOLE_MCP_SIGN_IN_NOT_SAVED: {
+      why: ({ message }: ConsoleMcpFailure) => message,
+      fix: "Sign in to the MCP server again. The call may have run, so check its result on the server before you send it again.",
+      data: ({ status }: ConsoleMcpFailure) => ({ status }),
+    },
     CONSOLE_MCP_UNREACHABLE: {
       why: ({ message }: ConsoleMcpFailure) => message,
       fix: "Check that the server runs and that the URL is its Streamable HTTP endpoint, such as /mcp.",
@@ -91,6 +96,10 @@ export const consoleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ message }: ConsoleMcpFailure) => message,
       fix: "Reload the Console. If this continues, deploy the Console and the server from the same build.",
       data: ({ status }: ConsoleMcpFailure) => ({ status }),
+    },
+    CONSOLE_SITE_OPERATION_UNSUPPORTED: {
+      why: ({ operation, operations }: { operation?: unknown, operations?: unknown }) => `${String(operation)} is not an operation of a site. A site that the Console keeps comments for runs only ${String(operations)}.`,
+      fix: "Call one of these operations, or link the app as a ViteHub app to use its other operations.",
     },
     CONSOLE_VITE_HUB_BUILD_MISSING: {
       why: ({ file }: { file: string }) => `The Console needs ${file}, which the vite-hub build writes.`,

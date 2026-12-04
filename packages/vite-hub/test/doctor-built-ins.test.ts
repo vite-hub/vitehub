@@ -32,7 +32,6 @@ describe("vitehub/prefer-built-ins", () => {
   it("reports Drop's Drizzle Kit config for server/databases", async () => {
     const [diagnostic, ...rest] = await report(preferBuiltIns, {
       "package.json": app,
-      // drop: drizzle.config.ts
       "drizzle.config.ts": lines(
         "import { defineConfig } from \"drizzle-kit\"",
         "",
@@ -71,7 +70,6 @@ describe("vitehub/prefer-built-ins", () => {
   it("reports Drop's D1 migrator once per file", async () => {
     const diagnostics = await report(preferBuiltIns, {
       "package.json": app,
-      // drop: scripts/migrate-d1.mjs
       "scripts/migrate-d1.mjs": lines(
         "export async function migrateD1(query, migrations) {",
         "  await query(",
@@ -100,7 +98,6 @@ describe("vitehub/prefer-built-ins", () => {
   it("reports Drop's VACUUM INTO backup", async () => {
     const diagnostics = await report(preferBuiltIns, {
       "package.json": app,
-      // drop: scripts/start.mjs
       "scripts/start.mjs": lines(
         "import { DatabaseSync } from \"node:sqlite\"",
         "export function backupBeforeMigrate({ file, target }) {",
@@ -126,7 +123,6 @@ describe("vitehub/prefer-built-ins", () => {
   it("reports Drop's oauth2-proxy header read", async () => {
     const diagnostics = await report(preferBuiltIns, {
       "package.json": app,
-      // drop: server/utils/proxy-auth.ts
       "server/utils/proxy-auth.ts": lines(
         "import { APIError, createAuthEndpoint } from \"better-auth/api\"",
         "export const proxyAuth = () => ({",
@@ -171,7 +167,6 @@ describe("vitehub/prefer-built-ins", () => {
   it("reports Drop's hard-coded D1 bind limit", async () => {
     const diagnostics = await report(preferBuiltIns, {
       "package.json": app,
-      // drop: server/utils/d1.ts
       "server/utils/d1.ts": lines(
         "/** D1 binds at most 100 values in one statement. */",
         "const D1_MAX_BINDINGS = 100",
@@ -199,7 +194,6 @@ describe("vitehub/prefer-built-ins", () => {
   it("reports Drop's wrangler deploy with a secrets file", async () => {
     const diagnostics = await report(preferBuiltIns, {
       "package.json": app,
-      // drop: scripts/deploy-cloudflare.mjs
       "scripts/deploy-cloudflare.mjs": lines(
         "import { existsSync } from \"node:fs\"",
         "import { spawnSync } from \"node:child_process\"",
@@ -227,7 +221,6 @@ describe("vitehub/prefer-built-ins", () => {
   it("reports Drop's check-then-set single-use ticket", async () => {
     const diagnostics = await report(preferBuiltIns, {
       "package.json": app,
-      // drop: server/utils/uploads.ts
       "server/utils/uploads.ts": lines(
         "export async function claimUpload(id: string, expiresAt: number, now = Date.now()) {",
         "  const storage = useStorage(\"cache\")",
@@ -289,10 +282,8 @@ describe("vitehub/prefer-built-ins", () => {
 describe("vitehub/prefer-built-in-commands", () => {
   it("reports Drop's package.json scripts", async () => {
     const diagnostics = await report(preferBuiltInCommands, {
-      // drop: drizzle.config.ts, nuxt.config.ts
       "drizzle.config.ts": "export default { dialect: \"sqlite\", out: \"./server/databases/default/migrations\", schema: [\"./server/databases/default/index.ts\"] }\n",
       "nuxt.config.ts": "export default defineNuxtConfig({ modules: [\"@nuxt/ui\", \"vite-hub/nuxt\"] })\n",
-      // drop: package.json scripts
       "package.json": manifest({
         dependencies: { nuxt: "^4.0.0" },
         scripts: {
@@ -393,22 +384,20 @@ describe("vitehub/no-owned-table-writes", () => {
   it("reports Drop's writes to Comments and Webhooks tables", async () => {
     const diagnostics = await report(noOwnedTableWrites, {
       "package.json": app,
-      // drop: server/utils/handoffs.ts
       "server/utils/handoffs.ts": lines(
         "import { and, eq } from \"drizzle-orm\"",
         "import { db } from \"vite-hub/database\"",
-        "import { commentSends } from \"vite-hub/comments/database\"",
-        "export async function openHandoff(id: string) {",
-        "  const [row] = await db.select().from(commentSends).where(eq(commentSends.id, id)).limit(1)",
-        "  if (row?.state === \"sent\") {",
+        "import { commentThreads } from \"vite-hub/comments/database\"",
+        "export async function resolveThread(id: string) {",
+        "  const [row] = await db.select().from(commentThreads).where(eq(commentThreads.id, id)).limit(1)",
+        "  if (row?.status === \"open\") {",
         "    await db",
-        "      .update(commentSends)",
-        "      .set({ state: \"working\", updatedAt: Date.now() })",
-        "      .where(and(eq(commentSends.id, row.id), eq(commentSends.state, \"sent\")))",
+        "      .update(commentThreads)",
+        "      .set({ status: \"resolved\", updatedAt: Date.now() })",
+        "      .where(and(eq(commentThreads.id, row.id), eq(commentThreads.status, \"open\")))",
         "  }",
         "}",
       ),
-      // drop: server/api/send/endpoint.delete.ts
       "server/api/send/endpoint.delete.ts": lines(
         "import { defineHandler } from \"h3\"",
         "import { eq } from \"drizzle-orm\"",
@@ -499,7 +488,6 @@ describe("vitehub/no-owned-table-writes", () => {
   it("accepts SQL in scripts that write migrations, and in seeds", async () => {
     expect(await codes(noOwnedTableWrites, {
       "package.json": app,
-      // drop: scripts/comments-migration.mjs
       "scripts/comments-migration.mjs": lines(
         "import { commentsMigrationSql } from \"vite-hub/comments/database\"",
         "export const dropBackfills = [",

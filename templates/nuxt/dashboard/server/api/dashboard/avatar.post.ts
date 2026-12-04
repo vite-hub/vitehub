@@ -1,4 +1,4 @@
-import { defineEventHandler } from "h3"
+import { defineEventHandler } from "nitro/h3"
 import { requireAuth, useAuth } from "vite-hub/auth/server"
 import { blob } from "vite-hub/blob"
 

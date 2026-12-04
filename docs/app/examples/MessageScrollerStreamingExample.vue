@@ -38,7 +38,6 @@ const lines = ref<{ id: string; text: string }[]>([]);
 const running = ref(false);
 let interval: ReturnType<typeof setInterval> | undefined;
 
-// Add one line every 400 ms. Scroll up to stop following. The button returns to the live edge.
 function run() {
   lines.value = [];
   running.value = true;

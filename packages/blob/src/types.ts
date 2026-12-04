@@ -501,10 +501,6 @@ export interface ReadonlyBlobStorage {
 export type CloudflareR2Jurisdiction = "eu" | "fedramp" | "us"
 
 interface HostedBlobStoreConfig {
-  /**
-   * In `vite dev`, use this hosted store instead of the local `fs` store, so writes change real data. Without it,
-   * `vite dev` never picks a hosted store from env or the host preset. An explicit `driver` is always used. Builds ignore it.
-   */
   remote?: boolean
 }
 
@@ -656,7 +652,6 @@ interface BlobServeRouteOptions {
   headers?: Record<string, string>
   publicBaseUrl?: string
   route?: string
-  /** A key of `blob.stores`. Defaults to `"default"`. */
   store?: string
 }
 
@@ -699,7 +694,6 @@ export interface BlobServeConfig {
 }
 
 interface BlobModuleBaseOptions {
-  /** Image variants of served objects. Set `false` to always serve originals. */
   images?: false | BlobImagesOptions
   serve?: false | BlobServeOptions
 }

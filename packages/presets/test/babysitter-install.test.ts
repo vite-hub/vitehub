@@ -16,7 +16,6 @@ async function directory(name: string) {
   return path;
 }
 
-/** A stand-in pnpm that logs its calls, fails offline verification on demand and can be slow. */
 async function fakePnpm() {
   const bin = await directory("bin");
   await writeFile(join(bin, "pnpm"), `#!/bin/sh
@@ -127,7 +126,6 @@ describe.runIf(process.platform === "linux")("Babysitter dependency install cach
     const [left, right] = [await workspace(), await workspace()];
     const results = await Promise.all([install(left, signal()), install(right, signal())]);
     expect(results).toMatchObject([{ ok: true }, { ok: true }]);
-    // Fingerprint reads race before locking. Either caller can own the install.
     expect(results.map(result => result?.cache).sort()).toEqual(["hit", "miss"]);
     expect(results.find(result => result?.cache === "hit")?.waitMs).toBeGreaterThan(100);
     expect((await pnpm.calls()).filter(call => !call.includes("--offline"))).toHaveLength(1);

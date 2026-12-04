@@ -131,7 +131,6 @@ function setupError(message: string): Error {
   return contentErrorDiagnostics.CONTENT_R0012({ message: `[vitehub] ${message}` })
 }
 
-/** True when the Database has no sessions table yet, from libSQL, D1, or a Drizzle wrapper of either. */
 function isMissingTable(error: unknown): boolean {
   for (let current: unknown = error, depth = 0; current && depth < 5; current = Reflect.get(Object(current), "cause"), depth++) {
     const message: unknown = Reflect.get(Object(current), "message")
@@ -319,7 +318,6 @@ export function createContentSessions(options: {
         sessions = await store()
       }
       catch {
-        // A Workspace without a sessions Database has no leases to honor.
         return
       }
       try {
@@ -349,7 +347,6 @@ function holderDetails(holder: ContentSession) {
   return { kind: holder.kind, user: { ...holder.user }, since: holder.since, expiresAt: holder.expiresAt }
 }
 
-/** The holder of a lease in a sentence: the person, or a live room with the people in it. */
 function holderName(holder: ContentSession, article: "A" | "a"): string {
   const name = holder.user.name ?? holder.user.id
   return holder.kind === "live" ? `${article} live session (${name})` : name

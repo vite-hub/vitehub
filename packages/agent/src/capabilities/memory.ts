@@ -341,7 +341,6 @@ async function readWorkspaceJsonl(path: string, context: AgentCapabilityContext)
     contents = await workspace.fs.readFile(path, { encoding: "utf8" })
   }
   catch (error) {
-    // A store that has no records yet has no file. Any other read error must not look like empty memory.
     const code = Reflect.get(Object(error), "code")
     if (code === "WORKSPACE_NOT_FOUND" || code === "ENOENT") return []
     throw error
@@ -354,7 +353,6 @@ async function readWorkspaceJsonl(path: string, context: AgentCapabilityContext)
       value = JSON.parse(line)
     }
     catch {
-      // An append that stopped early leaves a line that is not JSON. The events before it are whole.
       continue
     }
     const result = v.safeParse(memoryEventSchema, value)

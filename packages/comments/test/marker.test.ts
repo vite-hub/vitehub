@@ -10,7 +10,6 @@ describe("the Marker's ink", () => {
 
   it("boxes an arrow with its bow and head, and a pen with half its width", () => {
     const arrow = markerBox([{ tip: "arrow", color: "#2563eb", points: [[100, 100], [200, 100]] }])!
-    // The head's strokes reach out of the shaft's line, and the bow reaches 8px under it.
     expect(arrow.left).toBe(98.5)
     expect(arrow.left + arrow.width).toBe(201.5)
     expect(arrow.top).toBeCloseTo(92.81, 1)
@@ -20,7 +19,6 @@ describe("the Marker's ink", () => {
 
   it("bows an arrow unless it is straight", () => {
     const bowed = strokePath({ tip: "arrow", color: "#2563eb", points: [[0, 0], [100, 0]] })
-    // Drop's arrowPath gives the same path for these points.
     expect(bowed).toBe("M0.0 0.0Q50.0 8.0 100.0 0.0M86.6 10.4L100.0 0.0L84.0 -5.7")
     expect(strokePath({ tip: "arrow", color: "#2563eb", points: [[0, 0], [100, 0]], straight: true })).toMatch(/^M0\.0 0\.0Q50\.0 0\.0 100\.0 0\.0M/)
   })

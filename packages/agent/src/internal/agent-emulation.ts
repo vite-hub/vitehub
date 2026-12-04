@@ -11,7 +11,6 @@ import type { BuiltInEnvContext } from "./builtin-env.ts"
 
 declare global {
   interface ImportMeta {
-    /** Nitro replaces it with the build mode in every module that it bundles. */
     dev?: boolean
   }
 }
@@ -48,11 +47,6 @@ export function isModelEmulationRequested(context: BuiltInEnvContext = {}): bool
   return readHostEnv([modelEmulationEnv], hostContext(context)) === "emulate"
 }
 
-/**
- * Whether this code runs in production host output. Nitro replaces `import.meta.dev` in every module that it bundles,
- * so a production build, such as a Cloudflare Worker, is `false` even without a `NODE_ENV` binding. Outside a Nitro
- * bundle, `import.meta.dev` is undefined and `NODE_ENV` decides.
- */
 function isProduction(host: BuiltInEnvContext): boolean {
   if (import.meta.dev === false) return true
   return readHostEnv(["NODE_ENV"], host) === "production"

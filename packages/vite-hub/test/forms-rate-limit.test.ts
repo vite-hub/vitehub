@@ -15,7 +15,6 @@ import type { Plugin } from "vite"
 
 const contact = defineForm({ schema: v.object({ message: v.string() }), rateLimit: { limit: 2, window: "1m" } })
 
-/** A KV store that two server processes share, such as Redis. */
 function sharedKV() {
   const values = new Map<string, number>()
   return {
@@ -33,7 +32,6 @@ function sharedKV() {
   }
 }
 
-/** One server process: its own Rate Limit module state, the shared KV store, and the generated Forms route. */
 async function serverProcess(storage: ReturnType<typeof sharedKV>) {
   vi.resetModules()
   const runtime = await import("@vite-hub/rate-limit/runtime")
@@ -58,7 +56,6 @@ describe("Forms with Rate Limit on a shared KV store", () => {
     const storage = sharedKV()
     const one = await serverProcess(storage)
     const two = await serverProcess(storage)
-    // Each process has its own Rate Limit state, as two Node servers do.
     expect(one.setRateLimitRuntimeConfig).not.toBe(two.setRateLimitRuntimeConfig)
 
     expect((await send(one.forms)).status).toBe(201)
@@ -67,7 +64,6 @@ describe("Forms with Rate Limit on a shared KV store", () => {
     expect(limited.status).toBe(429)
     expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0)
     expect((await send(two.forms)).status).toBe(429)
-    // One counter: the Rate Limit name `forms`, keyed by the form and the address. Its `:rejected` key counts the 429s.
     expect([...storage.values]).toEqual([
       [expect.stringMatching(/^rate-limit:forms:60000:form%3Acontact%3A203%2E0%2E113%2E9:\d+$/), 4],
       [expect.stringMatching(/^rate-limit:forms:60000:form%3Acontact%3A203%2E0%2E113%2E9:\d+:rejected$/), 2],
@@ -90,7 +86,6 @@ describe("the generated Forms route", () => {
   it("counts in Rate Limit when Rate Limit counts in KV", async () => {
     expect(await handler({ host: "node", kv: true, rateLimit: true })).toContain("rateLimit: checkRateLimit,")
     expect(await handler({ host: "node", kv: true })).not.toContain("checkRateLimit")
-    // Without KV, Rate Limit counts in the memory of the process too.
     expect(await handler({ host: "node", rateLimit: true })).not.toContain("checkRateLimit")
   })
 })

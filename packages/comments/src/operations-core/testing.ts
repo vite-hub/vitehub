@@ -41,21 +41,18 @@ interface Store {
   threads: Map<string, CommentThread>
   listeners: Set<(event: CommentEvent) => void>
   counters: Map<string, number>
-  /** The thread id of each scope and `requestId` of a create, and the message id of each thread and `requestId` of a reply. */
   requests: Map<string, string>
   users: CommentUser[]
   scope: (subject: CommentSubject) => string
   now: () => number
 }
 
-// Callers may hand over reactive proxies, which `structuredClone` rejects. Comments are JSON by contract.
 function copy<T>(value: T): T {
   // SAFETY: `JSON.parse` returns what `JSON.stringify` wrote, which has the shape of `value`.
   const clone: T = JSON.parse(JSON.stringify(value))
   return clone
 }
 
-/** The attachment keys of a message: the keys that it names, then one made-up key for each file that it brings. */
 function attachmentsOf(input: { attachments?: string[], files?: Blob[] }): string[] {
   const files = (input.files ?? []).map(file => `memory/${crypto.randomUUID()}/${file instanceof File ? file.name : "file"}`)
   return [...(input.attachments ?? []), ...files]
@@ -99,7 +96,6 @@ function thread(store: Store, id: string): CommentThread {
 
 function message(store: Store, user: CommentUser, input: { id?: string, threadId: string, body: string, mentions?: string[], attachments?: string[] }): CommentMessage {
   const body = input.body.trim()
-  // A message of files alone, such as a pasted screenshot, has no text.
   if (!body && !input.attachments?.length) throw commentsErrorDiagnostics.COMMENTS_R0005()
   return {
     id: input.id ?? `message-${crypto.randomUUID()}`,

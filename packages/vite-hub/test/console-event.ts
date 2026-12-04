@@ -1,6 +1,5 @@
 import type { ConsoleRequestEvent } from "../src/console/runtime/server/request.ts"
 
-/** The fields that Console tests set on a request event. */
 export interface ConsoleTestEvent {
   body?: unknown
   context?: { params?: Record<string, string | undefined> }
@@ -13,7 +12,6 @@ export interface ConsoleTestEvent {
   waitUntil?: (promise: Promise<unknown>) => void
 }
 
-/** A Console request event with the Standard Context that the ViteHub Nitro plugin sets on each request. */
 export function consoleEvent(input: ConsoleTestEvent): ConsoleRequestEvent {
   const method = input.method ?? (input.body === undefined ? "GET" : "POST")
   const body = input.body === undefined ? undefined : typeof input.body === "string" ? input.body : JSON.stringify(input.body)
@@ -34,16 +32,11 @@ export function consoleEvent(input: ConsoleTestEvent): ConsoleRequestEvent {
   }
 }
 
-/** A Console request event for an existing Web Request. `remoteAddress` is the peer address that the host reports. */
 export function requestEvent(request: Request, extra: { context?: { params?: Record<string, string | undefined> }, remoteAddress?: string } = {}): ConsoleRequestEvent {
   const { remoteAddress, ...rest } = extra
   return { ...rest, "~standard": { vendor: "test", req: request, res: { headers: new Headers() }, ...(remoteAddress ? { runtime: { clientAddress: remoteAddress } } : {}) } }
 }
 
-/**
- * The Request that Nitro passes to a Fetchable Console route for this event: the event's Request, with the event's
- * Standard Context on it, as the ViteHub Nitro plugin sets it.
- */
 export function routeRequest(event: ConsoleRequestEvent): Request {
   const standard = event["~standard"]
   if (!("~standard" in standard.req)) Object.defineProperty(standard.req, "~standard", { configurable: true, value: standard })

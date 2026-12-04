@@ -97,7 +97,6 @@ export async function acceptChannelFormAnswer(binding: MessageChannelStateBindin
   return true
 }
 
-/** The text of the person's next message: the checked values of the form, as JSON. */
 function channelFormAnswerText(form: Pick<ChannelForm, "title">, data: unknown): string {
   return `I filled in ${form.title}:\n\n\`\`\`json\n${JSON.stringify(data, null, 2)}\n\`\`\``
 }
@@ -138,7 +137,6 @@ export function registerChannelForms(chat: Chat, forms: Map<string, ChannelForm>
       text: channelFormAnswerText(form, answer.data),
       threadId: thread.id,
     })
-    // Slack waits about three seconds for this answer, so the next turn runs after it.
     const turn = chat.processMessage(event.adapter, thread.id, message, waitUntil ? { waitUntil } : undefined)
     if (!waitUntil) void turn.catch(() => undefined)
     return undefined

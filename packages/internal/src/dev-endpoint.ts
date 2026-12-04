@@ -105,11 +105,6 @@ const fileOrExtensionProtocol = /^(?:file|.+-extension):/i
 const ipv4Octet = "(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]\\d|\\d)"
 const ipv4Literal = new RegExp(`^${ipv4Octet}(?:\\.${ipv4Octet}){3}$`)
 
-/**
- * Tests IP literals like `node:net` `isIP`, without a Node import, so the Nitro-side check also runs in Worker
- * runtimes. IPv4 uses the Node pattern (dotted decimal, no leading zeros). IPv6 uses the WHATWG URL parser, which
- * rejects zone IDs. Browsers do not send zone IDs in `Host`.
- */
 function isIPv4Literal(value: string): boolean {
   return ipv4Literal.test(value)
 }
@@ -226,7 +221,6 @@ async function writeResponse(res: ServerResponse, response: Response, stream = f
   res.statusCode = response.status
   setViteHubDevResponseHeaders(res, response.headers)
   if (stream && response.body) {
-    // Only Vite calls this writer. Nitro guards also load this module in Worker runtimes.
     const { Readable } = await import("node:stream")
     const { pipeline } = await import("node:stream/promises")
     await pipeline(Readable.fromWeb(response.body), res, { signal })

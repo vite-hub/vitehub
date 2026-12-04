@@ -554,14 +554,11 @@ describe("renamed KV drivers", () => {
       fix: expect.stringContaining("kv: { driver: \"cloudflare\" }"),
       why: expect.stringContaining("renamed this driver to \"cloudflare\""),
     })
-    // SAFETY: An app config without types passes the former driver name.
     expect(() => normalizeKVOptions({ driver: "cloudflare-kv-binding" } as never, { env: {}, hosting: "cloudflare" })).toThrow(expected)
-    // SAFETY: An app config without types passes the former driver name.
     expect(() => normalizeKVOptions({ stores: { default: { driver: "cloudflare-kv-binding" } } } as never, { env: {}, hosting: "cloudflare" })).toThrow(expected)
   })
 
   it("keeps the driver list for a name that was never a driver", () => {
-    // SAFETY: An app config without types passes an unknown driver name.
     expect(() => normalizeKVOptions({ driver: "toString" } as never, { env: {}, hosting: "" })).toThrow(expect.objectContaining({
       code: "KV_INVALID_DRIVER",
       fix: expect.stringContaining("\"upstash\""),
@@ -574,7 +571,6 @@ describe("unknown KV store options", () => {
   const hostProfile = { binding: "STRATA_KV", namespaceId: "4f701e72f4414181b2a760cbb798fa8d" }
 
   it("throws for a driver option of a store without driver, and names the driver that reads it", () => {
-    // SAFETY: An app config without types, or one that a cast widens, passes a key that the inferred store does not read.
     expect(() => normalizeKVOptions(hostProfile as never, { env: {}, hosting: "cloudflare" })).toThrow(expect.objectContaining({
       code: "KV_UNKNOWN_STORE_OPTION",
       fix: expect.stringContaining("Set `driver` to \"cloudflare\", which reads `binding`."),

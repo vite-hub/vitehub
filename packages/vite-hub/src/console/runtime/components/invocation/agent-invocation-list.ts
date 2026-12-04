@@ -26,7 +26,6 @@ const recencyGroups: readonly { id: RecencyGroupId; label: string }[] = [
   { id: "older", label: "Older" },
 ];
 
-// Groups use calendar days in the local time zone of the viewer.
 function recencyGroup(value: string | undefined, now: number): RecencyGroupId {
   const time = value ? Date.parse(value) : Number.NaN;
   if (!Number.isFinite(time)) return "older";
@@ -93,7 +92,6 @@ function renderItem(
       "aria-current": selectedId === item.id ? "true" : undefined,
       "aria-description": item.description,
       class: "vh-invocation-list__item",
-      // The list clips its overflow, so the focus ring goes inside the row.
       "data-focus-inset": "",
       "data-invocation-id": item.id,
       "data-relative-time": time?.short,
@@ -122,8 +120,6 @@ function renderItem(
   ]);
 }
 
-// The public `vite-hub/console/ui` entry emits declarations with isolatedDeclarations, so the
-// exported component spells out the prop and emit options that `defineComponent` infers.
 type AgentInvocationListPropOptions = {
   ariaLabel: { default: string; type: StringConstructor };
   continuationKey: (NumberConstructor | StringConstructor)[];
@@ -147,7 +143,6 @@ const agentInvocationList = defineComponent({
   props: {
     ariaLabel: { default: "Agent sessions", type: String },
     continuationKey: [Number, String],
-    /** Groups rows under Today, Yesterday, Previous 7 days, and Older. Requires `now`. */
     groupBy: String as PropType<"recency">,
     hasMore: Boolean,
     items: { required: true, type: Array as PropType<readonly AgentInvocationListItem[]> },
