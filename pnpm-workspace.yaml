@@ -162,6 +162,7 @@ catalogs:
     diff: ^9.0.0
     nostics: 1.4.0
     ocache: ^0.3.2
+    is-mcp-ok: 0.1.1
     readerly: 0.1.1
     standard-context: 0.0.4
     valibot: ^1.5.0

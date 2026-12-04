@@ -12,9 +12,11 @@ import { mcpErrorDiagnostics } from "./error-diagnostics.ts"
 import { caseHash, isRegression, measureSize, readBaseline, staleCases, surfaceHash, type McpEvalRun, type McpEvalRunCase, type McpEvalSize } from "./eval/baseline.ts"
 import { isRecord } from "@vite-hub/internal/object"
 import { loadCases, validateCasesAgainstTools, type McpEvalTool } from "./eval/cases.ts"
+import { mcpOkReport } from "./eval/mcp-ok.ts"
 import { scoreMcpEvalRun, type McpEvalBudgets, type McpEvalScore } from "./eval/score.ts"
 import { caseVerdict, gradeSample, needsAnotherSample, type McpEvalCall, type McpEvalCase, type McpEvalCaseStatus, type McpEvalCheck } from "./eval/grade.ts"
 
+export type { McpEvalTokens } from "./eval/mcp-ok.ts"
 export type { McpEvalRun, McpEvalRunCase, McpEvalRunUsage, McpEvalSize } from "./eval/baseline.ts"
 export { scoreMcpEvalRun } from "./eval/score.ts"
 export type { McpEvalBudgets, McpEvalCaseScore, McpEvalLost, McpEvalSampleScore, McpEvalScore } from "./eval/score.ts"
@@ -26,10 +28,15 @@ export interface McpEvalToolList {
   [key: string]: unknown
 }
 
-/** One problem that `check` found in the tool list. */
+/** One problem in the tool list, from `check` or from is-mcp-ok. */
 export interface McpEvalFinding {
   message: string
   tool?: string
+  /** The is-mcp-ok code, such as `MCP0003`. */
+  code?: string
+  severity?: "error" | "warn" | "info"
+  /** What to change. */
+  fix?: string
 }
 
 export interface McpEvalUsage {
@@ -263,7 +270,8 @@ function summaryCommand(outDir: string): string {
 }
 
 function formatFinding(finding: McpEvalFinding): string {
-  return finding.tool ? `${finding.tool}: ${finding.message}` : finding.message
+  const text = `${finding.code ? `${finding.code} ` : ""}${finding.message}${finding.fix ? ` Fix: ${finding.fix}` : ""}`
+  return finding.tool ? `${finding.tool}: ${text}` : text
 }
 
 interface SummaryInput {
@@ -533,7 +541,8 @@ async function executeEval<MODELS extends Record<string, LanguageModel>>(
     const toolList = await listAllTools(client)
     const surface = surfaceHash(toolList.tools, client.instructions)
     report.surface = surface
-    report.findings = options.check ? await options.check(toolList) : []
+    const mcpOk = mcpOkReport(toolList, client.instructions)
+    report.findings = [...options.check ? await options.check(toolList) : [], ...mcpOk.findings]
     report.problems.push(...validateCasesAgainstTools(cases, toolList.tools))
     out.set({ surface, tools: toolList.tools.length, cases: cases.length })
     for (const finding of report.findings) out.warn({ code: "tool-list", message: formatFinding(finding) })
@@ -541,7 +550,7 @@ async function executeEval<MODELS extends Record<string, LanguageModel>>(
     const base = baseline && "run" in baseline ? { path: flags.baseline ?? "", run: baseline.run } : undefined
     const surfaceChanged = base !== undefined && base.run.surface !== surface
     const mcpTools = client.toolsFromDefinitions(toolList)
-    const size = await measureSize(mcpTools, client.instructions, surface)
+    const size: McpEvalSize = { ...await measureSize(mcpTools, client.instructions, surface), tokens: mcpOk.tokens }
     report.size = size
     const baseSize = baseline && "size" in baseline ? baseline.size : base?.run.size
     const sizeLines = sizeSection(size, baseSize)

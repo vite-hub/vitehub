@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises"
 import { asSchema, type ToolSet } from "ai"
 
 import type { McpEvalCase, McpEvalCaseKind, McpEvalCaseStatus } from "./grade.ts"
+import type { McpEvalTokens } from "./mcp-ok.ts"
 import { isRecord } from "@vite-hub/internal/object"
 
 export interface McpEvalRunCase {
@@ -51,6 +52,8 @@ export interface McpEvalSize {
   chars: number
   instructionsChars: number
   tools: Record<string, number>
+  /** The Claude tokens of the raw `tools/list` and the instructions, from is-mcp-ok. A `size.json` from an older version has none. */
+  tokens?: McpEvalTokens
 }
 
 export async function measureSize(tools: ToolSet, instructions: string | undefined, surface: string): Promise<McpEvalSize> {
