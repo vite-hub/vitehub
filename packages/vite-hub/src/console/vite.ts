@@ -5,6 +5,7 @@ import { addViteHubDevPeerDevHandler, addViteHubDevPeerUpgradeSigner } from "@vi
 import { viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { getResolvedFeatureOptions, isProductionBuild, publishViteHubDevServer, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
+import { parseConsoleOrigin } from "@vite-hub/runtime/internal/console"
 
 import type { ResolvedAuthViteConfig } from "@vite-hub/auth"
 import type { ViteHubCliContributingPlugin } from "@vite-hub/internal/cli"
@@ -105,20 +106,9 @@ const removedConsoleOptions: Record<string, string> = {
   signInPage: `Apps do not serve a Console sign-in page. People sign in to the ViteHub Console at https://console.vitehub.dev. Remove console.signInPage. See ${consoleGuide}`,
 }
 
-const loopbackConsoleHosts = new Set(["localhost", "127.0.0.1", "[::1]"])
-
-/** The origin of a `console.url` value, or `undefined` when it is not an `https:` origin or a loopback `http:` origin. */
-function consoleOrigin(value: unknown): string | undefined {
-  if (typeof value !== "string" || !URL.canParse(value)) return undefined
-  const url = new URL(value)
-  const secure = url.protocol === "https:" || (url.protocol === "http:" && loopbackConsoleHosts.has(url.hostname))
-  if (!secure || url.username || url.password || url.pathname !== "/" || url.search || url.hash || value.includes("@")) return undefined
-  return url.origin
-}
-
 /** The origin of the ViteHub Console that the app links to: `console.url`, or `undefined` for the hosted Console. */
 export function resolveConsoleUrl(configured: ConsoleOptions | undefined): string | undefined {
-  return configured?.url === undefined ? undefined : consoleOrigin(configured.url)
+  return configured?.url === undefined ? undefined : parseConsoleOrigin(configured.url)
 }
 
 /** The fix of a removed `console.auth` value. */
@@ -157,7 +147,7 @@ export function resolveConsoleOptions(value: unknown): ConsoleOptions | undefine
     throw viteHubErrorDiagnostics.VITE_HUB_B0004({ message: "[vitehub] console.sections maps a section id to false, such as { content: false }." })
   }
   const url: unknown = Reflect.get(value, "url")
-  if (url !== undefined && consoleOrigin(url) === undefined) {
+  if (url !== undefined && parseConsoleOrigin(url) === undefined) {
     throw viteHubErrorDiagnostics.VITE_HUB_B0004({ message: `[vitehub] console.url must be the https:// origin of a ViteHub Console without a path, such as "https://console.example.com", or http://localhost for a Console on this computer.` })
   }
   // SAFETY: `auth`, `impersonation`, `sections`, and `url` are checked above. The other fields keep their documented types and are checked where they are read.
