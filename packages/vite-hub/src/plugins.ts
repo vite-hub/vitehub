@@ -118,6 +118,7 @@ import type { Plugin, PluginOption, ResolvedConfig, UserConfig } from "vite"
 import type { DoctorPluginApi } from "vite-doctor/extension"
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
 import { readViteHubVersion } from "./version.ts"
+import { isRecordOrFunction } from "@vite-hub/internal/object"
 
 export type { CacheOptions } from "./cache-storage.ts"
 export type { ConsoleOptions } from "./console/vite.ts"
@@ -217,10 +218,6 @@ const generatedOwnerPackageNames = Object.entries(generatedOwnerPackageAccess)
   .filter(([, allowed]) => allowed)
   .map(([name]) => name)
 
-function isRecord(value: unknown): value is Record<PropertyKey, unknown> {
-  return value !== null && Object(value) === value && !Array.isArray(value)
-}
-
 let generatedOwnerProviderImportAliases: Record<string, string> | undefined
 
 function getGeneratedOwnerProviderImportAliases(): Record<string, string> {
@@ -228,9 +225,9 @@ function getGeneratedOwnerProviderImportAliases(): Record<string, string> {
     if (!isPackageInstalled(packageName)) return []
     const manifestPath = fileURLToPath(import.meta.resolve(`${packageName}/package.json`))
     const manifest: unknown = JSON.parse(readFileSync(manifestPath, "utf8"))
-    if (!isRecord(manifest) || !("exports" in manifest)) return []
+    if (!isRecordOrFunction(manifest) || !("exports" in manifest)) return []
     const packageExports = manifest.exports
-    if (!isRecord(packageExports)) return []
+    if (!isRecordOrFunction(packageExports)) return []
     return Object.keys(packageExports).flatMap((subpath) => {
       if (subpath !== "." && !subpath.startsWith("./")) return []
       const specifier = subpath === "." ? packageName : `${packageName}/${subpath.slice(2)}`
@@ -960,7 +957,7 @@ function applyCloudflareCompatibilityDate(options: NitroCompatibilityDateOptions
 
 export function applyCloudflareNodeCompatOptOut(cloudflare: Record<string, unknown>, rootDir: string): void {
   if (cloudflare.nodeCompat === false) return
-  const inline = isRecord(cloudflare.wrangler) ? cloudflare.wrangler.compatibility_flags : undefined
+  const inline = isRecordOrFunction(cloudflare.wrangler) ? cloudflare.wrangler.compatibility_flags : undefined
   const project = readProjectWranglerConfig(rootDir)?.compatibility_flags
   if ([inline, project].some(flags => Array.isArray(flags) && flags.includes("no_nodejs_compat"))) cloudflare.nodeCompat = false
 }
@@ -1358,7 +1355,7 @@ function deploymentPlugins(
                 extensions: [],
                 // Nuxt does not run the deployment output plugin's configResolved hook, so read the plugins here.
                 hasScheduleIntegration: (config.plugins as readonly unknown[] | undefined)?.flat(Infinity)
-                  .some(plugin => isRecord(plugin) && plugin.name === "@vite-hub/schedule/vite") ?? false,
+                  .some(plugin => isRecordOrFunction(plugin) && plugin.name === "@vite-hub/schedule/vite") ?? false,
                 mainFields: [],
                 preserveSymlinks: false,
               },

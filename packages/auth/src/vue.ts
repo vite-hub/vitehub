@@ -2,6 +2,7 @@ import abilities from "#vitehub/auth/abilities"
 import { computed, defineComponent, effectScope, getCurrentInstance, getCurrentScope, inject, onScopeDispose, onServerPrefetch, provide, shallowRef, watch } from "vue"
 
 import { checkAbility } from "./ability-check.ts"
+import { applyAuthClientExtensions } from "./client-extension.ts"
 import { AbilityError } from "./ability-error.ts"
 import { resolveAuthMountPath } from "./application-path.ts"
 import { authNuxtBridge as bridge } from "./nuxt-bridge.ts"
@@ -16,6 +17,8 @@ import type { AuthDefinition, AuthFor } from "./types.ts"
 import type { AuthNuxtApp } from "./nuxt-bridge.ts"
 
 export type { VueAuthClient } from "better-auth/vue"
+export { extendAuthClient } from "./client-extension.ts"
+export type { AuthClientExtension, AuthClientExtensionOptions, ExtendedAuthClientOptions } from "./client-extension.ts"
 export type { RequestFetch } from "./nuxt-bridge.ts"
 export { setDefaultAuthBasePath, setNuxtAppResolver, setNuxtErrorFactory, setRequestFetchResolver, setSessionSeedResolver, setSignOutHandler } from "./nuxt-bridge.ts"
 
@@ -578,8 +581,8 @@ type ServerFieldsClient<TOptions> = TOptions extends BetterAuthClientOptions ? V
 // SAFETY: `RegisteredAuthClient` has the options of the same `auth.client.ts`, from the generated registry. Its other
 // plugins change only types. Better Auth sends the same requests without them.
 export const authClient = createLazyAuthClient(async () => {
-  const { default: options } = await import("#vitehub/auth/client")
-  return withDefaultBasePath(options)
+  const { default: options, extensions } = await import("#vitehub/auth/client")
+  return withDefaultBasePath(applyAuthClientExtensions(options, extensions))
 }) as RegisteredAuthClient
 
 /** Provide the app's configured client to Auth composables and `<AuthPermission>` in descendant components. */

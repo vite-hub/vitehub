@@ -81,7 +81,6 @@ export function filterAgentObservability(level: NonNullable<AgentEvlogOptions["l
 export function createAgentEvlog(options: AgentEvlogOptions): AgentEvlog {
   const service = options.service?.trim() || "vitehub-agent"
   // SAFETY: The runtime may expose a partial process object; this narrows only the fields read below.
-  // SAFETY: The runtime may expose a partial process object; this narrows only the fields read below.
   const runtimeProcess = (globalThis as { process?: { env?: { NODE_ENV?: string } } }).process
   const environment = options.environment?.trim() || runtimeProcess?.env?.NODE_ENV || "development"
   const maxPending = options.maxPending ?? 1000

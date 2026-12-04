@@ -132,6 +132,19 @@ const { data } = await client.admin.listUsers({ query: { limit: 10 } })
 </script>
 ```
 
+A Nuxt layer that does not own `app/auth.client.ts` adds its client plugins with `extendAuthClient()` in `app/auth.client.extend.ts`. The app can have the file too, and in a Vite app it is beside `auth.client.ts`. Auth adds the plugins after the ones of `auth.client.ts`: first the file of the app, then the files of the layers in Nuxt priority order.
+
+```ts [layers/payments/app/auth.client.extend.ts]
+import { adminClient } from 'better-auth/client/plugins'
+import { extendAuthClient } from 'vite-hub/auth/vue'
+
+export default extendAuthClient({
+  plugins: [adminClient()],
+})
+```
+
+- `extendAuthClient()` takes `plugins` only. Another option fails the build with `AUTH_EXTENSION_OPTION_INVALID`.
+- Two files with a client plugin of the same id fail with `AUTH_DUPLICATE_PLUGIN` when the client loads.
 - `defineAuthClient()` takes the options of Better Auth's `createAuthClient()`. ViteHub sets `basePath`. In Nuxt, it is the `basePath` of the Auth Definition, below `app.baseURL`.
 - The client imports the file together with Better Auth, on first use, not when the app starts.
 - ViteHub writes the type of the file to `.vitehub/types/auth.d.ts`, so `client.admin` and the other plugin endpoints are typed. Restart the dev server after you add or remove the file.

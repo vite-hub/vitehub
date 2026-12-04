@@ -153,7 +153,6 @@ async function resolveChatErrorFallbackBody<TRuntimeConfig extends AgentRuntimeC
   if (typeof fallback === "function") {
     try {
       const resolution = Promise.resolve(fallback({ ...args, defaultText }))
-      // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
       return await (resolveFallback ? resolveFallback(resolution) : resolution) as string || undefined
     }
     catch {
@@ -192,13 +191,11 @@ export async function resolveDurableChatErrorFallbackIntents<TRuntimeConfig exte
 ): Promise<AgentChannelDeliveryEffectIntent[]> {
   const intents: AgentChannelDeliveryEffectIntent[] = []
   let acceptingIntents = true
-  // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
   const hookArgs = {
     ...args,
     thread: {
       post: async (message: unknown) => {
         if (!acceptingIntents) throw agentDiagnostics.AGENT_R0377({ message: "Durable chat error fallback resolution has already completed." })
-        // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
         intents.push(createReplyDeliveryEffectIntent(message as never, { intent: "chat.error-fallback" }))
       },
     },
@@ -348,7 +345,6 @@ async function resolveChatThinkingFallback<TRuntimeConfig extends AgentRuntimeCo
 function isResolvableObject(value: unknown): value is { resolve: (...args: never[]) => unknown } {
   return typeof value === "object"
     && value !== null
-    // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
     && typeof (value as { resolve?: unknown }).resolve === "function"
 }
 
@@ -526,7 +522,6 @@ export function assertChatDeliveryOptions(options: AgentChatOptions): void {
 export function getChatCapabilityOptions<TRuntimeConfig extends AgentRuntimeConfig>(
   capabilities: AgentCapabilityDefinition<TRuntimeConfig>[],
 ): AgentChatOptions<TRuntimeConfig> | undefined {
-  // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
   return capabilities.find(capability => capability.id === "chat" && (capability.metadata as ChatCapabilityMetadata | undefined)?.kind === "chat")
     ?.metadata?.chat as AgentChatOptions<TRuntimeConfig> | undefined
 }
@@ -538,7 +533,6 @@ type ChatRuntimeConfigOf<TOptions> = TOptions extends AgentChatOptions<infer TRu
 export function defineChatCapability<
   const TOptions extends AgentChatOptions<any> = AgentChatOptions,
 >(
-  // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
   options: TOptions = {} as TOptions,
 ): AgentCapabilityDefinition<ChatRuntimeConfigOf<TOptions>, WorkspaceName, ChatCapabilityTypeContract<AgentChatOptionsOrigin<TOptions>>> {
   assertChatDeliveryOptions(options)
@@ -590,9 +584,7 @@ export function defineChatCapability<
     },
     output(context) {
       context.finish.provide(() => context.context.get(CHAT_FINISH_EXTENSION_CONTEXT_KEY))
-      // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
       context.delivery.finishEffect(durableChatErrorFallback(options) as never)
-      // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
       context.delivery.finishEffect(chatFinalReply() as never)
     },
     triggers: {
@@ -604,7 +596,6 @@ export function defineChatCapability<
 export function chat<
   const TOptions extends AgentChatCapabilityOptions<any> = AgentChatCapabilityOptions,
 >(
-  // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
   options: TOptions & { meta?: never } = {} as TOptions,
 ): AgentCapabilityDefinition<ChatRuntimeConfigOf<TOptions>, WorkspaceName, ChatCapabilityTypeContract<string>> {
   // SAFETY: AgentChatCapabilityOptions is the public subset of the same Chat Capability option contract.

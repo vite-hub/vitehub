@@ -12,6 +12,7 @@ import { moduleName } from "./config.ts"
 import type { ObjectExpression } from "@babel/types"
 import type { NuxtConfigFile } from "../shared/nuxt-config.ts"
 import type { FollowUp } from "../types.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 const guide = "https://vitehub.dev/docs/compare/nuxthub#modules-that-expect-nuxthub"
 const contributions = "https://vitehub.dev/docs/database/layers-and-packages#contribute-tables-from-a-nuxt-module"
@@ -57,10 +58,6 @@ async function findHooks(cwd: string, config: NuxtConfigFile, postgres: boolean)
     })
   }
   return followUps
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 /** Installed dependencies that peer on, or depend on, `@nuxthub/core`. */

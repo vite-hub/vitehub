@@ -6,6 +6,7 @@ import { glob } from "tinyglobby"
 import { isMap, isScalar, isSeq, parseDocument } from "yaml"
 
 import type { FileEdit, FollowUp } from "../types.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 /** Files that call the `vitehub` CLI: package scripts, CI workflows, and shell scripts. */
 const callerPatterns = ["**/package.json", ".github/workflows/*.{yml,yaml}", "**/*.sh"]
@@ -75,10 +76,6 @@ function rewriteShell(source: string, posix: boolean, rewrite: Rewrite): string 
     offset = end
   }
   return after + source.slice(offset)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function rewriteWorkflow(source: string, transform: (command: string) => string, report: (command: string) => void): string {

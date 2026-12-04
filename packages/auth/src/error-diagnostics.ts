@@ -83,20 +83,44 @@ export const authErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ definition }: { definition: string }) => `${definition} keeps users in the app Database with \`authDatabase()\`, but \`vitehub()\` sets \`database: false\`.`,
       fix: "Remove `database: false` from `vitehub()`, or from the `vitehub` key of `nuxt.config.ts`. `authDatabase()` turns the Database on. To keep the Database off, set `database: \"memory\"` or `preset: stateless()` in `defineAuth()`.",
     },
+    AUTH_DUPLICATE_PLUGIN: {
+      why: ({ plugin, files }: { plugin: string, files: string[] }) => files[0] === files[1]
+        ? `${files[0]} adds the Better Auth plugin "${plugin}" twice.`
+        : `Two Auth sources add the Better Auth plugin "${plugin}": ${files.join(" and ")}. Auth does not pick one.`,
+      fix: "Keep the plugin in one of the files that the message names and remove it from the other. To change the options of a plugin that a Nuxt layer adds, change them in the file of the layer.",
+    },
+    AUTH_EXTENSION_OPTION_INVALID: {
+      why: ({ file, option }: { file?: string, option?: string }) => option
+        ? `${file ?? "`extendAuth()`"} sets \`${option}\`. A part of the Auth Definition takes only \`plugins\` and \`user.additionalFields\`.`
+        : `${file} must have \`export default extendAuth({ ... })\` with an inline object literal, so that the build can read its plugins and fields.`,
+      fix: "Move the option that the message names to `defineAuth()` in `server/auth.ts`, which holds every other Auth option. Keep `export default extendAuth({ plugins, user: { additionalFields } })` from `vite-hub/auth` in `server/auth.extend.ts`, with static keys and without a spread. In `app/auth.client.extend.ts`, keep `export default extendAuthClient({ plugins })` from `vite-hub/auth/vue`, and move other client options to `app/auth.client.ts`.",
+    },
+    AUTH_EXTENSION_WITHOUT_DEFINITION: {
+      why: ({ file }: { file: string }) => `${file} adds to the Auth Definition, but the app and its Nuxt layers have no Auth Definition.`,
+      fix: "Add `server/auth.ts` with `export default defineAuth({ ... })` from `vite-hub/auth` to the app, or to the Nuxt layer that owns Auth. Or delete the file that the message names.",
+    },
+    AUTH_FIELD_CONFLICT: {
+      why: ({ model, field, files, attributes }: { model: string, field: string, files: string[], attributes: string[] }) => `${files.join(" and ")} declare ${model}.${field} with a different ${attributes.map(attribute => `\`${attribute}\``).join(", ")}. Auth does not pick one.`,
+      fix: "Give the field the same attributes in each file that the message names, or keep it in one file. A field that two files declare with the same attributes is one column.",
+    },
     AUTH_LAYER_CLIENT_IGNORED: {
       why: ({ files, app }: { files: string[], app?: string }) => app
         ? `Auth uses the client options of ${app} and would ignore the \`auth.client.ts\` of a Nuxt layer: ${files.join(", ")}.`
         : `More than one Nuxt layer has an \`auth.client.ts\`, and Auth loads one file: ${files.join(", ")}.`,
-      fix: "Keep one `auth.client.ts`. Move the client plugins of each layer file that the message lists to another file of that layer, such as `app/auth-client-plugins.ts`, delete the layer `auth.client.ts`, and import the plugins in `app/auth.client.ts` of the app.",
+      fix: "Keep one `auth.client.ts`. In each layer that the message lists, rename `app/auth.client.ts` to `app/auth.client.extend.ts`, and change `defineAuthClient({ plugins })` to `extendAuthClient({ plugins })` from `vite-hub/auth/vue`. Auth adds the client plugins of each layer to the client options of the app. Options other than `plugins` stay in the one `auth.client.ts`.",
     },
     AUTH_LAYER_DEFINITION_REPLACED: {
       why: ({ app, layer, dropped }: { app: string, layer: string, dropped: string[] }) => `${app} replaces the Auth Definition of a Nuxt layer, ${layer}, and has no plugin or additional field for these tables and columns of the layer: ${dropped.join(", ")}. The next migration would drop them.`,
-      fix: "Add the plugins and the `additionalFields` of the layer Definition to the Definition of the app, for example import the plugin list of the layer and spread it in `plugins`. To drop the tables and columns, delete `server/auth.ts` of the layer.",
+      fix: "Move the plugins and the `user.additionalFields` of the layer Definition to `server/auth.extend.ts` of the layer, as `export default extendAuth({ plugins, user: { additionalFields } })` from `vite-hub/auth`, and delete `server/auth.ts` of the layer. Auth adds them to the Definition of the app. For fields of other tables, add the `additionalFields` to the Definition of the app. To drop the tables and columns, delete `server/auth.ts` of the layer.",
     },
     AUTH_PAGE_ROUTES_INVALID: withFix("Write `access.pages` inline in `defineAuth()`, and do not use a spread or a computed key in `access`. Start each key with `/` and use only static segments, `:name`, and a last `**`. Keep one key for the same pages, and set each value to `'user'`, `'guest'`, `false`, or `{ role }`, for example `pages: { '/dashboard/**': 'user', '/login': 'guest' }`. For an optional segment, add one key with the segment and one key without it."),
     AUTH_PLUGIN_FIELD_NOT_IN_SCHEMA: {
-      why: ({ plugin, file, fields }: { plugin: string, file: string, fields: string[] }) => `The Better Auth plugin "${plugin}" in ${file} adds ${fields.join(", ")} to a table that \`authDatabase()\` owns. Auth generates columns only for its known plugins and for \`additionalFields\`, so the Database would not have ${fields.length > 1 ? "these columns" : "this column"}.`,
-      fix: "Declare each field that the message lists in `additionalFields` of its model in the Auth Definition, with the same `type`, for example `user: { additionalFields: { customerId: { type: 'string', required: false } } }`. Then run `vitehub database generate`.",
+      why: ({ plugin, file, fields }: { plugin: string, file: string, fields: string[] }) => `The Better Auth plugin "${plugin}" in ${file} adds ${fields.join(", ")} to a table of another plugin that \`authDatabase()\` owns. Auth reads the \`schema\` of a plugin in the project only for the \`user\`, \`session\`, \`account\`, and \`verification\` tables, so the Database would not have ${fields.length > 1 ? "these columns" : "this column"}.`,
+      fix: "Move each field that the message lists to a table of the plugin itself, or to `user`, `session`, `account`, or `verification`. Then run `vitehub database generate`.",
+    },
+    AUTH_PLUGIN_SCHEMA_UNREADABLE: {
+      why: ({ plugin, file, detail }: { plugin: string, file: string, detail: string }) => `The build cannot read the \`schema\` of the Better Auth plugin "${plugin}" in ${file}: ${detail}. Auth does not run plugin code at build time, so the Database would not have the columns of the plugin.`,
+      fix: "Write `schema` as an inline object literal in the plugin, with each field as an inline object, for example `schema: { user: { fields: { customerId: { type: 'string', required: false } } } }`. Then run `vitehub database generate`.",
     },
     AUTH_REDIRECTS_MOVED: {
       why: "`vitehub({ auth })` takes only `true` or `false`. The `redirects` option moved to the Auth Definition.",

@@ -71,6 +71,13 @@ describe("resolveDefinitionFeatures", () => {
     expect(resolveDefinitionFeatures({}, { projectRoot, serverDirs: [join(projectRoot, "server"), join(projectRoot, "layers/base/server")] })).toEqual({ schedule: true })
   })
 
+  it("activates Auth for a layer extension unless explicitly disabled", () => {
+    const projectRoot = project({ "layers/base/backend/auth.extend.ts": "export default extendAuth({})\n" })
+    const discovery = { projectRoot, serverDirs: [join(projectRoot, "server"), join(projectRoot, "layers/base/backend")] }
+    expect(resolveDefinitionFeatures({}, discovery)).toEqual({ auth: true })
+    expect(resolveDefinitionFeatures({ auth: false }, discovery)).toEqual({ auth: false })
+  })
+
   it("turns Agents on for a Channel file that receives webhooks", () => {
     const stripe = "import { defineChannel } from 'vite-hub/channels'\nimport { stripe } from 'vite-hub/channels/adapters'\nexport default defineChannel({ adapter: stripe() })\n"
     const alerts = "import { defineChannel } from 'vite-hub/channels'\nexport default defineChannel({ adapter: { kind: 'log', send: () => ({}) } })\n"
