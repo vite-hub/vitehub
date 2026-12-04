@@ -22,7 +22,6 @@ import type { DocsDocument } from "../src/markdown.ts"
 
 const files: Record<string, string> = {
   "docs/queue/.navigation.yml": "title: Queue\norder: 1\n",
-  // The section's own Overview cannot open a panel.
   "docs/queue/index.md": "---\ntitle: Queue\nnavigation.panel: true\n---\nQueue.\n",
   "docs/queue/configure.md": "---\ntitle: Configure\nnavigation.order: 1\n---\nConfigure.\n",
   "docs/queue/diagnostics/index.md": "---\ntitle: Diagnostics\nnavigation.panel: true\nnavigation.order: 9\n---\nEvery Queue code.\n",
@@ -93,7 +92,6 @@ describe("docs panels", () => {
     const diagnostics = page("/docs/queue/diagnostics/queue_disabled")
     const panel = docsPanelOf(section("queue"), diagnostics)
     expect(docsRailTarget(section("kv"), panel)).toBe("/docs/kv/diagnostics")
-    // A section without that panel opens its home page.
     expect(docsRailTarget(section("blob"), panel)).toBe("/docs/blob")
     expect(docsRailTarget(section("kv"), null)).toBe("/docs/kv")
   })

@@ -25,7 +25,6 @@ export const codexDeveloperInstructionsMaxBytes = 32 * 1024
  * per-invocation cwd ends the shared prompt prefix before the instructions.
  */
 export function codexDeveloperInstructionsArg(instructions: string): string {
-  // A JSON string is a TOML basic string once lone surrogates and DEL are escaped.
   const value = JSON.stringify(instructions.replace(/\p{Surrogate}/gu, "�")).replaceAll("\u007F", "\\u007f")
   return codexConfigArg("developer_instructions", value)
 }

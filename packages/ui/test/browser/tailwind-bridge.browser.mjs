@@ -1,12 +1,3 @@
-// The kit's Tailwind bridge (`@vite-hub/kit/styles/tailwind.css`) must draw every Nuxt UI semantic utility as Nuxt UI
-// and the ViteHub theme do. The check builds one Tailwind 4 page twice: with `@import "@nuxt/ui"`, theme.css, and Nuxt
-// UI's color plugin (as the Console loads them), and with only the kit tokens and the bridge. It renders one element for
-// each utility, in light and dark, and compares the computed colors, borders, rings, and radii.
-//
-// The utilities are every name Nuxt UI 4.12 registers, the status colors, and every semantic utility that the Console,
-// @vite-hub/ui, @vite-hub/docs, and docs/ use, with its opacity modifier.
-//
-// Run: pnpm --filter @vite-hub/ui test:bridge
 import assert from "node:assert/strict"
 import { readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
@@ -26,7 +17,6 @@ const repo = fileURLToPath(new URL("../../../../", import.meta.url))
 const steps = ["dimmed", "muted", "toned", "default", "highlighted", "inverted", "elevated", "accented", "bg", "border"]
 const colors = ["primary", "success", "info", "warning", "error"]
 
-// The semantic utilities in the code. Tests and generated folders do not count.
 function used() {
   const name = `(?:${[...steps, ...colors, "secondary", "neutral"].join("|")})`
   const pattern = new RegExp(`(?<![\\w-])((?:text|bg|border|ring|ring-offset|inset-ring|divide|outline|fill|stroke|decoration|placeholder|caret|accent|shadow|from|via|to)-${name}(?:\\/\\d+)?)(?![\\w-])`, "g")
@@ -49,7 +39,6 @@ function used() {
   return found
 }
 
-// Every name of Nuxt UI's theme block (`--text-color-muted`, `--ring-offset-color-bg`, `--fill-default`, ...).
 const registered = [
   ...["dimmed", "muted", "toned", "default", "highlighted", "inverted"].map(step => `text-${step}`),
   ...["default", "muted", "elevated", "accented", "inverted", "border"].map(step => `bg-${step}`),
@@ -63,7 +52,6 @@ const registered = [
 const repoNames = used()
 const utilities = [...new Set([...registered, ...repoNames])].sort()
 
-// The classes that make each property visible: a ring needs a width, a divide needs children, and so on.
 function element(utility) {
   const [prefix] = utility.match(/^(ring-offset|[a-z]+)/)
   const extra = {
@@ -141,14 +129,12 @@ for (const theme of ["light", "dark"]) {
     assert.deepEqual(nuxt.errors, [], "Nuxt UI page errors")
     assert.deepEqual(bridge.errors, [], "bridge page errors")
     const differences = Object.keys(nuxt.values).flatMap(name => properties.concat(["background"]).flatMap((property) => {
-      // theme.css gives every element the focus color as its outline color. That is a theme rule, not a utility.
       if (property === "outline-color" && !name.startsWith("outline-")) return []
       const a = nuxt.values[name][property]
       const b = bridge.values[name][property]
       return a === b ? [] : [`${name} ${property}: Nuxt UI ${a}, bridge ${b}`]
     }))
     assert.deepEqual(differences, [])
-    // The check must see real colors, not two pages without styles.
     assert.notEqual(nuxt.values["text-muted"].color, nuxt.values["text-highlighted"].color)
     assert.notEqual(nuxt.values["bg-error/10"]["background-color"], "rgba(0, 0, 0, 0)")
   })

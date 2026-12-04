@@ -320,7 +320,6 @@ function mergeAgentChannelChatRouteInput(
   }
 }
 
-/** The `errorText` of an AI SDK UI message `error` part. */
 function uiMessageErrorText(part: unknown): string | undefined {
   if (!isRuntimeRecord(part) || part.type !== "error") return
   return typeof part.errorText === "string" ? part.errorText : "Agent stream failed."
@@ -329,7 +328,6 @@ function uiMessageErrorText(part: unknown): string | undefined {
 async function toAgentChatFetchResponse(result: unknown, delivery: AgentChannelDeliveryTracker, runId?: string): Promise<Response> {
   const response = result instanceof Response || isResponseLike(result) ? result : undefined
   if (response && !isUIMessageStreamResponse(response)) return await observeChannelDeliveryResponse(response, delivery, runId)
-  // Encode the parts again. The encoder ends a failed stream with an error frame and `[DONE]`, so the response ends.
   const headers = new Headers(response?.headers)
   headers.delete("content-encoding")
   headers.delete("content-length")
@@ -642,7 +640,6 @@ export function createChannelChatRouteHandler(
         : undefined
       if (approvalCustody) {
         const authorized = await approvalCustody.authorize(triggerInput.messages)
-        // The grant rides on this request's runtime context, not on the Invocation context that hooks can write.
         context = withAgentChatApprovalGrant(context, authorized.grant)
         triggerInput = { ...triggerInput, messages: authorized.messages }
       }
@@ -686,8 +683,6 @@ export function createChannelChatRouteHandler(
       return agentChatFetchErrorResponse(error)
     }
   }
-  // A plain Fetch host sends only the Response of the route, so the route adds the headers that code prepared through
-  // the Standard Context of the request, such as the cookie deletions of `authenticated()`.
   const handler: AgentChannelChatRouteHandler = async (request, handlerOptions = {}) => sendPreparedResponse(request, await respond(request, handlerOptions))
   handler.deliveries = async (request, handlerOptions = {}) => {
     const context = createRuntimeContext(

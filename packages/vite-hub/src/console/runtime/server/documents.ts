@@ -89,7 +89,6 @@ export function installConsoleDocuments(projectRoot: string, editors: Readonly<R
     let loading: Promise<ConsoleDocumentActions> | undefined
     loaders[section] = () => {
       loading ??= editor.load().then(module => editor.actions(module))
-      // Let the next request retry a module that failed to load, for example after a development edit.
       loading.catch(() => {
         loading = undefined
       })
@@ -158,7 +157,6 @@ async function consoleDocumentsHandler(event: ConsoleRequestEvent, access: Conso
   const actions = await loadConsoleDocumentActions(section)
   const input = await consoleRequestJSON(event, maximumConsoleDocumentRequestBytes)
   const user = await consoleDocumentActionContext(access)
-  // `undefined` does not survive JSON, so a `remove` result is wrapped.
   return { value: await runConsoleDocumentAction(() => actions[action](input, user)) ?? null }
 }
 

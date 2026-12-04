@@ -16,9 +16,6 @@ function isPackageResolutionMiss(error: unknown): boolean {
   return code === "MODULE_NOT_FOUND" || code === "ERR_MODULE_NOT_FOUND" || code === "ERR_PACKAGE_PATH_NOT_EXPORTED"
 }
 
-// A candidate root can be unreadable at runtime. The Vite build bakes in its own root, and a
-// release that runs from another directory as another user may not read that path or its parents.
-// Node then fails while it reads the nearest package.json. Try the next candidate instead.
 function isUnreadableCandidate(error: unknown): boolean {
   const failure = error as NodeJS.ErrnoException | undefined
   if (failure?.code === "EACCES" || failure?.code === "EPERM") return true
@@ -26,9 +23,6 @@ function isUnreadableCandidate(error: unknown): boolean {
     && /permission denied|operation not permitted/i.test(failure.message)
 }
 
-// The CommonJS resolver also searches NODE_PATH, which pnpm bin shims set to the hidden
-// node_modules/.pnpm/node_modules store of packages the app did not install. Keep
-// customized resolvers, but exclude results that only the global search paths provide.
 function isInstalledPackage(name: string, resolveFrom: string, packageJsonPath: string): boolean {
   try {
     findPackageJSON(name, resolveFrom)

@@ -24,7 +24,6 @@ describe("Transcribe attachment portability", () => {
   })
   it("reads a native Blob with a foreign prototype", async () => {
     const blob = new Blob([new Uint8Array([1, 2, 3])])
-    // A Blob from another realm keeps its methods on that realm's prototype.
     Object.setPrototypeOf(blob, Object.create(runInNewContext("Object.prototype"), Object.getOwnPropertyDescriptors(Blob.prototype)))
     expect(blob instanceof Blob).toBe(false)
     await expect(audioBytes({ data: blob, mediaType: "audio/ogg", type: "audio" })).resolves.toEqual(new Uint8Array([1, 2, 3]))

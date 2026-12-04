@@ -1,11 +1,7 @@
-// WorkspaceGuide, WorkspaceSteps, WorkspaceTask, and WorkspaceFileLink in the shell, against sections 2 and 3 of the
-// prototype. Two numbers differ from it on purpose: Maxi asked for a bigger step title (comment 13) and for Back and
-// Next at the bottom of the guide column, not under the text (comment 12).
 import assert from "node:assert/strict"
 
 import { sections, sizes } from "../prototype.mjs"
 
-/** The guide of the prototype (`.guide` in `parts/v4.css`), with the bigger title. */
 const guide = { padTop: 18, padX: 22, kicker: 12, title: 20, prototypeTitle: 17, text: 62 }
 
 /** @param {import("../../workspace-parts.browser.mjs").Harness} harness */

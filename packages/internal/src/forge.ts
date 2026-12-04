@@ -1,10 +1,5 @@
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 
-/**
- * The Server Env names of each Forge, and the HTTP status of a failed Forge request. `@vite-hub/forge` exports them.
- * Channels and Workspaces import them from here, so an app without a Forge does not install or bundle `@vite-hub/forge`.
- */
-
 /** One Server Env value of a Forge. */
 export interface ForgeEnvField {
   /** Host variable names in lookup order. The `VITEHUB_` name comes first, then the `forges` name. */
@@ -91,9 +86,6 @@ export function forgeImportError(error: unknown, feature: string): unknown {
   return internalErrorDiagnostics.INTERNAL_FORGE_NOT_INSTALLED({ cause: error, feature })
 }
 
-// Node: Cannot find package '@vite-hub/forge'. workerd: No such module "@vite-hub/forge". A Vite build without the
-// optional peer: Could not resolve "@vite-hub/forge". A missing dependency of Forge itself names that dependency, so it
-// stays a plain load error.
 function isMissingForge(error: unknown): boolean {
   return error instanceof Error && /(?:cannot find (?:package|module)|no such module|could not resolve) ['"]@vite-hub\/forge['"]/i.test(error.message)
 }

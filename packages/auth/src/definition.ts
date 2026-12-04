@@ -27,7 +27,6 @@ const authRuntimeOptionNames = new Set(["baseURL", "secret", "secrets"])
 const accessRouteKeys = new Set(["authorize", "method", "role", "route"])
 
 function validateAuthDatabase(value: unknown): void {
-  // `authDatabase()` resolves the Database of each request, so a static Definition can hold it.
   if (typeof value === "undefined" || value === "memory" || authDatabaseName(value) !== undefined) return
   throw authErrorDiagnostics.AUTH_C0021({ message: "`defineAuth()` database must be `authDatabase()` from `vite-hub/auth/database` or `\"memory\"`. `true` and `{ name }` do not create storage. Return another Better Auth adapter from the Definition callback." })
 }
@@ -145,14 +144,12 @@ export function validateAuthComponents(value: unknown): void {
   if (typeof prefix !== "undefined" && (typeof prefix !== "string" || !prefix.trim() || prefix !== prefix.trim())) throw authErrorDiagnostics.AUTH_COMPONENTS_INVALID()
 }
 
-/** A path of the app: one `/`, then no `/` or `\`, so it cannot name another site. */
 function isAppPath(value: unknown): value is string {
   return typeof value === "string" && /^\/(?![/\\])/.test(value)
 }
 
 function validateAuthAccessPublic(value: unknown): void {
   if (typeof value === "undefined") return
-  // `Array.from` reads empty slots as `undefined`, which fails like any other value that is not a route.
   if (!Array.isArray(value) || Array.from(value).some(route => typeof route !== "string" || !route.startsWith("/"))) {
     throw authErrorDiagnostics.AUTH_C0064({ message: "`defineAuth()` access.public must be an array of routes that start with `/`." })
   }
@@ -172,8 +169,6 @@ export function defineAuth<const TOptions extends AuthResolvedDefinitionOptions>
   options: AuthDefinitionResolver<TOptions>,
 ): AuthDefinition<AuthDefinitionResolver<TOptions>>
 
-// `runtime` in the constraint makes a Definition that still sets it report `runtime` itself. Without it, TypeScript
-// reports that the object is not a resolver function.
 export function defineAuth<const TOptions extends AuthBetterAuthOptions & Pick<AuthViteHubOptions, "database" | "runtime">>(
   options: AuthDefinitionOptions<TOptions>,
 ): AuthDefinition<AuthDefinitionOptions<TOptions>>
@@ -232,7 +227,6 @@ function defineAuthOptions(
   validateAuthSecondaryStorage(viteHubOptions.secondaryStorage)
   validateAuthAccess(viteHubOptions.access as AuthAccessConfiguration | undefined)
   validateAuthComponents(viteHubOptions.components)
-  // A callback resolves its options later, so ViteHub checks the preset again for each resolution.
   applyAuthPreset(options)
 
   return { options }

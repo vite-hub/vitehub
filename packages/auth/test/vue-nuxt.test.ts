@@ -32,7 +32,6 @@ const mocks = vi.hoisted(() => ({
   signOut: vi.fn(),
   showError: vi.fn(),
   currentRoute: { value: { fullPath: "/", meta: {} } as Route },
-  // Vue Router's `strict`: without it, a trailing slash opens the same page.
   strictRoutes: false,
   pages: new Map<string, object>(),
   params: new Map<string, Record<string, unknown>>(),
@@ -40,14 +39,12 @@ const mocks = vi.hoisted(() => ({
   named: {} as Record<string, Middleware>,
 }))
 
-/** Resolves a path to one page per path, as Vue Router does for static pages. */
 function resolveRoute(target: string) {
   const path = target.replace(/[?#][^]*$/, "")
   const key = mocks.strictRoutes ? path : path.replace(/(.)\/$/, "$1")
   if (!mocks.pages.has(key)) mocks.pages.set(key, { path: key })
   return { matched: [mocks.pages.get(key)!], params: mocks.params.get(key) ?? {} }
 }
-/** The route with the record and params of its `fullPath`, unless the test names them. */
 function withRouteRecord(route: Route): Route {
   const resolved = resolveRoute(route.fullPath)
   route.matched ??= resolved.matched
@@ -60,9 +57,7 @@ vi.mock("nitro", () => ({ serverFetch: mocks.requestFetch }))
 vi.mock("#app", () => ({
   createError: mocks.createError,
   defineNuxtPlugin: (plugin: unknown) => plugin,
-  // Vue Router gives the guard the record that it matched. Tests that don't name one get the record of `fullPath`.
   addRouteMiddleware: (name: string, middleware: Middleware, options?: { global?: boolean }) => {
-    // Vue Router passes the same route object to every guard and then to `currentRoute`.
     const withRecord: Middleware = route => middleware(withRouteRecord(route))
     if (options?.global) mocks.middleware = withRecord
     else mocks.named[name] = withRecord
@@ -78,7 +73,6 @@ vi.mock("#app", () => ({
 
 vi.mock("#vitehub/auth/abilities", () => import("./fixtures/abilities.ts"))
 
-// Better Auth's client, with a session atom that its `refetch()` fills from `getSession()`, as Better Auth does.
 vi.mock("better-auth/vue", () => ({
   createAuthClient: (options: unknown) => {
     mocks.createAuthClient(options)
@@ -105,11 +99,9 @@ vi.mock("better-auth/vue", () => ({
   },
 }))
 
-// The app's `auth.client.ts`, which `hubAuth()` serves as `#vitehub/auth/client`.
 vi.mock("#vitehub/auth/client", () => ({ default: { plugins: [{ id: "admin-client" }] }, extensions: undefined }))
 
 type Plugin = { setup: (app: { isHydrating?: boolean, payload: typeof mocks.payload, runWithContext?: <T>(run: () => T) => T }) => void }
-// Each test gets new modules, so the default client and its session start empty.
 let plugin: Plugin
 let AuthPermission: typeof import("../src/vue.ts").AuthPermission
 let authClient: typeof import("../src/vue.ts").authClient
@@ -170,7 +162,6 @@ const userPage: Route = { path: "/private", fullPath: "/private", meta: { auth: 
 
 const guestPage: Route = { path: "/login", fullPath: "/login", meta: { auth: "guest" } }
 
-/** Sets up the plugin as the browser, with the cookies that page scripts can read. */
 async function setupBrowser(cookie = "", payload: App["payload"] = {}, isHydrating = false): Promise<App> {
   vi.stubGlobal("window", {})
   vi.stubGlobal("document", { cookie })
@@ -179,7 +170,6 @@ async function setupBrowser(cookie = "", payload: App["payload"] = {}, isHydrati
   return app
 }
 
-/** Renders a page on the server with `count` components that call `useUserSession()`. */
 function renderPage(count: number): Promise<string> {
   const User = defineComponent(() => {
     const { user } = useUserSession()
@@ -240,8 +230,6 @@ describe("Nuxt session and page guard", () => {
     mocks.state.value = null
     await plugin.setup({ payload: mocks.payload })
     const ability = useAbility()
-    // Vitest can answer two concurrent first imports of a mocked module with the real one, so load it first. The server
-    // rendered the page signed out, so `useAbility()` does not load Better Auth itself.
     await authClient.getSession()
     mocks.sessionPaths = []
     mocks.getSession.mockResolvedValue({ data: session })
@@ -284,7 +272,6 @@ describe("Nuxt session and page guard", () => {
 
     expect(await renderPage(2)).toBe("<main><span>u</span><span>u</span></main>")
     expect(mocks.requestFetch).toHaveBeenCalledTimes(1)
-    // The payload seeds the browser's composables, without the session token.
     expect(mocks.state.value).toEqual({ session: { id: "s", expiresAt: new Date(session.session.expiresAt) }, user: session.user })
   })
 
@@ -307,7 +294,6 @@ describe("Nuxt session and page guard", () => {
     await plugin.setup(mocks.app)
     const User = defineComponent(async () => {
       const { ready, user, loggedIn } = useUserSession()
-      // Vue runs `onServerPrefetch` only after async setup ends, so the read must settle the session without it.
       if (!ready.value) await new Promise<void>(resolve => watch(ready, value => value && resolve(), { flush: "sync" }))
       const id = user.value?.id
       return () => h("span", `${id}:${loggedIn.value}`)
@@ -378,11 +364,9 @@ describe("Nuxt session and page guard", () => {
     const page = (fullPath: string, auth?: AuthPageMeta): Route => ({ path: fullPath.split("?")[0]!, fullPath, meta: auth === undefined ? {} : { auth } })
 
     expect(Object.keys(mocks.named)).toEqual(["vitehub-auth-user", "vitehub-auth-guest"])
-    // The global guard reads only page meta, so a page of access.pages does not run the guard twice.
     expect(mocks.middleware?.(page("/dashboard"))).toBeUndefined()
     expect(mocks.named["vitehub-auth-user"]?.(page("/dashboard?tab=1"))).toEqual({ path: "/login", query: { redirect: "/dashboard?tab=1" } })
     expect(mocks.named["vitehub-auth-guest"]?.(page("/login"))).toBeUndefined()
-    // definePageMeta({ auth }) wins over access.pages.
     expect(mocks.named["vitehub-auth-user"]?.(page("/dashboard/public", false))).toBeUndefined()
     expect(mocks.named["vitehub-auth-user"]?.(page("/dashboard/guest", "guest"))).toBeUndefined()
     expect(mocks.middleware?.(page("/dashboard/guest", "guest"))).toBeUndefined()
@@ -431,8 +415,6 @@ describe("Nuxt session and page guard", () => {
     mocks.pages.set("/login", login)
     await plugin.setup({ payload: mocks.payload })
 
-    // `'/**': 'user'` also covers the login page. A redirect to it would run the guard again on each request.
-    // Vue Router opens the login page for `/LOGIN` too, unless `sensitive` is set.
     expect(mocks.named["vitehub-auth-user"]?.({ path: "/LOGIN", fullPath: "/LOGIN?redirect=/settings", meta: {}, matched: [login], params: {} })).toBeUndefined()
     expect(mocks.showError).toHaveBeenCalledExactlyOnceWith({ statusCode: 401, statusMessage: "Signed out" })
     expect(mocks.named["vitehub-auth-user"]?.({ path: "/settings", fullPath: "/settings", meta: {}, matched: [{}], params: {} })).toEqual({ path: "/login", query: { redirect: "/settings" } })
@@ -473,7 +455,6 @@ describe("Nuxt session and page guard", () => {
   it("keeps a signed-in user on a guest redirect page whose params Vue Router gives in another form", async () => {
     const welcome = {}
     mocks.pages.set("/welcome/start", welcome)
-    // Resolving the path gives a repeatable param as an array; the named navigation gave a scalar, with the keys in another order.
     mocks.params.set("/welcome/start", { step: ["start"], team: "a" })
     mocks.config = { public: { vitehubAuth: { basePath: "/api/auth", signInPage: "/login", afterSignIn: "/welcome/start" } } }
     await plugin.setup({ payload: mocks.payload })
@@ -481,7 +462,6 @@ describe("Nuxt session and page guard", () => {
 
     expect(mocks.named["vitehub-auth-guest"]?.({ path: "/welcome/start", fullPath: "/welcome/start?tab=details", meta: {}, matched: [welcome], params: { team: "a", step: "start" } })).toBeUndefined()
 
-    // The named navigation gave an empty repeatable param that path resolution leaves out.
     const optional = {}
     mocks.pages.set("/welcome", optional)
     mocks.config = { public: { vitehubAuth: { basePath: "/api/auth", signInPage: "/login", afterSignIn: "/welcome" } } }
@@ -490,8 +470,6 @@ describe("Nuxt session and page guard", () => {
   })
 
   it("redirects a signed-in user to the guest redirect page when the same page has other params", async () => {
-    // `/welcome/:step*` opened by name with `step: "start"`. A static `/welcome/start` page matches that path, and
-    // `/welcome` opens `/welcome/:step*` without `step`.
     const welcome = {}
     mocks.pages.set("/welcome", welcome)
     mocks.pages.set("/welcome/start", {})
@@ -516,7 +494,6 @@ describe("Nuxt session and page guard", () => {
   })
 
   it("uses the client of the composables, with the plugins of auth.client.ts, in the page guard", async () => {
-    // A new page load: no Better Auth client exists yet.
     vi.resetModules()
     const { useAuthClient, useUserSession } = await import("../src/vue.ts")
     const { default: plugin } = await import("../src/runtime/vue-nuxt.ts") as { default: Plugin }
@@ -529,7 +506,6 @@ describe("Nuxt session and page guard", () => {
     await client.getSession()
 
     expect(client).toBe(useAuthClient())
-    // One Better Auth client serves the guard and the page.
     expect(mocks.createAuthClient).toHaveBeenCalledTimes(1)
     expect(mocks.createAuthClient).toHaveBeenCalledWith(expect.objectContaining({ plugins: [{ id: "admin-client" }] }))
     expect(mocks.getSession).toHaveBeenCalledTimes(2)
@@ -537,7 +513,6 @@ describe("Nuxt session and page guard", () => {
 
   it("updates useUserSession() with the answer of a guard read", async () => {
     vi.stubGlobal("window", {})
-    // The server rendered the page signed in. The session then ended, such as by a sign-out in another tab.
     mocks.state.value = session
     await plugin.setup({ payload: mocks.payload })
     const { loggedIn, user } = useUserSession()
@@ -552,7 +527,6 @@ describe("Nuxt session and page guard", () => {
 })
 
 describe("signOut() in Nuxt", () => {
-  /** A signed-in browser that opened `route`, as the router and the page guard see it. */
   async function openInBrowser(route: Route) {
     vi.stubGlobal("window", {})
     mocks.state.value = session
@@ -569,7 +543,6 @@ describe("signOut() in Nuxt", () => {
 
     expect(mocks.signOut).toHaveBeenCalledOnce()
     expect(mocks.navigateTo).toHaveBeenCalledExactlyOnceWith({ path: "/login", query: { redirect: "/private" } })
-    // A component that starts on the next page starts signed out.
     expect(mocks.state.value).toBeNull()
   })
 
@@ -585,7 +558,6 @@ describe("signOut() in Nuxt", () => {
     const route: Route = { path: "/dashboard", fullPath: "/dashboard?tab=settings", meta: {} }
     await openInBrowser(route)
     await mocks.named["vitehub-auth-user"]?.(route)
-    // Another middleware aborts navigation to a guest page, leaving the dashboard on screen.
     await mocks.named["vitehub-auth-guest"]?.({ path: "/login", fullPath: "/login", meta: {} })
     mocks.navigateTo.mockClear()
 
@@ -608,7 +580,6 @@ describe("signOut() in Nuxt", () => {
 
   it("follows the page on screen when another middleware stopped a navigation", async () => {
     await openInBrowser(userPage)
-    // The page guard allowed `/admin`, then another middleware stopped the navigation.
     await mocks.middleware?.({ path: "/admin", fullPath: "/admin", meta: { auth: "user" } })
     await mocks.middleware?.({ path: "/blog", fullPath: "/blog", meta: {} })
     mocks.navigateTo.mockClear()
@@ -715,7 +686,6 @@ describe("the page guard with access.signIn and access.afterSignIn of server/aut
   })
 })
 
-/** The Nuxt plugin and the Vue entry in new modules, so the default client has not loaded Better Auth yet. */
 async function loadFreshModules() {
   vi.resetModules()
   const [{ default: freshPlugin }, vue] = await Promise.all([import("../src/runtime/vue-nuxt.ts") as Promise<{ default: typeof plugin }>, import("../src/vue.ts")])
@@ -732,11 +702,9 @@ describe("Nuxt default client", () => {
     await fresh.plugin.setup({ payload: mocks.payload })
 
     fresh.vue.useUserSession()
-    // The server rendered the page signed out, so the composables wait. The page guard's read loads the client.
     expect(await mocks.middleware?.(userPage)).toBeUndefined()
     expect(mocks.useSession).toHaveBeenCalledOnce()
 
-    // One Better Auth client serves the composables and the page guard.
     expect(mocks.createAuthClient.mock.calls).toEqual([[{ basePath: "/app/auth", plugins: [{ id: "admin-client" }] }]])
   })
 
@@ -758,10 +726,8 @@ describe("Nuxt default client", () => {
     mocks.requestFetch.mockImplementation(answer(session))
     const fresh = await loadFreshModules()
     await fresh.plugin.setup({ payload: mocks.payload })
-    // The page guard reads the session the first time that it needs it.
     expect(await mocks.middleware?.(userPage)).toBeUndefined()
 
-    // Nitro compiles its routes below the base path of the build. With `/preview/`, the read would render a page.
     expect(sentPaths()).toEqual(["/app/auth/get-session"])
   })
 })
@@ -854,13 +820,11 @@ describe("navigation session ownership", () => {
     const from = { ...userPage }
     const late = mocks.middleware?.(from)
 
-    // The visitor signs in and opens another user page before the first read answers.
     expect(await mocks.middleware?.({ path: "/account", fullPath: "/account", meta: { auth: "user" } })).toBeUndefined()
     answer({ data: null })
 
     expect(await late).toBeUndefined()
     expect(mocks.navigateTo).not.toHaveBeenCalled()
-    // A login page opened from the old navigation reads the session and sends the visitor away.
     expect(await mocks.middleware?.({ ...guestPage, redirectedFrom: from })).toBe("/")
     expect(mocks.getSession).toHaveBeenCalledTimes(3)
   })
@@ -879,7 +843,6 @@ describe("navigation session ownership", () => {
   })
 
   it("sees a sign-in when page scripts cannot read the session cookies", async () => {
-    // With `advanced.cookies.session_token.attributes.path: "/api/auth"`, `document.cookie` on pages stays empty.
     mocks.state.value = null
     mocks.getSession.mockResolvedValue({ data: null })
     const app = await setupBrowser("", {}, true)
@@ -958,7 +921,6 @@ describe("navigation session ownership", () => {
   it("redirects a named navigation whose path would resolve to the public sign-in page", async () => {
     mocks.getSession.mockResolvedValue({ data: null })
     await setupBrowser()
-    // Opened by name as `/:slug` with `slug: "LOGIN"`; resolving `/LOGIN` by path picks the public `/login` record.
     mocks.pages.set("/LOGIN", resolveRoute("/login").matched[0]!)
     const slugPage = { path: "/:slug" }
 
@@ -969,7 +931,6 @@ describe("navigation session ownership", () => {
   it("keeps a signed-in visitor on a guest page whose params Vue Router gives in another form", async () => {
     mocks.state.value = session
     await setupBrowser("vitehub_session=1")
-    // Resolving the path gives a repeatable param as an array, or leaves out an empty one; a named navigation gives a scalar, keys in another order, or `[]`.
     mocks.params.set("/welcome/start", { step: ["start"], team: "a" })
     const welcome = resolveRoute("/welcome/start").matched[0]!
 
@@ -982,11 +943,9 @@ describe("navigation session ownership", () => {
   it("redirects a signed-in visitor from a guest page whose path also opens another page", async () => {
     mocks.state.value = session
     await setupBrowser("vitehub_session=1")
-    // `/welcome/:step*` opened by name with `step: "start"`, while the path `/welcome/start` opens a static page.
     const steps = resolveRoute("/welcome").matched[0]!
 
     expect(await mocks.middleware?.({ path: "/welcome/start", fullPath: "/welcome/start", matched: [steps], params: { step: "start" }, meta: { auth: { only: "guest", redirectTo: "/welcome" } } })).toBe("/welcome")
-    // `/docs/a//b` keeps its empty segment, so it is not `/docs/a/b`.
     mocks.params.set("/docs/a/b", { slug: ["a", "b"] })
     const docs = resolveRoute("/docs/a/b").matched[0]!
     expect(await mocks.middleware?.({ path: "/docs/a//b", fullPath: "/docs/a//b", matched: [docs], params: { slug: ["a", "", "b"] }, meta: { auth: { only: "guest", redirectTo: "/docs/a/b" } } })).toBe("/docs/a/b")

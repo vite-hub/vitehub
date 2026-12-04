@@ -96,7 +96,6 @@ export function viteHubSeoPlugin(options: SeoOptions, publicUrl: string | undefi
       async setup(nitro) {
         nitroPages = nitroSitemapPages(nitro.options)
         await writePages()
-        // A prerendered file has no request to take the origin from.
         const routes: unknown = nitro.options.prerender?.routes
         const prerendered = Array.isArray(routes) ? routes.find(route => route === "/sitemap.xml" || route === "/robots.txt") : undefined
         if (!nitro.options.dev && !publicUrl && typeof prerendered === "string") throw viteHubErrorDiagnostics.SEO_PUBLIC_URL_MISSING({ route: prerendered })
@@ -111,7 +110,6 @@ export function viteHubSeoPlugin(options: SeoOptions, publicUrl: string | undefi
       const viteConfig = config as typeof config & { [VITEHUB_PROJECT_ROOT]?: string, [VITEHUB_SERVER_DIRS]?: string[], [VITEHUB_APP_BASE_URL]?: string, nitro?: Record<string, unknown> }
       const root = resolve(config.root ?? process.cwd())
       projectRoot = typeof viteConfig[VITEHUB_PROJECT_ROOT] === "string" ? resolve(viteConfig[VITEHUB_PROJECT_ROOT]) : resolveViteHubProjectRoot(root)
-      // `publicUrl` applies to builds. Without it, each request gives the origin, as in `vite dev`.
       const site = env.command === "build" ? publicUrl ?? null : null
       const configuredBase = viteConfig[VITEHUB_APP_BASE_URL] ?? config.base
       const base = configuredBase?.startsWith("/") && !configuredBase.startsWith("//") ? configuredBase : "/"
@@ -134,7 +132,6 @@ export function viteHubSeoPlugin(options: SeoOptions, publicUrl: string | undefi
         ].join("\n"))
         kit.addHandler({ handler: resolve(projectRoot, sitemapModule), method: "get", route: "/sitemap.xml" })
       }
-      // Below a base path, the app does not own the robots.txt of its host.
       const publicDir = config.publicDir === false ? false : resolve(root, config.publicDir ?? "public")
       if (options.robots !== false && base === "/" && !hasOwnRobots(root, publicDir, serverDirs)) {
         await writeFileIfChanged(resolve(projectRoot, robotsModule), [

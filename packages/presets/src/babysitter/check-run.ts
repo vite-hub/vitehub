@@ -18,8 +18,6 @@ export function babysitterCheckRunBody(activity: StatusDelivery["activity"]): Re
   const summary = activity.summary.trim();
   const firstLine = summary.split("\n", 1)[0]!.trim();
   const titled = (label: string) => firstLine ? `${label}: ${firstLine}`.slice(0, 200) : label;
-  // A waiting PR is parked on a durable wake condition, sometimes for days. A spinning check would
-  // claim that the Babysitter is still working, so a wait ends the run as neutral and says why.
   const state = {
     queued: { status: "queued", title: titled("Queued") },
     running: { status: "in_progress", title: titled("Running") },
@@ -57,7 +55,6 @@ export function createBabysitterCheckRuns(options: {
   error?: (name: string, error: unknown, properties: Record<string, unknown>) => void;
 }): BabysitterCheckRuns {
   const forbidden = new Set<string>();
-  // The run of each recent head, so an update skips the lookup. A restart finds it by name and head.
   const known = new Map<string, { id: number; completed: boolean }>();
 
   async function find(provider: CheckRunRequester, repository: string, head: string, signal: AbortSignal) {
@@ -78,8 +75,6 @@ export function createBabysitterCheckRuns(options: {
       try {
         const provider = await options.forge(pending.repository, signal);
         const current = known.get(key) ?? await find(provider, pending.repository, pending.head, signal);
-        // New work after a completed run starts a new run rather than reopening it.
-        // The checks box shows the latest run of each name.
         const response = current && (!current.completed || completed)
           ? await provider.request<unknown>("PATCH", `/repos/${pending.repository}/check-runs/${current.id}`, { body, signal })
           : await provider.request<unknown>("POST", `/repos/${pending.repository}/check-runs`, { body: { name: babysitterCheckName, head_sha: pending.head, ...body }, signal });
@@ -89,7 +84,6 @@ export function createBabysitterCheckRuns(options: {
         if (known.size > 1_000) known.delete(known.keys().next().value!);
       } catch (error) {
         known.delete(key);
-        // GitHub also answers 403 to a secondary rate limit, which is retried like any other failure.
         if (forgeErrorStatus(error) !== 403 || error instanceof RateLimitedError || /rate limit/i.test(error instanceof Error ? error.message : "")) throw error;
         forbidden.add(repository);
         options.error?.("babysitter.status.check_run.forbidden", error, { repository: pending.repository, permission: "checks: write" });

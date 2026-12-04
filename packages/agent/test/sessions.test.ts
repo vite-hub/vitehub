@@ -7,7 +7,6 @@ import { agentSessionInvocation, importAgentSession, isProviderRuntimeEventLog, 
 
 const jsonl = (...lines: unknown[]) => `${lines.map(line => JSON.stringify(line)).join("\n")}\n`
 
-// The line shapes Codex 0.5x writes to $CODEX_HOME/sessions/**/rollout-*.jsonl.
 const codex = jsonl(
   { timestamp: "2026-11-01T10:00:00.000Z", type: "session_meta", payload: { id: "codex-1", cwd: "/work/app", cli_version: "0.58.0" } },
   { timestamp: "2026-11-01T10:00:00.100Z", type: "turn_context", payload: { model: "gpt-5.5-codex", effort: "high" } },
@@ -27,7 +26,6 @@ const codex = jsonl(
   { timestamp: "2026-11-01T10:00:12.000Z", type: "event_msg", payload: { type: "task_complete", last_agent_message: "Added /health." } },
 )
 
-// The line shapes Claude Code 2.x writes to $CLAUDE_CONFIG_DIR/projects/<project>/<session>.jsonl.
 const base = { sessionId: "claude-1", cwd: "/work/app", version: "2.1.0" }
 const claude = jsonl(
   { ...base, type: "summary", summary: "Health route" },
@@ -42,7 +40,7 @@ const claude = jsonl(
   { ...base, type: "assistant", timestamp: "2026-11-01T10:00:05.000Z", message: { id: "msg-3", model: "claude-opus-5-5", content: [{ type: "tool_use", id: "tu-edit", name: "Edit", input: { file_path: "/work/app/server/api/index.ts", old_string: "old", new_string: "new" } }], usage: { input_tokens: 5, output_tokens: 20 } } },
   { ...base, type: "user", timestamp: "2026-11-01T10:00:06.000Z", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-edit", content: "Edited." }] }, toolUseResult: { filePath: "/work/app/server/api/index.ts", structuredPatch: [{ oldStart: 3, oldLines: 1, newStart: 3, newLines: 1, lines: ["-old", "+new"] }] } },
   { ...base, type: "assistant", timestamp: "2026-11-01T10:00:07.000Z", message: { id: "msg-4", model: "claude-opus-5-5", content: [{ type: "text", text: "Writing it now." }, { type: "text", text: "Added /health." }], usage: { input_tokens: 5, output_tokens: 10 } } },
-  "{\"type\":\"assistant\",\"partial", // A file that is still being written can end in a partial line.
+  "{\"type\":\"assistant\",\"partial",
 )
 
 describe("readCodexSession", () => {

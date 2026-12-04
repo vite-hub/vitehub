@@ -26,7 +26,6 @@ import type { AgentChannelWebhookRouteHandler } from "./server/routes.ts"
 import type { AgentChannelWebhookRouteOptions } from "./server/route-runtime.ts"
 import type { AgentChannelDeliveryInspection, AgentChannelDeliveryStatus } from "./types.ts"
 
-/** The HTTP status that the CLI, the Console, and Agents report for each code of a failed Channels operation. */
 const channelsOperationStatus: Readonly<Record<string, number>> = {
   AGENT_CHANNELS_ADAPTER_MISSING: 500,
   AGENT_CHANNELS_AGENT_REQUIRED: 400,
@@ -41,7 +40,6 @@ const channelsOperationStatus: Readonly<Record<string, number>> = {
   AGENT_CHANNELS_THREAD_UNKNOWN: 404,
 }
 
-/** A Channels code with the HTTP status that the operation boundary reads. */
 function channelsFailure<T extends Error & { code: string }>(error: T): T & { status: number } {
   return Object.assign(error, { status: channelsOperationStatus[error.code] ?? 500 })
 }
@@ -129,23 +127,17 @@ function requestOf(context: OperationContext): Request {
   return context.request ?? new Request("http://vitehub.local/_vitehub/channels")
 }
 
-/** The failure of a read as a coded operation failure. */
 function failureOf(error: unknown): Error {
   if (isRuntimeDiagnostic(error) && Object.hasOwn(channelsOperationStatus, error.code)) return channelsFailure(error)
   return channelsFailure(agentDiagnostics.AGENT_CHANNELS_PROVIDER_FAILED({ detail: error instanceof Error ? error.message : String(error), cause: error }))
 }
 
-/** The ids that tell whether the caller is a person of a thread: the user, the Actor, and the Auth user of the Actor. */
 function callerIds(context: OperationContext): string[] {
   const meta: unknown = context.actor?.meta
   const authUserId = meta !== null && typeof meta === "object" ? Reflect.get(meta, "authUserId") : undefined
   return [context.user?.id, context.actor?.id, authUserId].filter((value): value is string => typeof value === "string" && value !== "")
 }
 
-/**
- * What the caller may read. A person on the Console, CLI, or MCP has the section. An Agent has only what
- * `operations({ conversations })` gave it: nothing when it is unset, the threads it takes part in with `participant`.
- */
 function conversationAccess(context: OperationContext): "all" | "participant" {
   if (context.surface !== "agent") return "all"
   if (!context.conversations) {
@@ -166,7 +158,6 @@ async function readConversation(context: OperationContext, input: { agent: strin
   const mode = conversationAccess(context)
   let conversation: AgentChannelConversation
   try {
-    // An Agent never gets media, whatever the caller asked for.
     const attachmentBytes = context.surface === "agent" ? 0 : input.attachmentBytes ?? 0
     conversation = await handler.conversation(requestOf(context), { attachmentBytes, channel: input.channel, threadId: input.thread }, installed.options(input.agent, context.env))
   }
@@ -188,8 +179,6 @@ export interface ChannelRetentionView {
   warning?: string
 }
 
-// A simulated Channel has no provider history to lose: its chat page keeps the messages in browser memory, and a
-// reload starts a new thread. So it gets no warning about the provider window.
 function retentionOf(retention: AgentChannelRetention, simulated: boolean): ChannelRetentionView {
   return {
     durable: retention.durable,
@@ -219,9 +208,7 @@ interface ChannelListEntry extends ChannelTarget {
   deliveries: boolean
   provider: string
   retention?: ChannelRetentionView
-  /** True when the Channel runs on the simulated chat of `agent.channels.simulate`. */
   simulated: boolean
-  /** The path of the chat page of a simulated Channel. */
   simulator?: string
 }
 
@@ -302,7 +289,6 @@ const channelsThreads = defineOperation({
     catch (error) {
       throw failureOf(error)
     }
-    // Retained transcript/provider authors can participate without starting their own Invocation.
     const ids = callerIds(context)
     const visible = []
     for (const thread of threads) {
@@ -348,7 +334,6 @@ const channelsStatus = defineOperation({
   kind: "read",
   name: "channels.status",
   run: async (input, context) => {
-    // Errors name message IDs of the mailbox, so an Agent needs access to every conversation.
     if (context.surface === "agent" && context.conversations !== "all") {
       throw channelsFailure(agentDiagnostics.AGENT_CHANNELS_FORBIDDEN({ problem: "status" }))
     }
@@ -422,7 +407,6 @@ const channelsDeliveries = defineOperation({
   kind: "read",
   name: "channels.deliveries",
   run: async (input, context) => {
-    // Deliveries name the messages and errors of every thread, so an Agent needs access to every conversation.
     if (context.surface === "agent" && context.conversations !== "all") {
       throw channelsFailure(agentDiagnostics.AGENT_CHANNELS_FORBIDDEN({ problem: "deliveries" }))
     }

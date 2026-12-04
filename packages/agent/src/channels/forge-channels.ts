@@ -114,7 +114,6 @@ export function github<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeC
     webhooks: githubWebhookDefaults(options.webhooks, appOptions),
   })
   if (appOptions) {
-    // The Agent's git transport, pull request checkout, Driver, and forge() Capability use the App token.
     const access: ForgeAccess = async (context, scope) => {
       if (Object.hasOwn(scope, "baseUrl") && !sameGitHubHost(scope.baseUrl, app?.apiBaseUrl)) return undefined
       // SAFETY: the Agent passes the callback context of its own runtime configuration.

@@ -3,7 +3,6 @@ import * as v from "valibot"
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics.ts"
 import { consoleHttpError } from "./http-error.ts"
 
-/* Readers for retained Workspace history, shared by the session Workspace and the Workspaces section. */
 const sourceLabelSchema = v.pipe(v.string(), v.minLength(1), v.check(value => !/\p{Cc}/u.test(value)))
 export const maxFileBytes: number = 512 * 1024
 
@@ -225,7 +224,6 @@ export async function readWorkspaceRevision(
   const view = await history.open(options.revision)
   const revision = revisionValue(view.revision, options.ref)
   if (options.path !== null) return await readHistoricalFile(view, options.path, revision.id)
-  // A revision can belong to several refs. Keep the caller's selected ref when it is known.
   const ref = options.ref ?? revision.ref
   const metadata = options.history?.ref === ref ? options.history : await historyMetadata(history, ref, options.cursor, true)
   const entries = await view.list("", { recursive: true })

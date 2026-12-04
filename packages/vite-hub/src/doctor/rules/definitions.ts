@@ -9,7 +9,6 @@ import type { DefinitionKind } from "../inventory.ts"
 
 type NamedCall = { modules: readonly string[], names: readonly string[], kind: DefinitionKind, label: string }
 
-/** Runtime Helpers that take a Definition name as their first argument. */
 const namedCalls: readonly NamedCall[] = [
   { modules: ["queue"], names: ["sendQueue", "deferQueue", "useQueue"], kind: "queue", label: "Queue" },
   { modules: ["workflow"], names: ["startWorkflow", "deferWorkflow", "getWorkflowRun", "cancelWorkflow"], kind: "workflow", label: "Workflow" },
@@ -42,8 +41,6 @@ export const knownDefinitionNames: DoctorRule = createRule({
   create(ctx) {
     const r = resolver(ctx)
     const { definitions } = viteHubInventory(ctx)
-    // Discovery cannot see a Workflow that this file registers: an Agent with `runtime: agentWorkflow("name")`,
-    // or `createWorkflow("name", handler)` and `createWorkflow({ name, handler })`.
     const localWorkflows = new Set<string>()
     walkScript(ctx.file.scriptAst, (node) => {
       if (!isNodeType(node, "CallExpression")) return
@@ -59,7 +56,6 @@ export const knownDefinitionNames: DoctorRule = createRule({
         const entry = namedCall(reference)
         if (!reference || !entry) return
         const discovered = definitions[entry.kind]
-        // Plugins can contribute Definitions that Doctor cannot see, so a kind without files is not checked.
         if (!discovered?.length) return
         const known = [...discovered.map(definition => definition.name), ...entry.kind === "workflow" ? localWorkflows : []]
         const argument = callArguments(node)[0]
@@ -76,7 +72,6 @@ export const knownDefinitionNames: DoctorRule = createRule({
   },
 })
 
-/** Kinds whose runtime loads the default export of each discovered file. */
 const defaultExportKinds = new Set<DefinitionKind>(["agent", "browser", "connection", "queue", "realtime", "sandboxTask", "schedule", "workflow"])
 
 export const definitionDefaultExport: DoctorRule = createRule({
@@ -122,7 +117,6 @@ const definitionFactories: readonly Factory[] = [
   { module: "sandbox/task", name: "defineSandboxTask", kind: "sandboxTask" },
 ]
 
-/** An Agent can extend another Agent from any file, so only files meant as Agent Definitions are checked. */
 const agentDefinitionPath = /(?:^|\/)agents\/|\.agent\.[cm]?[jt]s$/
 
 export const definitionLocation: DoctorRule = createRule({
@@ -147,7 +141,6 @@ export const definitionLocation: DoctorRule = createRule({
         if (!factory) return
         const files = definitions[factory.kind]
         if (!files || files.some(definition => definition.file === ctx.file.relativePath)) return
-        // A discovered file can re-export this module: `export { default } from "../utils/email-queue"`.
         const module = ctx.file.relativePath.replace(/\.(?:c|m)?[jt]sx?$/, "")
         if (files.some(definition => definition.imports?.some(target => target === module || target === module.replace(/\/index$/, "")))) return
         if (factory.kind === "agent" && !agentDefinitionPath.test(ctx.file.relativePath)) return
@@ -225,7 +218,6 @@ export const noModuleScopeDispatch: DoctorRule = createRule({
   },
 })
 
-/** A non-tuple result of a call, or `undefined` when the call is not one of these APIs. */
 function nonTupleResult(r: Resolver, call: unknown): { why: string, fix: string } | undefined {
   const reference = r.callee(call)
   if (!reference) return
@@ -277,7 +269,6 @@ export const noDestructureNonTuples: DoctorRule = createRule({
   },
 })
 
-/** The step property that the Workflow runtime derives from a step file name. */
 function stepPropertyName(file: string): string {
   const base = (file.split("/").pop() ?? file).replace(/\.(?:c|m)?[jt]s$/i, "").replace(/^\d+[.-]?/, "")
   return base.replace(/[-_.]+([a-z0-9])/gi, (_, char: string) => char.toUpperCase())
@@ -285,15 +276,9 @@ function stepPropertyName(file: string): string {
 
 const sourceFile = /\.(?:c|m)?[jt]sx?$/
 
-/**
- * The handler of a folder Workflow index: the `handler` of the object passed to `defineWorkflow({ handler })`, or the
- * default-exported function. A handler gets one object: `context` names the whole parameter (`ctx.steps`), and
- * `steps` names its destructured `steps` property.
- */
 function workflowHandler(ctx: RuleContext, r: Resolver): { fn: AstNode, context?: string, steps?: string } | undefined {
   const value = unwrap(defaultExport(ctx)?.value)
   let fn = isNodeType(value, "CallExpression") ? unwrap(objectValue(callArguments(value)[0], "handler")) : value
-  // `defineWorkflow({ handler: onboard })` names a function declared in this file.
   if (isIdentifier(fn)) {
     const declaration = r.binding(fn)?.declaration
     fn = isNodeType(declaration, "VariableDeclarator") ? unwrap(declaration.init) : declaration
@@ -304,7 +289,6 @@ function workflowHandler(ctx: RuleContext, r: Resolver): { fn: AstNode, context?
   if (isIdentifier(param)) return { fn, context: param.name }
   const properties = isNodeType(param, "ObjectPattern") && Array.isArray(param.properties) ? param.properties.filter(isNode) : []
   const property = properties.find(entry => propertyName(entry) === "steps")
-  // `({ payload, ...context })` keeps `steps` in the rest object: `context.steps`.
   const rest = property ? undefined : unwrap(properties.find(entry => isNodeType(entry, "RestElement"))?.argument)
   if (isIdentifier(rest)) return { fn, context: rest.name }
   let target = unwrap(property?.value)
@@ -324,7 +308,6 @@ export const workflowStepNames: DoctorRule = createRule({
     const workflows = viteHubInventory(ctx).definitions.workflow ?? []
     const path = ctx.file.relativePath
     const workflow = workflows.find(definition => definition.file === path && definition.steps?.length)
-    // A folder Workflow without `index.ts` has no index file to report on, so each step file reports its own name.
     const indexless = workflow ? undefined : workflows.find(definition => definition.steps?.includes(path) && !sourceFile.test(definition.file))
     const steps = (workflow ?? indexless)?.steps
     if (!steps) return
@@ -365,7 +348,6 @@ export const workflowStepNames: DoctorRule = createRule({
         if (node.computed === true || !isIdentifier(node.property)) return
         const objectPath = memberPath(node.object)
         if (!objectPath || objectPath.length > 2) return
-        // Steps come from the Workflow handler's argument, as `{ steps }` or `ctx.steps`. Other `steps` are other data.
         const root = chainRoot(node.object)
         const binding = r.binding(root)
         if (!root || !binding || !handler || binding !== r.scopes.lookup(handler.fn, root.name)) return
@@ -397,7 +379,6 @@ function cronProblems(cron: string): string[] {
   fields.forEach((field, index) => {
     const spec = cronFields[index]
     if (!spec) return
-    // Names such as `MON` work in the process runtime, and provider builds reject them with `SCHEDULE_R0003`.
     if (!/^[*,/\-0-9]+$/.test(field)) return
     for (const part of field.split(",")) {
       const [range, step] = part.split("/")

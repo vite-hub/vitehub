@@ -29,7 +29,6 @@ it("reports an undeclared trigger task with a code and a fix", () => {
     message: "[vitehub] Task \"fix\" is not declared by trigger \"github.review\".",
     fix: expect.stringContaining("`tasks`"),
   })
-  // A trigger error keeps the input-error status that the TypeError had.
   expect(isAgentTypeDiagnostic(error)).toBe(true)
 })
 

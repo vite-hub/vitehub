@@ -24,7 +24,6 @@ function stream() {
   }
 }
 
-// The deployed host takes only signed calls, as `console: true` does. The CLI signs with its private key.
 const signer = await signedConsoleAccess("CI")
 const privateKey = { [`VITEHUB_CONSOLE_PRIVATE_KEY_${signer.key.name}`]: signer.key.privateKey }
 afterAll(() => {
@@ -81,7 +80,6 @@ describe("vitehub agent invocations against the Console RPC handler", () => {
     expect(otherAgent.exitCode).toBe(0)
     expect(JSON.parse(otherAgent.stdout).invocations).toEqual([])
 
-    // Running status is persisted before the asynchronous trace journal writes.
     await vi.waitFor(async () => expect((await fixture.invocations.get(value.id))?.observations)
       .toEqual(expect.arrayContaining([expect.objectContaining({ name: "agent.invocation.start" })])))
     const show = await cli(["get", value.id], fixture.host)

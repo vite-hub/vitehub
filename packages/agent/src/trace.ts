@@ -65,7 +65,6 @@ export function hasAgentTraceLog(context: { runtime: ResolvedAgentRuntimeContext
   return Boolean(context.runtime.traceLog)
 }
 
-/** Attachment callbacks and bytes belong to transport/storage, not trace snapshots. */
 function traceMessages(messages: Message[]): Message[] {
   return messages.map(message => ({
     ...message,
@@ -84,7 +83,6 @@ function traceMessages(messages: Message[]): Message[] {
   }))
 }
 
-/** The message that started the run: the one with the run's message ID, else the last user message. */
 function triggerMessage(context: AgentTraceContext): Message | undefined {
   const messages = context.input.messages
   if (!messages?.length) return
@@ -110,7 +108,6 @@ function invocationAttributes(
     "channel.delivery.source.id": context.runtime.channelDelivery?.sourceId,
     "input.replay.version": 5,
     "input.hasInvoker": replayProvenance.hasInvoker,
-    // A resolver-derived invoker without a selected profile cannot be reconstructed by a rerun.
     "input.hasResolvedInvoker": (hasResolvedAgentInvokerInput(context.input) || hasResolverDerivedAgentInvoker(context.context))
       && !hasReplayableAgentInvokerProfile(context.context),
     "input.hasContext": replayProvenance.hasContext,
@@ -636,7 +633,6 @@ function createStreamTraceTiming<TRuntimeConfig extends AgentRuntimeConfig>(cont
         await traceAgentStreamEvent(context, event)
       }
       finally {
-        // Callers await tracing before observing the next provider event.
         tracingMs += Math.max(0, Date.now() - startedAt)
       }
     },

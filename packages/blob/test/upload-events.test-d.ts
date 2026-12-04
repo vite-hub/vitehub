@@ -5,7 +5,6 @@ import type { Result } from "@vite-hub/runtime"
 
 import type { BlobDirectUploadStep, BlobErrorCode, BlobMultipartEvent, BlobObject, BlobStorage, BlobUploadEvent, BlobUploadOptions } from "../src/types.ts"
 
-// The `RequestEvent` of `nuxt/server` (Nuxt 5), copied from `nuxt/schema`. It has no `~standard`.
 interface NuxtServerRequestEvent {
   readonly req: Request
   url: URL

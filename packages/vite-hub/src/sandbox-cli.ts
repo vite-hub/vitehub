@@ -101,7 +101,6 @@ async function serve(args: string[], context: ViteHubCliContext): Promise<number
   const running = new Promise<number>((resolve) => {
     let closing = false;
     const close = () => {
-      // A second signal ends the drain. The server returns the close that is already running.
       if (closing) {
         void server.close();
         return;
@@ -126,8 +125,6 @@ async function serve(args: string[], context: ViteHubCliContext): Promise<number
     };
     for (const signal of signals) process.on(signal, close);
   });
-  // Install shutdown handlers before announcing readiness so callers can safely
-  // terminate as soon as they observe the listening event.
   context.stdout.write(`${JSON.stringify({ event: "sandbox.listening", port: server.port })}\n`);
   return await running;
 }
@@ -163,17 +160,13 @@ async function check(args: string[], context: ViteHubCliContext): Promise<number
     import("@vite-hub/agent/server"),
     import("@vite-hub/sandbox/ssh"),
   ]);
-  // Read the key from the supplied environment only, so an ambient key cannot select an account.
   const gateway = env.CLIPROXY_URL?.trim()
     ? cliproxy({ url: env.CLIPROXY_URL, apiKey: env.CLIPROXY_API_KEY ?? "" })
     : undefined;
   const hostKeyFile = option(values, "host-key-file", env, "SSH_HOST_PUBLIC_KEY");
   const knownHostsFile = option(values, "known-hosts-file", env);
   const ssh = sshLaunch({
-    // Keep application filesystem paths and PATH out of the runner environment.
-    // Gateway variables are required provider environment, which the runner forwards.
     forwardEnvironment: ["CODEX_AUTH_JSON"],
-    // The check reports the runner as it is now, so a refused connection fails at once.
     connectRetryMs: 0,
     host: option(values, "host", env, "CRABBOX_STATIC_HOST") ?? "127.0.0.1",
     identityFile: required(values, "identity-file", env, "CRABBOX_SSH_KEY"),
@@ -182,8 +175,6 @@ async function check(args: string[], context: ViteHubCliContext): Promise<number
     ...(hostKeyFile ? { hostKeyFile } : {}),
     ...(knownHostsFile ? { knownHostsFile } : {}),
   });
-  // When the check disconnects, the runner sends SIGTERM to the whole process group. The signal can arrive
-  // while the EXIT trap runs, so the trap ignores it and rm can still remove the credentials.
   const remoteProbe = String.raw`
 umask 077
 temporary_root=$TMPDIR
@@ -201,7 +192,6 @@ if [ -n "$CODEX_AUTH_JSON" ]; then
 fi
 "$@"
 `;
-  // Inspection paths and executable resolution belong to the runner, not the application.
   const launch = (launchContext: Parameters<typeof ssh>[0]) => {
     const definition = ssh({ ...launchContext, command: "/bin/sh", cwd: "." });
     return {
@@ -232,8 +222,6 @@ fi
   context.stdout.write(
     `${JSON.stringify({ event: "sandbox.check", driver, readiness, installed, authenticated, reason })}\n`,
   );
-  // A completed account probe proves that the transport and provider protocol work. Quota and sign-in state are reported, not failed.
-  // A gateway has no provider account, so authentication stays unknown. The probe must still finish without a provider error.
   return installed === true && (authenticated !== undefined || (gateway !== undefined && readiness !== "unavailable")) ? 0 : 1;
 }
 

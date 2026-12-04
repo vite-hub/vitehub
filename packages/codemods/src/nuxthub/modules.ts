@@ -27,7 +27,6 @@ const hookMessages = new Map<string, string>(Object.entries({
 const scripts = "{ts,mts,js,mjs,cjs}"
 const ignored = ["**/node_modules/**", "**/.nuxt/**", "**/.output/**", "**/dist/**"]
 
-/** Finds NuxtHub database hooks in the app config, local modules, and local layers. */
 async function findHooks(cwd: string, config: NuxtConfigFile, postgres: boolean): Promise<FollowUp[]> {
   const patterns = (await localLayerDirectories(cwd, config)).flatMap((directory) => {
     const base = directory === "." ? "" : `${directory}/`
@@ -60,7 +59,6 @@ async function findHooks(cwd: string, config: NuxtConfigFile, postgres: boolean)
   return followUps
 }
 
-/** Installed dependencies that peer on, or depend on, `@nuxthub/core`. */
 async function findNuxtHubDependents(cwd: string, dependencyRoot: string): Promise<FollowUp[]> {
   const packageFile = join(cwd, "package.json")
   if (!existsSync(packageFile)) return []
@@ -91,7 +89,6 @@ async function findNuxtHubDependents(cwd: string, dependencyRoot: string): Promi
   return followUps
 }
 
-/** `studio.media.external` uploads media only through NuxtHub Blob. */
 function findStudioExternalMedia(config: NuxtConfigFile): FollowUp[] {
   const option = (object: ObjectExpression | undefined, name: string) => {
     const property = object && findProperty(object, name)

@@ -1,5 +1,3 @@
-// A `@nuxt/image` provider for the served Blob route. It does not import `@nuxt/image`: Nuxt Image calls the default
-// export to get a provider object, so the contract is plain data. Browser safe, because Nuxt Image runs it on both sides.
 import { defaultImageSizes, imageVariantUrl, snapImageSize } from "./media/variant.ts"
 import { DEFAULT_BLOB_SERVE_ROUTE } from "./served.ts"
 
@@ -27,7 +25,6 @@ export interface BlobImageProvider {
   getImage: (src: string, options: BlobImageProviderOptions & { modifiers?: BlobImageModifiers }) => { url: string }
 }
 
-// Nuxt Image fit names. `contain` letterboxes there; the served route has no padding, so it scales to fit instead.
 const fits = new Map<string, BlobImageFit>([["contain", "inside"], ["cover", "cover"], ["inside", "inside"]])
 const formats = new Map<string, BlobImageFormat>([["avif", "avif"], ["jpeg", "jpeg"], ["jpg", "jpeg"], ["png", "png"], ["webp", "webp"]])
 
@@ -46,17 +43,11 @@ function encodeSegment(segment: string): string {
 }
 
 function sourceUrl(src: string, baseURL: string): string {
-  // A served URL, such as the `url` of a media record, is used as it is.
   if (/^[a-z][a-z\d+.-]*:\/\//i.test(src) || src.startsWith(`${baseURL}/`)) return src
-  // Nuxt Image adds a leading slash. Blob pathnames have none.
   const pathname = src.replace(/^\/+/, "").split("/").map(encodeSegment).join("/")
   return `${baseURL}/${pathname}`
 }
 
-/**
- * Maps Nuxt Image modifiers to the served Blob variant parameters. Widths and heights snap to the allowed sizes here,
- * as the server does, so equal variants share one URL and one CDN cache entry.
- */
 function getImage(src: string, { baseURL = DEFAULT_BLOB_SERVE_ROUTE, imageSizes = defaultImageSizes, modifiers = {} }: Parameters<BlobImageProvider["getImage"]>[1]): { url: string } {
   const variant: BlobImageVariant = {}
   const width = positiveInteger(modifiers.width)

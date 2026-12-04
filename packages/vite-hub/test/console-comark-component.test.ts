@@ -27,7 +27,6 @@ const fieldNote: ConsoleDocumentComponent = {
 function mountNote(attrs: Record<string, unknown>) {
   const updateAttributes = vi.fn()
   const wrapper = mount(ConsoleComarkComponent, {
-    // The node view gets more Tiptap props than the component reads.
     props: { definition: fieldNote, editor: { isEditable: true }, node: { attrs: { name: "field-note", props: attrs } }, updateAttributes } as never,
     global: {
       stubs: {

@@ -17,7 +17,6 @@ interface RequestStatsState {
   since: number
 }
 
-// One store per runtime, also when the bundle holds more than one copy of this module.
 const storageKey = Symbol.for("vitehub.database.request-stats")
 const runtimeGlobal = globalThis as typeof globalThis & Record<symbol, unknown>
 const storage = (runtimeGlobal[storageKey] ||= new AsyncLocalStorage<RequestStatsState>()) as AsyncLocalStorage<RequestStatsState>
@@ -80,7 +79,6 @@ interface D1StatementLike {
 
 const trackedD1 = new WeakSet<object>()
 
-/** Counts each run of a D1 statement. Statements stay the binding's own objects, so `batch()` still accepts them. */
 function trackD1Statement<TStatement extends D1StatementLike>(statement: TStatement): TStatement {
   if (trackedD1.has(statement)) return statement
   trackedD1.add(statement)
@@ -118,7 +116,6 @@ export function trackLibsqlClient<TClient extends object>(client: TClient): TCli
       if (typeof value !== "function") return value
       if (typeof property === "string" && LIBSQL_CALLS.has(property))
         return (...args: unknown[]) => trackDatabaseCall(() => Reflect.apply(value, target, args))
-      // A transaction runs its own statements; count those too.
       if (property === "transaction")
         return async (...args: unknown[]) => trackLibsqlClient(Object(await trackDatabaseCall(() => Reflect.apply(value, target, args))))
       return value.bind(target)
@@ -126,7 +123,6 @@ export function trackLibsqlClient<TClient extends object>(client: TClient): TCli
   })
 }
 
-/** A postgres.js query: it runs when it is first awaited, so that is where it is counted. */
 function trackPostgresQuery<TQuery extends object>(query: TQuery): TQuery {
   const then: unknown = Reflect.get(query, "then")
   if (typeof then !== "function") return query
@@ -148,7 +144,6 @@ export function trackPostgresClient<TClient extends object>(client: TClient): TC
       const value: unknown = Reflect.get(target, property, target)
       if (typeof value !== "function") return value
       if (property === "unsafe") return (...args: unknown[]) => trackPostgresQuery(Reflect.apply(value, target, args))
-      // Transactions and savepoints hand their callback a client of their own.
       if (property === "begin" || property === "savepoint") {
         return (...args: unknown[]) => Reflect.apply(value, target, args.map(arg => typeof arg === "function"
           ? (transaction: object, ...rest: unknown[]) => Reflect.apply(arg, undefined, [trackPostgresClient(transaction), ...rest])
@@ -172,7 +167,6 @@ export function trackPgliteClient<TClient extends object>(client: TClient): TCli
       if (typeof value !== "function") return value
       if (typeof property === "string" && PGLITE_CALLS.has(property))
         return (...args: unknown[]) => trackDatabaseCall(() => Reflect.apply(value, target, args))
-      // A transaction hands its callback a client of its own.
       if (property === "transaction") {
         return (...args: unknown[]) => Reflect.apply(value, target, args.map(arg => typeof arg === "function"
           ? (transaction: object, ...rest: unknown[]) => Reflect.apply(arg, undefined, [trackPgliteClient(transaction), ...rest])
@@ -190,12 +184,10 @@ export function trackNodePostgresClient<TClient extends object>(client: TClient)
       const value: unknown = Reflect.get(target, property, target)
       if (typeof value !== "function") return value
       if (property === "query") {
-        // A query with a callback returns no promise. Run it as it is.
         return (...args: unknown[]) => typeof args.at(-1) === "function"
           ? Reflect.apply(value, target, args)
           : trackDatabaseCall(() => Reflect.apply(value, target, args) as PromiseLike<unknown>)
       }
-      // Drizzle runs a transaction on a client that it takes from the pool.
       if (property === "connect") {
         return (...args: unknown[]) => {
           const connected: unknown = Reflect.apply(value, target, args)

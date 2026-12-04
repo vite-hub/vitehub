@@ -790,8 +790,6 @@ async function reserveAgentChannelItem<TRuntimeConfig extends AgentRuntimeConfig
       const stableId = context.run?.runId || ""
       const stored = await agent.invocations.getByRunId(stableId, agentInvocationName(agent, context))
       const dispatch = stored?.workflow
-      // An existing discovery-default reservation needs its Agent identity
-      // even when legacy metadata cannot show whether dispatch was accepted.
       if (!canDispatchAgentWorkflow(binding, context)) {
         if (binding || dispatch) {
           if (dispatch && await journal.confirmWorkflowDispatch(dispatch)) throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
@@ -804,12 +802,8 @@ async function reserveAgentChannelItem<TRuntimeConfig extends AgentRuntimeConfig
         ? await loadInstalledAgentWorkflowRuntimeStateModule()
         : await loadAgentWorkflowRuntimeStateModule()
       const recoveryConfig = recoveryState ? recoveryState.getWorkflowRuntimeConfig() : false
-      // Discovery-default agents fall back to inline execution when Workflow
-      // is disabled or not installed. There is no provider run to inspect in this case, so keep
-      // the claimed reservation for the inline retry path.
       if (recoveryConfig === false && "discoveryDefault" in binding) return journal
       const handle = await getAgentWorkflowHandle<TRuntimeConfig, unknown, unknown>(agent, workflowName, hostDiscovered(context))
-      // Legacy reservations lack dispatch intent and may already have been accepted.
       if (!dispatch && recoveryConfig && recoveryConfig.driver === "vercel") throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
       if (dispatch && (dispatch.provider !== (recoveryConfig && recoveryConfig.driver) || dispatch.name !== workflowName)) {
         throw agentDiagnostics.AGENT_WORKFLOW_REPLAY_UNSAFE({ reason: "Workflow dispatch identity changed" })
@@ -826,9 +820,6 @@ async function reserveAgentChannelItem<TRuntimeConfig extends AgentRuntimeConfig
         if (!await journal.confirmWorkflowDispatch()) throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "confirm the accepted Workflow Invocation" })
         throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
       }
-      // A missing marker is ambiguous for legacy reservations. Only an explicit
-      // false means the provider call was never attempted; an attempted or
-      // unknown marker must stay pending until the provider can be reconciled.
       if (await journal.getWorkflowDispatchAttempted() !== false) {
         throw agentDiagnostics.AGENT_WORKFLOW_REPLAY_UNSAFE({ reason: "Workflow dispatch acknowledgement is unknown" })
       }
@@ -879,7 +870,6 @@ async function runAgentAsWorkflow<
     replayReserved = true
     activity = hasAgentDefinition(agent) ? createActiveAgentActivity(agent, context) : undefined
   }
-  // Preparation failures happen before a provider run can create its journal.
   const recordPreparationFailure = async (error: unknown) => {
     const status = invocationFailureWasCancelled(error, input.abortSignal) || invocationFailureWasCancelled(error, replayJournal?.abortSignal) ? "cancelled" : "failed"
     await activity?.update(status, error)
@@ -899,7 +889,6 @@ async function runAgentAsWorkflow<
   }
   let workflowRuntimeState: Awaited<ReturnType<typeof loadInstalledAgentWorkflowRuntimeStateModule>>
   try {
-    // A discovered Agent uses Workflow only when the app installs it. agentWorkflow() requires it.
     workflowRuntimeState = "discoveryDefault" in binding
       ? await loadInstalledAgentWorkflowRuntimeStateModule()
       : await loadAgentWorkflowRuntimeStateModule()
@@ -957,7 +946,6 @@ async function runAgentAsWorkflow<
   try {
     workflowName = resolveAgentWorkflowName(agent, binding, context)
     handle = await getAgentWorkflowHandle<TRuntimeConfig, CALL_OPTIONS, TOutput>(agent, workflowName, hostDiscovered(context))
-    // AbortSignal is live process state and cannot cross a durable Workflow payload.
     parsedInput = hasAgentDefinition(agent)
       ? await withParsedAgentMessageMeta<TRuntimeConfig, CALL_OPTIONS>(agent, input, context.run)
       : input
@@ -995,7 +983,6 @@ async function runAgentAsWorkflow<
     // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
     input: cloneWorkflowJsonValue(workflowInput) as AgentRunInput<CALL_OPTIONS>,
     callerAbortSignal: agentInvocationCallerAbortSignal(input),
-    // Headers and bodies may contain webhook credentials and remain process-local by design.
     ...(context.request ? { requestUrl: context.request.url } : {}),
     ...(parsedMessageMeta !== undefined ? { parsedMessageMeta } : {}),
     ...(hasResolvedAgentInvokerInput(input) ? { resolvedInvoker: true, resolvedInvokerReplay: agentInvokerInputReplayProvenance(input) } : {}),
@@ -1029,9 +1016,6 @@ async function runAgentAsWorkflow<
       waitUntil,
     },
   }
-  // Durable Channel recovery may be a fresh provider start while still owning
-  // one persisted logical run. Initial starts remain stable by claim, while a
-  // fresh recovery gets a new provider ID after a definitive rejection.
   const workflowProviderRunId = context.run?.runId && durableChannelDelivery && channelDeliveryBinding.steer
     ? `${context.run.runId}:${channelDeliveryBinding.steer.claimId}${options.fresh ? `:${crypto.randomUUID()}` : ""}`
     : context.run?.runId
@@ -1069,9 +1053,6 @@ async function runAgentAsWorkflow<
   }
   let run: AgentWorkflowRun<AgentWorkflowOutput<TOutput>>
   if (replayJournal) {
-    // A replay can be cancelled after reserving the journal but before the
-    // provider accepts the Workflow run. Observe the durable request before
-    // handing the claim to the provider.
     try {
       await replayJournal.watchCancellation(invocationCancellationDriver(agent))
       replayJournal.abortSignal.throwIfAborted()
@@ -1087,8 +1068,6 @@ async function runAgentAsWorkflow<
     }
   }
   try {
-    // Storage handoff can yield after cancellation was requested. Check the
-    // journal signal at the last possible point before accepting the run.
     replayJournal?.abortSignal.throwIfAborted()
     const [error, started] = await workflowRuntimeState.runWithWorkflowRuntimeEvent(workflowEvent, () => handle.start(
       payload,
@@ -1145,8 +1124,6 @@ async function runAgentAsWorkflow<
       : undefined
   const started: StartedAgentWorkflow<CALL_OPTIONS, AgentWorkflowOutput<TOutput>> = { activity, handle, run }
   if (settled) started.settled = settled
-  // Vercel's native Workflow owns durable suspension, but arbitrary Agent Definitions cannot
-  // be compiled into that deterministic bundle. Its journal begins in the Agent worker instead.
   let invocationJournal: AgentInvocationJournal<TRuntimeConfig> | undefined
   if (hasAgentDefinition(agent) && agent.invocations && (run.provider !== "vercel" || replayJournal)) {
     const snapshot = agentInvocationSnapshotFromWorkflow(run)
@@ -1198,8 +1175,6 @@ function createSyntheticWorkspaceRun<
   definition: AgentDefinition<TRuntimeConfig, CALL_OPTIONS, any, any, TOutput>,
 ): NonNullable<AgentDefinition<TRuntimeConfig, CALL_OPTIONS>["run"]> {
   const run: NonNullable<AgentDefinition<TRuntimeConfig, CALL_OPTIONS>["run"]> = async (context) => {
-    // Keep the budget passed to the invocation context owned by this synthetic
-    // run, including unconstrained runs where the context's default is used.
     const executionBudget = createExecutionBudget({
       ...(context.input.executionBudget || {}),
       ...(context.input.timeout !== undefined && context.input.executionBudget?.deadlineAt === undefined ? { deadlineAt: Date.now() + context.input.timeout } : {}),
@@ -1438,7 +1413,6 @@ const defineAgentDefinition: DefineAgent = ((options: unknown) => {
   // SAFETY: The layer owner only supplies settings from an existing Agent Definition.
   const configured = createConfiguredAgentDefinition(options, settings => defineAgentDefinition(settings as never))
   if (configured) return configured
-  // Named lists follow the same per-key layering rules as inline Channel records.
   if (isRuntimeRecord(options) && Array.isArray(options.channels)) {
     options = { ...options, channels: normalizeAgentChannels(options.channels) }
   }
@@ -1505,7 +1479,6 @@ export const defineAgent: DefineAgent = ((options: Parameters<DefineAgent>[0]) =
     return agent
   }
 
-  // Without its own journal, the Agent records in the app-wide journal that the generated server installs.
   let assignedInvocations: AgentInvocations | undefined
   if (disabled) Object.defineProperty(agent, agentInvocationsDisabledKey, { configurable: true, enumerable: false, value: true })
   Object.defineProperty(agent, agentInvocationsFallbackKey, {
@@ -1536,15 +1509,9 @@ export function agentWithColocatedInstructions<Agent>(agent: Agent, instructions
   if (!settings) return agent
   const driver = normalizeAgentDriver(settings)
   if (driver.kind === "run" || driver.kind === "ask" || driver.kind === "external") return agent
-  // An explicitly declared Workspace instruction Source remains authoritative for
-  // Provider Drivers, even when a colocated instructions.md is present.
   const workspaceOptions = (agent as AgentDefinition & {
     __vitehubWorkspaceAgentOptions?: { workspace?: unknown }
   }).__vitehubWorkspaceAgentOptions
-  // Normalized Sources (the settings Workspace and the definition's own Sources) also hold the
-  // instructions.md build Source that a source root derives. That one is not explicit: the
-  // Provider Driver gets the document as instructions instead. Authored options hold only what
-  // the author declared.
   const hasExplicitWorkspaceInstructions = (value: unknown, normalized: boolean): boolean => {
     if (typeof value !== "object" || !isRuntimeRecord(value)) return false
     const sources = isRuntimeRecord(value.sources) ? value.sources : value
@@ -1561,8 +1528,6 @@ export function agentWithColocatedInstructions<Agent>(agent: Agent, instructions
     && "template" in configured && !("mode" in configured)
     ? configured
     : undefined
-  // A model Driver with a Workspace reads the document from AGENTS.md in the Workspace.
-  // A Provider Driver gets it as Driver instructions, so the Workspace stores no copy.
   if (template ? template.content !== undefined : configured !== undefined || (settings.workspace && driver.kind !== "provider")) return agent
   const resolvedInstructions = template ? { ...template, content: instructions } : instructions
   // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
@@ -1579,13 +1544,10 @@ function withAgentDefinitionDecorations<Agent>(agent: Agent, definition: Agent, 
   const decorations = Object.getOwnPropertyDescriptors(agent as object)
   Reflect.deleteProperty(decorations, agentLayerMetadata)
   delete decorations.__vitehubAgentSettings
-  // The rebuilt workspace definition owns the newly filled instruction template.
   delete decorations.__vitehubWorkspaceAgentOptions
-  // It also owns its Sources: a Provider Driver with instructions needs no AGENTS.md Source.
   if (decorations.__vitehubWorkspaceAgent) delete decorations.sources
   const originalRun: unknown = decorations.run?.value
   if (typeof originalRun === "function" && syntheticWorkspaceRun in originalRun) delete decorations.run
-  // Keep custom lifecycle properties, but regenerate closures over the rebuilt definition.
   for (const [property, marker] of [["health", baseAgentDefinitionHealth], ["status", baseAgentDefinitionStatus]] as const) {
     // SAFETY: Agent definitions are object values, so this assertion is required for reflective property access.
     if (decorations[property]?.value === Reflect.get(agent as object, marker)) delete decorations[property]
@@ -1829,7 +1791,6 @@ async function parseAgentInputData<TInput extends AgentRunInput<unknown>>(
   return copyAgentInvocationCallerAbortSignal(input, parsed)
 }
 
-// Controller cancellation is internal unless the caller supplied its own signal.
 async function createAgentInvocationContext<
   TRuntimeConfig extends AgentRuntimeConfig,
   CALL_OPTIONS,
@@ -1852,7 +1813,6 @@ async function createAgentInvocationContext<
   const startedAt = Date.now()
   const replayHasContext = agentInvokerInputReplayProvenance(input).hasContext
   const replayCallerAbortSignal = agentInvocationCallerAbortSignal(input)
-  // Preparation can replace or mutate input. Replay must retain the caller's input metadata.
   const replayInput = {
     ...input,
     ...(replayCallerAbortSignal === false ? { abortSignal: undefined } : {}),
@@ -2121,8 +2081,6 @@ async function createAgentInvocationContext<
       invocationContext.set(agentInvocationConfigurationUpdatedContextKey, traceConfiguration, { overwrite: true })
     }
     callbackContext = createAgentCallbackContext(runtimeContext)
-    // Capabilities with preparation hooks may install runtimes or allocate
-    // resources. Reject known provider failures before starting those hooks.
     const preflightReadiness = resolvedCapabilityDefinitions.some(capability => capability.prepare) && !internalDefinition?.[baseAgentIntercept]
     const readiness = preflightReadiness
       ? await resolveReadiness()
@@ -2150,7 +2108,6 @@ async function createAgentInvocationContext<
     const knownUnavailable = (capabilities: Awaited<typeof preparingCapabilities>) => resolveReadiness().then(status => {
       if (status?.readiness === "unavailable" && !status.stale) {
         const error = readProviderStatusError(status) ?? agentDiagnostics.AGENT_R0726({ message: status.reason || "The provider is unavailable." })
-        // Input preparation owns resources even when provider preflight fails.
         const cleanup = capabilities.close()
         context.waitUntil?.(cleanup)
         void cleanup.catch(() => undefined)
@@ -2177,7 +2134,6 @@ async function createAgentInvocationContext<
     }
     await validateCapabilityInput()
     const intercept = internalDefinition?.[baseAgentIntercept]
-    // Interception can finish without the Driver, so provider readiness waits for its result.
     if (!capabilities.response && !intercept) await knownUnavailable(capabilities)
     const inputHook = definition?.hooks?.["agent:input"]
     let intercepted: { value: unknown } | undefined
@@ -2258,7 +2214,6 @@ async function createAgentInvocationContext<
         const collisions = Object.keys(invocationTools || {}).filter(name => Object.hasOwn(capabilities.tools || {}, name))
         if (collisions.length) throw agentDiagnostics.AGENT_INVOCATION_TOOL_NAME_TAKEN({ names: collisions })
         const availableTools = invocationTools ? { ...capabilities.tools, ...invocationTools } : capabilities.tools
-        // Tool transforms shape the model-facing tools. A direct Capability CLI run has no model.
         transformed = definition && Reflect.get(definition, capabilityCliRunSurface) === true
           ? { tools: availableTools, originalNames: new Map(Object.keys(availableTools || {}).map(name => [name, name])) }
           : await applyCapabilityToolTransforms(availableTools, capabilities.toolTransforms)
@@ -2320,7 +2275,6 @@ async function createAgentInvocationContext<
       ...tool,
       ...(toolOwners.has(transformed.originalNames.get(tool.name) ?? tool.name) ? { capabilityId: toolOwners.get(transformed.originalNames.get(tool.name) ?? tool.name) } : {}),
     }))
-    // Provider Drivers record the revision materialized by their Workspace Session after Source setup.
     const workspaceRevision = (capabilities.registries.telemetry.length || invocationJournal) && activeWorkspace && driverKind !== "provider"
       ? await observeAgentWorkspaceRevision(activeWorkspace)
       : undefined
@@ -2575,16 +2529,12 @@ async function executeAgentInvocationWithCapacityLease<
     if (options.kind === "run" && !options.renderOutput) adapterContext.nativeStructuredOutput = false
     await invocationJournal?.watchCancellation(invocationCancellationDriver(definition))
     invocation.input.abortSignal?.throwIfAborted()
-    // Recheck ownership at the dispatch boundary. The activity update,
-    // adapter preparation, and cancellation setup above may yield while a
-    // renewal confirms a claim loss; do not start a Driver after that loss.
     if (invocationJournal && !invocationJournal.reusedTerminal && !invocationJournal.dispatchAllowed()) {
       throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "persist the Invocation running state" })
     }
     if (invocationJournal && !invocationJournal.reusedTerminal && !invocationJournal.driverStarted()) {
       throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "persist the Invocation running state" })
     }
-    // An Invocation that the Driver starts with `runAgent()` becomes a child of this one.
     const scope = agentInvocationScope(invocation)
     if (customRun) {
       result = await runInAgentInvocationScope(scope, () => agent.run(invocation))
@@ -2662,9 +2612,6 @@ async function executeAgentInvocationWithCapacityLease<
     invocation.deliveryReminderRunner = async (settledResult) => {
       let nextResult = settledResult
       for (const provider of invocation.finishDeliveryReminderProviders) {
-        // Stream cleanup calls this runner after consuming the stream. The
-        // preserved result can still expose the original async iterable, so
-        // settlement cannot be inferred from its shape at this point.
         let firstReminder = true
         let reminderResultSettled = false
         while (firstReminder || reminderResultSettled || isSettledAgentResult(nextResult)) {
@@ -2728,11 +2675,8 @@ async function executeAgentInvocationWithCapacityLease<
     }
     if (!stream) return
     const streamed = withStreamedResult(stream, value, undefined, context.toolResults, context.tools)
-    for await (const _chunk of streamed.stream) { /* settle and collect tool results */ }
+    for await (const _chunk of streamed.stream) {  }
     const finished = await streamed.finishResult(value)
-    // `finishResult` preserves an async iterator from the source for callers
-    // that still need to consume it. This reminder result has already been
-    // consumed, so remove that marker before the next bounded turn check.
     if (isAsyncIterable(finished)) {
       return { result: { ...finished } }
     }
@@ -3729,7 +3673,6 @@ async function executeAgentInvocation<
   agent = agentForInvocationChannel(agent, context, input)
   assertAgentRunsInApp(agent, context)
   await loadAgentHost()
-  // Streamed runs do not pass through withAgentIdentityOwner(), so attach the forge access here.
   context = withForgeAccess(agent.channels, context)
   // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
   const definition = hasAgentDefinition(agent) ? agent as object : undefined
@@ -3769,19 +3712,15 @@ async function executeAgentInvocation<
         agentName: agentInvocationName(definition as AgentDefinition, context),
         cancellationDriver: invocationCancellationDriver(definition),
         executionMode: workflowAttempt ? "workflow" : "inline",
-        // A Workflow turn runs its Driver at most once. A retry must not take over the record of an interrupted Driver.
         ...(workflowAttempt ? { driverAtMostOnce: true } : {}),
-        // Channel replay depends on the journal claim to prevent duplicate runs.
         ...(exclusive || inheritedClaim ? { enforcement: "strict" } : {}),
         ...(inheritedClaim ? { replaceClaimToken: inheritedClaim } : {}),
         ...(queuedAttempt ? { reopenFailed: queuedAttempt.reopenFailed, retryPending: queuedAttempt.retryPending } : {}),
         ...(retryChannelItemFailure ? { retryPending: retryChannelItemFailure } : {}),
       })
       : undefined
-    // An earlier attempt reached the Driver. A claimed replay keeps its handoff conflict below while another owner holds the claim.
     if (invocationJournal?.driverInterrupted && (invocationJournal.claimStatus === "owned" || !(exclusive || inheritedClaim))) {
       const error = Object.assign(agentDiagnostics.AGENT_INVOCATION_DRIVER_INTERRUPTED({ id: invocationJournal.id }), { isRetryable: false as const })
-      // While the earlier claim is still held, the failed state is written in the background when that claim expires.
       await invocationJournal.finish("failed", error)
       throw error
     }
@@ -3802,7 +3741,6 @@ async function executeAgentInvocation<
   if (invocationJournal) {
     context = invocationJournal.context
     const callerAbortSignal = agentInvocationCallerAbortSignal(input)
-    // A cancellation request aborts the capacity wait, the Driver run, and tool calls through the run abort signal.
     input = {
       ...input,
       abortSignal: input.abortSignal ? AbortSignal.any([input.abortSignal, invocationJournal.abortSignal]) : invocationJournal.abortSignal,
@@ -3934,7 +3872,6 @@ async function executeAgentInvocation<
   }
 }
 
-/** Installed as the internal `runAgentInline()` runner. Returns the raw output and throws failures. */
 async function runAgentInlineWithContext<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   CALL_OPTIONS = unknown,
@@ -4136,7 +4073,6 @@ export async function runAgent<
     return [undefined, sessionLog === undefined ? result : { ...result, sessionLog }]
   }
   catch (error) {
-    // Finish owned background work without replacing the invocation's original failure.
     await runtime?.flushWaitUntil().catch(() => {})
     return [agentRunError(error, invocationFailureWasCancelled(error, input.abortSignal)), undefined]
   }
@@ -4185,10 +4121,6 @@ export async function streamAgent<
   }
 }
 
-/**
- * Streams and Responses are consumed into a run result with their final text, and a model Driver renders its own
- * run result. Any other value is the Agent output, such as a `driver.output` schema value, and becomes `output`.
- */
 async function toPublicAgentRunResult<TOutput>(value: unknown): Promise<AgentRunResult<TOutput>> {
   if (isDrainableAgentOutput(value)) {
     // SAFETY: Draining collects the run result while preserving the Driver's output value.
@@ -4235,8 +4167,6 @@ async function runAgentWithContext<
   if (runsInline && binding && !("discoveryDefault" in binding)) {
     throw agentDiagnostics.AGENT_INLINE_INVOCATION_WORKFLOW({ capabilities: Boolean(options.capabilities?.length) })
   }
-  // Discovered Workflows are optional host defaults. Invocation-scoped functions
-  // require an inline run because they cannot be serialized into Workflow input.
   const workflow = runsInline ? undefined : await runAgentAsWorkflow<TRuntimeConfig, CALL_OPTIONS, TOutput>(agent, invocationContext, input)
   if (workflow) {
     return workflow.run
@@ -4253,7 +4183,6 @@ async function runAgentWithContext<
   return options.output === "drained" ? await drainAgentRunOutput(result) as TOutput : result
 }
 
-// Model Driver outputs without a schema do not become typed Agent output.
 const renderedAgentRunResults = new WeakSet<AgentRunResult>()
 
 function renderedAgentRunResult(result: AgentRunResult): AgentRunResult {
@@ -4266,8 +4195,6 @@ function isDrainableAgentOutput(result: unknown): boolean {
 }
 
 async function drainAgentRunOutput(result: unknown): Promise<unknown> {
-  // Draining gives callers the final result only after stream-driven lifecycle
-  // work and capacity release complete.
   if (isResponse(result)) {
     return { raw: result, text: await result.text() }
   }
@@ -4278,7 +4205,7 @@ async function drainAgentRunOutput(result: unknown): Promise<unknown> {
           ? result.toUIMessageStream()
           : streamAgentOutputToEvents(result)
     const collected = withStreamedResult(stream, result)
-    for await (const _event of collected.stream) { /* lifecycle effects run while consuming */ }
+    for await (const _event of collected.stream) {  }
     return await collected.finishResult()
   }
   return result

@@ -35,7 +35,6 @@ afterEach(async () => {
   await Promise.all(cleanups.splice(0).map(async cleanup => await cleanup()))
 })
 
-/** The Setup plugin on a minimal dev server: the parts of a Vite server that `registerViteHubDevEndpoint` uses. */
 async function start(allowedHosts: readonly string[] | true = [], listenHost = "127.0.0.1", base = ""): Promise<Running> {
   installConsoleAccess({ mode: "open" })
   installConsoleDevelopment("/test/setup-dev", true, setupDevRoute)
@@ -103,7 +102,6 @@ async function start(allowedHosts: readonly string[] | true = [], listenHost = "
   return { calls, close, port: address.port, root, serverId, token }
 }
 
-/** One HTTP request with exact headers. `fetch` cannot send a custom `Host`. */
 async function send(port: number, method: string, path: string, headers: Record<string, string> = {}, body?: unknown, connectHost = "127.0.0.1"): Promise<{ body: string, headers: IncomingHttpHeaders, status: number }> {
   return await new Promise((done, fail) => {
     const req = httpRequest({ headers: { host: `localhost:${port}`, ...headers, ...(body === undefined ? {} : { "content-type": "application/json" }) }, host: connectHost, method, path: `${setupDevRoute}/${path}`, port }, (res) => {
@@ -141,12 +139,10 @@ describe("dev Setup endpoints", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       requests.push(String(input))
       const headers = new Headers(init?.headers)
-      // The headers of a browser page on the dev server itself.
       headers.set("origin", project)
       headers.set("sec-fetch-site", "same-origin")
       return await fetch(input, { ...init, headers })
     })
-    // A browser cannot sign Console calls, so the grant comes from an open development Console.
     installConsoleAccess({ mode: "open", authorize: () => ({ sections: ["setup"] }) })
     setConsoleProject({ origin: project, base: "/portal" })
     try {
@@ -198,7 +194,6 @@ describe("dev Setup endpoints", () => {
   it("refuses browser Setup writes when the Console takes only signed calls", async () => {
     const running = await start()
     const before = await readFile(join(running.root, "vite.config.ts"), "utf8")
-    // With a key, a dev server with console: true takes only signed calls. Without one, it answers this machine.
     const { env } = await consoleTestKey()
     for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value)
     try {
@@ -237,7 +232,6 @@ describe("dev Setup endpoints", () => {
 
   it("accepts a remote host only when allowedHosts names it, and still needs the token", async () => {
     const running = await start(["dev.example.com"])
-    // HTTP browsers omit Fetch Metadata and Origin on a same-origin GET. A local tunnel preserves this flow.
     const session = await send(running.port, "GET", "session", { host: "dev.example.com", "x-vitehub-setup": "session" })
     expect(session.status).toBe(200)
     expect(JSON.parse(session.body)).toMatchObject({ serverId: running.serverId, token: running.token })
@@ -276,7 +270,6 @@ describe("dev Setup endpoints", () => {
       expect(await send(running.port, method, route, {}, method === "POST" ? {} : undefined)).toMatchObject({ body: "Forbidden Setup request.", status: 403 })
       expect(await send(running.port, method, route, { "x-vitehub-dev-token": "0".repeat(64) }, method === "POST" ? {} : undefined)).toMatchObject({ status: 403 })
     }
-    // A cross-site page gets no token, and the token file is the same one the CLI reads.
     expect(await send(running.port, "GET", "session", { "sec-fetch-site": "cross-site", "x-vitehub-setup": "session" })).toMatchObject({ status: 403 })
     expect(await send(running.port, "GET", "session", { origin: "http://evil.example", "x-vitehub-setup": "session" })).toMatchObject({ status: 403 })
     expect(await send(running.port, "GET", "session", { origin: `http://localhost:${running.port + 1}`, "x-vitehub-setup": "session" })).toMatchObject({ status: 403 })
@@ -359,7 +352,6 @@ describe("dev Setup endpoints", () => {
     }
     const other = await mkdtemp(join(tmpdir(), "vitehub-setup-other-"))
     cleanups.push(async () => await rm(other, { force: true, recursive: true }))
-    // The server ignores a root in the query: it reads its own project.
     const status = JSON.parse((await send(running.port, "GET", `status?root=${encodeURIComponent(other)}`, auth(running))).body) as { root: string }
     expect(status.root).toBe(running.root)
     expect(running.calls).toEqual([])
@@ -390,7 +382,6 @@ describe("isSetupDevRequestAllowed", () => {
     ["evil.example", undefined, false],
     ["localhost:5173", "http://evil.example", false],
     ["10.0.0.5:5173", undefined, false],
-    // A wildcard entry does not name one host.
     ["a.example.org", undefined, false],
     [undefined, undefined, false],
   ])("Host %s, Origin %s: %s", (host, origin, allowed) => {

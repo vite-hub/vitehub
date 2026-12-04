@@ -1,9 +1,7 @@
 import { contentPreviewErrorName, contentPreviewFrameParameter } from "./preview-parameters.ts"
 
-/** How many redirects the browser follows with a preview frame form before the frame shows an error. */
 const maximumFrameRedirects = 5
 
-/** The statuses that a browser follows as a redirect. */
 const redirectStatuses = new Set([301, 302, 303, 307, 308])
 
 function escapeHtml(value: string): string {
@@ -34,7 +32,6 @@ function isFrameResponse(value: unknown): value is FrameResponse {
   return typeof Reflect.get(Object(value), "status") === "number" && headers instanceof Object && Reflect.get(headers, "get") instanceof Function
 }
 
-/** Each `Set-Cookie` of a response. A host whose `Headers` only joins them gives the joined value, as it would send it. */
 function setCookiesOf(headers: Headers): string[] {
   if (headers.getSetCookie instanceof Function) return headers.getSetCookie()
   const joined = headers.get("set-cookie")
@@ -47,7 +44,6 @@ export function frameHop(url: URL): number {
   return /^\d{1,2}$/.test(value) ? Number(value) : 0
 }
 
-/** The query parts of `search` without the frame parameter. The other parts keep their exact encoding. */
 function otherParameters(search: string): string[] {
   return search.slice(1).split("&").filter((part) => {
     if (!part) return false
@@ -93,7 +89,6 @@ export function frameAnswer(result: unknown, page: URL, hop: number): unknown {
   if (hop >= maximumFrameRedirects) {
     return frameError(502, `The page redirects more than ${maximumFrameRedirects} times, so the preview stopped.`, cookies)
   }
-  // The fragment stays in the Location: the browser takes the one of the redirect, else it keeps the one it has.
   const parts = [...otherParameters(target.search), `${encodeURIComponent(contentPreviewFrameParameter)}=${hop + 1}`]
   target.search = `?${parts.join("&")}`
   const headers = new Headers(result.headers)

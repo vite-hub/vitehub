@@ -10,11 +10,6 @@ import { ownerModules } from "./owner-modules.ts"
 
 import type { Plugin } from "vite"
 
-/**
- * The features that a Definition file turns on when the app does not set their key, such as Auth with
- * `server/auth.ts`, Database with `server/databases/`, or Queue with `server/queues/`. `x: false` keeps a feature off, and `x: {…}` sets its options.
- * The feature catalog lists the files of each feature in `enabledByDiscovery`.
- */
 const definitionFeatureIds = ["agent", "auth", "browser", "channels", "connections", "database", "queue", "realtime", "schedule", "workflow", "workspace"] as const
 
 type DefinitionFeature = (typeof definitionFeatureIds)[number]
@@ -42,7 +37,6 @@ export function findAuthActivationFile(project: DefinitionProject): string | und
   return findAuthDefinitionFile(project) ?? ownerModules.authVite?.discoverAuthExtensions(project.projectRoot, project)[0]
 }
 
-/** The first Definition file or folder of each feature whose key is unset, relative to the project root. */
 function discoverDefinitionFeatures(options: DefinitionFeatureOptions, project: DefinitionProject): Map<DefinitionFeature, string> {
   const serverDirs = project.serverDirs ?? ["server"]
   const found = new Map<DefinitionFeature, string>()
@@ -52,7 +46,6 @@ function discoverDefinitionFeatures(options: DefinitionFeatureOptions, project: 
       .find(id === "database" ? hasServerDatabaseDefinitions : hasDefinitionFiles)
     if (file) found.set(id, relative(project.projectRoot, file))
   }
-  // The Agent package serves the route of a Channel that receives webhooks, so that Channel file turns Agents on too.
   const channels = found.has("channels") || (options.channels !== undefined && options.channels !== false)
   if (channels && options.agent === undefined && !found.has("agent")) {
     const channelRoot = typeof options.channels === "object" ? options.channels.projectRoot : undefined
@@ -88,7 +81,6 @@ export function resolveDefinitionFeatures<T extends DefinitionFeatureOptions>(op
 export function checkDefinitionPackages(found: ReadonlyMap<DefinitionFeature, string>) {
   let missing = [...found.keys()].filter(id => missingPackages(id).length)
   if (missing.length) {
-    // The app can install a package after an earlier check, such as after this error in a dev session. Check again.
     forgetPackageChecks()
     missing = missing.filter(id => missingPackages(id).length)
   }

@@ -41,7 +41,6 @@ const codes = [
   "PRESETS_WORKSPACE_OVERLAPS_CHECKOUT",
 ] as const
 
-/** Operations whose checks fail before any GitHub request. */
 function operations(options: { mentionAllowlist?: string[], restrictCommentMentions?: boolean } = {}) {
   const github = { forge: async () => { throw new Error("The test makes no GitHub request.") } }
   return createGitHubPullRequestOperations(github, { repository: "acme/app", number: 12, expectedHeadOid: "a".repeat(40), ...options })

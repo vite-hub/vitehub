@@ -11,24 +11,16 @@ import ConsoleConfirm from "./console-confirm.vue";
 import Icon from "./console-icon.vue";
 import ConsoleSection from "./console-section.vue";
 
-/**
- * Live counters of one Rate Limit. The counter belongs to a key, such as a client IP or a user ID, so the page asks for
- * the key, reads it without consuming a token, and resets it on request.
- */
 const props = defineProps<{
   base: string;
-  /** The stable ID of `requireRateLimit()`. */
   name: string;
-  /** The access may only read Rate Limits (`"rate-limits:read"`), so the page offers no reset. */
   readOnly?: boolean;
 }>();
 
 const toast = useConsoleToast();
-// The key that was read lives in the URL, so a reload or a shared link reads the same counter again.
 const { key: readKey } = useConsoleQuery({ key: querySelection({ history: "replace" }) });
 const key = ref(readKey.value ?? "");
 const peeked = ref<ConsoleRateLimitPeek>();
-// Inspection may redact the echoed key. Keep the successful request's identity for mutations.
 const peekedKey = ref<string>();
 const error = ref<string>();
 const loading = ref(false);
@@ -36,7 +28,6 @@ const resetOpen = ref(false);
 const resetting = ref(false);
 let request: AbortController | undefined;
 
-// A readable result must contain an active counter; an unavailable counter may still exist.
 const canReset = computed(() => {
   if (props.readOnly) return false;
   const result = peeked.value;
@@ -107,9 +98,7 @@ function clearResult(): void {
   error.value = undefined;
 }
 
-// Wait for both the catalog's selection and the restored key before reading the destination counter.
 watch([() => props.name, readKey], ([name, current], [previousName]) => {
-  // A successful peek writes its key to the URL; it already has the result.
   if (name === previousName && current !== undefined && current === peekedKey.value) return;
   clearResult();
   key.value = current ?? "";

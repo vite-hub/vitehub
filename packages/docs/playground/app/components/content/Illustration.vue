@@ -1,5 +1,4 @@
 <script setup lang="ts">
-// `::illustration{name="guides" alt="..."}` in a page shows one illustration of the media library.
 defineProps<{ name: string, alt: string }>()
 </script>
 

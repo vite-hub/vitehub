@@ -24,15 +24,12 @@ export interface HubFeatures {
   cache: boolean
 }
 
-/** A message about one `hub` option, placed on a `vitehub` key after the edit. */
 interface ConfigNote {
-  /** Path under `vitehub` in the edited config, such as `["kv"]`. */
   path: string[]
   at?: string[]
   message: string
 }
 
-/** NuxtHub's KV used Redis: `hub.kv` set the `redis` driver, or the app has a Redis variable that NuxtHub read on its own. */
 type RedisKV =
   | { from: "driver", options: string, otherOptions: boolean }
   | { from: "env", source: RedisKVSource }
@@ -93,7 +90,6 @@ function staticValue(node: Node): StaticValue | undefined {
   return name ? { kind: "env", name } : undefined
 }
 
-/** Reads the `hub.db` options that the codemod handles. `consumed` holds the properties that need no note. */
 function readDatabaseObject(object: ObjectExpression, dialect: Dialect): { options: HubDatabaseOptions, consumed: Set<Node> } {
   const options: HubDatabaseOptions = { migrationsDuringBuild: true }
   const consumed = new Set<Node>()
@@ -120,7 +116,6 @@ function readDatabaseObject(object: ObjectExpression, dialect: Dialect): { optio
   const connectionProperty = property("connection")
   const connection = connectionProperty && staticOptionsObject(connectionProperty.value)
   if (d1Http) options.d1Http = {}
-  // Only the ids move to the Definition. Other connection options keep the note.
   let moved = 0
   for (const entry of connection?.properties ?? []) {
     if (entry.type !== "ObjectProperty") continue
@@ -290,7 +285,6 @@ export function appFeatures(plan: HubPlan): HubFeatures {
   return all
 }
 
-/** Replaces a `hub` property with `vitehub` in place, so the options keep their place in the file. */
 function replaceHub(editor: ConfigEditor, config: NuxtConfigFile, property: ObjectProperty, hub: ObjectExpression, entries: ReadonlyArray<readonly [string, string]>): void {
   const outer = indentAt(config.code, start(property))
   const inner = hub.properties[0] && config.code.slice(start(hub), start(hub.properties[0])).includes("\n") ? indentAt(config.code, start(hub.properties[0])) : `${outer}${editor.style.indent}`
@@ -300,7 +294,6 @@ function replaceHub(editor: ConfigEditor, config: NuxtConfigFile, property: Obje
   editor.output.overwrite(start(property), end(property), entries.length ? `vitehub: {\n${body}\n${outer}}` : "vitehub: {}")
 }
 
-/** The `vitehub.kv` value and its note for NuxtHub's Redis KV. ViteHub selects Redis only from an explicit driver. */
 function redisKVOption(redisKV: RedisKV, style: CodeStyle): { value: string, note?: ConfigNote } {
   const variable = redisKV.from === "env" ? redisKV.source.variable : "REDIS_URL"
   const value = `{ driver: ${quoteString("redis", style)}${variable === "KV_URL" ? `, url: ${quoteString("env:KV_URL", style)}` : ""} }`
@@ -312,7 +305,6 @@ function redisKVOption(redisKV: RedisKV, style: CodeStyle): { value: string, not
   return { value, note: { path: ["kv"], message: `${redisKV.source.file} has ${variable}, so NuxtHub kept KV in Redis. ViteHub does not select Redis on its own, so the codemod set kv: ${value}. If that Redis belongs to another service, such as BullMQ, set kv: true.` } }
 }
 
-/** Chooses the deployment host: nitro.preset, then a Wrangler config, then Node. */
 function chooseHost(config: NuxtConfigFile, wranglerFile: string | undefined): { add?: string, note?: string, host?: string } {
   return planHost(config, wranglerFile ? { host: "cloudflare" } : undefined)
 }
@@ -339,7 +331,6 @@ export function editConfig(config: NuxtConfigFile, plan: HubPlan, wranglerFile: 
   const hubProperty = findProperty(config.root, "hub")
   const { features } = plan
   const hostChoice = chooseHost(config, wranglerFile)
-  // On Cloudflare, keep the namespaces and the bucket that the Wrangler config names. The IDs are not secrets.
   const written: CloudflareResourceOptions = {}
   const options: Array<[string, string]> = []
   const followUps: ConfigNote[] = [...plan.notes]
@@ -354,7 +345,6 @@ export function editConfig(config: NuxtConfigFile, plan: HubPlan, wranglerFile: 
       followUps.push({ path: ["database"], at: [...scope, "vitehub"], message: `${scopeName}.hub.db uses ${dialect}, but the codemod selected ${selectedDialect} for the shared Database Definition (server/databases/default/index.ts). Set the dialect and the connection for ${scopeName} there by hand before deploying. See https://vitehub.dev/docs/database/configure.` })
     }
   }
-  // Workers have no Redis TCP client, so the Cloudflare host keeps its KV binding.
   const redisKV = plan.redisKV && hostChoice.host !== "cloudflare" ? redisKVOption(plan.redisKV, style) : undefined
   if (redisKV?.note) followUps.push(redisKV.note)
   if (!redisKV && plan.redisKV?.from === "driver") {

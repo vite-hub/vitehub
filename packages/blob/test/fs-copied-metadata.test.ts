@@ -30,7 +30,6 @@ async function tempDir() {
   return dir
 }
 
-// Same as `cp -a`: new inodes, preserved modification times.
 async function copyPreserved(from: string, to: string) {
   await run("cp", ["-a", from, to])
 }
@@ -62,8 +61,6 @@ describe("fs Blob metadata after copying the data root", () => {
       ],
     })
 
-    // The first read re-keys each sidecar to the copied inode, so later reads
-    // do not depend on the old sidecars.
     const metaDir = join(copied, ".vitehub", "blob-meta")
     const sidecars = await readdir(metaDir)
     expect(sidecars).toHaveLength(4)
@@ -79,7 +76,6 @@ describe("fs Blob metadata after copying the data root", () => {
 
     const copied = join(await tempDir(), "data")
     await copyPreserved(original, copied)
-    // Same size, different bytes.
     await writeFile(join(copied, "users/avatar"), "world")
     const driver = createDriver({ base: copied, driver: "fs" })
 
@@ -93,7 +89,6 @@ describe("fs Blob metadata after copying the data root", () => {
     const original = await tempDir()
     const writer = createDriver({ base: original, driver: "fs" })
     await writer.put("users/avatar", "same", { contentType: "image/gif" })
-    // Coarse filesystem clocks can give two quick writes the same mtime.
     await new Promise(resolve => setTimeout(resolve, 50))
     await writer.put("users/avatar", "same", avatar)
 
@@ -126,7 +121,6 @@ describe("fs Blob metadata after copying the data root", () => {
     const copied = join(await tempDir(), "data")
     await copyPreserved(original, copied)
     const metaDir = join(copied, ".vitehub", "blob-meta")
-    // Same inode and size, different bytes, written just before the re-keyed sidecar is published.
     let rewritten = false
     vi.mocked(rename).mockImplementation(async (from, to) => {
       if (!rewritten && String(to).startsWith(metaDir)) {

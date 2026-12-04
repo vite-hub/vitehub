@@ -52,7 +52,6 @@ export function selectHealthTargets(checks: readonly unknown[] | undefined, targ
   }
 }
 
-/** A key that no app writes. KV reads it to prove that the store answers, which costs one read. */
 const probeKey = "vitehub-health-check"
 
 function blobHealthModule() {
@@ -119,7 +118,6 @@ export function renderHealthHandler(input: { version?: string, commit: string | 
   ].join("\n")
 }
 
-/** The `version` of the app's `package.json`, when it has one. */
 async function readAppVersion(projectRoot: string): Promise<string | undefined> {
   const manifest: unknown = JSON.parse(await readFile(resolve(projectRoot, "package.json"), "utf8").catch(() => "{}"))
   const version = manifest instanceof Object ? Reflect.get(manifest, "version") : undefined

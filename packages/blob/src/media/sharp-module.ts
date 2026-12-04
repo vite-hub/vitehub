@@ -1,6 +1,3 @@
-// The generated Nitro plugin imports sharp with a literal specifier, so bundlers and file tracers include it, then
-// registers it here. A global symbol keeps one registration across duplicated module copies.
-
 /** The part of the sharp API that ViteHub uses. */
 export interface SharpLike {
   (input: Uint8Array, options?: Record<string, unknown>): SharpPipelineLike

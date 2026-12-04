@@ -31,7 +31,6 @@ describe("the overlay loader tag", () => {
     expect(JSON.parse(decodeURIComponent(filtered.split("&o=")[1]!))).toEqual({ exclude: ["/admin/**"], paths: ["/docs/**"] })
     expect(loaderTag(filtered)).toBe(`<script type="module" src="${filtered.replaceAll("&", "&amp;")}"></script>`)
     expect(loaderTag("/x.js", "abc+/=-_")).toBe(`<script type="module" nonce="abc+/=-_" src="/x.js"></script>`)
-    // A nonce that could break out of the attribute is dropped.
     expect(loaderTag("/x.js", `a" onload="x`)).toBe(`<script type="module" src="/x.js"></script>`)
   })
 
@@ -44,7 +43,6 @@ describe("the overlay loader tag", () => {
     expect(injectLoader("<html><main>Hi</main></html>", tag)).toBe(`<html><main>Hi</main>${tag}</html>`)
     expect(injectLoader("<p>fragment</p>", tag)).toBe("<p>fragment</p>")
     expect(injectLoader("{\"json\": true}", tag)).toBe("{\"json\": true}")
-    // A mention of the file in text is not a loader tag.
     const mention = "<body><p>See /_vitehub/comments/assets/loader.abc123.js</p></body>"
     expect(injectLoader(mention, tag)).toContain(tag)
     const comment = "<body><!-- /_vitehub/comments/assets/loader.abc123.js --></body>"
@@ -111,7 +109,6 @@ describe("the Nitro middleware", () => {
       const split = await run(inject, html(stream([page.slice(0, cut), page.slice(cut)])))
       expect(split.text, `cut at ${cut}`).toBe(whole.text)
     }
-    // Many small chunks, and a long page: the tail that is held back never loses text.
     const long = `<html><body>${"<p>é paragraph</p>".repeat(2_000)}</body></html>`
     const many = await run(inject, html(stream(Array.from({ length: 200 }, (_, index) => long.slice(index * Math.ceil(long.length / 200), (index + 1) * Math.ceil(long.length / 200))))))
     expect(many.text).toBe(long.replace("</body>", `<script type="module" src="${url.replaceAll("&", "&amp;")}"></script></body>`))
@@ -212,7 +209,6 @@ describe("the Nitro middleware", () => {
     expect(await string(page)).toContain("loader.abc123.js")
     expect(await string("<p>fragment</p>", "text/html")).toBe("<p>fragment</p>")
     expect(await string("<p>fragment</p>")).toBe("<p>fragment</p>")
-    // A type that is not HTML means a string with markup in it is data.
     expect(await string(page, "application/json")).toBe(page)
     expect(await string(page, "text/plain")).toBe(page)
     expect(await string(page, "text/html; charset=latin1")).toBe(page)

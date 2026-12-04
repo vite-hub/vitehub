@@ -11,14 +11,12 @@ export interface D1SessionLike {
 
 interface DatabaseRequest {
   standard: ViteHubStandardProps
-  /** D1 sessions of this request, by binding name. */
   sessions: Map<string, D1SessionLike>
 }
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"])
 const storageKey = Symbol.for("vitehub.database.request")
 const runtimeGlobal = globalThis as typeof globalThis & Record<symbol, unknown>
-// One store for every copy of this module: the request middleware and the database runtime can load different copies.
 const requestStorage = (runtimeGlobal[storageKey] ||= new AsyncLocalStorage<DatabaseRequest>()) as AsyncLocalStorage<DatabaseRequest>
 
 /** The cookie that holds the latest D1 bookmark that a client saw for one binding. */
@@ -68,7 +66,6 @@ export async function runWithDatabaseRequest<T>(event: ViteHubContext, next: () 
  */
 export function useD1Session<TSession extends D1SessionLike>(
   bindingName: string,
-  // Local and older bindings may not have `withSession()`.
   binding: { withSession?: (constraint: string) => TSession },
 ): TSession | undefined {
   const request = requestStorage.getStore()

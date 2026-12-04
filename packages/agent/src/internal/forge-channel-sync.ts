@@ -16,8 +16,6 @@ interface ForgeChannelSyncOptions {
   activity?: boolean
 }
 
-// The pinned client's subscription tables also enable related issue events.
-// Compare native subscriptions, since their normalized kinds overlap.
 const nativeEvents = {
   gitlab: {
     comment: ["note_events", "confidential_note_events"],
@@ -39,7 +37,7 @@ function channelEvents(options: ForgeChannelSyncOptions): ChannelEvent[] {
   const events = new Set<ChannelEvent>()
   if (options.activity) events.add("state_change")
   if (options.pullRequest) {
-    events.add("comment") // Slash commands remain available with reconcile enabled.
+    events.add("comment")
     const reconcile = options.pullRequest === true ? undefined : options.pullRequest.reconcile
     if (reconcile) {
       if (reconcile === true || reconcile.events === undefined || reconcile.events.length) events.add("state_change")
@@ -57,7 +55,6 @@ function channelEvents(options: ForgeChannelSyncOptions): ChannelEvent[] {
   return [...events].sort()
 }
 
-// Forgejo accepts grouped subscriptions and returns the expanded delivery names.
 function canonicalForgejoEvents(values: readonly string[]): string[] {
   const groups = new Map([
     ["issues", ["issues", "issue_assign", "issue_label", "issue_milestone", "issue_comment"]],
@@ -131,10 +128,6 @@ interface SyncOperation {
   changes: RepositoryChange[]
 }
 
-/**
- * The client sends only enabled GitLab flags. GitLab enables push events by default on create
- * and keeps old flags on update, so send false for those flags unless the Channel needs them.
- */
 function gitlabHookFetch(fetchImpl: typeof fetch, enabled: readonly string[]): typeof fetch {
   return async (input, init) => {
     const request = new Request(input, init)
@@ -191,7 +184,6 @@ export function createForgeChannelSyncProvider(options: ForgeChannelSyncOptions)
     currentWebhookUrl: plan => operations.get(plan)?.url,
     async plan({ desiredUrl, fetch, force }) {
       if (!repositories) return {
-        // No hook is read without repositories, so the plan does not claim a current or desired URL.
         action: "none", current: { repositories: [] }, desired: { repositories: [] },
         unverifiable: ["Set sync.repositories to manage Forge webhooks.", "webhookSecret"],
       }

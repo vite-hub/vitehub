@@ -295,7 +295,6 @@ function createInferredWorkspaceSource(family: WorkspaceSourceFamily, input: Wor
   const livePaths = inferredLivePaths(family, input)
 
   async function loadSource() {
-    // A failed load lets the next call try again.
     sourcePromise ||= loadInferredWorkspaceSource(family, input).catch((error: unknown) => {
       sourcePromise = undefined
       throw error
@@ -462,10 +461,6 @@ function inferFetchWorkspacePath(input: Record<string, unknown>) {
   return path
 }
 
-/**
- * A file Source holds one item. Every file helper and the inferred `"README.md"` or `{ path }` forms set its key, so the
- * default mount is the same for all of them: the Workspace root, which puts the item at its own path.
- */
 function fileSourceKey(source: WorkspaceSource): string | undefined {
   const key = ownSourceOption(source, "key")
   return source.name === "file" && typeof key === "string" ? normalizeSafeWorkspacePath(key) : undefined

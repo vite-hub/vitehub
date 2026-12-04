@@ -245,7 +245,6 @@ export default async function handleRequest(request) {
     else expect(Buffer.byteLength(compact)).toBeLessThan(Buffer.byteLength(outputs.get("noIdentifiers")!))
     expect(Buffer.byteLength(compact)).toBeLessThan(Buffer.byteLength(readable) * 0.9)
     expect(compact.split("\n").length).toBeLessThan(outputs.get("syntax")!.split("\n").length)
-    // Rolldown drops the dead branch while it bundles, with or without syntax minification.
     for (const code of outputs.values()) expect(code).not.toContain("unreachable-provider-branch")
     const intermediate = resolve(rootDir, "intermediate.mjs")
     await bundleEsmEntry(entry, intermediate, { external: ["node:*"], platform: provider === "cloudflare" ? "neutral" : "node" })
@@ -272,7 +271,6 @@ export default async function handleRequest(request) {
       }),
     })
     const outfile = resolve(outputRoot, provider === "cloudflare" ? "index.mjs" : provider === "vercel" ? "functions/__server.func/index.mjs" : "functions/handler.mjs")
-    // Minified: one line, no indentation.
     expect(await readFile(outfile, "utf8")).not.toMatch(/\n\s/)
     const loaded = await import(pathToFileURL(outfile).href)
     expect(loaded.default.name).toBe("handleRequest")
@@ -877,7 +875,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(root, "export const rootValue = 'package-root'\n", "utf8"),
       writeFile(internal, "export const internalValue = 'package-internal'\n", "utf8"),
       writeFile(replacement, "export const rootValue = 'replacement'\n", "utf8"),
-      // Generated route modules import package files by absolute path, the root first.
       writeFile(entry, `export { rootValue } from ${JSON.stringify(root)}\nexport { internalValue } from ${JSON.stringify(internal)}\n`, "utf8"),
     ])
 
@@ -1315,7 +1312,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
 
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: string }
     expect(loaded.default).toBe("# Repository context\n\nUse **trusted** Markdown.\n")
-    // Without the query, Rolldown parses the Markdown file as JavaScript and fails.
     await expect(bundleEsmEntry(plainEntry, outfile, { format: "esm", platform: "node" }))
       .rejects.toThrow(/PARSE_ERROR[\s\S]*context\.md/)
   })
@@ -1348,8 +1344,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("keeps tsconfig paths of other folders when the app tsconfig.json references files that do not exist yet", async () => {
-    // A Nuxt app's tsconfig.json references `.nuxt/tsconfig.*.json`, which `nuxt prepare` writes. `lib/tsconfig.json`
-    // maps `theme` to a workspace file, and an installed `theme` package must not replace it.
     const rootDir = await createTempDir()
     const entry = join(rootDir, "server", "entry.ts")
     const outfile = join(rootDir, "bundle.mjs")
@@ -1557,7 +1551,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     })
 
     const commonjs = await transform(bundled, { format: "cjs", logLevel: "silent", target: "node24" })
-    // Rolldown loads `require` through `createRequire` from `node:module`, which a CommonJS host gives as `require`.
     expect(() => runInNewContext(commonjs.code, { exports: {}, module: { exports: {} }, require: createRequire(outfile) })).not.toThrow()
   })
 
@@ -1762,7 +1755,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(join(packageDir, "package.json"), JSON.stringify({ exports: "./index.mjs", name: "agent-kit", sideEffects: false, type: "module" })),
       writeFile(join(packageDir, "index.mjs"), 'export { named } from "./named.mjs"\nexport { runAgent } from "./run.mjs"\n'),
       writeFile(join(packageDir, "named.mjs"), "export const named = value => `named ${value}`\n"),
-      // Only unused code imports the registry, like the Agent runtime that a Schedule bundle does not call.
       writeFile(join(packageDir, "run.mjs"), 'import registry from "#agent-registry"\nexport const runAgent = name => registry[name]()\n'),
       writeFile(registry, 'export default {\n  agent: () => import("./agent.mjs"),\n  host: () => import("./host.mjs"),\n}\n'),
       writeFile(join(rootDir, "agent.mjs"), 'import { named } from "agent-kit"\nimport config from "./config.json"\nexport default named(config.agent)\n'),

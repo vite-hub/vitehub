@@ -131,7 +131,6 @@ describe("retryLater() and rejected()", () => {
     })
     try {
       expect((await handler(request(), "github", options)).status).toBe(200)
-      // Three attempts with the queue backoff take about 5 seconds.
       await vi.waitFor(() => expect(complete).toHaveBeenCalledOnce(), { timeout: 10_000 })
       await Promise.all(complete.mock.results.map(result => result.value))
       expect(run).not.toHaveBeenCalled()

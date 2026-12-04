@@ -55,9 +55,7 @@ export async function collectConsoleBuild(options: { cwd: string, env?: Env, git
     ? env[details.login.provider] === "github" ? githubAuthorLogin(env[details.login.name]) : undefined
     : await pushEventLogin(env, sha)
   if (!message || !author || !authorLogin) {
-    // `%x00` separates the fields, because a subject or a name may hold any other character.
     const [head, subject, name, email] = (await git(["log", "-1", "--format=%H%x00%s%x00%an%x00%ae", sha]) ?? "").split("\0")
-    // A CI checkout may not have the commit of the variable, so the answer counts only when the SHAs match.
     if (head?.toLowerCase() === sha) {
       message ??= text(subject, 200)
       author ??= text(name, 100)

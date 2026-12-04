@@ -14,7 +14,6 @@ import { docsThemeScope, docsUi, type DocsThemeUi } from "../src/theme.ts"
 
 const uiRequire = createRequire(import.meta.resolve("@nuxt/ui"))
 const uiDist = dirname(fileURLToPath(import.meta.resolve("@nuxt/ui")))
-// Use the installed Nuxt UI theme generator, components, prop resolution, and class merger.
 const sharedFile = resolve(uiDist, "shared", readdirSync(resolve(uiDist, "shared")).find(file => file.endsWith(".mjs"))!)
 const exportList = [...readFileSync(sharedFile, "utf8").matchAll(/^export \{ (.+) \};$/gm)].at(-1)![1]!
 const sharedExports = Object.fromEntries(exportList.split(", ").map(entry => entry.split(" as ")))
@@ -114,7 +113,6 @@ it.each([false, true])("preserves runtime app-config slots and default props ins
   expect(html).toMatch(/<h1[^>]*text-red-500[^>]*text-5xl/)
   expect(html).toContain('data-color="primary" data-size="lg"')
   expect(html).toContain("Guide")
-  // Runtime updates must also win over the static generated design.
   appConfig.ui.pageHeader = { slots: { title: "text-blue-500 text-6xl" } }
   expect(await render(true, shellUi)).toMatch(/<h1[^>]*text-blue-500[^>]*text-6xl/)
 })

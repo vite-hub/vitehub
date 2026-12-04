@@ -40,7 +40,6 @@ export const AUTH_DEFINITION_ID = "#vitehub/auth/definition"
 export const AUTH_SERVER_ID = "#vitehub/auth/server"
 export const AUTH_VITE_PLUGIN_NAME = "@vite-hub/auth/vite"
 
-// No "#": the browser loads these two from `/@id/<id>` in dev, and "#" starts the URL fragment.
 const RESOLVED_AUTH_ABILITIES_ID = "\0virtual:vitehub/auth/abilities"
 const RESOLVED_AUTH_CLIENT_ID = "\0virtual:vitehub/auth/client"
 const RESOLVED_AUTH_DEFINITION_ID = `\0${AUTH_DEFINITION_ID}`
@@ -104,11 +103,6 @@ export function authSchemaModule(config: Pick<ResolvedAuthViteConfig, "projectRo
   return resolve(config.projectRoot, generatedAuthSchema)
 }
 
-/**
- * A module that builds the Auth tables with the plugins and additional fields of the Definition, and keeps the SQLite
- * tables that the Database has already as `existing` describes them. It imports the package module by file, because
- * the package specifier resolves to this module.
- */
 function renderAuthSchemaModule(file: string, schema: AuthSchemaOptions, existing: AuthExistingTables | undefined): string {
   const options = JSON.stringify(schema)
   const packageModule = JSON.stringify(createImportPath(file, ownModule(import.meta.url, "schema")).replaceAll("\\", "/"))
@@ -124,15 +118,9 @@ function renderAuthSchemaModule(file: string, schema: AuthSchemaOptions, existin
   ].join("\n")
 }
 
-/**
- * The dialect and the migrations folder of the Database that gets the Auth tables, read from its Definition without
- * running it. Without a Database Definition, the Database integration adds the implicit `default` Database, which uses
- * SQLite unless another contribution needs Postgres.
- */
 async function readTargetDatabase(context: AuthDatabaseContributionContext, database: string): Promise<{ dialect: "postgresql" | "sqlite", migrationsDir: string }> {
   const { discoverDatabaseDefinitions, getDefaultMigrationsDir, readDatabaseDefinitionDialect } = await import("@vite-hub/database/config")
   const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
-  // Forward the filtered list too: sibling factories can recursively collect contributions.
   const plugins = (await flattenPluginOptions(context.plugins)).filter(plugin => Reflect.get(plugin, "name") !== AUTH_VITE_PLUGIN_NAME)
   const contributions = await collectDatabaseContributions(plugins, { ...context, plugins })
   const serverDirs = context.serverDirs?.slice()
@@ -149,7 +137,6 @@ interface AuthInspectionOptions {
   serverDirs?: string[]
 }
 
-/** Lists each file of the resolved source list, with the plugins and fields it adds, as serializable inspection summaries. */
 function inspectAuthDefinitions(options: AuthInspectionOptions): ViteHubDefinitionSummary[] {
   if (!options.config) return summarizeDefinitions(options.projectRoot, discoverAuthDefinitions(options.rootDir, { serverDirs: options.serverDirs }), "server-auth")
   const summary = (source: AuthSourceSummary, kind: string): ViteHubDefinitionSummary => ({
@@ -210,7 +197,6 @@ function renderAuthDefinitionModule(config: ResolvedAuthViteConfig | undefined, 
         ]
       : [`import definition from ${JSON.stringify(config.definition.handler)}`],
     options.testMode ? "export const getAuthApp = () => undefined" : 'export { useNitroApp as getAuthApp } from "nitro/app"',
-    // The Auth server module imports this module, so the Env resolver is set before the first Auth instance.
     ...(options.serverEnv
       ? [
           `import { setAuthRuntimeEnvResolver } from ${runtimeServer}`,
@@ -218,7 +204,6 @@ function renderAuthDefinitionModule(config: ResolvedAuthViteConfig | undefined, 
           "setAuthRuntimeEnvResolver(useServerEnv, definition)",
         ]
       : []),
-    // The Nuxt module guards the pages of `access.pages` that the build reads. The server stops when the Definition has others.
     `import { checkBuiltAuthPages } from ${runtimeServer}`,
     `checkBuiltAuthPages(definition, ${JSON.stringify(config.access.pages ?? {})})`,
     "export { definition }",
@@ -233,12 +218,10 @@ export async function writeNuxtAuthDefinition(root: string, config: ResolvedAuth
   return file
 }
 
-/** Private Auth entries of the distribution. */
 function privateAuthImport(importBase: string, entry: string): string {
   return importBase === "vite-hub/auth" ? ownModule(import.meta.url, entry) : `${importBase}/${entry}`
 }
 
-/** The rules of `shared/abilities.ts` for the server and the app, or no rules. */
 function renderAuthAbilitiesModule(config: ResolvedAuthViteConfig | undefined): string {
   return config?.abilities ? `export { default } from ${JSON.stringify(config.abilities)}\n` : "export default {}\n"
 }
@@ -261,7 +244,6 @@ function renderAuthRouteHandler(): string {
   ].join("\n")
 }
 
-/** `access.public`, and the Auth route: sign-in and the OAuth callback must work without a session. */
 function accessPublicRoutes(config: ResolvedAuthViteConfig): string[] {
   return [authRoutePattern(config.basePath), ...config.access.public ?? []]
 }
@@ -272,13 +254,11 @@ function renderAuthAccessMiddlewareHandler(config: ResolvedAuthViteConfig | unde
   return [
     `import { createLazyAuthAccessHandler } from ${JSON.stringify(privateAuthImport(importBase, "runtime/server"))}`,
     "",
-    // Every request runs this middleware. It loads Better Auth only for a request that an access route matches.
     `export default createLazyAuthAccessHandler(${routes}, () => import(${JSON.stringify(AUTH_SERVER_ID)})${publicRoutes})`,
     "",
   ].join("\n")
 }
 
-/** A relative `import()` type specifier that resolves under NodeNext and bundler resolution: `auth.ts` becomes `auth.js`. */
 function typeImportSpecifier(from: string, file: string): string {
   const path = relative(from, file).replaceAll("\\", "/").replace(/\.([cm]?)ts$/, ".$1js")
   return path.startsWith(".") ? path : `./${path}`
@@ -322,7 +302,6 @@ function renderAuthAmbientTypes(options: { abilities?: string, client?: string, 
     const session = `Pick<import(${JSON.stringify(importBase)}).AuthAuthorization<{ definition: ${definition} }>, "user" | "session">`
     registry.push(`interface AuthRegistry { sessionResult: ${session} }`)
   }
-  // The ServerEnv import makes this file a module, so its global names need `declare global`.
   if (options.serverEnv) {
     return [
       `import type { ServerEnv } from ${JSON.stringify(envServerModuleId)}`,
@@ -339,13 +318,6 @@ function renderAuthAmbientTypes(options: { abilities?: string, client?: string, 
   return registry.length ? ["declare namespace ViteHub {", ...registry.map(line => `  ${line}`), "}", ""].join("\n") : "export {}\n"
 }
 
-/**
- * The declaration of the virtual module. It stays out of a file with imports, which would make it an augmentation of
- * a module that must already resolve. When only the bundler resolves `#vitehub/auth/server`, the tsconfig would not
- * find it and the types of everything that imports the Auth handlers would be `any`. An `export ... from` in this
- * block must name a package: TypeScript drops one with a file path (TS2439), and the private entry of `vite-hub` is a
- * file path. A `typeof import()` type takes any path.
- */
 function renderAuthServerTypes(importBase: string = authPackageName): string {
   const serverImport = `${importBase}/server`
   return [
@@ -392,17 +364,14 @@ function authRoutePattern(route: string): string {
 }
 
 const authApplicationBaseURLName = "__VITEHUB_AUTH_APP_BASE_URL__"
-// Auth server code reads it to turn Better Auth's limiter on outside a development server, also on hosts without `NODE_ENV`.
 const authDevName = "__VITEHUB_AUTH_DEV__"
 
-/** Return Nitro `baseURL` when the host serves the app below a path, such as Nuxt `app.baseURL`. */
 function nitroApplicationBaseURL(value: unknown): string | undefined {
   const nitro = cloneNitroConfig(value)
   const baseURL = typeof nitro.baseURL === "string" ? nitro.baseURL : "/"
   return baseURL.split("/").some(Boolean) ? baseURL : undefined
 }
 
-/** Fails a production build, not the first sign-in. `nuxt prepare` also creates Nitro, but it does not build. */
 const memoryDatabaseGuard = {
   name: memoryDatabaseGuardName,
   setup(nitro: NitroBuild) {
@@ -415,7 +384,6 @@ function mergeNitroAuthHandler(value: unknown, config: ResolvedAuthViteConfig | 
   if (!config) return nitro
   nitro.replace = { ...cloneNitroConfig(nitro.replace), [authDevName]: JSON.stringify(dev) }
 
-  // Nitro serves Auth routes below its baseURL, so Auth server code needs the same path for Better Auth routes and callbacks.
   const applicationBaseURL = nitroApplicationBaseURL(nitro)
   if (applicationBaseURL) {
     nitro.replace = { ...cloneNitroConfig(nitro.replace), [authApplicationBaseURLName]: JSON.stringify(applicationBaseURL) }
@@ -427,7 +395,6 @@ function mergeNitroAuthHandler(value: unknown, config: ResolvedAuthViteConfig | 
       ? []
       : [{
           handler: resolve(resolveViteHubProjectRoot(config.rootDir), generatedAuthRouteHandler),
-          // Better Auth loads with the first Auth request, not when the server starts.
           lazy: true,
           route: authRoutePattern(config.route),
         }]),
@@ -454,11 +421,7 @@ function mergeNitroAuthHandler(value: unknown, config: ResolvedAuthViteConfig | 
       name: cachedAccessRouteGuardName,
       setup(nitro: NitroBuild) {
         const check = () => assertNoCachedAccessRoutes(routes, nitro.options.routeRules, nitro.options.baseURL, publicRoutes)
-        // A bundler calls `build:config` after every `build:before` hook, such as Nuxt's `nitro:build:before`, and before
-        // it builds or prerenders. Without a builder, Nitro calls only `build:before`.
         nitro.hooks.hook(nitro.options.builder === false ? "build:before" : "build:config", check)
-        // In development, `nitro.updateConfig()` replaces the route rules and calls only `build:reload`. The development
-        // server keeps the new rules and logs the error as a warning.
         nitro.hooks.hook("build:reload", () => check().catch((error: unknown) => nitro.logger.warn(error)))
       },
     }]
@@ -467,13 +430,11 @@ function mergeNitroAuthHandler(value: unknown, config: ResolvedAuthViteConfig | 
 }
 
 export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModuleOptions = {}): AuthVitePlugin {
-  // `vitehub({ auth: { redirects } })` was the only object form. Its pages are in `access` of `server/auth.ts` now.
   const configured: unknown = options
   if (configured !== undefined && configured !== false) throw authErrorDiagnostics.AUTH_REDIRECTS_MOVED()
   const importBase = internalOptions.importBase ?? authPackageName
   let resolved: ResolvedConfig | undefined
   let runtimeConfig: ResolvedAuthViteConfig | undefined
-  // The app's `auth.client.ts`, which the default Vue client loads with Better Auth.
   let clientFile: string | undefined
   let clientSources: AuthSourceSummary[] = []
   const clientExtensions = () => clientSources.filter(source => source.file !== clientFile)
@@ -521,8 +482,6 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
         const schemaModule = authSchemaModule(config)
         const { dialect, migrationsDir } = await readTargetDatabase(context, database)
         const tables = schema ? Object.fromEntries(Object.keys(resolveAuthTableSpecs(schema)).map(model => [model, authSqlName(model)])) : authTableNames
-        // SQLite changes a column default, a UNIQUE constraint, or a foreign key only with a table rebuild. Tables that
-        // the Database has already, such as the hand-written Better Auth tables of an app, keep them.
         const existing = dialect === "sqlite" ? readAuthExistingTables(migrationsDir, Object.values(tables)) : undefined
         await writeFileIfChanged(schemaModule, renderAuthSchemaModule(schemaModule, schema ?? {}, existing && Object.keys(existing).length ? existing : undefined))
         return [{
@@ -560,20 +519,16 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       if (authConfig?.tables && internalOptions.databaseDisabled) {
         throw authErrorDiagnostics.AUTH_DATABASE_DISABLED({ definition: relative(configRoot, authConfig.definition.handler) })
       }
-      // Integrations such as the Nuxt module call this hook without a Vite environment.
       const dev = env?.command === "serve"
       const nitro = mergeNitroAuthHandler((config as { nitro?: unknown }).nitro, authConfig, dev)
       const hasNitroHandlers = Boolean(authConfig && (authConfig.route !== false || authConfig.access.routes.length > 0))
       const applicationBaseURL = authConfig ? nitroApplicationBaseURL(nitro) : undefined
       const hasMemoryDatabaseGuard = Boolean(authConfig?.implicitMemory && !dev)
       if (hasNitroHandlers || applicationBaseURL || hasMemoryDatabaseGuard) {
-        // Replace Nitro in place because Vite concatenates arrays from returned config hooks.
         Object.assign(config, { nitro })
       }
       const contribution: UserConfig = {
         ...(authConfig?.tables ? { resolve: { alias: authSchemaSpecifiers.map(find => ({ find, replacement: authSchemaModule(authConfig) })) } } : {}),
-        // The optimizer resolves package #imports without Vite's virtual-module hooks, so a prebundled entry would load
-        // the empty fallbacks, not the app's `shared/abilities.ts` and `auth.client.ts`.
         optimizeDeps: {
           exclude: [authPackageName, "vite-hub/auth"],
           include: [`${authPackageName} > better-auth/vue`],
@@ -587,7 +542,6 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
           },
         },
       }
-      // The default Vue Auth client sends requests below the same Nitro baseURL.
       contribution.define = {
         [authDevName]: JSON.stringify(dev),
         ...(applicationBaseURL ? { [authApplicationBaseURLName]: JSON.stringify(applicationBaseURL) } : {}),
@@ -611,7 +565,6 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
         const files = authAbilitiesCandidates(directory, { serverDirs })
         return [...files.app, ...files.layers]
       }))
-      // Watch directories so new files also emit add events, including layers outside the Vite root.
       server.watcher.add([...new Set([...candidates].map(dirname))])
       let refresh = Promise.resolve()
       const onAbilitiesFile = (file: string) => {

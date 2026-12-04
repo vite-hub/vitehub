@@ -85,7 +85,6 @@ export function createGitHubRequiredCheckPolicyReader(
   };
   return {
     read: readPolicy,
-    /** Discard cached and in-flight results. Call after a protection or ruleset change. */
     invalidate(repository?: string, branch?: string) {
       for (const key of new Set([...cache.keys(), ...active.keys()])) {
         const [repo, ref] = key.split("\0");
@@ -101,10 +100,8 @@ export function createGitHubRequiredCheckPolicyReader(
   };
 }
 
-/** Reads one required check, or returns why the policy is unknown. */
 function requiredCheck(check: RequiredCheck): GitHubRequiredCheck | string {
   if (typeof check.name !== "string" || !check.name.trim()) return "Invalid required-check name";
-  // GitHub reports app ID -1 for a classic check that any app may report.
   if (check.appId !== undefined && (typeof check.appId !== "string" || !/^-?\d+$/.test(check.appId))) return "Invalid required-check app ID";
   const appId = check.appId === undefined || check.appId === "-1" ? null : Number(check.appId);
   if (appId !== null && (!Number.isSafeInteger(appId) || appId < 0)) return "Invalid required-check app ID";
@@ -194,7 +191,6 @@ export function evaluateGitHubRequiredChecks(
       const run = runs[0];
       const runState = run && stateOfCheck(run);
       if (runState) states.push(runState);
-      // Both record types must pass. REST statuses cannot prove their source App.
       if (status)
         states.push(
           status.state === "pending"
@@ -215,8 +211,6 @@ export function evaluateGitHubRequiredChecks(
       };
     },
   );
-  // Without required checks, every current-head check gates the merge while it runs.
-  // Failures do not block here; the merge gate asks for their assessment.
   const newest = new Map<string, GitHubCheckRun>();
   for (const value of evidence.checkRuns) {
     if (value.head_sha !== evidence.headSha) continue;

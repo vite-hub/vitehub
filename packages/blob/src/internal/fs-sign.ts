@@ -73,7 +73,6 @@ function hmacKey(): HmacKey {
   return blobHmacKey(blobSignPurpose, "The links of `fs` stores")
 }
 
-// JSON keeps the parts apart, so a pathname cannot pass for another pathname followed by other parts.
 function payload(link: SignedFsLink): Uint8Array<ArrayBuffer> {
   return encoder.encode(JSON.stringify(["v2", link.method, link.store, link.pathname, link.expires, link.contentType, link.maxSize, link.contentLength, link.download]))
 }

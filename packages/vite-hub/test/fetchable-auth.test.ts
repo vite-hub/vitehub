@@ -31,7 +31,6 @@ it("keeps request-local Auth bindings on the Collection Fetchable path", async (
     headers: { "content-type": "application/json", origin: "https://example.com" },
     method: "POST",
   })
-  // Establish the session through an event, then check the same cookie through a native Request.
   const signedIn = await handleAuthRequest(definition, { "~standard": getStandardContext(signUp) })
   expect(signedIn.status).toBe(200)
   const cookie = signedIn.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")

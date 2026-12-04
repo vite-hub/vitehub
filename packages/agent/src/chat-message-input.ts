@@ -313,8 +313,6 @@ export function resolveChatSessionId(
   if (!options) return triggerSession?.id
   const strategy = options.strategy || (options.idleTimeoutMs ? "idle-timeout" : "manual")
   const manualId = triggerSession?.id || uiMessageSessionId(messages.at(-1) || {}, options.metadataKey)
-  // A host-supplied Chat Session id is the durable boundary. History windows
-  // are allowed to slide, so their first loaded message cannot refine this id.
   if (manualId && triggerSession?.action !== "new" && strategy === "manual") return manualId
   if (strategy === "manual") {
     const first = selectManualSession(messages, options, triggerSession)[0]
@@ -401,7 +399,6 @@ export function chatTriggerHistoryLimit(triggerHistory: AgentChatTriggerHistory 
   return normalizedMaxMessages(triggerHistory.maxMessages)
 }
 
-/** How many history images a provider Driver gets again when `triggerHistory.maxImages` is not set. */
 const providerDriverHistoryImages = 4
 
 /**
@@ -499,7 +496,6 @@ export function createChatMessageTriggerInput<TRuntimeConfig extends AgentRuntim
   if (options.concurrency === "queue" || options.concurrency === "steer") {
     const metadata = v.safeParse(retainedQueueMetadataSchema, messages.at(-1)?.metadata)
     if (metadata.success) {
-      // Retained queue or burst input belongs to this invocation, even when history is disabled.
       const retained = messages.slice(-Math.min(messages.length, metadata.output.chat.skippedCount + 1))
       selectedMessages = [...selectedMessages.filter(message => !retained.includes(message)), ...retained]
     }

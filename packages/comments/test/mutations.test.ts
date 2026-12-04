@@ -35,7 +35,6 @@ async function setup(foreignKeys = false) {
     beforeWrite = undefined
     await callback()
   }
-  // Interleave after the runtime's preflight reads, immediately before the actual SQLite mutation or atomic batch.
   const execute = client.execute.bind(client)
   vi.spyOn(client, "execute").mockImplementation(async (statement) => {
     await interleave([statement])

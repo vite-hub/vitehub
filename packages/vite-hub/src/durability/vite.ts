@@ -30,7 +30,6 @@ export function renderDurabilityReporters(contributions: readonly DurabilityCont
     "  ], env)",
     "}",
     "",
-    // The dev server only records the report, for `vitehub durability list`.
     `export const durabilityOptions = ${JSON.stringify({ enforce: !options.dev, instances: options.instances, ...(options.dev ? { log: false } : {}) })}`,
     "",
   ].join("\n")
@@ -53,7 +52,6 @@ const bootPlugin = [
  * `vitehub.durability`. The server prints them at boot and `vitehub durability list` reads them.
  */
 export function viteHubDurabilityPlugin(options: DurabilityPluginOptions = {}): [Plugin, Plugin & { vitehub: { operations: readonly OperationContributionEntry[] } }] {
-  // A wrong `node.instances` fails the build, not the first boot.
   readInstanceCount({}, options.instances)
   let plugins: readonly Plugin[] = []
   let dev = false
@@ -66,12 +64,10 @@ export function viteHubDurabilityPlugin(options: DurabilityPluginOptions = {}): 
     generatedNitroPlugin("vite-hub/durability/nitro", "durability/plugin.mjs", () => bootPlugin),
     {
       name: "vite-hub/durability",
-      // Claim the virtual id before Vite treats `#vitehub/*` as package imports.
       enforce: "pre",
       nitro: {
         name: "vite-hub/durability",
         setup(nitro) {
-          // Prerender uses a separate builder and is not a deployment instance.
           nitro.hooks.hook("prerender:config", (config) => {
             config.plugins = config.plugins?.filter(plugin => !plugin.replace(/\\/g, "/").endsWith("/.vitehub/nitro/durability/plugin.mjs"))
           })
@@ -80,15 +76,12 @@ export function viteHubDurabilityPlugin(options: DurabilityPluginOptions = {}): 
       config(_config, env) {
         dev = env.command !== "build"
       },
-      // The Nuxt adapter replays this hook with its own plugin list.
       configResolved(config) {
         plugins = config.plugins
       },
       resolveId(id) {
         if (id === durabilityReportersId) return resolvedDurabilityReportersId
       },
-      // Vite runs `configResolved` hooks in parallel and some primitives resolve their config there, so the reporters
-      // render when Nitro loads the module.
       load(id) {
         if (id === resolvedDurabilityReportersId) return renderDurabilityReporters(collectDurabilityContributions(plugins), { dev, instances: options.instances })
       },

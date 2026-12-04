@@ -72,7 +72,6 @@ async function createProject() {
 }
 
 async function writeMigrations(root: string, migrations: Array<{ sql: string, tag: string, when: number }>) {
-  // Drizzle Kit 1.0 writes `<YYYYMMDDHHmmss>_<name>/migration.sql`. The folder time is the `when` of each fixture.
   const dir = join(root, "server/databases/default/migrations")
   for (const migration of migrations) {
     await mkdir(join(dir, migration.tag), { recursive: true })
@@ -87,7 +86,6 @@ const selectUsers = [
   "console.log(JSON.stringify(await db.select().from(schema.users)))",
 ]
 
-/** Runs the Nuxt module and bundles a production or prerender entry that imports Nitro's plugins first, then runs `body`. */
 const postgresShutdownPlugin = expect.stringMatching(/runtime[\\/]postgres-shutdown\.js$/)
 
 async function buildNodeServer(root: string, options: DatabaseNuxtIntegrationOptions, plugins: unknown[] = [], prerender = false, body = selectUsers) {
@@ -126,7 +124,6 @@ async function buildNodeServer(root: string, options: DatabaseNuxtIntegrationOpt
   return { config, output, start: (env: Record<string, string> = {}) => execFileAsync(process.execPath, [output], { cwd: root, env: { ...process.env, ...env } }) }
 }
 
-/** Runs the Nitro modules that the hooks added, like Nitro does after it resolves the preset. */
 async function nitroEntry(preset: string) {
   return (await loadOptions({ compatibilityDate: "2026-10-01", preset, rootDir: packageRoot })).entry
 }
@@ -164,11 +161,9 @@ describe("database.migrateOnStart", () => {
     finally {
       client.close()
     }
-    // The production bundle still migrates before it serves a database query.
     await rm(join(root, "server/databases/default/migrations", dropLegacy.tag), { recursive: true })
     expect((await (await buildNodeServer(root, options)).start()).stdout).toContain('[{"id":7,"name":"Ada"}]')
 
-    // A Postgres build does not need its runtime connection during prerendering either.
     await writeFile(join(root, "server/databases/default.ts"), [
       'import { defineDatabase } from "@vite-hub/database"',
       'import { integer, pgTable } from "drizzle-orm/pg-core"',
@@ -190,11 +185,9 @@ describe("database.migrateOnStart", () => {
       '[vitehub] Database "default": applied 20231114221321_seed.',
       JSON.stringify([{ id: 7, name: "Ada" }]),
     ])
-    // The second start finds nothing pending, so the seed row is not inserted twice.
     expect((await server.start()).stdout.trim()).toBe(JSON.stringify([{ id: 7, name: "Ada" }]))
     expect(await readLedger(url)).toEqual([init.when, seed.when])
 
-    // `vitehub database migrate` and Drizzle's own migrator read the same ledger and find nothing to apply.
     const database = { connection: { url }, dialect: "sqlite", generatedSchemaFile: "", migrationsDir, mode: "default", name: "default", orm: "drizzle" } satisfies ResolvedDrizzleDatabaseConfig
     const [error, plan] = await readMigrationPlan(database, { env: {}, projectRoot: root })
     expect(error).toBeUndefined()
@@ -276,7 +269,6 @@ describe("database.migrateOnStart", () => {
       ], { log: () => {} })).rejects.toThrow("It and the Database \"default\" share one SQLite file, and both have the migration \"20261109120000_init\" with different SQL.")
       expect((await first.execute("SELECT name FROM sqlite_master WHERE name IN ('users', 'posts')")).rows).toEqual([])
 
-      // The first Definition applied its migration when it was alone on the file. The second joins with the same name.
       await migrateOnStart([{ db: drizzle({ client: first }), dialect: "sqlite" as const, migrations: [users], name: "default" }], { log: () => {} })
       await expect(migrateOnStart([
         { db: drizzle({ client: first }), dialect: "sqlite" as const, migrations: [users], name: "default" },
@@ -337,7 +329,6 @@ describe("database.migrateOnStart", () => {
     const client = createClient({ url })
     const migration = (entry: typeof init) => ({ dataLoss: [], hash: entry.tag, name: entry.tag, statements: entry.sql.split("--> statement-breakpoint"), when: entry.when })
     try {
-      // Drizzle Kit 0.x applied `init` with its journal `when` in milliseconds and no `name` column.
       await client.migrate([
         ...init.sql.split("--> statement-breakpoint"),
         "CREATE TABLE \"__drizzle_migrations\" (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric)",
@@ -422,7 +413,6 @@ describe("database.migrateOnStart", () => {
     await writeMigrations(root, [init, seed])
     await (await buildNodeServer(root, { connection: { url }, migrateOnStart: true })).start()
 
-    // A container image is built once, so the operator accepts the loss with an environment variable at start.
     await writeMigrations(root, [init, seed, dropLegacy])
     const server = await buildNodeServer(root, { connection: { url }, migrateOnStart: true })
     await expect(server.start({ VITEHUB_DATABASE_ALLOW_DATA_LOSS: "true" })).rejects.toThrow(/VITEHUB_DATABASE_ALLOW_DATA_LOSS=1/)
@@ -439,7 +429,6 @@ describe("database.migrateOnStart", () => {
     expect(started.stdout).toContain('[vitehub] Database "default": applied 20231114221322_drop_legacy.')
     expect(await readLedger(url)).toEqual([init.when, seed.when, dropLegacy.when])
 
-    // `vitehub database migrate --dry-run` reads the same run on a new file and finds no data loss either.
     const database = { connection: { url: `file:${join(root, "data/new.sqlite")}` }, dialect: "sqlite", generatedSchemaFile: "", migrationsDir, mode: "default", name: "default", orm: "drizzle" } satisfies ResolvedDrizzleDatabaseConfig
     const [error, plan] = await readMigrationPlan(database, { env: {}, projectRoot: root })
     expect(error).toBeUndefined()
@@ -559,10 +548,6 @@ describe("database.migrateOnStart", () => {
   })
 })
 
-/**
- * A D1 HTTP proxy on a local port, backed by a SQLite file. Like D1, a request with many statements changes all or
- * nothing, and a single query answers in the `/raw` shape that the runtime reads.
- */
 async function startD1Proxy(root: string, rowlessWrites = false) {
   const client = createClient({ url: `file:${join(root, "d1.db")}` })
   const requests: string[] = []
@@ -598,11 +583,6 @@ async function startD1Proxy(root: string, rowlessWrites = false) {
   return { close: () => new Promise<void>(resolve => server.close(() => { client.close(); resolve() })), requests, rows, url }
 }
 
-/**
- * Cloudflare's D1 `/query` API as a `fetch` that never leaves the process, backed by a SQLite file. It answers in the
- * shape of the real API: rows as objects, and HTTP 400 with `errors` when a statement fails. Like D1, a request with
- * many statements changes all or nothing.
- */
 function mockCloudflareD1Api(root: string, accountId: string, databaseId: string) {
   const client = createClient({ url: `file:${join(root, "cloudflare-d1.db")}` })
   const endpoint = `https://api.cloudflare.com/client/v4/accounts/${accountId}/d1/database/${databaseId}/query`
@@ -656,7 +636,6 @@ describe("migrateOnStart with Cloudflare D1 over HTTP", () => {
     try {
       const server = await buildNodeServer(root, { migrateOnStart: true })
       expect(server.config.plugins).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
-      // The build keeps the Wrangler name of each folder, as a Cloudflare build does.
       expect(JSON.parse(readFileSync(join(migrationsDir, "d1-migrations.json"), "utf8"))).toEqual({ [init.tag]: "0000_init.sql", [seed.tag]: "0001_seed.sql" })
       const env = { D1_HTTP_TOKEN: "proxy-token", D1_HTTP_URL: d1.url }
 
@@ -665,11 +644,9 @@ describe("migrateOnStart with Cloudflare D1 over HTTP", () => {
         '[vitehub] Database "default": applied 20231114221321_seed.',
         JSON.stringify([{ id: 7, name: "Ada" }]),
       ])
-      // The second start finds nothing pending, so the seed row is not inserted twice.
       expect((await server.start(env)).stdout.trim()).toBe(JSON.stringify([{ id: 7, name: "Ada" }]))
       await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_seed.sql"]])
 
-      // `vitehub database migrate` reads the same table and finds nothing to apply.
       const database = { cloudflare: { databaseId: "drop-d1", http: { authToken: "proxy-token", url: d1.url }, migrationsDir }, dialect: "sqlite", generatedSchemaFile: "", migrationsDir, mode: "default", name: "default", orm: "drizzle" } as ResolvedDrizzleDatabaseConfig
       const [error, plan] = await readMigrationPlan(database, { env: {}, projectRoot: root })
       expect(error).toBeUndefined()
@@ -887,7 +864,6 @@ describe("migrateOnStart with Cloudflare D1 over HTTP", () => {
         if (!response.ok) throw new Error(JSON.stringify(payload))
         return payload.result.at(-1)!.results.rows
       }
-      // Both servers read the tables before either one applies the migration.
       let release!: () => void
       const bothRead = new Promise<void>(resolve => release = resolve)
       let reads = 0
@@ -920,12 +896,10 @@ describe("migrateOnStart with Cloudflare D1 over HTTP", () => {
     const api = mockCloudflareD1Api(root, "drop-account", "drop-d1")
     const users = sqliteTable("users", { id: integer("id").primaryKey(), name: text("name").notNull() })
     const relations = defineRelations({ users })
-    // This seed succeeds twice on its own, so only D1's rollback of the second copy keeps one row.
     const grace = { sql: "INSERT INTO `users` (`name`) VALUES ('Grace');", tag: "20231114221321_seed", when: seed.when }
     const statements = (migration: typeof init) => migration.sql.split("--> statement-breakpoint")
     const files = [init, grace].map((migration, index) => ({ dataLoss: [], name: `000${index}_${migration.tag.split("_")[1]}.sql`, sql: migration.sql, statements: statements(migration), tag: migration.tag }))
     const migrations = [init, grace].map(migration => ({ dataLoss: [], hash: migration.tag, name: migration.tag, statements: statements(migration), when: migration.when }))
-    // Both servers read the ledger before either one applies a migration.
     let release!: () => void
     const bothRead = new Promise<void>(resolve => release = resolve)
     let reads = 0
@@ -937,7 +911,6 @@ describe("migrateOnStart with Cloudflare D1 over HTTP", () => {
       }
       return response
     }
-    // Each server builds its own client, as two processes do.
     const start = (log: string[]) => {
       const db = createCloudflareD1HttpResolver({ cloudflare: { databaseId: "drop-d1", http: true }, name: "default" }, relations, racing)()
       return migrateOnStart([{ d1: { files }, db, dialect: "sqlite", migrations, name: "default" }], { log: message => log.push(message) })
@@ -950,12 +923,10 @@ describe("migrateOnStart with Cloudflare D1 over HTTP", () => {
         '[vitehub] Database "default": applied 20231114221320_init.',
         '[vitehub] Database "default": applied 20231114221321_seed.',
       ])
-      // Each server sent each migration. D1 rolled back the second copy, because its ledger row was not unique.
       expect(api.requests.filter(request => request.sql.includes("INSERT INTO `users`"))).toHaveLength(2)
       await expect(api.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_seed.sql"]])
       await expect(api.rows("SELECT name FROM users")).resolves.toEqual([["Grace"]])
 
-      // A later start reads the ledger and writes nothing.
       const sent = api.requests.length
       await start([])
       expect(api.requests.slice(sent).map(request => request.sql).filter(sql => !sql.startsWith("SELECT "))).toEqual([])
@@ -969,8 +940,6 @@ describe("migrateOnStart with Cloudflare D1 over HTTP", () => {
   it("adopts the ledger of Drop's own D1 migrator, and numbers a new folder that d1-migrations.json does not list", { timeout: 60_000 }, async () => {
     const root = await createD1Project()
     const migrationsDir = await writeMigrations(root, [init, seed])
-    // Drop's `scripts/migrate-d1.mjs` applied the listed folder into Wrangler's table. Then `drizzle-kit generate`
-    // wrote the seed folder, and nothing listed it, so that script would never apply it.
     await writeFile(join(migrationsDir, "d1-migrations.json"), `${JSON.stringify({ [init.tag]: "0004_init.sql" })}\n`)
     const d1 = await startD1Proxy(root)
     try {
@@ -979,7 +948,6 @@ describe("migrateOnStart with Cloudflare D1 over HTTP", () => {
       await d1.rows("INSERT INTO d1_migrations (name) VALUES ('0004_init.sql')")
 
       const server = await buildNodeServer(root, { migrateOnStart: true })
-      // The build gives the new folder the next number, as `vitehub database migrate` does.
       expect(JSON.parse(readFileSync(join(migrationsDir, "d1-migrations.json"), "utf8"))).toEqual({ [init.tag]: "0004_init.sql", [seed.tag]: "0005_seed.sql" })
       expect((await server.start({ D1_HTTP_TOKEN: "proxy-token", D1_HTTP_URL: d1.url })).stdout.trim().split("\n")).toEqual([
         '[vitehub] Database "default": applied 20231114221321_seed.',
@@ -1020,7 +988,6 @@ describe("migrateOnStart backup", () => {
   const startMigration = (entry: { sql: string, tag: string, when: number }) => ({ dataLoss: [], hash: entry.tag, name: entry.tag, statements: entry.sql.split("--> statement-breakpoint"), when: entry.when })
   const copyName = /^app-(?:[a-f0-9]{64}-)?\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-before-(.+)\.sqlite$/
 
-  /** Runs `migrateOnStart()` on a SQLite file with the migrations `entries`, and returns the log lines. */
   async function start(file: string, entries: Array<{ sql: string, tag: string, when: number }>, backup: { dir?: string, keep: number }) {
     const client = createClient({ url: `file:${file}` })
     const logs: string[] = []
@@ -1041,7 +1008,6 @@ describe("migrateOnStart backup", () => {
 
   it("copies a SQLite file before its pending migrations, and only when one is pending", async () => {
     const { backups, file } = await sqliteFile()
-    // A new database has nothing to keep.
     await start(file, [init], { keep: 3 })
     expect(existsSync(backups)).toBe(false)
 
@@ -1051,11 +1017,9 @@ describe("migrateOnStart backup", () => {
     expect(copies[0]).toMatch(copyName)
     expect(copies[0]!.match(copyName)![1]).toBe(seed.tag)
     expect(logs[0]).toBe(`[vitehub] Database "default": copied ${file} to ${join(backups, copies[0]!)} before 1 migration(s).`)
-    // The copy is the database before the start: the table without the seed row, and the ledger with `init` only.
     expect(await readLedger(`file:${join(backups, copies[0]!)}`)).toEqual([init.when])
     expect(await readLedger(`file:${file}`)).toEqual([init.when, seed.when])
 
-    // Nothing is pending, so the next start makes no copy.
     expect(await start(file, [init, seed], { keep: 3 })).toEqual([])
     expect(await readdir(backups)).toEqual(copies)
   })
@@ -1067,7 +1031,6 @@ describe("migrateOnStart backup", () => {
     await writeFile(join(dir, "notes.txt"), "kept")
     await writeFile(join(dir, "app-old-2023-11-14T22-13-20-000Z-before-x.sqlite"), "kept")
     await start(file, [init], { dir, keep: 2 })
-    // Three starts, each with one new migration, make three copies.
     for (const count of [2, 3, 4]) await start(file, [init, seed, grace, linus].slice(0, count), { dir, keep: 2 })
     const names = (await readdir(dir)).sort()
     expect(names.filter(name => copyName.test(name)).map(name => name.match(copyName)![1])).toEqual([grace.tag, linus.tag])
@@ -1084,7 +1047,6 @@ describe("migrateOnStart backup", () => {
       await start(file, [init, seed], { dir, keep: 1 })
     }
     expect(await readdir(dir)).toHaveLength(2)
-    // Prune one file's older copy without removing the other file's restore point.
     await start(first, [init, seed, grace], { dir, keep: 1 })
     const copies = await readdir(dir)
     expect(copies).toHaveLength(2)
@@ -1095,7 +1057,6 @@ describe("migrateOnStart backup", () => {
   it("stops the start before any migration when the copy fails", async () => {
     const { file, root } = await sqliteFile()
     await start(file, [init], { keep: 3 })
-    // A file where the folder should be makes the copy fail.
     const dir = join(root, "not-a-folder")
     await writeFile(dir, "")
     await expect(start(file, [init, seed], { dir, keep: 3 })).rejects.toMatchObject({
@@ -1126,7 +1087,6 @@ describe("migrateOnStart backup", () => {
       }))
     }
 
-    // A URL from the environment is checked when the server starts.
     const memory = createClient({ url: ":memory:" })
     try {
       await expect(migrateOnStart([{ db: drizzle({ client: memory }), dialect: "sqlite" as const, migrations: [startMigration(init)], name: "default" }], { backup: { keep: 3 } })).rejects.toMatchObject({
@@ -1164,7 +1124,6 @@ describe("migrateOnStart backup", () => {
 })
 
 describe("ensureMigrations", () => {
-  // Parallel calls and a later call, then the rows of `users`.
   const ensureThenSelect = [
     'import { ensureMigrations } from "@vite-hub/database"',
     'await Promise.all([ensureMigrations(), ensureMigrations("default")])',
@@ -1184,7 +1143,6 @@ describe("ensureMigrations", () => {
       '[vitehub] Database "default": applied 20231114221321_seed.',
       JSON.stringify([{ id: 7, name: "Ada" }]),
     ])
-    // A new process reads the ledger and finds nothing pending.
     expect((await server.start()).stdout.trim()).toBe(JSON.stringify([{ id: 7, name: "Ada" }]))
     expect(await readLedger(url)).toEqual([init.when, seed.when])
   })
@@ -1193,7 +1151,6 @@ describe("ensureMigrations", () => {
     const root = await createProject()
     await writeMigrations(root, [init, seed])
     const url = `file:${join(root, "data/app.sqlite")}`
-    // Without the ledger, a run of its own would apply `init` again and fail on the existing table.
     const server = await buildNodeServer(root, { connection: { url }, migrateOnStart: true }, [], false, [
       'import { useDatabase as useStartDatabase } from "@vite-hub/database"',
       'await useStartDatabase("default").db.$client.execute("DROP TABLE __drizzle_migrations")',
@@ -1226,7 +1183,6 @@ describe("ensureMigrations", () => {
       await client.execute("CREATE TABLE `gate` (`id` integer)")
       await ensureDatabaseMigrations(context, ["sqliteRetry"])
       await ensureDatabaseMigrations(context, ["sqliteRetry"])
-      // The failed run and one new run: the third call shares the second.
       expect(loads).toBe(2)
       expect((await client.execute("SELECT count(*) FROM gate")).rows[0]?.[0]).toBe(1)
     }
@@ -1251,11 +1207,9 @@ describe("ensureMigrations", () => {
           databases: Object.fromEntries(names.map(name => [name, { dialect: "sqlite" as const, migrations: name === "sharedFourth" ? [once, later] : [once] }])),
         }),
       }
-      // Two named calls, then a named call that overlaps the call for every Database.
       await Promise.all([ensureDatabaseMigrations(context, ["sharedFirst"]), ensureDatabaseMigrations(context, ["sharedSecond"])])
       await Promise.all([ensureDatabaseMigrations(context, ["sharedThird"]), ensureDatabaseMigrations(context)])
 
-      // The migration of the fourth Definition that the others do not have still applies.
       expect((await clients[0]!.execute("SELECT message FROM events ORDER BY rowid")).rows.map(row => row[0])).toEqual(["once", "later"])
       expect((await clients[0]!.execute("SELECT name FROM __drizzle_migrations ORDER BY id")).rows.map(row => row[0])).toEqual([once.name, later.name])
     }
@@ -1308,7 +1262,6 @@ describe("migrate on start defaults", () => {
     expect(selectMigrateOnStartDatabases(sqlite({ connection: { url: "libsql://app.turso.io" } }), settings, "node")).toEqual([])
     expect(selectMigrateOnStartDatabases(sqlite({ connection: { url: { env: "DATABASE_URL" } } }), settings, "node")).toEqual([])
     expect(selectMigrateOnStartDatabases(sqlite({ cloudflare: { http: {} }, connection: { url: "file:app.db" } }), settings, "node")).toEqual([])
-    // A URL from the environment migrates when the started server finds a local file.
     expect(selectLocalStartDatabases(sqlite({ connection: { url: { env: "DATABASE_URL" } } }), settings, "node")).toEqual(["default"])
     expect(selectLocalStartDatabases(sqlite({ connection: { url: "file:app.db" } }), settings, "node")).toEqual([])
     expect(selectLocalStartDatabases(sqlite({ connection: { url: "libsql://app.turso.io" } }), settings, "node")).toEqual([])
@@ -1316,7 +1269,6 @@ describe("migrate on start defaults", () => {
     expect(selectLocalStartDatabases(config, settings, "node")).toEqual(["default"])
     for (const host of [undefined, "cloudflare", "vercel"]) expect(selectLocalStartDatabases(sqlite({ connection: { url: { env: "DATABASE_URL" } } }), settings, host)).toEqual([])
     expect(selectLocalStartDatabases(config, resolveMigrateOnStart({ migrateOnStart: true })!, "node")).toEqual([])
-    // An unknown host is not Node.
     expect(selectMigrateOnStartDatabases(config, settings, undefined)).toEqual([])
     for (const host of ["cloudflare", "vercel", "bun"]) expect(selectMigrateOnStartDatabases(config, settings, host)).toEqual([])
   })
@@ -1458,7 +1410,6 @@ describe("migrate on start defaults", () => {
     const server = await buildNodeServer(root, {})
     expect(server.config.plugins).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
     expect((await server.start({ DATABASE_URL: `file:${join(root, "data/runtime.sqlite")}` })).stdout.trim().split("\n").at(-1)).toBe(JSON.stringify([{ id: 7, name: "Ada" }]))
-    // Remote libSQL from the environment is not migrated on start, and the server still starts.
     const remote = await buildNodeServer(root, {}, [], false, ['console.log("started")'])
     expect((await remote.start({ DATABASE_URL: "http://127.0.0.1:9" })).stdout.trim().split("\n").at(-1)).toBe("started")
     expect((await buildNodeServer(root, { migrateOnStart: false })).config.plugins).toBeUndefined()
@@ -1590,10 +1541,6 @@ describe("migratePostgres", () => {
   const ledgerTable = "\"drizzle\".\"__drizzle_migrations\""
   interface FakeRow { created_at: number, hash: string, id: number, name?: string }
 
-  /**
-   * A postgres.js client that records each query and answers the lock, identity, and ledger reads. `ledger` undefined
-   * has no table; rows without `name` make a Drizzle Kit 0.x table.
-   */
   function fakeClient({ busy = 0, database = "app", events, fail, ledger, role = "app", schemas = ["public"], started = "1794260759.623267" }: { busy?: number, database?: string, events?: string[], fail?: string, ledger?: FakeRow[], role?: string, schemas?: string[], started?: string }) {
     const queries: Array<[string, unknown[] | undefined]> = []
     const named = ledger?.every(row => row.name !== undefined)
@@ -1616,12 +1563,10 @@ describe("migratePostgres", () => {
   }
 
   it("takes the lock before it reads Drizzle's ledger, and applies each folder name that the ledger does not list", async () => {
-    // `older` is older than the newest row but has no row: Drizzle 1.0 applies it.
     const { client, queries } = fakeClient({ ledger: [{ created_at: 2, hash: "hash-0002_newer", id: 1, name: "0002_newer" }] })
     const log: string[] = []
     const applied = await migratePostgres([{ client, database: { migrations: [migration("0001_older", 1, ["CREATE TABLE a (id int)"]), migration("0002_newer", 2, ["CREATE TABLE b (id int)"])], name: "default" } }], { log: message => log.push(message) })
     expect(applied).toEqual(["0001_older"])
-    // One transaction holds the lock from the ledger read to the commit.
     expect(queries).toEqual([
       ["select pg_try_advisory_xact_lock(hashtext($1)) as locked", [postgresMigrationLock]],
       ["set local lock_timeout = '5s'", undefined],
@@ -1650,7 +1595,6 @@ describe("migratePostgres", () => {
   })
 
   it("upgrades a Drizzle Kit 0.x ledger under the lock, like Drizzle 1.0", async () => {
-    // Drizzle Kit 0.x stored the journal `when` in milliseconds; Drizzle 1.0 matches the second.
     const { client, queries } = fakeClient({ ledger: [{ created_at: 1_700_000_000_417, hash: "hash-0x", id: 1 }] })
     await migratePostgres([{ client, database: { migrations: [migration("20231114221320_init", 1_700_000_000_000, ["CREATE TABLE a (id int)"])], name: "default" } }], { log: () => {} })
     expect(queries.slice(6, 10)).toEqual([
@@ -1699,7 +1643,6 @@ describe("migratePostgres", () => {
 
   it("leaves SQLite as it was when a Postgres database refuses", async () => {
     const { client } = fakeClient({})
-    // postgres.js clients are functions.
     const postgresClient = Object.assign(() => {}, client)
     const sqliteMigrated: string[] = []
     const sqliteClient = { execute: async () => ({ rows: [] }), migrate: async () => sqliteMigrated.push("default"), protocol: "file" }
@@ -1720,7 +1663,6 @@ describe("migratePostgres", () => {
       { client: second.client, database: { migrations: [migration("b0", 2, ["CREATE TABLE b (id int)"])], name: "second" } },
     ], { log: message => log.push(message) })
     expect(log).toEqual(['[vitehub] Database "second": applied b0.'])
-    // One transaction on the first client runs every migration of the shared database.
     expect(first.queries.map(([query]) => query)).toContain("CREATE TABLE b (id int)")
     expect(second.queries.map(([query]) => query)).toEqual([expect.stringMatching(/^select current_database\(\)/)])
   })
@@ -1758,7 +1700,6 @@ describe("migratePostgres", () => {
       { client: second.client, database: { migrations: [migration("b0", 2, ["CREATE TABLE b (id int)"])], name: "second" } },
     ], { log: message => log.push(message) })
     expect(log).toEqual(['[vitehub] Database "second": applied b0.'])
-    // "alpha" sorts first, so its lock comes before the lock of "zeta", whatever the order of the Definitions.
     expect(events.filter(event => event.includes("pg_try_advisory_xact_lock")).map(event => event.split(":")[0])).toEqual(["alpha", "zeta"])
   })
 

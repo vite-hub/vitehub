@@ -33,9 +33,7 @@ interface GmailDraftInput {
   bcc?: string[]
   body: string
   cc?: string[]
-  /** Gmail message id to reply to. The draft joins its thread with matching reply headers. */
   replyTo?: string
-  /** Required for a new draft. A reply uses the subject of the original message. */
   subject?: string
   to: string[]
 }
@@ -183,15 +181,12 @@ function textDecoder(charset: string) {
     return new TextDecoder(charset)
   }
   catch {
-    // An unknown charset label falls back to UTF-8.
     return new TextDecoder()
   }
 }
 
-/** Charset of a MIME part from its `Content-Type` header, for example `ISO-8859-1`. Default: UTF-8. */
 function partCharset(part: GmailPart): string {
   const contentType = headers(part, ["Content-Type"])["content-type"] ?? ""
-  // Consume whole parameters so semicolons and charset text inside a quoted value are not delimiters.
   const parameters = /;\s*([^\s;=]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;\s]+))/g
   for (const parameter of contentType.matchAll(parameters)) {
     if (parameter[1]?.toLowerCase() === "charset") return (parameter[2] ?? parameter[3] ?? "utf-8").replace(/\\(.)/g, "$1")
@@ -200,7 +195,6 @@ function partCharset(part: GmailPart): string {
 }
 
 function encodeHeader(value: string): string {
-  // ASCII-only printable text stays readable. Other text uses RFC 2047 encoded words.
   return /^[\x20-\x7E]*$/.test(value) ? value : `=?UTF-8?B?${base64(new TextEncoder().encode(value))}?=`
 }
 
@@ -209,7 +203,6 @@ interface GmailReply {
   references: string
 }
 
-/** Builds an RFC 2822 message with a base64 text body, encoded as Gmail `raw`. */
 function gmailRawMessage(input: { bcc: string[], body: string, cc: string[], reply?: GmailReply, subject: string, to: string[] }): string {
   const body = base64(new TextEncoder().encode(input.body)).replace(/.{76}/g, "$&\r\n")
   const lines = [
@@ -237,7 +230,6 @@ function headers(part: GmailPart | undefined, names: readonly string[]): Record<
   return result
 }
 
-/** Decoded body parts of one MIME type. Gmail stores large bodies as attachments, so those are fetched. */
 async function textParts(read: (attachmentId: string) => Promise<string | undefined>, part: GmailPart | undefined, mimeType: string): Promise<string[]> {
   if (!part) return []
   if (part.mimeType === mimeType && !part.filename) {
@@ -330,10 +322,6 @@ function withoutReplyPrefix(subject: string): string {
   return subject.replace(/^(?:\s*re\s*:\s*)+/i, "").trim()
 }
 
-/**
- * Gmail adds a draft to a thread only when the thread id, `In-Reply-To`, `References`, and the subject match.
- * The original message supplies all of them.
- */
 async function gmailReplyTarget(connection: AgentConnectionClient, ops: typeof gmailOperations, replyTo: string, subject: string | undefined, signal?: AbortSignal) {
   const original = parse(messageSchema, await connection.call(ops.messagesGet, { id: replyTo, userId: "me", format: "metadata", metadataHeaders: replyHeaders }, { signal }), "gmail_draft")
   const values = headers(original.payload, replyHeaders)
@@ -431,8 +419,6 @@ export function gmail(options: GmailCapabilityOptions = {}): AgentCapabilityDefi
     requires: [{ primitive: "connections" }],
     tools: context => gmailTools(context, connection, enabled),
   }), {
-    // These paths were persisted by the pre-Connections Gmail capability.
-    // Retire only files still carrying the old capability ownership metadata.
     [workspaceRetirementPathsSymbol]: [".agents/skills/gmail/SKILL.md", "skills/gmail/SKILL.md"],
   })
 }

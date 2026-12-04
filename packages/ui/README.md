@@ -347,6 +347,8 @@ The styled parts render a few components by Nuxt UI's names: `UButton`, `UIcon`,
 
 A part uses a component given to `createViteHubUI({ components })` first, then a global one with the same name from `app.component()`, then the ui-sdk one.
 
+After adding or removing an icon in the UI sources, run `vp test test/icons.test.ts -u` from `packages/ui` to regenerate the icon list and Lucide shapes.
+
 ### Nuxt UI apps
 
 A Nuxt UI app keeps Nuxt UI's look when it passes the Nuxt UI components by name. The ViteHub Console and the docs do this for now. `@nuxt/ui/vue-plugin` registers no components, so pass them:

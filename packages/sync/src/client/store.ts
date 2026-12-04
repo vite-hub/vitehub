@@ -24,21 +24,12 @@ interface SyncPage {
   version: number
 }
 
-/** What a store shows to the other stores of its page. */
 interface SyncPageStore {
   name: string
-  /** The primary key column, once the store pulled. */
   key: () => string | undefined
-  /** The row with this key, without the writes that the actions of other stores make in this store. */
   row: (key: SyncKey) => SyncRow | undefined
-  /** The writes that the optimistic functions of this store make in the stores of `name`. */
   writes: (name: string) => readonly SyncLinkedWrite[]
-  /** Another store of the page changed. */
   changed: () => void
-  /**
-   * Keeps writes of actions that the server applied, until a pull brings the rows of the server. The store that calls
-   * it tells the page after.
-   */
   hold: (writes: readonly SyncLinkedWrite[]) => void
 }
 
@@ -83,14 +74,12 @@ interface PendingWrite {
   settle: (state: "applied" | "rejected", value: unknown) => void
 }
 
-/** A pull of the live stream, with the generation of the rows that the stream opened with. */
 interface LivePull {
   base: number
   generation: string
   pull: SyncPullResponse
 }
 
-/** Milliseconds between pulls while the live stream is open. The stream brings the changes, so this is a fallback. */
 const livePullInterval = 300_000
 
 const actionName = /^[a-z]\w*$/i
@@ -105,10 +94,6 @@ function isRetryable(error: SyncError): boolean {
   return error.code === "SYNC_NETWORK" || error.code === "SYNC_SERVER_ERROR"
 }
 
-/**
- * `true` when a server answered the next page of a snapshot with changes instead, as a server without paged snapshots
- * does. The rows after the page then never come, so the client starts the snapshot again.
- */
 function ignoredPage(sentAfter: string | undefined, pull: SyncPullResponse): boolean {
   return sentAfter !== undefined && !pull.reset && pull.after === undefined
 }
@@ -117,7 +102,6 @@ function isPush(value: unknown): value is SyncPushResponse {
   return Boolean(value) && typeof value === "object" && Array.isArray(Reflect.get(value as object, "results")) && isPull(Reflect.get(value as object, "pull"))
 }
 
-/** A short text that changes when the stored meta or outbox differs from the copy in memory. */
 function queueSignature(meta: SyncMeta | undefined, writes: readonly SyncQueuedWrite[]): string {
   return `${meta?.account}:${meta?.scope.id}:${meta?.version}:${meta?.cursor}:${writes.map(write => `${write.seq}${write.account ?? ""}${write.error ? "!" : ""}`).join(",")}`
 }
@@ -139,10 +123,8 @@ function lostError(): SyncError {
   return new SyncError("SYNC_CLEARED", "The old stored Sync copy was lost before the server confirmed this write, such as after the local IndexedDB database was deleted or closed.")
 }
 
-/** Thrown inside a round that `forget()` ended, so it writes nothing more. */
 const cancelled = new Error("The Sync round was cancelled.")
 
-/** A `SyncWrite` over `promise`. A write that nobody awaits must not report an unhandled rejection. */
 function thenable<TValue>(key: () => SyncKey, promise: Promise<TValue | undefined>, state: () => SyncWrite<TValue>["state"]): SyncWrite<TValue> {
   promise.catch(() => undefined)
   return {
@@ -162,10 +144,6 @@ function sameRow(a: SyncRow, b: SyncRow): boolean {
   return keys.length === Object.keys(b).length && keys.every(key => Object.is(a[key], b[key]) && Object.hasOwn(b, key))
 }
 
-/**
- * Keeps the row objects of `previous` where a row has the same fields, so a view that compares rows by identity, such
- * as a Vue child component, renders only the rows that changed. Only rows that a write or a pull touched can differ.
- */
 function stabilize(next: SyncView, previous: SyncView, put: readonly SyncKey[]): void {
   // SAFETY: `buildView` returns a map that this store owns, either a copy or the confirmed rows.
   const rows = next.rows as Map<SyncKey, SyncRow>
@@ -211,51 +189,36 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
   const { url, storage, environment } = options
   const where = options.where ?? {}
   const subset = whereKey(where)
-  // The name of the stored copy and of the locks. A subset has its own.
   const id = options.id ?? (subset ? `${url}?${subset}` : url)
   const listeners = new Set<() => void>()
   const pending = new Map<string, PendingWrite[]>()
   const failureCache = new WeakMap<SyncQueuedWrite, SyncFailure>()
   const optimistic = new Map<string, SyncOptimisticAction>()
   const reported = new Set<string>()
-  // Results of the actions of this tab that this tab sent, until their write settles. The storage keeps the results of
-  // actions that another tab made.
   const results = new Map<string, unknown>()
-  // Ids of writes on their way to storage. A new update does not merge into them.
   const storing = new Set<string>()
-  // The promises of the writes that `clearSync({ keepWrites: true })` kept.
   const parked = new Map<string, PendingWrite[]>()
-  // A server ignored the page of a snapshot, so the next pull starts a new snapshot.
   let freshSnapshot = false
 
   let meta: SyncMeta | undefined
   let confirmed = new Map<SyncKey, SyncRow>()
   let writes: SyncQueuedWrite[] = []
-  // Writes that wait for the storage. They show in the rows, and the next pass sends them once they are stored.
   let local: SyncNewWrite[] = []
-  // Stored writes that a retry replaced. The next flush removes them from storage.
   let removals: number[] = []
   let flushQueued = false
-  // The last write of a flush to storage. A pass waits for it, so it sends the writes made before it started.
   let flushed: Promise<void> = Promise.resolve()
-  // The rows with the writes of this store, and the view, which adds the writes of the actions of other stores.
   let base: SyncView = { rows: confirmed, pending: new Set(), outgoing: new Map() }
   let view = base
-  // `idle` until the stored copy is read, as on the server, so a server-rendered page hydrates without a mismatch.
   let status: SyncStatus = "idle"
   let loaded = false
   let error: SyncError | null = null
   let live = false
   let state!: SyncState<SyncRow>
-  // `true` once a pull answered, and once a destroyed store stopped.
   let pulled = false
   let stopped = false
-  // `true` once the first read of the stored copy ended, also when it failed.
   let started = false
 
-  // Each change in memory moves `version`, so a storage read that started before it does not overwrite it.
   let version = 0
-  // `forget()` moves `generation`, so a write that was stored before it does not come back.
   let generation = 0
   let passGeneration = 0
   let epoch = storage.epoch
@@ -269,28 +232,21 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
   let cancelTick: (() => void) | undefined
   let running: Promise<void> | undefined
   let again = false
-  // Live changes: the leader lock, the end of the lead, a server that has no stream, and pulls of the stream that wait
-  // for the lock.
   let stopLeader: (() => void) | undefined
   let endLead: (() => void) | undefined
   let liveRefused = false
   let livePulls: LivePull[] = []
-  // The generation of the rows when the stream of the tab opened with this store.
   let streamGeneration: string | undefined
-  // Writes of the actions of other stores of the page: the writes of applied actions until the next pull, the actions
-  // of this store whose writes other stores hold now, and the writes that the view shows.
   const { page } = options
   let held: { mark: number, write: SyncLinkedWrite }[] = []
   let holdMark = 0
   const handed = new Set<string>()
   let incomingText = "[]"
   let building = false
-  // `base` is built again after a change of this store, or of the page when its optimistic functions read other stores.
   let baseDirty = true
   let basing = false
   let readsPage = false
   let baseAt = 0
-  // The page version and the base of the view.
   let viewAt = 0
   let viewBase = base
 
@@ -307,10 +263,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     console.error(`The optimistic function of the Sync action ${JSON.stringify(write.op === "action" ? write.name : write.op)} of ${JSON.stringify(name)} failed. The server still runs the action.`, cause)
   }
 
-  // Keys that storage changes put since the last view. Their rows get new objects, and the view keeps the old ones
-  // when equal.
   let changedKeys: SyncKey[] = []
-  // The view and the state are built when read, so many writes in one tick build them once.
   let dirty = true
 
   /** The writes that the actions of the other stores of the page make in this store. */
@@ -368,7 +321,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     if (!dirty && viewAt === at) return state
     viewAt = at
     const own = ensureBase()
-    // The writes of the actions of this store in its own name show in it as in the other stores of the name.
     const linked = [...incoming(), ...own.outgoing.get(name) ?? []]
     const text = JSON.stringify(linked)
     if (!dirty && own === viewBase && text === incomingText) return state
@@ -458,7 +410,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
    */
   function handOver(applied: ReadonlySet<string>): void {
     if (!page || !applied.size) return
-    // The writes as this store makes them now. A store that holds them changes what a later function reads.
     const done = [...ensureBase().outgoing].map(([target, list]) => [target, list.filter(write => applied.has(write.id))] as const)
     for (const [target, list] of done) {
       if (!list.length) continue
@@ -482,7 +433,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
   function settleHandles(handlesById: Map<string, PendingWrite[]>, queue: readonly SyncQueuedWrite[], rows: ReadonlyMap<SyncKey, SyncRow>, waiting: ReadonlySet<string>, column: string | undefined, actionResults = results): void {
     if (!handlesById.size) return
     const stored = new Map(queue.map(write => [write.id, write]))
-    // Actions that another tab sent. Their results wait in storage.
     const sentElsewhere: [string, PendingWrite[]][] = []
     for (const [mutationId, handles] of handlesById) {
       const queued = stored.get(mutationId)
@@ -566,7 +516,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     pending.set(to, [...pending.get(to) ?? [], ...handles])
   }
 
-  /** `true` while the store has writes that it may send: writes not stored yet, or stored writes of the account. */
   /**
    * Whether a destroyed store still has work. With queued writes, it pulls once first: the stored account can be
    * another one than the account of the session now, and only a pull tells which writes the session may send.
@@ -604,8 +553,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
   function flush(keeping = false): void {
     flushQueued = false
     if ((!keeping && paused) || (!local.length && !removals.length)) return
-    // A write made before the stored copy was read gets its account from that copy, not from the next pull, which can
-    // come from another account.
     if (!started && !keeping) {
       flushQueued = true
       void loading.then(() => flush())
@@ -635,7 +582,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
         publish()
         return
       }
-      // A reload may have read these writes from storage already.
       const known = new Set(writes.map(write => write.id))
       const stored = addedWrites(change, result)
       const ids = new Set(batch.map(write => write.id))
@@ -663,7 +609,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
         for (const handle of pending.get(write.id) ?? []) handle.settle("rejected", reason)
         pending.delete(write.id)
       }
-      // The replaced writes are still in storage, so memory reads them again.
       void reload()
     })
   }
@@ -674,7 +619,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
    */
   async function commit(change: SyncStorageChange, released?: number): Promise<void> {
     if (passGeneration !== generation) throw cancelled
-    // A pull that brought nothing keeps the same state object, so a view does not render again for it.
     if (isUnchanged(meta, change)) {
       if (release(released)) {
         publish()
@@ -730,7 +674,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       if (paused) return
       epoch = from
       if (!lost) {
-        // Another tab sent the actions that left the queue without an error: the server applied them.
         const kept = new Set(stored.writes.map(write => write.id))
         handOver(new Set(writes.filter(write => write.op === "action" && !write.error && !kept.has(write.id)).map(write => write.id)))
       }
@@ -824,7 +767,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
   }
 
   async function pull(): Promise<boolean> {
-    // The writes held before the pull started are in its answer.
     const mark = holdMark
     for (;;) {
       const sentAfter = freshSnapshot ? undefined : meta?.after
@@ -886,15 +828,12 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
         return true
       }
       if (reason.code === "SYNC_ACCOUNT_CHANGED") {
-        // The session belongs to another account now. The writes wait in the outbox for their account, and the pull
-        // shows the rows of the new one.
         if (!(await pull())) return false
         attempts.push = 0
         return meta?.account === sentMeta.account ? fail(reason, undefined, "push") : true
       }
       if (isRetryable(reason) || reason.code === "SYNC_UNAUTHORIZED" || reason.code === "SYNC_FORBIDDEN") return fail(reason, answer.retryAfter, "push")
       attempts.push = 0
-      // The server refused the request itself, so sending it again gives the same answer.
       await commit({ update: sent.map(write => ({ ...write, error: toWireError(reason) })) })
       return true
     }
@@ -904,8 +843,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     attempts.push = 0
     recover()
     handOver(new Set(settled.results.keys()))
-    // The tab that made an action reads its result. When it is another tab, the result goes to storage with the
-    // removal of the write.
     const stored: [string, unknown][] = []
     for (const [mutationId, result] of settled.results) {
       if (pending.has(mutationId)) results.set(mutationId, result)
@@ -925,8 +862,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       await commit({ ...pulled, ...done, update: [...settled.update, ...pulled.update ?? []] })
       return true
     }
-    // The rows of the applied writes can be on a later page. The writes stay in the outbox, and show, until the pulls
-    // bring their rows. A pull that fails leaves them sent, and the next push gets `duplicate` for them.
     await commit({ ...pulled, update: [...settled.update, ...pulled.update ?? []] })
     if (!(await pull())) return false
     await commit(done)
@@ -941,7 +876,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
   async function applyLivePulls(): Promise<void> {
     while (livePulls.length) {
       const { base, generation: from, pull: next } = livePulls.shift()!
-      // A stream of another account, scope or table version. A new stream follows the rows that the store shows.
       if (!meta || from !== generationOf(meta, subset)) continue
       if (!next.reset && next.cursor <= meta.cursor) continue
       if (next.reset ? next.cursor < meta.cursor : base !== meta.cursor) {
@@ -964,10 +898,8 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       if (paused) return
       const at = version
       const queue = await storage.readQueue(id)
-      // Another tab changed the stored copy since this tab read it.
       if (storage.epoch !== epoch || (at === version && queueSignature(queue.meta, queue.writes) !== queueSignature(meta, writes))) await reload()
       passEpoch = epoch
-      // A destroyed store sends its writes, then stops.
       if (destroyed && !hasWork()) return
       await applyLivePulls()
       if (!meta || wantPull) {
@@ -994,7 +926,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     running ??= (async () => {
       try {
         await loading
-        // A round that failed waits for its backoff timer, also when a write asked for another round meanwhile.
         while (again && !pendingRetry && !(destroyed && !hasWork())) {
           again = false
           await environment.lock(`vitehub-sync:${id}`, pass).catch((cause: unknown) => {
@@ -1010,7 +941,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       }
       finally {
         running = undefined
-        // A destroyed store stops when its writes are sent, or a failure that is not retried stopped them.
         if (destroyed && !pendingRetry) stopDraining()
       }
     })()
@@ -1064,9 +994,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
         void schedule()
         return
       }
-      // A pull of another account, scope or table version: the stream gives nothing more to this store. The store pulls,
-      // then opens the stream again. When the pull keeps the generation, the stream is wrong, such as a proxy that mixed
-      // two sessions, and the next stream waits for the backoff.
       streamGeneration = undefined
       wantPull = true
       void schedule().then(() => {
@@ -1079,7 +1006,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
         liveRefused = true
         return
       }
-      // A pull shows what went wrong, and the round that succeeds joins the stream again.
       wantPull = true
       void schedule()
     },
@@ -1128,7 +1054,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     setLive(false)
   }
 
-  // A destroyed store stays on the page until it stopped, so its queued actions still show in the other stores.
   const link: SyncPageStore = {
     name,
     key: () => meta?.key,
@@ -1138,13 +1063,11 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       for (const listener of listeners) listener()
     },
     hold(list) {
-      // Only the writes that change what this store shows, such as a row that comes into its subset or leaves it.
       const rows = new Map(ensureBase().rows)
       const shown = list.filter(write => linkWrite(rows, write, where, meta))
       if (!shown.length) return
       const mark = ++holdMark
       held = [...held, ...shown.map(write => ({ mark, write }))]
-      // The store that hands the writes over tells the page once, after every store holds them.
       dirty = true
       baseDirty = true
       wantPull = true
@@ -1189,7 +1112,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
   function forget(keepWrites = false): void {
     const reason = new SyncError("SYNC_CLEARED", "The Sync data was cleared before the server confirmed this write.")
     if (keepWrites) {
-      // The writes of this tick go to storage first. A write gets the account of the stored copy there.
       if (local.length) flush(true)
       const kept = [...writes.filter(write => write.account !== null), ...local.filter(write => storing.has(write.id) && (write.account !== null || meta))]
       for (const { id: mutationId } of kept) {
@@ -1274,7 +1196,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     },
     update(key, patch) {
       assertOpen()
-      // A later patch of the same row in the same tick merges into the update that waits, so one push sends one update.
       const account = owner()
       const target = mergeTarget(local, key, account, storing)
       const keySource = target?.keySource ?? insertSource(key)
@@ -1290,7 +1211,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       return enqueue({ id: randomUUID(), account: owner(), key, op: "delete", ...(keySource ? { keySource } : {}) })
     },
     actions: actionCalls<TArgs>((action, args) => {
-      // The key of an action is its id, so the rows that its optimistic function inserts keep their keys on a replay.
       const mutationId = randomUUID()
       return enqueue({ id: mutationId, account: owner(), key: mutationId, op: "action", name: action, args: structuredClone(args) })
     }),
@@ -1303,7 +1223,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       assertOpen()
       const failed = findFailure(failure)
       if (!failed) throw syncErrors.SYNC_UNKNOWN_FAILURE()
-      // The retry is a new write with a new id, since the server refused the old one.
       const { seq: _seq, error: _error, ...write } = failed
       const id = randomUUID()
       return enqueue({ ...write, id, ...(write.op === "action" ? { key: id } : {}) }, failed)
@@ -1320,7 +1239,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     destroy() {
       if (destroyed) return
       destroyed = true
-      // The writes of this tick go to storage now. The store keeps sending its queue, and stops when it is empty.
       if (flushQueued) flush()
       stopEvents()
       stopLive()

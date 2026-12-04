@@ -50,7 +50,6 @@ export function createWorkspace(definition: WorkspaceDefinition, options: { reus
       return await store.getMeta?.(key)
     },
     async setMeta(key, value, capability?: typeof workspaceInternalMetadataCapability) {
-      // Internal writers use the Store. Public callers cannot forge their records.
       const metadataKey = capability === workspaceInternalMetadataCapability ? key : assertPublicWorkspaceMetaKey(key)
       await store.setMeta?.(metadataKey, value)
     },
@@ -86,7 +85,6 @@ export function createWorkspace(definition: WorkspaceDefinition, options: { reus
     },
     async rebase(options) {
       if (!store.rebase) throw workspaceErrorDiagnostics.WORKSPACE_R0026({ message: "[vitehub] Workspace Store does not support rebasing." })
-      // A takeRemote path replaces local content, so Source-backed paths are rejected.
       const grants = []
       for (const path of options?.takeRemote ?? []) grants.push(await files.assertWritable(path))
       await rebaseStore(grants, options)

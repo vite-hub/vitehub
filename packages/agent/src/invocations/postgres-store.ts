@@ -46,7 +46,6 @@ function serialize(value: unknown): string {
   return JSON.stringify(value, (_key, item: unknown) => typeof item === "bigint" ? String(item) : item)
 }
 
-/** Postgres text cannot hold U+0000. JSON text escapes it, so only plain text columns need this. */
 function plainText(value: string): string {
   return value.includes("\u0000") ? value.replaceAll("\u0000", "") : value
 }
@@ -58,7 +57,6 @@ function isTerminal(status: string): boolean {
 function capabilityIds(record: Omit<AgentInvocationRecord, "cursor">): string[] {
   const ids = new Set<string>()
   const add = (value: unknown) => {
-    // jsonb cannot hold U+0000, and no stored ID can contain it.
     const id = typeof value === "string" ? value.trim() : ""
     if (id && !id.includes("\u0000")) ids.add(id)
   }
@@ -82,7 +80,6 @@ function storedRecord(record: AgentInvocationRecord): Omit<AgentInvocationRecord
   return stored
 }
 
-/** The values of the record columns, in the order of `recordColumns`. */
 function recordValues(record: Omit<AgentInvocationRecord, "cursor">, recordRow: Omit<AgentInvocationRecord, "cursor"> = record): PostgresValue[] {
   return [
     record.status,
@@ -100,7 +97,6 @@ function recordValues(record: Omit<AgentInvocationRecord, "cursor">, recordRow: 
 const recordColumns = ["status", "agent_name", "trace_id", "search", "summary", "capability_ids", "triggered_by", "updated_at", "record"]
 
 function parseRecord(value: unknown, sequence: unknown): AgentInvocationRecord {
-  // Internal invariant: this store writes the record column as text.
   if (typeof value !== "string") throw invariantError("Postgres Agent Invocation rows must hold the record as text.")
   // SAFETY: The store writes this column from records that applyAgentInvocationStoreUpdate() produced.
   // doctor-disable-next-line typescript/boundaries/no-unvalidated-deserialization -- The store reads its own serialized AgentInvocationStoreCreateInput from its migrated table.
@@ -109,14 +105,12 @@ function parseRecord(value: unknown, sequence: unknown): AgentInvocationRecord {
 }
 
 function parseSummary(value: unknown, sequence: unknown): AgentInvocationSummary {
-  // Internal invariant: this store writes the summary column as text.
   if (typeof value !== "string") throw invariantError("Postgres Agent Invocation rows must hold the summary as text.")
   // SAFETY: The store writes summaries together with the full record.
   // doctor-disable-next-line typescript/boundaries/no-unvalidated-deserialization -- recordValues() writes the typed record metadata into this column in the same statement as the record.
   return { ...JSON.parse(value) as Omit<AgentInvocationSummary, "cursor">, cursor: String(sequence) }
 }
 
-/** Appended rows arrive as one comma-joined text of JSON objects, in position order. */
 function parseAppended(value: string): TraceEventLogEntry[] {
   const parsed: unknown = JSON.parse(`[${value}]`)
   if (!Array.isArray(parsed)) return []
@@ -152,9 +146,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
   }
 
   const read = async (sql: AgentInvocationPostgresQuery, id: string, observationNames?: readonly string[]): Promise<AgentInvocationRecord | undefined> => {
-    // The name column drops U+0000, so a name with it skips this filter. The exact filter below still applies.
     const filter = observationNames !== undefined && !observationNames.some(name => name.includes("\u0000"))
-    // One statement reads the record and its appended rows from one snapshot.
     const [row] = await sql.unsafe(`SELECT r.sequence::text AS sequence, r.record, (SELECT string_agg(o.observation, ',' ORDER BY o.position)
       FROM ${observationTable} o WHERE o.invocation_sequence = r.sequence${filter ? " AND o.name IN (SELECT jsonb_array_elements_text($2::text::jsonb))" : ""}) AS appended
       FROM ${table} r WHERE r.id = $1`, filter ? [id, JSON.stringify(observationNames)] : [id])
@@ -167,7 +159,6 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
     return { ...record, observations: observations.filter(observation => selected.has(observation.name)) }
   }
 
-  // Each selection uses one index. The count limit merges three ordered status scans and stops at maxRecords.
   const ageSelection = (updatedBefore: string) => ({ values: [updatedBefore], where: `status IN (${terminal}) AND updated_at < $1` })
   const countSelection = (limit: number) => ({
     values: [limit - 1],
@@ -182,7 +173,6 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       ...(maxAgeMs !== false ? [ageSelection(new Date(Date.now() - maxAgeMs).toISOString())] : []),
     ]
   }
-  // SKIP LOCKED leaves a record that another transaction writes for a later prune, so retention never waits or deadlocks.
   const deleteSelection = (selection: { values: PostgresValue[], where: string }) =>
     `DELETE FROM ${table} WHERE sequence IN (SELECT sequence FROM ${table} WHERE ${selection.where} FOR UPDATE SKIP LOCKED) RETURNING id`
   const prune = async (sql: AgentInvocationPostgresQuery, count: boolean) => {
@@ -203,7 +193,6 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       const sql = await client()
       const count = countRetentionDue(maxRecords)
       return await sql.begin(async (transaction) => {
-        // Retention before the insert lets a retried ID replace its expired record.
         await prune(transaction, count)
         const inserted = await transaction.unsafe(
           `INSERT INTO ${table} (id, ${recordColumns.join(", ")}) VALUES ($1, ${recordColumns.map((column, index) => column === "capability_ids" ? `$${index + 2}::text::jsonb` : `$${index + 2}`).join(", ")})
@@ -248,11 +237,9 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
     async claim(id, claimId, leaseMs, claimOptions) {
       if (!Number.isSafeInteger(leaseMs) || leaseMs < 1) throw agentDiagnostics.AGENT_R0916({ message: "[vitehub] Postgres Agent Invocation leaseMs must be a positive safe integer." })
       if (new TextEncoder().encode(claimId).byteLength > 512) throw agentDiagnostics.AGENT_R0917({ message: "[vitehub] Postgres Agent Invocation claimId must be at most 512 UTF-8 bytes." })
-      // A cursor that is not a sequence names no record.
       if (claimOptions?.expectedCursor !== undefined && !/^[1-9]\d{0,15}$/.test(claimOptions.expectedCursor)) return false
       const sql = await client()
       const expectedClaimIds = claimOptions?.expectedClaimIds === undefined ? null : JSON.stringify(claimOptions.expectedClaimIds)
-      // now() is the database clock, so hosts with different clocks agree on when a claim expires.
       const rows = await sql.unsafe(`UPDATE ${table}
         SET revision = revision + 1, claim_id = $2, claim_token = $3, claim_expires_at = now() + $4::bigint * interval '1 millisecond'
         WHERE id = $1 AND ($5::bigint IS NULL OR sequence = $5::bigint) AND ($6::text IS NULL OR trace_id = $6::text) AND (claim_id IS NULL
@@ -284,7 +271,6 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       const sql = await client()
       const count = countRetentionDue(maxRecords)
       return await sql.begin(async (transaction) => {
-        // The row lock makes concurrent updates of one Invocation run one after another, on every instance.
         const [row] = await transaction.unsafe(`SELECT sequence::text AS sequence, record, claim_id FROM ${table} WHERE id = $1 FOR UPDATE`, [id])
         if (!row || (claimId !== undefined && row.claim_id !== claimId)) return undefined
         const sequence = String(row.sequence)
@@ -298,8 +284,6 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
         if (updated === record) return record
         const next = storedRecord(updated)
         const ended = isTerminal(updated.status)
-        // A running record keeps appended observations in their own rows, so an append writes one small row and a
-        // record column that does not grow. A terminal record holds every observation in its record column.
         const changes = ended ? undefined : observationRowChanges(stored.observations, rows, updated.observations)
         const recordRow = { ...next, observations: ended ? next.observations : changes ? stored.observations : [] }
         await transaction.unsafe(

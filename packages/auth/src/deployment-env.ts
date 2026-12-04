@@ -4,8 +4,6 @@ import type { ResolvedAuthViteConfig } from "./types.ts"
 
 const owners = ["auth"]
 
-// `admins.ts`, `admin-claim-code.ts`, and `members.ts` own these names. They load Better Auth, so the Vite plugin does not import them.
-
 /**
  * The variables that Auth reads on the deployed host. Better Auth signs with the first Better Auth secret that is
  * set, else with the secret derived from `VITEHUB_SECRET`. `VITEHUB_ADMINS`, `VITEHUB_ADMIN_CLAIM`, and `VITEHUB_MEMBERS` are optional.

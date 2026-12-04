@@ -1,7 +1,5 @@
 import { consoleBytes } from "../../../client/format.ts";
 
-// Reads the `agent.input.attachments` observation: the attachments the model received and the ones left out.
-
 export const inputAttachmentsObservation = "agent.input.attachments";
 
 interface AttachmentRow {

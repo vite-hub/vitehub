@@ -54,7 +54,6 @@ test('status and check events match local head even without pull_requests', asyn
 })
 test('a status delivery with GitHub\'s REST commit object is stored and read back', async t => {
   const inbox = memory(t); await inbox.seed(repository, pr())
-  // GitHub's status webhook carries the REST commit, which has `sha` and no GraphQL `oid`.
   const commit = { sha: 'a', node_id: 'C_a', commit: { message: 'fix: repair', author: { name: 'onmax' } }, html_url: 'https://github.com/vite-hub/vitehub/commit/a' }
   const result = await post(inbox, 'rest-status', 'status', { id: 42, sha: 'a', context: 'Cloudflare Pages', state: 'failure', commit, branches: [] })
   assert.deepEqual(result.queued, [7])
@@ -261,7 +260,6 @@ test('persistent filters apply to discovery, labels, and claims; event rules onl
   await inbox.seed(repository, pr({ user: { login: 'alice' }, labels: ['repair'] }))
   const claim = (await inbox.claim(1))[0]!
   assert.ok(claim)
-  // Non-admission events still cancel work when eligibility changes.
   await post(inbox, 'label', 'pull_request', { action: 'labeled', sender: {login: 'someone'}, pull_request: pr({user: {login: 'alice'}, labels: ['repair', 'hold'], updated_at: '2026-09-13T11:00:00Z'}) })
   assert.equal((await inbox.get(repository, 7))?.status, 'terminal')
   await inbox.finish(claim, {text: 'stopped'})
@@ -280,7 +278,6 @@ test('a PR passes on either author allow list, a bot login matches in both spell
   const eligible = (login: string, association: string) => inbox.eligible(repository, normalizePullRequest(pr({ user: { login }, author_association: association })))
   assert.equal(eligible('alice', 'MEMBER'), true)
   assert.equal(eligible('renovate[bot]', 'NONE'), true)
-  // GraphQL names the same App 'renovate'; snapshot sync and the pre-push check read it that way.
   assert.equal(inbox.eligible(repository, normalizePullRequest({ number: 9, state: 'OPEN', author: { login: 'renovate', __typename: 'Bot' }, authorAssociation: 'NONE', headRefOid: 'a', headRefName: 'deps', baseRefName: 'main' })), true)
   assert.equal(eligible('mallory', 'NONE'), false)
   assert.equal(eligible('blocked', 'OWNER'), false)
@@ -297,7 +294,6 @@ test('admitApproved takes an outside PR once a maintainer approves it, keeps it 
   await post(inbox, 'opened', 'pull_request', { action: 'opened', sender: { login: 'outsider' }, pull_request: outside(approved, '2026-11-21T10:00:00Z') })
   assert.equal((await inbox.get(repository, 8))?.status, 'terminal')
   assert.equal((await inbox.claim(1)).length, 0)
-  // A friend without write access cannot admit it.
   await post(inbox, 'friend', 'pull_request_review', { action: 'submitted', sender: { login: 'friend' }, pull_request: outside(approved, '2026-11-21T10:00:00Z'),
     review: { id: 1, state: 'approved', commit_id: approved, author_association: 'CONTRIBUTOR', user: { login: 'friend', type: 'User' }, submitted_at: '2026-11-21T10:01:00Z' } })
   assert.equal((await inbox.get(repository, 8))?.status, 'terminal')
@@ -305,8 +301,6 @@ test('admitApproved takes an outside PR once a maintainer approves it, keeps it 
     review: { id: 2, state: 'approved', commit_id: approved, author_association: 'OWNER', user: { login: 'onmax', type: 'User' }, submitted_at: '2026-11-21T10:02:00Z' } })
   const [claim] = await inbox.claim(1)
   assert.equal(claim?.snapshot.number, 8)
-  // Only a push of the host's own commits extends the approval.
-  // Each registration bumps the revision, so the runtime passes the current snapshot, as here.
   const current = async () => ({ ...claim!, snapshot: (await inbox.get(repository, 8))! })
   assert.equal(await inbox.registerProspectivePush(await current(), pushed, { parent: approved, hostOnly: false }), true)
   assert.equal(await inbox.registerProspectivePush(await current(), repaired, { parent: approved, hostOnly: true }), true)
@@ -315,7 +309,6 @@ test('admitApproved takes an outside PR once a maintainer approves it, keeps it 
   assert.notEqual((await inbox.get(repository, 8))?.status, 'terminal')
   await post(inbox, 'author-push', 'pull_request', { action: 'synchronize', sender: { login: 'outsider' }, pull_request: outside(pushed, '2026-11-21T10:06:00Z') })
   assert.equal((await inbox.get(repository, 8))?.status, 'terminal')
-  // A deny list still wins over an approval.
   const denied = normalizePullRequest(outside(approved, '2026-11-21T10:00:00Z', 'blocked'))
   assert.equal(inbox.eligible(repository, denied, (await inbox.get(repository, 8))!), false)
 })
@@ -329,16 +322,13 @@ test('admitApproved keeps an approval through a base update that the host asked 
   await post(inbox, 'approve', 'pull_request_review', { action: 'submitted', sender: { login: 'onmax' }, pull_request: outside(approved, '2026-11-21T10:00:00Z'),
     review: { id: 2, state: 'approved', commit_id: approved, author_association: 'OWNER', user: { login: 'onmax', type: 'User' }, submitted_at: '2026-11-21T10:02:00Z' } })
   await inbox.registerHostUpdate(repository, 8, approved)
-  // A probe's synthetic synchronize carries no sender or `before`, and leaves the update pending.
   await post(inbox, 'probe', 'pull_request', { action: 'synchronize', pull_request: outside(approved, '2026-11-21T10:03:00Z') })
   await post(inbox, 'host-update', 'pull_request', { action: 'synchronize', before: approved, after: updated, sender: { login: 'vitehub-bot[bot]', type: 'Bot' }, pull_request: outside(updated, '2026-11-21T10:04:00Z') })
   assert.deepEqual((await inbox.get(repository, 8))?.hostHeads, [{ head: updated, parent: approved }])
   assert.notEqual((await inbox.get(repository, 8))?.status, 'terminal')
-  // A merges API call returns its commit, which the host records at once.
   await inbox.registerHostUpdate(repository, 8, updated, merged)
   await post(inbox, 'host-merge', 'pull_request', { action: 'synchronize', before: updated, after: merged, sender: { login: 'vitehub-bot[bot]', type: 'Bot' }, pull_request: outside(merged, '2026-11-21T10:05:00Z') })
   assert.notEqual((await inbox.get(repository, 8))?.status, 'terminal')
-  // The author clicking "Update branch" after the host asked for one does not carry the approval.
   await inbox.registerHostUpdate(repository, 8, merged)
   await post(inbox, 'author-update', 'pull_request', { action: 'synchronize', before: merged, after: other, sender: { login: 'outsider', type: 'User' }, pull_request: outside(other, '2026-11-21T10:06:00Z') })
   assert.equal((await inbox.get(repository, 8))?.status, 'terminal')

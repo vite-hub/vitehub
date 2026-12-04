@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest"
 
 import { contentRealtimeEditor } from "../src/editor.ts"
 
-/** How the codec treats each fixture body: kept as written, kept in its own form, or read-only with the reason. */
 const verdicts: Record<string, "exact" | "canonical" | "readonly"> = {
   "cases/blockquote.md": "exact",
   "cases/code-fence-meta.md": "exact",
@@ -58,7 +57,6 @@ const verdicts: Record<string, "exact" | "canonical" | "readonly"> = {
   "extra/table-escaped-pipe.md": "canonical",
 }
 
-/** Fixture bodies: the Markdown corpus, and the playground posts without their frontmatter, as Content splits them. */
 async function fixtures(): Promise<Array<[string, string]>> {
   const result: Array<[string, string]> = []
   for (const folder of ["cases", "extra", "playground"]) {
@@ -101,9 +99,7 @@ describe("contentRealtimeEditor", () => {
       const room = await createRealtimeYDoc(editor, { body })
       const read = await readRealtimeYDoc(editor, room)
       room.destroy()
-      // The room keeps the final newline separately; the codec drops it.
       expect(read.body.trimEnd(), name).toBe(expected.trimEnd())
-      // The canonical form is stable: verifying it again keeps it as written.
       if (result.canonical !== undefined) expect(await editor.verify!(result.canonical, {}), name).toEqual({ writable: true })
     }
   })

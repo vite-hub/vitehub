@@ -106,14 +106,11 @@ export async function loadViteHubCliConfig(
     cwd: rootDir,
     dev: command === "serve",
     ...(importConfig ? { import: importConfig.import } : {}),
-    // Nuxt reads `$development` and `$production` from NODE_ENV, which `nuxt dev` and `nuxt build` set and a CLI command
-    // does not. Without it, discovery would resolve another config than the dev server and rewrite its generated files.
     envName: resolvedMode,
     overrides: { devtools: { enabled: false }, ...(mode ? { vite: { mode } } : {}), ...markers },
     ready: true,
   }
   if (mode) {
-    // Resolve directories without loading the project .env or installing modules first.
     const loadNuxtConfig = dependencies.loadNuxtConfig ?? (await resolveNuxtKit(rootDir)).loadNuxtConfig
     const config = await loadNuxtConfig({ ...options, dotenv: false, overrides: { ...options.overrides, dev: options.dev } })
     const nuxtRoot = config.rootDir || rootDir

@@ -36,7 +36,6 @@ const carol = { user: "carol", teams: ["c"] }
 interface PullData { name: string, where?: Record<string, unknown>, pull: SyncPullResponse }
 interface ErrorData { name: string, where?: Record<string, unknown>, error: SyncWireError }
 
-/** Reads the `open` event, which comes after the refusals and before the first pull. */
 async function opened(events: { next: (ms: number) => Promise<ParsedEvent | "timeout" | "end"> }): Promise<void> {
   expect(await events.next(1000)).toMatchObject({ event: "open", data: {} })
 }
@@ -48,7 +47,6 @@ function dataOf<T>(event: ParsedEvent | "timeout" | "end"): T {
 
 describe("live", () => {
   it("streams a pull at once when another caller pushes in this process", async () => {
-    // A check every minute: only the in-process wake can deliver the event in time.
     const app = await setup({ interval: 60_000, seconds: 30 })
     const held = await app.start(alice)
     const writer = await app.start(bob)
@@ -58,8 +56,6 @@ describe("live", () => {
     expect(response.headers.get("cache-control")).toBe("private, no-store")
     expect(response.headers.get("x-accel-buffering")).toBe("no")
     const events = readEvents(response)
-    // Nothing changed since the cursor of the client, so the stream sends no pull when it opens. It sends a comment
-    // at once, because Node sends the headers only with the first chunk of the body.
     await opened(events)
     expect(events.comments).toEqual([": open"])
     expect(await events.next(100)).toBe("timeout")
@@ -85,7 +81,6 @@ describe("live", () => {
     const { response, abort } = await app.live(caller, [as(all), { ...as(teamB), where: { teamId: "b" } }, { name: "tasks" }])
     const events = readEvents(response)
     await opened(events)
-    // The entry without a cursor gets a full snapshot at once.
     expect(dataOf<PullData>(await events.next(1000))).toMatchObject({ name: "tasks", pull: { reset: true, rows: [] } })
 
     await app.push(caller, { ...as(teamB), account: teamB.account, where: { teamId: "b" }, mutations: [{ id: "m1", op: "insert", value: { id: "n1", teamId: "b", body: "Team b" } }] })
@@ -120,14 +115,12 @@ describe("live", () => {
     const before = app.parameters.length
     await new Promise(resolve => setTimeout(resolve, 500))
     const statements = app.parameters.length - before
-    // About ten checks of one statement each. A check for each store would be about sixty.
     expect(statements).toBeGreaterThan(3)
     expect(statements).toBeLessThan(20)
     abort()
   })
 
   it("pulls every store of a check in one Database call, also when the stream opens", async () => {
-    // A check every minute: only the wake below runs a check after the first one.
     const app = await setup({ interval: 60_000, seconds: 30 })
     const teams = Array.from({ length: 50 }, (_, index) => `t${index}`)
     const caller = { user: "alice", teams }
@@ -137,11 +130,8 @@ describe("live", () => {
     const { response, abort } = await app.live(caller, held)
     const events = readEvents(response)
     await opened(events)
-    // One read of the change log and one batch for the 50 stores. On the Free plan, D1 allows 50 calls in a Worker
-    // invocation, and a batch is one call.
     expect(app.calls() - before).toBe(2)
 
-    // Server code writes a row in each team, outside the counted client.
     await app.client.execute({ sql: `INSERT INTO notes (id, team_id, body) VALUES ${teams.map(() => "(?, ?, ?)").join(", ")}`, args: teams.flatMap(team => [`n-${team}`, team, "Hello"]) })
     const changed = app.calls()
     wakeLiveStreams(app.services.db, "notes")
@@ -158,7 +148,6 @@ describe("live", () => {
     const caller = { user: "alice", teams }
     const held = []
     for (const teamId of teams) held.push({ ...as(await app.start(caller, { teamId })), where: { teamId } })
-    // Server code writes a row every 5 ms, outside the counted client.
     let written = 0
     const writer = setInterval(() => void app.client.execute({ sql: "INSERT INTO notes (id, team_id, body) VALUES (?, ?, ?)", args: [`w${written}`, teams[written++ % teams.length]!, "Busy"] }), 5)
     try {
@@ -184,8 +173,6 @@ describe("live", () => {
   it("checks the change log on an interval for writes of other processes, and skips other scopes", async () => {
     const app = await setup({ interval: 50, seconds: 30 })
     const held = await app.start(alice)
-    // Another services object with its own `db` function stands for another server process: its pushes do not wake
-    // this stream.
     const other: SyncServices = { ...app.services, db: () => app.db }
     const { response, abort } = await app.live(alice, [as(held)])
     const events = readEvents(response)
@@ -305,8 +292,6 @@ it("streams a write of server code on the next check of the change log", async (
 
 it("routes the live stream of the installed handler, and wakes it at once after a push to another definition of the table", async () => {
   const app = await setup(undefined)
-  // Two definitions of one table in one installed handler, which checks the change log every second and has its own
-  // services object, as in a ViteHub app.
   const everyone = defineSync({ table: notes, where: () => ({}), write: false })
   const handler = createSyncHandler({ definitions: { notes: app.definition, everyone }, db: () => app.db, session: app.services.identify! })
   const first = await (await handler.fetch(new Request(new URL("/app/_vitehub/sync/everyone", origin), { headers: { "x-user": "alice", "x-teams": "a" } }))).json() as SyncPullResponse

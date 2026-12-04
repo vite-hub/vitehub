@@ -33,7 +33,6 @@ const project = (kind: typeof kinds[number]) => kind === "gitlab" ? `/projects/$
 const notes = (kind: typeof kinds[number]) => `${project(kind)}${kind === "gitlab" ? "/merge_requests/42/notes" : "/issues/42/comments"}`
 const threadPath = (kind: typeof kinds[number]) => `${project(kind)}${kind === "gitlab" ? "/merge_requests/42" : "/pulls/42"}`
 
-// These payloads are hand-authored from the native webhook contracts.
 function payload(kind: typeof kinds[number], body = "@review-bot inspect this") {
   return kind === "gitlab" ? {
     object_kind: "note", event_type: "note",
@@ -88,7 +87,6 @@ function transport(kind: typeof kinds[number]) {
   return { ...fetcher, comment, overrides, user }
 }
 
-// Forgejo options are the subset that both Channels accept.
 async function harness(kind: typeof kinds[number], options: ForgejoChannelOptions = {}) {
   const directory = await mkdtemp(join(tmpdir(), "vitehub-forge-channels-"))
   const state = createLibsqlAgentState({ url: `file:${join(directory, "state.db")}` })
@@ -209,7 +207,6 @@ describe("Forge Channels through the webhook route", { timeout: 20_000 }, () => 
     expect(run).not.toHaveBeenCalled()
   })
 
-  // Forgejo sends no draft to ready event, so only GitLab covers ready_for_review.
   it.each(kinds.flatMap(kind => ["opened", "reopened", "synchronize", "ready_for_review"].map(action => ({ kind, action })))
     .filter(({ kind, action }) => kind === "gitlab" || action !== "ready_for_review"))("maps $kind $action into a pull request reconcile run", async ({ kind, action }) => {
     transport(kind)
@@ -253,7 +250,6 @@ describe("Forge Channels through the webhook route", { timeout: 20_000 }, () => 
     let invocation: unknown
     vi.spyOn(trigger, "invoke").mockImplementation(async (context, input) => {
       invocation = await invoke(context, input)
-      // Inspect authenticated translation before its separate durable execution.
       return Response.json({ accepted: true })
     })
     expect((await send(await request(kind, payload(kind), "rotating-settings"))).status).toBe(200)

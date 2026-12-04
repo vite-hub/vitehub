@@ -73,7 +73,6 @@ const tempDirectories: string[] = []
 
 const frameworkImports = { contentImportBase: "vite-hub/content", importBase: "vite-hub/source" }
 
-/** The Source plugins as `vitehub()` composes them: generated code imports `vite-hub/*`. */
 function frameworkHubSource(options: Parameters<typeof hubSource>[0] = {}) {
   const source = hubSource({ ...frameworkImports, ...options })
   return [source, viteHubTypesPlugin({ prepareSources: source.api.prepareSources })] as const
@@ -108,7 +107,6 @@ function collectionModule(name: string): string {
   ].join("\n")
 }
 
-/** Counts evaluations of the server/content.ts fixture. */
 const contentEvaluations = "__vitehubContentEvaluations"
 
 function contentModule(): string {
@@ -163,7 +161,6 @@ function config(plugin: Plugin) {
     define?: Record<string, string>
     nitro?: Record<string, unknown>
   } | void>
-  // Vite always passes the config env; Source reads `command` since #2627.
   return (viteConfig: ConfigHookInput) => configHook(viteConfig, { command: "serve", mode: "development" })
 }
 
@@ -675,7 +672,6 @@ describe("framework generated types", () => {
       handler: join(root, ".vitehub/content/route.mjs"),
       route: "/api/content/**",
     }])
-    // Agents receive this file's default export as the content primitive.
     expect(plugin.api.getContentDefinition(root)).toEqual({ handler: join(root, "server/content.ts") })
     await expect(readFile(join(root, ".vitehub/content/route.mjs"), "utf8")).resolves.toBe(
       [
@@ -698,13 +694,10 @@ describe("framework generated types", () => {
     const previewModule: unknown = await import(pathToFileURL(handlers[0]!.handler).href)
     const previewPlugin = Reflect.get(Object(previewModule), "default")
     if (!(previewPlugin instanceof Function)) throw new TypeError("Expected a generated Content preview plugin.")
-    // The plugin wraps Nitro's fetch entry; a request without the preview cookie passes straight through, and the
-    // server starts without loading server/content.ts.
     const nitroApp = { fetch: (_request?: Request) => "next" }
     previewPlugin(nitroApp)
     expect(nitroApp.fetch(new Request("https://example.test/blog"))).toBe("next")
     expect(Reflect.get(globalThis, contentEvaluations)).toBeUndefined()
-    // The first preview request loads it. This runtime has no preview, so the request passes through.
     await expect(nitroApp.fetch(new Request("https://example.test/blog", { headers: { cookie: "vitehub-content-preview=v1.1.token" } }))).resolves.toBe("next")
     expect(Reflect.get(globalThis, contentEvaluations)).toBe(1)
     await expect(readFile(join(root, ".vitehub/content/types.mjs"), "utf8")).resolves.toBe(
@@ -721,7 +714,6 @@ describe("framework generated types", () => {
         ``,
       ].join("\n"),
     )
-    // Until a development server writes the types, `.vitehub/types.d.ts` references an empty file.
     await expect(readFile(join(root, ".vitehub/types/content.d.ts"), "utf8")).resolves.toBe("export {}\n")
     const generatedModule: unknown = await import(pathToFileURL(handlers[2]!.handler).href)
     const generatedHandler = Reflect.get(Object(generatedModule), "default")
@@ -778,7 +770,6 @@ export default defineContent({ route: publicRoute, source: { async items() { ret
     const write = async (options: string) => await writeFile(file, `import { defineContent } from "vite-hub/content"
 export default defineContent(${options})
 `)
-    // Signed Source links need cache isolation even without collection previews.
     await write("{ sources: { docs: { async items() { return [] } } } }")
     expect(await sourcePlugin().api.prepareSources({ projectRoot: root })).toContainEqual(preview)
     await write(`{ workspace: "content", collections: { posts } }`)
@@ -818,7 +809,6 @@ export default defineContent(${options})
       if (!(fetchHandler instanceof Function)) throw new TypeError(`Expected a generated ${name} handler.`)
       return { fetch: (request: Request): Promise<Response> => fetchHandler.call(handler, request) }
     }
-    // Nitro 3 passes the Web request; the request origin fills in the site.
     const robots = await (await load("robots")).fetch(new Request("https://example.test/robots.txt"))
     expect(robots.headers.get("content-type")).toBe("text/plain; charset=utf-8")
     await expect(robots.text()).resolves.toBe("User-agent: *\nDisallow: /admin\n\nSitemap: https://example.test/sitemap.xml\n")
@@ -831,7 +821,6 @@ export default defineContent(${options})
     const mcp = await (await load("mcp")).fetch(new Request("https://site.test/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list-pages" } }) }))
     await expect(mcp.json()).resolves.toMatchObject({ result: { content: [{ type: "text", text: "[]" }], isError: false } })
 
-    // Only the routes the call turns on are generated, and removed again when they are off.
     await write(`{ sitemap: true, robots: false }`)
     expect((await sourcePlugin().api.prepareSources({ projectRoot: root })).flatMap((handler: { route?: string }) => handler.route ?? [])).toEqual(["/api/content/**", "/sitemap.xml"])
     await expect(readFile(join(root, ".vitehub/content/robots.mjs"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
@@ -858,16 +847,13 @@ export default defineContent(${options})
     expect(handlers.filter((handler: { route?: string }) => handler.route !== undefined)).toEqual([
       { handler: join(root, ".vitehub/content/markdown.mjs"), middleware: true, lazy: false, route: "/**" },
     ])
-    // A route or a server middleware at /** does not conflict with it.
     expect(mergeGeneratedSourceNitroConfig({ handlers: [{ handler: "app.mjs", route: "/**" }] }, handlers).handlers).toContainEqual(
       expect.objectContaining({ handler: join(root, ".vitehub/content/markdown.mjs"), middleware: true, lazy: false, route: "/**" }),
     )
-    // It loads when the server starts, so it imports only the light Markdown entry and loads server/content.ts on demand.
     await expect(readFile(join(root, ".vitehub/content/markdown.mjs"), "utf8")).resolves.toMatch(/^import \{ defineContentMarkdownHandler \} from "vite-hub\/content\/markdown"\nimport \{ serverFetch \} from "nitro"\n\nexport default defineContentMarkdownHandler\(\(\) => import\(/)
     const module: unknown = await import(`${pathToFileURL(join(root, ".vitehub/content/markdown.mjs")).href}?t=${Date.now()}`)
     const middleware = Reflect.get(Object(module), "default")
     if (!(middleware instanceof Function)) throw new TypeError("Expected a generated Markdown handler.")
-    // Without a published Markdown document at the path, the request passes through to the app.
     await expect(middleware({ req: new Request("https://example.test/guide.md") })).resolves.toBeUndefined()
 
     await write(`{ markdown: false }`)

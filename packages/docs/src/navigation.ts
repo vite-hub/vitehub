@@ -147,7 +147,6 @@ export async function loadDocsPanels(manifest: DocsManifest<DocsAppPage>, path: 
   for (const panel of section.pages.filter(page => page.panel && (normalized === page.path || normalized.startsWith(`${page.path}/`)))) {
     const load = loaders[panel.path]
     if (!load) continue
-    // The browser and the server keep each loaded module, so a second visit does not fetch the panel again.
     const { default: pages } = await load()
     const known = new Set(section.pages.map(page => page.path))
     section.pages.push(...pages.filter(page => !known.has(page.path)))
@@ -197,7 +196,6 @@ export function docsHomePath(manifest: DocsManifest<DocsAppPage>, start?: DocsSt
  */
 export function docsHasRail(manifest: DocsManifest<DocsAppPage>, icons: Pick<DocsIcons, "rail" | "sections">, groups: readonly DocsGroup[] = [], options: { categories: readonly string[], railExclude: readonly string[] } = { categories: [], railExclude: [] }): boolean {
   const entries = docsRailEntries(manifest, { ...options, groups }).flat()
-  // Each item shows its group's icon, else the icon of its first section, as the rail draws it.
   return entries.length > 3 && entries.some((entry) => {
     const section = entry.sections[0]!
     return Boolean(entry.icon || section.icon || icons.rail[section.id] || icons.sections[section.id])
@@ -336,7 +334,6 @@ function sidebarGroups<Page extends DocsAppPage = DocsPage>(pages: readonly Page
     if (group) group.push(page)
     else groups.set(label, [page])
   }
-  // A group of one page needs no heading, and a group without a heading cannot fold.
   return [...groups].map(([label, groupPages]) => {
     const heading = groupPages.length > 1 ? label : null
     return { label: heading, pages: groupPages, fold: fold && heading !== null }
@@ -370,7 +367,6 @@ export function docsPanelPages<Page extends DocsAppPage = DocsPage>(section: Pic
 /** The listed panels of a section, each with the number of listed pages inside it. The section sidebar links to each one. */
 export function docsSectionPanels<Page extends DocsAppPage = DocsPage>(section: Pick<DocsSection<Page>, "pages">): { page: Page, count: number }[] {
   return section.pages
-    // A panel inside another panel belongs to that panel's sidebar, not to the section's.
     .filter(page => page.panel && page.navigation && !section.pages.some(outer => outer.panel && page.id.startsWith(`${outer.id}/`)))
     .map(page => ({ page, count: page.panelSize ?? docsPanelPages(section, page).filter(candidate => candidate.navigation && candidate.id !== page.id).length }))
 }
@@ -486,7 +482,6 @@ export function docsRawSectionLinks(manifest: DocsManifest, path: string, siteUr
   const url = (page: DocsPage) => `${siteUrl}${docsRawPath(page.path)}`
   const item = (page: DocsPage) => `[${page.title}](${url(page)})${page === pages[index] ? " (this page)" : ""}`
   const blocks: string[] = []
-  // A section of one page has nothing beside it.
   if (section && pages.length > 1) {
     const lines = docsSidebarGroups(section).flatMap(({ label, pages: grouped }) => {
       if (label === null) return grouped.map(page => `- ${item(page)}`)
@@ -554,17 +549,14 @@ export function docsMcpInstallLinks(server: { name: string, url: string }): { cu
   }
 }
 
-/** Words of a search text: lowercase letters and digits. `KV_INVALID_TTL` has the words `kv`, `invalid`, and `ttl`. */
 function searchWords(text: string): string[] {
   return text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
 }
 
-// A query word of 4 to 7 characters can have one typo, a longer word two. Shorter words must match exactly.
 function allowedTypos(word: string): number {
   return word.length < 4 ? 0 : word.length < 8 ? 1 : 2
 }
 
-/** Edit distance with swapped neighbors as one edit, so "chatgtp" is one edit from "chatgpt". Stops early past `max`. */
 function editDistance(left: string, right: string, max: number): number {
   if (Math.abs(left.length - right.length) > max) return max + 1
   let before: number[] = []
@@ -586,7 +578,6 @@ function editDistance(left: string, right: string, max: number): number {
   return previous[right.length]!
 }
 
-// How well one query word matches a list of words: 1 for the same word, less for a prefix, a typo, or a part of a word.
 function wordMatch(query: string, words: readonly string[], fuzzy: boolean): number {
   let best = 0
   for (const word of words) {
@@ -610,8 +601,6 @@ interface SearchEntry {
   content: string[]
 }
 
-// A page title outranks a heading, a heading outranks the page's keywords and the headings above it, and those
-// outrank the text.
 const pageTitleWeight = 100
 const headingWeight = 40
 const keywordWeight = 30
@@ -655,14 +644,10 @@ export function createDocsSearch(records: readonly DocsSearchSection[]): (query:
         score += best
       }
       if (missed) continue
-      // A title that is only the query, such as "KV" for "kv", is the page the reader asked for. Half a title weight keeps
-      // a heading named "Install" below the page "Installation".
       const exact = entry.title.join(" ") === words.join(" ")
       if (exact) score += titleWeight / 2
       hits.push({ entry, inTitles, score, nested: entry.record.panel === true && !exact })
     }
-    // A page that search engines skip, such as the error code SCHEDULE_OS_CRON_UNSUPPORTED for "schedule cron",
-    // comes after a guide that matches as well. Its short title would otherwise win the tie.
     hits.sort((left, right) =>
       right.inTitles - left.inTitles
       || Number(left.entry.record.indexed === false) - Number(right.entry.record.indexed === false)

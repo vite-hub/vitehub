@@ -107,14 +107,12 @@ interface AgentCliContributingPlugin {
   vitehub?: ViteHubInspectionPluginMetadata & DurabilityPluginMetadata & {
     agent?: {
       transformWorkflowRegistry: (code: string, id: string) => Promise<string>
-      /** Runs the Agent Definition transform in a server build that does not run Vite transforms, such as Nitro on Nuxt 4.7. */
       transformAgentDefinition: (code: string, id: string, options: {
         root: string
         projectRoot?: string
         serverDirs?: string[]
         resolve?: (specifier: string, importer: string) => Promise<string | undefined>
       }) => Promise<AgentTransformResult | undefined>
-      /** The Agent files that a generated Workflow registry imports by path. */
       workflowModules: { index: string, runtimeWorkflow: string, serverInternal: string }
     }
     cli?: unknown
@@ -130,8 +128,6 @@ export type AgentVitePlugin = Plugin & AgentCliContributingPlugin & Partial<Pick
   api: { deploymentEnv: DeploymentEnvContribution }
 }
 
-// `vite` is an optional peer. Load its parser on demand so this entry stays
-// importable without it.
 async function parseTypeScript(): Promise<(source: string) => ReturnType<typeof import("vite").parseAst>> {
   const { parseAst } = await import("vite")
   return source => parseAst(source, { lang: "ts" })
@@ -178,7 +174,6 @@ const generatedAgentHttpRoute = "agent/http-route.ts"
 const generatedAgentDeclaredWebhookRouteHandler = "agent/declared-webhook-route.ts"
 const generatedAgentPreparationPlugin = "agent/preparation-plugin.ts"
 const generatedAgentPreparationHandler = "agent/preparation-route.ts"
-/** Readiness route for hosts with a webhook queue and no Workspace preparation. */
 const generatedAgentReadyHandler = "agent/ready-route.ts"
 const agentReadyRoute = "/_vitehub/ready"
 const generatedAgentWebhookQueuePlugin = "agent/webhook-queue-plugin.ts"
@@ -187,19 +182,16 @@ const generatedAgentProcessHosts = "agent/process-hosts.ts"
 const generatedAgentProcessHostsPlugin = "agent/process-hosts-plugin.ts"
 const generatedAgentProcessHostsDrain = "agent/process-hosts-drain.ts"
 const generatedAgentProcessHostsHealth = "agent/process-hosts-health.ts"
-/** Development-only Nitro handler for `vitehub agent invocations cancel`. Build output never contains it. */
 const generatedAgentInvocationsDevHandler = "agent/invocations-dev-handler.ts"
 const generatedAgentNetlifyFunction = "agent/netlify-function.mjs"
 const generatedAgentEmailRuntime = "agent/email-runtime.js"
 const generatedAgentRegistry = "agent/registry.mjs"
 const generatedAgentRegistryCatalog = "agent/registry-agents.mjs"
-/** Development-only Nitro plugin that installs the generated registry in the Agent package, which Node loads in `vite dev`. */
 const generatedAgentRegistryDevPlugin = "agent/registry-dev-plugin.ts"
 const agentRegistryId = "#vitehub/agent/registry"
 const netlifyAgentFunctionName = "vitehub-agent"
 const optionalAskDriverPeer = "advocaat"
 const agentPackageRoot = fileURLToPath(new URL("../", import.meta.url)).replace(/\\/g, "/")
-// AI gateways import advocaat for ask(); in this workspace the package is a sibling of the Agent package.
 const gatewaysPackageRoot = fileURLToPath(new URL("../../gateways/", import.meta.url)).replace(/\\/g, "/")
 const optionalAgentRuntimeExternals = [
   "@anthropic-ai/claude-agent-sdk",
@@ -223,7 +215,6 @@ const optionalNetlifyAgentBundleExternals = [
   "vitest/*",
 ]
 
-// The ChatGPT model is the only Agent module that imports @ai-sdk/openai.
 const chatgptModelProvider = "@ai-sdk/openai"
 const chatgptModelProviderWithoutConnections = "\0vitehub-agent:chatgpt-model-provider-without-connections"
 
@@ -263,13 +254,11 @@ function resolveNetlifyAgentBundleExternals(options: AgentGeneratedImportOptions
 
 interface InternalAgentModuleOptions extends AgentOptions {
   channelProjectRoot?: string
-  /** The specifier that generated code uses to import the KV package. */
   kvImport?: string
   processDiscordGateway?: boolean
   postgresStateDatabase?: boolean
   providerImportAliases?: Record<string, string>
   runtimeCapabilityImports?: Record<string, false | string>
-  /** Workflow module specifiers, or false when the facade disables Workflow. */
   workflowModules?: AgentWorkflowModules | false
   workspaceDependencyRuntimeImports?: WorkspaceDependencyRuntimeImports
 }
@@ -305,17 +294,14 @@ interface GeneratedAgentRuntimeCapability {
 }
 
 interface GeneratedAgentRuntimeCapabilityDefinition extends GeneratedAgentRuntimeCapability {
-  /** Reads the module from the owning plugin, for primitives that an application file defines. Undefined omits the primitive. */
   modulePath?: (plugin: Plugin, projectRoot: string | undefined) => string | undefined
 }
 
-/** The project root that ViteHub plugins key generated state by. Nuxt sets it explicitly. */
 function viteHubProjectRoot(config: { root?: string }): string {
   const configured: unknown = Reflect.get(config, VITEHUB_PROJECT_ROOT)
   return typeof configured === "string" && configured ? resolve(configured) : resolveViteHubProjectRoot(resolve(config.root || process.cwd()))
 }
 
-/** The Content runtime is the default export of the `server/content.ts` file that the Source plugin discovered. */
 function contentDefinitionPath(plugin: Plugin, projectRoot: string | undefined): string | undefined {
   const api: unknown = Reflect.get(Object(plugin), "api")
   const getContentDefinition: unknown = Reflect.get(Object(api), "getContentDefinition")
@@ -343,7 +329,6 @@ const generatedAgentRuntimeCapabilityDefinitions: GeneratedAgentRuntimeCapabilit
   { importName: "email", name: "email", packageName: "@vite-hub/email", pluginName: "@vite-hub/email/vite" },
   { importName: "agentI18n", name: "i18n", packageName: "@vite-hub/i18n/server", pluginName: "@vite-hub/i18n/vite" },
   { importName: "kv", name: "kv", packageName: "@vite-hub/kv", pluginName: "@vite-hub/kv/vite" },
-  // The `page()` Capability asks the person's page through a Realtime room.
   { importName: "agentRealtime", name: "realtime", packageName: "@vite-hub/realtime/agent", pluginName: "@vite-hub/realtime/vite" },
 ]
 
@@ -355,7 +340,6 @@ function configuredGeneratedAgentRuntimeCapabilities(
   const pluginNames = new Set(plugins.map(plugin => plugin.name))
   return generatedAgentRuntimeCapabilityDefinitions.flatMap(({ modulePath, ...capability }) => {
     if (modulePath) {
-      // An application-defined primitive exists only when its plugin found the file. `false` disables it.
       const plugin = plugins.find(candidate => candidate.name === capability.pluginName)
       const packageName = packageImports[capability.name] ?? (plugin ? modulePath(plugin, projectRoot) : undefined)
       return packageName ? [{ ...capability, packageName }] : []
@@ -370,14 +354,7 @@ function configuredGeneratedAgentRuntimeCapabilities(
   })
 }
 
-/**
- * Whether the generated ESM module at `importer` can import `specifier`. This uses Node resolution, not
- * `config.createResolver()`: `configResolved` runs before Vite creates its environments, and plugins
- * such as vite-plugin-inspect (Nuxt DevTools) wrap that resolver and throw without an environment.
- */
 function canImportFrom(importer: string, specifier: string, aliases: ResolvedConfig["resolve"]["alias"], conditions: string[]): boolean {
-  // Keep explicit aliases eligible: Vite may resolve a source file or virtual module that Node cannot.
-  // In particular, customResolver hooks must wait until Vite loads the generated route.
   if (aliases.some(({ find }) => typeof find === "string" ? specifier === find || specifier.startsWith(`${find}/`) : find.test(specifier))) return true
   return resolveModulePath(specifier, { cache: false, conditions, from: pathToFileURL(importer), try: true }) !== undefined
 }
@@ -414,8 +391,6 @@ async function writeStandaloneAgentRuntimeCapabilities(
   config: Pick<ResolvedConfig, "plugins" | "root">,
   capabilities: GeneratedAgentRuntimeCapability[],
 ): Promise<GeneratedAgentRuntimeCapability[]> {
-  // The generated Deno and Netlify route modules are host runtimes too. Keep
-  // their full capability record available to standalone handlers.
   const standaloneCapabilities = capabilities
   const emailCapability = standaloneCapabilities.find(capability =>
     capability.name === "email" && capability.packageName !== false
@@ -489,7 +464,6 @@ function transformGeneratedAgentWorkflowRegistry(
   const stateImports = state.libsql
     ? [
         `import { createLibsqlAgentState } from ${JSON.stringify(agentRuntimeModule("state"))}`,
-        // The State helper throws AGENT_R0893 and AGENT_R0894 with this import.
         `import { agentGeneratedRuntimeError as vitehubAgentRuntimeError, setAgentChannelDeliveryWorkflowStateResolver } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
       ]
     : state.cloudflare
@@ -513,8 +487,6 @@ function transformGeneratedAgentWorkflowRegistry(
           "",
         ]
       : []
-  // Nuxt writes this registry from its Nitro config hook before Vite resolves the host preset,
-  // and the Vite transform runs again on that file. The latest call owns the setup block.
   const registry = new MagicString(code)
   const setupEnd = generatedAgentWorkflowRegistrySetupLength(code)
   const setup = capabilityLoaders.imports.length || stateImports.length
@@ -592,7 +564,6 @@ function generatedAgentRouteCapabilities(options: AgentGeneratedImportOptions) {
   }
 }
 
-/** Discovers `*.agent.ts` files and `server/agents` definitions once per Agent name. */
 function discoverProjectAgentDefinitions(root: string, serverDirs = [join(root, "server")]): DiscoveredAgentDefinition[] {
   const definitions = [
     ...discoverAgentDefinitions({ mode: "vite-suffix", rootDir: root }),
@@ -676,7 +647,6 @@ type GeneratedLibsqlAgentStateOptions = Pick<AgentSqlStateProviderOptions, "jour
   database?: string
   durableUrlRequired?: boolean
   ephemeralHosting?: "cloudflare" | "netlify" | "vercel"
-  /** The URL is the local file that `vite dev` picks when the app sets none. */
   localDefault?: true
 }
 
@@ -703,10 +673,6 @@ function resolveAgentHosting(config: unknown): "cloudflare" | "netlify" | "verce
   if (process.env.NETLIFY || process.env.NETLIFY_DEV || process.env.NETLIFY_LOCAL) return "netlify"
 }
 
-// pkce-challenge, a dependency of @ai-sdk/mcp, exports only "browser" and "node" conditions, so Worker
-// conditions cannot resolve it. Its browser build uses only Web Crypto, which Workers provide. pkce-challenge 6.0.1
-// has the fix, but @ai-sdk/mcp allows only ^5.0.1. Remove when @ai-sdk/mcp allows 6.0.1 or a 5.x release has the fix
-// (https://github.com/crouchcd/pkce-challenge/pull/50#issuecomment-6941517852).
 function resolveWorkerPackageAliases(): Record<string, string> {
   try {
     const requireFromMcp = createRequire(createRequire(import.meta.url).resolve("@ai-sdk/mcp/package.json"))
@@ -714,7 +680,6 @@ function resolveWorkerPackageAliases(): Record<string, string> {
     return existsSync(browserEntry) ? { "pkce-challenge": browserEntry } : {}
   }
   catch {
-    // @ai-sdk/mcp is optional. Without it, the Worker bundle does not import pkce-challenge.
     return {}
   }
 }
@@ -821,7 +786,6 @@ function warnMissingServerlessStateUrl(config: ViteHubHintsConfig, state: Genera
   reportViteHubHint(config, agentDiagnostics.AGENT_STATE_URL_NOT_VISIBLE_AT_BUILD({ host: state.ephemeralHosting }))
 }
 
-/** The Agent state store for the durability report. A remote URL becomes `remote`, so no credential reaches the server bundle. */
 function agentStateDurabilityInput(options: ResolvedAgentModuleOptions, config: unknown, cloudflare: boolean, database?: string, nitroPreset?: string): AgentStateDurabilityInput | undefined {
   if (cloudflare) return { provider: "cloudflare" }
   const { driver } = options.providers.state
@@ -947,8 +911,6 @@ function mergeAgentNitroExternals(value: unknown): NitroConfig {
   const existingNoExternals = Array.isArray(nitro.noExternals) ? nitro.noExternals : []
   nitro.noExternals = nitro.noExternals === true
     ? true
-    // Keep the provider's Effect dependencies together so Nitro does not emit
-    // platform chunks with unresolved Effect peer imports in the Node output.
     : [...new Set([...existingNoExternals, "@t3tools/provider-runtime", "effect", "@effect/platform-node", "@effect/platform-node-shared"])]
   nitro.rollupConfig ||= {}
   // SAFETY: Nitro forwards this field to Rolldown, whose external option accepts the shared Rollup shape.
@@ -965,8 +927,6 @@ function mergeNitroHandlers(nitro: NitroConfig, handlers: Array<{ handler: strin
   const existingHandlers = Array.isArray(nitro.handlers) ? nitro.handlers : []
   return {
     ...nitro,
-    // Nitro imports a lazy handler on its first request. The Agent runtime and the Agent Definitions then do not load
-    // at server startup, which is Worker startup on Cloudflare.
     handlers: [...existingHandlers, ...handlers.map(handler => ({ ...handler, lazy: true }))],
   }
 }
@@ -1042,7 +1002,6 @@ function routeRegexSource(route: false | string | undefined, captureParams: stri
   }).join("/")}$`
 }
 
-/** Like `routeRegexSource()`, but matches the end of a pathname, so a base URL before the route does not change the match. */
 function routeSuffixRegexSource(route: false | string | undefined, captureParams: string[] = []): string {
   const source = routeRegexSource(route, captureParams)
   return source.startsWith("^") ? source.slice(1) : source
@@ -1192,12 +1151,10 @@ function colocatedAgentSkillsDecorator(
   }
 }
 
-/** The name and Workspace arguments that mark a discovered Agent with its host identity. */
 function discoveredAgentIdentityArguments(definition: DiscoveredAgentDefinition): string {
   return [definition.name, ...(definition.workspace ? [definition.workspace] : [])].map(value => JSON.stringify(value)).join(", ")
 }
 
-// A route that imports the Definition runs it with its host identity, also before the host routes load.
 function discoveredAgentIdentityDecorator(definition: DiscoveredAgentDefinition): DiscoveredAgentExportDecorator {
   return {
     decorate: value => `vitehubWithDiscoveredAgentName(${value}, ${discoveredAgentIdentityArguments(definition)})`,
@@ -1205,12 +1162,10 @@ function discoveredAgentIdentityDecorator(definition: DiscoveredAgentDefinition)
   }
 }
 
-// A folder Agent gets its Workspace only from its `workspace` key. Without the key, it fails when it loads if it owns one.
 function checksDeclaredWorkspace(definition: DiscoveredAgentDefinition): boolean {
   return !definition.workspace && isFolderAgentDefinition(definition)
 }
 
-// Server transforms check direct imports. The generated catalog also checks hosts that load untransformed Agent files.
 function declaredWorkspaceDecorators(definition: DiscoveredAgentDefinition): DiscoveredAgentExportDecorator[] {
   if (!checksDeclaredWorkspace(definition)) return []
   return [{
@@ -1219,7 +1174,6 @@ function declaredWorkspaceDecorators(definition: DiscoveredAgentDefinition): Dis
   }]
 }
 
-// Direct imports can create derived Agents before any generated registry loads the parent.
 function decorateDiscoveredAgentExport(
   output: MagicString,
   code: string,
@@ -1259,7 +1213,6 @@ function decorateDiscoveredAgentExport(
 
 const discoveredAgentExportValue = "\0vitehubAgentExport\0"
 
-/** The Channel names of each `defineAgent({ channels: ['slack'] })` call in a module. */
 function listedChannelNames(program: unknown, code: string, file: string): string[] {
   const agentOptions = discoverAgentOptionsStarts(code, file)
   const names = new Set<string>()
@@ -1339,7 +1292,6 @@ function listedAgentChannelNames(definitions: DiscoveredAgentDefinition[]): Set<
   }))
 }
 
-/** Non-Nitro outputs route only Channels that a discovered Agent lists. */
 function generatedNamedChannelRoutes(channels: readonly StandaloneChannel[] = [], typescript = false): string[] {
   return [
     `const channelWebhookAliases${typescript ? ": Record<string, { agent: string, webhook: string }>" : ""} = ${JSON.stringify(Object.fromEntries(Object.entries(standaloneChannelWebhookAliases(channels)).map(([path, target]) => [normalizeNitroRoute(path).replace(/\/+$/, "") || "/", target])))}`,
@@ -1351,7 +1303,6 @@ function generatedNamedChannelRoutes(channels: readonly StandaloneChannel[] = []
   ]
 }
 
-/** Resolves only the Channels listed by real Agent factory calls. */
 async function namedAgentChannelModules(
   code: string,
   parse: (code: string) => unknown,
@@ -1370,7 +1321,6 @@ async function namedAgentChannelModules(
   }))
 }
 
-/** Registers listed Channels before the Agent runs, without importing unrelated Channels. */
 async function transformNamedAgentChannels(
   output: MagicString,
   code: string,
@@ -1430,8 +1380,6 @@ type NamedChannelModuleResolver = (specifier: string, importer: string) => Promi
 function namedChannelModuleResolver(config: Pick<ResolvedConfig, "createResolver">): NamedChannelModuleResolver {
   let resolveModule: ReturnType<ResolvedConfig["createResolver"]> | undefined
   return async (specifier, importer) => {
-    // Resolve application aliases before deciding whether this is a local edge. Installed package imports
-    // remain outside the application graph, even when Vite resolves a workspace symlink to its real path.
     resolveModule ??= config.createResolver()
     const local = await resolveModule(specifier, importer, true) ?? specifier
     if (!local.startsWith(".") && !isAbsolute(local)) return
@@ -1450,7 +1398,6 @@ function applicationModuleResolver(
   }
 }
 
-/** Follow resolved application modules, independent of the import spelling, before adding an eager edge. */
 async function assertNamedChannelImportAcyclic(
   channel: { handler: string, name: string },
   agent: string,
@@ -1517,8 +1464,6 @@ function generatedRuntimeHelpers(): string[] {
     "type ViteHubGeneratedCloudflare = { context?: unknown, env?: Record<string, unknown> }",
     "type ViteHubGeneratedContext = Parameters<typeof getStandardContext>[0]",
     "",
-    // In a ViteHub app, the Request of a route and the event of a Nitro hook carry Standard Context, with the host
-    // lifetime and the Cloudflare bindings.
     "export function waitUntilFromContext(context: ViteHubGeneratedContext): AgentWaitUntil | undefined {",
     "  return getStandardContext(context).waitUntil",
     "}",
@@ -1532,13 +1477,10 @@ function generatedRuntimeHelpers(): string[] {
     "  if (typeof process === 'object' && (process.env.VERCEL || process.env.VERCEL_ENV)) return 'vercel' as const",
     "}",
     "",
-    // The routes answer every expected failure with a Response. The body has the `{ status, message }` shape of an H3 error.
     "function errorResponse(status: number, message: string): Response {",
     "  return Response.json({ status, message }, { status })",
     "}",
     "",
-    // A Fetchable gets no router parameters, so the routes read them from this path. Like the H3 router, it decodes the
-    // escapes of characters that need none, such as `%70` for `p`. Other escapes, such as `%20` and `%2F`, stay.
     "function routePathname(request: Request): string {",
     "  const pathname = new URL(request.url).pathname.replace(/%(?:2[146-9A-E]|3[0-9ABD]|4[0-9A-F]|5[0-9ABDF]|6[1-9A-F]|7[0-9ACE])/gi, escape => String.fromCharCode(Number.parseInt(escape.slice(1), 16)))",
     "  return pathname.replace(/\\/+$/, '') || '/'",
@@ -1646,7 +1588,6 @@ function generatedWebhookQueueResumeHelper(routeCapabilities: { requestOption: s
   ]
 }
 
-/** Startup warm-up of every webhook handler. The readiness route answers 503 until it finishes. */
 function generatedWebhookWarmupHelper(routeCapabilities: { requestOption: string }, runtimeRouteOption = ""): string[] {
   return [
     "const webhookWarmup = createAgentWebhookWarmup(Object.fromEntries(Object.entries(webhookHandlers).map(([name, handler]) => [",
@@ -1661,10 +1602,6 @@ function generatedWebhookWarmupHelper(routeCapabilities: { requestOption: string
   ]
 }
 
-/**
- * Lets the Console read Channel conversations through the same handlers, State, and identities as the webhook routes. A
- * Durable Object State needs the Cloudflare environment of the call, which the Console passes in.
- */
 function generatedChannelsConsoleHost(routeCapabilities: { requestOption: string }, runtimeRouteOption = "", cloudflare = false, chatUsesState = false): string[] {
   return [
     "installChannelsConsoleHost({",
@@ -1707,8 +1644,6 @@ async function writeOutboundChannelInventory(root: string, channels: readonly St
   ].join("\n"))
 }
 
-// Nitro's Netlify presets do not pass `context.waitUntil` (https://github.com/nitrojs/nitro/issues/5143, fix in
-// https://github.com/nitrojs/nitro/pull/5144), so the generated Agent function reads it from the Netlify context.
 function generatedNetlifyRuntimeHelpers(): string[] {
   return [
     "function waitUntilFromContext(context) {",
@@ -1747,7 +1682,6 @@ function generatedHostedWorkspaceRuntimeSetup(
       "  return store && typeof store === 'object' && 'driver' in store && typeof store.driver === 'string' && ['cloudflare', 'github'].includes(store.driver)",
       "}",
       "",
-      // Same env names as `hasVercelWorkspaceBlobEnv` in @vite-hub/workspace storage/provider.ts.
       `function hasHostedVercelBlobWorkspaceStore(module${typescript ? ": AgentRegistryModule" : ""}) {`,
       `  const agent = resolveAgentModule(module)${typescript ? " as WorkspaceAgentDefinition" : ""}`,
       "  const workspace = agent?.__vitehubWorkspaceAgentOptions?.workspace",
@@ -1763,7 +1697,6 @@ function generatedHostedWorkspaceRuntimeSetup(
   }
 }
 
-/** Load the complete decorated catalog only after the Agent runtime initializes. */
 async function writeAgentRuntimeRegistry(
   root: string,
   definitions: DiscoveredAgentDefinition[],
@@ -1793,14 +1726,11 @@ async function writeAgentRuntimeRegistry(
     await writeFileIfChanged(definitionCatalogPath, [...catalog.imports, "", ...catalog.setup, "", "export { agents }", ""].join("\n"))
     entries.push(`[${JSON.stringify(definition.name)}]: async () => (await import(${JSON.stringify(moduleImportSpecifier(registryPath, definitionCatalogPath))})).agents[${JSON.stringify(definition.name)}]`)
   }
-  // Keep the aggregate catalog for development refreshes and existing consumers.
   const aggregateCatalog = await generateAgentDeploymentCatalog(definitions, catalogPath, {
     channelHandlers: false,
     workspaceRegistry: false,
   })
   await writeFileIfChanged(catalogPath, [...aggregateCatalog.imports, "", ...aggregateCatalog.setup, "", "export { agents }", ""].join("\n"))
-  // Use a non-cyclic alias reset entry: server internals also import this registry,
-  // so their reset re-export can be uninitialized during an internal-first reload.
   await writeFileIfChanged(registryPath, [
     `import { loadInlineAgentChannel, resetPublicUrlAgentNames } from ${JSON.stringify(agentRuntimeModule("server/registry"))}`,
     "resetPublicUrlAgentNames()",
@@ -1844,7 +1774,6 @@ async function generateAgentDeploymentCatalog(
     typescript?: boolean
     workspaceRegistry?: false
     resetPublicUrlAgentNames?: boolean
-    /** Channels from `server/channels`. An inbound one that no Agent lists gets a host Agent for its webhook handler. */
     standaloneChannels?: readonly StandaloneChannel[]
   },
 ): Promise<GeneratedAgentDeploymentCatalog> {
@@ -1933,7 +1862,6 @@ async function generateAgentDeploymentCatalog(
             "",
           ]
         : []),
-      // Check the exported Agent before the catalog decorates it or registers its Workspace.
       ...definitions.flatMap((definition, index) => checksDeclaredWorkspace(definition)
         ? [`withDeclaredAgentWorkspace(resolveAgentModule(agent${index}), ${JSON.stringify(definition.name)})`]
         : []),
@@ -1951,8 +1879,6 @@ async function generateAgentDeploymentCatalog(
       `const agentIdentities${typescript ? ": Record<string, AgentHostIdentity>" : ""} = {${agentIdentityEntries ? `\n  ${agentIdentityEntries}\n` : ""}}`,
       ...(channelHandlers
         ? [
-            // The Agent that lists a Channel by name hosts its webhooks. An inbound Channel that no Agent lists gets a host
-            // Agent that only serves the Channel's webhooks; its trigger selects the Agent that runs.
             `const channelHosts${typescript ? ": Record<string, string>" : ""} = namedChannelHosts(agents)`,
             `const standaloneChannelAgents${typescript ? ": Record<string, AgentInput>" : ""} = {}`,
             ...standaloneChannels.flatMap((channel, index) => [
@@ -2046,15 +1972,11 @@ async function generateAgentWebhookRouteHandler(
     ...workflowRuntime.imports,
     ...workspaceDependencyRuntime.imports,
     ...routeCapabilities.imports,
-    // In a ViteHub app, the Request that Nitro passes to `fetch(request)` carries the Standard Context of the event.
     `import { getStandardContext } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
     "",
     ...workflowRuntime.setup,
     ...workspaceDependencyRuntime.setup,
     ...deploymentCatalog.setup,
-    // On Node, Nitro passes a srvx Request that builds its native Request lazily, from a body that the handlers have
-    // already read when they copy the request. The handlers get a plain Request with the same body stream instead, and
-    // the same Standard Context, so the headers that they prepare reach the response of the event.
     "function toWebhookRequest(request: Request): Request {",
     "  const { headers, method, signal, url } = request",
     "  return createAgentWebhookRequest({ body: request.body ?? undefined, from: request, headers, method, signal, url })",
@@ -2083,7 +2005,6 @@ async function generateAgentWebhookRouteHandler(
           "",
         ]
       : []),
-    // The patterns match the end of the path, so a Nitro base URL before the route does not move them.
     `const chatRoutePattern = new RegExp(${JSON.stringify(routeSuffixRegexSource(defaultAgentChatRoute, ["agent"]))})`,
     `const webhookRoutePattern = new RegExp(${JSON.stringify(routeSuffixRegexSource(options.webhookRoute, ["agent", "webhook"]))});`,
     ...(options.inspectionRoute
@@ -2092,7 +2013,6 @@ async function generateAgentWebhookRouteHandler(
     "",
     `const webhookAliases: Record<string, { agent: string, webhook: string }> = ${JSON.stringify(Object.fromEntries(Object.entries(options.webhookAliases || {}).map(([path, target]) => [normalizeNitroRoute(path).replace(/\/+$/, "") || "/", target])))};`,
     `const configuredWebhookAliasPaths = new Set<string>(${JSON.stringify((options.explicitWebhookAliasPaths || []).map(path => normalizeNitroRoute(path).replace(/\/+$/, "") || "/"))});`,
-    // A Channel route targets the Agent that lists the Channel, or its host Agent. A Channel with neither has no route.
     ...(options.standaloneChannels?.length
       ? [
           `const channelRouteNames = new Set<string>(${JSON.stringify(options.standaloneChannels.map(channel => channel.name))})`,
@@ -2105,12 +2025,9 @@ async function generateAgentWebhookRouteHandler(
         ]
       : []),
     "type DeclaredWebhookMatcher = { agent: string, matches: (pathname: string) => boolean }",
-    // This middleware runs for every request of the app. Declared paths come from the Agent Definitions, so it resolves
-    // them once. After that, a request that no Agent declares leaves before the middleware builds a Request or copies headers.
     "let declaredWebhookMatchers: DeclaredWebhookMatcher[] | undefined",
     "async function resolveDeclaredWebhookMatchers(req: Request, url: URL, optionsForAgent: (agent: string) => AgentChannelWebhookRouteOptions) {",
     "  if (declaredWebhookMatchers) return declaredWebhookMatchers",
-    // Resolve before acquiring the body stream, so unrelated application routes can still read it.
     "  const request = new Request(url, { headers: req.headers, method: req.method, signal: req.signal })",
     "  const matchers: DeclaredWebhookMatcher[] = []",
     "  for (const [agent, handler] of Object.entries(webhookHandlers)) {",
@@ -2119,8 +2036,6 @@ async function generateAgentWebhookRouteHandler(
     "  return declaredWebhookMatchers = matchers",
     "}",
     "",
-    // The declared webhook middleware runs this for every request. `undefined` passes the request on to the next handler.
-    // The middleware passes the URL that H3 already parsed. A request that no Agent declares returns before any await.
     "export function declaredWebhookResponse(request: Request, requestUrl?: URL): Promise<Response | undefined> | undefined {",
     "  const requestPathname = (requestUrl ?? new URL(request.url)).pathname",
     "  const pathname = requestPathname.replace(/\\/+$/, '') || '/'",
@@ -2146,7 +2061,6 @@ async function generateAgentWebhookRouteHandler(
     "  if (!matches.length) return",
     "  const scoped = matches.filter(agent => {",
     "    const publicUrl = resolvePublicUrl({ agentName: agent })",
-    // TLS may terminate at a proxy while the application receives HTTP for the same public host.
     "    return publicUrl && new URL(publicUrl).host === url.host",
     "  })",
     "  const agent = scoped.length === 1 ? scoped[0] : matches.length === 1 ? matches[0] : undefined",
@@ -2156,7 +2070,6 @@ async function generateAgentWebhookRouteHandler(
     "  return await handler(toWebhookRequest(request), '', optionsForAgent(agent))",
     "}",
     "",
-    // One Fetchable serves the chat, webhook, inspection, and alias routes (https://fetchable.org).
     "export default {",
     "  async fetch(request: Request): Promise<Response> {",
     "    const pathname = routePathname(request)",
@@ -2333,8 +2246,6 @@ async function writeAgentWebhookRouteHandler(
   await mkdir(dirname(handlerPath), { recursive: true })
   await writeFileIfChanged(handlerPath, await generateAgentWebhookRouteHandler(definitions, handlerPath, options))
   await writeFileIfChanged(join(root, generatedAgentHttpRoute), `export { default } from "./chat-webhook-route"\n`)
-  // Nitro middleware passes a request on when it returns nothing, so this one stays an event handler. A Fetchable must
-  // return a Response. It imports nothing from H3: it gives the Request to the route module.
   await writeFileIfChanged(join(root, generatedAgentDeclaredWebhookRouteHandler), [
     `import { declaredWebhookResponse } from "./chat-webhook-route"`,
     "",
@@ -2449,10 +2360,7 @@ async function writeAgentWebhookRouteHandler(
   }
   const queuePluginPath = join(root, generatedAgentWebhookQueuePlugin)
   if (options.libsqlState || options.recoverySweep) {
-    // A persistent server resumes queued deliveries at startup. Ephemeral hosts resume on
-    // the first webhook request, so its waitUntil keeps the function alive during the drain.
     const persistent = !options.libsqlState?.ephemeralHosting
-    // A persistent server also drains inline Chat invocations when it stops.
     const shutdown = persistent && options.shutdown !== false ? options.shutdown ?? {} : undefined
     const recoveryLeases = options.recoverySweep
     const internalImport = JSON.stringify(agentRuntimeModule("server/internal"))
@@ -2577,7 +2485,6 @@ async function generateAgentDiscordGatewayRouteHandler(
     `const webhookRoute = ${JSON.stringify(generatedWebhookRoute(options.webhookRoute))}`,
     `const defaultDurationMs = ${JSON.stringify(9 * 60 * 1000)}`,
     "const handlers = Object.fromEntries(Object.entries(agents).map(([name, agent]) => [name, createDiscordGatewayRouteHandler(agent)]))",
-    // The pattern matches the end of the path, so a Nitro base URL before the route does not move it.
     `const discordGatewayRoutePattern = new RegExp(${JSON.stringify(routeSuffixRegexSource(options.discordGatewayRoute, ["agent"]))})`,
     "",
     "export default {",
@@ -2950,7 +2857,6 @@ async function cleanupNetlifyAgentProviderOutput(
   })
 }
 
-// Multiple dev servers share process.env. Restore its input only after every participating plugin releases it.
 const channelSimulationOwners = new Set<object>()
 let channelSimulationPreviousValue: string | undefined
 
@@ -2997,21 +2903,16 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     const acquire = async () => {
       const { acquireDevModelEmulator } = await import("./internal/model-emulation-dev.ts")
       const url = await acquireDevModelEmulator(server, config.root, emulate, config.logger, fallback)
-      // The miniflare dev runner gives the Worker its Wrangler vars, not process.env.
       const nitro = nitroInstance
       if (url && nitro?.options.dev && (nitro.options.devServer?.runner || process.env.NITRO_DEV_RUNNER) === "miniflare") {
         const cloudflare = nitro.options.cloudflare ??= {}
         const wrangler = cloudflare.wrangler ??= {}
-        // The runner reads the selected named environment of the inline config, and a named environment does not
-        // inherit the top-level vars. When the inline config does not define that environment, the runner reads its top level.
         const environment = cloudflare.wranglerEnv ?? process.env.CLOUDFLARE_ENV
         const scope = (environment && wrangler.env?.[environment]) || wrangler
         scope.vars = { ...scope.vars, ...(fallback ? { VITEHUB_DEV_MODEL_FALLBACK_URL: url } : { VITEHUB_MODELS: "emulate", VITEHUB_EMULATE_URL: url }) }
       }
       return url
     }
-    // A config without environments, such as a hand-built one that runs the hooks, can create no dev server, so it has
-    // nothing to own. It must not fail the rest of configResolved, which every Agent dev feature depends on.
     for (const environment of Object.values(config.environments ?? {})) {
       const create = environment.dev.createEnvironment
       environment.dev.createEnvironment = async (...args) => {
@@ -3051,7 +2952,6 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
   let runtimeCapabilities: GeneratedAgentRuntimeCapability[] = []
   let standaloneRuntimeCapabilities: GeneratedAgentRuntimeCapability[] = []
   let installsCloudflareState = false
-  // True once the Nitro config of a build binds the Agent state Durable Object.
   let bindsCloudflareState = false
   let providerOutput: ProviderOutputCatalog | undefined
   const providerOutputGenerations = createProviderDeploymentOutputGenerationState()
@@ -3074,7 +2974,6 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     context?.environment ?? context ?? fallbackEnvironment
   let resolved: ResolvedConfig | undefined
   let nitroStateConfig: Record<string | symbol, unknown> | undefined
-  // The Agent state store that the server uses, when the app has hosted Agents.
   let stateDurability: AgentStateDurabilityInput | undefined
   let stateDatabase: string | undefined
   let stateDatabaseReady: Promise<string | undefined> | undefined
@@ -3108,7 +3007,6 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
 
   async function writeGeneratedAgentOutputs(config: ResolvedConfig) {
     const normalized = normalizeAgentOptions(agent)
-    // CLI stage servers resolve a serve config for discovery without starting an interactive dev server.
     // SAFETY: Vite preserves this optional discovery flag from the inline config.
     const cliStageServer = (config as ResolvedConfig & { vitehubCliDiscovery?: unknown }).vitehubCliDiscovery === true
     setChannelSimulation(Boolean(normalized && agent && agent.channels?.simulate && config.command === "serve" && !cliStageServer), config)
@@ -3126,8 +3024,6 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           ...discoverAgentDefinitions({ mode: "server-agents", rootDir: viteHubProjectRoot(config), scanDirs: definitionServerDirs }),
         ]
       : []
-    // Before the registry and routes import a file that exports no Agent. Discovery itself still lists the file, so
-    // inventory callers such as Vite Doctor can report it.
     for (const definition of registryDefinitions) await assertAgentDefaultExport(definition)
     await writeAgentRuntimeRegistry(generatedRoot, registryDefinitions, {
       agentHost: outboundOnly ? generatedOutboundChannelInventory : normalized && hasHostedAgents && normalized.runtime !== "deno" ? generatedAgentHttpRoute : undefined,
@@ -3135,8 +3031,6 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     await writeFileIfChanged(resolve(viteHubProjectRoot(config), generatedAgentNameTypes), renderAgentNameTypes(registryDefinitions, inlineAgentChannelNames(registryDefinitions, discoverHostedChannels(config, definitionServerDirs))))
     if (normalized && config.command === "serve") {
       const registryEntry = agentRuntimeModule("server/registry")
-      // Standalone hubAgent() also needs the app root in Node-loaded packages. Build the global's name at runtime
-      // because Nitro's replace rewrites define names inside strings too.
       const appRootGlobal = [
         'const appRoot = typeof __VITEHUB_AGENT_APP_ROOT__ === "undefined" ? undefined : __VITEHUB_AGENT_APP_ROOT__',
         'if (appRoot !== undefined) Reflect.set(globalThis, ["__VITEHUB_", "AGENT_APP_ROOT", "__"].join(""), appRoot)',
@@ -3148,7 +3042,6 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           install: "installAgentRegistry",
           module: moduleImportSpecifier(join(generatedRoot, generatedAgentRegistryDevPlugin), join(generatedRoot, generatedAgentRegistry)),
         },
-        // A configured KV store must come from the KV package that Vite resolves with the host's KV configuration.
         {
           from: registryEntry,
           install: "installAgentKV",
@@ -3163,8 +3056,6 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         },
       ]))
     }
-    // The handler names the dev server process. A CLI command that loads the project is not that server, and a
-    // rewrite with its process id makes the running server rebuild and reject its own token.
     // SAFETY: Vite keeps the CLI discovery flag of the inline config on the resolved config.
     const cliDiscovery = (config as ResolvedConfig & { vitehubCliDiscovery?: unknown }).vitehubCliDiscovery === true
     if (normalized && config.command === "serve" && normalized.runtime !== "deno" && !cliDiscovery) {
@@ -3257,27 +3148,19 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       },
     },
     resolveId: {
-      // Run before Vite resolves installed optional peers to absolute module paths.
       order: "pre",
       filter: { id: /^(?:@vite-hub\/kv|@ai-sdk\/openai|advocaat)$/ },
       async handler(source, importer, options) {
         if (source === "@vite-hub/kv" && isAgentPackageImporter(importer)) {
-          // Configured KV must bundle with the host's virtual config. Without hubKV(), keep the
-          // optional package and its unresolved virtual config out of unrelated Agent builds.
           if (!resolved?.plugins.some(plugin => plugin.name === "@vite-hub/kv/vite")) return { external: true, id: source }
           return
         }
         if (source === chatgptModelProvider && isAgentModule(importer)) {
-          // The ChatGPT model reads its plan credential through the connections runtime capability and stops with
-          // AGENT_R1016 before this import when the build gives Agents none, or `connections: false`. Workers compile
-          // every bundled module at isolate start, lazy ones too, so leave the package out of those builds.
           const connections = runtimeCapabilities.some(capability => capability.name === "connections" && capability.packageName !== false)
           if (resolved && !connections) return chatgptModelProviderWithoutConnections
           return
         }
         if (source !== optionalAskDriverPeer || !isAgentPackageImporter(importer)) return
-        // The ask Driver imports this optional peer lazily. Keep it external when the application does not install it,
-        // so Agents without driver.ask still build. An ask Driver then reports the missing package when it runs.
         return await this.resolve(source, importer, { ...options, skipSelf: true }) ?? { external: true, id: source }
       },
     },
@@ -3285,7 +3168,6 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       if (id === chatgptModelProviderWithoutConnections) {
         return chatgptWithoutConnectionsSource
       }
-      // Generated code imports Agent and Workspace files by path. In `vite dev`, Node loads them, as it loads the app's imports.
       return packageLoading.load(id, this.environment?.name)
     },
     async configureServer(server) {
@@ -3307,7 +3189,6 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         if (!definitionChange && !resourceChange && !/\.md$/i.test(normalizedFile)) return
         pendingDiscovery.set(file, Boolean(definitionChange || resourceChange))
         discoveryRefresh ??= (async () => {
-          // Coalesce directory copies before writing the complete catalog.
           await new Promise(resolve => setTimeout(resolve, 0))
           while (pendingDiscovery.size && !discoveryClosed && resolved) {
             const files = [...pendingDiscovery]
@@ -3331,10 +3212,8 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       }
       server.watcher?.on("add", refreshDiscovery)
       server.watcher?.on("unlink", refreshDiscovery)
-      // Register the Dev Loop route now; load the Agent runtime on its first request.
       const { registerAgentInvocationStreamEndpoint } = await import("./vite/invocation-stream-route.ts")
       await registerAgentInvocationStreamEndpoint(server, { runtimeCapabilities })
-      // Cancel runs in the Nitro dev environment, which owns the application's journals and abort handles.
       registerViteHubNitroDevEndpoint(server, {
         ...agentInvocationsDevGuard,
         nitroBaseURL: () => {
@@ -3394,7 +3273,6 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       invalidateAgentDevModules(context.server, moduleIds)
     },
     transform: {
-      // Only project modules and the generated Workflow registry change, and both are JavaScript or TypeScript.
       filter: { id: /\.[cm]?[jt]s(?:[?#]|$)/i },
       async handler(code, id) {
         if (!resolved?.root) return
@@ -3404,8 +3282,6 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         const serverProjectModule = definitionServerDirs.some(directory =>
           normalizedId.startsWith(`${resolve(directory).replace(/\\/g, "/")}/`),
         )
-        // Configured server directories can belong to installed Nuxt layers and still need project transforms.
-        // Skip other installed packages to avoid parsing dependencies on the first dev request.
         const projectModule = typescriptModule
           && (serverProjectModule
             || (!normalizedId.includes("/node_modules/") && normalizedId.startsWith(`${resolve(resolved.root).replace(/\\/g, "/")}/`)))
@@ -3435,7 +3311,6 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         ...recoveryDurability ? [{ export: "agentRecoveryDurability", input: recoveryDurability, module: resolveDurabilityModule(import.meta.url, "@vite-hub/agent/durability"), primitive: "agent-recovery" }] : [],
         ...processHostDurability ? [{ export: "agentProcessHostDurability", input: processHostDurability, module: resolveDurabilityModule(import.meta.url, "@vite-hub/agent/durability"), primitive: "agent-process-host" }] : [],
       ],
-      // The Console, `vitehub channels`, and agents run these. The app imports them through `vite-hub`.
       operations: () => [{ export: "agentChannelOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).agentChannelOperations, module: agentRuntimeModule("operations") }],
       providerOutput: {
         async prepareSources(sources) {
@@ -3627,11 +3502,6 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
             }]
           : []),
       ]
-      // `vitehub agent invocations cancel` runs in the Nitro runtime, so it reaches the application's journals.
-      // The handler exists only for the Development Server.
-      // CLI discovery resolves the application config to collect contributors; it does not start Nitro.
-      // The Console's discovery config intentionally includes its broad /_vitehub/** route, so do not
-      // install or validate the development-only invocation handler in that mode.
       // SAFETY: Vite preserves the optional discovery flag; both flags are checked against true.
       const cliDiscovery = (config as { server?: { middlewareMode?: unknown }, vitehubCliDiscovery?: unknown }).vitehubCliDiscovery === true
         || (config as { server?: { middlewareMode?: unknown } }).server?.middlewareMode === true
@@ -3714,7 +3584,6 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         },
       }
       if (resolved) {
-        // Vite prepends returned aliases. Append Worker fallbacks in place so user aliases match first.
         const configuredAliases = config.resolve?.alias
         config.resolve = {
           ...config.resolve,
@@ -3729,8 +3598,6 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         result.build = mergeBuildExternal(config as BuildWithRolldownOptions, optionalAgentRuntimeExternals)
       }
       if (nitroContext || nitroHandlers.length || installCloudflareState || installProcessDiscordGateway) {
-        // Replace the Nitro config in place. Vite concatenates arrays when it merges a returned config,
-        // so returning the complete Nitro config would repeat every user entry, such as Wrangler secrets.
         // SAFETY: Nitro's Vite plugin reads this open `nitro` key from the user config; mergedNitro starts from its value.
         ;(config as { nitro?: NitroConfig }).nitro = mergedNitro
       }
@@ -3831,8 +3698,6 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       providerOutputGenerations.capture(this, buildConfigs.get(context)?.providerOutput ?? providerOutput)
     },
     generateBundle(_options, bundle) {
-      // Worker builds resolve the provider runtime to a stub. Only codexDriver() and claudeCodeDriver() import it,
-      // so the stub is in the output only when the Worker can reach a provider Driver.
       const usesProviderDriver = Object.values(bundle).some(output => output.type === "chunk"
         && output.moduleIds.some(id => providerAgentWorkerStub.test(id.replace(/\\/g, "/"))))
       if (usesProviderDriver) throw agentDiagnostics.AGENT_B0019()
@@ -3894,7 +3759,6 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
               artifactDir: resolve(contributionArtifactDir, "sources"),
               paths: [
                 ...definitionSourcePaths,
-                // Standalone capabilities can import generated app modules, such as the Email definition.
                 ...(build?.runtimeCapabilities ?? standaloneRuntimeCapabilities).flatMap(capability =>
                   typeof capability.packageName === "string" && capability.packageName.startsWith(".")
                     ? [resolve(resolveViteHubGeneratedRoot(config), "agent", capability.packageName)]

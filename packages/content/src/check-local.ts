@@ -26,7 +26,6 @@ export interface ContentDirectoryCheckOptions extends ContentCheckOptions {
 
 const textExtensions = /\.(?:md|markdown|json|ya?ml|txt|csv)$/i
 
-/** The files below `dir`, without dot folders and `node_modules`, as a Source lists them. */
 async function readFolder(root: string, dir = root): Promise<SourceItem<string, unknown, object>[]> {
   const items: SourceItem<string, unknown, object>[] = []
   for (const entry of await readdir(dir, { withFileTypes: true })) {

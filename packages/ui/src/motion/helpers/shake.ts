@@ -2,7 +2,6 @@ import { writeMotionStyle } from "../registry.ts";
 import { motionSkipped, reduced } from "./frame.ts";
 import { cubicBezier, playTween } from "./tween.ts";
 
-// The shake of the comment box: 400ms, out to 5px and back, each step on this curve, as its CSS animation did.
 const duration = 0.4;
 const step = cubicBezier(0.36, 0.07, 0.19, 0.97);
 const frames: Array<[number, number]> = [[0, 0], [0.1, -1], [0.2, 3], [0.3, -5], [0.4, 5], [0.5, -5], [0.6, 5], [0.7, -5], [0.8, 3], [0.9, -1], [1, 0]];

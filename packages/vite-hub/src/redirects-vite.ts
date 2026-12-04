@@ -113,7 +113,6 @@ export function cloudflareRedirectsAssets(
     .filter(asset => !asset.fallthrough && asset.baseURL && asset.baseURL !== "/")
     .map(asset => `${base}${asset.baseURL!.replace(/^\/+|\/+$/g, "")}/`)
     .sort((a, b) => a.length - b.length)
-  // Wrangler refuses a rule that another rule makes redundant, such as `!/_nuxt/builds/*` next to `!/_nuxt/*`.
   const buildAssets = prefixes.filter((prefix, index) => !prefixes.slice(0, index).some(shorter => prefix.startsWith(shorter)))
   return {
     ...configured.run_worker_first === undefined ? { run_worker_first: [`${base}*`, ...buildAssets.map(prefix => `!${prefix}*`)] } : {},

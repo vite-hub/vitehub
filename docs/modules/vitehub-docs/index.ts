@@ -4,7 +4,6 @@ import { addTemplate, defineNuxtModule } from "nuxt/kit";
 import { capabilityReferences } from "./capability-references.ts";
 import { createDocsRedirectRouteRules } from "./redirects.ts";
 
-// ViteHub's own docs pieces on top of @vite-hub/docs: redirects of moved pages and the Agent Capability tool contracts.
 export default defineNuxtModule({
   meta: {
     name: "vitehub-docs",
@@ -17,7 +16,6 @@ export default defineNuxtModule({
       write: true,
       getContents: () => `export default ${JSON.stringify(references)};\n`,
     }).dst;
-    // Explicit route rules in nuxt.config.ts take precedence over removed-page redirects.
     nuxt.options.routeRules = { ...createDocsRedirectRouteRules(), ...nuxt.options.routeRules };
   },
 });

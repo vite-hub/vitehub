@@ -486,7 +486,6 @@ function createModelSafeWorkspaceFacade<Name extends WorkspaceName>(
         }
       : {}),
   }) as ReadonlyWorkspaceFacade<Name> & Partial<WorkspaceSessionStarter>
-  // The proxies do not carry Workspace metadata, so forward a read-only view.
   workspaceRuntime.forwardWorkspaceMetadataView(workspace.fs, fs)
   workspaceRuntime.forwardWorkspaceMetadataView(workspace, facade)
   return facade
@@ -993,7 +992,6 @@ function createScopedWorkspaceFacade<Name extends WorkspaceName>(
     history: workspaceRuntime.createWorkspaceHistoryReader(workspace.history, scope.all),
     tools,
   }
-  // Only a read-only metadata view crosses into the Agent package. It has no Store writes.
   workspaceRuntime.forwardWorkspaceMetadataView(workspace, facade, entries => filterEntries(scope, entries))
   if (facadeStarter) {
     facade.startSession = async (options?: WorkspaceSessionOptions) => {

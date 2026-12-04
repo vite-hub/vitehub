@@ -246,12 +246,10 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
             scheduledAt: input.scheduledAt,
             waitUntil,
           }), { scheduledAt: input.scheduledAt })
-          // The claim of a crashed process can end after the catch-up window. Retry until the window of its done marker ends.
           if (result === "held") held.set(runId, { scheduleId: input.scheduleId, scheduledAt: input.scheduledAt, startBy: input.scheduledAt.getTime() + catchUpMs + leaseTtlMs + minuteMs })
           else held.delete(runId)
         }
         catch (error) {
-          // Keep the retry window of an earlier held result, so one lease store error does not drop a failover.
           held.set(runId, { ...held.get(runId), scheduleId: input.scheduleId, scheduledAt: input.scheduledAt })
           throw logged ? markLoggedScheduleError(error) : error
         }

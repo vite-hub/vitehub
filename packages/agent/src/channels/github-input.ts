@@ -377,7 +377,6 @@ export function githubCommandFromEffect<TRuntimeConfig extends AgentRuntimeConfi
 
 export function githubForgeTarget(command: GitHubPullRequestCommand): ForgeTarget {
   const target: ForgeTarget = { forge: "github", instance: "github.com", repository: command.repository, number: command.issueNumber, installationId: command.installationId }
-  // Lifecycle invocations have no triggering comment.
   if (command.event !== "pull_request") target.commentId = command.commentId
   return target
 }

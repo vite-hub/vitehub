@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest"
 
 import { createSourceContext, normalizeWorkspaceSource } from "../src/sources/config.ts"
 
-// The file Source fails to load once, as an import can fail during a development rebuild.
 const fileSource = vi.hoisted(() => ({ failures: 1 }))
 
 vi.mock("../src/sources/file.ts", async (importOriginal) => {

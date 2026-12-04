@@ -300,7 +300,6 @@ export function githubPullRequestWorkspaceCapability<TRuntimeConfig extends Agen
       }
     },
   })
-  // Keep the trusted replacement behavior bound to the built-in resolver.
   return trustGitHubPullRequestWorkspaceCapability(Object.freeze(capability))
 }
 
@@ -308,7 +307,6 @@ export function githubPullRequestWorkspaceCapability<TRuntimeConfig extends Agen
 export function githubPullRequestSkillCapability<TRuntimeConfig extends AgentRuntimeConfig>(
   workspace: GitHubPullRequestWorkspacePolicy | undefined,
 ): AgentCapabilityDefinition<TRuntimeConfig> | undefined {
-  // The prompt names the Skill only when the run has a checkout, which needs the Agent Workspace.
   if (!workspace?.enabled) return
   return Object.assign(defineCapability({
     id: "github-pull-request-skills",

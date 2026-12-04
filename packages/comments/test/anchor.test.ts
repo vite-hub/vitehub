@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it } from "vitest"
 
 import { createAnchor, labelOf, placeAnchor, selectorOf } from "../src/anchor.ts"
 
-/** happy-dom has no layout: give each element the box in its `data-box` attribute (`left top width height`). */
 function layout() {
   Element.prototype.getBoundingClientRect = function (this: Element) {
     const [left = 0, top = 0, width = 0, height = 0] = (this.getAttribute("data-box") ?? "").split(" ").map(Number)

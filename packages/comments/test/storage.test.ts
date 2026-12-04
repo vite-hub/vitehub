@@ -22,7 +22,6 @@ function tempFile(): string {
   return `file:${join(directory, "comments.sqlite")}`
 }
 
-/** Comments as `comments()` connects it: its tables, created on first use. */
 function open(where: string) {
   const comments = defineComments()
   installComments(comments, { database: connectDatabase(where, { name: "comments", setup: commentsTables }) as unknown as CommentsDatabase })
@@ -65,7 +64,6 @@ describe("comments on a database that it connects itself", () => {
       expect(error).toBeUndefined()
       expect(thread!.n).toBe(index + 1)
     }
-    // Simulate a file whose counters are gone: numbering starts after the highest thread.
     const sqlite = new DatabaseSync(file)
     sqlite.exec("DELETE FROM vitehub_comment_counters")
     sqlite.close()

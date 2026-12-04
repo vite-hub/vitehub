@@ -1,13 +1,9 @@
-// Runs in its own Node process, so the snapshot (hundreds of MiB in memory) does not share the heap of the docs build.
-//   node snapshot-worker.mjs <app dir> <out dir> <file prefix> <lockfile>
-// Prints the written file names as JSON, with the SHA-256 of the joined parts and the sizes.
 import { createHash } from "node:crypto"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, resolve } from "node:path"
 import { createNodeModulesSnapshot, packSnapshot } from "@vite-hub/web-container/snapshot"
 
 const [dir, outDir, prefix, lockPath] = process.argv.slice(2)
-// The lockfile pins every version, so two builds of one commit give the same bytes.
 const lockfile = await readFile(lockPath, "utf8").catch((error) => {
   if (error.code === "ENOENT") return undefined
   throw error
@@ -18,7 +14,6 @@ try {
 }
 catch (error) {
   if (lockfile === undefined || error?.code !== "WEB_CONTAINER_SNAPSHOT_LOCKFILE_MISMATCH") throw error
-  // The dependencies changed since the lockfile was written. Update it, keeping the versions that still fit.
   console.warn(`[docs] ${lockPath} does not match the dependencies (${error.message.split("\n")[0]}). Updating it; commit the change.`)
   result = await createNodeModulesSnapshot({ dir, lockfile, frozenLockfile: false })
 }

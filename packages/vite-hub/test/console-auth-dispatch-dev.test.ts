@@ -36,12 +36,10 @@ describe("App Auth access routes and the Console route in vite dev", () => {
       await server.listen()
       const origin = new URL(server.resolvedUrls!.local[0]!).origin
 
-      // The Console route answers an unsigned call itself: app Auth leaves the request to it.
       const consoleAnswer = await postRpc(origin)
       expect(consoleAnswer.status, consoleAnswer.body).toBe(401)
       expect(consoleAnswer.body).toContain("CONSOLE_SIGNATURE")
 
-      // A route file added while the server runs takes POST on the same path. Auth must cover it again.
       await mkdir(join(root, "server/routes/_vitehub"), { recursive: true })
       await writeFile(join(root, "server/routes/_vitehub/rpc.post.ts"), "export default () => ({ owner: \"app\" })\n")
       const deadline = Date.now() + 60_000
@@ -50,7 +48,6 @@ describe("App Auth access routes and the Console route in vite dev", () => {
         await new Promise(done => setTimeout(done, 250))
         app = await postRpc(origin)
       }
-      // Nitro routed the request to the app file, and Auth answered before it.
       expect(app.body).not.toContain("CONSOLE_SIGNATURE")
       expect(app.body).not.toContain("\"owner\":\"app\"")
       expect(app.status).toBe(401)

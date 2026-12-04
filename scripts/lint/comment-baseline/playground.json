@@ -1,6 +1,4 @@
 {
   "playground/console/mock-api.ts": 2,
-  "playground/console/sections.ts": 1,
-  "playground/console/webhooks-fixture.ts": 1,
   "playground/vite/build/vite-e2e.ts": 3
 }

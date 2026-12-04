@@ -24,7 +24,6 @@ export interface CommentsMcpToolsOptions {
   console?: boolean
 }
 
-/** A user supplied by an app's own MCP server. Missing identities remain anonymous. */
 function commentsUser(user: Record<string, unknown> | null): CommentsUser | null {
   const id = text(user?.id) ?? text(user?.email)
   return user && id ? { ...user, id } : null
@@ -38,13 +37,11 @@ function failure(why: string): ViteHubMcpToolResult {
   return { text: why, isError: true }
 }
 
-/** The catalog's COMMENTS_FORBIDDEN, as the overlay API answers it. */
 function forbidden(action: CommentAction): ViteHubMcpToolResult {
   const error = commentsErrors.COMMENTS_FORBIDDEN({ action })
   return failure(`${error.why} ${error.fix}`)
 }
 
-/** Issued after `authorize` allows a tool's action on a thread. The reply and resolve writes need it. */
 const toolGrant = defineGrant("vitehub.comments.mcp-action", (input: { action: CommentAction, threadId: string }) => Object.freeze({ ...input }))
 
 type ToolGrant = ReturnType<typeof toolGrant.issue>
@@ -54,13 +51,8 @@ function spend(grant: ToolGrant, action: CommentAction, threadId: string): void 
   invariant(allowed.action === action && allowed.threadId === threadId, "each Comments tool spends the grant that it issued for the same action and thread")
 }
 
-/** The bytes of images that one `comments_get_thread` answer carries, before Base64. */
 const maximumThreadImageBytes = 4 * 1024 * 1024
 
-/**
- * The image attachments of a thread, in message order, for a reader who may read it, until they reach
- * `maximumThreadImageBytes`. `notes` says which files the Agent does not see, and why.
- */
 async function threadImages(comments: Comments, thread: CommentThread, user: CommentsUser | null): Promise<{ images: ViteHubMcpImage[], notes: string[] }> {
   const runtime = await runtimeOf(comments)
   if (!runtime) return { images: [], notes: [`Could not read the attachments: ${commentsErrors.COMMENTS_NOT_INSTALLED().why}`] }
@@ -105,7 +97,6 @@ export function commentsMcpTools(comments: Comments, options: CommentsMcpToolsOp
     if (identify && context.event) {
       // SAFETY: The MCP transport passes its request event, or its Request, to owner identity readers.
       const event = context.event as CommentsRequestEvent
-      // `identify` reads `event["~standard"]`. Set it when the transport did not.
       getStandardContext(event)
       return { user: await identify({ event }) ?? null, gate: {} }
     }

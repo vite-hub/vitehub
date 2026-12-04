@@ -9,7 +9,6 @@ export type ContentMergeConflict = { field: string } | { body: true }
 
 export type ContentMergeResult = { text: string } | { conflicts: ContentMergeConflict[] }
 
-/** A change of one side against the base: base tokens `[start, end)` became side tokens `[sideStart, sideEnd)`. */
 interface Hunk {
   start: number
   end: number
@@ -17,7 +16,6 @@ interface Hunk {
   sideEnd: number
 }
 
-/** Words and the whitespace between them, so that edits to different words of one paragraph merge. */
 function tokens(text: string): string[] {
   return text.match(/\s+|[^\s]+/g) ?? []
 }
@@ -51,8 +49,6 @@ function hunks(base: string[], side: string[]): Hunk[] {
 }
 
 function atomicHunks(base: string[], found: Hunk[], sharedInsertions: ReadonlySet<Hunk>): Hunk[] {
-  // Repeated whitespace can split a replacement into a deletion and an insertion. Keep that pair atomic, without
-  // joining independent replacements or an insertion that both sides made identically.
   const atomic: Hunk[] = []
   for (const hunk of found) {
     const previous = atomic.at(-1)
@@ -68,7 +64,6 @@ function atomicHunks(base: string[], found: Hunk[], sharedInsertions: ReadonlySe
   return atomic
 }
 
-/** The tokens of `side` for base tokens `[start, end)`, given the side's hunks inside that range. */
 function replay(base: string[], side: string[], changes: readonly Hunk[], start: number, end: number): string {
   let text = ""
   let at = start
@@ -79,11 +74,6 @@ function replay(base: string[], side: string[], changes: readonly Hunk[], start:
   return text + base.slice(at, end).join("")
 }
 
-/**
- * Merge the body word by word, as `diff3` does by line. Changes that touch the same or neighbouring base words
- * conflict unless both sides made the same change. Whitespace counts as a word, so edits to two words with a space
- * between them merge.
- */
 function mergeBody(base: string, ours: string, theirs: string): string | undefined {
   if (ours === theirs || theirs === base) return ours
   if (ours === base) return theirs
@@ -94,8 +84,6 @@ function mergeBody(base: string, ours: string, theirs: string): string | undefin
   ] as const
   sides[0].hunks.push(...hunks(baseTokens, sides[0].tokens))
   sides[1].hunks.push(...hunks(baseTokens, sides[1].tokens))
-  // A shared insertion must stay separate from a nearby one-sided deletion. Shared deletions still belong to
-  // replacement pairs, so a deletion against a replacement keeps conflicting.
   const sharedInsertions = new Set<Hunk>()
   for (const left of sides[0].hunks) {
     if (left.start !== left.end) continue
@@ -111,7 +99,6 @@ function mergeBody(base: string, ours: string, theirs: string): string | undefin
   let merged = ""
   let at = 0
   for (let index = 0; index < all.length;) {
-    // One group: hunks whose base ranges overlap or touch.
     let start = all[index]!.hunk.start
     let end = all[index]!.hunk.end
     const group = [all[index]!]
@@ -141,11 +128,9 @@ function same(left: unknown, right: unknown): boolean {
   return keys.length === Object.keys(r).length && keys.every(key => Object.hasOwn(r, key) && same(l[key], r[key]))
 }
 
-/** Merge fields one by one. A field that both sides set to different values is a conflict. */
 function mergeFields(base: Record<string, unknown>, ours: Record<string, unknown>, theirs: Record<string, unknown>): { fields: Record<string, unknown>, conflicts: string[] } {
   const fields: Record<string, unknown> = Object.create(null)
   const conflicts: string[] = []
-  // The draft's field order first, then fields that only the other side added.
   for (const key of new Set([...Object.keys(ours), ...Object.keys(theirs), ...Object.keys(base)])) {
     const [b, o, t] = [base, ours, theirs].map(fields => Object.hasOwn(fields, key) ? fields[key] : undefined)
     if (!same(o, t) && !same(t, b) && !same(o, b)) {
@@ -158,7 +143,6 @@ function mergeFields(base: Record<string, unknown>, ours: Record<string, unknown
   return { fields, conflicts }
 }
 
-/** The frontmatter block of a Markdown file, exactly as written, when the body is the rest of the file. */
 function frontmatterBlock(text: string, body: string): string | undefined {
   const source = text.startsWith("﻿") ? text.slice(1) : text
   return source.endsWith(body) ? source.slice(0, source.length - body.length) : undefined

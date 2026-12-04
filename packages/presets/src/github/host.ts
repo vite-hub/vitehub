@@ -201,7 +201,6 @@ export function createGitHubAppCredentials(app: GitHubAppEnvironment) {
     const key = owner(repository)
     const cached = installations.get(key)
     if (cached !== undefined) return cached
-    // Unresolved lookups belong to each caller's signal. Cache only completed discovery.
     const resolved = await client.installation(repository, signal)
     signal?.throwIfAborted()
     installations.set(key, resolved)
@@ -213,13 +212,9 @@ export function createGitHubAppCredentials(app: GitHubAppEnvironment) {
       const installationId = githubInstallationFor(routing, context.repository) ?? await installation(context.repository, context.signal)
       return { appId: app.appId, installationId, owner: owner(context.repository), privateKey: app.privateKey, token: app.token }
     },
-    /** Every repository that the App's installations can access. */
     repositories: (signal?: AbortSignal): Promise<GitHubAppRepository[]> => client.repositories(signal),
-    /** Failed App webhook deliveries since `since` that no later attempt delivered, oldest first. */
     failedDeliveries: (since: number, signal?: AbortSignal): Promise<GitHubAppDelivery[]> => client.failedDeliveries(since, signal),
-    /** Sends one App webhook delivery again. */
     redeliver: (id: string, signal?: AbortSignal): Promise<void> => client.redeliver(id, signal),
-    /** The App bot's login and noreply email, used as the commit author. */
     async identity(): Promise<Required<GitHubHostIdentity>> {
       return await appIdentity(client)
     },
@@ -241,7 +236,6 @@ async function appIdentity(client: GitHubAppCredentials, signal?: AbortSignal): 
   return { appId, login, email }
 }
 
-/** The App lookup or token request for a repository answered 404: the App is not installed there. */
 function notInstalled(error: unknown): boolean {
   for (let cause = error, depth = 0; cause instanceof Error && depth < 4; cause = cause.cause, depth++) {
     if (forgeErrorStatus(cause) === 404) return true
@@ -390,7 +384,6 @@ export function createGitHubHost(options: GitHubHostOptions): GitHubHost {
       credentialKey = tokenKey(token)
     }
 
-    // Git sends the token only to the scoped repository. An empty helper stops Git from asking an ambient credential helper.
     const header = input.repository
       ? forgeGitAuthHeader(forgeGitCredentials({ forge: "github", repository: input.repository, token }))
       : undefined
@@ -496,9 +489,6 @@ export function createGitHubHost(options: GitHubHostOptions): GitHubHost {
     }
     const cleanupCheckout = async () => {
       const parent = dirname(checkout)
-      // Candidate paths are only hints. The worker pins its cwd first, then
-      // validates that inode before touching any contents. Do not rename a
-      // candidate: it may have been replaced since discovery.
       for (let attempt = 0; attempt < 3; attempt++) {
         const candidates = [checkout, ...(await readdir(parent)).map(entry => join(parent, entry))]
         for (const candidate of candidates) {
@@ -515,12 +505,10 @@ export function createGitHubHost(options: GitHubHostOptions): GitHubHost {
               }
             `, String(checkoutIdentity.dev), String(checkoutIdentity.ino)], { cwd: candidate, maxBuffer })
             if (result.stdout === "cleaned") {
-              // Keep the empty inode: pathname removal could delete a replacement.
               return
             }
           }
           catch (error) {
-            // A move before cwd resolution needs another discovery pass.
             // SAFETY: execFile rejects with an Error; its optional code identifies cwd resolution failures.
             if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
           }
@@ -543,28 +531,21 @@ export function createGitHubHost(options: GitHubHostOptions): GitHubHost {
         if (pullRequest.headRef.startsWith("-")) throw presetsErrorDiagnostics.PRESETS_PULL_REQUEST_HEAD_REF_INVALID()
       }
       const cloneUrl = `https://github.com/${pullRequest.repository}.git`
-      // A kept clone is reused only when its own .git directory belongs to this repository;
-      // `git -C` alone would find a parent repository.
       let reuseClone = Boolean(persistent)
         && Boolean((await lstat(join(checkout, ".git")).catch(() => undefined))?.isDirectory())
         && await exec("git", ["-C", checkout, "rev-parse", "--absolute-git-dir"], commandOptions)
           .then(async result => result.stdout.trim() === await realpath(join(checkout, ".git")), () => false)
         && await exec("git", ["-C", checkout, "config", "--local", "--get", "remote.origin.url"], commandOptions)
           .then(result => result.stdout.trim() === cloneUrl, () => false)
-      // Fetch-time gc must not run detached while a provider workspace copies this .git directory.
       const fetchConfig = persistent ? ["-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false"] : []
       const checkoutMode = persistent ? ["--force"] : []
       for (;;) {
         try {
           if (!reuseClone) {
             if (persistent) await Promise.all((await readdir(checkout)).map(entry => rm(join(checkout, entry), { recursive: true, force: true, maxRetries: 3 })))
-            // Provider workspaces must be self-contained. A blobless partial clone
-            // defers file objects to a lazy network fetch, which is unavailable to
-            // isolated agent runs when they inspect a full PR diff.
             await exec("git", ["clone", "--no-checkout", "--", cloneUrl, checkout], commandOptions)
           }
           if (pullRequest.headRef) {
-            // Fetch the source branch: GitHub's synthetic pull refs can lag a push.
             const sourceRepository = pullRequest.headRepository ?? pullRequest.repository
             const sourceAuth = sourceRepository === pullRequest.repository ? baseAuth : await headAccess({ refresh: true, repository: sourceRepository, signal: operation.signal }, pullRequest.repository)
             await exec("git", ["-C", checkout, ...fetchConfig, "fetch", "--no-tags", "--", `https://github.com/${sourceRepository}.git`, `refs/heads/${pullRequest.headRef}`], { ...commandOptions, env: { ...env, ...sourceAuth.env } })
@@ -578,7 +559,6 @@ export function createGitHubHost(options: GitHubHostOptions): GitHubHost {
           break
         }
         catch (error) {
-          // A kept clone that Git cannot update, such as one with a stale lock or a broken ref, is cloned again.
           if (!reuseClone || operation.signal.aborted) throw error
           reuseClone = false
         }
@@ -599,7 +579,6 @@ export function createGitHubHost(options: GitHubHostOptions): GitHubHost {
         ? await preparePersistentGitHubPullRequestWorkspace(checkout, target, { reuse: options.reuse, reason: options.reason, signal: operation.signal })
         : await prepareGitHubPullRequestWorkspace(checkout, target, { restoreInstructions: options.restoreInstructions, signal: operation.signal })
       let pushHead = pullRequest.headSha
-      // Commits that commitRepair() created here. A pushed head whose new commits are all in this set is the host's own work.
       const hostCommits = new Set<string>()
       const commitRepair = async (target: string, input: GitHubRepairCommit, commitOptions?: { verifyDependencies?: boolean }) => {
         const before = (await exec("git", ["-C", target, "rev-parse", "HEAD"], commandOptions)).stdout.trim()
@@ -643,7 +622,6 @@ export function createGitHubHost(options: GitHubHostOptions): GitHubHost {
         const head = (await exec("git", ["-C", target, "rev-parse", "HEAD"], readOptions)).stdout.trim()
         if (!/^[a-f0-9]{40}$/i.test(head)) throw presetsErrorDiagnostics.PRESETS_PUSH_TARGET_HEAD_INVALID()
         if (await realpath(target) !== await realpath(checkout)) {
-          // Import without host credentials. Authenticated Git only reads our trusted clone's config.
           await exec("git", ["-C", checkout, "-c", "protocol.file.allow=always", "-c", "uploadpack.packObjectsHook=", "fetch", "--no-tags", "--", await realpath(target), head], readOptions)
         }
         await exec("git", ["-C", checkout, "merge-base", "--is-ancestor", expectedHead, head], { ...commandOptions, signal })
@@ -655,8 +633,6 @@ export function createGitHubHost(options: GitHubHostOptions): GitHubHost {
           maxBuffer,
           signal,
         })
-        // Record the remote receipt before post-push cancellation checks. The
-        // pre-push base fence must not reject an already published repair.
         pushHead = head
         await options.afterPush?.(head)
         signal.throwIfAborted()
@@ -666,8 +642,6 @@ export function createGitHubHost(options: GitHubHostOptions): GitHubHost {
     }
     finally {
       operation.close()
-      // Cleanup is best effort. Preserve the callback result or error when
-      // the checkout moved or filesystem discovery fails.
       if (!persistent) await cleanupCheckout().catch(() => undefined)
     }
   }

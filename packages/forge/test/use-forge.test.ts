@@ -361,7 +361,6 @@ describe("useForge() with a token", () => {
     expect(await provider!.webhooks.verify({ headers, body: "{}" })).toBe(false)
   })
 
-  // `forges` sends no User-Agent of its own where `WorkerGlobalScope` exists, and GitHub refuses a request without one.
   it.each(["github", "gitlab", "forgejo", "gitea"] as const)("sends a User-Agent from a %s provider on Cloudflare Workers", async (kind) => {
     vi.stubGlobal("WorkerGlobalScope", class {})
     const agents: Array<string | null> = []

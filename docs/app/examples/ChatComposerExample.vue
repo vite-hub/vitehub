@@ -8,7 +8,6 @@ const input = ref("");
 const status = ref<ChatStatus>("ready");
 let timeout: ReturnType<typeof setTimeout> | undefined;
 
-// The preview uses a local reply. In an application, call `sendMessage()` from `useChat()`.
 function submit({ text }: PromptInputSubmitEvent) {
   messages.value = [
     ...messages.value,

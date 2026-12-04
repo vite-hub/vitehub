@@ -83,8 +83,6 @@ it('supplies Git credentials only for the scoped repository without running the 
   expect((await host.access()).env).not.toHaveProperty('GIT_CONFIG_KEY_1')
 })
 
-// A contributor fork of acme/base whose `feature` branch is one commit ahead of the stale PR ref.
-// Real Git runs against local repositories; only the network URL boundary is replaced.
 async function forkFixture() {
   const { root, source, target, head: staleHead } = await fixture()
   const fork = join(root, 'fork.git')
@@ -135,7 +133,6 @@ it('records repair publication before post-push validation while retaining sourc
     const hookMarker = join(root, 'hook-ran')
     await writeFile(join(hooks, 'pre-push'), `#!/bin/sh\ntouch '${hookMarker}'\n`, { mode: 0o755 })
     await git(target, 'config', 'core.hooksPath', hooks)
-    // Custody can change while host credentials are being refreshed.
     let custody = true
     credentials.mockImplementationOnce(({ repository }) => {
       custody = false
@@ -157,7 +154,6 @@ it('records repair publication before post-push validation while retaining sourc
     await expect(checkout.push(target, {
       signal: receiptController.signal,
       beforePush: async () => {
-        // The base fence belongs before publication; the remote still has the old head.
         expect(await git(fork, 'rev-parse', 'feature')).toBe(headSha)
       },
       afterPush: async head => {
@@ -177,13 +173,11 @@ it('records repair publication before post-push validation while retaining sourc
     await git(source, 'commit', '-am', 'external update')
     await git(source, 'push', fork, 'feature')
     const external = await git(source, 'rev-parse', 'HEAD')
-    // A second push cannot overwrite a branch changed by another actor.
     await writeFile(join(target, 'file.txt'), 'second repair\n')
     await git(target, 'commit', '-am', 'second repair')
     await expect(checkout.push(target)).rejects.toThrow()
     expect(await git(fork, 'rev-parse', 'feature')).toBe(external)
   })
-  // The fork's own installation signs the calls that reach the fork.
   expect(credentials.mock.calls.some(([scope]) => scope.repository === 'contributor/fork')).toBe(true)
   await expect(host.withPullRequestCheckout(pr, async () => { throw new Error('must not run') })).rejects.toThrow('head changed')
   await expect(host.withPullRequestCheckout({ ...pr, headRef: '../invalid' }, async () => {})).rejects.toThrow()
@@ -208,9 +202,6 @@ it('records repair publication before post-push validation while retaining sourc
   roots.push(replacement!, `${replacement!}-moved`)
   expect(await readdir(`${replacement!}-moved`)).toEqual([])
 
-  // Swap the candidate after the parent receives its matching identity, but
-  // before the worker resolves cwd. The replacement must stay at its path,
-  // and rediscovery must still clean the moved checkout.
   const original = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
   let raced = false
   let candidate = ''
@@ -232,7 +223,6 @@ it('records repair publication before post-push validation while retaining sourc
   expect(await readFile(join(candidate, 'replacement'), 'utf8')).toBe('preserve')
   expect(await readdir(`${candidate}-moved`)).toEqual([])
   vi.mocked(fs.lstat).mockImplementation(original.lstat)
-  // Moving outside the discovery parent must preserve both callback outcomes.
   for (const fails of [false, true]) {
     const failure = new Error('callback failure')
     const moved = join(root, `outside-${fails}`)
@@ -245,7 +235,6 @@ it('records repair publication before post-push validation while retaining sourc
     else await expect(result).resolves.toBe('callback result')
     expect(await readFile(join(moved, 'file.txt'), 'utf8')).toBe('external update\n')
   }
-  // A discovery error must not replace either callback outcome.
   for (const fails of [false, true]) {
     const failure = new Error('callback failure')
     const result = host.withPullRequestCheckout({ repository: pr.repository, number: 129, headSha: baseHead }, async checkout => {
@@ -272,7 +261,6 @@ it('tells beforePush whether every commit a push adds came from commitRepair', a
     await writeFile(join(checkout.path, 'file.txt'), 'host repair\n')
     const repair = await checkout.commitRepair(checkout.path, { message: 'host repair', paths: ['file.txt'] })
     expect(await checkout.push(checkout.path, { beforePush })).toBe(repair)
-    // A commit made outside commitRepair is someone else's work, even inside the host's checkout.
     await writeFile(join(checkout.path, 'file.txt'), 'outside commit\n')
     await git(checkout.path, 'commit', '-am', 'outside commit')
     const outside = await git(checkout.path, 'rev-parse', 'HEAD')
@@ -305,7 +293,6 @@ it('reaches a fork without the App through the base installation', async () => {
   const scopes = credentials.mock.calls.map(([scope]) => scope.repository)
   expect(scopes.filter(scope => scope === 'contributor/fork')).toHaveLength(2)
   expect(scopes.filter(scope => scope === 'acme/base').length).toBeGreaterThanOrEqual(3)
-  // Any other failure of the fork's installation stops the push.
   credentials.mockImplementation(({ repository }) => {
     if (repository === 'contributor/fork') throw Object.assign(new Error('Forbidden'), { status: 403 })
     return { token: repository ?? 'default' }

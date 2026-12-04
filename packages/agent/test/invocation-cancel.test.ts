@@ -5,7 +5,6 @@ const modelGenerate = vi.hoisted(() => vi.fn())
 
 vi.mock("../src/internal/ai-sdk-runtime.ts", () => ({
   loadAiSdk: async () => ({
-    // This SDK double executes fixture responses without invoking a language model.
     wrapLanguageModel: ({ model }: { model: unknown }) => model,
     ToolLoopAgent: class {
       async generate(...args: unknown[]) {
@@ -85,7 +84,6 @@ describe("Agent Invocation cancel", () => {
     const timestamp = new Date().toISOString()
     await store.create({ cancelNotEnforcedBy: "old-run", createdAt: timestamp, id, observations: [], status: "running", traceId: "recovered-trace", updatedAt: timestamp })
     const invocations = defineAgentInvocations({ store })
-    // A separate store facade shares durable records without sharing process-local abort handles.
     const remoteInvocations = defineAgentInvocations({ store: { ...store } })
     const journal = await bindAgentInvocations(invocations, runtime(runId))
     if (!journal) throw new Error("Expected recovered invocation journal")
@@ -177,12 +175,10 @@ describe("Agent Invocation cancel", () => {
     expect(cancelNotEnforcedBy).toBe("run")
 
     expect(await invocations.cancel(id)).toEqual({ delivery: "local", id, notEnforcedBy: "run", outcome: "requested", status: "running" })
-    // The handler receives the aborted signal, but ViteHub does not stop it.
     expect(signal?.aborted).toBe(true)
     expect((await invocations.get(id))?.status).toBe("running")
 
     release.resolve("Done.")
-    // The handler did not stop, so its result completes the Invocation.
     await expect(run).resolves.toBe("Done.")
     expect((await invocations.get(id))?.status).toBe("completed")
   })
@@ -303,7 +299,6 @@ describe("Agent Invocation cancel", () => {
     const rejection = expect(run).rejects.toThrow("Cancellation was requested")
     const { id } = await recordWithStatus(owner, "remote-cancel", "running")
 
-    // Another instance shares only the store. It writes the same flag that its cancel() writes.
     await store.update(id, { cancelRequestedAt: new Date().toISOString(), timestamp: new Date().toISOString() })
     await vi.advanceTimersByTimeAsync(10_000)
 
@@ -330,7 +325,6 @@ describe("Agent Invocation cancel", () => {
       await new Promise(resolve => setTimeout(resolve, 5))
       expect(await backing.claim(id, "replacement", 30_000)).toBe(true)
       await vi.advanceTimersByTimeAsync(10_000)
-      // Losing the lease does not prove execution stopped and must not itself report cancellation.
       expect(signal?.aborted).toBe(true)
       expect(await remote.cancel(id)).toMatchObject({ delivery: "journal", outcome: "requested", status: "running" })
       await backing.update(id, { status, timestamp: new Date().toISOString() })
@@ -697,8 +691,6 @@ describe("Agent Invocation cancel", () => {
       await markerEntered.promise
       expect(driver).toHaveBeenCalledOnce()
       if (failure === "timeout") {
-        // Keep the first write blocked beyond its one-second bound, then let
-        // the scheduled retry complete before asking the remote owner to cancel.
         await vi.advanceTimersByTimeAsync(1_000)
         releaseMarker.resolve()
         await vi.advanceTimersByTimeAsync(10_000)
@@ -708,9 +700,6 @@ describe("Agent Invocation cancel", () => {
         expect((await backing.getSummary(id))?.cancelNotEnforcedBy).toBe("run")
       }
       else {
-        // A rejected first write schedules its retry asynchronously. Observe
-        // that retry before cancellation so it cannot be pre-empted by the
-        // remote request.
         await vi.advanceTimersByTimeAsync(10_000)
         await vi.waitFor(() => expect(attempts).toBeGreaterThan(1))
         const cancellation = remote.cancel(id).then(result => result, error => error)
@@ -1183,7 +1172,6 @@ describe("Agent Invocation cancel", () => {
       if (renewed) {
         rejectClaims = false
         await vi.advanceTimersByTimeAsync(10_000)
-        // Resume a journal write through the active run's Trace log to observe terminal renewal.
         await activeTraceLog?.append({ name: "stale-owner-evidence", type: "run" })
         await vi.waitFor(() => expect(signal?.aborted).toBe(true))
       }

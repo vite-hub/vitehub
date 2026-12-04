@@ -55,7 +55,6 @@ it("polls from an isolated generated Netlify Schedule without loading a server p
     await build({
       entryPoints: [input], outfile: output, bundle: true, platform: "node", format: "esm", packages: "external", tsconfigRaw: { compilerOptions: {} },
       plugins: [{ name: "generated-agent-runtime", setup(builder) {
-        // Schedule owns this dependency. Bundle it before moving its runtime into Agent's dist directory.
         builder.onResolve({ filter: /^cron-schedule$/ }, args => ({ path: createRequire(args.importer).resolve(args.path) }))
         builder.onResolve({ filter: /^#vitehub\/agent\/registry$/ }, () => ({ path: aliases["#vitehub/agent/registry"]! }))
         builder.onResolve({ filter: /^@vite-hub\/agent(?:\/|$)/ }, args => ({ path: join(packageRoot, manifest.exports[args.path === "@vite-hub/agent" ? "." : `.${args.path.slice("@vite-hub/agent".length)}`].import) }))
@@ -67,7 +66,6 @@ it("polls from an isolated generated Netlify Schedule without loading a server p
       "console.log(JSON.stringify(globalThis.gmailPollCalls))",
     ].join("\n"), pathToFileURL(output).href])
     expect(JSON.parse(result.stdout.trim().split("\n").at(-1)!)).toEqual([
-      // A custom client can change mailboxes, so each poll reads the mailbox address. The first read also starts the cursor.
       { path: "profile" }, { path: "profile" }, { path: "history", cursor: "300" }, { path: "profile" }, { path: "history", cursor: "305" },
     ])
   }
@@ -151,7 +149,6 @@ it("registers a named Channel from retained Netlify Agent sources", async () => 
     const config = await resolveConfig({ root, configFile: false, build: { outDir: "dist" } }, "build")
     await (plugin.configResolved as (config: unknown) => Promise<void>)(config)
     await (plugin.buildEnd as () => Promise<void>)()
-    // Provider Output is deferred. It must no longer need the live Channel or its import closure.
     await rm(join(root, "server"), { recursive: true })
     await (plugin.closeBundle as { handler: () => Promise<void> }).handler()
     await expect(readFile(join(root, ".netlify/v1/functions/vitehub-agent.mjs"), "utf8")).resolves.not.toHaveLength(0)

@@ -34,7 +34,6 @@ export interface DatabaseInspectionOptions {
 
 const webContainerDriver = "SQLite WASM. This WebContainer cannot load native libSQL, so a local `file:` database lives in memory and ViteHub writes the whole file after each committed write. There is no WAL and no lock with other processes."
 
-// Inspection reads source only. Tables from an imported or spread schema are known after the Definition loads.
 function describeTables(files: string[]) {
   const schemas = files.map(readStaticDatabaseSchema)
   const tableNames = [...new Set(schemas.flatMap(schema => schema.tableNames))]
@@ -42,7 +41,6 @@ function describeTables(files: string[]) {
   return tableNames.length ? `${tableNames.join(", ")}, plus an imported or spread schema` : "Imported or spread schema"
 }
 
-// A contribution module is a table module, not a Definition, so inspection loads it to name its tables.
 async function describeContributedTables(contribution: ResolvedDatabaseContribution, rootDir: string): Promise<ViteHubDefinitionField> {
   const tables = await loadContributedDatabaseSchema(contribution, join(rootDir, "package.json"), { onFallback: () => {} })
     .then(schema => schema.loaded ? schema.tableNames.join(", ") || "No tables" : "Module did not load", (error: unknown) => error instanceof Error ? error.message : String(error))
@@ -53,7 +51,6 @@ function describeUse(use: ResolvedDatabaseUse): ViteHubDefinitionField {
   return { label: "Used by", value: [describeDatabaseContribution(use), use.reason].filter(Boolean).join(". ") }
 }
 
-// Contributed SQL reaches the database only after `vitehub database generate` adds it to the migrations folder.
 function describeContributedMigrations(contribution: ResolvedDatabaseMigrations, migrationsDir: string, dialect: DatabaseDialect, projectRoot: string): ViteHubDefinitionField {
   let value: string
   try {
@@ -67,7 +64,6 @@ function describeContributedMigrations(contribution: ResolvedDatabaseMigrations,
   return { label: "Contributed migrations", value }
 }
 
-/** Where a Postgres Database runs in development and `vitehub database migrate` when it has no server. */
 function describePostgresDevelopment(handler: string, name: string): string {
   const driver = readDatabaseDefinitionDriver(handler)
   if (driver === "pglite") return `PGlite in \`${localPgliteDir(name)}\`, because the Definition sets \`driver: "pglite"\`. A production build fails.`
@@ -76,7 +72,6 @@ function describePostgresDevelopment(handler: string, name: string): string {
     : `PGlite in \`${localPgliteDir(name)}\` when there is no \`connection.url\` and no PG* variable.`
 }
 
-/** The read replicas of a Postgres Definition, without their URLs. */
 function describeReplicas(handler: string): ViteHubDefinitionField[] {
   const replicas = readDatabaseDefinitionReplicas(handler)
   if (!replicas) return []
@@ -84,7 +79,6 @@ function describeReplicas(handler: string): ViteHubDefinitionField[] {
   return [{ label: "Read replicas", value: `${count} in \`connection.replicas\`. \`db.$replica\` reads from one of them. A Hyperdrive binding and PGlite ignore them.` }]
 }
 
-// The implicit default Database exists for the contributions that need it, so name them.
 function describeImplicitDefault(needs: readonly (ResolvedDatabaseContribution | ResolvedDatabaseUse)[]): string {
   const by = needs.length ? ` for ${[...new Set(needs.map(need => `plugin ${JSON.stringify(need.plugin)}`))].join(", ")}` : ""
   return `Implicit. The app has no Database Definition, so ViteHub adds an empty default Database${by}. Add \`server/databases/default.ts\` to define it yourself.`
@@ -107,14 +101,12 @@ export async function inspectDatabaseDefinitions(options: DatabaseInspectionOpti
     serverDirs: options.serverDirs,
   })
   const dialects = Object.fromEntries(definitions.map(definition => [definition.name, readDatabaseDefinitionDialect(definition.handler)]))
-  // The build checks contribution dialects, so inspection does too.
   const contributionsByDatabase = resolveDatabaseContributionTargets(definitions.map(definition => definition.name), contributions.tables, dialects)
   const usesByDatabase = resolveDatabaseContributionTargets(definitions.map(definition => definition.name), contributions.uses, dialects)
   const migrationsByDatabase = selectMigrationContributions(contributionsByDatabase, usesByDatabase)
   return await Promise.all(definitions.map(async definition => ({
     fields: [
       { label: "Mode", value: definition.mode === "default" ? "Default" : "Named" },
-      // SQLite is the default and stays implicit.
       ...(dialects[definition.name] === "postgresql" ? [{ label: "Dialect", value: "PostgreSQL" }] : []),
       ...isImplicitDefaultDatabase(definition)
         ? [{ label: "Definition", value: describeImplicitDefault([...contributionsByDatabase[definition.name] ?? [], ...usesByDatabase[definition.name] ?? []]) }]
@@ -183,7 +175,6 @@ function describeConfiguredId(value: DatabaseConfigValue | undefined, env: Recor
 export function inspectDatabaseResources(options: DatabaseResourceInspectionOptions): ViteHubResourceSummary[] {
   const env = options.env ?? process.env
   const context = { contributions: options.contributions, implicitDefault: true, serverDirs: options.serverDirs }
-  // Without Provision State, the resolved id is the one that config or env sets.
   const configured = resolveDBViteConfig(options.options, options.rootDir, { ...context, provisionState: {} })
   if (!configured) return []
   const provisionState = readProvisionStateSync(options.provisionRoot)

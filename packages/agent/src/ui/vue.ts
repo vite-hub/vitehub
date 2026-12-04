@@ -12,12 +12,6 @@ import type { ViteHubComponent } from "./entries.ts"
 /** The Vue component for each entry of a catalog, by entry name. */
 export type CatalogComponents<Name extends string = string> = Readonly<Record<Name, Component>>
 
-/**
- * Wraps the app's component for one entry. The component gets the element's props as Vue props, a listener for each
- * event of the entry (`onPress` for `press`), and an `onUpdate:<prop>` listener for each prop bound with `$bindState`,
- * so `v-model:<prop>` works. A Form also gets `fields`, the fields of its form from `formFields()` of `@vite-hub/forms`.
- * The element's children are its default slot.
- */
 function catalogPart(catalog: Catalog, entry: CatalogEntry, component: Component): Component {
   return defineComponent({
     name: `Catalog${entry.name}`,
@@ -80,29 +74,24 @@ const formFieldList = (value: unknown): FormField[] => Array.isArray(value) ? va
 
 const record = (value: unknown): Props => typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : {}
 
-/** A component that renders from its props and default slot. */
 function part(name: string, render: (props: Props, children: VNodeChild[]) => VNodeChild): FunctionalComponent<Props> {
   const component: FunctionalComponent<Props> = (props, { slots }) => render(props, slots.default?.() ?? [])
   component.displayName = name
-  // Each part forwards its own listeners; fallthrough would merge them onto the root again.
   component.inheritAttrs = false
   return component
 }
 
-/** What a form control reports: its text, and for a checkbox, whether it is checked. */
 interface ControlState {
   value: string
   checked?: boolean
 }
 
-/** The text and checked state of the control that sent `event`. Read without DOM types, so the file builds for the server too. */
 function controlState(event: Event): ControlState | undefined {
   const target: unknown = event.target
   if (typeof target !== "object" || target === null || !("value" in target)) return undefined
   return { value: String(target.value), ...("checked" in target && typeof target.checked === "boolean" ? { checked: target.checked } : {}) }
 }
 
-/** The value of a control as the type of its field, as a person enters it. `undefined` leaves the field out. */
 function fieldValue(field: FormField, control: ControlState): unknown {
   if (field.type === "boolean") return control.checked ?? control.value === "true"
   if (field.options) return field.options.find(option => String(option) === control.value)
@@ -112,12 +101,10 @@ function fieldValue(field: FormField, control: ControlState): unknown {
 
 const inputTypes: Record<string, string> = { "email": "email", "uri": "url", "date": "date", "date-time": "datetime-local" }
 
-/** One native control for a form field. It reads and writes the Form's bound values. */
 const FormControl = defineComponent({
   name: "CatalogFormControl",
   props: {
     field: { type: Object as PropType<FormField>, required: true },
-    /** The Form's bound values, by field name. */
     values: { type: Object as PropType<Props>, required: true },
   },
   emits: { change: (_value: unknown) => true },
@@ -195,7 +182,6 @@ export const catalogComponents: CatalogComponents<ViteHubComponent> = {
   }),
   Tabs: part("Tabs", (props, children) => {
     const titles = Array.isArray(props.tabs) ? props.tabs.map(text) : []
-    // Panels that are not shown stay in the page, hidden until found, so find in page and a server render reach them.
     return h(SdkTabs, { defaultValue: "0", hiddenUntilFound: true }, () => [
       h(TabsList, null, () => titles.map((title, index) => h(TabsTab, { value: String(index) }, () => title))),
       ...children.map((child, index) => h(TabsPanel, { value: String(index) }, () => child)),

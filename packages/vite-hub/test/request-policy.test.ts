@@ -69,7 +69,6 @@ describe("sameOriginWrites", () => {
   it("refuses writes with cookies from another origin or another site", () => {
     expect(isCrossOriginWrite(post("https://app.test/api/notes", { ...cookie, origin: "https://evil.test" }))).toBe(true)
     expect(isCrossOriginWrite(post("https://app.test/api/notes", { ...cookie, "sec-fetch-site": "cross-site" }))).toBe(true)
-    // A sibling subdomain is same-site, so SameSite=Lax cookies still go with the request.
     expect(isCrossOriginWrite(post("https://app.test/api/notes", { ...cookie, "sec-fetch-site": "same-site", origin: "https://files.app.test" }))).toBe(true)
     expect(isCrossOriginWrite(post("https://app.test/api/notes", { ...cookie, "sec-fetch-site": "same-site" }))).toBe(true)
     expect(isCrossOriginWrite(post("https://app.test/api/notes", { ...cookie, origin: "https://evil.test" }, "DELETE"))).toBe(true)

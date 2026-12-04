@@ -177,7 +177,6 @@ describe("Console RPC", () => {
       expect(failure).toMatchObject({ code: "CONSOLE_NOT_FOUND", message: expect.stringContaining("console.invoke"), status: 404 })
       expect(failure).toMatchObject({ fix: expect.stringContaining("invoke: true") })
 
-      // An operation that the app does not have at all is a version mismatch, not stale Console data.
       const missing = await operationRpcResponseResult(await call(operationRpcBody("fixture.nothing", {})))
       expect(missing).toMatchObject({ code: "CONSOLE_NOT_FOUND", message: "Console operation not found." })
       expect(missing).toMatchObject({ fix: expect.not.stringContaining("Reload") })

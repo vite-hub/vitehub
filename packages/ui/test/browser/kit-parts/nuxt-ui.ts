@@ -1,4 +1,3 @@
-// Each case as the Console renders it today: the Nuxt UI component with the ViteHub app config and theme.css.
 import UAlert from "@nuxt/ui/components/Alert.vue";
 import UAvatar from "@nuxt/ui/components/Avatar.vue";
 import UBadge from "@nuxt/ui/components/Badge.vue";
@@ -65,7 +64,6 @@ export function render(item: Case): VNode {
           h("div", { class: "grid gap-1" }, [h("dt", { class: "text-xs text-muted" }, label), h("dd", { class: "text-2xl font-semibold tabular-nums text-highlighted" }, value)]))),
       });
     case "avatar-group": {
-      // console-presence-avatars.vue, without the tooltips. A tooltip trigger adds no element.
       const size = item.size === "sm" ? "2xs" : "xs";
       const shown = item.people.map((person, index) =>
         h("span", {

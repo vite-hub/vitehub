@@ -233,10 +233,6 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     provideWorkspaceRevisionMaterializer(this, this.#revisionMaterializer);
   }
 
-  /**
-   * The repository, branch, root, and token resolve on first use. The Store is created when the Workspace Definition
-   * loads, even in a build that has no token, and a missing option fails at the first request.
-   */
   get #connection() {
     return this.#resolved ||= (() => {
       const repository = requireGitHubOption(
@@ -267,7 +263,6 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     }));
   }
 
-  /** Drops the staged writes. The next call loads the branch again, as the first call does. */
   async [workspaceStoreDiscard](): Promise<void> {
     await this.#mutate(async () => {
       this.#dirty = false;
@@ -495,7 +490,6 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     });
   }
 
-  /** Move the staged writes onto the current branch head. A path that changed on both sides fails with its name in `details.paths`. */
   async #rebase(options: WorkspaceRebaseOptions, loaded?: GitHubBranchState): Promise<void> {
     const remote = loaded ?? await readGitHubBranchState({
       branch: this.#branch,
@@ -577,11 +571,6 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     this.#dirty = await this.#hasRemoteChanges();
   }
 
-  /**
-   * Commit the staged writes. When the branch moved since the Store loaded, for example because another isolate
-   * committed, the Store moves the staged writes onto the new head and commits once more. A path that changed on
-   * both sides, or a second move, fails with `WORKSPACE_CONFLICT`.
-   */
   async #snapshot(options: SnapshotOptions, retry = true): Promise<WorkspaceSnapshot> {
     await this.#ensure({ refresh: "expired" });
     const snapshot = await createSnapshotFromEntries(
@@ -699,7 +688,6 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     return await this.#mutate(async () => {
       await this.#ensure({ refresh: true });
       const file = await this.#readWorkspaceFile(this.#metaPath(key));
-      // Earlier versions wrote `undefined` as an empty file.
       if (!file?.bytes.byteLength) return undefined;
       return JSON.parse(new TextDecoder().decode(file.bytes));
     });
@@ -709,7 +697,6 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     await this.#mutate(async () => {
       const path = this.#metaPath(key);
       await this.#ensure({ refresh: "expired" });
-      // `undefined` removes the key, as JSON has no value for it.
       if (value === undefined) {
         if (this.#files.delete(path)) this.#dirty = true;
         return;
@@ -725,14 +712,8 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     });
   }
 
-  /**
-   * Load the branch once. Without staged writes, `refresh: true` reads the head again, and `"expired"` reads it again
-   * when the Store loaded it more than `githubHeadCacheMs` ago. A Store that one isolate keeps for many requests so
-   * sees commits from other writers before it stages new writes.
-   */
   async #ensure(options: { refresh: boolean | "expired" }): Promise<void> {
     const wasReady = !!this.#ready;
-    // A failed load, such as a GitHub API error, lets the next call try again.
     this.#ready ||= this.#load().catch((error: unknown) => {
       this.#ready = undefined;
       throw error;

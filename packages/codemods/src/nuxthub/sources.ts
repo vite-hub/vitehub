@@ -22,7 +22,6 @@ import type { SchemaMove } from "./database.ts"
 
 type Feature = "kv" | "blob"
 
-/** NuxtHub import paths and the ViteHub path that replaces each one. */
 const replacedSources: Record<string, string> = {
   "hub:db": "vite-hub/database",
   "@nuxthub/db": "vite-hub/database",
@@ -33,14 +32,12 @@ const replacedSources: Record<string, string> = {
 }
 const schemaSources = new Set(["hub:db:schema", "@nuxthub/db/schema"])
 
-/** Names that each ViteHub path exports for a NuxtHub import. */
 const knownExports: Record<string, ReadonlySet<string>> = {
   "vite-hub/database": new Set(["db", "schema"]),
   "vite-hub/kv": new Set(["kv"]),
   "vite-hub/blob": new Set(["blob", "ensureBlob", "BlobObject", "BlobListResult", "BlobPutOptions"]),
 }
 
-/** Methods that return an `[error, value]` tuple in ViteHub. */
 const tupleMethods: Record<Feature, ReadonlySet<string>> = {
   kv: new Set(["clear", "del", "get", "getAndDelete", "has", "increment", "keys", "list", "set", "setIfAbsent"]),
   blob: new Set(["createMultipartUpload", "del", "get", "handleMultipartUpload", "handleUpload", "head", "list", "put", "resumeMultipartUpload", "sign"]),
@@ -99,7 +96,6 @@ function pickName(base: string, prefixed: string, taken: ReadonlySet<string>): s
   for (let index = 2; ; index++) if (!taken.has(`${base}${index}`)) return `${base}${index}`
 }
 
-/** Why the codemod leaves a call for the user, from how the code uses its result. */
 function usageMessage(label: string, call: CallExpression, ancestors: readonly Node[]): string {
   let child: Node = call
   let index = ancestors.length - 1
@@ -122,7 +118,6 @@ function usageMessage(label: string, call: CallExpression, ancestors: readonly N
   return `${label} is used inside an expression. In ViteHub it resolves to an [error, value] tuple instead of the value. Check the error, then use the value.`
 }
 
-/** True when the innermost function around a node is async. */
 function insideAsyncFunction(ancestors: readonly Node[]): boolean {
   for (let index = ancestors.length - 1; index >= 0; index--) {
     const node = ancestors[index]!
@@ -139,7 +134,6 @@ interface CallSite {
   ancestors: Node[]
 }
 
-/** Rewrites the KV and Blob calls of one server module to check the `[error, value]` tuple. */
 function rewriteCalls(file: string, code: string, program: File, output: MagicString, receivers: Map<string, Feature>, implicit: ReadonlySet<string>, followUps: FollowUp[]): number {
   const names = new Set<string>()
   const resolve = bindingResolver(program)
@@ -162,7 +156,6 @@ function rewriteCalls(file: string, code: string, program: File, output: MagicSt
     }
     followUps.push({ file, line: line(node), message: `${node.name} is used here other than in a direct method call. ${feature === "kv" ? "KV methods resolve to [error, value] tuples." : "Blob serve() takes a Request and returns a Response; tuple-returning methods need an error check."} Check the code that calls it.` })
   })
-  // In source order, inner calls first, so an outer rewrite copies their edits.
   sites.sort((left, right) => end(left.call) - end(right.call))
   const declared = new Map<Node, Set<string>>()
   let rewritten = 0
@@ -203,7 +196,6 @@ function rewriteCalls(file: string, code: string, program: File, output: MagicSt
     const declarator = awaited ? ancestors.at(-2) : undefined
     const declaration = declarator?.type === "VariableDeclarator" ? ancestors.at(-3) : undefined
     const expression = awaited && ancestors.at(-2)?.type === "ExpressionStatement" ? ancestors.at(-2) : undefined
-    // `return blob.del(p)` and `return await kv.get(k)`. The rewrite adds `await`, so only inside an async function.
     const returned = ancestors.at(awaited ? -2 : -1)
     const returnStatement = returned?.type === "ReturnStatement" && insideAsyncFunction(ancestors) ? returned : undefined
     const statement = declaration?.type === "VariableDeclaration" && declaration.declarations.length === 1 ? declaration : expression ?? returnStatement
@@ -246,10 +238,6 @@ function rewriteCalls(file: string, code: string, program: File, output: MagicSt
   return rewritten
 }
 
-/**
- * Whether the call around `db.query`, such as `db.query.users.findMany({ where: (users, { eq }) => ... })`, passes a
- * function as `where` at any depth. Drizzle 1.0 reads `where` as an object filter. `orderBy` functions still work.
- */
 function hasWhereCallback(ancestors: readonly Node[]): boolean {
   const call = ancestors.at(-3)
   if (call?.type !== "CallExpression" || call.callee !== ancestors.at(-2) || !call.arguments[0]) return false

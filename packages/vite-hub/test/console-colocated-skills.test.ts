@@ -24,7 +24,6 @@ it("loads colocated Skills into the production Console definition", async () => 
     const generated = await readFile(plugin, "utf8")
     const agentUrl = pathToFileURL(handler).href
     const skillsImport = agentRuntimeModule("runtime/workflow")
-    // The Agent Definition and the Agent runtime load with the Console runtime, not when the server starts.
     expect(generated).not.toMatch(/^import .*agent\.ts/m)
     expect(generated).not.toContain(`from ${JSON.stringify(skillsImport)}`)
     expect(generated).toContain(`import(${JSON.stringify(agentUrl)})`)

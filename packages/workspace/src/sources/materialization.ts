@@ -71,7 +71,6 @@ const volatileSnapshots = new WeakMap<object, Map<string, SourceSnapshotMetadata
 const volatileStartupIndexes = new WeakMap<object, Map<string, string[] | MaterializedStartupSource[]>>()
 const startupReconciliationByStore = new WeakMap<WorkspaceStore, Promise<void>>()
 const activeStartupSourcesByStore = new WeakMap<WorkspaceStore, Map<string, Set<ResolvedWorkspaceSource>>>()
-// Only Source materialization creates these grants. Each grant limits file changes to one Source mount.
 const sourceMaterializationGrants = createWorkspaceSourceMountAuthority("Source materialization")
 
 export interface MaterializationControl {
@@ -99,7 +98,6 @@ function sourceConfigFingerprint(source: SourceConfiguration) {
 async function sourceConfigHash(source: SourceConfiguration, store: Pick<WorkspaceStore, "getMeta">) {
   const target = await resolveWorkspaceStoreTarget(store)
   const version: { fileMetadataVersion?: number } = {}
-  // Only local files need legacy snapshots replayed to persist ownership.
   if (target?.provider === "local") version.fileMetadataVersion = 1
   return await sha256({ ...version, ...sourceConfigFingerprint(source) })
 }
@@ -120,9 +118,6 @@ async function readSourceSnapshotMetadata(store: Pick<WorkspaceStore, "getMeta">
   const snapshotValue = await store.getMeta?.(sourceSnapshotMetaKey(workspace, sourceKey))
   // SAFETY: This private metadata key is written exclusively by writeSourceSnapshotMetadata below.
   const snapshot = snapshotValue as SourceSnapshotMetadata | undefined
-  // A failed directory removal can leave the canonical retirement checkpoint
-  // behind after its restoration fails. The recovery snapshot preserves retry
-  // authority until the canonical snapshot is successfully written again.
   const recoveryValue = await store.getMeta?.(`${sourceSnapshotMetaKey(workspace, sourceKey)}:recovery`)
   // SAFETY: The recovery key is written exclusively by the snapshot retirement paths below.
   const recovery = recoveryValue as SourceSnapshotMetadata | undefined
@@ -130,8 +125,6 @@ async function readSourceSnapshotMetadata(store: Pick<WorkspaceStore, "getMeta">
   if (recovery?.status === "ready" && snapshot?.ownsMount === false && recovery.ownsMount !== false) return recovery
   if (snapshot?.status === "ready") return snapshot
   if (snapshot || !source) return snapshot
-  // Reuse an older cache only for the same configuration. Cleanup callers do
-  // not pass a Source, so they cannot claim an unscoped snapshot.
   // SAFETY: Older releases wrote SourceSnapshotMetadata under this private key.
   const legacy = await store.getMeta?.(`source:${sourceKey}:snapshot`) as SourceSnapshotMetadata | undefined
   return legacy?.configHash === await sourceConfigHash(source, store) ? legacy : undefined
@@ -139,7 +132,6 @@ async function readSourceSnapshotMetadata(store: Pick<WorkspaceStore, "getMeta">
 
 export async function invalidateSourceSnapshot(store: WorkspaceStore, workspace: string, sourceKey: string) {
   const snapshot = await readSourceSnapshotMetadata(store, workspace, sourceKey)
-  // Configuration changes invalidate reuse, but old file digests still prove cleanup ownership.
   if (snapshot) await writeSourceSnapshotMetadata(store, workspace, { ...snapshot, status: "updating" })
 }
 
@@ -159,9 +151,7 @@ export async function hasCurrentSourceSnapshot(store: WorkspaceStore, workspace:
   const meta = await readSourceSnapshotMetadata(store, workspace, source.key, source)
   if (meta?.status !== "ready" || meta.configHash !== configHash) return false
   if (verifyOwnership === "workspace") {
-    // Refresh may intentionally remove an empty mount and relinquish its ownership.
     if (Object.keys(meta.items || {}).length === 0 && meta.ownsMount !== false && meta.mountPath && (await store.stat(meta.mountPath))?.type !== "directory") return false
-    // Normal reads preserve external edits, but cannot reuse files owned by another Workspace.
     for (const path of scopedSnapshotPaths(meta.items, scope)) {
       const file = await store.readFile(path)
       if (!file) return false
@@ -178,16 +168,12 @@ export async function hasCurrentSourceSnapshot(store: WorkspaceStore, workspace:
 
 async function snapshotHasCurrentOwners(store: WorkspaceStore, workspace: string, source: ResolvedWorkspaceSource, meta: SourceSnapshotMetadata, activeSources: ResolvedWorkspaceSource[] = [], scope?: SourceSnapshotScope) {
   if (Object.keys(meta.items || {}).length === 0 && meta.mountPath && (await store.stat(meta.mountPath))?.type !== "directory") return false
-  // A local Store's stat() computes a content digest for every file. A cache
-  // hit only needs the stored metadata in the common case, so list the mount
-  // once and keep the digest fallback for providers that omit metadata.
   const listed = typeof scope !== "string" && source.mountPath
     ? new Map((await store.list(source.mountPath, { recursive: true })).map(entry => [entry.path, entry]))
     : undefined
   for (const path of scopedSnapshotPaths(meta.items, scope)) {
     const stat = listed?.get(path) ?? await store.stat(path)
     if (await materializedFileHasCurrentOwner(store, workspace, source.key, path, stat)) continue
-    // Startup snapshots share the most recent write at overlapping paths.
     const owner = await readWorkspaceFileOwner(store, path)
     const currentSource = activeSources.find(item => item.key === owner?.source && item.materialize === "startup")
     if (source.materialize !== "startup" || owner?.workspace !== workspace || !owner.digest || !currentSource) return false
@@ -283,8 +269,6 @@ function isDeepStrictEqual(left: unknown, right: unknown): boolean {
   const prototype = Object.getPrototypeOf(left)
   if (prototype !== Object.getPrototypeOf(right)) return false
   if (left instanceof Date) return right instanceof Date && Object.is(left.getTime(), right.getTime())
-  // Maps, RegExps, and class instances keep their state outside enumerable keys. Report them as changed, so a changed
-  // value cannot skip materialization.
   if (!Array.isArray(left) && prototype !== Object.prototype && prototype !== null) return false
   if (Array.isArray(left)) {
     return left.length === (right as unknown[]).length
@@ -395,8 +379,6 @@ function contentEquals(left: string | Uint8Array, right: string | Uint8Array) {
   return leftBytes.byteLength === rightBytes.byteLength && leftBytes.every((byte, index) => byte === rightBytes[index])
 }
 
-// Measure the interval from when the previous report finished. A slow observer, such as an Invocation
-// journal under write contention, would otherwise exceed the interval on every file and report each one.
 function shouldReportMaterializationUpdate(lastReportedAt: number, files: number) {
   return files === 1 || files % 25 === 0 || Date.now() - lastReportedAt >= 1_000
 }
@@ -442,7 +424,6 @@ async function removeStaleMaterializedSourceFiles(
   const previousPaths = new Set(Object.keys(previousSnapshot?.items || {}))
   const scopedPreviousPaths = [...previousPaths].filter(path => materializationPathMatches(path, scope))
   const nextDirectories = new Set([...nextPaths].flatMap(path => parentDirectoryPaths(path)))
-  // Owned directories survive failed cleanup after their last file was removed.
   const staleDirectories = new Set((previousSnapshot?.ownedDirectories || []).filter(path =>
     sourceOwnsDirectory(source, path) && materializationPathMatches(path, scope),
   ))
@@ -459,8 +440,6 @@ async function removeStaleMaterializedSourceFiles(
     }
   }
   const removedDirectories = new Set<string>()
-  // Build cleanup leaves an empty snapshot object; only that missing index needs recovery.
-  // With metadata support, an absent snapshot is a first startup with no owned paths.
   const hasStartupIndex = source.materialize === "startup" && store.getMeta && store.setMeta
     && previousSnapshot?.mountPath !== undefined
   const entries = hasStartupIndex
@@ -483,23 +462,18 @@ async function removeStaleMaterializedSourceFiles(
     if (!entry || source.mountPath && !sourceMountContainsPath(source, entry.path) || !materializationPathMatches(entry.path, scope) || nextPaths.has(entry.path) || entry.type !== "file") continue
     await control.mutate(() => withWorkspaceStoreMutation(store, async () => {
       const file = await store.readFile(entry.path)
-      // Legacy snapshots can be shared; only file ownership authorizes deletion.
       const durableOwner = await readWorkspaceFileOwner(store, entry.path)
       if (file?.metadata?.workspaceSourceOwner !== workspace && durableOwner?.workspace !== workspace) return
       const currentOwner = file?.metadata?.source ?? durableOwner?.source
       if (source.materialize === "startup" && store.getMeta && store.setMeta && !previousSnapshot && currentOwner !== undefined) return
       const recordedDigest = previousSnapshot?.items?.[entry.path]?.materializedContentDigest
-      // During legacy snapshot migration, durable ownership is only valid when it
-      // matches the snapshot digest that authorized cleanup.
       if (file?.metadata?.source === undefined && durableOwner?.digest !== undefined
         && recordedDigest !== undefined && durableOwner.digest !== recordedDigest) return
-      // Durable ownership survives direct writes on every Store, not just local files.
       if (file?.metadata?.source === undefined
         && (!durableOwner?.digest || !file || await sha256(file.content) !== durableOwner.digest)) {
         if (durableOwner?.workspace === workspace && durableOwner.source === source.key) await removeWorkspaceFileOwner(store, entry.path)
         return
       }
-      // Persisted ownership can outlive an external edit. Preserve changed content.
       if (previousSnapshot?.items && (!recordedDigest || !file || await sha256(file.content) !== recordedDigest)) {
         if (durableOwner?.workspace === workspace && durableOwner.source === source.key) await removeWorkspaceFileOwner(store, entry.path)
         return
@@ -527,7 +501,6 @@ async function removeStaleMaterializedSourceFiles(
     }))
   }
   const cleanupDirectories = [...staleDirectories].filter(path => !nextDirectories.has(path)).sort((a, b) => b.length - a.length)
-  // Checkpoint every selected directory even if inspection or removal fails.
   for (const path of cleanupDirectories) ownedDirectories.add(path)
   for (const path of cleanupDirectories) {
     if (retainedMounts.has(path)) {
@@ -542,7 +515,6 @@ async function removeStaleMaterializedSourceFiles(
     if ((await store.list(path)).length || !sourceStore.removeEmptyDirectory) continue
     try {
       const removed = await control.mutate(async () => {
-        // Mutation admission can wait while another writer replaces the path.
         if ((await store.list(path)).length) return false
         if ((await store.stat(path))?.type !== "directory") return true
         await checkpointDirectoryOwnership(path, false)
@@ -561,7 +533,6 @@ async function removeStaleMaterializedSourceFiles(
       }
     }
     catch (error) {
-      // Keep cleanup authority if this recovery inspection also fails.
       if (!(await store.list(path)).length) throw error
     }
   }
@@ -579,8 +550,6 @@ export async function reconcileRemovedStartupSources(
   },
   materializationStore = store,
 ) {
-  // Per-source materializations share removed owners, so finish their cleanup
-  // before another source can observe and delete the same files.
   const previous = startupReconciliationByStore.get(materializationStore)
   const current = (async () => {
     await previous
@@ -623,12 +592,10 @@ async function reconcileRemovedStartupSourcesInternal(
   }
   const pendingDirectoryCleanup: MaterializedStartupSource[] = []
   for (const source of previousSources.filter(source => currentMounts.get(source.key) !== source.mountPath && !isActive(source))) {
-    // The startup index records the mount that this removed Source owned.
     const sourceStore = sourceMaterializationGrants.store(sourceMaterializationGrants.grant(source), store)
     const snapshot = await readSourceSnapshotMetadata(store, workspace, source.key)
     const invalidatedSnapshot = snapshot && snapshot.mountPath === undefined && snapshot.items === undefined
     if (snapshot?.mountPath !== source.mountPath && !invalidatedSnapshot) continue
-    // Build synchronization can clear the index while owned files remain outside its mount.
     const previousPaths = invalidatedSnapshot
       ? (await store.list(source.mountPath, { recursive: true })).filter(entry => entry.type === "file").map(entry => entry.path)
       : Object.keys(snapshot?.items || {})
@@ -643,13 +610,11 @@ async function reconcileRemovedStartupSourcesInternal(
         if (file.metadata?.workspaceSourceOwner !== workspace && durableOwner?.workspace !== workspace) return
         const owner = file.metadata?.source ?? durableOwner?.source
         const recordedDigest = snapshot?.items?.[path]?.materializedContentDigest
-        // A durable owner authorizes cleanup only while its written content remains.
         if (file.metadata?.source === undefined
           && (!durableOwner?.digest || await sha256(file.content) !== durableOwner.digest)) {
           if (durableOwner?.workspace === workspace && durableOwner.source === source.key) await removeWorkspaceFileOwner(store, path)
           return
         }
-        // Persisted metadata does not prove that externally edited content is ours.
         if (snapshot?.items
           && (!recordedDigest || await sha256(file.content) !== recordedDigest)) {
           if (durableOwner?.workspace === workspace && durableOwner.source === source.key) await removeWorkspaceFileOwner(store, path)
@@ -683,8 +648,6 @@ async function reconcileRemovedStartupSourcesInternal(
           await control.checkpoint(() => writeSourceSnapshotMetadata(store, workspace, previous))
         }
         catch {
-          // Keep a durable copy when the immediate restoration checkpoint is
-          // also unavailable. Cleanup will prefer it after Store reopen.
           if (store.setMeta) await store.setMeta(`${sourceSnapshotMetaKey(workspace, source.key)}:recovery`, previous)
         }
         throw error
@@ -714,8 +677,6 @@ async function reconcileRemovedStartupSourcesInternal(
         const containsMount = pathContains(path, currentSource.mountPath)
         if (!containsMount && !Object.keys(retainedSnapshot.items || {}).some(item => pathContains(path, item))) continue
         if (!ownershipTransferred) await retireDirectory(path)
-        // Retained Sources keep their directories even when their mounts are empty.
-        // This metadata-only transfer preserves the retained snapshot's validity.
         await control.checkpoint(() => writeSourceSnapshotMetadata(store, retainedWorkspace, {
           ...retainedSnapshot,
           ...(path === currentSource.mountPath
@@ -727,9 +688,6 @@ async function reconcileRemovedStartupSourcesInternal(
         ownershipTransferred = true
       }
       if (ownershipTransferred) continue
-      // Files left after ownership cleanup belong to retained Sources or users.
-      // Decide whether removal is needed before calling the Store, so an actual
-      // removal failure always preserves the snapshot and index for a retry.
       if ((await store.stat(path))?.type !== "directory" || (await store.list(path)).length) continue
       if (!sourceStore.removeEmptyDirectory) {
         directoryCleanupUnavailable = true
@@ -738,8 +696,6 @@ async function reconcileRemovedStartupSourcesInternal(
       await control.mutate(async () => {
         if ((await store.list(path)).length || (await store.stat(path))?.type !== "directory") return
         const previousSnapshot = cleanupSnapshot
-        // Retire authority before deletion so later checkpoint failures cannot
-        // authorize cleanup of a directory recreated at the same path.
         await retireDirectory(path)
         try {
           await sourceStore.removeEmptyDirectory!(path)
@@ -770,16 +726,12 @@ async function reconcileRemovedStartupSourcesInternal(
           snapshots = new Map()
           volatileSnapshots.set(workspaceStoreIdentity(store), snapshots)
         }
-        // A read-only metadata backend can still contain an older snapshot.
-        // Keep a tombstone so it cannot restore ownership in this Store.
         snapshots.set(key, undefined)
         return
       }
       await store.setMeta(key, {})
     })
   }
-  // Register before materialization can persist files, including failed or interrupted attempts.
-  // A newer definition must retain owners that can still write or checkpoint files.
   const trackedSources = [...currentSources, ...activeOwners, ...previousSources.filter(isActive), ...pendingDirectoryCleanup]
   const uniqueSources = trackedSources.filter((source, index) => trackedSources.findIndex(candidate => candidate.key === source.key && candidate.mountPath === source.mountPath) === index)
   await control.checkpoint(() => writeStartupIndex(store, startupSourcesMetaKey(workspace), uniqueSources.map(({ key, mountPath }) => ({ key, mountPath }))))
@@ -1138,8 +1090,6 @@ async function materializeWorkspaceSourcesInternal(
             }
             await recordWorkspaceFileOwner(store, path, { workspace, source: source.key, digest: result.digest })
           }
-          // Startup output needs rollback if its ownership checkpoint fails.
-          // Lazy streams retain their existing streaming path without reading old bytes.
           if (source.materialize !== "startup") {
             const result = await write()
             await checkpoint(result)
@@ -1351,7 +1301,6 @@ async function materializeWorkspaceSourcesInternal(
         }))
       }
       else if (existing || source.materialize === "startup") {
-        // Preserve ownership without reusing partial or unmigrated snapshots.
         const migratedItems = checkpointItems(itemMetadata)
         await control.mutate(() => writeSourceSnapshotMetadata(store, workspace, {
           ...ready,

@@ -130,7 +130,6 @@ async function databaseChatStreamSql(database: string | undefined): Promise<Chat
   return open(database)
 }
 
-/** A Database store that loads the Database runtime on its first operation. */
 function deferredDatabaseStore(options: DatabaseAgentInvocationStoreOptions): AgentInvocationStore {
   let pending: Promise<AgentInvocationStore> | undefined
   const store = () => pending ??= loadDatabaseStore(options).catch((error: unknown) => {
@@ -209,7 +208,6 @@ export function resolveFallbackAgentInvocations(): AgentInvocations | undefined 
   return state[overrideInvocationsKey]?.() ?? state[defaultInvocationsKey]?.invocations
 }
 
-/** True for an omitted `agent.invocations` or the default journal options. */
 function isDefaultAgentJournal(setting: AgentInvocationsDefault | undefined): setting is AgentInvocationsDefaultJournal | undefined {
   return setting === undefined || (typeof setting === "object" && setting.store === undefined)
 }
@@ -249,14 +247,12 @@ export function installAgentInvocations(options: { database?: () => Promise<Data
       stateUrl,
       runtimeStateUrl: globalThis.process?.env?.VITEHUB_AGENT_STATE_URL?.trim(),
     })
-    // Keep one journal per location and options when development reloads the generated plugin.
     if (state[defaultInvocationsKey]?.key === key) return
     const store = database === undefined ? undefined : { name: database, store: (limits: DatabaseAgentInvocationStoreOptions) => deferredDatabaseStore({ ...limits, database, tablePrefix: defaultAgentJournalPostgresPrefix }) }
     state[defaultInvocationsKey] = { invocations: createDefaultAgentInvocations({ ...setting, d1, database: store, defaultFileInCwd, libsql, projectRoot, stateUrl }), key }
     return
   }
   const key = JSON.stringify(setting)
-  // Keep one journal per setting when development reloads the generated plugin.
   if (state[defaultInvocationsKey]?.key === key) return
   state[defaultInvocationsKey] = { invocations: journal(setting), key }
 }

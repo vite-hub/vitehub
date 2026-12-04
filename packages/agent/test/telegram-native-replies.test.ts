@@ -17,7 +17,6 @@ afterEach(() => {
   globalThis.fetch = originalFetch
 })
 
-/** Fakes the Telegram Bot API and records each sent message body. */
 function fakeTelegramApi() {
   const sent: Array<Record<string, unknown>> = []
   const chat = { id: nextChatId++, type: "private" }
@@ -89,7 +88,6 @@ describe("Telegram native replies", () => {
       reply_parameters: { allow_sending_without_reply: true, message_id: 8_101 },
       rich_message: { markdown: "Saved." },
     }])
-    // Delivery custody records the reply like a posted message.
     expect(outbound).toContainEqual(expect.objectContaining({ messageId: `${chat.id}:500`, type: "outbound.completed" }))
   })
 
@@ -100,7 +98,6 @@ describe("Telegram native replies", () => {
         telegram: telegram({
           adapter: () => {
             const adapter = createTelegramAdapter({ allowedUserIds: [123], allowUnverifiedWebhooks: true, botToken: "test-token", mode: "webhook" })
-            // Simulates a Chat SDK adapter without native replies.
             Reflect.set(adapter, "reply", undefined)
             return adapter
           },

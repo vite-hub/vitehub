@@ -83,7 +83,6 @@ type NuxtComponent = {
 }
 
 const composables = ["useAbility", "useAuthClient", "useUserSession"]
-/** The components of `@vite-hub/auth/vue` that check the rules of `shared/abilities.ts`, by export name. */
 const abilityComponents = ["AuthPermission"]
 const nitroRegistered = new WeakSet<object>()
 const vueBridgeRegistered = new WeakSet<object>()
@@ -98,7 +97,6 @@ type NitroBuild = {
   options: { routeRules: Parameters<typeof assertNoCachedPageGuards>[1] }
 }
 
-/** Better Auth's Vue client file, which `createAuthClient()` imports on first use. */
 function resolveBetterAuthVueClient(): string | undefined {
   try {
     return realpathSync(fileURLToPath(import.meta.resolve("better-auth/vue")))
@@ -108,18 +106,10 @@ function resolveBetterAuthVueClient(): string | undefined {
   }
 }
 
-/**
- * Attaches the page guard to the pages of `access.pages` with the `appMiddleware` route rule. Nuxt runs it on the server
- * render and on navigation in the browser. Nuxt merges the rules of all matching patterns and the most specific pattern
- * wins, so each rule sets every mode: `false` and a narrower other mode remove the mode of a wider pattern.
- * `assertAuthPages()` accepts only the patterns that keep this order. A `{ role }` value gets the middleware
- * `vitehub-auth-role-<i>`, where `i` is the index of its role in `pageRoles`.
- */
 function guardPages(routeRules: NonNullable<NuxtLike["options"]["routeRules"]>, pages: AuthPages, pageRoles: readonly AuthRole[]): void {
   for (const [path, mode] of Object.entries(pages)) {
     const rule = routeRules[path] ??= {}
     const role = typeof mode === "object" ? pageRoleIndex(pageRoles, mode.role) : -1
-    // Keep the middleware that the app attaches to the same pattern.
     rule.appMiddleware = {
       ...appMiddlewareRecord(rule.appMiddleware),
       "vitehub-auth-user": mode === "user",
@@ -141,7 +131,6 @@ function pageRolesOf(pages: AuthPages | undefined): AuthRole[] {
   return roles
 }
 
-/** `appMiddleware` as a record. Nuxt reads a name or a list as `{ [name]: true }`. */
 function appMiddlewareRecord(value: unknown): object | undefined {
   if (typeof value === "string" || Array.isArray(value)) return Object.fromEntries([value].flat().map(name => [name, true]))
   return typeof value === "object" && value !== null ? value : undefined
@@ -149,14 +138,6 @@ function appMiddlewareRecord(value: unknown): object | undefined {
 
 type PageWithRules = { path: string, rules?: { appMiddleware?: unknown }, children?: PageWithRules[] }
 
-/**
- * Nuxt merges the `defineRouteRules()` of a page over the rule of each rou3 pattern of the page with `defu`. On the
- * pattern of an `access.pages` key, a name or a list then replaces the guard record, and a record merges with it. Other
- * patterns keep the value of the page, because `defu` joins two lists. A page with an optional parameter has several
- * patterns, and a record of the page would replace a name or a list of the app on the others, so they become records.
- * Keys match the rou3 patterns exactly: Nuxt turns the lists into records before it merges keys that differ only in a
- * parameter name, such as `/team/:id` and `/team/:_0`.
- */
 function expandPageMiddleware(pages: readonly PageWithRules[], patternsOf: (path: string) => string[], keys: ReadonlySet<string>, routeRules: NonNullable<NuxtLike["options"]["routeRules"]>, prefix = ""): void {
   for (const page of pages) {
     const middleware = page.rules?.appMiddleware
@@ -168,7 +149,6 @@ function expandPageMiddleware(pages: readonly PageWithRules[], patternsOf: (path
         if (typeof rule?.appMiddleware === "string" || Array.isArray(rule?.appMiddleware)) rule.appMiddleware = appMiddlewareRecord(rule.appMiddleware)
       }
     }
-    // Nuxt joins a child path to the path of its parent the same way.
     if (page.children) expandPageMiddleware(page.children, patternsOf, keys, routeRules, `${prefix}${page.path}/`)
   }
 }
@@ -203,7 +183,6 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
   if (options.env !== false && !existingEnvPlugin) {
     nuxt.options.vite.plugins.push(envPlugin!)
   }
-  // The default Vue Auth client sends requests below Nuxt `app.baseURL`. Nitro server code receives the same value from the Auth Nitro config.
   nuxt.options.vite.define = {
     ...nuxt.options.vite.define,
     __VITEHUB_AUTH_APP_BASE_URL__: JSON.stringify(nuxt.options.app?.baseURL || "/"),
@@ -224,9 +203,6 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
   if (options.nitro !== false && !nitroRegistered.has(nuxt)) {
     nitroRegistered.add(nuxt)
     nuxt.hook?.("nitro:config", async (nitroConfig) => {
-      // Nitro can run before Vite's configResolved hook. Resolve discovery
-      // directly from the Nuxt/Vite inputs so the virtual definition alias is
-      // available during Nitro setup.
       const authConfig = resolveAuthConfig()
       if (authConfig) {
         nitroConfig.alias = {
@@ -246,14 +222,11 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
 
   if (!vueBridgeRegistered.has(nuxt) && nuxt.hook) {
     vueBridgeRegistered.add(nuxt)
-    // Modules may register plugins after this module. Reassert the bridge once
-    // module registration is complete, before Nuxt starts running plugins.
     ;(nuxt.hook as unknown as (name: "modules:done", handler: () => Promise<void>) => void)("modules:done", async () => {
       ensureVueRuntimePlugin()
     })
   }
 
-  // The session bridge and page guard share the discovered Auth path and the sign-in pages of `access`.
   const authConfig = resolveAuthOptions() === false ? undefined : resolveAuthConfig()
   if (authConfig?.tables) {
     const schemaAliases = Object.fromEntries(authSchemaSpecifiers.map(specifier => [specifier, authSchemaModule(authConfig)]))
@@ -287,18 +260,13 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
     })
   }
 
-  // Without `shared/abilities.ts`, the app has no rules to check, so the name `<AuthPermission>` stays free for the app. In
-  // development, adding or removing the file restarts Nuxt (below), and this check runs again.
   if (authConfig?.abilities && !componentsRegistered.has(nuxt) && nuxt.hook) {
     componentsRegistered.add(nuxt)
     const filePath = options.importsFrom || "@vite-hub/auth/vue"
-    // `components.prefix` of `defineAuth()`, which the Vite plugin reads at build time, like `basePath`.
     const prefix = authConfig.components?.prefix ?? ""
-    // The same entries that `@nuxt/kit`'s addComponentExports() writes, without a dependency on `@nuxt/kit`.
     ;(nuxt.hook as unknown as (name: "components:extend", handler: (components: NuxtComponent[]) => void) => void)("components:extend", (components) => {
       for (const name of abilityComponents) {
         const { kebabName, pascalName } = componentNames(prefix, name)
-        // An app component with the same name wins.
         if (components.some(component => component.pascalName === pascalName)) continue
         components.push({
           chunkName: `components/${kebabName}`,
@@ -320,13 +288,8 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
 
   if (!manifestRegistered.has(nuxt) && nuxt.hook) {
     manifestRegistered.add(nuxt)
-    // Nuxt prefetches the dynamic imports of the app entry on every page. The Auth plugin loads the composables only for
-    // a guarded page, and the client imports Better Auth on first use, so remove both imports from the hints: a page
-    // that does not use Auth downloads neither.
     ;(nuxt.hook as unknown as (name: "build:manifest", handler: (manifest: Record<string, { dynamicImports?: string[] }>) => void) => void)("build:manifest", (manifest) => {
-      // Node loads this module from its real path, so the built composables next to it have a real path too.
       const lazy = new Set([resolveBetterAuthVueClient(), fileURLToPath(new URL("./vue.js", import.meta.url))])
-      // Vite writes manifest keys relative to its root. Nuxt resolves `vite.root` to `srcDir` unless the app sets it.
       const root = nuxt.options.vite?.root || nuxt.options.srcDir || nuxt.options.rootDir || process.cwd()
       const keys = new Set(Object.keys(manifest).filter(id => lazy.has(resolve(root, id))))
       if (!keys.size) return
@@ -336,8 +299,6 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
 
   if (resolveAuthOptions() !== false && !pageCacheCheckRegistered.has(nuxt) && nuxt.hook) {
     pageCacheCheckRegistered.add(nuxt)
-    // Nuxt reads a `definePageMeta()` key into the page at build time only when the key is in this list or
-    // `experimental.extractSerializablePageMeta` is on.
     nuxt.options.experimental ??= {}
     const extractionKeys = nuxt.options.experimental.extraPageMetaExtractionKeys ??= []
     if (!extractionKeys.includes("auth")) extractionKeys.push("auth")
@@ -346,9 +307,6 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
     ;(nuxt.hook as unknown as (name: "pages:resolved", handler: (resolved: NuxtPageLike[]) => void) => void)("pages:resolved", (resolved) => {
       pages = resolved
     })
-    // Nitro calls `build:config` after every `nitro:build:before` hook and before it bundles the server, so the checks
-    // read the final route rules and pages. With `ssr: false`, the server renders no page, so no page guard runs there
-    // and no response can keep one.
     // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- `NuxtLike` types only the hook that every caller passes; Nuxt calls `nitro:init` with the handler shape below, and nuxt.test.ts and page-guard-cache.test.ts check it.
     ;(nuxt.hook as unknown as (name: "nitro:init", handler: (nitro: NitroBuild) => void) => void)("nitro:init", (nitro) => {
       nitro.hooks.hook("build:config", async () => {
@@ -369,7 +327,6 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
     for (const directory of new Set([...files.app, ...files.layers].map(dirname))) {
       if (!nuxt.options.watch.includes(directory)) nuxt.options.watch.push(directory)
     }
-    // Nitro's abilities alias is set during startup, so adding or removing a file needs a restart.
     ;(nuxt.hook as unknown as (name: "builder:watch", handler: (event: string, path: string) => Promise<void>) => void)("builder:watch", async (event, path) => {
       if (event !== "add" && event !== "unlink") return
       const candidates = authAbilitiesCandidates(viteRoot, { serverDirs: resolveNuxtServerDirs(nuxt.options) })
@@ -393,16 +350,7 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
   }
 }
 
-/**
- * The Nuxt names of a component export under a prefix: the names that `<name>.vue` gets in a directory of
- * `components: [{ path, prefix }]`. As in Nuxt's `resolveComponentNameSegments()`, the prefix words that the name starts
- * with are dropped, so the prefix `MyAuth` gives `MyAuthPermission`.
- *
- * @example
- * componentNames("custom", "AuthPermission") // { kebabName: "custom-auth-permission", pascalName: "CustomAuthPermission" }
- */
 function componentNames(prefix: string, name: string): { kebabName: string, pascalName: string } {
-  // `splitByCase("my-auth-")` ends with "", which adds no word in Nuxt's overlap check.
   const prefixWords = splitByCase(prefix).filter(Boolean)
   const nameWords = splitByCase(name)
   const nameContent = nameWords.join("/").toLowerCase()

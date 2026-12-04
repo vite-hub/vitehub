@@ -28,7 +28,6 @@ const files: Record<string, string> = {
 }
 
 it("renders `seo.index: false` pages on request with noindex, keeps them out of every index, and lists their title in search", async () => {
-  // Inside the package, so the build resolves Tailwind and Nuxt UI as an installed app does.
   const root = await mkdtemp(join(import.meta.dirname, ".tmp-unindexed-"))
   const docs = (await import(pathToFileURL(join(import.meta.dirname, "../dist/nuxt.js")).href)).default as never
   let nuxt: Awaited<ReturnType<typeof loadNuxt>> | undefined
@@ -44,13 +43,11 @@ it("renders `seo.index: false` pages on request with noindex, keeps them out of 
       modules: [[docs, { mcp: false, ogImage: false, categories: ["Start", "Compute", "Data"], site: { name: "Lumen", url: "https://lumen.example.com" } }]],
     }
     nuxt = await loadNuxt({ cwd: root, overrides: config, ready: true })
-    // The link checker fails the build on a link to a page that was not built. The unindexed page is in the manifest.
     await build(nuxt)
     await nuxt.close()
     nuxt = undefined
 
     const output = (path: string) => join(root, ".output/public", path)
-    // The panel Overview and the indexed code are prerendered. The unindexed code is not, and neither is its page data.
     expect(existsSync(output("docs/queue/diagnostics.html"))).toBe(true)
     expect(existsSync(output("docs/queue/diagnostics/queue_missing_region.html"))).toBe(true)
     expect(existsSync(output("docs/queue/diagnostics/queue_disabled.html"))).toBe(false)
@@ -59,14 +56,12 @@ it("renders `seo.index: false` pages on request with noindex, keeps them out of 
     const sitemap = await readFile(output("sitemap.xml"), "utf8")
     expect(sitemap).toContain("https://lumen.example.com/docs/queue/diagnostics</loc>")
     expect(sitemap).not.toContain("queue_disabled")
-    // Search finds the unindexed code by its title and description, without its body.
     const search = JSON.parse(await readFile(output("api/_docs/search.json"), "utf8")) as { id: string, title: string, content: string }[]
     expect(search.map(record => record.id)).toContain("/docs/queue/diagnostics/queue_missing_region")
     expect(search.filter(record => record.id.startsWith("/docs/queue/diagnostics/queue_disabled"))).toEqual([
       expect.objectContaining({ id: "/docs/queue/diagnostics/queue_disabled", title: "QUEUE_DISABLED", titles: ["Queue"], level: 2, content: "Queue is disabled." }),
     ])
 
-    // The section sidebar links to the panel once, not to its pages.
     const section = await readFile(output("docs/queue.html"), "utf8")
     expect(section).toMatch(/class="vh-docs-sidebar-link vh-docs-sidebar-panel-link"[^>]*href="\/docs\/queue\/diagnostics"|href="\/docs\/queue\/diagnostics"[^>]*class="vh-docs-sidebar-link vh-docs-sidebar-panel-link"/)
     expect(section).not.toContain("href=\"/docs/queue/diagnostics/queue_missing_region\"")
@@ -78,7 +73,6 @@ it("renders `seo.index: false` pages on request with noindex, keeps them out of 
     expect(html).toContain("QUEUE_DISABLED")
     expect(html).toMatch(/<meta name="robots" content="noindex, follow"/)
     expect(html).not.toMatch(/<meta property="og:image"/)
-    // Inside the panel: a link back to the section, and the rail opens the same panel in KV, but Blob has none.
     expect(html).toContain("vh-docs-sidebar-back")
     const rail = /<nav[^>]*class="[^"]*vh-primitive-rail[\s\S]*?<\/nav>/.exec(html)?.[0] ?? ""
     expect(rail).toMatch(/href="\/docs\/kv\/diagnostics"/)

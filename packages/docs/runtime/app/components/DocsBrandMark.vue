@@ -1,12 +1,6 @@
 <script setup lang="ts">
-// The site mark beside its name in the header, the rail, and the sidebar. A one-color mark is a mask filled with the
-// text color, so it follows light and dark mode. A colored logo shows as it is, with its dark version in dark mode.
-// The parent sets its size with `--vh-docs-mark-size`.
 const { site } = useDocsConfig()
-// Nuxt turns a `null` in runtime config into "", so an empty value means no logo.
 const logo = site.logo || null
-// A mask image is fetched only once the CSS applies to the mark, after the text around it has painted. The preload
-// fetches it with the HTML, in CORS mode like a mask.
 if (logo?.mask) {
   useHead({ link: [{ key: "vh-docs-logo", rel: "preload", as: "image", href: logo.src, crossorigin: "anonymous", fetchpriority: "high" }] })
 }

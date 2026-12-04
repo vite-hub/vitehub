@@ -17,7 +17,6 @@ export function consoleDevAccessNotice(mode: ConsoleAccessMode | undefined, addr
   if (!mode || !address || typeof address === "string" || isViteHubLoopbackAddress(address.address)) return
   const keyless = mode === "token" && !Object.keys(env).some(name => name.startsWith(consolePublicKeyPrefix) && String(env[name] ?? "").trim())
   if (mode === "token" && !keyless) return
-  // Only a key makes a dev server take signed calls alone, so every fix ends with one.
   const key = `${consolePublicKeyPrefix}<NAME> variable`
   const fix = keyless ? `Set a ${key}` : mode === "open" ? `Remove console.auth and set a ${key}` : `Set console: true and a ${key}`
   return `[vitehub] The dev server listens on ${address.address}, and the Console endpoint takes calls without a signature. It refuses other machines, but a tunnel or a proxy on this machine can reach it. ${fix} before you share this dev server: ${guide}`

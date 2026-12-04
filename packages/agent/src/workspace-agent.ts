@@ -304,7 +304,6 @@ export function workspaceAgentWithSourceRoot<Agent>(agent: Agent, sourceRootDir:
 
   const authoredSourceRootDir = ownedWorkspace.sourceRootDir ?? workspaceAgent.sourceRootDir
   const resolvedSourceRootDir = authoredSourceRootDir ?? sourceRootDir
-  // A Provider Driver writes the bundled Skills and instructions into its working directory itself.
   const storesBundledFiles = Reflect.get(workspaceAgent, baseAgentDriverKind) !== "provider"
   // SAFETY: withColocatedAgentSkills owns this symbol and stores only decoded Workspace source inputs.
   const colocatedSkills = storesBundledFiles ? Reflect.get(workspaceAgent, colocatedAgentSkillsSymbol) as ColocatedAgentSkills | undefined : undefined
@@ -334,8 +333,6 @@ export function workspaceAgentWithSourceRoot<Agent>(agent: Agent, sourceRootDir:
     ...workspaceDefinitionFromOptions(workspaceOptions as never),
     __vitehubWorkspaceAgentOptions: workspaceOptions,
   }
-  // The spread drops non-enumerable keys. Inspection, health, and Invocation telemetry read the Driver from the settings,
-  // and the generated server runtime keeps them too.
   for (const key of [colocatedAgentSkillsSymbol, discoveredSkillsSetter, "__vitehubAgentSettings"]) {
     const descriptor = Object.getOwnPropertyDescriptor(workspaceAgent, key)
     if (descriptor) Object.defineProperty(decoratedAgent, key, descriptor)
@@ -410,11 +407,9 @@ function declaresMaterialize(source: unknown): boolean {
   if (Object.hasOwn(source, "materialize") && source.materialize !== undefined) return true
   const mount = Object.hasOwn(source, "mount") ? source.mount : undefined
   if (isRuntimeRecord(mount) && Object.hasOwn(mount, "materialize") && mount.materialize !== undefined) return true
-  // A Source binding holds another Source input in `source`.
   return Object.hasOwn(source, "source") && declaresMaterialize(source.source)
 }
 
-/** Apply `workspace.materialize` to every Source in `workspace.sources` that does not set its own mode. */
 function withDefaultMaterialize(workspace: NormalizedWorkspaceOptions, materialize: WorkspaceMaterializeMode | undefined): NormalizedWorkspaceOptions {
   if (materialize === undefined) return workspace
   if (!workspaceMaterializeModes.has(materialize)) {
@@ -423,7 +418,6 @@ function withDefaultMaterialize(workspace: NormalizedWorkspaceOptions, materiali
   if (!workspace.sources) return workspace
   const sources: NonNullable<NormalizedWorkspaceOptions["sources"]> = {}
   for (const [key, source] of Object.entries(workspace.sources)) {
-    // A Source binding sets materialize without copying the Source definition.
     sources[key] = declaresMaterialize(source) ? source : { source, materialize }
   }
   return { ...workspace, sources }
@@ -575,7 +569,6 @@ function shouldUseColocatedAgentInstructions<
     && workspaceAgentDriverKind(options) === "model"
 }
 
-/** A Provider Driver writes its own instructions into its working directory, so the Workspace needs no AGENTS.md copy. */
 function providerDriverHasInstructions<
   TRuntimeConfig extends AgentRuntimeConfig,
   Name extends WorkspaceName,
@@ -746,13 +739,11 @@ function modelProviderFromId(id: string | undefined): string | undefined {
   return provider && provider !== id ? provider : undefined
 }
 
-/** A model on the ChatGPT plan: an OpenAI model that the Connection's grant pays for. */
 function chatgptModelMetadata(id: string): AgentInspectionModelMetadata {
   if (isModelEmulationRequested()) return { gateway: emulatedGateway, id, provider: `${emulatedGateway}.responses` }
   return { id, provider: "openai", transport: "chatgpt" }
 }
 
-/** The model that `VITEHUB_MODELS=emulate` sends to the AI emulator, or undefined when the switch is off or the model cannot go there. */
 function emulatedModelMetadata(model: AgentModelInput | undefined, dynamic: boolean): AgentInspectionModelMetadata | undefined {
   if (!isModelEmulationRequested()) return
   if (model === undefined) return dynamic ? { dynamic: true, gateway: emulatedGateway } : undefined
@@ -1467,8 +1458,6 @@ function fillSynchronousInstructionSlot(template: string, content: string): stri
   let listContinuationIndent = 4
   let listActive = false
   return template.split("\n").map((line) => {
-    // Fenced blocks may occur inside block quotes; include the container
-    // prefix when classifying delimiters so static inspection matches Markdown.
     const marker = line.match(/^( {0,3}(?:> ?)*(?:(?:[-+*]|\d+[.)])[ \t]+)?)(`{3,}|~{3,})(.*)$/)
     if (marker) {
       const delimiter = marker[2]
@@ -1510,7 +1499,6 @@ function fillSynchronousInstructionSlot(template: string, content: string): stri
         index = end
         continue
       }
-      // A backslash-escaped backtick is ordinary text, not an inline-code delimiter.
       let backslashes = 0
       for (let cursor = index - 1; cursor >= 0 && line[cursor] === "\\"; cursor--) backslashes++
       if (backslashes % 2 === 1) {
@@ -1523,8 +1511,6 @@ function fillSynchronousInstructionSlot(template: string, content: string): stri
       const run = line.slice(start, index)
       const end = findInlineCodeClose(line, run, index)
       if (end < 0) {
-        // An unmatched backtick run is literal text in CommonMark; do not
-        // carry code-span state into subsequent lines.
         out += line.slice(start).replace(/\{\{\{\s*instructions\s*\}\}\}/g, content)
         break
       }
@@ -1535,7 +1521,6 @@ function fillSynchronousInstructionSlot(template: string, content: string): stri
   }).join("\n")
 }
 
-/** Find a backtick closing run with exactly the same length. */
 function findInlineCodeClose(line: string, run: string, from = 0): number {
   let index = from
   while (index < line.length) {

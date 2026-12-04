@@ -35,12 +35,10 @@ describe("Console Env", () => {
     const plugin = join(root, "console.mjs")
     await writeConsoleAppModule({ file: plugin, projectRoot: root, sections: ["env"], catalog: { agents: [], content: {} }, blobStores: [] })
     const generated = await readFile(plugin, "utf8")
-    // The Console runtime loads the declarations with the first Console request.
     const runtimeImports = generated.split("\n").find(line => line.includes("await Promise.all("))
     expect(runtimeImports).toContain('import("#vitehub/env/description")')
     expect(runtimeImports).not.toContain('"#vitehub/env/server"')
     expect(generated).not.toContain('from "#vitehub/env/server"')
-    // Status comes from the env.inspect operation of Env, so the Console does not load Server Env itself.
     expect(generated).not.toContain("#vitehub/env/server")
   })
   it("retains distinct pathless statuses through reactive row filtering", () => {

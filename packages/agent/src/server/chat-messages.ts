@@ -364,14 +364,9 @@ async function chatSdkMessageToUiMessage(
   return uiMessage
 }
 
-// Message headers need the Chat SDK author, attachments, and reply that the UI message does not keep.
 const chatUiMessageSources = new WeakMap<UIMessageLike, ChatSdkMessage>()
 const chatReplyQuoteMaxLength = 280
 
-/**
- * Thread history returns serialized messages without attachment callbacks.
- * Rebuild image callbacks only when `triggerHistory.maxImages` can send history images again.
- */
 function chatHistoryPartOptions(thread: Thread, options: AgentChatOptions | undefined): ChatMessagePartOptions {
   if (!chatTriggerHistoryImages(resolveChatTriggerHistory(options)).maxImages) return {}
   // SAFETY: Chat SDK adapters may implement this optional method. The Adapter type does not declare it.
@@ -478,12 +473,6 @@ export function chatSteeringUiMessage(uiMessage: UIMessageLike, message: ChatSdk
   }
 }
 
-/**
- * Give the model one readable header per user message and limit history attachments.
- * Current and queued messages keep every attachment. History keeps only the newest
- * `triggerHistory.maxImages` images sent within `triggerHistory.maxAgeMs`. The header's
- * `data.omittedAttachments` names each attachment left out and why, so the Driver can record it.
- */
 function decorateChatTriggerMessages(
   thread: Thread,
   message: ChatSdkMessage,
@@ -505,7 +494,6 @@ function decorateChatTriggerMessages(
     const source = chatUiMessageSources.get(uiMessage)
     const retained = (!!uiMessage.id && retainedIds.has(uiMessage.id)) || (!!source && retainedMessages.has(source))
     if (!source) {
-      // A message from an earlier selection already has its header and attachment limit.
       if (!retained) remainingImages -= uiMessage.parts.filter(part => isAttachmentPart(part) && part.type === "image").length
       return uiMessage
     }
@@ -647,7 +635,6 @@ async function selectChatTriggerMessages(
   let durable = await durableChatThreadMessages(thread, limit)
   if (boundHistory && message.id) {
     const currentIndex = durable.findIndex(item => item.id === message.id)
-    // Without the current message, the later durable read has no safe history boundary.
     durable = currentIndex >= 0 ? durable.slice(0, currentIndex + 1) : []
   }
   let messages = [

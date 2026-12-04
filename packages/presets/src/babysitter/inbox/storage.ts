@@ -32,8 +32,6 @@ export function createNodeSqliteInboxStorage(path: string): PullRequestInboxStor
     const { DatabaseSync } = await import('node:sqlite')
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
     database = new DatabaseSync(path)
-    // A synchronous busy wait would block the event loop while another handle in this
-    // process holds the write lock, so BEGIN retries asynchronously instead.
     database.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=0;')
     return database
   }
@@ -56,7 +54,6 @@ export function createNodeSqliteInboxStorage(path: string): PullRequestInboxStor
   }
   return {
     tablePrefix: 'vitehub_babysitter_',
-    // One connection: a read must not observe another caller's open transaction.
     execute: async (sql, args) => {
       invariant(!closed, 'the runtime closes the inbox storage only at shutdown, after its last pass')
       return await serialize(async () => await runStatement(sql, args))

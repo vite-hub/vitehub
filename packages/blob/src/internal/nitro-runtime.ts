@@ -44,7 +44,6 @@ function isCloudflareR2StoreWithBucket(store: ResolvedBlobModuleOptions["store"]
   return store.driver === "cloudflare" && Boolean(store.bucketName)
 }
 
-// A type alias, not an interface, so it fits the provider output's index-signature entry type.
 type CloudflareR2Binding = {
   binding: string
   bucket_name: string
@@ -80,12 +79,10 @@ export function createCloudflareR2Bindings(config: false | ResolvedBlobModuleOpt
 
 export function renderBlobRuntimeModule(file: string, blobConfig: false | ResolvedBlobModuleOptions, provider?: BlobProvider) {
   const stores = blobConfig ? Object.values(blobConfig.stores || { default: blobConfig.store }) : []
-  // A store with `secretEnv` has env variable names in place of its credentials. They are read when the driver starts.
   const secrets = stores.some(store => store.secretEnv)
   const nativeCloudflareR2 = stores
     .filter(store => store.driver === "cloudflare")
     .every(store => isCloudflareR2StoreWithBucket(store) && !store.remote)
-  // The Node dev runner uses the `fs` fallback when it has no R2 binding.
   const localFallback = stores.some(store => store.driver === "cloudflare" && store.localFallback)
   const selectedDriverModules = [...new Set([
     ...stores.map(store => getDriverModule(store.driver, provider, nativeCloudflareR2)),

@@ -112,8 +112,6 @@ async function runProviderOutputHooks(plugin: ReturnType<typeof import("../src/v
   await (plugin.closeBundle as { handler: () => void | Promise<void> }).handler()
 }
 
-// Vite merges each config hook result into the config it passed to the hook. Assert that merged config,
-// so a hook that returns entries the config already contains fails as a duplicate.
 async function resolveAgentViteConfig(
   plugin: ReturnType<typeof import("../src/vite.ts").hubAgent>,
   config: Record<string, unknown>,
@@ -504,7 +502,6 @@ function chatWebhookRequest(messageId: number, threadId = 456, text = "hello") {
 }
 
 describe("agent Vite plugin", () => {
-  // Install env stubs before the first await: timed-out test bodies can keep running after the next test starts.
   it("serializes shared Provider Output finalization", async () => {
 
     expect(hubAgent().closeBundle).toMatchObject({ order: "post", sequential: true })
@@ -856,7 +853,6 @@ describe("agent Vite plugin", () => {
       const configResolved = configResolvedHook as (config: Record<string, unknown>) => Promise<void>
       await configResolved({
         command: "serve",
-        // Nuxt DevTools' vite-plugin-inspect wraps this resolver, and the wrapper throws before Vite creates its environments.
         createResolver: () => async () => {
           throw new Error("Can not found environment context for client")
         },
@@ -867,9 +863,7 @@ describe("agent Vite plugin", () => {
 
       const route = await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")
       expect(route).toContain('import { kv as vitehubKv } from "@vite-hub/kv"')
-      // A Vite alias makes the import resolvable. The route keeps the specifier that Vite aliases.
       expect(route).toContain('import { email as vitehubEmail } from "@vite-hub/email"')
-      // The app cannot import @vite-hub/blob, so the route omits it.
       expect(route).not.toContain("vitehubBlob")
     }
     finally {
@@ -915,7 +909,6 @@ describe("agent Vite plugin", () => {
       expect(createResolver).not.toHaveBeenCalled()
       expect(customResolver).not.toHaveBeenCalled()
 
-      // These imports really resolve in Vite; custom alias hooks run only when Vite loads the route.
       const config = await resolveConfig({ configFile: false, envFile: false, logLevel: "silent", resolve: { alias, conditions }, root }, "serve")
       expect(await config.createResolver()("@vite-hub/email", join(root, ".vitehub/agent/chat-webhook-route.ts"))).toBe(expectedId.replace(/\\/g, "/"))
     }
@@ -1113,7 +1106,6 @@ describe("agent Vite plugin", () => {
     try {
       const registryFile = join(root, ".vitehub", "workflow", "registry-runtime.mjs")
       const plugin = hubAgent({})
-      // Nuxt writes the Workflow registry from its Nitro config hook, before Vite resolves the Cloudflare preset.
       const written = await plugin.vitehub?.agent?.transformWorkflowRegistry("export default {}\n", registryFile)
       if (!written) throw new Error("Expected a Nitro workflow registry")
       expect(written).toContain("createLibsqlAgentState")
@@ -1341,7 +1333,6 @@ describe("agent Vite plugin", () => {
     const agentPath = layout === "folder" ? "server/agents/support/agent.ts" : "server/agents/support.ts"
     const docsRoot = join(root, layout === "folder" ? "server/agents/support/workspace" : "", "docs")
     const sourcePath = layout === "folder" ? "0/server/agents/support/workspace" : "agent-sources/server/agents/support"
-    // Bound this consumer independently of Git metadata above the temporary root.
     await mkdir(join(root, ".git"))
     try {
       await mkdir(dirname(join(root, agentPath)), { recursive: true })
@@ -2021,7 +2012,6 @@ describe("agent Vite plugin", () => {
       expect(gatewayRoute).toContain("webhookUrl")
       expect(gatewayRoute).not.toContain("@vite-hub/schedule/runtime")
 
-      // The route is a Fetchable. Run the generated handler with a Request, as Nitro does with `fetch(event.req)`.
       const handlerSource = gatewayRoute.slice(gatewayRoute.indexOf("const discordGatewayRoutePattern")).replace("export default ", "return ")
       const { code } = await transform(handlerSource, { loader: "ts" })
       const helpers = gatewayRoute.slice(gatewayRoute.indexOf("function routePathname"), gatewayRoute.indexOf("function runtimeEnvValue"))
@@ -2054,10 +2044,8 @@ describe("agent Vite plugin", () => {
       await expect(rejected.json()).resolves.toEqual({ message: "Unauthorized", status: 401 })
       const accepted = await gatewayHandler.fetch(gatewayRequest("Bearer gateway-secret"))
       await expect(accepted.text()).resolves.toBe("POST https://app.example/_vitehub/agents/support/discord/gateway Bearer gateway-secret")
-      // A Nitro base URL before the route does not move the Agent segment.
       const based = await gatewayHandler.fetch(gatewayRequest("Bearer gateway-secret", "/base/_vitehub/agents/support/discord/gateway/"))
       expect(based.status).toBe(200)
-      // Like the H3 router, the route decodes `%70` but keeps `%20`.
       const needless = await gatewayHandler.fetch(gatewayRequest("Bearer gateway-secret", "/_vitehub/agents/sup%70ort/discord/gateway"))
       expect(needless.status).toBe(200)
       const encoded = await gatewayHandler.fetch(gatewayRequest("Bearer gateway-secret", "/_vitehub/agents/sup%20port/discord/gateway"))
@@ -2419,7 +2407,6 @@ describe("agent Vite plugin", () => {
     const plugin = hubAgent()
     const result = await resolveAgentViteConfig(plugin, config)
 
-    // `vitehub inspect resources` and the Cloudflare build check list the binding that the config gets.
     expect(await collectViteHubResourceSummaries([plugin])).toEqual([expect.objectContaining({ binding: "CHAT_STATE", kind: "cloudflare-durable-object", name: "ViteHubAgentStateDO", owner: "agent" })])
     expect(result.nitro.cloudflare.wrangler.secrets.required).toEqual(["VITEHUB_TOKEN"])
     expect(result.nitro.cloudflare.wrangler.routes).toEqual([{ custom_domain: true, pattern: "app.example.com" }])
@@ -2668,7 +2655,6 @@ describe("agent Vite plugin", () => {
       expect(webhookRoute).toContain("return createAgentWebhookRequest({ body: request.body ?? undefined, from: request, headers, method, signal, url })")
       expect(webhookRoute).not.toContain("@vite-hub/schedule/runtime")
 
-      // A Fetchable gets no router parameters. The patterns read them from the end of the path and keep percent-encoding.
       const patterns = webhookRoute.slice(webhookRoute.indexOf("const chatRoutePattern"), webhookRoute.indexOf("const webhookAliases"))
       const { code } = await transform(patterns, { loader: "ts", format: "esm" })
       const { chatRoutePattern, webhookRoutePattern } = new Function(`${code}\nreturn { chatRoutePattern, webhookRoutePattern }`)() as Record<string, RegExp>
@@ -2733,7 +2719,6 @@ export default defineAgent({
           `${JSON.stringify(
             {
               extends: resolve(import.meta.dirname, "../tsconfig.json"),
-              // Consumers check generated code against the published declarations, not package sources.
               compilerOptions: {
                 noUncheckedIndexedAccess: true,
                 paths: { h3: [resolve(import.meta.dirname, "../node_modules/h3")] },
@@ -2919,7 +2904,6 @@ export default defineAgent({
       )
       expect(webhookRoute).toContain("const runtimeUrl = typeof process === 'object' ? process.env.VITEHUB_AGENT_STATE_URL : undefined")
       expect(webhookRoute).not.toContain("Agent state requires a durable VITEHUB_AGENT_STATE_URL")
-      // Nitro's miniflare dev runner runs this route in workerd, which cannot open the default file.
       expect(webhookRoute).toContain(`import { opensLibsqlAgentState } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`)
       expect(webhookRoute).toContain("return opensLibsqlAgentState(runtimeUrl || viteHubChatStateOptions.url, { configured: Boolean(runtimeUrl) })")
       expect(webhookRoute).toContain("const viteHubChatStateResolver = () => viteHubChatStateOpens() ? chatStateFromLibsql() : undefined")
@@ -2954,7 +2938,6 @@ export default defineAgent({
     expect(netlify).toEqual([expect.stringContaining("If the deployed function also lacks it, Agent State fails with AGENT_R0893")])
     expect(netlify[0]).toContain("Functions scope for the target deploy context")
     expect(await build("vercel", "libsql://state.example.turso.io")).toEqual([])
-    // A Node server reads its variables when it starts, not when it builds.
     expect(await build("node", undefined)).toEqual([])
   })
 
@@ -3068,7 +3051,6 @@ export default defineAgent({
         expect(webhookRoute).toContain("  return Boolean(runtimeUrl || viteHubChatStateOptions.url) && viteHubChatStateOpens()")
         expect(webhookRoute).toContain("const queueOpens = viteHubChatStateQueueOpens()")
         expect(webhookRoute).toContain("if (!queueOpens && !recoverySweep) return async () => undefined")
-        // A file: URL that the app set throws in workerd instead of running without State.
         expect(webhookRoute).toContain("return opensLibsqlAgentState(runtimeUrl || viteHubChatStateOptions.url, { configured: true })")
         expect(webhookRoute).toContain("const discoveredJournalNames = Object.entries(agents).map(([name, agent]) => agent.name || name)")
         expect(webhookRoute).toContain("handler.resume({ agentIdentity: agentIdentities[name], discoveredJournalNames, recoverInterruptedBefore, recoverySweep: recoverySweep && { ...recoverySweep, withoutQueue: !queueOpens }, webhookState: queueOpens ? chatStateFromLibsql() : undefined, waitUntil })")
@@ -3082,9 +3064,7 @@ export default defineAgent({
         const warmWebhookRoutes = vi.fn(async () => undefined)
         const hooks = new Map<string, () => void>()
         let startup: (() => void) | undefined
-        // Execute the generated plugin with an earlier process start and a deferred timer.
         const shutdownDrains: string[] = []
-        // ViteHub runs registered drains from the Nitro close hook when no stop signal arrives.
         const onShutdown = (app: { hooks: { hook: (name: string, callback: () => unknown) => void } }, name: string, drain: (context: { signal: AbortSignal, timeoutMs: number }) => unknown) => {
           shutdownDrains.push(name)
           if (name === "agent.webhook-queues") app.hooks.hook("close", () => drain({ signal: new AbortController().signal, timeoutMs: 0 }))
@@ -3117,7 +3097,6 @@ export default defineAgent({
         expect(resumeWebhookQueues).toHaveBeenCalledWith(undefined, expect.any(Number))
         expect(warmWebhookRoutes).toHaveBeenCalledOnce()
         expect(resumeWebhookQueues.mock.calls[0]![1]).toBeLessThan(pluginStartedAt - 30_000)
-        // The queues start one second after the server starts, or at once when a request loads the Agent routes.
         expect(startDelays).toEqual([1000, 1000])
         routesLoaded?.()
         expect(resumeWebhookQueues).toHaveBeenCalledOnce()
@@ -3129,7 +3108,6 @@ export default defineAgent({
         expect(queuePlugin).toContain("stop = resumeWebhookQueues(waitUntil, recoverInterruptedBefore)")
         expect(queuePlugin).toContain("if (!stopping) stopping = stop?.()")
         expect(queuePlugin).toContain("if (stopping) waitUntil?.(stopping)")
-        // ViteHub owns stop signals and the exit. The plugin only registers its drains.
         expect(queuePlugin).toContain(`import { drainInlineChatInvocations, onAgentRoutesLoad, registerChannelTaskQueueStarter, onShutdown, webhookQueueShutdown } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`)
         expect(queuePlugin).not.toContain("SIGTERM")
         expect(queuePlugin).not.toContain("process.exit")
@@ -3436,12 +3414,10 @@ export default defineAgent({
     const pkg: unknown = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"))
     if (!isTestRecord(pkg) || !isTestRecord(pkg.dependencies)) throw new Error("Expected package dependencies metadata.")
 
-    // Provider outputs bundle with the Rolldown of the app's Vite.
     expect(pkg.dependencies.esbuild).toBeUndefined()
   })
 })
 
-// #2652: a string errorFallbackText applies to INTERNAL errors only. A timeout posts the TIMEOUT public error text.
 const timeoutFallbackText = "I ran out of time before I could finish this. Please try a narrower request."
 
 describe("server helpers", () => {
@@ -5859,7 +5835,6 @@ describe("server helpers", () => {
     try {
       const response = await handler(request, "telegram", options)
       await expect(response.json()).resolves.toEqual({ ignored: true, ok: true })
-      // The answer acknowledges the webhook. Once Chat finished without a message handler, the delivery says why no work started.
       await vi.waitFor(async () => await expect(handler.deliveries(new Request(request.url, { body, method: "POST" }), "telegram", options)).resolves.toEqual([
         expect.objectContaining({
           events: [
@@ -6128,8 +6103,6 @@ describe("server helpers", () => {
       expect(run).toHaveBeenCalledOnce()
       expect(adapter.postMessage).toHaveBeenCalledWith("telegram:792", expect.anything())
 
-      // Another edit that keeps the mention, an edit without one, an edit of a message that had one from the start,
-      // and an edit whose previous version the platform reports as mentioned.
       await handler(request("edited_message", 3001, true), "telegram", options)
       await handler(request("edited_message", 3002, false), "telegram", options)
       await handler(request("message", 3003, true), "telegram", options)
@@ -6205,7 +6178,6 @@ describe("server helpers", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined)
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-delivery-chat-failure-"))
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
-    // Chat reads the subscription before it calls a message handler.
     state.isSubscribed = async () => {
       throw new Error("subscription read failed")
     }
@@ -6238,7 +6210,6 @@ describe("server helpers", () => {
   it("records the webhook acknowledgement apart from the outcome of its message", { timeout: 15_000 }, async () => {
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-delivery-ack-"))
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
-    // Chat checks the thread subscription before it calls a message handler. Hold it there.
     const handlersMayRun = deferred<void>()
     const isSubscribed = state.isSubscribed.bind(state)
     state.isSubscribed = async (threadId) => {
@@ -6250,7 +6221,6 @@ describe("server helpers", () => {
     const run = vi.fn(() => "Done.")
     const handler = createChannelWebhookRouteHandler(
       defineAgent({
-        // A non-streaming reply waits for the handlers before the answer, so this Channel streams.
         messages: { concurrency: "steer", state, triggerHistory: "none" },
         channels: { telegram: testTelegram(telegram, { adapter: () => adapter as never }) },
         driver: { run },
@@ -6325,7 +6295,6 @@ describe("server helpers", () => {
       await state.connect()
       const lock = await state.acquireLock("telegram:793", 60_000)
       if (!lock) throw new Error("Expected the test lock to be acquired.")
-      // Queued behind the lock, then drained as one delivery for 3102 that skips the mentioned 3101.
       await handler(request("message", 3101, true), "telegram", options)
       await handler(request("message", 3102, false), "telegram", options)
       await state.releaseLock(lock)
@@ -8191,7 +8160,6 @@ describe("server helpers", () => {
         { agentName: "support" },
       )
       expect(response.status).toBe(200)
-      // Dispatch through the initialized listener, without a webhook request delivery tracker.
       await adapter.handleWebhook(request(91_140, true))
       await adapter.handleWebhook(request(91_141, false))
 
@@ -8242,7 +8210,6 @@ describe("server helpers", () => {
         { agentName: "support" },
       )
       expect(response.status).toBe(200)
-      // Dispatch through the initialized listener, without a webhook request delivery tracker.
       await adapter.handleWebhook(request(91_140, true))
       const setIfNotExists = state.setIfNotExists.bind(state)
       const rejectEvidence = vi.fn(() => { throw new Error("Delivery State unavailable") })
@@ -8687,7 +8654,6 @@ describe("server helpers", () => {
         "",
         { waitUntil: (task) => waitUntilTasks.push(task) },
       )
-      // The response must arrive while the Workflow is still waiting for releaseRun().
       const response = await withDeadline(responsePromise, 3_000, "Workflow webhook response waited for deferred workflow completion.")
       const json = await response.json()
 
@@ -9417,7 +9383,6 @@ describe("server helpers", () => {
         streamController.enqueue(new TextEncoder().encode("handled"))
         streamController.close()
       }
-      // Exhaustion includes two exponential retry delays plus queue and SQLite work.
       await vi.waitFor(() => expect(complete).toHaveBeenCalledOnce(), { timeout: 15_000 })
       if (kind === "recovery") {
         await expect(complete.mock.results[0]?.value).rejects.toThrow("completion outage")
@@ -9791,7 +9756,6 @@ describe("server helpers", () => {
       })
       expect(steeredInputs).toHaveLength(1)
       const inFlightDuplicate = await handler(request("delivery-2"), "github", options)
-      // #2625: while the first admission of delivery-2 runs, its stored inbox request answers the duplicate.
       expect(inFlightDuplicate.status).toBe(202)
       expect(inFlightDuplicate.headers.get("x-vitehub-webhook-duplicate")).toBe("1")
       await expect(inFlightDuplicate.json()).resolves.toEqual({ accepted: true, deferred: true, ok: true })
@@ -10620,7 +10584,6 @@ describe("server helpers", () => {
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-failed-"))
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
     const claim = state.claimWebhookDelivery.bind(state)
-    // Start from a later attempt so the test reaches the terminal branch without retry delays.
     vi.spyOn(state, "claimWebhookDelivery").mockImplementation(async (scope) => {
       const lease = await claim(scope)
       return lease && options.startAttempts ? { ...lease, attempts: Math.max(lease.attempts, options.startAttempts) } : lease
@@ -10737,7 +10700,6 @@ describe("server helpers", () => {
       const expired = Date.now() + delivery!.leaseTtlMs + 1
       clock = vi.spyOn(Date, "now").mockReturnValue(expired)
       await otherWorker.connect()
-      // A separate state connection has no access to process-local callback guards.
       const finalizer = (await otherWorker.claimWebhookDelivery(scope))!
       expect(finalizer.failure?.notificationStarted).toBe(true)
       await expect(otherWorker.beginWebhookFailureNotification(scope, finalizer.deliveryId, finalizer.leaseToken)).resolves.toBe(false)
@@ -10776,7 +10738,6 @@ describe("server helpers", () => {
     let stopRecovery: (() => Promise<void>) | undefined
     let clock: ReturnType<typeof vi.spyOn> | undefined
     try {
-      // Keep the original worker from finalizing so a new connection must recover it.
       fixture.complete.mockImplementation(async () => {
         if (completion === "reject") throw new Error("temporary completion outage")
         return false
@@ -11345,7 +11306,6 @@ describe("server helpers", () => {
     })
 
     try {
-      // #2646: a queue waits one retry interval (1 s) before its first drain of a scope that it finds through its prefix.
       await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { timeout: 5_000 })
       if (stateKind === "shared resolver") expect(resolver).toHaveBeenCalled()
       expect(statusesAtRun).toEqual({ "orphaned": "failed", [resumedId]: "running", "other-agent": "running" })
@@ -11400,7 +11360,6 @@ describe("server helpers", () => {
     })
 
     try {
-      // #2646: a queue waits one retry interval (1 s) before its first drain of a scope that it finds through its prefix.
       await expect.poll(() => vi.getTimerCount(), { interval: 0, timeout: 5_000 }).toBeGreaterThan(0)
       await vi.advanceTimersByTimeAsync(1_000)
       await expect.poll(() => run.mock.calls.length, { interval: 0, timeout: 5_000 }).toBe(1)
@@ -11429,7 +11388,6 @@ describe("server helpers", () => {
     { rehydrate: false, deadline: 120_000, setupMs: 60_000 },
     { rehydrate: true, deadline: 30_000, setupMs: 60_000 },
   ])("honors replayed webhook timeout $deadline after $setupMs setup (rehydrate: $rehydrate)", { timeout: 15_000 }, async ({ rehydrate, deadline, setupMs }) => {
-    // Keep discovery polling on real time: advancing a long execution deadline must not enqueue thousands of SQLite reads.
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-replay-timeout-"))
@@ -11484,11 +11442,9 @@ describe("server helpers", () => {
     })
     const stop = createChannelWebhookRouteHandler(agent as never).resume({ agentName: "review", webhookState: state })
     try {
-      // #2646: a queue waits one retry interval (1 s) before its first drain of a scope that it finds through its prefix.
       await expect.poll(() => vi.getTimerCount(), { interval: 0, timeout: 5_000 }).toBeGreaterThan(0)
       await vi.advanceTimersByTimeAsync(1_000)
       if (deadline > setupMs) {
-        // SQLite setup must settle without consuming the execution's fake-time budget.
         await expect.poll(() => run.mock.calls.length, { interval: 0, timeout: 5_000 }).toBe(1)
         await vi.advanceTimersByTimeAsync(replayStartedAt + deadline - Date.now() - 1_000)
         expect(complete).not.toHaveBeenCalled()
@@ -11513,7 +11469,6 @@ describe("server helpers", () => {
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-late-reconciliation-"))
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
     const releaseLock = vi.spyOn(state, "releaseLock")
-    // The run ignores abort, so its invocation stays running after the execution deadline.
     const run = vi.fn(() => new Promise<never>(() => undefined))
     const agent = defineAgent({ driver: { run } })
     await state.connect()
@@ -11533,9 +11488,6 @@ describe("server helpers", () => {
       agentName: "review",
       webhookState: state,
     })
-    // A reconciliation loop that never waits for a timer starves the event loop.
-    // Park a deadline after 1,000 races against it, so a regression fails the
-    // assertions below instead of exhausting the heap.
     const race = Promise.race.bind(Promise)
     const races = new Map<unknown, number>()
     const raceSpy = vi.spyOn(Promise, "race").mockImplementation((values) => {
@@ -11546,7 +11498,6 @@ describe("server helpers", () => {
     })
 
     try {
-      // #2646: a queue waits one retry interval (1 s) before its first drain of a scope that it finds through its prefix.
       await vi.advanceTimersByTimeAsync(1_000)
       await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
       await vi.advanceTimersByTimeAsync(900_000)
@@ -11647,7 +11598,6 @@ describe("server helpers", () => {
     })
 
     try {
-      // #2646: a queue waits one retry interval (1 s) before its first drain of a scope that it finds through its prefix.
       await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { timeout: 5_000 })
     } finally {
       await stop()
@@ -11706,7 +11656,6 @@ describe("server helpers", () => {
         scope: "webhook:review%3Atriage:github:removed-registration:",
         webhookId: "removed-registration",
       })
-      // The next discovery finds the scope within 1 s, and #2646 waits another retry interval before its first drain.
       await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { timeout: 4_000 })
       expect(claim).not.toHaveBeenCalledWith("webhook:review%3Atriage%3Achild:github:github:")
     } finally {
@@ -12064,7 +12013,6 @@ describe("server helpers", () => {
       const miniDiscordTranscripts = miniDiscord._chatInstance()!.transcripts
       const miniSlackTranscripts = miniSlack._chatInstance()!.transcripts
       const coordinatorTranscripts = coordinatorDiscord._chatInstance()!.transcripts
-      // ViteHub keeps the messages of a Channel with transcripts by itself, for the identity of the person.
       const savedByMini = await miniSlackTranscripts.count({ userKey: "account:verified" })
       const savedByCoordinator = await coordinatorTranscripts.count({ userKey: "account:verified" })
       expect(savedByMini).toBeGreaterThanOrEqual(2)
@@ -12212,7 +12160,6 @@ describe("server helpers", () => {
     })
   })
 
-  // Two complete webhooks persist title claims and transcripts to SQLite.
   it("releases failed title delivery claims for finish and later webhook retries", { timeout: 15_000 }, async () => {
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-title-retry-"))
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
@@ -12771,7 +12718,7 @@ describe("server helpers", () => {
   it.each([false, true].flatMap(native => ["text", "array", "resolver"].flatMap(form => (native ? ["fallback"] : ["loading", "fallback"]).map(option => ({ native, form, option })))))("formats citation-bearing loading text, native=$native form=$form option=$option", async ({ native, form, option }) => {
     const adapter = createTestChatAdapter()
     if (native) adapter.stream = vi.fn(async (threadId: string, chunks: AsyncIterable<string | StreamChunk>) => {
-      for await (const _chunk of chunks) { /* consume the final reply */ }
+      for await (const _chunk of chunks) {  }
       return { id: "streamed", threadId, raw: {} }
     })
     const started = deferred<void>()
@@ -13077,7 +13024,6 @@ describe("server helpers", () => {
       driver: {
         run: async ({ input }: { input: { abortSignal?: AbortSignal } }) => {
           prompts.push(JSON.stringify(input))
-          // The first attempt runs until the host restarts.
           if (prompts.length === 1 || (scenario === "second restart" && prompts.length === 2)) {
             await new Promise<never>((_resolve, reject) => {
               input.abortSignal?.addEventListener("abort", () => reject(input.abortSignal?.reason), { once: true })
@@ -13103,7 +13049,6 @@ describe("server helpers", () => {
       await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 10_000 })
 
       if (scenario === "cutoff") {
-        // Work admitted by this process must not be recovered at its startup cutoff.
         stop = firstHandler.resume({ agentIdentity: { name: "support" }, recoverInterruptedBefore: processStartedAt, state, webhookState: state })
         await new Promise(resolveWait => setTimeout(resolveWait, 250))
         expect(prompts).toHaveLength(1)
@@ -13159,7 +13104,6 @@ describe("server helpers", () => {
           if (scenario === "expired recovery lease") {
             const records = await state.get<Record<string, { runId: string }>>(indexKey)
             for (const record of Object.values(records ?? {})) await state.forceReleaseLock(`${indexKey}:recovery:${record.runId}`)
-            // A different startup arrives while the original dispatch is still running.
             stops.push(createChannelWebhookRouteHandler(createAgent(createTestChatAdapter({ deferMessageProcessing: true })) as never).resume({
               agentIdentity: { name: "support" }, recoverInterruptedBefore: Date.now() + 1, state, webhookState: state,
             }))
@@ -13228,7 +13172,6 @@ describe("server helpers", () => {
       if (scenario === "second restart") {
         await drainInlineChatInvocations({ timeoutMs: 0 })
       }
-      // A completed retry clears recovery; an interrupted retry only posts the exhausted notice.
       await stop()
       const thirdAdapter = createTestChatAdapter({ deferMessageProcessing: true })
       stop = createChannelWebhookRouteHandler(createAgent(thirdAdapter) as never).resume({
@@ -13243,7 +13186,6 @@ describe("server helpers", () => {
         expect([...thirdAdapter.postMessage.mock.calls, ...thirdAdapter.editMessage.mock.calls].flat()).toContainEqual(expect.stringContaining("The server restarted twice"))
       }
     } finally {
-      // Release a run that a failed assertion left blocked, so it cannot hold the thread lock for later tests.
       persistenceGate.resolve()
       setSpy.mockRestore()
       await drainInlineChatInvocations({ timeoutMs: 0 })
@@ -13440,7 +13382,6 @@ describe("server helpers", () => {
     }
 
     try {
-      // Keep lock-contention and SQLite retry delays running while advancing renewals.
       vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
       await state.connect()
       const firstResponse = handler(await serialRequest(91_010, "A"), "telegram", {
@@ -14171,7 +14112,6 @@ describe("server helpers", () => {
 
     try {
       await state.connect()
-      // The response must arrive before the blocked Driver is released below.
       const response = await handler(chatWebhookRequest(91_100), "telegram", {
         agentIdentity: { name: "calories" },
         cloudflare: { env: {} },
@@ -14220,8 +14160,6 @@ describe("server helpers", () => {
       channels: {
         telegram: testTelegram(telegram, {
           adapter: () => adapter as never,
-          // The durable handoff refreshes typing until this timeout, 28 seconds
-          // by default. The test awaits that waitUntil task.
           messages: { loading: { text: "Loading…" }, state, timeout: 1_000 },
         }),
       },
@@ -14360,7 +14298,6 @@ describe("server helpers", () => {
         agentIdentity: { name: "calories" },
         cloudflare: { env: { [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() } } },
       })
-      // Wait for actual startup without advancing the ownership heartbeat during SQLite I/O.
       await workflowStarted
       await vi.advanceTimersByTimeAsync(150_000)
       acceptWorkflow()
@@ -14711,8 +14648,6 @@ describe("server helpers", () => {
   it("hands a debounced burst to the durable Agent Workflow and queues a later burst behind it", async () => {
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-burst-workflow-state-"))
     const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
-    // On a busy machine the second webhook of a burst can reach the queue after the 50ms debounce, and the burst splits.
-    // The Chat SDK drains its queue only after the debounce, so a drain waits while a burst is half queued.
     const bursts = [["91140", "91141"], ["91142", "91143"]]
     const queued = new Set<string>()
     const queues: string[] = []
@@ -14769,10 +14704,8 @@ describe("server helpers", () => {
         handler(chatWebhookRequest(91_141), "telegram", runtime),
       ])
       await vi.waitFor(() => expect(inputs).toHaveLength(1))
-      // Concurrent webhook requests can reach the queue in either order.
       expect(inputs[0]?.messages?.map((message) => message.id).sort()).toEqual(["91140", "91141"])
 
-      // Chat SDK releases its lock after the Workflow handoff, so a later burst reaches the steer queue.
       await Promise.all([
         handler(chatWebhookRequest(91_142), "telegram", runtime),
         handler(chatWebhookRequest(91_143), "telegram", runtime),
@@ -15166,8 +15099,6 @@ describe("server helpers", () => {
 
       if (persistentOutage) {
         expect(await state.queueDepth(`${ownershipKey}:queue:pending`)).toBe(1)
-        // Exhaustion rejects the durable Workflow after preserving the pending
-        // claim. This call simulates its provider retry without another webhook.
         await expect(runAgentWorkflowDefinition(agent as never, staleWorkflow, sideEffect)).resolves.toBeUndefined()
         expect(createBatch).toHaveBeenCalledTimes(6)
       }
@@ -15854,7 +15785,6 @@ describe("server helpers", () => {
         )
         expect(adapter.postMessage).toHaveBeenNthCalledWith(1, "telegram:456", "Could not process message.")
         expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", "Could not process message.")
-        // Read after the provider window expires, with the identity resolver changed since the first delivery.
         adapter.fetchMessages.mockResolvedValue({ messages: [] })
         const conversation = await handler.conversation(request(91_147, "beta"), { channel: "telegram", threadId: "telegram:456" }, reclaimerRuntime)
         const fallbacks = conversation.messages.filter(message => message.role === "assistant")
@@ -16229,7 +16159,6 @@ describe("server helpers", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
     const { agentInvocationId } = await import("../src/invocations.ts")
     const adapter = createTestChatAdapter({ deferMessageProcessing: true })
-    // Each case needs its own message, because the Chat SDK drops duplicate message IDs.
     const messageId = consoleLink ? 7731 : 7732
     const waitUntilTasks: Promise<unknown>[] = []
     const errorFallbackText = vi.fn((_context: { invocation?: { consoleUrl?: string, id: string }, run?: { runId: string } }) => "It failed.")
@@ -16388,8 +16317,6 @@ describe("server helpers", () => {
           }
         | undefined
       expect(binding?.steer).toBeDefined()
-      // Keep the lease comfortably beyond a loaded CI worker's scheduling
-      // jitter so this exercises a transient rejection, not actual expiry.
       binding!.steer!.ttlMs = 5_000
       binding!.steer!.lock.expiresAt = Date.now() - 1
       const originalExtendLock = state.extendLock.bind(state)
@@ -17492,19 +17419,15 @@ describe("server helpers", () => {
       void followUp.catch(() => undefined)
       await steeringStarted.promise
       if (lateAcceptance) {
-        // Completion and owner release must not wait for the in-flight handler.
         await firstResult
         await expect(otherInvoker).resolves.toMatchObject({ status: 200 })
         expect(steeredPrompt).toBe("hello")
         if (timeoutAcceptance) {
-          // Only the confirmation deadline advances; SQLite work uses real I/O.
           await vi.advanceTimersByTimeAsync(cloudflareDeadline ? 15_000 : 500)
-          // The response finishes while the host retains reconciliation custody.
           await expect(followUp).resolves.toMatchObject({ status: 200 })
           const timedOut = await handler.deliveries(request(91_107, 457), "telegram", { agentIdentity: { name: "calories" } })
           expect(timedOut.find(delivery => delivery.sourceId === "91107")?.status).toBe("failed")
           if (noHost) {
-            // A local non-streaming flush must not include the second 500 ms wait.
             expect(Date.now() - followUpStartedAt).toBe(500)
             expect(reconciliationTasks).toHaveLength(0)
           } else {
@@ -17516,7 +17439,6 @@ describe("server helpers", () => {
           }
         }
         if (cloudflareDeadline) {
-          // Custody expires 30 seconds after request start, not registration.
           expect(Date.now() - followUpStartedAt).toBeLessThan(20_000)
           await vi.advanceTimersByTimeAsync(Math.max(0, followUpStartedAt + (delayedEvidence ? 27_500 : 26_000) - Date.now()))
         }
@@ -17555,7 +17477,6 @@ describe("server helpers", () => {
         void Promise.all(reconciliationTasks).then(() => { custodySettled = true })
         await vi.advanceTimersByTimeAsync(cloudflareDeadline ? 0 : 600)
         expect(custodySettled).toBe(false)
-        // Simulate the Driver terminating without acceptance to release test custody.
         acceptance.reject(new Error("Driver stopped before confirmation"))
       }
       if (timeoutAcceptance) await Promise.all(reconciliationTasks)
@@ -17577,7 +17498,6 @@ describe("server helpers", () => {
       expect(followUpDelivery?.events.filter(event => event.type === "completed" || event.type === "failed").map(event => event.type)).toEqual(timeoutAcceptance ? ["failed", outcome] : [outcome])
       expect(runs).toBe(lateResult ? 3 : 2)
       expect(steeredPrompt).toBe("hello")
-      // A late decline runs the follow-up after the active run, and the delivery record says why.
       if (lateResult) expect(followUpDelivery?.events.filter(event => event.type === "steer.deferred").map(({ reason, runId }) => ({ reason, runId }))).toEqual([{ reason: lateResult, runId: firstRunId }])
     } finally {
       evidenceReleased.resolve()
@@ -17708,7 +17628,6 @@ describe("server helpers", () => {
       pending.push(handler(chatWebhookRequest(91_121), "telegram", { agentIdentity: { name: "calories" } }))
       await vi.waitFor(() => expect(sendInput).toHaveBeenCalledTimes(1))
       pending.push(handler(chatWebhookRequest(91_122), "telegram", { agentIdentity: { name: "calories" } }))
-      // Each webhook writes SQLite delivery evidence before admission, which can exceed a second under CI load.
       await vi.waitFor(() => expect(admitted).toHaveBeenCalledTimes(3), { timeout: 5_000 })
       expect(sendInput).toHaveBeenCalledTimes(1)
       acceptance.resolve()
@@ -17748,7 +17667,6 @@ describe("server helpers", () => {
       return await appendObservation(...args)
     })
     let runs = 0
-    // The Driver records nothing about the steer input, so the record comes from the route.
     const sendInput = vi.fn(async () => {
       if (result === "throw") throw new Error(reason)
       if (reason === "attachments") return { outcome: result, reason }
@@ -17835,7 +17753,6 @@ describe("server helpers", () => {
     const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
     const state = createLibsqlAgentState({ url: ":memory:" })
     const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    // The store holds every appended observation, as a slow remote store does.
     const journalHeld = deferred<void>()
     const append = invocations.appendObservation.bind(invocations)
     vi.spyOn(invocations, "appendObservation").mockImplementation(async (...input) => {
@@ -17950,7 +17867,6 @@ describe("server helpers", () => {
       await vi.waitFor(() => expect(runs).toBe(1))
       pending.push(handler(request(91_121), "telegram", context))
       await vi.waitFor(() => expect(sendInput).toHaveBeenCalledTimes(1))
-      // Expire the 1ms delivery dedupe window before the duplicate starts.
       await vi.advanceTimersByTimeAsync(2)
       pending.push(handler(request(91_121), "telegram", context))
       await vi.waitFor(() => expect(admitted).toHaveBeenCalledTimes(3))
@@ -18127,7 +18043,6 @@ describe("server helpers", () => {
     try {
       await state.connect()
       for (const chatId of [456, 457]) {
-        // Simulate a later delivery after the provider message dedupe window expires.
         await state.delete("dedupe:telegram:91119")
         const response = await handler(chatWebhookRequest(91_119, chatId), "telegram", { agentIdentity: { name: "calories" } })
         expect(response.status).toBe(200)
@@ -18151,7 +18066,6 @@ describe("server helpers", () => {
       for (let attempt = 0; attempt < 2; attempt++) {
         const state = createLibsqlAgentState({ url })
         await state.connect()
-        // Simulate replay after the Chat SDK deduplication window expires.
         if (attempt > 0) await state.delete("dedupe:telegram:91118")
         const agent = defineAgent({
           channels: {
@@ -18410,7 +18324,6 @@ describe("server helpers", () => {
         }).toJSON(), { maxLength: 25 })
         const appendToList = state.appendToList.bind(state)
         vi.spyOn(state, "appendToList").mockImplementation(async (key, value, options) => {
-          // Simulate the incoming message not yet appearing in the durable history window.
           if (key === "msg-history:telegram:456") return
           await appendToList(key, value, options)
         })
@@ -19436,7 +19349,6 @@ describe("server helpers", () => {
       await expect(responseError).resolves.toMatchObject({
         message: "Chat invocation timed out after 28000ms.",
       })
-      // The webhook deadline can reject before background fallback delivery finishes.
       await vi.waitFor(() => {
         expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "sent-1")
         expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", timeoutFallbackText)
@@ -22616,7 +22528,6 @@ describe("server helpers", () => {
       get(target, property, receiver) {
         if (property !== "appendToList") return Reflect.get(target, property, receiver)
         return async (...args: Parameters<typeof state.appendToList>) => {
-          // Only the delivery journal fails; transcript entries and participant indexes use separate lists.
           if (String(args[0]).includes("transcripts:")) return await state.appendToList(...args)
           eventAppends += 1
           if (eventAppends > 2) throw new Error("journal unavailable")

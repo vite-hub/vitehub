@@ -71,8 +71,6 @@ export function hasViteConfigPlugin(env: ConfigEnv, name: string): boolean {
   return Reflect.get(env, Symbol.for(`vitehub.config-plugin:${name}`)) === true
 }
 
-// Config hooks for existing ViteHub packages need the complete merged value,
-// while newer hooks can return only additions for Vite's array merge behavior.
 export function createNoExternalMerger(packageName: string) {
   return (current: NoExternalValue): NoExternalValue => {
     if (current === true) return true
@@ -82,7 +80,6 @@ export function createNoExternalMerger(packageName: string) {
   }
 }
 
-// Vite concatenates arrays when it merges a config hook result. Return only the missing entries.
 export function createNoExternalAddition(...packageNames: string[]) {
   return (current: NoExternalValue): string[] | undefined => {
     if (current === true) return
@@ -100,7 +97,6 @@ export function isServerEnvironment(name: string, config: { consumer?: string })
 export function workerdDependencyConfig(name: string, config: EnvironmentOptions, env: ConfigEnv): EnvironmentOptions | undefined {
   if (env.command !== "serve" || !isServerEnvironment(name, config) || config.resolve?.noExternal !== true) return
   if (!config.resolve.conditions?.some(condition => condition === "workerd" || condition === "worker")) return
-  // Keep Nitro's route-bearing app out of the pre-bundle and respect an app's explicit discovery setting.
   return { optimizeDeps: { noDiscovery: config.optimizeDeps?.noDiscovery ?? false, exclude: ["nitro"] } }
 }
 
@@ -179,18 +175,9 @@ export function createNativePackageLoading(ssrPackageEntries: readonly string[] 
   }
 }
 
-// The installed dist files of the packages that Node loads in `vite dev`. A linked workspace package is outside
-// `node_modules`, and Vite inlines it, so its files keep loading through Vite.
 const nativePackageDistFile = /\/node_modules\/@vite-hub\/(?:agent|connections|runtime|workspace)\/dist\/.+\.js$/
 
-/**
- * Generated code imports the runtime files of its owner by path. Vite gives Node only bare package names, so in the
- * Nitro environment of `vite dev` it would inline a second copy of a package that Node already loaded, with its own
- * registries. This returns a module that lets Node load the file instead, so the app and the generated code share one
- * instance. Use it as the `load` hook result for the file. It returns nothing for other files and environments.
- */
 function loadNativePackageModule(id: string): string | undefined {
-  // A dynamic import that Vite cannot analyze reaches the hook as a `file:` URL.
   const file = id.startsWith("file:") ? fileURLToPath(id) : id
   if (!nativePackageDistFile.test(file.replace(/\\/g, "/"))) return
   return reexportNativeModule(file)
@@ -199,7 +186,6 @@ function loadNativePackageModule(id: string): string | undefined {
 function reexportNativeModule(file: string): string {
   const url = JSON.stringify(pathToFileURL(realpathSync(file)).href)
   const hasDefault = /^export\s+default\b|^export\s*\{[^}]*\bdefault\s*[,}]/m.test(readFileSync(file, "utf8"))
-  // Vite's module runner gives a `data:` import to Node unchanged, and Node resolves its absolute `file:` import.
   const native = JSON.stringify(`data:text/javascript,${encodeURIComponent(`export * from ${url}${hasDefault ? `\nexport { default } from ${url}` : ""}`)}`)
   return `export * from ${native}\n${hasDefault ? `export { default } from ${native}\n` : ""}`
 }
@@ -408,7 +394,6 @@ export function resolveNuxtServerDirs(options: NuxtServerDirOptions): string[] |
     const root = layer.config?.rootDir ?? layer.cwd
     const isApp = Boolean(root && appRoot && resolve(root) === appRoot)
     if (isApp && appDirectory) continue
-    // Nuxt resolves the application layer from its own options, as `getLayerDirectories()` in `@nuxt/kit` does.
     const config = isApp ? options : layer.config ?? {}
     const sourceDir = config.srcDir ?? layer.cwd ?? root
     if (!sourceDir) continue
@@ -416,7 +401,6 @@ export function resolveNuxtServerDirs(options: NuxtServerDirOptions): string[] |
     if (isApp) appDirectory = directory
     else layerDirectories.push(directory)
   }
-  // The first entry always stands for the application, so layers never take its precedence.
   if (!appDirectory && layerDirectories.length && appRoot) appDirectory = resolve(appRoot, "server")
   const directories = [...new Set([...(appDirectory ? [appDirectory] : []), ...layerDirectories])]
   return directories.length ? directories : undefined
@@ -457,7 +441,6 @@ export function shouldSkipViteProviderBuild(command: "build" | "serve" | undefin
   return command === "serve"
 }
 
-// Vite concatenates arrays when it merges a config hook result. Return only the missing pattern.
 export function generatedViteHubWatchIgnoredAddition(ignored: WatchIgnoredValue): string[] | undefined {
   const values = Array.isArray(ignored) ? ignored : [ignored]
   return values.includes(generatedViteHubFilesPattern) ? undefined : [generatedViteHubFilesPattern]
@@ -611,7 +594,6 @@ const publishedDevServers = new WeakSet<NonNullable<ViteDevServer["httpServer"]>
  */
 export function publishViteHubDevServer(server: ViteDevServer): void {
   const http = server.httpServer
-  // In middleware mode another server owns the listener and publishes it, as the Nuxt module does.
   if (!http || server.config.server.middlewareMode || publishedDevServers.has(http)) return
   publishedDevServers.add(http)
   const root = resolve(server.config.root)

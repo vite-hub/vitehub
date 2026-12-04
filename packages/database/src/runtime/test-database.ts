@@ -21,7 +21,6 @@ export function createTestDatabaseClient(root: string, migrationsDir: string): C
     if (layout) throw databaseErrorDiagnostics.DATABASE_MIGRATIONS_OLD_LAYOUT({ dir: migrationsFolder, layout })
     const client = createClient({ url: ":memory:" })
     if (fs.existsSync(migrationsFolder)) {
-      // Drizzle reads the `<timestamp>_<name>/migration.sql` folders of Drizzle Kit 1.0.
       const { readMigrationFiles } = await import("drizzle-orm/migrator")
       for (const migration of readMigrationFiles({ migrationsFolder })) {
         await client.migrate(migration.sql.flatMap(part => migrationParts(part, "sqlite")))

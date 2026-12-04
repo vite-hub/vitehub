@@ -30,10 +30,8 @@ export interface CommentsMigration {
 /** The live-site threads, after the migration renames them. The migration never deletes them. */
 export const liveThreadsBackup = "vitehub_comment_threads_live"
 
-/** The columns that one model added to `vitehub_comment_threads` after its first version. */
 const addedColumns = { metadata: "text", context: "text", revision: "integer", request_id: "text" } as const
 
-/** The unique index of the `comments.create` retry key, which came with `request_id`. */
 const requestIndex = commentsTables.find(statement => statement.includes("`vitehub_comment_threads_scope_request`"))!
 
 const scopeOf = "CASE WHEN `scope` = 'pages' THEN 'site' ELSE `scope` END"
@@ -43,16 +41,9 @@ function migratedAuthorId(column: string): string {
   return `CASE WHEN json_extract(${column}, '$.guest') = 1 AND substr(${id}, 1, 6) <> 'guest:' THEN 'guest:' || ${id} ELSE ${id} END`
 }
 
-/**
- * Moves the live-site tables to the tables of one model, on SQLite, libSQL, and D1. It renames the threads table to
- * `vitehub_comment_threads_live`, creates the new tables, and copies every thread and comment. It deletes nothing:
- * `vitehub_comment_threads_live`, `vitehub_comments`, and `vitehub_comment_scope_counters` stay for you to check.
- */
 function liveToCurrent(): string[] {
   const subjectKind = "CASE WHEN `scope` = 'pages' THEN 'page' WHEN instr(`scope`, ':') > 1 THEN substr(`scope`, 1, instr(`scope`, ':') - 1) ELSE `scope` END"
   const subjectId = "CASE WHEN `scope` = 'pages' THEN `page` WHEN instr(`scope`, ':') > 1 THEN substr(`scope`, instr(`scope`, ':') + 1) ELSE `page` END"
-  // An app may already have a `site` scope. Keep its numbers and move pages beyond everything it ever handed out.
-  // With no such scope the offset is zero, so the usual migration preserves page numbers.
   const siteLast = `max(coalesce((SELECT max(\`number\`) FROM \`${liveThreadsBackup}\` WHERE \`scope\` = 'site'), 0), coalesce((SELECT \`last_number\` FROM \`vitehub_comment_scope_counters\` WHERE \`scope\` = 'site'), 0))`
   const numberOf = (column: string) => `${column} + CASE WHEN \`scope\` = 'pages' THEN ${siteLast} ELSE 0 END`
   return [
@@ -74,7 +65,6 @@ function liveToCurrent(): string[] {
       "coalesce((SELECT json_group_array(json_extract(`m`.`value`, '$.id')) FROM json_each(`c`.`mentions`) AS `m`), '[]'), '[]', `c`.`created_at`, `c`.`edited_at`",
       `FROM \`vitehub_comments\` AS \`c\` WHERE \`c\`.\`thread_id\` IN (SELECT \`id\` FROM \`${liveThreadsBackup}\`)`,
     ].join(" "),
-    // A number is handed out once: the next one follows the highest number that the scope ever had.
     `INSERT INTO \`vitehub_comment_counters\` (\`scope\`, \`next\`) SELECT ${scopeOf}, max(${numberOf("`number`")}) + 1 FROM \`${liveThreadsBackup}\` GROUP BY 1 ON CONFLICT (\`scope\`) DO UPDATE SET \`next\` = max(\`next\`, excluded.\`next\`)`,
     `INSERT INTO \`vitehub_comment_counters\` (\`scope\`, \`next\`) SELECT ${scopeOf}, ${numberOf("`last_number`")} + 1 FROM \`vitehub_comment_scope_counters\` WHERE true ON CONFLICT (\`scope\`) DO UPDATE SET \`next\` = max(\`next\`, excluded.\`next\`)`,
   ]
@@ -110,7 +100,6 @@ export function commentsMigrationSql(options: CommentsMigrationOptions & { from:
   ]
 }
 
-/** The Drizzle databases of SQLite, libSQL, D1, and Postgres, as far as the migration uses them. */
 interface MigrationDatabase {
   all?: (query: ReturnType<typeof sql.raw>) => unknown[] | PromiseLike<unknown[]>
   run?: (query: ReturnType<typeof sql.raw>) => unknown
@@ -119,7 +108,6 @@ interface MigrationDatabase {
   transaction?: (run: (target: MigrationDatabase) => void | Promise<void>) => unknown
 }
 
-/** Keep synchronous transaction callbacks synchronous, so their driver can roll back a later failure. */
 function runSqliteStatements(db: MigrationDatabase, statements: string[], start = 0): void | Promise<void> {
   for (let index = start; index < statements.length; index++) {
     const result = db.run!(sql.raw(statements[index]!))
@@ -129,7 +117,6 @@ function runSqliteStatements(db: MigrationDatabase, statements: string[], start 
   }
 }
 
-/** The first column of each row: libSQL and D1 return objects, the SQLite proxy returns arrays. */
 function names(rows: unknown): string[] {
   const list = Array.isArray(rows) ? rows : Array.isArray(Reflect.get(Object(rows), "rows")) ? Reflect.get(Object(rows), "rows") as unknown[] : []
   return list.map(row => String(Array.isArray(row) ? row[0] : Object.values(Object(row))[0]))
@@ -171,7 +158,6 @@ export async function migrateComments(db: object, options: CommentsMigrationOpti
     })
   }
   else if (target.batch) {
-    // Async Drizzle SQLite drivers return lazy SQLiteRaw queries with _prepare(), suitable for batch().
     await target.batch(statements.map(statement => target.run!(sql.raw(statement))))
   }
   else if (target.transaction) {

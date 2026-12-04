@@ -14,7 +14,6 @@ async function generateQueuePlugin(options: { host?: string, shutdown?: false | 
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
     const plugin = hubAgent({
-      // Ephemeral hosts need a remote state URL.
       providers: { state: { driver: "libsql", url: options.host ? "libsql://state.example.com" : "file:agent-state.sqlite" } },
       ...(options.shutdown === undefined ? {} : { shutdown: options.shutdown }),
     })
@@ -27,7 +26,6 @@ async function generateQueuePlugin(options: { host?: string, shutdown?: false | 
   }
 }
 
-/** Run the generated plugin source with replacements for its imports and the Nitro build flags. */
 function runQueuePlugin(source: string, options: { dev?: boolean, env?: Record<string, string | undefined> } = {}) {
   const drains = new Map<string, Drain>()
   const drainChat = vi.fn(async (_options: { timeoutMs: number }) => ({ active: 1, interrupted: 0, unsettled: 0 }))
@@ -66,7 +64,6 @@ describe("generated Agent shutdown drains", () => {
     const env: Record<string, string | undefined> = {}
     const { drainChat, drains, queueStop, webhookQueueShutdown } = runQueuePlugin(source, { env })
     expect([...drains.keys()]).toEqual(["agent.chat", "agent.webhook-queues"])
-    // `agent.shutdown.drainMs` sets the default of the shared budget.
     expect(env.VITEHUB_SHUTDOWN_DRAIN_MS).toBe("45000")
 
     await drains.get("agent.chat")!(context(45_000))

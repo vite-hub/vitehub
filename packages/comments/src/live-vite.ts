@@ -197,7 +197,6 @@ async function readDefinitionProperties(file: string): Promise<DefinitionPropert
         if (name === "defineComments") factories.add(specifier.local.name)
       }
     }
-    // `export default defineComments({ … })`, or `export default comments`.
     if (statement.type === "ExportDefaultDeclaration") {
       const value = unwrapExpression(statement.declaration as Parameters<typeof unwrapExpression>[0])
       defaultCall = value
@@ -262,10 +261,8 @@ export async function readCommentsDatabase(file: string): Promise<string | undef
   return typeof found.value === "string" ? found.value : undefined
 }
 
-/** A directory of prebuilt browser scripts in this package. */
 function builtDirectory(name: "overlay" | "page"): string {
   const here = dirname(fileURLToPath(import.meta.url))
-  // Built: dist/vite.js next to dist/<name>. From source in tests, use the built copy.
   return here.endsWith("src") ? resolve(here, `../dist/${name}`) : resolve(here, name)
 }
 
@@ -330,19 +327,16 @@ export async function readCommentsComponents(root: string, limit = 5000, resolve
   const resolvedNames: Record<string, string[]> = Object.create(null)
   for (const component of resolvedComponents) {
     const file = relative(root, component.filePath).split(sep).join("/")
-    // Nuxt's registry also includes library components and generated placeholders, which are not project sources.
     if (!file.endsWith(".vue") || file.split("/").some(part => part !== ".." && (part.startsWith(".") || skippedDirectories.has(part)))) continue
     const files = resolvedNames[component.pascalName] ??= []
     if (!files.includes(file)) files.push(file)
   }
-  // A resolved name wins over ambiguous filename fallbacks.
   Object.assign(components, resolvedNames)
   return components
 }
 
 const version = "4"
 
-/** Generated lines that read the definition of `server/comments.ts`: its `comments` export, else its default export. */
 function definitionLines(definition: string, runtime: string): string[] {
   return [
     `import * as definitionModule from ${JSON.stringify(pathToFileURL(definition).href)}`,
@@ -351,14 +345,12 @@ function definitionLines(definition: string, runtime: string): string[] {
   ]
 }
 
-/** Generated session reader: the ViteHub Auth user of a request. */
 function sessionLines(options: CommentsVitePluginOptions, imports: CommentsImports): { imports: string[], value: string } {
   return options.auth
     ? { imports: [`import { commentsAuthSession } from ${JSON.stringify(imports.auth)}`], value: "commentsAuthSession" }
     : { imports: [], value: "undefined" }
 }
 
-/** The session reader of presence and MCP: the Auth user, else `githubLogin`, the person signed in with GitHub. */
 function sessionWithGitHubLines(options: CommentsVitePluginOptions, imports: CommentsImports, repository?: string, base?: string): { imports: string[], value: string, githubLogin?: true } {
   if (options.auth) return sessionLines(options, imports)
   const route = mountedCommentsRoute(base)
@@ -375,7 +367,6 @@ function sessionWithGitHubLines(options: CommentsVitePluginOptions, imports: Com
 export function renderCommentsHandler(input: { definition: string, content?: string, session: CommentsVitePluginOptions, realtime: boolean, imports: CommentsImports, build?: CommentBuild, base?: string }): string {
   const session = sessionLines(input.session, input.imports)
   const route = mountedCommentsRoute(input.base)
-  // An app without Auth gets Sign in with GitHub, which works once the server has an OAuth client.
   const githubLogin = !input.session.auth
   return [
     `import { createCommentsHandler${githubLogin ? ", createCommentsGitHubLogin" : ""} } from ${JSON.stringify(input.imports.runtime)}`,
@@ -418,7 +409,6 @@ export function renderCommentsPlugin(input: { definition: string, database?: str
 
     return [
       `import { defineCommentsPlugin } from ${JSON.stringify(input.imports.runtime)}`,
-      // A Worker build imports no node:sqlite.
       `import { connectDatabase } from ${JSON.stringify(node ? `${input.imports.connect}/node` : input.imports.connect)}`,
       ...definitionLines(input.definition, input.imports.runtime),
       ...session.imports,
@@ -426,7 +416,6 @@ export function renderCommentsPlugin(input: { definition: string, database?: str
       "",
       `const database = () => connectDatabase(${where === undefined ? "undefined" : JSON.stringify(where)}, { ${options.join(", ")} })`,
       "",
-      // Comments opened this database itself, so it creates and migrates its tables before the first query.
       `export default defineCommentsPlugin({ comments, database, schema: "comments", session: ${session.value}, ${session.githubLogin ? "githubLogin, " : ""}development: ${input.development === true}, overlay: ${overlay}, base: ${JSON.stringify(input.base ?? "")}${realtime ? `, ${realtime}` : ""}${segments.value ? `, pillSegments: ${segments.value}` : ""} })`,
       "",
     ].join("\n")
@@ -438,10 +427,8 @@ export function renderCommentsPlugin(input: { definition: string, database?: str
     ...session.imports,
     ...segments.imports,
     "",
-    // The Database registry imports the app's schema and drizzle-orm, so it loads on the first Comments call.
     `const database = async () => selectCommentsDatabase((await import(${JSON.stringify(input.imports.databases)})).databases${input.database ? `, ${JSON.stringify(input.database)}` : ""})`,
     "",
-    // With Auth, `@` suggests the users of Auth.
     ...(input.session?.auth ? [`import { commentsAuthUsers } from ${JSON.stringify(input.imports.auth)}`] : []),
     ...(input.session?.blob ? [`import { blob } from ${JSON.stringify(input.imports.blob)}`] : []),
     ...(input.session?.rateLimit ? [`import { checkRateLimit } from ${JSON.stringify(input.imports.rateLimit)}`] : []),
@@ -474,12 +461,10 @@ function pillSegmentLines(segments: readonly CommentsPillSegment[]): { imports: 
   }
 }
 
-/** The generated directory of Comments in a project. */
 function generatedDirectory(projectRoot: string): string {
   return resolve(projectRoot, ".vitehub/nitro/comments")
 }
 
-/** `server/comments.ts` for an app without one: Comments with its defaults. */
 async function writeDefaultDefinition(directory: string, imports: CommentsImports): Promise<string> {
   const file = join(directory, "definition.mjs")
   const index = imports.runtime.replace(/\/runtime$/, "")
@@ -494,31 +479,19 @@ async function writeDefaultDefinition(directory: string, imports: CommentsImport
   return file
 }
 
-/**
- * The storage of `comments()`. A build connects to the `database` option, else to what it finds at runtime. The
- * development server uses `.vitehub/data/comments.sqlite`, unless the option is a file, or a variable that is set. In
- * workerd, which cannot open files, it uses the option, else a D1 binding that Miniflare keeps in `.wrangler/state`.
- */
 async function standaloneDatabase(projectRoot: string, options: CommentsOptions, command: "build" | "serve", workerd: boolean): Promise<StandaloneDatabase> {
   const where = options.database || undefined
-  // Reject static SQLite locations before generating a Node connector for workerd development.
   const location = parseDatabaseLocation(where, "comments", { node: command !== "serve" || !workerd })
   if (command !== "serve") return { ...(where ? { where } : {}), node: location.kind === "file" }
   if (location.kind === "file") return { where, node: true }
   if (workerd) return { where: where ?? "d1:COMMENTS", ...(location.kind === "env" ? { fallback: "d1:COMMENTS" } : {}), node: false }
   const data = resolve(projectRoot, ".vitehub/data")
   await mkdir(data, { recursive: true })
-  // Threads written on this computer stay out of Git.
   await writeFile(join(data, ".gitignore"), "*\n", { flag: "wx" }).catch(() => {})
   const file = `file:${join(data, "comments.sqlite")}`
-  // Without a location, the development server keeps threads local instead of writing to the app's database.
   return where?.startsWith("env:") ? { where, fallback: file, node: true } : { where: file, node: true }
 }
 
-/**
- * Adds the D1 binding of `database: "d1:NAME"` to the Wrangler config of the build, unless the app's Wrangler file has
- * it. Without an id, `wrangler deploy` creates the database.
- */
 async function addD1Binding(projectRoot: string, nitro: NitroOptions, where: string | undefined): Promise<void> {
   if (!where?.startsWith("d1:")) return
   const binding = where.slice(3)
@@ -537,7 +510,6 @@ async function addD1Binding(projectRoot: string, nitro: NitroOptions, where: str
   nitro.cloudflare = { ...cloudflare, wrangler: { ...wrangler, d1_databases: [...bindings, { binding, database_name: "comments" }] } }
 }
 
-/** Whether `vite-hub` is in the app, so Comments runs through `vitehub()` and not `comments()`. */
 function hasViteHubComments(config: UserConfig): boolean {
   const find = (value: unknown): boolean => {
     if (Array.isArray(value)) return value.some(find)
@@ -581,7 +553,6 @@ export function hubComments(options: CommentsVitePluginOptions = {}): CommentsVi
   let appBase = ""
   let development = false
   const discover = () => findCommentsEntry(projectRoot ?? process.cwd(), serverDirs)
-  // Without `vite-hub`, or with `vitehub({ comments })`, Comments is on without `server/comments.ts`.
   const onWithoutFile = Boolean(options.standalone || options.enabled)
   const enabled = () => onWithoutFile || Boolean(discover())
   /** `server/comments.ts`, else the default definition when Comments is on without it. */
@@ -596,7 +567,6 @@ export function hubComments(options: CommentsVitePluginOptions = {}): CommentsVi
   const integration: CommentsVitePlugin = {
     name: options.standalone ? "@vite-hub/comments" : "@vite-hub/comments/vite",
     configEnvironment: options.standalone ? { order: "post", handler: workerdDependencyConfig } : undefined,
-    // Nitro installs modules in Vite's `config` hook, before the hints of the build start, so the hint is reported here.
     configResolved: options.standalone ? (config) => {
       startViteHubHints(config)
       if (/[?&]authToken=/.test(options.standalone?.database ?? "")) reportViteHubHint(config, commentsErrorDiagnostics.COMMENTS_DATABASE_TOKEN_IN_BUILD())
@@ -604,10 +574,8 @@ export function hubComments(options: CommentsVitePluginOptions = {}): CommentsVi
     nitro: options.standalone ? {
       async setup(nitro) {
         if (!projectRoot || !options.standalone) return
-        // Nitro has resolved plugin options, config files and preset defaults before installing modules.
         const runner = nitro.options.devServer.runner || process.env.NITRO_DEV_RUNNER || "node-worker"
         const standalone = await standaloneDatabase(projectRoot, options.standalone, nitro.options.dev ? "serve" : "build", runner === "miniflare")
-        // Production variables may name files, so the resolved runtime selects the connector.
         if (!nitro.options.dev) {
           parseDatabaseLocation(standalone.where, "comments", { node: nitro.options.node })
           standalone.node = nitro.options.node
@@ -687,7 +655,6 @@ export function hubComments(options: CommentsVitePluginOptions = {}): CommentsVi
         }]
       },
     },
-    // `vitehub()` adds this plugin after Realtime, so Realtime's contribution says whether presence runs.
     enforce: "pre",
     config: {
       async handler(config, env) {
@@ -717,19 +684,15 @@ export function hubComments(options: CommentsVitePluginOptions = {}): CommentsVi
         await Promise.all([
           writeFile(handler, renderCommentsHandler({ definition, content: findContentEntry(projectRoot, serverDirs), session: options, realtime, imports, build, base })),
           writeComponents(),
-          // Standalone storage waits for Nitro's resolved dev runner in the module setup above.
           options.standalone ? undefined : writeFile(plugin, renderCommentsPlugin(pluginInput)),
           writeFile(pageToolsRoute, `export { viteHubPageSessionHandler as default } from ${JSON.stringify(imports.runtime)}\n`),
         ])
         const kit = createNitroServerKit(Reflect.get(config, "nitro"))
-        // The handler imports server/content.ts and its Markdown renderer, so load it on the first Comments request.
-        // Every Comments route checks the `authorize` policy of `defineComments()`.
         kit.addHandler({ handler, lazy: true, meta: { ...ownAccessRouteMeta }, route: `${mount}${commentsRoute}/**` })
         kit.addPlugin(ownModule(import.meta.url, "runtime/client-request-plugin"), "start")
         kit.addPlugin(plugin)
         addViteHubPageToolRoutes(kit, { handler: pageToolsRoute, loader: builtDirectory("page"), mount })
         const nitro = kit.config
-        // Nuxt forwards Nitro config without loading Vite's plugin.nitro convention.
         if (integration.nitro) {
           const modules = Array.isArray(nitro.modules) ? [...nitro.modules] : []
           if (!modules.includes(configNitroModule)) modules.push(configNitroModule)
@@ -744,7 +707,6 @@ export function hubComments(options: CommentsVitePluginOptions = {}): CommentsVi
         Reflect.set(config, "nitro", nitro)
       },
     },
-    // The shared marker lets Comments and the Console add one SPA loader together.
     transformIndexHtml(html) {
       return enabled() ? viteHubPageToolsIndexHtml(html, appBase) : undefined
     },
@@ -753,8 +715,6 @@ export function hubComments(options: CommentsVitePluginOptions = {}): CommentsVi
     setup(nitro) {
       const setup = integration.nitro?.setup
       if (!setup) return
-      // Nitro's Vite plugin appends this module in plugin order. Let it run there, after preceding plugin modules.
-      // Nitro copies module objects during config resolution and identifies them by their setup function.
       const discovered = nitro.options.modules?.some(module => typeof module === "object" && "setup" in module && module.setup === setup)
       if (!discovered) return setup(nitro)
     },

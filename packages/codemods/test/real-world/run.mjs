@@ -1,14 +1,4 @@
 #!/usr/bin/env node
-// Runs the migration on open source Nuxt apps pinned in projects.json. It is not part of `vp test`: it clones
-// repositories and installs their dependencies, so run it by hand after `vp run -t @vite-hub/codemods#build`.
-//
-//   node packages/codemods/test/real-world/run.mjs [--build] [id...]
-//
-// Without --build it installs each app at its pinned commit, runs the migration, and checks which codemods ran and
-// which follow-ups they reported. With --build it also moves the app to Nuxt 5 nightly with the local vite-hub
-// checkout, builds it, starts the server, and checks the probes. Apps live outside the repository, in
-// $VITEHUB_REAL_WORLD_DIR or the system temp folder, so Node cannot resolve packages from the workspace.
-// $VITEHUB_REAL_WORLD_WRAP prefixes install and build commands, for example `heavy`.
 import { spawn, spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
@@ -94,7 +84,6 @@ for (const project of projects.filter(entry => !only.length || only.includes(ent
   try {
     const root = await checkout(project)
     const app = join(root, project.dir ?? ".")
-    // Codemods that load schemas need the app's packages. The others read source only.
     if (project.install) {
       const [command, commandArgs] = installers[project.install](true)
       if (run(command, commandArgs, { cwd: root, allowFailure: true }).status !== 0) {
@@ -120,7 +109,6 @@ for (const project of projects.filter(entry => !only.length || only.includes(ent
       for (const section of ["dependencies", "devDependencies"]) {
         if (manifest[section]?.nuxt) manifest[section].nuxt = nightly
         if (manifest[section]?.["vite-hub"]) manifest[section]["vite-hub"] = `link:${viteHub}`
-        // Owner packages that a codemod added, such as @vite-hub/docs, come from this checkout too.
         for (const name of Object.keys(manifest[section] ?? {})) {
           if (name.startsWith("@vite-hub/")) manifest[section][name] = `link:${join(repositoryRoot, "packages", name.slice("@vite-hub/".length))}`
         }

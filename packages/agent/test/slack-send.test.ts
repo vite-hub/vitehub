@@ -24,10 +24,8 @@ const kvModule = vi.hoisted(() => ({
   },
 }))
 
-// Chat adapters load the optional @vite-hub/kv through this helper when they send.
 vi.mock("../src/internal/optional-kv.ts", () => ({ importOptionalKV: async () => kvModule }))
 
-/** A fake with the thread ID shape of @chat-adapter/slack: `slack:<channel>:<thread ts>`. Message IDs are `ts` values. */
 function createAdapter() {
   let next = 100
   const ts = () => `1700000000.${next++}`

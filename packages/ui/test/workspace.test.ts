@@ -205,7 +205,6 @@ describe("WorkspaceShell", () => {
         terminal: () => h("p", "terminal"),
       },
     });
-    // The strip is the ui-sdk UTabs, which loads on first render.
     await vi.waitFor(() => expect(wrapper.findAll("[role='tab']")).toHaveLength(3), { timeout: 5_000 });
     const tabs = wrapper.findAll("[role='tab']");
     expect(tabs.map(tab => tab.text())).toEqual(["Preview", "Terminal", "Connect"]);
@@ -236,7 +235,6 @@ describe("WorkspaceShell", () => {
       expect.arrayContaining(["vh-ws-separator"]),
       expect.arrayContaining(["vh-ws-pane--output"]),
     ]);
-    // A playground has no guide, so `side` leaves the guide slot out.
     expect(side.find(".vh-ws-guide").exists()).toBe(false);
 
     const top = mount(WorkspaceShell, { props: { layout: "guide-top", storageKey: false }, slots });
@@ -245,7 +243,6 @@ describe("WorkspaceShell", () => {
     const column = mount(WorkspaceShell, { props: { layout: "guide-side", storageKey: false }, slots });
     expect(column.findAll(".vh-ws-body > *").map(element => element.classes().at(-1))).toEqual(["vh-ws-guide", "vh-ws-stack"]);
     expect(column.findAll(".vh-ws-stack > *").map(element => element.classes().at(-1))).toEqual(["vh-ws-pane--output", "vh-ws-code"]);
-    // Nothing to drag but the files.
     expect(column.findAll("[role='separator']")).toHaveLength(0);
   });
 
@@ -288,7 +285,6 @@ describe("WorkspacePreview", () => {
     expect(frame.attributes("src")).toBe("https://abc.webcontainer.io/api/hello");
     expect(wrapper.get("a[aria-label='Open preview in a new tab']").attributes()).toMatchObject({ href: "https://abc.webcontainer.io/api/hello", target: "_blank" });
 
-    // The path field is Nuxt UI's UInput, which loads on first render.
     await vi.waitFor(() => expect(wrapper.find("input").exists()).toBe(true), { timeout: 5_000 });
     await wrapper.get("input").setValue("todos");
     await wrapper.get("form").trigger("submit");
@@ -302,14 +298,12 @@ describe("WorkspacePreview", () => {
     const wrapper = mount(WorkspacePreview, { props: { path: "/", url: "https://abc.webcontainer.io" }, attachTo: document.body });
     expect(wrapper.get("[aria-label='Go back']").attributes()).toHaveProperty("disabled");
     const frame = wrapper.get("iframe").element as HTMLIFrameElement;
-    // happy-dom loads no frames. The preview origin wraps the app in a frame of its own, so the app is a frame inside.
     const outer = { parent: window };
     Object.defineProperty(frame, "contentWindow", { value: outer });
     const inner = { parent: outer } as unknown as Window;
     const { port1: app, port2 } = new MessageChannel();
     const sent: unknown[] = [];
     app.onmessage = ({ data }) => { sent.push(data); };
-    // A message from a window outside the frame is ignored.
     window.dispatchEvent(new MessageEvent("message", { data: { type: "vitehub:preview" }, source: window, ports: [new MessageChannel().port2] }));
     window.dispatchEvent(new MessageEvent("message", { data: { type: "vitehub:preview" }, source: inner, ports: [port2] }));
     app.postMessage({ type: "location", path: "/about?tab=2", back: true, forward: false });
@@ -321,7 +315,6 @@ describe("WorkspacePreview", () => {
     await wrapper.get("[aria-label='Go back']").trigger("click");
     await wrapper.get("[aria-label='Reload preview']").trigger("click");
     await vi.waitFor(() => expect(sent).toEqual(["back", "reload"]));
-    // The script reloads the page where it is, so the frame stays.
     expect(wrapper.get("iframe").element).toBe(frame);
     app.close();
     wrapper.unmount();

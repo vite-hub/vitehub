@@ -137,7 +137,6 @@ export default defineHandler(async () => {
     )
     await Promise.all(packedPackages.map(name =>
       runPnpm(["pack", "--pack-destination", root], join(workspaceRoot, "packages", name))))
-    // A cold Nuxt install can exceed a minute on CI; keep packing and builds on their shorter limit.
     await runPnpm(["install", "--prefer-offline", "--ignore-scripts", "--no-frozen-lockfile"], root, 180_000)
     await runPnpm(["exec", "nuxt", "build"], root)
 

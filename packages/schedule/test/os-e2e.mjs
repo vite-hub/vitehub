@@ -1,7 +1,3 @@
-//   node packages/schedule/test/os-e2e.mjs --scope user --percent-home
-//
-// `--percent-home` runs with HOME, USERPROFILE and LOCALAPPDATA under a folder named `pct %PATH% home`. Task Scheduler
-// expands `%NAME%` in the arguments of a task, so the wrapper path must not appear there.
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { randomBytes } from "node:crypto"

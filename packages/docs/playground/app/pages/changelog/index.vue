@@ -1,5 +1,4 @@
 <script setup lang="ts">
-// Every published release of the `changelog` collection, newest first.
 const { data: releases } = await useFetch("/api/changelog", { key: "changelog" })
 
 useSeoMeta({ title: "Changelog", description: "What changed in each Lumen release." })

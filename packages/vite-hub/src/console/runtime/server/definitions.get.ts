@@ -16,12 +16,10 @@ async function readRuntimeRecords(reader: () => readonly ConsoleRecord[] | Promi
     return copyConsoleRecords(await reader())
   }
   catch {
-    // The reader error can hold runtime details. The Console shows a fixed message.
     throw requestError(503, "Runtime records are unavailable.")
   }
 }
 
-/** A runtime cell or field replaces the build-time one with the same key or label. The others stay. */
 function updateRecord(build: ConsoleRecord, runtime: ConsoleRecord): ConsoleRecord {
   const fields = [
     ...build.fields.map(field => runtime.fields.find(entry => entry.label === field.label) ?? field),
@@ -30,7 +28,6 @@ function updateRecord(build: ConsoleRecord, runtime: ConsoleRecord): ConsoleReco
   return { ...build, ...runtime, cells: { ...build.cells, ...runtime.cells }, fields }
 }
 
-/** Build-time records come first. A runtime record updates the build-time record with the same id. */
 function mergeRecords(build: readonly ConsoleRecord[], runtime: readonly ConsoleRecord[]): ConsoleRecord[] {
   const runtimeById = new Map(runtime.map(record => [record.id, record]))
   const buildIds = new Set(build.map(record => record.id))
@@ -65,9 +62,7 @@ export async function listConsoleDefinitions(input: { section: string }, access:
   const { content: catalog, readers } = getConsoleDefinitions()
   const content = Object.hasOwn(catalog, section) ? catalog[section] : undefined
   if (!content) throw requestError(404, "Definition section not found.")
-  // A document editor reads the collections that this user may read on each request.
   if (content.kind === "document-editor") {
-    // A build without a document editor owner has no such section, and leaves the document code out.
     const { readConsoleDocumentSection } = await (import.meta.viteHubConsoleDocuments === false ? Promise.reject(requestError(404, "Definition section not found.")) : import("./documents.ts"))
     return { ...await readConsoleDocumentSection(section, access, content.setup), kind: "document-editor", section }
   }

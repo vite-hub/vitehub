@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { describeCommentContext } from "../src/context.ts"
 import { captureContext, vueComponentsOf } from "../src/overlay/context.ts"
 
-/** The vnode tree that a production Vue build keeps: the root vnode on the container, and each component's subtree. */
 function mountFakeVue() {
   document.body.innerHTML = `<div id="__nuxt"><main><section class="card pro" data-testid="plan"><button aria-label="Buy Pro">Buy</button></section></main></div>`
   const container = document.querySelector("#__nuxt")!

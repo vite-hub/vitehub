@@ -37,7 +37,6 @@ function runtime(): AgentRuntimeContext {
   }
 }
 
-/** A model that calls `lookup` once, then answers. */
 function lookupModel() {
   let calls = 0
   return new MockLanguageModelV3({
@@ -58,7 +57,6 @@ function userTexts(prompt: Array<{ content: unknown, role: string }>): string[] 
     .map(part => part.text)
 }
 
-/** A Capability that gives the model one `lookup` tool. */
 function lookupTool(execute: () => Promise<string>) {
   return defineCapability({
     id: "lookup",
@@ -109,7 +107,6 @@ describe("model Driver steering", () => {
     })
     const copyMessages: PrepareStepFunction<ToolSet> = ({ messages }) => ({ messages: structuredClone(messages) })
     const prepareStep = steering.prepareStep(copyMessages)
-    // ToolSet, not the literal tool names, so the agent takes the steering prepareStep of a ToolSet.
     const tools: ToolSet = {
       lookup: tool({
         execute: async () => {
@@ -124,7 +121,6 @@ describe("model Driver steering", () => {
         model,
         prepareStep: options => prepareStep({
           ...options,
-          // SDK 6 rebuilds each step from the original prompt and model responses.
           messages: resetMessages ? options.messages.filter(message => message.role !== "user" || message.content !== "Check the token first.") : options.messages,
         }),
         stopWhen: isStepCount(4),
@@ -166,7 +162,6 @@ describe("model Driver steering", () => {
     expect(model.doGenerateCalls).toHaveLength(2)
     expect(userTexts(model.doGenerateCalls[0]!.prompt)).toEqual(["Why is the connector down?"])
     expect(userTexts(model.doGenerateCalls[1]!.prompt)).toEqual(["Why is the connector down?", "Check the token first."])
-    // The steering stays after the tool result, where the model first read it.
     expect(model.doGenerateCalls[1]!.prompt.map(message => message.role).filter(role => role !== "system")).toEqual(["user", "assistant", "tool", "user"])
   })
 
@@ -234,7 +229,6 @@ describe("model Driver steering", () => {
           webhookSecret: false,
         }),
       },
-      // The tool outlasts the 100 ms before wrap-up, so the time check arrives mid-run.
       capabilities: [lookupTool(() => new Promise(resolve => setTimeout(resolve, 300, "Nothing found.")))],
       driver: { model },
       runtime: false,

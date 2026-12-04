@@ -48,13 +48,10 @@ export function createInvocationObservationStream(options: {
         }
         else if (assignment) {
           redactingCredentialDeltas.set(key, { kind: "shell", state: assignment })
-          // Complete only the persisted placeholder; the scanner retains the raw state.
           if (!assignment.started) content += "[REDACTED]"
           else if (assignment.quote) content += `${assignment.escaped ? "\\" : ""}${assignment.quote}`
         }
         else if (uri && content.length - uri.start < maxPendingCredentialCharacters) {
-          // An event boundary does not prove that an authority is userinfo.
-          // Keep the bounded suffix until its URI boundary or stream completion.
           retainedContent = content.slice(uri.start)
           content = content.slice(0, uri.start)
         }
@@ -79,7 +76,6 @@ export function createInvocationObservationStream(options: {
           }
         }
         else {
-          // A possible marker is still ordinary text until its separator arrives.
           retainedContent = pendingCredentialTextSuffix(content)
           if (retainedContent) {
             content = content.slice(0, -retainedContent.length)
@@ -95,14 +91,11 @@ export function createInvocationObservationStream(options: {
           }
         }
       }
-      // A scheme name can itself be split before its colon. Retain a bounded
-      // trailing word even when no credential marker has been established yet.
       else if (!final && !interveningEvent) {
         retainedContent = /\b[a-z][a-z0-9+.-]*$/i.exec(content.slice(-128))?.[0]
         if (retainedContent) content = content.slice(0, -retainedContent.length)
       }
       const redacted = redactCredentialText(content, precedingText)
-      // Retain only line and authorization-header context, never credential text.
       const emittedRaw = rawContent.slice(0, rawContent.length - (retainedContent?.length ?? 0))
       precedingMessageText.set(key, credentialTextLineContext(precedingText + emittedRaw))
       for (let offset = 0; offset < redacted.length; offset += messageDeltaChunkCharacters) {
@@ -126,7 +119,6 @@ export function createInvocationObservationStream(options: {
     }
   }
   const flushMessageDeltas = (final = true) => {
-    // Flushing may reinsert a retained suffix; visit each original key only once.
     // oxlint-disable-next-line unicorn/no-useless-spread
     for (const key of [...pendingMessageDeltas.keys()]) flushMessageDelta(key, final, true)
   }
@@ -153,8 +145,6 @@ export function createInvocationObservationStream(options: {
         }
         return
       }
-      // Keep admission stable for the invocation: accepting a previously dropped
-      // stream later could expose a credential continuation without its prefix.
       admittedMessageDeltaKeys.add(key)
     }
     const rawContent = entry.attributes?.["message.content"]
@@ -269,7 +259,6 @@ export function createInvocationObservationStream(options: {
         emit(entry)
       }
     },
-    // Reading the journal is not a stream boundary: keep possible credential suffixes.
     flush(): void {
       flushMessageDeltas(false)
     },

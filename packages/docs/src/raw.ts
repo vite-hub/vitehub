@@ -802,13 +802,9 @@ function cardListsOutsideFences(source: string, links: RawLinkBase) {
 }
 
 const presentationDirectives = new Set([
-  // The navigation layout changes presentation; the links are authored Markdown.
   "docs-learning-paths",
-  // The site renders nothing for `agent-only`; agents get its content unwrapped.
   "agent-only",
-  // The support matrix is interactive on the site; raw artifacts keep its Markdown tables.
   "support-matrix",
-  // Humans expand a collapsible; agents get its content inline.
   "collapsible",
   "code-tree",
   "component-preview",
@@ -817,7 +813,6 @@ const presentationDirectives = new Set([
   "example",
   "examples",
   "incorrect",
-  // Humans pick one client; agents get every client's steps under its name.
   "mcp-client",
   "mcp-install",
   "page-list",
@@ -825,7 +820,6 @@ const presentationDirectives = new Set([
   "note",
   "product-hero",
   "product-files",
-  // Hero media: agents get the screenshot as a Markdown image, and nothing for an animation.
   "product-screenshot",
   "cms-console-demo",
   "product-features",
@@ -886,7 +880,6 @@ function directiveLabel(name: string, attributes: string | undefined) {
     return `**${title ?? (name === "correct" ? "Correct" : "Incorrect")}**`;
   }
 
-  // A Markdown example keeps its source, which is the example. A Vue example is a file the copy can't show.
   if (name === "example") {
     const label = attributes?.match(/\blabel=(?:"([^"]+)"|'([^']+)')/)?.slice(1).find(Boolean);
     if (/\bname=/.test(attributes || "")) return "_Interactive preview available on the rendered documentation page._";
@@ -899,7 +892,6 @@ function directiveLabel(name: string, attributes: string | undefined) {
 function stripPresentationDirectives(source: string, includeAgentOnly: boolean, links: RawLinkBase) {
   const output: string[] = [];
   const directives: boolean[] = [];
-  // One entry per open directive: true when its content is left out of the output.
   const omitted: boolean[] = [];
   const emit = (...lines: string[]) => {
     if (!omitted.includes(true)) output.push(...lines);

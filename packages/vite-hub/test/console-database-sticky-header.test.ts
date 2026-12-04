@@ -25,7 +25,6 @@ function boundSource(node: ElementNode, name: string): string | undefined {
   }
 }
 
-// The elements from the template root to the first element with this tag.
 function pathTo(nodes: readonly TemplateNode[], tag: string): ElementNode[] | undefined {
   for (const node of nodes) {
     if (node.type !== elementType) continue
@@ -35,7 +34,6 @@ function pathTo(nodes: readonly TemplateNode[], tag: string): ElementNode[] | un
   }
 }
 
-// UTable sticks its header inside its own root. A scrolling ancestor scrolls the header away with the rows.
 it("lets the Database grid root scroll so its sticky header stays in view", () => {
   const path = pathTo(parse(source).descriptor.template?.ast?.children ?? [], "UTable")
   expect(path).toBeDefined()

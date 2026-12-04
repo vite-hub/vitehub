@@ -50,19 +50,16 @@ function server() {
   return content
 }
 
-/** The GitHub archives that the fake served. */
 function downloads() {
   return fake.requests.filter(request => /\/tarball\/|\/tar\.gz\//.test(request.path)).length
 }
 
-/** Parse the Sources as the build does. The build loads `server/content.ts` without KV. */
 async function build() {
   return await buildContentSnapshots(server())
 }
 
 const gzip = (text: string) => gzipSync(text).toString("base64")
 
-/** The snapshot as the bundle serves it, counting the shard loads. */
 function served(built: BuiltContentSnapshot, loaded: number[] = []): () => Promise<ContentSnapshot> {
   return async () => ({ index: gzip(built.index), shards: built.shards.map((shard, number) => async () => (loaded.push(number), gzip(shard))) })
 }
@@ -78,7 +75,6 @@ describe("build snapshots of github() Sources", () => {
 
     const loaded: number[] = []
     registerContentSnapshots({ docs: served(snapshots.docs!, loaded) })
-    // The server: KV is empty, so the first read resolves and validates the head.
     registerContentKV(kv)
     const content = server()
     expect((await content.get("/guide"))?.data.title).toBe("Guide")
@@ -163,7 +159,6 @@ describe("github() snapshot in a server build", () => {
 
   it("ships the build commit as a lazy module and serves it with no download", async () => {
     const sha = fake.commit("main", { "guide.md": page("Guide") })
-    // Inside the package, so the fixture resolves `@vite-hub/source` and `@vite-hub/kv` as an app would.
     await mkdir(join(import.meta.dirname, ".vitest-tmp"), { recursive: true })
     root = await mkdtemp(join(import.meta.dirname, ".vitest-tmp/github-snapshot-app-"))
     await mkdir(join(root, "server"), { recursive: true })
@@ -185,7 +180,6 @@ describe("github() snapshot in a server build", () => {
       logLevel: "silent",
       root,
       plugins: [hubContent({ importBase })],
-      // The app imports KV from the host. The test serves it from the test mode store.
       build: { ssr: "server/entry.ts", outDir: "dist", rollupOptions: { external: ["@vite-hub/kv"], output: { entryFileNames: "entry.mjs" } } },
     })
     const output = await readdir(join(root, "dist"), { recursive: true })

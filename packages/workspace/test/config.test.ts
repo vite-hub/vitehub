@@ -428,7 +428,6 @@ describe("renamed Workspace Store drivers", () => {
       why: expect.stringContaining(`renamed this driver to "${renamed}"`),
     })
     expect(() => normalizeWorkspaceOptions({ store: { driver } } as never, { env: {}, rootDir: "/repo" })).toThrow(expected)
-    // A `root` once made any driver a local Store.
     expect(() => normalizeWorkspaceStoreOptions({ driver, root: "content" } as never)).toThrow(expected)
   })
 

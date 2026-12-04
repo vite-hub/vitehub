@@ -257,13 +257,10 @@ describe("process Agent capacity", () => {
     resources.availableMemory = 5 * GiB
     let remote = 0
     const sample = createBuiltInSample({ concurrency: 10, memory: { perInvocationBytes: GiB, reserveBytes: GiB }, remoteActive: () => remote })
-    // One local invocation; memory admits three more.
     const context = { active: 1, concurrency: 10, pending: 1, signal: new AbortController().signal }
     await expect(sample(context)).resolves.toMatchObject({ concurrency: 4 })
-    // Remote invocations outside this queue leave local memory alone.
     remote = 3
     await expect(sample(context)).resolves.toMatchObject({ concurrency: 4 })
-    // They still hold their concurrency slots.
     remote = 8
     await expect(sample(context)).resolves.toMatchObject({ concurrency: 2 })
   })
@@ -300,7 +297,6 @@ describe("process Agent capacity", () => {
   })
 
   it("does not count reclaimable page cache against worker headroom", async () => {
-    // A Babysitter host after many checkouts and installs: 9 GiB charged, 7 GiB of it inactive cache.
     Object.assign(resources, {
       availableMemory: 2 * GiB,
       hostAvailableMemory: 18 * GiB,
@@ -454,7 +450,6 @@ describe("process Agent capacity", () => {
       const sample = createBuiltInSample()
       const context = { active: 0, concurrency: 6, pending: 1, signal: new AbortController().signal }
 
-      // Other services keep the host at 2-3% memory pressure; the default resumePressure is 1%.
       resources.memoryPressure = 0.06
       await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
       for (let minute = 1; minute < 10; minute++) {
@@ -463,12 +458,10 @@ describe("process Agent capacity", () => {
         await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
       }
 
-      // The last 10 minutes show an idle pressure of 2.5%, so 3% is within resumePressure of it.
       vi.advanceTimersByTime(60_000)
       resources.memoryPressure = 0.03
       await expect(sample(context)).resolves.toMatchObject({ concurrency: 5 })
 
-      // Pausing stays absolute.
       vi.advanceTimersByTime(60_000)
       resources.memoryPressure = 0.051
       await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
@@ -546,7 +539,6 @@ describe("process Agent capacity", () => {
       resources.hostCpuPressure = 0.3
       await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
 
-      // Idle CPU pressure is 20%, and 20% + 10% is above the 25% pause threshold, so 26% stays paused and 25% resumes.
       vi.advanceTimersByTime(60_000)
       resources.hostCpuPressure = 0.26
       await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })

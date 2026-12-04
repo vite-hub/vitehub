@@ -29,7 +29,6 @@ async function transform(bytes: Uint8Array, operation: BlobImageOperation) {
   return { output, bytes: new Uint8Array(await output.arrayBuffer()) }
 }
 
-/** RGBA at fractions of the width and height. The defaults are the centers of the quadrants. */
 async function colors(bytes: Uint8Array, reference?: (image: ReturnType<typeof sharp>) => ReturnType<typeof sharp>, at = [0.25, 0.75]) {
   const { data, info } = await (reference ?? (image => image))(sharp(bytes)).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
   return at.flatMap(y => at.map((x) => {
@@ -40,7 +39,6 @@ async function colors(bytes: Uint8Array, reference?: (image: ReturnType<typeof s
 
 const palette = { blue: [0, 0, 255], green: [0, 255, 0], red: [255, 0, 0], yellow: [255, 255, 0] }
 
-/** Names the nearest fixture color of each sample, so a failure shows which quadrant moved. */
 function names(samples: number[][]) {
   return samples.map(sample => Object.entries(palette)
     .map(([name, rgb]) => ({ distance: rgb.reduce((sum, channel, index) => sum + (channel - sample[index]!) ** 2, 0), name }))
@@ -79,7 +77,6 @@ describe("photon image transformer", () => {
   it.each([1, 2, 3, 4, 5, 6, 7, 8])("cuts a region of the displayed image with EXIF orientation %i", async (orientation) => {
     const source = await sharp(await fixture("quadrants.webp")).resize(96, 64).jpeg({ quality: 95 }).withMetadata({ orientation }).toBuffer()
     const display = orientation >= 5 ? { height: 96, width: 64 } : { height: 64, width: 96 }
-    // The region is off center on both axes, so a mirrored or swapped mapping moves a color boundary across a sample.
     const extract = { height: display.height / 2, left: display.width * 3 / 16, top: display.height * 3 / 16, width: display.width / 2 }
     const size = { height: extract.height / 2, width: extract.width / 2 }
     const { bytes } = await transform(source, { extract, format: "png", ...size })
@@ -118,7 +115,6 @@ describe("photon image transformer", () => {
     await rejects(new Blob([new Uint8Array(10 * 1024 * 1024 + 1)]), operation, "up to 10485760 bytes")
     await rejects(new Blob([new Uint8Array(await sharp(jpeg).avif().toBuffer())]), operation, "not AVIF")
     await rejects(new Blob(["not an image"]), operation, "cannot read the image size")
-    // Only the PNG header, which declares 2500 × 1601 pixels. The transformer rejects it before decoding.
     const header = await sharp({ create: { background: "#000", channels: 3, height: 1601, width: 2500 } }).png().toBuffer()
     await rejects(new Blob([new Uint8Array(header.subarray(0, 64))]), operation, "up to 4000000 pixels. This image is 2500 × 1601")
     await rejects(new Blob([new Uint8Array(jpeg.subarray(0, jpeg.length - 100))]), operation, "cannot decode the image")
@@ -132,7 +128,6 @@ describe("photon image transformer", () => {
     await transform(source, operation)
     await expect(transformer.transform(truncated, operation)).rejects.toMatchObject({ code: "BLOB_R0036" })
     const pages = memory.buffer.byteLength
-    // Each leaked image would hold at least 6 MB, more than WebAssembly memory has free.
     for (let index = 0; index < 4; index++) {
       await transform(source, operation)
       await expect(transformer.transform(truncated, operation)).rejects.toMatchObject({ code: "BLOB_R0036" })
@@ -159,7 +154,6 @@ describe("registered Photon loader", () => {
     expect((await lazy.transform(source, operation)).type).toBe("image/jpeg")
     expect(loads).toBe(1)
 
-    // workerd throws this when code compiles WebAssembly at runtime, as in Cloudflare dev emulation.
     const compileError = new Error("WebAssembly.Module(): Wasm code generation disallowed by embedder")
     setBlobPhotonLoader(() => Promise.reject(compileError))
     await expect(lazy.transform(source, operation)).rejects.toMatchObject({
@@ -194,7 +188,6 @@ describe("photon transformer in Blob storage", () => {
   })
 
   it("decodes sources up to blob.images.maxPixels", async () => {
-    // 3000 × 2000 is 6 megapixels: over the default limit of 4,000,000 pixels.
     const photo = await sharp({ create: { background: "#4a7", channels: 3, height: 2000, width: 3000 } }).jpeg().toBuffer()
     const variant = { format: "jpeg", width: 384 } as const
     const request = () => new Request("https://example.test/meals/dinner.jpg")

@@ -28,7 +28,6 @@ let fake: FakeGitHub
 let warn: MockInstance<typeof console.warn>
 
 const page = (title: string, body = "Body\n") => `---\ntitle: ${title}\n---\n${body}`
-/** Frontmatter that YAML cannot parse. */
 const broken = "---\ntitle: [unclosed\n---\nBody\n"
 
 beforeEach(async () => {
@@ -44,7 +43,6 @@ beforeEach(async () => {
   vi.stubEnv("VITEHUB_GITHUB_TOKEN", "token")
   vi.stubEnv("FORGES_GITHUB_TOKEN", "")
   warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-  // The build does this at the top of server/content.ts when the app enables KV.
   registerContentKV(kv)
   cleanup.push(() => registerContentKV(undefined))
 })
@@ -57,7 +55,6 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-/** One Content runtime, as one server instance would create it. */
 function server(options: Parameters<typeof defineContent>[0] = {}) {
   const content = defineContent({ access: "public", sources: { docs: contentSource(github({ repo: "acme/docs", ref: "main" }), { url: "/:id" }) }, logger: false, ...options })
   cleanup.push(() => content.dispose())
@@ -68,12 +65,10 @@ async function title(content: ReturnType<typeof server>, path: string) {
   return (await content.get(path))?.data.title
 }
 
-/** The GitHub archives that the fake served. */
 function downloads() {
   return fake.requests.filter(request => /\/tarball\/|\/tar\.gz\//.test(request.path)).length
 }
 
-/** The warnings with a diagnostic code, as the console prints them, with the cause after the message. */
 function warned(code: string) {
   return warn.mock.calls.map(args => format(...args)).filter(message => message.includes(code))
 }
@@ -97,7 +92,6 @@ describe("content.sources", () => {
     expect(await title(content, "/guide")).toBe("Guide")
 
     const second = fake.commit("main", { "guide.md": page("Guide v2"), "new.md": page("New") })
-    // A push alone does not change what readers get.
     expect(await title(content, "/guide")).toBe("Guide")
 
     expect(await content.sources.advance("docs")).toMatchObject({ sha: second, rejected: null })
@@ -117,7 +111,6 @@ describe("content.sources", () => {
     expect(await title(content, "/guide")).toBe("Guide")
     expect(warned("CONTENT_R0019")).toEqual([expect.stringContaining(`Commit ${bad} of Content source "docs" failed validation, so Content keeps commit ${first}`)])
 
-    // A rejected commit is not checked again, and a fixed push moves the head past it.
     await content.sources.advance("docs")
     expect(warned("CONTENT_R0019")).toHaveLength(1)
     const fixed = fake.commit("main", { "broken.md": page("Fixed") })
@@ -224,7 +217,6 @@ describe("content.sources", () => {
       expect(response.status).toBe(200)
       return await response.json()
     }
-    // Warm artifacts and indexes too; a cache hit must still sync only the selected Source.
     const before = await read("docs")
     expect(before).toBeTruthy()
     if (Array.isArray(before)) expect(before).not.toHaveLength(0)
@@ -279,7 +271,6 @@ describe("content.sources", () => {
 
     expect(await search()).toEqual(before)
     await expect(search(["blog", "news"])).rejects.toThrow("blog archive unavailable")
-    // Empty filters and public paths still select all Sources, as does the merged HTTP manifest.
     for (const read of [
       () => reader.list([]),
       () => reader.navigation([]),
@@ -339,14 +330,12 @@ describe("content.sources", () => {
     expect(await title(content, "/guide")).toBe("Guide")
     expect(warned("CONTENT_R0022")).toEqual([expect.stringContaining(`The KV store failed on "content:head:docs" for Content source "docs": KV binding is missing`)])
     expect(await content.sources.head("docs").catch((error: unknown) => error)).toMatchObject({ code: "CONTENT_R0022" })
-    // Reads wait 5 seconds before they call the failing store again.
     failing.get.mockClear()
     vi.advanceTimersByTime(5_500)
     expect(await title(content, "/guide")).toBe("Guide")
     expect(await title(content, "/guide")).toBe("Guide")
     expect(failing.get).toHaveBeenCalledTimes(1)
     expect(failing.set).not.toHaveBeenCalled()
-    // An explicit call reports the failure to the caller.
     await expect(content.sources.advance("docs")).rejects.toMatchObject({ code: "CONTENT_R0022" })
   })
 
@@ -361,11 +350,9 @@ describe("content.sources", () => {
     vi.advanceTimersByTime(5_500)
     expect(await title(content, "/guide")).toBe("Guide")
     expect(warned("CONTENT_R0022")).toEqual([expect.stringContaining("KV is down")])
-    // The log passes the KV error to the console as the cause, so its stack is printed too.
     const [, , cause] = warn.mock.calls.find(([, message]) => String(message).includes("CONTENT_R0022")) ?? []
     expect(cause).toBeInstanceOf(Error)
     expect(cause).toMatchObject({ message: "KV is down" })
-    // Without the fallback to the served commit, the read would load the latest commit of the branch.
     expect(fake.head("main")).not.toBe(first)
   })
 
@@ -448,10 +435,8 @@ describe("content.sources", () => {
     fake.commit("main", { "guide.md": page("Guide") })
     const content = server()
     expect(await title(content, "/guide")).toBe("Guide")
-    // Another server instance validates the new commit and moves the head.
     const second = fake.commit("main", { "guide.md": page("Guide v2") })
     await server().sources.advance("docs")
-    // This server instance cannot read the commit from KV, and its archive download fails until `failing` is false.
     registerContentKV({ get: key => key.startsWith("content:head:") ? kv.get(key) : Promise.resolve([undefined, undefined]), set: (key, value) => kv.set(key, value) })
     let failing = true
     vi.stubGlobal("fetch", vi.fn(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
@@ -492,7 +477,6 @@ describe("commit cache", () => {
     const first = fake.commit("main", { "guide.md": page("Guide"), "intro.md": page("Intro") })
     const content = server()
 
-    // Validation and serving share the download.
     expect(await title(content, "/guide")).toBe("Guide")
     expect(await title(content, "/intro")).toBe("Intro")
     expect(downloads()).toBe(1)
@@ -507,7 +491,6 @@ describe("commit cache", () => {
     expect(downloads()).toBe(1)
     expect((await other.sources.head("docs")).cache).toMatchObject({ key: head.cache.key, hits: { kv: 1 }, misses: 0 })
 
-    // A new head is a new key: one more download, shared by advance() and the reload.
     fake.commit("main", { "guide.md": page("Guide v2") })
     await content.sources.advance("docs")
     expect(await title(content, "/guide")).toBe("Guide v2")
@@ -522,7 +505,6 @@ describe("commit cache", () => {
     await content.sources.advance("docs")
     expect(await title(content, "/new")).toBe("New")
 
-    // A rollback reads the first commit from memory: no download, and no document of the second commit.
     await content.sources.pin(first, "docs")
     expect(await title(content, "/guide")).toBe("Guide")
     expect(await title(content, "/new")).toBeUndefined()
@@ -556,7 +538,6 @@ describe("commit cache", () => {
     expect(changed).toMatchObject({ hits: { kv: 0 }, misses: 1 })
     expect(downloads()).toBe(2)
 
-    // A plugin counts by its source text, so a changed plugin gives another hash.
     const plugin = (version: number) => ({ name: "plugin", setup: version === 1 ? () => "one" : () => "two" })
     expect(await parserHash({ plugins: [plugin(1)] })).not.toBe(await parserHash({ plugins: [plugin(2)] }))
     expect(await parserHash({ plugins: [plugin(1)] })).toBe(await parserHash({ plugins: [plugin(1)] }))
@@ -637,7 +618,6 @@ describe("commit cache", () => {
     const permissive = configured("number")
     await permissive.sources.advance("docs")
     const badKey = (await permissive.sources.head("docs")).cache.key
-    // Return the shared head to the valid commit, while retaining the numeric commit artifact in KV.
     await strict.sources.pin(first, "docs")
     expect(await strict.sources.unpin("docs")).toMatchObject({ sha: first, rejected: { sha: bad, reason: expect.stringContaining("guide.md") } })
     expect(badKey).not.toBe(key!.replace(first, bad))
@@ -654,7 +634,6 @@ describe("commit cache", () => {
     }
     expect(downloads()).toBe(6)
 
-    // The first commit left memory, so the rollback reads it from KV, not from GitHub.
     const before = (await content.sources.head("docs")).cache.hits.kv
     await content.sources.pin(shas[0]!, "docs")
     expect(await title(content, "/guide")).toBe("Guide 0")

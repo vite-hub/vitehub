@@ -1,4 +1,3 @@
-// Source of `deploy.mjs` in the Deno deployment output. It runs without ViteHub packages, so its errors stay plain.
 export function denoDeployRunnerSource(deploymentName: string | undefined, entrypoint: string): string {
   return `import { spawn } from "node:child_process"
 import { access, cp, mkdtemp, realpath, rm } from "node:fs/promises"

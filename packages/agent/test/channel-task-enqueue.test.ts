@@ -213,7 +213,6 @@ describe("enqueueChannelTask()", () => {
   })
 
   it("keeps task names and keys containing colons distinct during replacement and cancellation", async () => {
-    // Keep both tasks queued until cancellation, even when database calls take longer than their delay on CI.
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now())
     try {
       const { deliveries, ran } = await setup()

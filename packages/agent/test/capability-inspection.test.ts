@@ -328,7 +328,6 @@ describe("Capability inspection snapshots", () => {
     if (mode === "metadata") expect(JSON.stringify(configuration(record))).not.toContain("Search logged meals.")
     const toolEvents = record?.observations.filter(entry => entry.attributes?.["tool.name"] === "search_meals") ?? []
     expect(toolEvents.length).toBeGreaterThan(0)
-    // Per-call titles can hold provider content, so the journal gates them; the catalog label stays.
     for (const entry of toolEvents) expect(entry.attributes?.["content.omitted"]).toContain("tool.title")
     expect(languageModel.doGenerateCalls[0]?.tools).toEqual([expect.not.objectContaining({ icon: expect.anything() })])
   })

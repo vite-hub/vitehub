@@ -8,9 +8,6 @@ import {
   type SupportMatrixRow,
 } from "../../data/support-matrix";
 
-// The Markdown tables in the default slot are the text version of this matrix for Copy page and agents.
-// The matrix renders the same data from the data files, so the slot stays hidden.
-
 type MatrixRow = SupportMatrixRow & { cells: SupportMatrixCell[]; group: string };
 
 const hosts = supportMatrixHosts;
@@ -60,7 +57,6 @@ const status = computed(
     `${visible.value.reduce((count, group) => count + group.rows.length, 0)} of ${total} rows shown`,
 );
 
-// Rotated labels need a header as tall as the longest label is wide at 45 degrees.
 const headerHeight = `calc(${Math.max(...hosts.map((host) => host.label.length))}ch * 0.71 + 3.5rem)`;
 
 const coverage = computed(() => {

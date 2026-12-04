@@ -35,7 +35,6 @@ export function contentReadGated(content: ContentReadAccess): boolean {
 export async function contentReadDenied(content: ContentReadAccess, request: Request, options: ContentHandlerOptions = {}): Promise<Response | undefined> {
   if (!contentReadGated(content)) return
   const user = await options.user?.(request) ?? null
-  // A runtime that claims a policy but cannot check it denies.
   if (content.can && await content.can({ user, action: "read" })) return
   return new Response(user ? "Forbidden" : "Unauthorized", { status: user ? 403 : 401, headers: { "cache-control": "private, no-store" } })
 }
@@ -48,7 +47,6 @@ export function contentReadResponse(content: ContentReadAccess, response: Respon
     return response
   }
   catch {
-    // A response from `fetch()` has immutable headers.
     const copy = new Response(response.body, response)
     copy.headers.set("cache-control", "private, no-store")
     return copy

@@ -74,7 +74,6 @@ it("retires successful removal even when the metadata checkpoint fails", async (
   await store.writeFile("owned.md", { path: "owned.md", content: "generated" })
   store.setMeta = setMeta
   await expect(readWorkspaceFileOwner(store, "owned.md", true)).resolves.toBeUndefined()
-  // A new facade with no volatile tombstone must also reject the durable marker.
   const reopened: WorkspaceStore = { ...store, readFile: store.readFile.bind(store), stat: store.stat.bind(store), getMeta: store.getMeta!.bind(store), setMeta }
   await expect(readWorkspaceFileOwner(reopened, "owned.md", true)).resolves.toBeUndefined()
   await expect(store.readFile("owned.md")).resolves.toMatchObject({ content: "generated" })

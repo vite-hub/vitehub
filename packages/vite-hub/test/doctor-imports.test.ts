@@ -15,6 +15,20 @@ async function report(files: Record<string, string>) {
 }
 
 describe("vitehub/prefer-vite-hub-imports", () => {
+  it("names the canonical Observability facade without redirecting owner-only subpaths", async () => {
+    const route = [
+      "export { useObservability } from \"@vite-hub/agent/observability\"",
+      "export { installObservability } from \"@vite-hub/agent/observability/host\"",
+      "export { posthog } from \"@vite-hub/agent/observability/posthog\"",
+    ].join("\n")
+    expect(await report({ "package.json": app, "server/api/observability.get.ts": route }))
+      .toEqual(["Import `vite-hub/observability` instead of `@vite-hub/agent/observability`."])
+    expect(await report({
+      "package.json": manifest({ dependencies: { "@vite-hub/agent": "*" } }),
+      "server/api/observability.get.ts": route,
+    })).toEqual([])
+  })
+
   it("names the vite-hub path for each owner import that has one", async () => {
     const suggestions = await report({
       "package.json": app,
@@ -58,9 +72,7 @@ describe("vitehub/prefer-vite-hub-imports", () => {
   it("accepts owner paths that have no vite-hub path", async () => {
     expect(await report({
       "package.json": app,
-      // A Vite integration of one owner package, used without `vitehub()`.
       "vite.config.ts": "import { hubBlob } from \"@vite-hub/blob/vite\"\nexport default { plugins: [hubBlob()] }\n",
-      // Plugin authoring, as in the Database and Schedule docs.
       "my-package/vite.ts": "import type { DatabaseContributingPlugin } from \"@vite-hub/database/vite\"\nexport type Plugin = DatabaseContributingPlugin\n",
       "server/utils/notes.ts": "import { connectDatabase } from \"@vite-hub/database/connect\"\nexport const db = connectDatabase(\"env:NOTES_DATABASE_URL\")\n",
       "server/api/a.ts": "import { blob } from \"vite-hub/blob\"\nimport { kv } from \"vite-hub/kv\"\nexport { blob, kv }\n",
@@ -69,7 +81,6 @@ describe("vitehub/prefer-vite-hub-imports", () => {
   })
 
   it("accepts apps that install an owner package without vite-hub", async () => {
-    // A docs site on @vite-hub/docs, and Comments used alone.
     expect(await report({
       "package.json": manifest({ dependencies: { "@vite-hub/docs": "*", "@vite-hub/comments": "*" } }),
       "docs.parser.ts": "import type { DocsParserOptions } from \"@vite-hub/docs/server\"\nexport default {} satisfies DocsParserOptions\n",

@@ -18,7 +18,6 @@ const cleanups: Array<() => Promise<void> | void> = []
 
 const secret = "whsec_test"
 
-// `stripe()` reads its secret from the server variable STRIPE_WEBHOOK_SECRET, and `webhook()` from the one it names.
 beforeEach(() => {
   vi.stubEnv("STRIPE_WEBHOOK_SECRET", secret)
   vi.stubEnv("PREFECT_WEBHOOK_SECRET", "token")
@@ -177,7 +176,6 @@ describe("defineChannel() on the Agent webhook route", () => {
       on: { webhook: handler },
     }))
     const route = createChannelWebhookRouteHandler(agent as never)
-    // The host answers 500 for the thrown error, so the provider retries the delivery.
     await expect(route(new Request("https://example.com/hook", {
       body: "{\"flow_run_id\":\"run-1\"}",
       headers: { "authorization": "Bearer token", "content-type": "application/json" },

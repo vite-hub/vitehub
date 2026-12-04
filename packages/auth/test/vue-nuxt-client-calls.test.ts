@@ -13,17 +13,14 @@ vi.mock("#app", () => ({
   tryUseNuxtApp: () => mocks.request?.app,
   useRequestEvent: () => mocks.request?.event,
   useRuntimeConfig: () => ({ public: { vitehubAuth: { basePath: "/auth" } } }),
-  // The page already knows the session, so the plugin does not read it.
   useState: () => ({ value: null }),
 }))
 
-// Better Auth's real Vue client and Nitro's dispatcher, with a test app.
 const { createAuthClient, loadAuthClient, useAuthClient } = await import("../src/vue.ts")
 const { default: plugin } = await import("../src/runtime/vue-nuxt.ts") as {
   default: { setup: (app: { payload: object }) => Promise<void> }
 }
 
-/** A page request whose Auth endpoint answers `body` and sets `cookies`. */
 function pageRequest(body: unknown, cookies: string[] = [], token = "visitor"): PageRequest {
   const fetch = vi.fn(async (_request: Request) => {
     const headers = new Headers({ "content-type": "application/json" })
@@ -48,7 +45,6 @@ const globalFetch = vi.fn(async () => new Response("left the process", { status:
 beforeEach(async () => {
   vi.stubGlobal("fetch", globalFetch)
   vi.stubGlobal("__nitro__", { default: { fetch: (request: Request) => mocks.fetchByCookie.get(request.headers.get("cookie")!)!(request) } })
-  // Better Auth's client builds an absolute URL from VERCEL_URL on the server.
   vi.stubEnv("VERCEL_URL", "my-app.vercel.app")
   mocks.request = pageRequest(null)
   await plugin.setup({ payload: {} })

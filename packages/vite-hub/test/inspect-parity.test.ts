@@ -64,7 +64,6 @@ describe("Definition inspection parity", () => {
       expect(listed.length, `Expected ${kind} Definitions`).toBeGreaterThan(0)
       const content = catalog.content[section]
       if (content?.kind === "record-table") {
-        // Record tables keep one `definition:<name>` record per Definition, with the same file and fields.
         expect(content.records.map(record => record.id), kind).toEqual(listed.map(definition => `definition:${definition.name}`))
         for (const [index, definition] of listed.entries()) {
           expect(content.records[index]?.fields, kind).toEqual(expect.arrayContaining([
@@ -101,7 +100,6 @@ describe("Definition inspection parity", () => {
     const listed = await inspector!.list()
     const catalog = await discoverConsoleBuildCatalog({ discoveryRoot: root, plugins: config.plugins, projectRoot: root, sections: ["databases"] })
 
-    // The Database package owns this field. The contributed schema holds no Drizzle table.
     expect(listed[0]?.fields).toContainEqual({ label: "Contributed tables", value: `No tables from "history" (${tables}#historySchema from plugin "history-owner/vite")` })
     expect(catalog.content.databases).toEqual({ definitions: listed, kind: "definition-catalog" })
   }, 60_000)

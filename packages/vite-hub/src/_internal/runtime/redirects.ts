@@ -20,20 +20,11 @@ interface WorkerHandler {
 
 const ipv4 = /^\d{1,3}(?:\.\d{1,3}){3}$/
 
-/**
- * Tells if a request to `hostname` keeps its host and scheme: a local name (`localhost`, `*.localhost`, a name without a
- * dot such as a container name), an IP address (load balancer health checks use it), or a preview host.
- */
 function keepsOrigin(hostname: string, previewHosts: readonly string[]): boolean {
   if (!hostname.includes(".") || hostname.endsWith(".localhost") || hostname.startsWith("[") || ipv4.test(hostname)) return true
   return previewHosts.some(pattern => pattern.startsWith("*.") ? hostname.endsWith(pattern.slice(1)) : hostname === pattern)
 }
 
-/**
- * Tells if the trailing-slash rule applies: a page request, which is `GET` or `HEAD`, is not under `/api/` or a
- * framework path that starts with `/_`, and has no file extension. API clients and webhooks do not always follow a
- * redirect, so their paths stay as they are.
- */
 function isPagePath(method: string, pathname: string): boolean {
   if (method !== "GET" && method !== "HEAD") return false
   if (pathname === "/" || pathname === "/api" || pathname.startsWith("/api/") || pathname.startsWith("/_")) return false
@@ -68,7 +59,6 @@ export function canonicalRedirect(request: Pick<Request, "headers" | "method" | 
   }
   const pathname = trailingSlashPath(request.method, url.pathname, policy.trailingSlash)
   if (protocol === origin.protocol && host === origin.host && pathname === url.pathname) return
-  // Always an absolute URL: a relative `//example.com` path would leave the site.
   return new Response(null, {
     status: request.method === "GET" || request.method === "HEAD" ? 301 : 308,
     headers: { location: `${protocol}//${host}${pathname}${url.search}` },

@@ -1,6 +1,5 @@
 import type { AgentInvocationContextStore, AgentUsageRecord } from "../types.ts"
 
-// Only these records carry a partial primary cost that may be recomputed.
 export const auxiliaryUsageAggregates = new WeakSet<AgentUsageRecord>()
 
 const auxiliaryUsage = new WeakMap<AgentInvocationContextStore, AgentUsageRecord[]>()
@@ -30,8 +29,6 @@ export function invocationUsageWithAuxiliaryCalls(context: AgentInvocationContex
   const driver = driverUsage.get(context) ?? []
   const auxiliary = auxiliaryUsage.get(context) ?? []
   if (!driver.length && !auxiliary.length) return primary
-  // An unreported primary call stays unknown rather than making auxiliary usage
-  // look like a complete invocation total. A Driver that reports its calls has no other call.
   const calls = [...(primary ? [primary] : driver.length ? [] : [{}]), ...driver, ...auxiliary]
   const usage: NonNullable<AgentUsageRecord["usage"]> = {}
   for (const key of ["inputTokens", "outputTokens", "totalTokens"] as const) {
@@ -40,7 +37,6 @@ export function invocationUsageWithAuxiliaryCalls(context: AgentInvocationContex
       usage[key] = values.reduce((total, value) => total + value, 0)
     }
   }
-  // Without a primary record, calls that all name one model name the Invocation's model too.
   const models = new Set(calls.map(call => call.model))
   const model = !primary && models.size === 1 ? calls[0]?.model : undefined
   const aggregate = { calls, ...(model ? { model } : {}), usage, ...(primary?.cost ? { cost: primary.cost } : {}), ...(primary?.run ? { run: primary.run } : {}) }

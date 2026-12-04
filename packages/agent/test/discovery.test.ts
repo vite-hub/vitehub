@@ -76,7 +76,6 @@ function createFakeServer(root: string, module: unknown) {
   return { handlers, server }
 }
 
-/** Headers with the private Agent Dev Loop token, as `vitehub agent dev` sends them. */
 async function devLoopTokenHeaders(root: string): Promise<Record<string, string>> {
   const { readWorkspaceDevToken, workspaceDevTokenHeader, workspaceDevTokenServerId } = await import("@vite-hub/workspace/server")
   const token = await readWorkspaceDevToken(root, { serverId: workspaceDevTokenServerId(3000) })
@@ -2087,7 +2086,6 @@ describe("agent chat capability discovery", () => {
       const { handlers, server } = createFakeServer(root, {})
       const dispatchFetch = vi.fn(async (_request: Request) => Response.json({ outcome: "not-found" }))
 
-      // No Workspace plugin participates in this standalone Agent setup.
       const plugin = hubAgent()
       if (typeof plugin.configResolved === "function") {
         await plugin.configResolved.call({} as never, { command: "serve", root, server: { port: 3000 } } as never)

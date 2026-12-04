@@ -109,8 +109,6 @@ describe("migration data loss", () => {
     ])
   })
 
-  // D1 enforces foreign keys during the run, and SQLite ignores `PRAGMA foreign_keys=OFF` in the migration transaction,
-  // so dropping the old table deletes the rows that reference it. An Auth migration lost every `member` row this way.
   it("flags a SQLite table rebuild that runs the ON DELETE action of a referencing table", () => {
     const references = new Map([["notes", [
       { table: "comments", columns: ["note_id"], onDelete: "CASCADE" },
@@ -274,7 +272,6 @@ describe("migration data loss", () => {
     })
 
     it.each(["notes", '"notes"'])("retains an unqualified PostgreSQL loss on %s after the run dropped or renamed the table", (name) => {
-      // The first drop can expose an older table of the same name in a later search_path schema.
       expect(runPostgresLosses(
         [`CREATE TABLE ${name} (id integer);`],
         [`DROP TABLE ${name};`, `DROP TABLE ${name};`],
@@ -403,7 +400,6 @@ describe("migration data loss", () => {
         [statement],
         ["DROP TABLE notes;", "DROP TABLE notes;"],
       )).toEqual(['drops table "notes"', 'drops table "notes"'])
-      // A permanent table tracked earlier can also be shadowed by the temporary table.
       expect(runLosses(
         ["CREATE TABLE notes (id integer);", statement],
         ["DROP TABLE notes;", "DROP TABLE notes;", "DROP TABLE notes;"],

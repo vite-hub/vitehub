@@ -41,14 +41,12 @@ async function importRuntimeDriver(config: ResolvedBlobStoreConfig) {
     let fallbackDriver: Promise<BlobDriverAdapter<ResolvedCloudflareR2BlobStoreConfig>> | undefined
     const activeDriver = async () => {
       if (getOptionalBucket(config)) return nativeDriver
-      // A failed load lets the next call try again.
       fallbackDriver ||= importRuntimeDriverModule(config).catch((error: unknown) => {
         fallbackDriver = undefined
         throw error
       })
       return fallbackDriver
     }
-    // Multipart uploads use the R2 binding API; the HTTP fallback has no multipart support.
     const multipartBucket = () => {
       if (!getOptionalBucket(config)) {
         throw blobErrorDiagnostics.BLOB_R0030({ message: `Cloudflare R2 multipart uploads require the "${config.binding}" R2 binding.` })
@@ -149,7 +147,6 @@ function resolveBlobStorageConfig(config: false | ResolvedBlobModuleOptions, nam
 }
 
 async function resolveStorage(name = "default"): Promise<BlobStorage> {
-  // In app tests, each store is a fresh fs folder that the next reset deletes.
   const test = getViteHubTestMode()
   if (test) {
     const config = resolveBlobStorageConfig(await getBlobRuntimeConfig(), name)
@@ -171,7 +168,6 @@ export async function checkBlobStoreHealth(name: string): Promise<void> {
   await checkBlobStorageHealth(await resolveStorage(name))
 }
 
-// Completed multipart objects get the served URL, like put().
 function withServedMultipartUrl(name: string, upload: BlobMultipartUpload): BlobMultipartUpload {
   return {
     ...upload,

@@ -50,7 +50,6 @@ export interface GeneratedProviderFile {
 }
 
 export async function restoreGeneratedProviderFile(generated: GeneratedProviderFile): Promise<void> {
-  // The provider can replace parents after materialization. Leave redirected paths untouched.
   if (!await hasSafeProviderPath(generated.root, dirname(generated.path))) return
   if (generated.appendedContent !== undefined) {
     const entry = await lstat(generated.path).catch(() => undefined)
@@ -65,7 +64,6 @@ export async function restoreGeneratedProviderFile(generated: GeneratedProviderF
         await writeFile(generated.path, content.slice(0, offset) + content.slice(offset + generated.appendedContent.length))
       }
       else {
-        // The provider may have edited the injected content; preserve the file.
         return
       }
     }
@@ -101,8 +99,6 @@ export interface PartitionedProviderSessionStore {
 
 export const providerCleanupTimeoutMs = 10_000
 
-// Every process of a host pass starts with this variable. Commands that leave the provider's
-// process group still have it, so the pass stops them when it ends.
 export const providerPassEnvironmentKey = "VITEHUB_PROVIDER_PASS"
 
 export interface CodexCredentialHome {
@@ -286,7 +282,6 @@ export function createProviderRunState(input: Pick<ProviderRunState, "context" |
 }
 
 async function closeProviderSandbox(state: ProviderRunState) {
-  // Closing a Sandbox can synchronize an authoritative cwd back, so a close failure fails the invocation.
   await Promise.all([
     state.providerSandboxRelay?.close().catch(() => undefined),
     state.providerSandbox?.session.close(),
@@ -296,8 +291,6 @@ async function closeProviderSandbox(state: ProviderRunState) {
 function removeRoots(state: ProviderRunState) {
   return Promise.all([
     state.ownsRoot ? removeProviderRoot(state.root) : Promise.resolve(),
-    // A command can leave a file that the invocation cannot remove. That must not fail
-    // the invocation. A later invocation removes the root after this process stops.
     state.temporaryRoot ? removeProviderRoot(state.temporaryRoot.root).catch(() => undefined) : Promise.resolve(),
     state.launchRoot ? rm(state.launchRoot, { force: true, recursive: true }) : undefined,
   ]).then(() => undefined)
@@ -566,9 +559,6 @@ export async function finishProviderRun(state: ProviderRunState): Promise<Stream
   finally {
     cleanup.dispose()
   }
-  // Keep the checkout lock held until every cleanup path that can still touch
-  // the provider state.root has settled. A forced state.root cleanup may finish while a
-  // deferred state.runtime shutdown is still stopping provider code in that state.root.
   const deferredResourceCleanups = [
     forcedRootCleanup,
     invocationCleanupDeferred,

@@ -55,7 +55,6 @@ describe("vitehub conversations export", () => {
       body: { input: { agent: "support", channel: "telegram", format: "markdown", media: false, thread: "telegram:456" }, operation: "conversations.export" },
       url: "https://app.example.com/_vitehub/rpc",
     }])
-    // The retention warning goes to stderr, so the redirected file stays clean.
     expect(result.stderr).toContain("Transcripts are not durable")
   })
 
@@ -67,7 +66,6 @@ describe("vitehub conversations export", () => {
     expect(result.stdout).toBe(`Wrote 2 messages and 1 attachments to ${join(result.cwd, "chat")}\n`)
     await expect(readFile(join(result.cwd, "chat", "history.json"), "utf8")).resolves.toBe("{\"schemaVersion\":1}\n")
     await expect(readFile(join(result.cwd, "chat", "media", "0001-meal.jpg"))).resolves.toEqual(Buffer.from([1, 2, 3]))
-    // A second export does not overwrite the first.
     const again = await runConversationsExportCli(["support", "telegram", "t", "--output", join(result.cwd, "chat"), "--url", "https://app.example.com"], {
       cwd: result.cwd,
       env: {},

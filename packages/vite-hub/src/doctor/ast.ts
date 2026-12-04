@@ -54,8 +54,6 @@ export function unwrap(node: unknown): unknown {
   return v.is(wrapperSchema, node) ? unwrap(node.expression) : node
 }
 
-// Doctor links parents as a non-enumerable `__doctorParent`, still in 0.1.3. A node can also carry its own `parent`.
-// `buildScopes()` records them too, so a parent is known for every node in an indexed file.
 const parents = new WeakMap<object, AstNode>()
 
 export function parentOf(node: unknown): AstNode | undefined {
@@ -82,7 +80,6 @@ export function stringValue(node: unknown): string | undefined {
   if (isNodeType(target, "TemplateLiteral") && Array.isArray(target.expressions) && target.expressions.length === 0
     && Array.isArray(target.quasis) && target.quasis.length === 1) {
     const quasi = target.quasis[0]
-    // A template element's `value` is `{ raw, cooked }`, which has no `type`.
     if (isNode(quasi) && v.is(templateValueSchema, quasi.value)) return quasi.value.cooked
   }
 }
@@ -184,13 +181,10 @@ export function enclosingFunction(node: unknown): AstNode | undefined {
   let current = parentOf(node)
   while (current) {
     if (isFunctionNode(current)) return current
-    // An instance field runs when an object is created, not when the module loads.
     if (current.type === "MethodDefinition" || current.type === "PropertyDefinition" && current.static !== true) return current
     current = parentOf(current)
   }
 }
-
-// Scope index.
 
 export type ImportOrigin = { source: string, name: string }
 export type Binding = { origin?: ImportOrigin, init?: unknown, declaration?: AstNode }
@@ -201,7 +195,6 @@ function namespaceIdentifier(node: unknown): Identifier | undefined {
   if (isNodeType(node, "TSQualifiedName")) return namespaceIdentifier(node.left)
 }
 
-// Empty and type-only namespaces are erased, including nested namespace bodies.
 function instantiatesNamespace(node: unknown): boolean {
   if (!isNode(node) || node.declare === true) return false
   switch (node.type) {
@@ -214,7 +207,6 @@ function instantiatesNamespace(node: unknown): boolean {
     case "TSModuleBlock":
       return Array.isArray(node.body) && node.body.some(instantiatesNamespace)
     case "ExportNamedDeclaration":
-      // Only exported import aliases instantiate a namespace.
       if (isNodeType(node.declaration, "TSImportEqualsDeclaration")) {
         return node.exportKind !== "type" && node.declaration.importKind !== "type"
       }
@@ -228,20 +220,17 @@ function instantiatesNamespace(node: unknown): boolean {
 
 const scopeCreatingTypes = new Set(["BlockStatement", "CatchClause", "ForStatement", "ForInStatement", "ForOfStatement", "SwitchStatement", "ClassDeclaration", "ClassExpression", "StaticBlock"])
 
-/** Collects bindings for every scope first, so a use can resolve to a declaration later in its scope. */
 function buildScopes(root: unknown): WeakMap<object, Scope> {
   const scopes = new WeakMap<object, Scope>()
   const rootScope: Scope = { functionScope: true, bindings: new Map() }
 
   function bind(pattern: unknown, scope: Scope, binding: Binding = {}) {
     if (!isNode(pattern)) return
-    // A name inside a pattern keeps its declarator, but not the initializer, which belongs to the whole pattern.
     const inner: Binding = binding.declaration ? { declaration: binding.declaration } : {}
     switch (pattern.type) {
       case "Identifier":
         if (isIdentifier(pattern)) scope.bindings.set(pattern.name, binding)
         break
-      // `constructor(private name: T)` declares the parameter inside a TypeScript wrapper.
       case "TSParameterProperty": bind(pattern.parameter, scope, binding); break
       case "RestElement": bind(pattern.argument, scope, inner); break
       case "AssignmentPattern": bind(pattern.left, scope, inner); break
@@ -263,12 +252,10 @@ function buildScopes(root: unknown): WeakMap<object, Scope> {
     if (parent) parents.set(node, parent)
     ambient ||= node.declare === true || (node.type === "TSModuleDeclaration" && !namespaceIdentifier(node.id))
     if (node.type === "FunctionDeclaration" || node.type === "ClassDeclaration") bind(node.id, enclosing, { declaration: node })
-    // Any runtime declaration in a merge binds the name; erased declarations leave it intact.
     if (node.type === "TSModuleDeclaration" && !ambient && instantiatesNamespace(node)) bind(namespaceIdentifier(node.id), enclosing)
     const isFunction = isFunctionNode(node)
     const isModule = node.type === "TSModuleDeclaration" || node.type === "TSModuleBlock"
     const createsScope = isFunction || isModule || scopeCreatingTypes.has(node.type)
-    // Namespace and module bodies also contain `var` declarations; they must not hoist out.
     const scope = createsScope ? { parent: enclosing, functionScope: isFunction || isModule || node.type === "StaticBlock", bindings: new Map<string, Binding>() } : enclosing
     scopes.set(node, scope)
     if (isFunction) {
@@ -374,7 +361,6 @@ export function resolver(ctx: RuleContext): Resolver {
     if (found.origin) return { origin: found.origin, rest: [] }
     if (seen.has(found)) return
     seen.add(found)
-    // Follow `const alias = kv` and `const alias = kv.media`, but not calls.
     const init = unwrap(found.init)
     if (!isNodeType(found.declaration, "VariableDeclarator") || !isIdentifier(found.declaration.id)) return
     const path = memberPath(init)
@@ -459,13 +445,8 @@ export function defaultExport(ctx: RuleContext): { node: AstNode, value: unknown
 const handlerFactories = new Set(["defineEventHandler", "eventHandler", "defineHandler", "defineCachedEventHandler", "defineLazyEventHandler"])
 const routeDirs = ["api", "routes", "middleware"]
 
-/**
- * True when Nitro serves the file's default export: the file is under `api/`, `routes/`, or `middleware/` of a server
- * directory. The ViteHub Project Inventory lists the server directories, including a custom Nuxt `serverDir`.
- */
 function isRouteFile(ctx: RuleContext): boolean {
   const path = ctx.file.relativePath
-  // Without an inventory, the server directory is the default `server/` at the project root.
   const serverDirs = viteHubInventory(ctx).serverDirs ?? ["server"]
   return serverDirs.some(dir => routeDirs.some(route => path.startsWith(dir ? `${dir}/${route}/` : `${route}/`)))
 }

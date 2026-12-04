@@ -1,5 +1,3 @@
-// Mounts one workspace part from `fixtures/` by its file name: `?part=shell&layout=side`. A new part needs only a new
-// fixture file and a new file in `checks/`. When the part is on screen, `<html>` gets `data-ready`.
 import "./styles.css";
 
 import { type Component, createApp, h } from "vue";
@@ -7,7 +5,6 @@ import { type Component, createApp, h } from "vue";
 import { createViteHubUI } from "../../../src/config.ts";
 import { uiSdkComponents } from "../../../src/ui-sdk/components.ts";
 
-/** A fixture renders one part with the query of the page, and names the element that shows when it is ready. */
 export interface WorkspacePartFixture {
   component: Component<{ params: URLSearchParams }>;
   ready: string;

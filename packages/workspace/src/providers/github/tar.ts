@@ -15,7 +15,6 @@ function text(bytes: Uint8Array): string {
   return decoder.decode(end === -1 ? bytes : bytes.subarray(0, end));
 }
 
-/** The `path` record of a PAX header, which GitHub writes for paths longer than the ustar fields. */
 function paxPath(content: Uint8Array): string | undefined {
   let index = 0;
   while (index < content.length) {

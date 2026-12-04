@@ -65,7 +65,6 @@ export function docsPageOf(frontmatter: DocsPageFrontmatter, at: { id: string, p
     kind: navigation?.kind ?? null,
     group: navigation?.group ?? null,
     navigation: frontmatter.navigation !== false,
-    // Only the Overview of a folder below the section can open a panel. The section's own Overview cannot.
     ...(navigation?.panel && at.id !== "index" && at.file.endsWith("/index.md") ? { panel: true as const } : {}),
     order: navigation?.order ?? Number.MAX_SAFE_INTEGER,
   }

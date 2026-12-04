@@ -42,7 +42,6 @@ export function resolveNuxtCmsDiscoveryProject(options: Parameters<typeof resolv
   }
 }
 
-// An app without the CMS or Comments package cannot select their presets.
 function cmsStore(project: { projectRoot: string, serverDirs?: readonly string[] }) {
   return ownerModules.cmsVite?.cmsStore(project)
 }
@@ -63,7 +62,6 @@ function usesAuthDatabase(auth: unknown, project: DiscoveryProject) {
   return auth !== false && (ownerModules.authVite?.usesAuthDatabase(project) ?? false)
 }
 
-/** A `github()` Source in `server/content.ts` keeps its head commit in KV. */
 function usesGitHubSources(project: { projectRoot: string, serverDirs?: readonly string[] }) {
   return ownerModules.contentVite?.usesGitHubSources(project, parseAst) ?? false
 }
@@ -76,15 +74,12 @@ function projectOf(config: CmsPresetConfig) {
   return { projectRoot, serverDirs: config[VITEHUB_SERVER_DIRS], viteRoot, layerAliases: config[VITEHUB_NUXT_AUTH_DISCOVERY]?.layerAliases }
 }
 
-/** Options whose features a framework integration already resolved, for example Nuxt with a known root. */
 const resolvedFeatureOptions = new WeakSet<object>()
 
-/** The features that the `cms` preset needs. `vitehub()` turns on the ones left unset. */
 function withCmsPresetFeatures<T extends CmsPresetFeatureOptions>(options: T, store: "blob-database" | "github"): T {
   return { ...options, blob: options.blob ?? (store === "blob-database" ? true : undefined), database: options.database ?? true, workspace: options.workspace ?? true }
 }
 
-/** Whether `vitehub()` can leave a `cms` preset feature unset for these options. */
 function hasUnsetCmsPresetFeature(options: CmsPresetFeatureOptions): boolean {
   return options.blob === undefined || options.database === undefined || options.workspace === undefined
 }
@@ -95,14 +90,12 @@ function hasUnsetCmsPresetFeature(options: CmsPresetFeatureOptions): boolean {
  */
 export function resolveCmsPresetFeatures<T extends CmsPresetFeatureOptions>(options: T, project: DiscoveryProject): T {
   const resolved = resolveStorageFeatures(options, project)
-  // Without `@vite-hub/kv`, the app keeps no KV, and Content logs `CONTENT_R0021`.
   return resolved.kv === undefined && ownerModules.kvVite && usesGitHubSources(project) ? { ...resolved, kv: true } : resolved
 }
 
 function resolveStorageFeatures<T extends CmsPresetFeatureOptions>(options: T, project: Parameters<typeof resolveCmsPresetFeatures>[1]): T {
   const store = hasUnsetCmsPresetFeature(options) ? cmsStore(project) : undefined
   if (store) return withCmsPresetFeatures(options, store)
-  // Comments, Forms, Sync, and `authDatabase()` need the Database only.
   if (options.database !== undefined) return options
   return (options.comments !== false && (options.comments || usesComments(project))) || usesForms(project) || usesSync(project) || usesAuthDatabase(options.auth, project) ? { ...options, database: true } : options
 }
@@ -150,7 +143,6 @@ function withApply(apply: Plugin["apply"], when: SelectVariant): NonNullable<Plu
   return (config, env) => when(config, env) && (apply === undefined || (apply instanceof Function ? apply(config, env) : apply === env.command))
 }
 
-/** Gives a plugin option an `apply` that also requires `when(config)`, so Vite drops it otherwise. */
 function applyWhen(option: unknown, when: SelectVariant): unknown {
   if (!isPluginObject(option)) {
     return Promise.resolve(option).then(resolved => Array.isArray(resolved) ? resolved.map(item => applyWhen(item, when)) : applyWhen(resolved, when))
@@ -161,7 +153,6 @@ function applyWhen(option: unknown, when: SelectVariant): unknown {
 
 function selectsDatabaseOwner(config: CmsPresetConfig, options: CmsPresetFeatureOptions): boolean {
   const project = projectOf(config)
-  // `comments: false` keeps `server/comments.ts` from turning the Database on, as `resolveCmsPresetFeatures()` does.
   return (options.comments !== false && usesComments(project)) || usesForms(project) || usesSync(project) || usesAuthDatabase(options.auth, project)
 }
 
@@ -195,10 +186,6 @@ export function withAuthDefinitionPlugins<T extends CmsPresetFeatureOptions>(opt
   }))
 }
 
-/**
- * One plugin that is the plain or the `cms` preset instance of the same plugin. Vite decides through `apply`, and
- * every other property reads from the chosen instance. Before Vite decides, it reads from the plain instance.
- */
 function switchPlugin(plain: Plugin, cms: Plugin, selection: { cms: boolean }, selectsCms: SelectVariant): Plugin {
   const pick = () => selection.cms ? cms : plain
   // SAFETY: Every own key of both instances is defined below as an accessor, and `apply` right after the loop.
@@ -220,11 +207,6 @@ function switchPlugin(plain: Plugin, cms: Plugin, selection: { cms: boolean }, s
   return plugin
 }
 
-/**
- * Merges two builds of the plugin list into one that Vite filters by `selects(config)`. `alt` is the build with more
- * features on. Each plugin that both builds share becomes one plugin that reads from the matching instance, and plugins
- * of only one build get an `apply` that keeps them for that case.
- */
 function composeVariants(plain: unknown[], alt: unknown[], selects: SelectVariant): unknown[] {
   const selection = { cms: false }
   const plainByKey = new Map<string, Plugin>()
@@ -239,7 +221,6 @@ function composeVariants(plain: unknown[], alt: unknown[], selects: SelectVarian
   }
   const paired = new Set(pairs.values())
 
-  // Keep the order of both lists: each shared plugin is preceded by the plugins of either case that came before it.
   const merged: unknown[] = []
   let altIndex = 0
   const flushAlt = (until?: Plugin) => {
@@ -305,12 +286,10 @@ function composeCmsPresetPlugins<T extends CmsPresetFeatureOptions>(options: T, 
       return { error }
     }
   }
-  // An invalid combination with a variant's features fails only in apps that select it.
   const failing = (error: unknown): unknown[] => [{ name: "vite-hub/cms-preset-features", apply: () => { throw error } }]
   const blob = cmsUnset ? attempt(withCmsPresetFeatures(options, "blob-database")) : undefined
   const github = cmsUnset ? attempt(withCmsPresetFeatures(options, "github")) : undefined
   const database = databaseUnset ? attempt({ ...options, database: true }) : undefined
-  // Built last, so it reports invalid options as before and is the latest instance of each integration.
   let merged = flattenPluginOptions(create(options), [])
   if (database) {
     const discovery = new WeakMap<ConfigEnv, boolean>()
@@ -333,11 +312,6 @@ function integratedPlugins(plugins: unknown[]): PluginOption[] {
   return plugins as PluginOption[]
 }
 
-/**
- * Builds the plugin list for `options`, with KV on when `kv` is unset and `server/content.ts` imports `github()`. A
- * `github()` Source keeps its head commit in KV. When the list with KV fails to build, such as without `@vite-hub/kv`,
- * the app keeps no KV, and Content logs `CONTENT_R0021` and reads the branch.
- */
 function withContentKVPlugins<T extends CmsPresetFeatureOptions>(options: T, create: (options: T) => PluginOption[]): PluginOption[] {
   if (options.kv !== undefined || !ownerModules.contentVite || !ownerModules.kvVite) return create(options)
   let withKV: unknown[]

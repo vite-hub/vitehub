@@ -48,7 +48,6 @@ export function matchesAny(path: string, patterns?: string | string[]): boolean 
   return list.some(pattern => minimatch(normalizedPath, normalizeWorkspacePath(pattern), { dot: true }))
 }
 
-// The intrinsic getter reads the typed array kind without trusting Symbol.toStringTag.
 const typedArrayTag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)?.get
 
 /** Recognize byte arrays from VM and sandbox realms. */

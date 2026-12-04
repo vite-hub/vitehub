@@ -8,7 +8,6 @@ import { portableAgentWorkflowInput } from "../src/index.ts"
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
 import type { AgentAdapterRunContext } from "../src/types.ts"
 
-// A Blob from another realm keeps its methods on that realm's prototype.
 function foreignBlobPrototype(): object {
   return Object.create(runInNewContext("Object.prototype"), Object.getOwnPropertyDescriptors(Blob.prototype))
 }

@@ -26,7 +26,6 @@ async function runShell(tools: ReturnType<typeof createWorkspaceTools>, command:
   return await tools.shell.execute!({ command }, { abortSignal, toolCallId: "test", messages: [] } as never) as WorkspaceShellResult
 }
 
-/** A Session host that runs the real command, with a HOME whose `.profile` sets PATH as Debian's /etc/profile does. */
 async function profileResettingHost() {
   const home = await mkdtemp(join(tmpdir(), "vitehub-workspace-profile-"))
   await writeFile(join(home, ".profile"), "export PATH=/from/profile\n")
@@ -248,13 +247,11 @@ describe("createWorkspaceTools", () => {
     expect(budget.snapshot().usage.toolCalls).toBe(1)
   })
 
-  // A login shell reads the profiles, and Debian's /etc/profile sets PATH again, so commands on the app's PATH were gone.
   it("runs Workspace Session commands without a login shell, so a profile keeps the PATH", async () => {
     const host = await profileResettingHost()
     try {
       const workspace = createMutableWorkspace()
       workspace.startSession = vi.fn(async () => ({ close: vi.fn(), exec: host.exec } as unknown as WorkspaceSession))
-      // `ls` is found on PATH. The profile sets PATH to a folder without it.
       await expect(runShell(createWorkspaceTools(workspace), "ls")).resolves.toMatchObject({ exitCode: 0, stderr: "" })
     }
     finally {

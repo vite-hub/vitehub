@@ -61,7 +61,6 @@ describe("Console skip link", () => {
     finally { app.unmount() }
   })
 
-  // Focus never lands on a container, so the focus ring never frames the whole page.
   it("moves focus to the hidden content target when the page content has no control", async () => {
     const { app, link } = await mount(`<main><h1>Overview</h1></main>`)
     try {

@@ -50,7 +50,6 @@ export interface ConsoleSignInMethods {
   passkeySignUp?: boolean
 }
 
-/** The origin of the Console page. Read without DOM types, like `isRemoteProject()`, for the package's server build. */
 function pageOrigin(): string {
   const location: unknown = Reflect.get(globalThis, "location")
   const origin: unknown = location instanceof Object ? Reflect.get(location, "origin") : undefined
@@ -77,7 +76,6 @@ async function json<T>(path: string, init: RequestInit = {}): Promise<T> {
   const body: unknown = await response.json().catch(() => undefined)
   if (!response.ok) {
     const message: unknown = body instanceof Object ? Reflect.get(body, "message") : undefined
-    // A code of the Console catalog also carries its fix.
     const fix: unknown = body instanceof Object ? Reflect.get(body, "fix") : undefined
     const why = String(message) === message && message ? message : `The Console answered ${response.status}.`
     throw failure({ status: response.status }, String(fix) === fix && fix ? `${why} ${fix}` : why)
@@ -387,19 +385,13 @@ interface EarlyLoad<T> {
   take: () => Promise<T>
 }
 
-/**
- * A load that starts before its page opens, such as when the pointer reaches the page's link. The page takes it when it
- * opens, so it renders the answer at once. An answer older than 30 seconds is loaded again.
- */
 function early<T>(load: () => Promise<T>): EarlyLoad<T> {
   let pending: { at: number, answer: Promise<T> } | undefined
   const fresh = () => pending !== undefined && Date.now() - pending.at < 30_000
   return {
-    /** Starts the load, and resolves when it ends, also when it fails. */
     start() {
       if (fresh()) return pending!.answer.catch(() => undefined)
       const answer = load()
-      // A failed early load is loaded again by the page.
       answer.catch(() => {
         if (pending?.answer === answer) pending = undefined
       })

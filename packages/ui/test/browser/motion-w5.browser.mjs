@@ -1,8 +1,3 @@
-// The effects that wave 5 added to `@vite-hub/ui/motion`, in Chromium: the disclosure chevron, a mark that leaves, an
-// element that appears next to its trigger, a press that squashes the element that draws the control, and the shake
-// helper. It runs the page `motion/w5.html` and reads each effect frame by frame.
-//
-// Run: node --test test/browser/motion-w5.browser.mjs (or pnpm --filter @vite-hub/ui test:motion)
 import assert from "node:assert/strict"
 import { after, describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -10,7 +5,6 @@ import { chromium } from "playwright-core"
 import { build, createServer } from "vite"
 
 const root = fileURLToPath(new URL("./motion/", import.meta.url))
-// Only this page: the other pages of the folder need the Vue and Nuxt UI plugins.
 const server = await createServer({ configFile: false, logLevel: "warn", optimizeDeps: { entries: ["w5.html"] }, root, server: { host: "127.0.0.1", port: 0 } })
 await server.listen()
 const base = server.resolvedUrls.local[0]
@@ -30,7 +24,6 @@ async function open() {
   return { context, errors, page }
 }
 
-/** Runs `action` in the page and reads `read` on each frame after it, for `frames` frames. Both are page functions. */
 async function frames(page, action, read, count = 60) {
   return page.evaluate(async ({ action, read, count }) => {
     const run = new Function(`return (${action})()`)
@@ -46,9 +39,6 @@ async function frames(page, action, read, count = 60) {
 }
 
 describe("disclosure", () => {
-  // `window.chevronAngle(selector)` reads the chevron's angle as a person sees it: the computed `rotate`, whatever writes
-  // it. `window.pressControl(selector)` presses the control as a person does, with a pointer down, up, and click, so an
-  // effect that reads the press sees it too.
   test("a chevron turns with a spring when its control opens and closes, and rests on the stylesheet", async () => {
     const { context, errors, page } = await open()
     const read = () => window.chevronAngle("[data-test=chevron]")
@@ -158,7 +148,6 @@ describe("appear", () => {
     const shown = opening.filter(frame => frame && frame.opacity > 0)
     assert.ok(shown.length > 5, "it shows")
     const first = shown[0]
-    // It is on the right of the pin, so it starts behind the right edge of the pin and slides out from there.
     assert.ok(first.left < pin.x + pin.width, `the first frame starts behind the pin (left ${first.left}, pin right ${pin.x + pin.width})`)
     assert.match(first.clip, /^inset\(/, "the part behind the pin is clipped")
     assert.deepEqual({ translate: opening.at(-1).translate, clip: opening.at(-1).clip }, { translate: "", clip: "" }, "it rests where its stylesheet puts it")
@@ -187,7 +176,6 @@ describe("press target", () => {
 })
 
 describe("installs", () => {
-  // Two separate bundles of `@vite-hub/ui/motion`, as a page has when the app and the page pill each bring one.
   const bundle = async (name) => {
     const result = await build({
       configFile: false,
@@ -198,7 +186,6 @@ describe("installs", () => {
   }
   const copies = Promise.all([bundle("MotionApp"), bundle("MotionPill")])
 
-  /** A page with a page button, a host with a button in its light DOM and one in its shadow root, and both bundles. */
   async function openCopies() {
     const context = await browser.newContext()
     const page = await context.newPage()
@@ -208,7 +195,6 @@ describe("installs", () => {
       const host = document.querySelector("#host")
       host.attachShadow({ mode: "open" }).innerHTML = `<slot></slot><button id="shadow">Shadow</button>`
       window.pressed = []
-      // Both copies register the same named press effect.
       for (const name of ["MotionApp", "MotionPill"]) {
         window[name].defineMotionEffect({ name: "count-press", selector: "button", press: (element) => { window.pressed.push(`${name}:${element.id}`); return { release() {} } } })
       }
@@ -265,7 +251,6 @@ describe("installs", () => {
       }],
     })
     const code = result[0].output[0].code
-    // The tooltip effect, the select effect, and the toast effect stay out of a bundle that runs only the press.
     for (const name of ["tooltip", "select", "toast"]) assert.ok(!code.includes(`name: "${name}"`), `the bundle has no ${name} effect`)
     const context = await browser.newContext()
     const page = await context.newPage()
@@ -286,7 +271,6 @@ describe("installs", () => {
       window.MotionPill.installMotion(document.querySelector("#host"), { effects: [] })
       return window.pressAll()
     })
-    // The pill hands its effect to the app, replacing the app's effect of the same name.
     assert.deepEqual(pressed, ["MotionPill:page", "MotionPill:light", "MotionPill:shadow"])
     await context.close()
   })

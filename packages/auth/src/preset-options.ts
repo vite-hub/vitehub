@@ -5,10 +5,8 @@ import { isRecord as isPlainObject } from "@vite-hub/internal/object"
 
 import type { AuthStatelessPreset } from "./presets.ts"
 
-// These plugins keep one-time tokens in Better Auth's verification table, so they need a database.
 const verificationPluginIds = new Set(["email-otp", "magic-link", "one-time-token"])
 
-// The stateless preset owns these Better Auth options. A second value would silently change the session model.
 const statelessOwnedOptions = [
   ["session", "expiresIn"],
   ["session", "cookieCache", "enabled"],
@@ -42,7 +40,6 @@ function storedPluginId(plugin: unknown): string | undefined {
   if (verificationPluginIds.has(id)) return id
 }
 
-/** Checks that the options can run with `stateless()` and returns the Better Auth options it sets. */
 function applyStatelessPreset(preset: AuthStatelessPreset, options: Record<string, unknown>): Record<string, unknown> {
   if (options.database !== undefined) {
     throw authErrorDiagnostics.AUTH_C0044({ message: "`stateless()` keeps sessions in cookies and cannot use `database`. Remove `database`, or remove the preset to store sessions in a database." })

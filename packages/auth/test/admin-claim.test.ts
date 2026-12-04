@@ -20,7 +20,6 @@ afterEach(() => {
 
 type Auth = ReturnType<typeof createAuthForRequest>
 
-/** Signs up with email and password and returns the session cookie. */
 async function signUp(auth: Auth, email: string): Promise<string> {
   const response = await auth.handler(new Request(`${origin}/api/auth/sign-up/email`, {
     body: JSON.stringify({ email, name: email, password: "correct-horse-battery" }),
@@ -197,7 +196,6 @@ describe("VITEHUB_ADMIN_CLAIM", () => {
       secondaryStorage: {
         get: async (key) => { checkStorage(); return cache.get(key) ?? null },
         set: async (key, value) => {
-          // A reservation mirror fails after the durable insert, and all storage operations stay unavailable.
           if (key.startsWith("verification:")) unavailable = true
           checkStorage()
           cache.set(key, value)
@@ -256,7 +254,6 @@ describe("VITEHUB_ADMIN_CLAIM", () => {
     const code = createAdminClaimCode()
     vi.stubEnv("VITEHUB_ADMIN_CLAIM", await adminClaimHash(code))
     const sqlite = new DatabaseSync(":memory:")
-    // Two Definitions build two Auth instances with their own plugin state, as two Workers would.
     const instance = () => defineFixedAuth({ emailAndPassword: { enabled: true }, plugins: [admin()], database: sqlite, secret: "admin-claim-test-secret-1234567890abcdef", baseURL: origin })
     const [one, two] = [instance(), instance()]
     await (await getMigrations(createBetterAuthOptions(one))).runMigrations()

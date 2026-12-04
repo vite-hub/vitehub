@@ -39,7 +39,6 @@ function invocation(id: string, status: AgentInvocationStoreCreateInput["status"
   return { agentName: "support", createdAt: "2026-10-06T10:00:00.000Z", id, observations, status, traceId: `trace-${id}`, updatedAt: "2026-10-06T10:01:00.000Z" }
 }
 
-/** A journal written by the SQLite store. The running record keeps its appended observation in the observations table. */
 async function storeJournal(file?: string) {
   const path = file ?? join(await temporaryDirectory(), "console.sqlite")
   const store = createLibsqlAgentInvocationStore({ maxAge: false, maxRecords: false, url: `file:${path}` })
@@ -111,8 +110,6 @@ describe("vitehub agent invocations --database", () => {
     const store = createLibsqlAgentInvocationStore({ maxAge: false, maxRecords: false, url: `file:${path}` })
     await store.create({ ...invocation("active", "running"), updatedAt: new Date().toISOString() })
     for (let index = 0; index < 100; index++) await store.create(invocation(`done-${index}`, "completed"))
-    // A read can finish within the 1 ms wait. Freeze the clock so the first read always reports the active record
-    // and the wait's sleep is what reaches the deadline.
     vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] })
     const result = await run(["wait-idle", "--database", path, "--timeout", "1ms", "--json"], {}, async (milliseconds) => {
       vi.setSystemTime(Date.now() + milliseconds)
@@ -174,7 +171,6 @@ describe("vitehub agent invocations --database", () => {
 })
 
 describe("vitehub agent invocations with --database", () => {
-  /** A project with records in its default journal file. */
   async function project() {
     const rootDir = await temporaryDirectory()
     await mkdir(join(rootDir, ".vitehub/data"), { recursive: true })

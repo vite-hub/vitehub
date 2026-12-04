@@ -56,7 +56,6 @@ describe("workflow attachment portability", () => {
       runInNewContext("new Uint8Array([0, 1, 2, 0]).subarray(1, 3)"),
     ]
     const blob = new Blob([new Uint8Array([1, 2])])
-    // Preserve native Blob slots and methods with a separate realm's prototype.
     Object.setPrototypeOf(blob, runInNewContext("Object.create(null, descriptors)", {
       descriptors: Object.getOwnPropertyDescriptors(Blob.prototype),
     }))

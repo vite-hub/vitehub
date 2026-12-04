@@ -8,7 +8,6 @@ import type { CodexWorkspaceWriteAccess } from "../types.ts"
 const homeCaches = [".local/share/pnpm", ".cache/pnpm", ".cache/node/corepack", ".npm"]
 const sandboxCachesScript = `for d in "\${npm_config_store_dir:-}" "\${npm_config_cache_dir:-}"${homeCaches.map(path => ` "$HOME/${path}"`).join("")}; do case "$d" in /*) mkdir -p "$d" 2>/dev/null && printf '%s\\n' "$d";; esac; done; true`
 
-/** Package manager caches on this host, as the provider environment names them. */
 async function hostPackageCaches(environment: Readonly<Record<string, string | undefined>>): Promise<string[]> {
   const home = environment.HOME || homedir()
   const roots = [environment.npm_config_store_dir, environment.npm_config_cache_dir, ...homeCaches.map(path => join(home, path))]
@@ -17,7 +16,6 @@ async function hostPackageCaches(environment: Readonly<Record<string, string | u
   return created.filter((path): path is string => path !== undefined)
 }
 
-/** Package manager caches inside a Sandbox. The host's cache paths do not exist there. */
 async function sandboxPackageCaches(session: SandboxSession, signal?: AbortSignal): Promise<string[]> {
   const result = await session.exec("sh", ["-c", sandboxCachesScript], { signal })
   return result.ok ? result.stdout.split("\n").filter(path => path.startsWith("/")) : []

@@ -269,9 +269,6 @@ export async function deliverDurableSteerErrorFallbacks(
       })
       throw deliveryError
     }
-    // The adapter boundary has at-least-once semantics: a worker can stop after
-    // the external post succeeds but before this checkpoint. Recovery retries a
-    // reserved delivery because adapters do not expose a transactional idempotency key.
     const delivered = await recordDurableSteerFallbackStatus(state, queue, active, index, "delivered")
     if (!delivered) {
       throw agentDiagnostics.AGENT_R0808({ message: "[vitehub] Durable steered Channel error fallback delivery could not be checkpointed." })

@@ -3,7 +3,6 @@ export interface ModuleOptionsNuxt {
   options: { modules: readonly unknown[] }
 }
 
-/** The module name: a string entry, or the `getMeta()` name of an imported module function. */
 async function moduleName(module: unknown): Promise<unknown> {
   if (typeof module !== "function") return module
   const getMeta: unknown = Reflect.get(module, "getMeta")
@@ -27,7 +26,6 @@ export async function readModuleOptions(nuxt: ModuleOptionsNuxt, names: readonly
     installed = true
     if (options && typeof options === "object") inline = { ...inline, ...options }
   }
-  // The config key's type exists only when the module's types load.
   const configured: unknown = Reflect.get(nuxt.options, configKey)
   if (!installed && (requireInstalled || !configured)) return
   return { ...(configured && typeof configured === "object" ? configured : {}), ...inline }

@@ -11,11 +11,6 @@ import type { ContentCommit } from "./commit-cache.ts"
 import type { ContentSourceInput } from "./content-source.ts"
 import type { ContentDocumentUrl } from "./documents.ts"
 
-/**
- * `vitehub content check` and `content.check()`: rules that read the parsed documents of a Source, with no built HTML
- * and no network. Errors keep a commit from becoming the head of a `github()` Source. Warnings only report.
- */
-
 type ContentSourceItem = SourceItem<string, unknown, object>
 
 /** The rules of a check, by name. */
@@ -129,7 +124,6 @@ export interface ParsedContentFiles {
  * change them.
  */
 export async function parseContentDocuments(name: string, input: ContentSourceInput, options: ContentOptions): Promise<Omit<ContentCommit, "files"> | string> {
-  // A fresh memory cache, so `snapshot()` reads the parsed documents back without loading the files again.
   const instance = createContentInstance(name, input, { ...options, cache: {}, logger: false, onError: "throw" })
   try {
     await parseContentWithoutIndexHooks(instance, () => instance.init({ partial: false, ignoreCache: true }))
@@ -176,7 +170,6 @@ export async function parseContentFiles(
 
 const markdownExtension = /^\.(?:md|markdown)$/i
 
-/** A page of the Source: a Markdown document with a URL. */
 interface CheckedPage {
   item: ContentFile
   path: string
@@ -191,7 +184,6 @@ function fileText(item: ContentSourceItem | undefined): string | undefined {
   if (item.content instanceof Uint8Array) return new TextDecoder().decode(item.content)
 }
 
-/** The line of a top-level frontmatter key, such as `title` or `navigation.order`, or null. */
 function frontmatterLine(text: string | undefined, key: string): number | null {
   if (!text?.startsWith("---")) return null
   const end = text.indexOf("\n---", 3)
@@ -202,7 +194,6 @@ function frontmatterLine(text: string | undefined, key: string): number | null {
   return index === -1 ? null : index + 1
 }
 
-/** The top-level key of a validation data path, such as `title` for `$.title.0` or `navigation.order` for `$["navigation.order"]`. */
 function topKey(dataPath: string): string {
   const match = dataPath.match(/^\$(?:\.([A-Za-z_$][\w$]*)|\[("(?:[^"\\]|\\.)*")\])/)
   if (!match) return ""
@@ -215,7 +206,6 @@ function topKey(dataPath: string): string {
   }
 }
 
-/** A glob as a regular expression: `*` matches within one segment, `**` across segments, `?` one character. */
 function globPattern(glob: string): RegExp {
   let source = ""
   for (let index = 0; index < glob.length; index++) {
@@ -235,7 +225,6 @@ function globPattern(glob: string): RegExp {
   return new RegExp(`^${source}$`)
 }
 
-/** A matcher of paths, globs, and regular expressions. */
 function linkMatcher(patterns: ContentCheckOptions["ignoreLinks"]): (value: string) => boolean {
   const exact = new Set<string>()
   const tests: RegExp[] = []
@@ -250,7 +239,6 @@ function linkMatcher(patterns: ContentCheckOptions["ignoreLinks"]): (value: stri
   })
 }
 
-/** Lowercase, decoded, without a trailing slash or a `.md` suffix: how Content matches a page URL. */
 function normalizePath(path: string): string {
   let decoded = path
   try {
@@ -261,7 +249,6 @@ function normalizePath(path: string): string {
   return decoded.length > 1 ? decoded.replace(/\/+$/, "") : decoded
 }
 
-/** The static start of a URL pattern, such as `/blog/` for `/blog/:id`. `/` for a function or no pattern. */
 function urlBase(url: ContentDocumentUrl | undefined): string {
   if (typeof url !== "string") return "/"
   const token = url.indexOf(":")
@@ -273,7 +260,6 @@ function firstSegment(path: string): string {
   return path.split("/")[1] ?? ""
 }
 
-/** Every `href` and `to` of a node tree, and every `id`, in document order. */
 function walk(nodes: ContentFile["nodes"], links: string[], ids: Set<string>, headings: number[]): void {
   for (const node of nodes) {
     if (!Array.isArray(node)) continue
@@ -292,14 +278,12 @@ function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined
 }
 
-/** A value of `data.seo.<key>` or of the dotted key `seo.<key>`. */
 function seoValue(data: Record<string, unknown>, key: string): unknown {
   const seo = data.seo
   if (seo !== null && typeof seo === "object" && key in seo) return Reflect.get(seo, key)
   return data[`seo.${key}`]
 }
 
-/** A title inside the `<title>` pattern of the site. */
 function withTemplate(title: string | undefined, template: string | undefined): string | undefined {
   if (!title || !template?.includes("%s")) return title
   const around = template.replace("%s", "").trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
@@ -323,7 +307,6 @@ export function checkContentDocuments(input: ContentCheckInput): { pages: number
   const add = (rule: ContentCheckRule, at: { path: string, url: string | null, line: number | null }, message: string) => {
     findings.push({ source, ...at, rule, ...contentCheckRules[rule], message })
   }
-  // A parse error, such as one of YAML, can quote the file over several lines. The first line names the problem.
   const firstLine = (message: string) => message.split("\n")[0]!.trim().replace(/\.$/, "")
   for (const failure of input.failures ?? []) add("parse", { path: failure.path, url: null, line: null }, failure.path ? `${failure.path} does not parse: ${firstLine(failure.message)}. Fix the file so it loads.` : `The documents of Source "${source}" do not load: ${firstLine(failure.message)}.`)
 
@@ -345,9 +328,6 @@ export function checkContentDocuments(input: ContentCheckInput): { pages: number
     if (url !== null && markdownExtension.test(item.meta.extension)) pages.set(normalizePath(url), { item, path, url, text: raw, ids: new Set() })
   }
 
-  // A missing target is an error below a first path segment that holds pages, and a warning elsewhere, where another
-  // route may serve it. Links outside the static part of the URL pattern, such as `/about` for `/blog/:id`, belong to
-  // other routes.
   const targets = new Map<string, { ids: Set<string> }>()
   for (const source of input.targets ?? []) {
     for (const item of source.items) {
@@ -359,7 +339,6 @@ export function checkContentDocuments(input: ContentCheckInput): { pages: number
       targets.set(normalizePath(url), { ids })
     }
   }
-  // A page in the checked commit takes precedence over another Source with the same URL.
   for (const [url, page] of pages) targets.set(url, page)
   const scope = new Set([...targets.keys()].map(firstSegment))
   const base = urlBase(input.url)
@@ -421,8 +400,6 @@ export function checkContentDocuments(input: ContentCheckInput): { pages: number
         if (options.isLinkTarget?.(url, link)) continue
         const unavailable = input.targets?.find(source => {
           if (!source.unavailable) return false
-          // A reader's paths, a function URL, and a root pattern can serve any internal path. Without their
-          // documents, only a known fixed URL or prefix can prove that this Source is irrelevant to the link.
           if (typeof source.url !== "string") return true
           if (!source.url.includes(":")) return target === normalizePath(source.url)
           const base = normalizePath(urlBase(source.url))
@@ -445,13 +422,11 @@ export function checkContentDocuments(input: ContentCheckInput): { pages: number
       if (!found.ids.has(id)) add("anchor", at, `${page.url} links to ${url.pathname}#${id}, but that page has no heading with id "${id}". Link to an existing heading.`)
     }
 
-    // A layout renders the title as the page's h1, so a body without an h1 starts below it.
     const levels = headings.includes(1) ? headings : [1, ...headings]
     const skip = levels.findIndex((level, index) => index > 0 && level > levels[index - 1]! + 1)
     if (skip > 0) add("heading-order", { path: page.path, url: page.url, line: null }, `${page.url} skips a heading level, h${levels[skip - 1]} → h${levels[skip]}. Go down one level at a time.`)
   }
 
-  // The search rules of `@vite-hub/docs` `seoAudit`, on pages that search engines index.
   const { title: titleLimit, description: descriptionLimit } = contentCheckLimits
   const indexed: Array<{ page: CheckedPage, title?: string, description?: string }> = []
   for (const page of pages.values()) {

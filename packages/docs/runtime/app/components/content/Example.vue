@@ -1,33 +1,22 @@
 <script setup lang="ts">
 import examples from "#docs/examples"
 
-// `:::example`: a preview with its source a switch away, and an optional link that opens it in a playground. Around a
-// Markdown code block, the parser put the rendered Markdown in an `example-preview` node before the source. With
-// `name`, the preview is the Vue file of that name in the examples folder, and the parser made its source the code.
 const props = defineProps<{
   label?: string
-  /** A playground URL that opens this example. */
   play?: string
-  /** A Vue file in the examples folder, without `.vue`. */
   name?: string
-  /** The height, in rem, that a Vue example keeps before its module loads. Markdown writes it as a string. */
   height?: number | string
-  /** Show a Vue example edge to edge, at a fixed height, for chats and dashboards. */
   flush?: boolean
-  /** Show a Reset control that mounts a Vue example again with its first state. */
   reset?: boolean
   kit?: boolean
 }>()
 
-// `::examples` passes its view in, so the next tab opens in the view the reader picked.
 const view = defineModel<"preview" | "code">("view", { default: "preview" })
 const loader = props.name ? examples[props.name] : undefined
 const live = loader ? defineAsyncComponent(loader) : undefined
 const mounts = ref(0)
 const views = ["preview", "code"] as const
 
-// A segmented switch is a radio group: arrow keys move the choice and the focus, and only the checked radio is a tab
-// stop. The motion layer moves the raised look from one radio to the other.
 function onKeydown(event: KeyboardEvent) {
   const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key]
   if (!step) return
