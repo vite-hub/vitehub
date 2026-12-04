@@ -94,6 +94,7 @@
     "@types/pg": "catalog:database",
     "@types/proper-lockfile": "catalog:",
     "@vite-hub/internal": "workspace:*",
+    "fast-check": "catalog:tooling",
     "miniflare": "4.20260730.0",
     "ofetch": "catalog:unjs",
     "pg": "catalog:database",

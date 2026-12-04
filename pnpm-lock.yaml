@@ -3277,6 +3277,9 @@ importers:
       '@vite-hub/internal':
         specifier: workspace:*
         version: link:../internal
+      fast-check:
+        specifier: catalog:tooling
+        version: 4.11.0
       miniflare:
         specifier: 4.20260730.0
         version: 4.20260730.0
