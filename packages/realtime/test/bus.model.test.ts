@@ -729,7 +729,7 @@ describe("Realtime presence counterexamples", () => {
 })
 
 describe("Realtime awareness owners across instances", () => {
-  it.fails("lets the instance that now holds a client show it after the old instance's claim and removal arrive late", () => {
+  it.fails("#6253 lets the instance that now holds a client show it after the old instance's claim and removal arrive late", () => {
     const owners = createRealtimeAwarenessOwners()
     const room = new awarenessProtocol.Awareness(new Y.Doc())
     room.setLocalState(null)
