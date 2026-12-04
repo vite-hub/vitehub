@@ -8,7 +8,6 @@ describe("removed vitehub() options", () => {
     ["devtools", false, "Remove `devtools`."],
     ["contentImportBase", "vite-hub/content", "Remove `contentImportBase`."],
   ])("fails on `%s` instead of ignoring it", (key, value, fix) => {
-    // SAFETY: the test passes an option that ViteHubOptions no longer declares, as an old config does.
     const options = { host: "node", env: false, [key]: value } as ViteHubOptions
     expect(() => vitehub(options)).toThrow(expect.objectContaining({
       code: "VITE_HUB_B0024",
@@ -23,7 +22,6 @@ describe("removed vitehub() options", () => {
   })
 
   it("fails on `observability.logs` with the move to `logs`", () => {
-    // SAFETY: the test passes an option that ObservabilityOptions no longer declares, as an old config does.
     const options = { host: "node", env: false, observability: { logs: true } } as ViteHubOptions
     expect(() => vitehub(options)).toThrow(expect.objectContaining({
       code: "VITE_HUB_B0024",
@@ -52,7 +50,6 @@ describe("unknown vitehub() options", () => {
     ["databse", "Rename `databse` to `database`."],
     ["stripe", "Remove `stripe`, or use an option from https://vitehub.dev/docs/reference/config-options."],
   ])("fails on `%s` instead of ignoring it", (key, fix) => {
-    // SAFETY: the test passes a key that ViteHubOptions does not declare, as a typo in a config does.
     const options = { host: "node", env: false, [key]: true } as ViteHubOptions
     expect(() => vitehub(options)).toThrow(expect.objectContaining({
       code: "VITE_HUB_UNKNOWN_OPTION",
@@ -62,7 +59,6 @@ describe("unknown vitehub() options", () => {
   })
 
   it("accepts an unknown key set to undefined", () => {
-    // SAFETY: a config spreads an optional value that is unset.
     expect(() => vitehub({ host: "node", env: false, extra: undefined } as ViteHubOptions)).not.toThrow()
   })
 
@@ -87,7 +83,6 @@ describe("vitehub() option values", () => {
     ["name", 1, "`name` in `vitehub()` is `1`, but it must be a string.", "Set `name` to a string, such as `name: \"shop\"`, or remove it."],
     ["publicUrl", { url: "https://shop.example.com" }, "`publicUrl` in `vitehub()` is an object, but it must be a URL string or a function that returns one.", "Set `publicUrl` to the public URL of the app"],
   ])("names the accepted values of `%s` when it is %j", (key, value, why, fix) => {
-    // SAFETY: the test passes a value of the wrong type, as a config without type checks does.
     const options = { host: "node", ...(key === "env" ? {} : { env: false }), [key]: value } as ViteHubOptions
     expect(() => vitehub(options)).toThrow(expect.objectContaining({
       code: "VITE_HUB_INVALID_OPTION",

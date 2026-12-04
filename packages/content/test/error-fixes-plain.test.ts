@@ -22,7 +22,6 @@ it.each(codes)("gives %s a fix and its own docs page", (code) => {
 })
 
 it("reports defineContent() with both source and sources with its code and fix", () => {
-  // SAFETY: defineContent() rejects the pair before it reads either value.
   expect(() => defineContent({ source: {} as never, sources: {} as never })).toThrow(expect.objectContaining({
     code: "CONTENT_SOURCE_CONFLICT",
     fix: expect.stringContaining("`sources`"),

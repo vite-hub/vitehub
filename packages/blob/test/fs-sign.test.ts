@@ -278,7 +278,6 @@ describe("signed requests of the fs driver", () => {
     vi.stubEnv("VITEHUB_SECRET", secret)
     const [createOnly] = await blob.sign("notes.txt", { createOnly: true, expiresIn: 60, method: "PUT" })
     expect(createOnly).toMatchObject({ code: "BLOB_OPERATION_FAILED", cause: { code: "BLOB_R0025" } })
-    // SAFETY: A JavaScript caller can pass a size that the type rejects.
     await expect(blob.sign("notes.txt", { expiresIn: 60, maxSize: "8 megabytes" as BlobSize, method: "PUT" })).rejects.toMatchObject({ code: "BLOB_R0039" })
     for (const contentLength of [-1, 1.5, Number.NaN, "4" as unknown as number, 4n as unknown as number]) {
       await expect(blob.sign("notes.txt", { contentLength, expiresIn: 60, method: "PUT" })).rejects.toMatchObject({ code: "BLOB_SIGN_CONTENT_LENGTH_INVALID" })

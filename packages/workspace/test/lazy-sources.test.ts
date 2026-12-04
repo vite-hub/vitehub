@@ -124,7 +124,6 @@ describe("lazy sources", () => {
       validate: "request",
     })
 
-    // SAFETY: The custom Source fixture does not inspect its SourceContext argument.
     await expect(source.getKeys({} as never)).resolves.toEqual(["guides/start.md", "reference/api.md"])
     expect(guideContent).not.toHaveBeenCalled()
     expect(referenceContent).not.toHaveBeenCalled()
@@ -152,7 +151,6 @@ describe("lazy sources", () => {
     await expect(view.stat("docs/guides/start.md")).resolves.toMatchObject({ mediaType: "text/markdown" })
     expect(guideContent).toHaveBeenCalledOnce()
     expect(referenceContent).not.toHaveBeenCalled()
-    // SAFETY: The custom Source fixture does not inspect its SourceContext argument.
     await expect(source.getItem("missing.md", {} as never)).rejects.toThrow("Custom Workspace Source file does not exist")
 
     await expect(view.list("docs", { recursive: true })).resolves.toEqual([
@@ -2409,7 +2407,6 @@ describe("lazy sources", () => {
     const writeFileStream = store.writeFileStream!.bind(store)
     store.writeFileStream = async (path, file) => {
       const { digest: _, ...result } = await writeFileStream(path, file)
-      // SAFETY: This fixture deliberately removes the required digest to exercise runtime validation.
       return result as Awaited<ReturnType<NonNullable<WorkspaceStore["writeFileStream"]>>>
     }
     const view = createWorkspaceSourceView({

@@ -352,7 +352,6 @@ describe("installViteHubPageTools on Nitro 3", () => {
 
   it("removes validators from the Node.js request of srvx and passes that same request on", async () => {
     const headers = { host: "site.test", accept: "text/html", "if-none-match": '"page"', "if-modified-since": "Mon, 02 Nov 2026 12:00:00 GMT" }
-    // SAFETY: srvx reads only these fields of a Node.js request that has no body.
     const request = new NodeRequest({ req: { method: "GET", url: "/guide/", headers, rawHeaders: Object.entries(headers).flat() } as unknown as IncomingMessage })
     const app = conditionalApp()
     const page = await app.fetch(request)

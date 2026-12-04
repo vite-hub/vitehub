@@ -283,7 +283,6 @@ describe("workflow config", () => {
   })
 
   it("rejects the former provider key instead of picking the host driver", () => {
-    // SAFETY: An app config without types still passes the former key.
     expect(() => normalizeWorkflowOptions({ provider: "openworkflow" } as never, { hosting: "vercel" })).toThrow(expect.objectContaining({
       code: "WORKFLOW_RENAMED_PROVIDER_KEY",
       fix: expect.stringContaining('`workflow: { driver: "openworkflow" }`'),

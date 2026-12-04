@@ -922,7 +922,6 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
         expect(error).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("another database") })
         await expect(tx.execute("select 1")).resolves.toBeDefined()
       })
-      // SAFETY: a JavaScript caller can pass the Database, which is not a transaction, in place of `tx`.
       const [driverError] = await dynamicQueue.send(queue, "no-transaction", { transaction: db as unknown as QueueTransaction })
       expect(driverError).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("not a Drizzle transaction") })
       await expect(dynamicQueue.send(queue, "outside", { delay: "1h" })).resolves.toMatchObject([undefined, { status: "queued" }])

@@ -26,7 +26,9 @@
   ],
   "invariants": {
     "packages/agent/src/agent-layers.ts": 4,
-    "packages/agent/src/channels.ts": 3,
+    "packages/agent/src/channels/forge-channels.ts": 1,
+    "packages/agent/src/channels/github-triggers.ts": 1,
+    "packages/agent/src/channels/gmail.ts": 1,
     "packages/agent/src/internal/agent-run.ts": 1,
     "packages/agent/src/internal/agent-structured-output.ts": 1,
     "packages/agent/src/internal/channel-item-reservation.ts": 1,

@@ -87,7 +87,7 @@ try {
   await connections
   // Vite adds a `modulepreload` link for each chunk of a dynamic import before it imports the chunk.
   const preloads = [...page.mainFrame.document.querySelectorAll("link[rel=modulepreload]")].map(link => link.href)
-  console.log(JSON.stringify({ preloads, sockets }))
+  console.log(JSON.stringify({ imports: overlay.dependencySpecifiers, preloads, sockets }))
 }
 finally {
   clearTimeout(timeout)

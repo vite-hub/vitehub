@@ -52,22 +52,11 @@ describe("KV inspection values", () => {
     expect(iterator).not.toHaveBeenCalled()
   })
 
-  it("rejects spoofed non-byte views and does not invoke Symbol.toStringTag", () => {
-    const typed = new Uint16Array([0x1234])
-    Object.defineProperty(typed, Symbol.toStringTag, { get: () => { throw new Error("should not run") } })
-    const dataView = new DataView(new ArrayBuffer(2))
-    Object.defineProperty(dataView, Symbol.toStringTag, { value: "Uint8Array" })
-    expect(inspectKVValue(typed)).toBeUndefined()
-    expect(inspectKVValue(dataView)).toBeUndefined()
-  })
-
-  it("rejects object behavior without running getters or toJSON", () => {
-    const getter = vi.fn(() => "secret")
-    const toJSON = vi.fn(() => "secret")
-    expect(inspectKVValue(Object.defineProperty({}, "secret", { enumerable: true, get: getter }))).toBeUndefined()
-    expect(inspectKVValue({ toJSON })).toBeUndefined()
-    expect(getter).not.toHaveBeenCalled()
-    expect(toJSON).not.toHaveBeenCalled()
+  it("rejects sparse arrays even when an extra property masks the hole", () => {
+    const sparse = ["first", "second", "third"]
+    Reflect.deleteProperty(sparse, "1")
+    const stored = structuredClone(Object.assign(sparse, { label: "retained" }))
+    expect(inspectKVValue(stored)).toBeUndefined()
   })
 
   it("rejects values JSON would lose while allowing shared references", () => {

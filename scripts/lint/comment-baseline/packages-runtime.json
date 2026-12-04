@@ -5,11 +5,5 @@
   "packages/runtime/src/internal/public-url.ts": 2,
   "packages/runtime/src/internal/shutdown.ts": 3,
   "packages/runtime/src/request-context.ts": 1,
-  "packages/runtime/src/response.ts": 1,
-  "packages/runtime/test/diagnostic-errors.test.ts": 3,
-  "packages/runtime/test/drain.test.ts": 1,
-  "packages/runtime/test/process-reconciler.test.ts": 1,
-  "packages/runtime/test/runtime-type.test.ts": 1,
-  "packages/runtime/test/runtime.test.ts": 36,
-  "packages/runtime/test/tree-shaking.test.ts": 2
+  "packages/runtime/src/response.ts": 1
 }

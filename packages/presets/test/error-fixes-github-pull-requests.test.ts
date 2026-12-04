@@ -49,7 +49,6 @@ function operations(options: { mentionAllowlist?: string[], restrictCommentMenti
 
 it("gives each GitHub pull request operation code a fix and its own docs page", () => {
   for (const code of codes) {
-    // SAFETY: Each code reads only the params that its `why` names; the loop checks the static fields.
     const error = (presetsErrorDiagnostics[code] as (params: { message: string }) => Error & { fix?: string, docs?: string })({ message: "m" })
     expect(error.fix, code).toMatch(/\S/)
     expect(error.docs, code).toBe(`https://vitehub.dev/docs/presets/diagnostics/${code.toLowerCase()}`)

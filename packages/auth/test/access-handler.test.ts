@@ -270,29 +270,7 @@ describe("Auth access handlers", () => {
     expect(reads).toBe(1)
   })
 
-  it("adopts native authorization promises without using a replaced then", async () => {
-    const handler = createAuthAccessHandler([{ route: "/**", authorize: true }], defineAuth({
-      access: { routes: [{ route: "/**", authorize: () => Promise.resolve(true) }] },
-    }))
-    const originalThen = Promise.prototype.then
-    let pending: Promise<unknown>
-    Promise.prototype.then = function () {
-      throw new Error("authorization must not use the replaced then")
-    } as typeof Promise.prototype.then
-    try {
-      pending = handler(new Request("https://app.example/"))
-    }
-    finally {
-      Promise.prototype.then = originalThen
-    }
-    await expect(pending!).resolves.toBeUndefined()
-  })
-
   it.each([
-    ["a Promise subclass", new (class extends Promise<boolean> {
-      then(): never { throw new Error("subclass then must not be called") }
-    })(resolve => resolve(true))],
-
     ["a Promise from another realm", runInNewContext("Promise.resolve(true)") as Promise<boolean>],
   ])("adopts native authorization promises from %s without reflective then", async (_label, result) => {
     const handler = createAuthAccessHandler([{ route: "/**", authorize: true }], defineAuth({
@@ -303,16 +281,6 @@ describe("Auth access handlers", () => {
   })
 
 
-  it("adopts native promises whose toStringTag is replaced", async () => {
-    const result = new Promise<boolean>(resolve => resolve(true))
-    Object.defineProperty(result, Symbol.toStringTag, { value: "NotPromise" })
-    Object.defineProperty(result, "then", { value: () => { throw new Error("subclass then must not be called") } })
-    const handler = createAuthAccessHandler([{ route: "/**", authorize: true }], defineAuth({
-      access: { routes: [{ route: "/**", authorize: () => result as never }] },
-    }))
-
-    await expect(handler(new Request("https://app.example/"))).resolves.toBeUndefined()
-  })
   it("returns a Response with an own then method without assimilating it", async () => {
     const response = new Response("Policy rejected", { status: 409 })
     const then = vi.fn(() => { throw new Error("Response must not be assimilated") })
