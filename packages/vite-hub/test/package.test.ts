@@ -87,6 +87,7 @@ describe("Console Auth package exports", () => {
 const forwarderExportLine = /^export (?:type )?(?:\*|\{[^}]+\}) from "([^"]+)"$/;
 
 const consolidatedOwnerExports = new Set(["@vite-hub/docs/navigation"]);
+const peerForwarders = new Map([["./server", "nitro/h3"]]);
 
 const lowLevelOwnerExports = new Set([
   "@vite-hub/realtime/client/browser.js",
@@ -325,8 +326,8 @@ describe("framework package contract", () => {
     ]);
 
     for (const { subpath, targets } of manifestForwarders) {
-      const ownerSpecifier = ownerSpecifierForDistributionSubpath(subpath);
-      const ownerPackage = ownerSpecifier.split("/").slice(0, 2).join("/");
+      const ownerSpecifier = peerForwarders.get(subpath) ?? ownerSpecifierForDistributionSubpath(subpath);
+      const ownerPackage = ownerSpecifier.split("/").slice(0, ownerSpecifier.startsWith("@") ? 2 : 1).join("/");
       const ownTargets = [...new Set(targets)].filter(
         (target) => !(consolidatedOwnerExports.has(target) && target.startsWith(`${ownerSpecifier}/`)),
       );

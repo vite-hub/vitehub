@@ -1140,6 +1140,16 @@ import { blob } from 'vite-hub/blob'
 import { memoryRateLimitDriver } from 'vite-hub/rate-limit/drivers/memory'
 ```
 
+The rule also reports imports from `h3` and `nitro/h3`, type-only imports too, and names `vite-hub/server`. That path re-exports the H3 API of Nitro 3, so the app does not install `h3`. In Nuxt 5, a bare `h3` import also loads the Nitro 2 compatibility layer.
+
+```ts [server/api/notes/[id].get.ts] fragment
+// Invalid
+import { defineHandler, HTTPError } from 'h3'
+
+// Valid
+import { defineHandler, HTTPError } from 'vite-hub/server'
+```
+
 The fix names the `vite-hub/*` path. The rule reads the dependencies in the project `package.json`. It does not report:
 
 - an owner path that `vite-hub` does not export, such as `@vite-hub/blob/vite` or `@vite-hub/database/connect`
