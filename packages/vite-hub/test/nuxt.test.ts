@@ -182,6 +182,7 @@ function createNuxt(dev = false, plugins: PluginOption[] = []) {
   const doctorExtensionHooks: Array<(entries: string[]) => void> = []
   const iconHooks: Array<(icons: Set<string>) => void> = []
   const modulesDoneHooks: Array<() => void> = []
+  const readyHooks: Array<() => void> = []
   const buildBeforeHooks: Array<() => void> = []
   const importsContextHooks: Array<(context: NuxtVueImportContext) => Promise<void>> = []
   type TypeReference = { path: string } | { types: string }
@@ -202,7 +203,7 @@ function createNuxt(dev = false, plugins: PluginOption[] = []) {
   }
   const nuxt = {
     callHook: vi.fn(async (_name: "restart") => {}),
-    hook(name: "pages:routerOptions" | "nitro:init" | "components:extend" | "app:templatesGenerated" | "build:before" | "builder:watch" | "close" | "doctor:extendExtensions" | "icon:clientBundleIcons" | "listen" | "modules:done" | "nitro:build:before" | "imports:context" | "nitro:config" | "prepare:types" | "vite:serverCreated", callback: (typeof routerOptionsHooks)[number] | (typeof importsContextHooks)[number] | (typeof prepareTypesHooks)[number] | (typeof nitroInitHooks)[number] | (() => void) | (() => Promise<void>) | ((config: Record<string, unknown>) => Promise<void>) | ((entries: string[]) => void) | ((server: unknown, listener: { url: string }) => void) | ((icons: Set<string>) => void)) {
+    hook(name: "pages:routerOptions" | "nitro:init" | "components:extend" | "app:templatesGenerated" | "build:before" | "builder:watch" | "close" | "doctor:extendExtensions" | "icon:clientBundleIcons" | "listen" | "modules:done" | "nitro:build:before" | "imports:context" | "nitro:config" | "prepare:types" | "ready" | "vite:serverCreated", callback: (typeof routerOptionsHooks)[number] | (typeof importsContextHooks)[number] | (typeof prepareTypesHooks)[number] | (typeof nitroInitHooks)[number] | (() => void) | (() => Promise<void>) | ((config: Record<string, unknown>) => Promise<void>) | ((entries: string[]) => void) | ((server: unknown, listener: { url: string }) => void) | ((icons: Set<string>) => void)) {
       if (name === "pages:routerOptions") routerOptionsHooks.push(callback as (typeof routerOptionsHooks)[number])
       else if (name === "nitro:init") nitroInitHooks.push(callback as (typeof nitroInitHooks)[number])
       else if (name === "icon:clientBundleIcons") iconHooks.push(callback as (icons: Set<string>) => void)
@@ -218,6 +219,7 @@ function createNuxt(dev = false, plugins: PluginOption[] = []) {
       else if (name === "vite:serverCreated") viteServerCreatedHooks.push(callback as (typeof viteServerCreatedHooks)[number])
       else if (name === "close") closeHooks.push(callback as () => Promise<void>)
       else if (name === "prepare:types") prepareTypesHooks.push(callback as (typeof prepareTypesHooks)[number])
+      else if (name === "ready") readyHooks.push(callback as () => void)
       else if (name === "imports:context") importsContextHooks.push(callback as (typeof importsContextHooks)[number])
     },
     options: {
@@ -291,7 +293,9 @@ function createNuxt(dev = false, plugins: PluginOption[] = []) {
       for (const hook of doctorExtensionHooks) hook(entries)
       return entries
     },
-    runPrepareTypesHook() {
+    runPrepareTypesHook(nitroHook?: (context: PrepareTypesContext) => void) {
+      if (nitroHook) prepareTypesHooks.push(nitroHook)
+      for (const hook of readyHooks.splice(0)) hook()
       const context: PrepareTypesContext = { references: [], sharedReferences: [], serverReferences: [], tsConfig: {}, sharedTsConfig: {} }
       for (const hook of prepareTypesHooks) hook(context)
       return context
@@ -4387,6 +4391,8 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     )
   })
 
+  const serverImportTypes = { path: expect.stringMatching(/\.nuxt\/types\/server-imports\.d\.ts$/) }
+
   it("adds scoped Workers types to the app and full Workers types to Nitro", async () => {
     const { nuxt, runPrepareTypesHook } = createNuxt()
 
@@ -4398,7 +4404,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const appConfig = { compilerOptions: { paths: { "cloudflare:workers": [appTypes] } } }
     expect(runPrepareTypesHook()).toEqual({
       references: [{ path: appTypes }],
-      sharedReferences: [{ path: appTypes }],
+      sharedReferences: [{ path: appTypes }, serverImportTypes],
       serverReferences: [{ path: expect.stringMatching(/cloudflare-types\.d\.ts$/) }],
       tsConfig: appConfig,
       sharedTsConfig: appConfig,
@@ -4417,19 +4423,53 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       await viteHubNuxtModule({ host: "cloudflare" }, nuxt)
 
       const workers = { path: expect.stringMatching(/cloudflare-workers\.d\.ts$/) }
-      expect(runPrepareTypesHook()).toEqual({ references: [workers], sharedReferences: [workers], serverReferences: [workers], tsConfig: {}, sharedTsConfig: {} })
+      expect(runPrepareTypesHook()).toEqual({ references: [workers], sharedReferences: [workers, serverImportTypes], serverReferences: [workers], tsConfig: {}, sharedTsConfig: {} })
     }
     finally {
       vi.mocked(isPackageInstalled).mockImplementation(installed)
     }
   })
 
-  it("adds no Workers types on another host", async () => {
+  it("adds no Workers types on another host, and gives the shared project the Nitro auto-import declarations", async () => {
     const { nuxt, runPrepareTypesHook } = createNuxt()
 
     await viteHubNuxtModule({ host: "node" }, nuxt)
 
-    expect(runPrepareTypesHook()).toEqual({ references: [], sharedReferences: [], serverReferences: [], tsConfig: {}, sharedTsConfig: {} })
+    expect(runPrepareTypesHook()).toEqual({ references: [], sharedReferences: [serverImportTypes], serverReferences: [], tsConfig: {}, sharedTsConfig: {} })
+  })
+
+  it("loads shared Nitro declarations from the custom types directory", async () => {
+    const { nuxt, runPrepareTypesHook } = createNuxt()
+    const typesDir = resolve(nuxt.options.rootDir, ".nuxt-types")
+    Object.assign(nuxt.options, { typesDir })
+
+    await viteHubNuxtModule({ host: "node" }, nuxt)
+
+    expect(runPrepareTypesHook().sharedReferences).toEqual([{ path: resolve(typesDir, "types/server-imports.d.ts") }])
+  })
+
+  it("copies Nitro auto-import aliases after Nitro prepares types and keeps shared overrides", async () => {
+    const { nuxt, runPrepareTypesHook } = createNuxt()
+    const source = "#internal/server-imports/module-helpers"
+    const overridden = "#internal/server-imports/overridden-helpers"
+    const paths = {
+      [source]: ["../external/node_modules/module-helpers/index.d.ts"],
+      [overridden]: ["../external/node_modules/overridden-helpers/index.d.ts"],
+      "#imports/server": ["./types/server-imports"],
+      "#app": ["../app"],
+    }
+
+    await viteHubNuxtModule({ host: "node" }, nuxt)
+
+    const { sharedTsConfig } = runPrepareTypesHook(({ tsConfig, sharedTsConfig }) => {
+      tsConfig.compilerOptions = { paths }
+      sharedTsConfig.compilerOptions = { paths: { [overridden]: ["../shared/overridden"] } }
+    })
+    expect(sharedTsConfig.compilerOptions?.paths).toEqual({
+      [source]: paths[source],
+      [overridden]: ["../shared/overridden"],
+      "#imports/server": paths["#imports/server"],
+    })
   })
 
   it.each([
