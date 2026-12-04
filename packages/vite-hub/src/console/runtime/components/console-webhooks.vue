@@ -44,6 +44,8 @@ import ConsoleSelect from "./console-select.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleDialog from "./console-dialog.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleTabs from "./console-tabs.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
 const props = defineProps<{
   definitionsBase: string;
@@ -256,7 +258,7 @@ onBeforeUnmount(() => {
 
 <template>
   <ConsoleSearch :agents-base="`${apiBase}/agents`" :definitions-base="definitionsBase" :kv-base="`${apiBase}/kv`" :search-base="`${apiBase}/search`" :sections-base="sectionsBase" />
-  <UDashboardPanel :id="`console-${details.id}`">
+  <ConsoleDashboardPanel :id="`console-${details.id}`">
     <template #header>
       <ConsolePageHeader :title="details.label" :toggle="false">
         <template #right>
@@ -397,7 +399,7 @@ onBeforeUnmount(() => {
                   <ConsoleSelect :model-value="ownerFilter ?? 'all'" :items="ownerItems" aria-label="Owner" class="min-w-32" @update:model-value="chooseOwner" />
                   <ConsoleSelect :model-value="webhookFilter ?? 'all'" :items="endpointItems" aria-label="Endpoint" class="min-w-36" @update:model-value="chooseEndpoint" />
                 </template>
-                <UTabs :model-value="filter" :items="filterItems" :content="false" size="xs" class="w-max" aria-label="Delivery state" @update:model-value="chooseFilter" />
+                <ConsoleTabs :model-value="filter" :items="filterItems" size="xs" class="w-max" aria-label="Delivery state" @update:model-value="chooseFilter" />
               </div>
             </template>
             <ConsoleState v-if="deliveriesError" compact :error="deliveriesError" title="Couldn't load the deliveries" :retry="loadLog" />
@@ -435,7 +437,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </template>
-  </UDashboardPanel>
+  </ConsoleDashboardPanel>
 
   <ConsoleConfirm
     v-model:open="cancelOpen"

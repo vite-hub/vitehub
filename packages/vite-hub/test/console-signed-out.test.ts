@@ -19,6 +19,9 @@ vi.mock("../src/console/runtime/client/request", async importOriginal => ({
 vi.mock("../src/console/runtime/components/console-frame.vue", () => ({
   default: defineComponent({ setup: (_props, { slots }) => () => h("div", slots.default?.()) }),
 }))
+vi.mock("../src/console/runtime/components/console-dashboard-navbar.vue", () => ({
+  default: defineComponent({ props: { title: String }, setup: props => () => h("h1", props.title) }),
+}))
 vi.mock("../src/console/runtime/components/console-search.vue", () => ({ default: defineComponent({ render: () => null }) }))
 vi.mock("../src/console/runtime/components/console-menu.vue", async () => {
   const { defineComponent, h } = await import("vue")
@@ -39,12 +42,7 @@ import ConsoleHome from "../src/console/runtime/components/console-home.vue"
 import ConsoleRail from "../src/console/runtime/components/console-rail.vue"
 import { buttonLabel } from "./console-button"
 
-const slot = defineComponent({ setup: (_props, { slots }) => () => h("div", slots.default?.()) })
 const stubs: Record<string, Component> = {
-  UDashboardNavbar: defineComponent({ props: { title: String }, setup: props => () => h("h1", props.title) }),
-  UDashboardPanel: defineComponent({ setup: (_props, { slots }) => () => h("div", [slots.header?.(), slots.body?.()]) }),
-  UIcon: defineComponent({ props: { name: String }, setup: props => () => h("span", { "data-icon": props.name }) }),
-  UTooltip: slot,
   RouterLink: defineComponent({
     props: { to: Object },
     setup: (props, { slots }) => () => h("a", { "data-route": props.to?.name }, slots.default?.()),
