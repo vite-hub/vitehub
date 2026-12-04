@@ -221,7 +221,7 @@ describe("Apply from Local only after the lease holder leaves", () => {
     const mounts = editorMounts.count
     const reads = client.get.mock.calls.length
     state.move("Saved by Ben")
-    // A presence answer names the new shared digest. SAFETY: happy-dom provides `document`; this tsconfig has no DOM library.
+    // A presence answer names the new shared digest.
     ;(globalThis as unknown as { document: EventTarget }).document.dispatchEvent(new Event("visibilitychange"))
     await flushPromises()
     expect(client.get.mock.calls.length).toBeGreaterThan(reads)

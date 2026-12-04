@@ -202,7 +202,6 @@ async function mountWebhooks(path = "/webhooks") {
   const instance = app.mount({})
   unmounts.push(() => app.unmount())
   await nextTick()
-  // SAFETY: tests read and write the setup state of the page they mount.
   return { router, state: (instance.$ as unknown as { setupState: WebhooksState }).setupState }
 }
 

@@ -64,7 +64,6 @@ async function mountPage<State>(component: Component, props: Record<string, unkn
   const instance = app.mount({})
   unmounts.push(() => app.unmount())
   await nextTick()
-  // SAFETY: tests read and write the setup state of the page they mount.
   const state = (instance.$ as unknown as { setupState: State }).setupState
   return { push, replace, router, state }
 }
@@ -274,7 +273,6 @@ describe("Rate limits", async () => {
     app.provide(ssrContextKey, {})
     const instance = app.mount({})
     unmounts.push(() => app.unmount())
-    // SAFETY: exercise the catalog action that the selection controls call.
     const catalog = (instance.$ as unknown as { setupState: { selectDefinition: (name: string) => void } }).setupState
     await vi.waitFor(() => expect(mocks.peek).toHaveBeenLastCalledWith("/rate-limit", "login", "alice", expect.anything()))
     const replace = vi.spyOn(router, "replace")

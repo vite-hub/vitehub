@@ -137,7 +137,6 @@ describe("collectScheduleContributions", () => {
     [{ definition: { module: "/abs/publish.ts" }, name: "content/publish", reason: "" }, "`reason` of Schedule \"content/publish\" must be a non-empty string"],
     ["content/publish", "expected { name, definition: { module, export? }, reason? }"],
   ])("rejects an invalid contribution %#", async (contribution, message) => {
-    // SAFETY: Each case passes invalid input that the collector must reject at runtime.
     const invalid = contribution as unknown as CollectedScheduleContribution
     await expect(collectScheduleContributions([contributor([invalid])], context)).rejects.toMatchObject({
       code: "SCHEDULE_B0007",

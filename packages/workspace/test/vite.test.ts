@@ -66,7 +66,6 @@ const tempDirs: string[] = []
 function idHook(hook: unknown): (id: string) => string | undefined {
   const handler: unknown = typeof hook === "function" ? hook : Reflect.get(Object(hook), "handler")
   if (typeof handler !== "function") throw new TypeError("Expected a Vite hook.")
-  // SAFETY: The Workspace resolveId and load hooks take an id and return a resolved id or module source.
   return handler as (id: string) => string | undefined
 }
 
@@ -89,7 +88,6 @@ function testFunction<T extends (...args: never[]) => unknown>(value: unknown, c
   if (!value) throw new TypeError("Expected a Vite hook.")
   void contract
   const handler = Reflect.has(Object(value), "handler") ? Reflect.get(Object(value), "handler") : value
-  // SAFETY: Each test supplies the exact argument subset read by the concrete hook it selects.
   return handler as T
 }
 
@@ -99,7 +97,6 @@ function mergedConfigHook(hook: Plugin["config"]) {
   const handler = typeof hook === "function" ? hook : hook?.handler
   if (!handler) throw new TypeError("Expected the Workspace Vite config hook.")
   return async (config: UserConfig, env: ConfigEnv) => {
-    // SAFETY: The Workspace config hook does not read the plugin context.
     const result = await handler.call({} as never, config, env)
     return result ? mergeConfig(config, result) : config
   }
@@ -2425,9 +2422,7 @@ describe("hubWorkspace", () => {
     })
     const config = { command: "build" as const, root }
 
-    // SAFETY: hubWorkspace always defines configResolved as an async object hook accepting Vite's resolved config.
     await (first.configResolved as (resolvedConfig: typeof config) => Promise<void>)({ ...config })
-    // SAFETY: hubWorkspace always defines configResolved as an async object hook accepting Vite's resolved config.
     await (second.configResolved as (resolvedConfig: typeof config) => Promise<void>)({ ...config })
     await prepareWorkspaceProviderOutput(first)
     await prepareWorkspaceProviderOutput(second)

@@ -23,7 +23,6 @@ async function call(name: string, input: unknown, access: OperationAccess = { mo
 function scheduleListFormatter(): (output: unknown) => string {
   const cli = scheduleOperations.find(operation => operation.name === "schedule.list")?.cli
   if (!cli || !cli.format) throw new Error("Missing CLI formatter for schedule.list")
-  // SAFETY: The tests pass the output of schedule.list or a fixture of that shape.
   return cli.format as (output: unknown) => string
 }
 

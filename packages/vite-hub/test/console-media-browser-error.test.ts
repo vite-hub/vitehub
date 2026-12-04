@@ -38,7 +38,6 @@ it.each([
   for (const name of ["UCheckbox", "UDropdownMenu", "UIcon", "UInput", "UModal", "UPopover", "USelect", "USkeleton", "UTooltip"]) app.component(name, slot)
   app.component("UTabs", tabs)
   app.component("UEmpty", empty)
-  // SAFETY: This test runs in happy-dom, whose window is the global scope.
   const { document } = globalThis as unknown as Pick<Window, "document">
   const container = document.createElement("div")
   document.body.append(container)

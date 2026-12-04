@@ -38,7 +38,6 @@ async function createProject() {
 }
 
 function hooks(plugin: ReturnType<typeof hubDatabase>) {
-  // SAFETY: The tests call the Database plugin's Vite hooks with the fields those hooks use.
   return {
     configResolved: plugin.configResolved as (config: unknown) => Promise<void>,
     hotUpdate: plugin.handleHotUpdate as (context: unknown) => Promise<void>,

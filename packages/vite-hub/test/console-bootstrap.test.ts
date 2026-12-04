@@ -197,7 +197,6 @@ it.each([false, true])("clears a deleted route before list changes when refresh 
   }, { flush: "sync" });
   const source = consolePage.slice(consolePage.indexOf("async function removeDeletedInvocation("), consolePage.indexOf("async function startNewChat("))
     .replace("(id: string): Promise<void>", "(id)");
-  // SAFETY: The function is read from the component and receives its declared dependencies.
   const remove = new Function("list", "selectedAgentName", "route", "routeInvocation", "deletedInvocations", "selectedInvocationId", "closeDetails", "router", "resolveConsoleRouteName", "encodeAgentRouteParam", "keptSessionQuery", `${source}; return removeDeletedInvocation;`)(
     list, selectedAgentName, route, routeInvocation, deletedInvocations, selectedInvocationId, closeDetails, router, (_name: unknown, target: string) => target, (name: string) => name, () => ({ capability: "papercuts" }),
   ) as (id: string) => Promise<void>;

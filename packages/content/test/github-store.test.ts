@@ -671,7 +671,6 @@ describe("Content on the GitHub store", () => {
 
     it("checks Content validation before a direct history merge publishes a draft", async () => {
       const { posts, workspace } = await setup({ publish: "pr" })
-      // SAFETY: Deliberately invalid runtime fields must stay draft-only even when a caller merges refs directly.
       await posts.save("b", { data: { title: 123 as never }, body: "" })
       const main = fake.head("main")
       await expect(useWorkspace(workspace, { mode: "write" }).history.merge!({ from: "draft", into: "published" })).rejects.toThrow()

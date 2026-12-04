@@ -443,7 +443,6 @@ export function presence(client: TestClient): Map<number, Record<string, unknown
   awareness.setLocalState(null)
   try {
     for (const update of client.awareness) awarenessProtocol.applyAwarenessUpdate(awareness, update, "test")
-    // SAFETY: test clients only send plain object states.
     return new Map(awareness.getStates() as Map<number, Record<string, unknown>>)
   }
   finally {
