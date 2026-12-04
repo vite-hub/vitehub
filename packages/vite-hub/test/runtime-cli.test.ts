@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -118,3 +118,31 @@ it("runs kv commands against the running app without loading the project", async
   expect(JSON.parse(stdout)).toEqual({ exists: true, key: "greeting", store: "default" })
   expect(bodies).toEqual([{ input: { key: "greeting" }, operation: "kv.has" }])
 })
+
+it("runs agent eval in a directory without a Vite or Nuxt config", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-agent-eval-cli-"))
+  cleanup.push(() => rm(root, { force: true, recursive: true }))
+  await mkdir(join(root, "node_modules"))
+  await symlink(fileURLToPath(new URL("..", import.meta.url)), join(root, "node_modules", "vite-hub"), "dir")
+  await writeFile(join(root, "hello.eval.ts"), [
+    `import { defineAgent } from "vite-hub/agent"`,
+    `import { defineEval, textContains } from "vite-hub/agent/eval"`,
+    ``,
+    `export default defineEval({`,
+    `  agent: defineAgent({ driver: { run: () => "hello from a bare folder" } }),`,
+    `  scenarios: [{ name: "greets", input: { prompt: "Say hello" }, scorers: [textContains("bare folder")] }],`,
+    `})`,
+    ``,
+  ].join("\n"))
+
+  await execFileAsync(process.execPath, [bin, "agent", "eval", "hello.eval.ts", "--output", "result.json", "--no-cache"], {
+    cwd: root,
+    env: { ...process.env, NO_COLOR: "1" },
+    timeout: 60_000,
+  })
+
+  const result = JSON.parse(await readFile(join(root, "result.json"), "utf8"))
+  expect(result.suites).toHaveLength(1)
+  expect(result.suites[0]).toMatchObject({ averageScore: 1, name: "hello", status: "success" })
+  expect(result.suites[0].evals[0].output.text).toBe("hello from a bare folder")
+}, 90_000)

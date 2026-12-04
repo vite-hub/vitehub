@@ -157,9 +157,8 @@ jobs:
           args: -color
 
   # Doctor reports unsound type evidence on the lines that a pull request
-  # changes. doctor.config.json selects the rules. The agent format gives each
-  # finding its fix and docs link. A push has no pull request base, so it skips
-  # this job.
+  # changes, then runs the separate strict scan against doctor-baseline.json.
+  # A push has no pull request base, so it skips this job.
   doctor:
     name: doctor
     if: ${{ github.event_name == 'pull_request' }}
@@ -177,6 +176,8 @@ jobs:
         env:
           VITE_DOCTOR_SINCE: ${{ github.event.pull_request.base.sha }}
         run: vp run doctor:typescript --format agent
+      - name: Check strict findings against the baseline
+        run: vp run doctor:strict --format agent
 
   # Split from checks, which took 9 minutes because typecheck, contracts and
   # examples each ran a full build in sequence.

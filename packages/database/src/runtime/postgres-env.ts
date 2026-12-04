@@ -29,7 +29,8 @@ export function readPostgresEnvKey(env: NodeJS.ProcessEnv | undefined = globalTh
 
 /**
  * Reports whether a Postgres Database runs on PGlite in development and in `vitehub database migrate`: it sets
- * `driver: "pglite"`, or it sets no `driver` and has no URL and no PG* variables.
+ * `driver: "pglite"`, or it sets no `driver` and has no URL and no PG* variables. Any other `driver`, such as
+ * `postgres-js`, turns the fallback off.
  */
 export function runsOnPglite(driver: string | undefined, url: string | undefined, env?: NodeJS.ProcessEnv) {
   return driver === "pglite" || (driver === undefined && !url?.trim() && !readPostgresEnvKey(env))

@@ -19,7 +19,7 @@ import { isRecord } from "@vite-hub/internal/object"
 
 import { resolveConfigValue } from "./config-value.ts"
 import { databaseErrorDiagnostics } from "./error-diagnostics.ts"
-import { resolveLocalSqlitePath } from "./runtime/local-path.ts"
+import { localPgliteDir, resolveLocalSqlitePath } from "./runtime/local-path.ts"
 import { runsOnPglite } from "./runtime/postgres-env.ts"
 import { readOldMigrationsLayout } from "./internal/migrations-layout.ts"
 import { addStatementBreakpoints, isNoTransactionMigration, migrationParts, splitSqlStatements } from "./internal/migration-sql.ts"
@@ -624,6 +624,11 @@ async function runDrizzleKit(
     if (config && !await checkMigrationFiles(config, runs.flatMap(run => run.database ?? []), context, getAlias?.(), reset ? "reset" : "migrate")) return 1
     const postgresDatabases = runs.flatMap(({ database }) => database?.dialect === "postgresql" ? [database] : [])
     const hasPglite = postgresDatabases.some(database => runsOnPglite(database.driver, resolveConfigValue(database.connection?.url, env), env))
+    for (const database of postgresDatabases) {
+      if (database.driver === undefined && runsOnPglite(database.driver, resolveConfigValue(database.connection?.url, env), env)) {
+        context.stdout.write(`[vitehub] Database "${database.name}": no connection found, so this migrates the local PGlite database at ${localPgliteDir(database.name)}. Set driver: 'postgres-js' to require a connection.\n`)
+      }
+    }
     if (hasPglite && args.some(arg => arg === "--config" || arg.startsWith("--config="))) {
       context.stderr.write("[vitehub] `vitehub database migrate` does not support --config for PGlite. Set the migration options in the Database Definition, or run `drizzle-kit migrate --config <file>` directly.\n")
       return 1
