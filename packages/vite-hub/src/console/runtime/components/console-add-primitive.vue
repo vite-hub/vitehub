@@ -11,7 +11,9 @@ import { useConsoleToast } from "../client/toast";
 import { consolePrimitives } from "../sections";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 import ConsoleSectionIcon from "./console-section-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
 
 const props = defineProps<{
   appName: string;
@@ -46,7 +48,7 @@ function copyFailed(): void {
 </script>
 
 <template>
-  <UModal
+  <ConsoleDialog
     v-model:open="consoleAddPrimitiveOpen"
     :title="title"
     :description="chosen ? chosen.pitch : 'Pick one. The Console gives you a prompt for your coding agent.'"
@@ -89,7 +91,7 @@ function copyFailed(): void {
 
       <div v-else class="grid">
         <div class="px-4 pb-1 pt-4 sm:px-6">
-          <UInput
+          <ConsoleInput
             v-model="query"
             icon="i-lucide-search"
             placeholder="Filter"
@@ -135,7 +137,7 @@ function copyFailed(): void {
         <a data-slot="button" data-variant="outline" data-size="sm" :href="chosen.docs" target="_blank" rel="noreferrer"><span data-slot="label">Docs</span><Icon name="i-lucide-arrow-up-right" data-slot="trailingIcon" /></a>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>
 
 <style>

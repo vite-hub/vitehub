@@ -1,0 +1,49 @@
+@layer components {
+  [data-slot="switch"] {
+    transition: background-color 150ms ease-out, border-color 150ms ease-out;
+  }
+
+  [data-slot="switch"]:focus-visible {
+    outline: 2px solid var(--vh-ring);
+    outline-offset: 2px;
+  }
+
+  [data-slot="switch-thumb"] {
+    transition: margin 150ms ease-out;
+  }
+
+  [data-slot="switch"][data-size="sm"] {
+    height: 1rem;
+    width: 1.75rem;
+  }
+
+  [data-slot="switch"][data-size="sm"] > [data-slot="switch-thumb"] {
+    height: 0.625rem;
+    width: 0.625rem;
+  }
+
+  [data-slot="switch"][data-size="xs"] {
+    height: 0.875rem;
+    width: 1.5rem;
+  }
+
+  [data-slot="switch"][data-size="xs"] > [data-slot="switch-thumb"] {
+    height: 0.5rem;
+    width: 0.5rem;
+  }
+
+  [data-slot="switch-label"] {
+    color: var(--vh-text);
+    cursor: pointer;
+  }
+
+  [data-slot="switch-label"][data-disabled] {
+    cursor: not-allowed;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :is([data-slot="switch"], [data-slot="switch-thumb"]) {
+      transition: none;
+    }
+  }
+}

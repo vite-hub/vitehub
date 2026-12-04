@@ -22,6 +22,8 @@ import { consoleQueryText } from "../client/route-query";
 import { useConsoleToast } from "../client/toast";
 import Icon from "./console-icon.vue";
 import ConsoleState from "./console-state.vue";
+import ConsoleDialog from "./console-dialog.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{
   id?: string;
@@ -102,10 +104,10 @@ function focusLoadedThread(): void {
     pendingFocus = false;
   });
 }
-function focusThread(event: Event): void {
-  event.preventDefault();
+function focusThread(): HTMLElement | null | undefined {
   pendingFocus = true;
   focusLoadedThread();
+  return root.value?.querySelector<HTMLElement>("[data-slot='comment-thread']") ?? root.value?.closest<HTMLElement>("[role='dialog']");
 }
 watch(thread, focusLoadedThread, { flush: "post" });
 
@@ -233,7 +235,7 @@ async function reopen(): Promise<void> {
 </script>
 
 <template>
-  <USlideover v-model:open="open" :title="title" :description="where" :content="{ onOpenAutoFocus: focusThread }" :ui="{ content: 'max-w-lg' }">
+  <ConsoleDialog v-model:open="open" sheet :title="title" :description="where" :initial-focus="focusThread">
     <template #content>
       <div ref="root" class="console-comment-thread flex h-full min-h-0 flex-col">
         <div v-if="error || !thread" class="flex items-center justify-between gap-2 border-b border-default py-1.5 ps-3 pe-2">
@@ -259,9 +261,9 @@ async function reopen(): Promise<void> {
           @close="close"
         >
           <template #actions>
-            <UTooltip v-if="link" :text="view.link?.label ?? 'Open page'">
+            <ConsoleTooltip v-if="link" :text="view.link?.label ?? 'Open page'">
               <a data-slot="button" :aria-label="view.link?.label ?? 'Open page'" data-variant="ghost" data-size="xs" data-square :href="link" target="_blank" rel="noreferrer"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /></a>
-            </UTooltip>
+            </ConsoleTooltip>
           </template>
           <template #anchor="{ thread: current }">
             <p class="mx-3 mt-3 text-xs text-muted">
@@ -279,7 +281,7 @@ async function reopen(): Promise<void> {
         </p>
       </div>
     </template>
-  </USlideover>
+  </ConsoleDialog>
 </template>
 
 <style scoped>

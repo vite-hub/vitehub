@@ -31,8 +31,8 @@ async function mountEditor() {
     props: { active: true, collection: "posts", modelValue: "Original\n" },
     global: {
       stubs: {
-        UButton: true, UDropdownMenu: true, UEditorDragHandle: true, UEditorSuggestionMenu: true,
-        UEditorToolbar: true, UIcon: true, UInput: true, UPopover: true,
+        UButton: true, ConsoleMenu: true, UEditorDragHandle: true, UEditorSuggestionMenu: true,
+        UEditorToolbar: true, UIcon: true,
       },
     },
   })
@@ -150,6 +150,7 @@ describe("Rich edit commits", () => {
 })
 
 describe("Block menu", () => {
+  // Nuxt UI's handle and the Console menu, reduced to what the editor uses: the handle's slot, and the menu's items and `update:open`.
   const selected = vi.fn()
   const DragHandle = defineComponent({
     setup(_, { slots }) {
@@ -170,8 +171,8 @@ describe("Block menu", () => {
       props: { active: true, collection: "posts", modelValue: "Original\n" },
       global: {
         stubs: {
-          UButton: true, UDropdownMenu: DropdownMenu, UEditorDragHandle: DragHandle, UEditorSuggestionMenu: true,
-          UEditorToolbar: true, UIcon: true, UInput: true, UPopover: true,
+          UButton: true, ConsoleMenu: DropdownMenu, UEditorDragHandle: DragHandle, UEditorSuggestionMenu: true,
+          UEditorToolbar: true, UIcon: true,
         },
       },
     })
@@ -180,6 +181,7 @@ describe("Block menu", () => {
       const editor = wrapper.getComponent(EditorContent).props("editor")
       await vi.waitFor(() => expect(editor?.isEditable).toBe(true))
       const menu = await vi.waitFor(() => wrapper.getComponent(DropdownMenu))
+      // A keyboard opens the menu on keydown, and no click follows.
       menu.vm.$emit("update:open", true)
       await flushPromises()
       expect(selected).toHaveBeenCalledOnce()
@@ -202,8 +204,8 @@ describe("Section links", () => {
       props: { active: true, collection: "posts", modelValue: "# Intro\n\nBody\n" },
       global: {
         stubs: {
-          UButton: true, UDropdownMenu: true, UEditorDragHandle: true, UEditorSuggestionMenu: true,
-          UEditorToolbar: true, UIcon: true, UInput: true, UPopover: true,
+          UButton: true, ConsoleMenu: true, UEditorDragHandle: true, UEditorSuggestionMenu: true,
+          UEditorToolbar: true, UIcon: true,
         },
       },
     })

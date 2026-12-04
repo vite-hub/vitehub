@@ -21,6 +21,7 @@ function useNow() {
 import { computed, watch } from "vue";
 
 import { exactTimestamps, recentTimestamp } from "../client/format";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{
   prefix?: string;
@@ -54,7 +55,7 @@ onBeforeUnmount(stopFast);
 </script>
 
 <template>
-  <UTooltip :delay-duration="150" :content="{ side: 'bottom' }" :ui="{ content: 'h-auto' }">
+  <ConsoleTooltip :delay="150">
     <time :datetime="value" class="tabular-nums">{{ prefix ? `${prefix} ${label}` : label }}</time>
     <template #content>
       <span v-if="exact" class="grid gap-0.5 py-1 text-xs tabular-nums">
@@ -62,5 +63,5 @@ onBeforeUnmount(stopFast);
         <span class="text-muted">{{ exact.local }}</span>
       </span>
     </template>
-  </UTooltip>
+  </ConsoleTooltip>
 </template>
