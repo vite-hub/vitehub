@@ -5855,6 +5855,16 @@
     },
     {
       "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "packages/mcp/src/eval/mcp-ok.ts",
+      "fingerprint": "4ad78fc07198974dece8a25875dfcf61387772c9e5d69c708346b0935920e0d1"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "packages/mcp/src/eval/mcp-ok.ts",
+      "fingerprint": "f404c842d94d26a15fb1fada47bdf6f0442dcdeff273fc1293e10dc19b1d97ae"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
       "file": "packages/presets/src/babysitter/inbox/snapshot-prompt.ts",
       "fingerprint": "7e813d20fb614033be108d002cec84ce1514ffdedff21e746a4df2f703011e24"
     },
