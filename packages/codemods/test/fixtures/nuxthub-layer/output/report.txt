@@ -1,0 +1,8 @@
+nuxthub: this folder is a Nuxt layer: @nuxthub/core is only a peer dependency and nuxt.config.ts has no hub key. Nothing changed.
+Dry run: no files were written.
+
+Files to change (0):
+  none
+
+Manual follow-ups (1):
+  1. Run the codemod in the app that extends this layer. The app sets hub, so its report lists the schema and the NuxtHub imports of this layer.

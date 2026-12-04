@@ -31,6 +31,7 @@ describe.each([
   ["nuxthub-starter", "nuxt-hub/starter: database, KV, Blob, and cache with a Wrangler config"],
   ["nuxthub-chat", "nuxt-ui-templates/chat: database relations, hub:db:schema type imports, and Blob"],
   ["nuxthub-atinotes", "atinux/atinotes: KV on Cloudflare and a legacy hubBlob() call"],
+  ["nuxthub-layer", "a Nuxt layer with @nuxthub/core as a peer dependency and no hub key: no edits"],
 ])("nuxthub with %s", (name, label) => {
   it(`migrates ${label}`, async () => {
     const input = join(fixtures, name, "input")
@@ -69,6 +70,19 @@ describe("nuxthub", () => {
     })
     const { result } = await runCodemod("nuxthub", { cwd, dryRun: true })
     expect(result.edits.find(edit => edit.path === "server/api/rows.ts")?.after).toContain("vite-hub/kv")
+  })
+
+  it.each([
+    ["a dependency and no hub key", { dependencies: { "@nuxthub/core": "^0.10.0" } }, ""],
+    ["a peer dependency and a dependency", { dependencies: { "@nuxthub/core": "^0.10.0" }, peerDependencies: { "@nuxthub/core": "^0.10.0" } }, ""],
+    ["a peer dependency and a hub key", { peerDependencies: { "@nuxthub/core": "^0.10.0" } }, ", hub: { kv: true }"],
+  ])("migrates an app with %s", async (_, manifest, hub) => {
+    const cwd = await app("not-a-layer", {
+      "nuxt.config.ts": `export default defineNuxtConfig({ modules: ['@nuxthub/core']${hub} })\n`,
+      "package.json": JSON.stringify(manifest),
+    })
+    const { result } = await runCodemod("nuxthub", { cwd, dryRun: true })
+    expect(result.edits.find(edit => edit.path === "nuxt.config.ts")?.after).toContain("vitehub")
   })
 
   it.each([undefined, "^0.45.4", "^1.0.0-rc.4", "^1.0.0-rc.5", "1.0.0-rc.5", "^1.0.0"])("selects a supported Drizzle version from %s", async (version) => {
