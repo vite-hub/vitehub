@@ -36,6 +36,7 @@ import ConsoleMenu from "./console-menu.vue";
 import ConsolePopover from "./console-popover.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleTabs from "./console-tabs.vue";
 
 const props = defineProps<{
   accept?: readonly string[];
@@ -507,11 +508,11 @@ defineExpose({
       <slot name="toolbar" />
       <!-- Icon tabs: the label stays in the accessible name only. -->
       <template #tabs-end>
-        <UTabs v-model="view" :items="viewItems" :content="false" aria-label="View">
+        <ConsoleTabs v-model="view" :items="viewItems" aria-label="View">
           <template #default="{ item }">
             <span class="sr-only">{{ item.label }}</span>
           </template>
-        </UTabs>
+        </ConsoleTabs>
       </template>
       <div class="ms-auto flex items-center gap-1.5">
         <!-- The Media page moves its actions into the page header, next to the title, like New on a collection. -->

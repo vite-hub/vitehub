@@ -291,7 +291,7 @@ const OBJECT = "\uFFFC";
 
 const choosable = (item: EditorSuggestionMenuItem) => item.type !== "label" && item.type !== "separator";
 
-function tiptapAdapter(editor: Editor): TextEditorAdapter {
+export function tiptapAdapter(editor: Editor): TextEditorAdapter {
   return {
     get element() {
       return editor.isDestroyed ? undefined : editor.view.dom;
@@ -299,8 +299,16 @@ function tiptapAdapter(editor: Editor): TextEditorAdapter {
     textBefore(length) {
       const { $head } = editor.state.selection;
       if (!$head.parent.isTextblock) return null;
-      const from = Math.max(0, $head.parentOffset - length);
-      const text = $head.parent.textBetween(from, $head.parentOffset, undefined, OBJECT);
+      const { parent, parentOffset } = $head;
+      let text = "";
+      for (let index = Math.min($head.index(), parent.childCount - 1); index >= 0 && text.length < length; index--) {
+        const child = parent.child(index);
+        const childStart = $head.posAtIndex(index) - $head.start();
+        const end = Math.min(child.nodeSize, parentOffset - childStart);
+        text = (child.isText ? child.text!.slice(0, end) : OBJECT.repeat(end)) + text;
+      }
+      const from = Math.max(0, parentOffset - length);
+      text = text.slice(-length);
       return from === 0 && text.length < length ? { offset: $head.start() - 1, text: `\n${text}` } : { offset: $head.start() + from, text };
     },
     selection() {

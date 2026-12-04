@@ -20,6 +20,9 @@ import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { SetupCatalogFeature, SetupClient, SetupFeatureState, SetupLevel, SetupMissing, SetupPlanDocument, SetupPlanRequest, SetupStatusDocument } from "../client/setup";
+import ConsoleBadge from "./console-badge.vue";
+import ConsoleAlert from "./console-alert.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
 const props = defineProps<{
   agentsBase: string;
@@ -272,7 +275,7 @@ onBeforeUnmount(() => events?.abort());
     :sections-base="sectionsBase"
   />
 
-  <UDashboardPanel id="setup" :ui="{ body: 'min-h-0 overflow-hidden p-0 gap-0' }">
+  <ConsoleDashboardPanel id="setup" body-class="flex flex-col flex-1 sm:gap-0 sm:p-0 min-h-0 overflow-hidden p-0 gap-0">
     <ConsolePageHeader title="Setup" description="development only" :toggle="false">
       <template #right>
         <ConsoleTooltip text="Read the project again">
@@ -315,7 +318,7 @@ onBeforeUnmount(() => events?.abort());
             @click="select(feature.id)"
           >
             <span class="min-w-0 flex-1 truncate text-sm" :class="group.id === 'unsupported' ? 'text-muted' : undefined">{{ feature.title }}</span>
-            <UBadge :label="stateLabel(feature).label" :color="stateLabel(feature).tone" size="sm" variant="subtle" />
+            <ConsoleBadge :label="stateLabel(feature).label" :color="stateLabel(feature).tone" size="sm" variant="subtle" />
           </button>
         </section>
       </nav>
@@ -330,7 +333,7 @@ onBeforeUnmount(() => events?.abort());
             <header class="grid gap-1.5">
               <div class="flex flex-wrap items-center gap-2">
                 <h2 class="text-base font-semibold text-highlighted">{{ selected.title }}</h2>
-                <UBadge :label="stateLabel(selected).label" :color="stateLabel(selected).tone" size="sm" variant="subtle" />
+                <ConsoleBadge :label="stateLabel(selected).label" :color="stateLabel(selected).tone" size="sm" variant="subtle" />
               </div>
               <p class="text-sm text-muted">{{ selected.summary }}</p>
               <p v-if="readOnly" class="text-xs text-muted">This access can only read Setup. You can preview changes but cannot apply them.</p>
@@ -338,7 +341,7 @@ onBeforeUnmount(() => events?.abort());
                 <span class="font-medium text-toned">{{ selectedSupport.level === "native" ? `On ${hostName}: ${selectedSupport.display ?? "supported"}.` : selectedSupport.level === "explicit" ? `On ${hostName}: choose a provider.` : selectedSupport.level === "unsupported" ? `Not available on ${hostName}.` : "The host is not known." }}</span>
                 {{ selectedSupport.detail }}
               </p>
-              <ULink :to="`https://vitehub.dev${selected.docs}`" target="_blank" class="w-fit text-xs">Read the {{ selected.title }} docs</ULink>
+              <a :href="`https://vitehub.dev${selected.docs}`" target="_blank" rel="noopener noreferrer" class="w-fit rounded-md text-xs text-muted transition-colors hover:text-default">Read the {{ selected.title }} docs</a>
             </header>
 
             <!-- Pick: required options, then the plan. -->
@@ -357,7 +360,7 @@ onBeforeUnmount(() => events?.abort());
                   />
                   <ConsoleInput v-else :id="`setup-option-${item.field}`" v-model="values[item.field]" class="w-64" size="sm" placeholder="Value" />
                 </div>
-                <UAlert
+                <ConsoleAlert
                   v-if="failure?.error"
                   :color="failure.missing?.length ? 'warning' : 'error'"
                   variant="subtle"
@@ -367,7 +370,7 @@ onBeforeUnmount(() => events?.abort());
                     {{ failureWhy }}
                     <template v-if="!failurePrompt">{{ failure.error.fix }}</template>
                   </template>
-                </UAlert>
+                </ConsoleAlert>
                 <ConsoleCopyPrompt v-if="failurePrompt" :prompt="failurePrompt">
                   <p class="text-sm text-pretty text-muted">{{ failure?.error?.fix }}</p>
                 </ConsoleCopyPrompt>
@@ -404,12 +407,12 @@ onBeforeUnmount(() => events?.abort());
                 <p v-if="plan?.restart" class="text-xs text-muted">The config changes, so the dev server restarts after Apply.</p>
                 <p v-else-if="plan?.restartRequired" class="text-xs text-muted">Restart the dev server after Apply to load the new feature configuration.</p>
               </template>
-              <UAlert v-if="failure?.error" color="error" variant="subtle" :title="failure.error.message">
+              <ConsoleAlert v-if="failure?.error" color="error" variant="subtle" :title="failure.error.message">
                 <template v-if="failureWhy || failure.error.fix" #description>
                   {{ failureWhy }}
                   <template v-if="!failurePrompt">{{ failure.error.fix }}</template>
                 </template>
-              </UAlert>
+              </ConsoleAlert>
               <ConsoleCopyPrompt v-if="failurePrompt" :prompt="failurePrompt">
                 <p class="text-sm text-pretty text-muted">{{ failure?.error?.fix }}</p>
               </ConsoleCopyPrompt>
@@ -426,12 +429,12 @@ onBeforeUnmount(() => events?.abort());
                 <Icon name="i-lucide-loader-circle" class="size-4 motion-safe:animate-spin" aria-hidden="true" />
                 Restarting the dev server. The page reloads when it is back.
               </p>
-              <UAlert v-else color="warning" variant="subtle" title="The dev server did not come back" description="The change is written. Restart the dev server by hand, then reload this page." />
+              <ConsoleAlert v-else color="warning" variant="subtle" title="The dev server did not come back" description="The change is written. Restart the dev server by hand, then reload this page." />
               <pre v-if="logs" class="max-h-56 overflow-auto rounded-md border border-default bg-elevated/50 p-3 font-mono text-xs leading-5 text-toned" aria-label="Install output">{{ logs }}</pre>
             </template>
 
             <template v-else-if="step === 'done'">
-              <UAlert color="success" variant="subtle" icon="i-lucide-check" :title="result?.restartRequired ? 'Restart the dev server' : selectedState?.enabled === 'on' ? `${selected.title} is on` : `${selected.title} is off`" :description="result?.changes?.length ? `Changed ${result.changes.map(change => change.path).join(', ')}.${result.restart ? ' The dev server restarted.' : result.restartRequired ? ' Restart to load the new feature configuration.' : ' No restart needed.'}` : 'No files changed.'" />
+              <ConsoleAlert color="success" variant="subtle" icon="i-lucide-check" :title="result?.restartRequired ? 'Restart the dev server' : selectedState?.enabled === 'on' ? `${selected.title} is on` : `${selected.title} is off`" :description="result?.changes?.length ? `Changed ${result.changes.map(change => change.path).join(', ')}.${result.restart ? ' The dev server restarted.' : result.restartRequired ? ' Restart to load the new feature configuration.' : ' No restart needed.'}` : 'No files changed.'" />
               <ul v-if="result?.nextSteps?.length" class="grid list-disc gap-1 ps-5 text-xs text-muted">
                 <li v-for="next in result.nextSteps" :key="next">{{ next }}</li>
               </ul>
@@ -448,5 +451,5 @@ onBeforeUnmount(() => events?.abort());
         </footer>
       </section>
     </div>
-  </UDashboardPanel>
+  </ConsoleDashboardPanel>
 </template>

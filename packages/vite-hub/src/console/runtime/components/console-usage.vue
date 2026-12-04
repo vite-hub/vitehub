@@ -37,6 +37,8 @@ import {
   type ConsoleUsageMetric as UsageMetric,
 } from "./console-usage-model";
 import ConsoleDialog from "./console-dialog.vue";
+import ConsoleBadge from "./console-badge.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
 type UsageBreakdown = "model" | "time";
 type UsageSection = "overview" | "sessions" | "accounts";
@@ -500,7 +502,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
 </script>
 
 <template>
-  <UDashboardPanel id="console-usage" :ui="{ body: 'min-h-0 overflow-hidden p-0 sm:p-0 gap-0 sm:gap-0' }">
+  <ConsoleDashboardPanel id="console-usage" body-class="flex flex-col flex-1 min-h-0 overflow-hidden p-0 sm:p-0 gap-0 sm:gap-0">
     <template #header>
       <ConsolePageHeader title="Usage" :toggle="false">
         <template #right>
@@ -724,7 +726,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
                       <h3 class="text-sm font-medium">{{ status.provider || "Provider" }} · {{ status.account ? 'Shared credential' : 'Identity unavailable' }}</h3>
                       <p class="text-xs text-muted">{{ status.agents.join(', ') }}</p>
                     </div>
-                    <UBadge
+                    <ConsoleBadge
                       :color="
                         status.readiness === 'ready' && !status.stale
                           ? 'success'
@@ -733,7 +735,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
                             : 'neutral'
                       "
                       variant="subtle"
-                      >{{ status.stale ? "Stale" : status.readiness }}</UBadge
+                      >{{ status.stale ? "Stale" : status.readiness }}</ConsoleBadge
                     >
                   </div>
                   <p v-if="status.reason" class="text-xs text-muted">{{ status.reason }}</p>
@@ -838,7 +840,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
         </aside>
       </div>
     </template>
-  </UDashboardPanel>
+  </ConsoleDashboardPanel>
 </template>
 
 <style>

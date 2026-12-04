@@ -1,6 +1,9 @@
-import { readFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { chatgpt, defineAiGateway } from "@vite-hub/gateways"
 import { sshLaunch } from "@vite-hub/sandbox/ssh"
+import { glob } from "@vite-hub/workspace"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
@@ -15,6 +18,8 @@ vi.mock("../src/internal/provider-runtime-packages.ts", async importOriginal => 
 }))
 
 import { codexDriver, defineAgent, defineCapability } from "../src/index.ts"
+import { skills } from "../src/capabilities/skills.ts"
+import { runAgentForTest } from "../src/test.ts"
 import { createProviderAgentAdapter } from "../src/provider-agent.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { installAgentServerEnv } from "../src/internal/builtin-env.ts"
@@ -202,6 +207,43 @@ describe("provider Drivers with VITEHUB_MODELS=emulate", () => {
     }).generate(context("codex-ssh") as never)
     expect(forwarded).toContain("CODEX_HOME")
     expect(forwarded).toContain("VITEHUB_GATEWAY_API_KEY")
+  })
+
+  it("runs an isolated Codex eval Agent with a Workspace and a Skill on the emulator", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-emulated-codex-eval-"))
+    try {
+      await mkdir(join(root, ".agents", "skills", "codewords"), { recursive: true })
+      await writeFile(join(root, "notes.md"), "Workspace word: ORCHID\n")
+      await writeFile(join(root, ".agents", "skills", "codewords", "SKILL.md"), "---\nname: codewords\ndescription: Code words for the eval.\n---\nSkill word: TANGO\n")
+      providerRuntime()
+      const provider = providerRuntimes.at(-1)!
+      const startSession = provider.startSession as (input: { threadId: string }) => Promise<{ threadId: string }>
+      const started: { approvalPolicy?: string, notes?: string, skill?: string } = {}
+      provider.startSession = async (input: { approvalPolicy?: string, cwd: string, threadId: string }) => {
+        started.approvalPolicy = input.approvalPolicy
+        started.notes = await readFile(join(input.cwd, "notes.md"), "utf8")
+        started.skill = await readFile(join(input.cwd, ".agents", "skills", "codewords", "SKILL.md"), "utf8")
+        return await startSession(input)
+      }
+      const agent = defineAgent({
+        capabilities: [skills({ path: ".agents/skills/codewords" })],
+        driver: codexDriver({ isolated: true, model: "gpt-5.5", permissions: "allow-edits-unattended" }),
+        workspace: { sourceRootDir: root, sources: { files: { mount: "", source: glob({ include: ["**/*", ".agents/**/*"] }) } } },
+      })
+
+      await runAgentForTest(agent, { runtime: "vite", runtimeConfig: {} }, { prompt: "Which code words do you see?" })
+
+      const launch = createProviderRuntime.mock.lastCall![0]
+      const launchArgs = String(launch.settings?.launchArgs)
+      expect(launchArgs).toContain(codexConfigArg("model_providers.vitehub.base_url", JSON.stringify(`${emulatorUrl}/v1`)))
+      expect(launchArgs).toContain(codexConfigArg("mcp_servers", "{}"))
+      expect(launchArgs).toContain(codexConfigArg("skills.bundled.enabled", "false"))
+      expect(launch.environment?.HOME).not.toBe(originalEnv.HOME)
+      expect(started).toEqual({ approvalPolicy: "never", notes: "Workspace word: ORCHID\n", skill: expect.stringContaining("Skill word: TANGO") })
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
   })
 
   it.each([
