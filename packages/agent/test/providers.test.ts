@@ -20478,15 +20478,16 @@ describe("server helpers", () => {
     vi.useFakeTimers()
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
     const adapter = createTestChatAdapter()
+    const adapterStarted = deferred<void>()
+    const streamStarted = deferred<void>()
     const waitUntilTasks: Promise<unknown>[] = []
-    let adapterStarted = false
     let invocationAbortSignal: AbortSignal | undefined
     let invocationTimeout = 18_000
     const agent = defineAgent({
       channels: {
         telegram: telegram({
           adapter: async () => {
-            adapterStarted = true
+            adapterStarted.resolve()
             await new Promise((resolve) => setTimeout(resolve, 10_000))
             return adapter as never
           },
@@ -20505,6 +20506,7 @@ describe("server helpers", () => {
           invocationAbortSignal = input.abortSignal
           return {
             stream: (async function* () {
+              streamStarted.resolve()
               await new Promise(() => undefined)
               yield* []
             })(),
@@ -20515,15 +20517,14 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
-      const response = handler(chatWebhookRequest(91_022), "telegram", {
+      const responseError = handler(chatWebhookRequest(91_022), "telegram", {
         cloudflare: { env: {} },
         waitUntil: (task) => waitUntilTasks.push(task),
-      })
-      await vi.waitFor(() => expect(adapterStarted).toBe(true), { interval: 0 })
-      const responseError = response.catch((error) => error)
+      }).catch((error) => error)
+      await adapterStarted.promise
 
       await vi.advanceTimersByTimeAsync(10_000)
-      await vi.waitFor(() => expect(invocationAbortSignal).toBeDefined(), { interval: 0 })
+      await streamStarted.promise
       vi.advanceTimersByTime(invocationTimeout)
 
       await expect(responseError).resolves.toMatchObject({

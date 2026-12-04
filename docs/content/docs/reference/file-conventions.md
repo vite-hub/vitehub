@@ -15,7 +15,7 @@ A file in the directory convention also turns its feature on, so the app needs n
 | Definition | Directory convention | Suffix convention | Discovery Identity |
 | --- | --- | --- | --- |
 | Agent | `server/agents/<name>.ts`, `server/agents/<name>/agent.ts`, or `server/agents/<name>/index.ts` | `<path>.agent.ts` outside `server/` | Relative file or directory path. |
-| Auth | `server/auth.ts` | `server.auth.ts` | `default`. Only one Auth Definition is allowed. The app's Definition replaces a Nuxt layer's. |
+| Auth | `server/auth.ts` | `server.auth.ts` | `default`. Only one Auth Definition is allowed. The app's Definition replaces a Nuxt layer's, and must keep the tables and columns that the layer Definition adds. |
 | Browser | `server/browsers/<path>.ts` | `<path>.browser.ts` | Relative path. |
 | Channel | `server/channels/<path>.ts` | `<path>.channel.ts` | Relative path. |
 | Comments | `server/comments.ts` | None | `comments`. A named `comments` export picks the live-site API. A default export picks [Comment operations](/docs/comments/operations/get-started). Both use `defineComments()`. |
