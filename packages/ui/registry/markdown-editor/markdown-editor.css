@@ -7,8 +7,8 @@
 }
 
 /*
- * The editor parts of the ui-sdk set (`uiSdkComponents`). The kit style family draws their ui-sdk parts, and these
- * rules give them the shape of Nuxt UI's editor parts. Nuxt UI's parts carry none of these classes.
+ * The editor parts (`EditorToolbar`, `EditorSuggestionMenu`, `EditorDragHandle`). The kit style family draws their
+ * ui-sdk parts, and these rules give them the shape of Nuxt UI's editor parts.
  */
 @layer components {
   /* The bubble toolbar floats as a popup does: a ring and a soft shadow, no border. */
@@ -59,7 +59,7 @@
     white-space: nowrap;
   }
 
-  /* The handle moves to the block under the pointer with the list mover of the motion layer (UEditorDragHandle). A
+  /* The handle moves to the block under the pointer with the list mover of the motion layer (EditorDragHandle). A
      narrow screen has no room beside the text, as in Nuxt UI. */
   .vh-editor-drag-handle {
     align-items: center;
