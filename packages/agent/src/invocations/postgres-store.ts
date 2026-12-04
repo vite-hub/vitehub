@@ -334,7 +334,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       if (listOptions.search) filters.push(`search LIKE ${parameter(`%${plainText(listOptions.search.toLowerCase()).replace(/[\\%_]/g, match => `\\${match}`)}%`)} ESCAPE '\\'`)
       const sql = await client()
       const rows = await sql.unsafe(
-        `SELECT sequence::text AS sequence, summary FROM ${table}${filters.length ? ` WHERE ${filters.join(" AND ")}` : ""} ORDER BY sequence DESC LIMIT ${parameter(listOptions.limit + 1)}`,
+        `SELECT sequence::text AS sequence, summary FROM ${table}${filters.length ? ` WHERE ${filters.join(" AND ")}` : ""} ORDER BY ${table}.sequence DESC LIMIT ${parameter(listOptions.limit + 1)}`,
         values,
       )
       const invocations = rows.slice(0, listOptions.limit).map(row => parseSummary(row.summary, row.sequence))
