@@ -210,6 +210,18 @@ export interface RealtimeSyncOptions {
   protectStatus?: boolean
 }
 
+function addsPendingState(document: Y.Doc, candidate: Y.Doc): boolean {
+  if (candidate.store.pendingDs && !document.store.pendingDs) return true
+  const before = document.store.pendingStructs
+  const after = candidate.store.pendingStructs
+  if (!after) return false
+  if (!before) return true
+  const known = Y.decodeStateVector(Y.encodeStateVectorFromUpdate(before.update))
+  const ends = Y.decodeStateVector(Y.encodeStateVectorFromUpdate(after.update))
+  return [...after.missing.keys()].some(client => !before.missing.has(client))
+    || [...ends].some(([client, clock]) => clock > (known.get(client) ?? 0))
+}
+
 export function applyRealtimeSyncMessage(data: Uint8Array, document: Y.Doc, origin: unknown, options: RealtimeSyncOptions = {}): Uint8Array | undefined {
   const apply = (target: Y.Doc) => {
     const decoder = decoding.createDecoder(data)
@@ -228,7 +240,7 @@ export function applyRealtimeSyncMessage(data: Uint8Array, document: Y.Doc, orig
     Y.applyUpdate(candidate, Y.encodeStateAsUpdate(document))
     const before = Y.snapshot(candidate)
     apply(candidate)
-    if (candidate.store.pendingStructs || candidate.store.pendingDs) {
+    if (addsPendingState(document, candidate)) {
       throw realtimeErrorDiagnostics.REALTIME_WRITE_REJECTED({ problem: "missing-state" })
     }
     if (options.readOnly && !Y.equalSnapshots(before, Y.snapshot(candidate))) {
