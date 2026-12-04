@@ -309,18 +309,18 @@ function moduleGraphContainsFile(server: Pick<ViteDevServer, "moduleGraph">, ent
   return false
 }
 
-async function collectSourceDependencies(file: string, require: NodeRequire, files: Set<string>, seen = new Set<string>()) {
+async function collectSourceDependencies(file: string, require: NodeRequire, files: Set<string>) {
   file = normalize(file)
-  if (seen.has(file)) return
-  seen.add(file)
+  if (files.has(file)) return
   files.add(file)
+  if (file.split("/").includes("node_modules")) return
   let source: string
   try { source = await readFile(file, "utf8") } catch { return }
   const imports = source.matchAll(/(?:from\s*["']|import\s*\(\s*["']|import\s*["']|export\s+[^;]*?from\s*["'])([^"']+)["']/g)
   for (const match of imports) {
     try {
       const resolved = resolveSourceImport(match[1]!, file, require)
-      if (resolved) await collectSourceDependencies(normalize(resolved), require, files, seen)
+      if (resolved) await collectSourceDependencies(normalize(resolved), require, files)
     }
     catch { /* unresolved aliases are handled by the host module graph */ }
   }
