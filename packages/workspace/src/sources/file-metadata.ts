@@ -10,7 +10,6 @@ export function normalizeMetadataValue(value: unknown): unknown {
 }
 
 
-// Source objects may contain absent optional fields; Stores persist JSON metadata.
 export function normalizeSourceFileMetadata(metadata: Record<string, unknown>): Record<string, unknown> {
   return copyJsonFileMetadata("Source", metadata, true)!
 }

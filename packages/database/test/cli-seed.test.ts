@@ -34,10 +34,6 @@ const seedFile = [
   "",
 ].join("\n")
 
-/**
- * A project in the package folder, which has drizzle-kit and @libsql/client like a project that uses `vitehub database`.
- * Its Definition sits in `server/databases/<name>.ts`, so its migrations and seed file are in `server/databases/<name>/`.
- */
 async function createProject(name = "default") {
   const rootDir = await mkdtemp(join(import.meta.dirname, ".db-seed-"))
   tempDirs.push(rootDir)
@@ -85,7 +81,6 @@ async function createProject(name = "default") {
     return { exitCode, stderr: text(stderr.write), stdout: text(stdout.write) }
   }
 
-  /** Runs the Database seed of `vitehub seed`, which passes the env of `--stage` in `env`. */
   async function seed(options: { database?: string, env?: NodeJS.ProcessEnv, remote?: boolean } = {}) {
     const stdout = { write: vi.fn() }
     const stderr = { write: vi.fn() }
@@ -135,7 +130,6 @@ describe("Database seed of vitehub seed", () => {
     ].join("\n"))
     await expect(project.run("generate", ["--name", "init"])).resolves.toMatchObject({ exitCode: 0 })
     await expect(project.run("migrate")).resolves.toMatchObject({ exitCode: 0 })
-    // `vitehub seed --stage` puts the stage env in `process.env` and in `env`, like this.
     process.env[key] = "staging-value"
     try {
       await expect(project.seed({ env: { ...process.env } })).resolves.toMatchObject({ exitCode: 0, stderr: "" })

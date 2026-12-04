@@ -105,7 +105,7 @@ describe("nuxt-safe-runtime-config on a Nitro 2 app", () => {
       const manifest = join(cwd, "package.json")
       const originalManifest = JSON.stringify({
         dependencies: { ...dependencies, "nuxt-safe-runtime-config": "^0.4.0" },
-        scripts: { build: "nitropack build", "env:inspect": "vitehub env inspect --server http://localhost:3000" },
+        scripts: { build: "nitropack build" },
       }, null, 2)
       await writeFile(manifest, originalManifest)
       let stderr = ""
@@ -121,7 +121,7 @@ describe("nuxt-safe-runtime-config on a Nitro 2 app", () => {
       expect(report).toContain("nuxt-safe-runtime-config made no edits.")
       expect(report).toContain(reason)
       expect(report).toContain(`Fix: ${fix}`)
-      expect(await readFile(manifest, "utf8")).toBe(originalManifest.replace("env inspect", "env list"))
+      expect(await readFile(manifest, "utf8")).toBe(originalManifest)
       expect(await readFile(join(cwd, config), "utf8")).toBe(originalConfig)
     }
     finally {

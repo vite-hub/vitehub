@@ -74,7 +74,6 @@ describe("browser runtime", () => {
     await symlink("not-yet-published", pendingLink)
     const original = await vi.importActual<typeof import("proper-lockfile")>("proper-lockfile")
     vi.mocked(lock).mockImplementationOnce(async (path, options) => {
-      // Model the current owner completing publication before handing off.
       await unlink(pendingLink)
       return original.lock(path, options)
     })
@@ -269,7 +268,6 @@ describe("browser runtime", () => {
     vi.mocked(lock).mockImplementationOnce(() => new Promise(resolve => { releaseReplacement = () => resolve(async () => {}) }))
     const replacement = prepareBrowserRuntime(options)
     await vi.waitFor(() => expect(lock).toHaveBeenCalledTimes(2))
-    // A retired generation must not evict the replacement when it eventually fails.
     rejectLock(new Error("abandoned lock wait failed"))
     await new Promise(resolve => setImmediate(resolve))
     const sharedReplacement = prepareBrowserRuntime(options)
@@ -299,8 +297,6 @@ setInterval(() => {}, 1000);
     try {
       controller.abort(new Error("cancel Linux smoke"))
       await expect(pending).rejects.toThrow("cancel Linux smoke")
-      // Consumer rejection is immediate; the provisioner releases its lock
-      // only after the wrapper has reaped Chromium and removed the profile.
       await vi.waitFor(async () => {
         expect(() => process.kill(pid, 0)).toThrow()
         await expect(lstat(profile)).rejects.toHaveProperty("code", "ENOENT")

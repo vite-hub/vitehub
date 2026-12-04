@@ -48,7 +48,6 @@ async function setup(driver: "libsql" | "d1" | "d1-http", workspace = "drop-1") 
   else {
     const worker = new Miniflare({
       compatibilityDate: "2026-07-14", d1Databases: ["DB"], r2Buckets: ["HISTORY_R2"], modules: true,
-      // Execute HTTP queries inside the worker instead of crossing Miniflare's Node binding proxy for each statement.
       script: `export default {
         async fetch(request, env) {
           const payload = await request.json()
@@ -313,7 +312,6 @@ describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { 
     await rejected
     expect((await blob.list())[1]?.blobs).toEqual([])
     await expect(fresh().history.commit({ ifHead: null, files: {} })).rejects.toMatchObject({ code: "WORKSPACE_NOT_FOUND" })
-    // Simulate an upload accepted by Blob whose client stopped before its final deletion check.
     const [catalog] = await blob.list()
     expect(catalog).toBeUndefined()
     const key = vi.mocked(blob.put).mock.calls[0]![0]
@@ -410,7 +408,6 @@ describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { 
 
   it("accepts cross-realm binary content through both history entry points", async () => {
     const { store, facade, uploads } = await setup(driver)
-    // SAFETY: This fixed VM expression creates exactly the declared byte array.
     const foreign: Uint8Array = runInNewContext("new Uint8Array([0, 255, 128])")
     expect(foreign).not.toBeInstanceOf(Uint8Array)
     const expected = new Uint8Array([0, 255, 128])
@@ -490,7 +487,6 @@ describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { 
     expect(await workspace.history.list({ ref: "draft" })).toEqual({ revisions: [draft] })
     expect(await workspace.history.list()).toEqual({ revisions: [main] })
     expect(await workspace.history.refs()).toEqual([{ name: "draft", head: draft }, { name: "main", head: main }])
-    // Revision ids are Workspace-wide, so any ref can open another ref's revision.
     expect(await (await fresh().history.open(draft.id)).readFile("posts/b.md")).toBe("b draft")
     expect((await store.readFile("posts/b.md"))?.content).toEqual(new TextEncoder().encode("b"))
 
@@ -553,7 +549,6 @@ describe("history policy and capabilities", () => {
     const base = useWorkspace("history", { mode: "write", definition })
     const invocation = { context: { entries: () => new Map<string, unknown>().entries(), get: () => undefined, has: () => false } }
     const resolved = await createWorkspaceSourceResolutionFacade(base, definition, { invocation, overlay: true })
-    // SAFETY: Source resolution preserves the writable input facade.
     const workspace = resolved.workspace as import("../src/core/use.ts").WritableWorkspaceFacade
     const first = await workspace.history.commit({ ifHead: null, files: { "a.txt": "ok" } })
     const view = await workspace.history.open(first.id)
@@ -612,7 +607,6 @@ describe("history policy and capabilities", () => {
     } }
     const invocation = { context: { entries: () => new Map<string, unknown>().entries(), get: () => undefined, has: () => false } }
     const resolved = await createWorkspaceSourceResolutionFacade(facade(), definition, { invocation, overlay: true })
-    // SAFETY: A writable input preserves writable operations through Source resolution.
     const workspace = resolved.workspace as import("../src/core/use.ts").WritableWorkspaceFacade
     await expect(workspace.fs.writeFile("locked.txt", "ok")).rejects.toThrow()
     await expect(workspace.history.commit({ ifHead: null, files: { "locked.txt": "ok" } })).rejects.toThrow()
@@ -679,11 +673,9 @@ describe("history policy and capabilities", () => {
       "keep.txt": { write: "create" as const },
     }, hooks: { "write:after": after } } })
     const first = await workspace.history.commit({ ref: "draft", ifHead: null, changes: { put: { "a.txt": "a", "keep.txt": "keep", "b.txt": "b" } } })
-    // The broader "**" validator also runs for keep.txt.
     expect(validate).toHaveBeenCalledTimes(3)
     expect(after).toHaveBeenCalledTimes(3)
     expect(await (await workspace.history.open(first.id)).stat("a.txt")).toMatchObject({ metadata: { checked: true } })
-    // Only changed paths reach validators; unchanged puts and untouched files are skipped.
     const second = await workspace.history.commit({ ref: "draft", ifHead: first.id, changes: { put: { "a.txt": "a", "b.txt": "b2" } } })
     expect(validate).toHaveBeenCalledTimes(4)
     expect(validate).toHaveBeenLastCalledWith(expect.objectContaining({ path: "b.txt", operation: "writeFile", previous: expect.objectContaining({ path: "b.txt" }) }))
@@ -729,7 +721,6 @@ describe("history policy and capabilities", () => {
       if (input.path.startsWith("posts/") && input.operation === "writeFile" && !String(input.content).startsWith("---")) throw new Error("frontmatter required")
     })
     const stale = registerWorkspacePlugin("contributed", { id: "content", hooks: { "write:validate": validate } })
-    // Registering the same id again replaces the earlier plugin instead of stacking it.
     const unregister = registerWorkspacePlugin("contributed", { id: "content", hooks: { "write:validate": validate } })
     cleanup.push(unregister)
     stale()
@@ -793,7 +784,6 @@ describe("history policy and capabilities", () => {
     const definition = { name: "history", store, sources: { locked: file({ workspacePath: "locked.txt", content: "locked", materialize: "lazy" }) } }
     const invocation = { context: { entries: () => new Map<string, unknown>().entries(), get: () => undefined, has: () => false } }
     const resolved = await createWorkspaceSourceResolutionFacade(facade(), definition, { invocation, overlay: true })
-    // SAFETY: The input is a writable facade, and Source resolution preserves its write operations.
     const writable = resolved.workspace as import("../src/core/use.ts").WritableWorkspaceFacade
     await expect(writable.history.commit({ ifHead: null, files: { "a/b.txt": "first", "a\\b.txt": "second" } })).rejects.toThrow("Duplicate history file path")
     await expect(writable.history.commit({ ifHead: null, files: { "locked.txt": "owned" } })).rejects.toThrow("read-only")
@@ -804,7 +794,6 @@ describe("history policy and capabilities", () => {
     await expect(writable.history.commit({ ifHead: first.id, files: { "locked.txt": "owned" } })).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", details: { expected: first.id, actual: second.id } })
     const scoped = await createWorkspaceSourceResolutionFacade(facade(), definition, { invocation, selectedWorkspaceScope: { all: false, name: "private", paths: ["a.txt"] } })
     await expect(scoped.workspace.history.head()).rejects.toMatchObject({ code: "WORKSPACE_R0069" })
-    // SAFETY: The input is writable; this test verifies that its complete-history operation rejects a partial scope.
     const scopedWritable = scoped.workspace as import("../src/core/use.ts").WritableWorkspaceFacade
     await expect(scopedWritable.history.commit({ ifHead: first.id, files: {} })).rejects.toMatchObject({ code: "WORKSPACE_R0069" })
   })

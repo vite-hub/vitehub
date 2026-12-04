@@ -49,13 +49,16 @@ const signingKeys = new Map<string, { key: HmacKey, root: string }>()
  * A key per process would break signed values after a restart and between instances.
  */
 export function blobHmacKey(purpose: string, feature: string): HmacKey {
-  const root = readViteHubSecret({ ...globalThis.process?.env, ...getViteHubTestMode()?.env })
-  if (!root || root.length < viteHubSecretMinimumLength) {
+  const env = { ...globalThis.process?.env, ...getViteHubTestMode()?.env }
+  const root = readViteHubSecret(env)
+  if (!root) {
+    const missing = `${feature} need VITEHUB_SECRET in the runtime environment.`
     throw blobErrorDiagnostics.BLOB_R0040({
-      message: root
-        ? `${feature} need a VITEHUB_SECRET of at least ${viteHubSecretMinimumLength} characters.`
-        : `${feature} need VITEHUB_SECRET or NUXT_APP_SECRET in the runtime environment.`,
+      message: env.NUXT_APP_SECRET ? `${missing} NUXT_APP_SECRET is set, but ViteHub does not read it.` : missing,
     })
+  }
+  if (root.length < viteHubSecretMinimumLength) {
+    throw blobErrorDiagnostics.BLOB_R0040({ message: `${feature} need a VITEHUB_SECRET of at least ${viteHubSecretMinimumLength} characters.` })
   }
   const cached = signingKeys.get(purpose)
   if (cached?.root === root) return cached.key
@@ -70,7 +73,6 @@ function hmacKey(): HmacKey {
   return blobHmacKey(blobSignPurpose, "The links of `fs` stores")
 }
 
-// JSON keeps the parts apart, so a pathname cannot pass for another pathname followed by other parts.
 function payload(link: SignedFsLink): Uint8Array<ArrayBuffer> {
   return encoder.encode(JSON.stringify(["v2", link.method, link.store, link.pathname, link.expires, link.contentType, link.maxSize, link.contentLength, link.download]))
 }

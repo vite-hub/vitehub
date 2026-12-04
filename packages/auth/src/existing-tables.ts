@@ -1,9 +1,6 @@
-// The Auth tables that a SQLite Database has already, read from the Drizzle snapshot of its latest migration. An app that
-// moves its own Better Auth tables to `authDatabase()` keeps them as they are where a change needs a SQLite table rebuild
-// and Better Auth does not need the change. A rebuild drops the old table, and D1 and libSQL then run the ON DELETE
-// actions of every table that references it, so the rows of the app that reference `user` or `organization` go too.
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { isRecord } from "@vite-hub/internal/object"
 
 export interface AuthExistingColumn {
   notNull: boolean
@@ -58,15 +55,10 @@ interface SnapshotEntity {
   nameExplicit?: unknown
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
 function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []
 }
 
-/** The snapshot of the newest migration folder, which Drizzle Kit compares the schema with. */
 function latestSnapshot(migrationsDir: string): SnapshotEntity[] | undefined {
   if (!existsSync(migrationsDir)) return
   const folders = readdirSync(migrationsDir, { withFileTypes: true })
@@ -101,7 +93,6 @@ export function readAuthExistingTables(migrationsDir: string, tableNames: readon
     }
     else if (entity.entityType === "indexes" && Array.isArray(entity.columns)) {
       const columns = entity.columns.filter(isRecord)
-      // An expression index cannot match a Better Auth column.
       if (columns.length !== entity.columns.length || columns.some(column => column.isExpression === true || typeof column.value !== "string")) continue
       target.indexes.push({ name: entity.name, columns: columns.map(column => column.value as string), unique: entity.isUnique === true })
     }

@@ -25,21 +25,17 @@ describe("playground", () => {
   it("reads each template from its fixture, so the code has one source", async () => {
     const built = await templates();
     expect(built.map(template => template.id)).toEqual(["kv", "blob", "queue", "cache", "rate-limit", "agent", "channels", "ui"]);
-    // The editor and the preview open a file and a route of the template.
     for (const template of built) expect(template.files[template.open], template.id).toBeDefined();
     for (const template of built.filter(item => item.id !== "ui" && item.id !== "channels")) expect(template.preview, template.id).toMatch(/^\/api\//);
     const kv = built.find(template => template.id === "kv")!;
     expect(kv.files["server/api/settings.post.ts"]).toBe(await readFile(resolve(fixturesDir, "server-primitives/server/api/settings.post.ts"), "utf8"));
     expect(kv.files["vite.config.ts"]).toContain("kv:");
-    // The browser runs npm, so pnpm specifiers become versions.
     expect(kv.files["package.json"]).not.toMatch(/catalog:|workspace:/);
     expect(built.find(template => template.id === "agent")!.files["server/agents/greeting.ts"]).toContain("defineAgent");
-    // The Channels template opens the simulated Slack page of its Agent, so the preview needs no bot or token.
     const channels = built.find(template => template.id === "channels")!;
     expect(channels.files["vite.config.ts"]).toContain("channels: { simulate: true }");
     expect(channels.preview).toBe("/_vitehub/agents/support/webhooks/slack");
     for (const channel of ["slack()", "discord()", "teams()", "telegram()"]) expect(channels.files["server/agents/support.ts"]).toContain(channel);
-    // The ViteHub UI template is a Vue app on the headless parts of @ui-sdk/vue, and its preview is the app page.
     const ui = built.find(template => template.id === "ui")!;
     expect(ui.preview).toBe("/");
     expect(ui.files["src/App.vue"]).toContain("@ui-sdk/vue/dialog");
@@ -59,7 +55,6 @@ describe("playground", () => {
       "channels": "learn-first-agent",
       "ui": `playground-${page}ui`,
     });
-    // Each distinct feature install needs its own snapshot.
     const lessons = await runnableLessons();
     const examples = await playgroundExamples();
     const own = (id: string) => ({ slug: `playground-${page}${id}`, page: "/playground", fixture: resolve(fixturesDir, `playground-${id}`) });

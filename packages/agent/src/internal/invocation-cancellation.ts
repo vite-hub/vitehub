@@ -1,5 +1,6 @@
 import type { AgentInvocationStore } from "../invocations.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import { isRuntimeRecord } from "./runtime-type.ts"
 
 /**
@@ -119,10 +120,7 @@ export function createAgentInvocationCancellationError(id: string): Error {
 export function isAgentInvocationAbortError(error: unknown, names: readonly string[] = ["AbortError", "CanceledError"]): boolean {
   if (!isRuntimeRecord(error)) return false
   try {
-    const nativeIsError: unknown = Reflect.get(Error, "isError")
-    let branded = typeof nativeIsError === "function"
-      ? nativeIsError(error) === true
-      : error instanceof Error || (!(Symbol.toStringTag in error) && Object.prototype.toString.call(error) === "[object Error]")
+    let branded = isNativeError(error)
     if (!branded && typeof globalThis.DOMException === "function") {
       const nameGetter = Object.getOwnPropertyDescriptor(globalThis.DOMException.prototype, "name")?.get
       try {
@@ -153,7 +151,6 @@ export function isAgentInvocationCancellationError(error: unknown, id?: string):
       const reasonId = errors.reasons.get(current)
       if (reasonId !== undefined && (id === undefined || reasonId === id)) return true
       pending.push(current.cause)
-      // Wrappers and aggregates may come from another realm; only the matched reason needs our identity.
       const children: unknown = current.errors
       if (Array.isArray(children)) pending.push(...children)
     } catch {

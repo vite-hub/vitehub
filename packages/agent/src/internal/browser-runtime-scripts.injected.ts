@@ -1,5 +1,3 @@
-// Source text that Node runs with `node -e` in a separate process, so its errors stay plain. The caller reports a failed run.
-
 export const extractLinuxChromiumScript = `
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -13,7 +11,6 @@ await mkdir(join(process.env.TMPDIR, 'fonts'), { recursive: true })
 await writeFile(join(process.env.TMPDIR, 'fonts', 'fonts.conf'), '<fontconfig><dir prefix="relative">.</dir><cachedir prefix="xdg">fontconfig</cachedir></fontconfig>')
 `
 
-// Headless Shell exposes CDP but does not implement Chrome's --dump-dom command.
 export const smokeLinuxChromiumScript = `
 import { spawn } from 'node:child_process'
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'

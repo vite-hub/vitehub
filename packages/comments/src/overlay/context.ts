@@ -1,6 +1,5 @@
 import type { CommentComponent, CommentContext } from "../types.ts"
 
-/** The few members of a Vue vnode that a production build keeps and the walk reads. */
 interface VNodeLike {
   el?: unknown
   component?: { type?: { __name?: unknown, name?: unknown }, subTree?: VNodeLike } | null
@@ -17,13 +16,11 @@ function text(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined
 }
 
-/** The server adds the files: a production build keeps only the name, and the browser may not name files. */
 function componentOf(type: NonNullable<VNodeLike["component"]>["type"]): CommentComponent | undefined {
   const name = text(type?.__name) ?? text(type?.name)
   return name ? { name } : undefined
 }
 
-/** Vue app roots on the page. Each keeps `__vue_app__` and its root vnode in production builds. */
 function vueContainers(): VueContainer[] {
   const roots: VueContainer[] = []
   for (const element of document.querySelectorAll<VueContainer>("[data-v-app], #__nuxt, #app")) {
@@ -59,7 +56,6 @@ export function vueComponentsOf(target: Element): CommentComponent[] {
   return []
 }
 
-/** The route pattern of the Vue Router of the page, such as `/blog/:id(.*)*`. */
 function routeOf(): string | undefined {
   for (const container of vueContainers()) {
     const matched = container.__vue_app__?.config?.globalProperties?.$router?.currentRoute?.value?.matched

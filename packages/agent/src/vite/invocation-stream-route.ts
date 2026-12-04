@@ -31,7 +31,6 @@ export async function registerAgentInvocationStreamEndpoint(server: ViteDevServe
   const tokenOptions = { serverId: workspaceDevTokenServerId(server.config.server.port) }
   await refreshWorkspaceDevToken(server.config.root, tokenOptions)
   registerViteHubDevEndpoint(server, {
-    // Inspection, streams, Capability CLI calls, Workspace commands, and Channel replay run Agent code or return Agent data.
     authorize: async req => isPublicDiscovery(req) || await validateWorkspaceDevToken(server.config.root, req.headers, tokenOptions)
       ? undefined
       : new Response("Forbidden Agent Dev Loop token.", { status: 403 }),
@@ -43,7 +42,6 @@ export async function registerAgentInvocationStreamEndpoint(server: ViteDevServe
       res.once("close", onClose)
       void import("./invocation-stream-endpoint.ts")
         .then(({ handleAgentInvocationStreamEndpoint }) => {
-          // The handler installs its own cancellation listener synchronously at handoff.
           if (!closed && !res.destroyed) handleAgentInvocationStreamEndpoint(server, req, res, grant, tokenOptions, runtimeOptions, authorized)
         })
         .catch((error: unknown) => {

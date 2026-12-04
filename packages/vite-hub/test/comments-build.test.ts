@@ -14,29 +14,23 @@ import type { CommentThread } from "@vite-hub/comments/client"
 import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts"
 import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
 
-// Own file: it chdirs into the fixture, because the default libSQL file is relative to the working directory.
 describe("Comments in a built Nitro 3 app", () => {
   it("creates the contributed tables with the CLI and serves create, reply, list, and resolve from the built server", async () => {
     const root = await createProject({
       "index.html": "<!doctype html><html><head><title>Fixture</title></head><body><main>ok</main></body></html>\n",
       "package.json": JSON.stringify({ name: "comments-build", private: true, type: "module" }),
-      // Only the policy and the stores of vitehub() are the app's: the Database, its tables, and the plugin are contributed.
       "server/comments.ts": [
         "import { defineComments } from 'vite-hub/comments'",
         "",
         "export default defineComments({ authorize: () => true })",
         "",
       ].join("\n"),
-      // The overlay API reads the app Auth session. The Console calls are signed instead.
       "server/auth.ts": "import { defineAuth } from 'vite-hub/auth'\nexport default defineAuth({ database: 'memory', emailAndPassword: { enabled: true } })\n",
       "server/console-authorize.ts": "export default () => true\n",
-      // A server-rendered page, which Vite's index.html transform does not see.
       "server/routes/ssr.ts": "export default () => new Response('<html><body><h1>Rendered</h1></body></html>', { headers: { 'content-type': 'text/html; charset=utf-8' } })\n",
     })
     process.chdir(root)
     process.env.PATH = `${join(import.meta.dirname, "../node_modules/.bin")}${delimiter}${path}`
-    // Production output must never invent a local identity, even with NODE_ENV=development.
-    // Signed calls on Node check the origin that `publicUrl` names, so the server starts on a known port.
     const port = await freePort()
     const publicUrl = `http://127.0.0.1:${port}`
     const app = () => vitehub({ auth: true, console: { authorize: "./server/console-authorize.ts" }, host: "node", publicUrl })
@@ -57,7 +51,6 @@ describe("Comments in a built Nitro 3 app", () => {
     const builder = await createBuilder({
       cacheDir: `${root}.vite-cache`,
       logLevel: "silent",
-      // Where the docs put vitehub(): the Console routes reach Nitro when it comes after.
       plugins: [app(), nitro() as never],
       root,
     } as never)
@@ -72,7 +65,6 @@ describe("Comments in a built Nitro 3 app", () => {
       })
       expect(unsigned.status).toBe(401)
       expect(await unsigned.json()).toMatchObject({ code: "CONSOLE_SIGNATURE_MISSING" })
-      // The Console signs each call for the person who uses it.
       const call = async <T>(operation: string, input: unknown): Promise<T> => {
         const signed = await signedRpcRequest({ caller: { user: { id: "ana", name: "Ana" }, via: "console" }, input, key: ci.key, operation, url: `${publicUrl}/_vitehub/rpc` })
         const response = await server.fetch("/_vitehub/rpc", { body: await signed.text(), headers: signed.headers, method: "POST" })
@@ -82,7 +74,6 @@ describe("Comments in a built Nitro 3 app", () => {
       }
       const subject = { id: "/pricing", kind: "page" }
 
-      // The overlay is the `comments` page tool: each page gets the page tools bootstrap once, also a server-rendered one.
       const home = await (await server.fetch("/")).text()
       expect(home.match(/data-vitehub-page-tools/g), home).toHaveLength(1)
       const rendered = await (await server.fetch("/ssr")).text()
@@ -103,11 +94,9 @@ describe("Comments in a built Nitro 3 app", () => {
       expect(await call<CommentThread[]>("comments.list", { status: "open" })).toEqual([])
       expect((await call<CommentThread[]>("comments.list", { status: "resolved" })).map(thread => thread.id)).toEqual([created.id])
 
-      // One server/comments.ts: the Comments API of the overlay reads and writes the same threads as the operations.
       const api = async (path: string, init: RequestInit = {}) => await server.fetch(`/_vitehub/comments${path}`, { ...init, headers: { "content-type": "application/json", "x-test-user": "ana", ...init.headers } })
       const overApi = await (await api("/threads?page=/pricing&status=resolved")).json() as { data: CommentThread[] }
       expect(overApi.data.map(thread => thread.id)).toEqual([created.id])
-      // The overlay API trusts Auth or `identify`, not the Console, so the Console user of this fixture may not reopen there.
       const refused = await api(`/threads/${created.id}/reopen`, { method: "POST" })
       expect(refused.status).toBe(403)
       expect(await refused.json()).toMatchObject({ error: { code: "COMMENTS_FORBIDDEN" } })

@@ -1,4 +1,3 @@
-// The browser half of runnable lessons and playground examples. It imports nothing from Node, so app pages can use it.
 export { dependencyKey, restartsDevServer, tutorialStepFiles, tutorialWorkspaceFiles } from "./runnable/steps.ts"
 export { frameworkNodes, parseCurl, requestScript, splitTutorialDocument } from "./runnable/document.ts"
 

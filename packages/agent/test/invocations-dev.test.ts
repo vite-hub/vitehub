@@ -10,7 +10,6 @@ const registry = vi.hoisted((): Record<string, () => Promise<unknown>> => ({}))
 vi.mock("#vitehub/agent/registry", () => ({ default: registry, loadAgentHost: async () => {} }))
 vi.mock("../src/internal/ai-sdk-runtime.ts", () => ({
   loadAiSdk: async () => ({
-    // This SDK double executes fixture responses without invoking a language model.
     wrapLanguageModel: ({ model }: { model: unknown }) => model,
     ToolLoopAgent: class {
       async generate(...args: unknown[]) {
@@ -33,7 +32,6 @@ import { hubAgent } from "../src/vite.ts"
 import type { AgentInvocations } from "../src/index.ts"
 
 const runtime = (runId: string) => ({ memo: vi.fn(), run: { runId }, runtime: "unknown" as const, waitUntil: vi.fn() })
-// SAFETY: The mocked AI SDK never reads the model; the hoisted generate mock handles execution.
 const modelDriver = { execution: { workspaceFallback: false }, model: {} as never }
 
 function devRequest(body: unknown, headers: Record<string, string> = { [agentInvocationsDevHeader]: "1" }): Request {
@@ -61,7 +59,6 @@ function tokenHeaders(token = devToken, serverId = devServerId): Record<string, 
   return { [agentInvocationsDevHeader]: "1", [agentInvocationsDevTokenServerHeader]: serverId, [workspaceDevTokenHeader]: token }
 }
 
-/** Calls the handler as the generated Nitro handler does, with the project root and the server ID. */
 async function cancelRequest(body: unknown, headers: Record<string, string> = tokenHeaders()): Promise<Response> {
   return await handleAgentInvocationsDevRequest(devRequest(body, headers), { rootDir: devRoot, serverId: devServerId })
 }
@@ -88,7 +85,6 @@ describe("Agent Invocations Nitro dev handler", () => {
       await writeFile(join(root, "server/agents/echo.ts"), "export default {}")
       const hook = hubAgent({ routes: { discordGateway: true } }).configResolved
       if (typeof hook !== "function") throw new Error("Expected a configResolved hook")
-      // SAFETY: Agent output generation reads only these resolved config fields in this fixture.
       await hook.call({} as never, { root, command: "serve", plugins: [], resolve: { alias: [] } } as never)
       for (const file of ["invocations-dev-handler.ts", "chat-webhook-route.ts", "discord-gateway-route.ts"]) {
         const source = await readFile(join(root, ".vitehub/agent", file), "utf8")
@@ -106,11 +102,9 @@ describe("Agent Invocations Nitro dev handler", () => {
       const plugin = hubAgent({ providers: { state: { driver: "memory" } } })
       const hook = plugin.configResolved
       if (typeof hook !== "function") throw new Error("Expected a configResolved hook")
-      // SAFETY: Agent output generation reads only these resolved config fields in this fixture.
       await hook.call({} as never, { root, command: "serve", plugins: [], build: { outDir: "dist" }, resolve: { alias: [] }, server: { port: 5173 } } as never)
       const source = await readFile(join(root, ".vitehub/agent/invocations-dev-handler.ts"), "utf8")
       expect(source).not.toContain("defineEventHandler")
-      // Execute the generated route with its real owner handler to verify the authorization boundary.
       const route: { fetch: (request: Request) => Promise<Response> } = new Function("handleViteHubDevRequest", source.replace(/^import .*\n/gm, "").replace("export default", "return"))(handleAgentInvocationsDevRequest)
       const body = { id: "ainv_missing", operation: "cancel" }
       expect((await route.fetch(devRequest(body))).status).toBe(403)
@@ -135,7 +129,6 @@ describe("Agent Invocations Nitro dev handler", () => {
       const generate = async (config: Record<string, unknown>) => {
         const hook = hubAgent({ providers: { state: { driver: "memory" } } }).configResolved
         if (typeof hook !== "function") throw new Error("Expected a configResolved hook")
-        // SAFETY: Agent output generation reads only these resolved config fields in this fixture.
         await hook.call({} as never, { root, command: "serve", plugins: [], build: { outDir: "dist" }, resolve: { alias: [] }, ...config } as never)
       }
       const snapshot = async () => {
@@ -149,7 +142,6 @@ describe("Agent Invocations Nitro dev handler", () => {
       await generate({ server: { port: 5173 } })
       const devServerFiles = await snapshot()
       expect(Object.keys(devServerFiles)).toContain("invocations-dev-handler.ts")
-      // The dev server watches these files, so a rewrite with the same bytes still rebuilds it.
       await new Promise(resolve => setTimeout(resolve, 20))
       await generate({ server: {}, vitehubCliDiscovery: true })
       expect(await snapshot()).toEqual(devServerFiles)

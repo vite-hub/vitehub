@@ -1,6 +1,5 @@
 import type { AgentRunInput } from "../types.ts"
 
-// Live signals stay local. Trusted runtimes restore only their caller provenance.
 const callerAbortSignals = new WeakMap<object, boolean | undefined>()
 
 export function markAgentInvocationCallerAbortSignal(input: AgentRunInput, supplied: boolean | undefined): void {

@@ -13,8 +13,6 @@ it("captures attachment getters at import before the first message or brand chec
   const blob = new Blob(["hello"])
   const buffer = new ArrayBuffer(3)
   const bytes = new Uint8Array([1, 2, 3])
-  // Attachment validation also reads the public byteLength property. Keep those
-  // reads stable while replacing the getters used for the intrinsic brand checks.
   Object.defineProperty(buffer, "byteLength", { value: 3 })
   Object.defineProperty(bytes, "byteLength", { value: 3 })
   const getters = [

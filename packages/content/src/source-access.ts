@@ -58,12 +58,10 @@ export interface PublicRuleFacts {
   pulls(): Promise<GitHubPullRequest[]>
 }
 
-/** Whether a branch is private: one that the app lists, such as the CMS draft branch, or a CMS publish branch. */
 function isPrivateBranch(branch: string, privateBranches: ReadonlySet<string>): boolean {
   return privateBranches.has(branch) || branch.startsWith(publishBranchPrefix)
 }
 
-/** What a pull request makes public: its head commit, when it is open or merged, and from the same repository or labelled. */
 function pullAllows(pull: GitHubPullRequest, privateBranches: ReadonlySet<string>): "pull" | "label" | undefined {
   if (pull.state !== "open" && !pull.merged) return
   if (!pull.fork) return isPrivateBranch(pull.head, privateBranches) ? undefined : "pull"

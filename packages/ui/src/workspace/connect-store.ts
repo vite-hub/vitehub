@@ -26,7 +26,6 @@ function browserStorage(kind: "session" | "local" | "memory"): Storage | undefin
     return kind === "local" ? window.localStorage : window.sessionStorage;
   }
   catch {
-    // Storage throws when the browser blocks it, for example in some private modes. Tokens then stay in memory.
     return undefined;
   }
 }
@@ -52,7 +51,6 @@ export function useConnectStore(options: UseConnectStoreOptions = {}): ConnectSt
   const key = options.key ?? "vitehub:connect";
   const storage = browserStorage(options.storage ?? "session");
   const credentials = ref<ConnectCredentials>({});
-  // In a component, load after mount so the first client render matches the server, which cannot read storage.
   const load = () => { credentials.value = read(storage, key); };
   if (getCurrentInstance()) onMounted(load);
   else load();

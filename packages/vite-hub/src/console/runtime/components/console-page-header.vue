@@ -4,29 +4,11 @@ import ConsoleSidebarTrigger from "./console-sidebar-trigger.vue";
 import ConsoleAppCrumb from "./console-app-crumb.vue";
 import Icon from "./console-icon.vue";
 
-/**
- * The header of every Console page: the sidebar button, the app, the pages above this one, the title, a quiet mono
- * description such as a collection's glob or a store name, the tabs of the page, and the actions on the right. Content,
- * KV, Database, Blob, and the contributed sections share it, so titles keep one weight, one height, and one place for the
- * next action.
- *
- * Ancestors hide on small screens; Back then leads one level up. A `UTabs` view switch goes in the `tabs` slot, after the
- * title, never in `right`. Tabs keep their full labels. On a phone they move to their own row under the title, without
- * their icons.
- *
- * On a phone, a page with a section sidebar shows its title as the button that opens that sidebar, and a button in
- * `right` with `data-compact` shows only its icon. Its label stays its accessible name. Leave the primary action without
- * it.
- */
 withDefaults(defineProps<{
-  /** One level up. Pages with ancestors usually pass the last one. */
   back?: { label: string, to: RouteLocationRaw };
-  /** Shown after the title on wide screens, such as `posts/**\/*.md`. */
   description?: string;
   title: string;
-  /** Pages above this one, outermost first. */
   trail?: readonly { label: string, to: RouteLocationRaw }[];
-  /** Show the button that opens the section sidebar on small screens. Pages without a sidebar turn it off. */
   toggle?: boolean;
 }>(), { toggle: true, trail: () => [] });
 </script>
@@ -42,7 +24,7 @@ withDefaults(defineProps<{
       <span class="contents" :class="{ 'max-sm:hidden': toggle }">
         <ConsoleSidebarTrigger />
       </span>
-      <UButton v-if="back" :to="back.to" variant="ghost" icon="i-lucide-arrow-left" :aria-label="`Back to ${back.label}`" />
+      <RouterLink v-if="back" data-slot="button" :aria-label="`Back to ${back.label}`" data-variant="ghost" data-size="sm" data-square :to="back.to"><Icon name="i-lucide-arrow-left" data-slot="leadingIcon" /></RouterLink>
       <button
         v-if="toggle"
         type="button"
@@ -159,7 +141,7 @@ withDefaults(defineProps<{
     display: none;
   }
 
-  .vitehub-page-header [data-slot="right"] [data-compact]:has(> [data-slot="leadingIcon"]) {
+  .vitehub-page-header [data-slot="right"] [data-compact]:has(> :is([data-slot="leadingIcon"], [data-slot="spinner"])) {
     justify-content: center;
     padding-inline: 0.375rem;
   }

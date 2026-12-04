@@ -16,6 +16,7 @@ import type { Diagnostic } from "nostics"
 import type { CloudflareRateLimitBinding } from "./drivers/cloudflare.ts"
 import type { CheckRateLimitErrorCode, CheckRateLimitOptions, RateLimitDecision, RateLimiter, RateLimitPolicy, RateLimitRefundResult, RateLimitRequest, RateLimitRequestEvent, RateLimitRuntimeConfig, RefundRateLimitErrorCode, RequireRateLimitOptions } from "./types.ts"
 import { rateLimitErrorDiagnostics } from "./error-diagnostics.ts"
+import { isObject } from "@vite-hub/internal/object"
 
 const guardOptionKeys = {
   checkRateLimit: new Set([...rateLimitPolicyKeys, "key"]),
@@ -31,10 +32,6 @@ interface RateLimitRequestScope {
   clientAddress?: string
   cloudflareEnv?: Record<string, unknown>
   headers: RateLimitRequest["headers"]
-}
-
-function isObject(value: unknown): value is object {
-  return value !== null && typeof value === "object"
 }
 
 function isWebRequest(value: unknown): value is Request {

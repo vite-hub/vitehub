@@ -50,7 +50,7 @@ export const heroJobs: readonly {
     label: "KV",
     path: "server/api/settings.get.ts",
     code: [
-      'import { defineEventHandler } from "h3"',
+      'import { defineEventHandler } from "nitro/h3"',
       'import { kv } from "vite-hub/kv"',
       "",
       "export default defineEventHandler(async () => {",
@@ -73,7 +73,7 @@ export const heroJobs: readonly {
     label: "Database",
     path: "server/api/notes.get.ts",
     code: [
-      'import { defineEventHandler } from "h3"',
+      'import { defineEventHandler } from "nitro/h3"',
       'import { useDatabase } from "vite-hub/database"',
       "",
       "export default defineEventHandler(() => {",
@@ -95,7 +95,7 @@ export const heroJobs: readonly {
     label: "Blob",
     path: "server/api/avatars.post.ts",
     code: [
-      'import { defineEventHandler } from "h3"',
+      'import { defineEventHandler } from "nitro/h3"',
       'import { blob } from "vite-hub/blob"',
       "",
       "export default defineEventHandler(async (event) => {",
@@ -120,7 +120,7 @@ export const heroJobs: readonly {
     label: "Queue",
     path: "server/api/welcome.post.ts",
     code: [
-      'import { defineEventHandler, readBody } from "h3"',
+      'import { defineEventHandler, readBody } from "nitro/h3"',
       'import { sendQueue } from "vite-hub/queue"',
       "",
       "export default defineEventHandler(async (event) => {",
@@ -173,7 +173,7 @@ export const agentStory = {
       path: "server/api/reviews.get.ts",
       label: "reviews.get.ts",
       code: [
-        'import { defineEventHandler } from "h3"',
+        'import { defineEventHandler } from "nitro/h3"',
         'import { kv } from "vite-hub/kv"',
         "",
         "export default defineEventHandler(async () => {",

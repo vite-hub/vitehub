@@ -85,7 +85,6 @@ describe("generated Nitro plugin", () => {
     const node = await generatePlugin({ driver: "fs", images: { transformer: "photon" } })
     expect(node).toContain("setBlobPhotonLoader(() => import('@cf-wasm/photon'))")
     expect(node).not.toContain("sharp")
-    // The Worker gets the compiled module itself, so Photon loads with and without `wasm.lazy`.
     const previousHost = process.env.VITEHUB_HOST
     process.env.VITEHUB_HOST = "cloudflare"
     const worker = await generatePlugin({ bucketName: "assets", driver: "cloudflare", images: { transformer: "photon" } })
@@ -129,7 +128,6 @@ describe("generated Nitro plugin", () => {
       peerDependencies: { "@cf-wasm/photon": "^0.4.0" },
       peerDependenciesMeta: { "@cf-wasm/photon": { optional: true } },
     }))
-    // A previous build's plugin makes Vite resolve from its directory and return an optional-peer placeholder.
     await mkdir(join(root, ".vitehub/nitro/blob"), { recursive: true })
     await writeFile(join(root, ".vitehub/nitro/blob/plugin.ts"), "export {}")
     for (const driver of ["fs", "cloudflare"] as const) {

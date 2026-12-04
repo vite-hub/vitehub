@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle } from "@vite-hub/ui";
 import { computed, ref, watch } from "vue";
 
@@ -9,12 +10,9 @@ import { consoleAddPrimitiveOpen } from "../client/sidebar";
 import { useConsoleToast } from "../client/toast";
 import { consolePrimitives } from "../sections";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import Icon from "./console-icon.vue";
 import ConsoleSectionIcon from "./console-section-icon.vue";
 
-/**
- * Lists the primitives that the app does not use yet. A chosen primitive shows a prompt for a coding agent first, and
- * the `vitehub add` command for people who do it by hand. The Console never changes the app itself.
- */
 const props = defineProps<{
   appName: string;
   navigation?: ConsoleNavigation;
@@ -37,7 +35,6 @@ function choose(id: string | undefined): void {
   consoleAddPrimitiveChoice.value = id;
 }
 
-/** Enter in the filter opens the first match, as in a command palette. */
 function chooseFirst(): void {
   const first = groups.value[0]?.primitives[0];
   if (first) choose(first.id);
@@ -134,8 +131,8 @@ function copyFailed(): void {
 
     <template v-if="chosen" #footer>
       <div class="flex w-full items-center justify-between gap-2">
-        <UButton color="neutral" variant="ghost" icon="i-lucide-arrow-left" label="Back" @click="choose(undefined)" />
-        <UButton color="neutral" variant="outline" trailing-icon="i-lucide-arrow-up-right" label="Docs" :to="chosen.docs" target="_blank" rel="noreferrer" />
+        <Button data-variant="ghost" data-size="sm" @click="choose(undefined)"><Icon name="i-lucide-arrow-left" data-slot="leadingIcon" /><span data-slot="label">Back</span></Button>
+        <a data-slot="button" data-variant="outline" data-size="sm" :href="chosen.docs" target="_blank" rel="noreferrer"><span data-slot="label">Docs</span><Icon name="i-lucide-arrow-up-right" data-slot="trailingIcon" /></a>
       </div>
     </template>
   </UModal>

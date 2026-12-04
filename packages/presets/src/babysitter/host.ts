@@ -36,7 +36,6 @@ export function envString(value: unknown): string | undefined {
   return hasRuntimeType(plain, "string") && plain.trim() ? plain.trim() : undefined;
 }
 
-/** Accept PEM secrets from systemd and dotenv files that encode newlines as `\\n`. */
 function normalizePrivateKey(value: string | undefined): string | undefined {
   return value?.replace(/\\n/g, "\n");
 }
@@ -69,7 +68,6 @@ export async function cleanupLegacyBabysitterCheckouts(dataDir: string): Promise
   try {
     await promisify(execFile)(process.execPath, ["--input-type=module", "--eval", cleanCheckoutPoolScript, String(info.dev), String(info.ino)], { cwd: claimed });
   } catch (error) {
-    // A failed execFile() call carries the child's stderr.
     if (isRuntimeRecord(error) && String(error.stderr ?? "").includes(checkoutPoolReplacedMessage)) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_CHECKOUT_POOL_REPLACED({ path: claimed, cause: error });
     }
@@ -120,7 +118,6 @@ export async function ensureBabysitterLabels(github: Pick<GitHubHost, "forge">, 
   return { created, failed };
 }
 
-// A `.cleanup-<pid>-<time>` suffix is left by earlier releases that renamed a checkout before removal.
 const passWorkspace = /^(?:vitehub-provider-(?:launch-|tmp-|inspection-)?[A-Za-z0-9]{6}|vitehub-baseline-[A-Za-z0-9]{6}|vitehub-[\w.-]+-pr-\d+-[A-Za-z0-9]{6}(?:\.meta\.json|\.cleanup-\d+-\d+)?|t3-provider-runtime-[A-Za-z0-9]{6})$/;
 
 /**
@@ -146,7 +143,6 @@ export async function createBabysitterProcessHost(context: AgentProcessHostConte
   // SAFETY: the Babysitter preset attaches this contribution only to its own configured definitions.
 const agent = context.agent as AgentInput & { options: { filter: GitHubPullRequestFilter; lifecycle?: import("../babysitter.ts").BabysitterLifecycleOptions; concurrency: number; driver?: string; admission: BabysitterAdmissionOptions; install?: import("../babysitter.ts").BabysitterInstall; capacity?: import("../babysitter.ts").BabysitterOptions["capacity"]; placement?: import("../babysitter.ts").BabysitterPlacement; warmWorkspaces?: boolean | BabysitterWarmWorkspaces } };
   await cleanupLegacyBabysitterCheckouts(context.dataDir);
-  // Report every missing secret at startup, not the webhook secret on the first delivery.
   const app = await readGitHubAppEnvironment({}, { webhookSecret: true });
   const credentials = createGitHubAppCredentials(app);
   const repositories = babysitterRepositories(agent.options.filter, signal => credentials.repositories(signal));
@@ -158,17 +154,12 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
     ...(agent.options.placement?.remoteActive ? { remoteActive: () => agent.options.placement?.remoteActive?.() ?? 0 } : {}),
     concurrency: agent.options.concurrency,
   };
-  // Conflict preparation installs like a worker before its model pass starts, so it samples memory and
-  // pressure the same way. Its own sampler keeps the worker sampler's pause hysteresis intact.
   const hostSample = createProcessAgentCapacity(capacity).adaptive!;
   const host = await createProcessAgentHost({
     name: context.agentName,
     dataDir: context.dataDir,
     invocations: agent.invocations,
     invocationAgentName: `${context.agentName}-worker`,
-    // A webhook claim owns a PR until its provider pass finishes or records a
-    // durable wait. Keep transient provider pressure in this host queue rather
-    // than failing the claim, while bounding how long a checkout can be held.
     capacity: {
       ...capacity,
       queue: {
@@ -179,9 +170,6 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
     intervalMs: 10_000,
     run: async (reason, run, accepting) => await runtime?.reconcile(reason, run, accepting),
   });
-  // Placement telemetry does not guarantee that every lease is remote:
-  // place() may still return a local lease, which uses hostInstall(). Keep
-  // host prerequisites in admission for all placement configurations.
   const preflight = createBabysitterPreflight(agent.options.install ?? true);
   const buildRevision = typeof __VITEHUB_PRESETS_BUILD_REVISION__ === "undefined" ? presetsBuildRevision(fileURLToPath(new URL("../../", import.meta.url))) : __VITEHUB_PRESETS_BUILD_REVISION__;
   const admission = createBabysitterAdmission({
@@ -189,16 +177,13 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
     limits: resolveBabysitterAdmissionLimits(agent.options.admission),
     check: async () => (await preflight()).pause ?? await agent.options.admission?.check?.(),
   });
-  // One kept workspace per open PR. The TMPDIR sweep and the legacy checkout cleanup never reach this root.
   const warmWorkspaces = agent.options.warmWorkspaces;
-  // Each pass runs in its own provider thread, and only `resumeThreads` continues one. Without it, no pass reads a stored session.
   const resumeThreads = typeof warmWorkspaces === "object" && warmWorkspaces.resumeThreads === true;
   const workspaces = warmWorkspaces ? createPullRequestWorkspaces({
     root: join(context.dataDir, "pr-workspaces"),
     ...(warmWorkspaces === true ? {} : warmWorkspaces),
     ...(resumeThreads ? { deleteSession: (repository: string, number: number, session: string) => host.deleteProviderSession(`${pullRequestThreadId(repository, number)}:${session}`) } : {}),
   }) : undefined;
-  // Workers share the assigned journal and keep provider sessions in the host directory.
   const worker = defineAgent({
     extends: agent,
     invocations: host.invocations,
@@ -219,7 +204,6 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
     error: host.error,
     wake: () => host.wake(),
     admission: signal => admission(undefined, signal),
-    // A sample that times out while the disk is busy keeps the worker queue's fallback slots instead of none.
     hostCapacity: async ({ active, signal }) => {
       try {
         return await hostSample.sample({ active, concurrency: capacity.concurrency, pending: 0,
@@ -245,7 +229,6 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
     }
     return await admission.health();
   });
-  // No pass runs yet, so workspaces from an earlier process are garbage.
   const swept = await sweepBabysitterWorkspaces();
   const workspaceStatus = async (repository: string, number: number): Promise<PullRequestWorkspaceStatus> => {
     if (!repositories.known().includes(repository.toLowerCase())) return "unknown";
@@ -257,7 +240,6 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
     error => host.error("babysitter.workspaces.prune_failed", error, { reason }),
   );
   let workspaceSweep: ReturnType<typeof setInterval> | undefined;
-  // GitHub does not retry failed webhook deliveries. Lost check results leave green PRs waiting.
   const redelivery = createWebhookRedelivery({ source: credentials, event: host.event, error: host.error });
   let redeliverySweep: ReturnType<typeof setInterval> | undefined;
   let starting: Promise<void> | undefined;
@@ -265,7 +247,6 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
   return {
     start() {
       registerAgentProcessHostIntake(context.agentName, async ({ deliveryId, event, payload }) => {
-        // Installing the App on a repository enrolls it when no allow list is configured.
         const enrolled = repositories.observe(event, payload);
         if (enrolled) host.event("babysitter.repositories.changed", { event, repositories: repositories.known().length });
         const result = await inbox.ingest(deliveryId, event, payload);
@@ -276,8 +257,6 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
         if (result.updated.length || enrolled || mainRepair || event === "installation" || event === "installation_repositories") host.wake("webhook");
         return Response.json(result, { status: 202 });
       });
-      // Bring over an inbox file from a hand-wired Babysitter once, before the first claim.
-      // This process owns the inbox scope, so no lease from an earlier process belongs to a running pass.
       starting = inbox.importLegacyFile(".vitehub/pull-request-inbox.sqlite")
         .catch(error => host.error("babysitter.legacy-import.failed", error))
         .then(() => closing ? 0 : inbox.releaseLeases())

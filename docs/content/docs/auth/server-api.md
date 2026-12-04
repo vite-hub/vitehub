@@ -22,6 +22,7 @@ icon: i-lucide-code-2
 | `withAuth` from `vite-hub/auth/server` | Run a handler only when a session exists. |
 | `withAuthorization` from `vite-hub/auth/server` | Run a handler only after `true` or an `authorize` callback accepts the request. Never redirects to sign-in. |
 | `requireAuth`, `requireAuthorization` from `vite-hub/auth/server` | Check the session inside a handler. They return the checked session or throw an HTTP error. |
+| `authMiddleware` from `vite-hub/auth/server` | Check the session in route `middleware`, before H3 validates the request. See [Check access before validation](#check-access-before-validation). |
 | `requireCaller` from `vite-hub/auth/server` | Return who calls: a person with a session or an Agent with an [MCP access token](/docs/auth/configure#sign-mcp-clients-in). See [Tell a person from an Agent](#tell-a-person-from-an-agent). |
 | `requireServiceToken`, `checkServiceToken` from `vite-hub/env` | Check the bearer token of a route that a script or a runner calls. No session and no Auth setup. See [Service tokens](/docs/env/service-tokens). |
 | `defineAbilities`, `deny`, `guest` from `vite-hub/auth/abilities` | Write the rules of `shared/abilities.ts`. See [Abilities](/docs/auth/abilities). |
@@ -99,7 +100,7 @@ For a sign-out route of your own, call `signOut(event)` from `vite-hub/auth/serv
 
 ```ts [server/routes/logout.get.ts]
 import { signOut } from 'vite-hub/auth/server'
-import { defineHandler } from 'h3'
+import { defineHandler } from 'nitro/h3'
 
 export default defineHandler(event => signOut(event, { redirectTo: '/login' }))
 ```
@@ -111,7 +112,7 @@ export default defineHandler(event => signOut(event, { redirectTo: '/login' }))
 
 ### Client plugins
 
-To use Better Auth client plugins, such as `adminClient()`, export their options from `app/auth.client.ts` in a Nuxt app, or from `auth.client.ts` in the Vite root. The default client, `useUserSession()`, `useAuthClient()`, and the Nuxt page guard then use one client with these plugins.
+To use Better Auth client plugins, such as `adminClient()`, export their options from `app/auth.client.ts` in a Nuxt app, or from `auth.client.ts` in the Vite root. The default client, `useUserSession()`, `useAuthClient()`, and the Nuxt page guard then use one client with these plugins. Auth loads one file. When the Nuxt app has none, one layer can supply `app/auth.client.ts`. A layer file that Auth would not load fails the build with `AUTH_LAYER_CLIENT_IGNORED`.
 
 ```ts [app/auth.client.ts]
 import { adminClient } from 'better-auth/client/plugins'
@@ -131,6 +132,19 @@ const { data } = await client.admin.listUsers({ query: { limit: 10 } })
 </script>
 ```
 
+A Nuxt layer that does not own `app/auth.client.ts` adds its client plugins with `extendAuthClient()` in `app/auth.client.extend.ts`. The app can have the file too, and in a Vite app it is beside `auth.client.ts`. Auth adds the plugins after the ones of `auth.client.ts`: first the file of the app, then the files of the layers in Nuxt priority order.
+
+```ts [layers/payments/app/auth.client.extend.ts]
+import { adminClient } from 'better-auth/client/plugins'
+import { extendAuthClient } from 'vite-hub/auth/vue'
+
+export default extendAuthClient({
+  plugins: [adminClient()],
+})
+```
+
+- `extendAuthClient()` takes `plugins` only. Another option fails the build with `AUTH_EXTENSION_OPTION_INVALID`.
+- Two files with a client plugin of the same id fail with `AUTH_DUPLICATE_PLUGIN` when the client loads.
 - `defineAuthClient()` takes the options of Better Auth's `createAuthClient()`. ViteHub sets `basePath`. In Nuxt, it is the `basePath` of the Auth Definition, below `app.baseURL`.
 - The client imports the file together with Better Auth, on first use, not when the app starts.
 - ViteHub writes the type of the file to `.vitehub/types/auth.d.ts`, so `client.admin` and the other plugin endpoints are typed. Restart the dev server after you add or remove the file.
@@ -145,7 +159,7 @@ Server code reads the Better Auth instance of a request with `useAuth(event)`. I
 
 ```ts [server/api/session.get.ts]
 import { useAuth } from 'vite-hub/auth/server'
-import { defineHandler } from 'h3'
+import { defineHandler } from 'nitro/h3'
 
 export default defineHandler(event => useAuth(event).api.getSession({ headers: event.req.headers }))
 ```
@@ -154,7 +168,7 @@ The instance has the endpoints of your Auth Definition's plugins, without a cast
 
 ```ts [server/api/users.get.ts] fragment
 import { requireAuthorization, useAuth } from 'vite-hub/auth/server'
-import { defineHandler } from 'h3'
+import { defineHandler } from 'nitro/h3'
 
 export default defineHandler(async (event) => {
   await requireAuthorization(event, ({ user }) => user.role === 'admin')
@@ -165,7 +179,7 @@ export default defineHandler(async (event) => {
 To protect a route, wrap its handler. The guard checks the request, and your handler runs only if the check passes, with the checked `authorization`. You write no `if`, so a forgotten one cannot run the protected action.
 
 ```ts [server/api/profile.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { withAuth } from 'vite-hub/auth/server'
 
 export default defineEventHandler(withAuth((event, { user }) => ({ id: user.id })))
@@ -177,7 +191,7 @@ Every refusal of the guards has one JSON body in H3's error format, with a stabl
 
 ```ts [server/api/me.get.ts]
 import { requireAuth } from 'vite-hub/auth/server'
-import { defineHandler } from 'h3'
+import { defineHandler } from 'nitro/h3'
 
 export default defineHandler(async (event) => {
   const { user } = await requireAuth(event)
@@ -185,12 +199,38 @@ export default defineHandler(async (event) => {
 })
 ```
 
+### Check access before validation
+
+H3 applies `validate.query` and `validate.headers` before your handler runs. A guard inside the handler, such as `requireAuth(event)` or `withAuth()`, comes too late: a guest who sends a bad query gets `400`, and the error shows the values that your schema allows. Put `authMiddleware()` in `middleware`. H3 runs route middleware first, so the guest gets `401`:
+
+```ts [server/api/inbox.get.ts]
+import { defineValidatedHandler } from 'nitro/h3'
+import * as v from 'valibot'
+import { authMiddleware, requireAuth } from 'vite-hub/auth/server'
+
+export default defineValidatedHandler({
+  middleware: [authMiddleware()],
+  validate: { query: v.object({ view: v.picklist(['open', 'archived']) }) },
+  handler: async (event) => {
+    const { user } = await requireAuth(event)
+    return { user: user.id, view: event.url.searchParams.get('view') }
+  },
+})
+```
+
+- `authMiddleware()` rejects like `requireAuth()`: `401`, or the `access.signIn` redirect for an HTML request. `authMiddleware(authorize)` rejects like `requireAuthorization()`: `401` without a session, and `403` when `authorize` returns `false`.
+- It returns nothing when the check passes, so the route answers with its handler. Do not put `requireAuth` itself in `middleware`: H3 sends what a middleware returns, so a signed-in user gets the session object as the answer.
+- `requireAuth(event)` in the handler gives you the user. It uses the session that the middleware read, so the request reads the session once.
+- For path parameters, call H3's `getValidatedRouterParams(event, schema)` in the handler after checking access.
+- `validate.body` and `readValidatedBody()` read the body only when your handler asks for it, so a guard on the first line of the handler runs before them. Call the guard before you read the body.
+- `access.routes` also runs before validation, for every route that it matches.
+
 ### Tell a person from an Agent
 
 `requireAuth()` accepts only a session. When your app also signs MCP clients in with [`mcpOAuth()`](/docs/auth/configure#sign-mcp-clients-in), call `requireCaller(event)`. It returns `[error, caller]`. `caller.kind` is `'browser'` for a person with a session, and `'agent'` for an MCP client with the person's access token:
 
 ```ts [server/api/notes/[id].delete.ts]
-import { defineHandler, HTTPError } from 'h3'
+import { defineHandler, HTTPError } from 'nitro/h3'
 import { requireCaller } from 'vite-hub/auth/server'
 
 export default defineHandler(async (event) => {
@@ -227,6 +267,7 @@ export default defineHandler(async (event) => {
 | `withAnonymousAuthorization(authorize, handler, definition?)` | Like `withAuthorization()`, but a signed-out caller also reaches `authorize`, with `session` and `user` set to `null`. `false` returns JSON `401` (`SIGNED_OUT`) for a signed-out caller and `403` (`FORBIDDEN`) for a signed-in one. |
 | `requireAuth(event, definition?)` | Returns the checked `authorization` when a session exists. Otherwise it throws an `HTTPError` with the status and headers of the `withAuth()` response. |
 | `requireAuthorization(event, authorize, definition?)` | Returns the checked `authorization` when allowed. Otherwise it throws an `HTTPError` with the status and headers of the `withAuthorization()` response. |
+| `authMiddleware(authorize?)` | Returns route middleware that returns nothing when the check passes. Otherwise it throws the error of `requireAuth()`, or of `requireAuthorization()` when you pass `authorize`. |
 | `requireCaller(event, definition?)` | Returns `[error, caller]`: a person with a session (`kind: 'browser'`) or an Agent with an MCP access token (`kind: 'agent'`). See [Tell a person from an Agent](#tell-a-person-from-an-agent). |
 | `requireAbility(event, name, ...args)` | Returns `authorization` when the [ability](/docs/auth/abilities) allows the caller. Else throws `AbilityError`, which H3 sends with status `401`, `403`, or the status of `deny()`, and `{ code, details }` in `data`. |
 | `can(event, name, ...args)` | Returns `true` when the ability allows the caller, else `false`. |
@@ -268,7 +309,7 @@ The `error.code` tells the user why they cannot get in.
 | `AUTH_GITHUB_NOT_ORG_MEMBER` | GitHub answers `404`, or the invitation is pending. | Answer `403`. |
 
 ```ts [server/utils/require-team-member.ts]
-import { HTTPError } from 'h3'
+import { HTTPError } from 'nitro/h3'
 import { checkGitHubOrgMember } from 'vite-hub/auth'
 
 const statuses = {
@@ -291,7 +332,7 @@ Sign-in and every session already check [`VITEHUB_MEMBERS`](/docs/auth/configure
 ```ts [server/api/uploads/[ticket].put.ts]
 import { checkAuthMember } from 'vite-hub/auth/server'
 import { kv } from 'vite-hub/kv'
-import { defineHandler, getRouterParam, HTTPError } from 'h3'
+import { defineHandler, getRouterParam, HTTPError } from 'nitro/h3'
 
 export default defineHandler(async (event) => {
   // The upload page stored the uploader's user id under the ticket.
@@ -368,7 +409,7 @@ Other generated ViteHub routes check access on every request, even without an ap
 
 ```ts [server/middleware/members-only.ts]
 import { checksOwnAccess } from 'vite-hub/auth'
-import { defineHandler } from 'h3'
+import { defineHandler } from 'nitro/h3'
 
 export default defineHandler((event) => {
   if (checksOwnAccess(event)) return
@@ -486,7 +527,7 @@ export const isAdmin = () => user.value?.role === 'admin'
 ```
 
 ```ts [server/api/reports.get.ts]
-import { defineHandler } from 'h3'
+import { defineHandler } from 'nitro/h3'
 import { requireAuth } from 'vite-hub/auth/server'
 
 export default defineHandler(async (event) => {

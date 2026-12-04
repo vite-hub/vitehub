@@ -7,7 +7,6 @@ import { handleAuthRequest, resetAuth, signOut } from "../src/internal/server.ts
 
 const stored = vi.hoisted(() => ({ db: {} as Record<string, Record<string, unknown>[]> }))
 
-// `signOut()` uses the discovered Auth Definition, as an app route does.
 vi.mock("#vitehub/auth/definition", async () => {
   const { memoryAdapter } = await import("better-auth/adapters/memory")
   const { defineFixedAuth } = await import("./fixed-auth.ts")
@@ -51,7 +50,6 @@ describe("signOut()", () => {
   it("ends the session of a GET /logout request and redirects with the cleared cookies", async () => {
     const cookie = await signUp()
     expect(stored.db.session).toHaveLength(1)
-    // Quiver's GET /logout route: a link in the page, no JSON POST.
     const event = new H3Event(new Request(`${origin}/logout`, { headers: { accept: "text/html", cookie } }))
     installStandardContext(event)
     const response = await signOut(event, { redirectTo: "/login" })

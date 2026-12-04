@@ -1,15 +1,11 @@
 <script setup lang="ts">
-// `::examples`: one tab per `:::example`. Each example's Playground link and Preview and Code switch sit at the end of
-// the tab row.
 import type { VNode } from "vue"
 
 const slots = useSlots()
 const items = computed(() => (slots.default?.() ?? []).filter((node: VNode) => typeof node.type === "object"))
 const labels = computed(() => items.value.map((node, at) => String(node.props?.label ?? `Example ${at + 1}`)))
 const active = ref(0)
-// Mount each preview on first use, then retain its state between tabs.
 const opened = ref(new Set([0]))
-// One view for every example, so Code stays on when the reader changes tabs.
 const view = ref<"preview" | "code">("preview")
 const tabs = computed(() => labels.value.map((label, at) => ({ label, value: at })))
 

@@ -1,4 +1,4 @@
-import { asUnknownBoundary, isRuntimeRecord } from "./internal/runtime-type.ts"
+import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import type { AgentUsageRecord } from "./types.ts"
 import { messageDiagnostics } from "./message-diagnostics.ts"
 
@@ -429,7 +429,6 @@ function normalizePart(part: MessagePart | string, index: number): MessagePart {
 }
 
 function omitUndefined<T extends Record<string, unknown>>(value: T): T {
-  // SAFETY: Message parsing establishes the asserted serialized message contract.
   return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T
 }
 
@@ -476,7 +475,6 @@ export function appendMessageText(message: Message, text: string): Message {
 export function getToolInvocations(message: Message): ToolInvocation[] {
   const invocations = new Map<string, ToolInvocation>()
   const approvalRequests = new Map(message.parts.flatMap(part => part.type === "approval-request"
-    // SAFETY: Message parsing establishes the asserted serialized message contract.
     ? [[part.toolCallId ?? part.id, part] as const]
     : []))
 
@@ -632,7 +630,6 @@ export function validateMessage(message: Message): void {
           if (!("data" in part)) throw messageDiagnostics.AGENT_R0663({ message: "[vitehub:messages] data part requires data." })
           break
         }
-        // SAFETY: Message parsing establishes the asserted serialized message contract.
         throw messageDiagnostics.AGENT_R0664({ message: `[vitehub:messages] Unsupported message part type: ${String((part as { type?: unknown }).type)}.` })
     }
   }
@@ -667,39 +664,31 @@ export function applyStreamEvent(messages: Message[], event: StreamEvent): Messa
       last.text += event.text
     }
     else {
-      // SAFETY: Message parsing establishes the asserted serialized message contract.
       message.parts.push(omitUndefined({ id: event.id, text: event.text, type: "text" }) as TextPart)
     }
   }
   else if ("data" in event && (event.type === "data" || event.type.startsWith("data-"))) {
-    // SAFETY: Message parsing establishes the asserted serialized message contract.
     message.parts.push({ ...omitUndefined({ id: event.id, type: event.type }), data: event.data } as DataPart)
   }
   else if (event.type === "tool-input-start") {
-    // SAFETY: Message parsing establishes the asserted serialized message contract.
     message.parts.push(omitUndefined({ id: event.id, input: event.input, name: event.name, state: "running", type: "tool-call" }) as ToolCallPart)
   }
   else if (event.type === "tool-call") {
     const existing = message.parts.find((part): part is ToolCallPart => part.type === "tool-call" && part.id === event.id)
     if (existing && event.input !== undefined) existing.input = event.input
-    // SAFETY: Message parsing establishes the asserted serialized message contract.
     else if (!existing) message.parts.push(omitUndefined({ id: event.id, input: event.input, name: event.name, state: "proposed", type: "tool-call" }) as ToolCallPart)
   }
   else if (event.type === "tool-result") {
-    // SAFETY: Message parsing establishes the asserted serialized message contract.
     message.parts.push(omitUndefined({ error: event.error, id: event.id, name: event.name, output: event.output, state: event.error ? "failed" : "completed", type: "tool-result" }) as ToolResultPart)
   }
   else if (event.type === "approval-request") {
-    // SAFETY: Message parsing establishes the asserted serialized message contract.
     message.parts.push(omitUndefined({ id: event.id, input: event.input, name: event.name, reason: event.reason, toolCallId: event.toolCallId, type: "approval-request" }) as ApprovalRequestPart)
   }
   else if (event.type === "approval-decision") {
     const decidedAt = normalizeCreatedAt(event.decidedAt)
-    // SAFETY: Message parsing establishes the asserted serialized message contract.
     message.parts.push(omitUndefined({ approved: event.approved, decidedAt, id: event.id, reason: event.reason, type: "approval-decision" }) as ApprovalDecisionPart)
   }
   else if (event.type === "error") {
-    // SAFETY: Message parsing establishes the asserted serialized message contract.
     message.parts.push(omitUndefined({ error: event.error, id: event.id, recoverable: event.recoverable, type: "error" }) as ErrorPart)
   }
 
@@ -730,6 +719,13 @@ export function serializeMessages(messages: Message[]): string {
   return JSON.stringify({ messages, version: 1 } satisfies SerializedMessages)
 }
 
+function messageFromRecord(value: object): Message {
+  // SAFETY: validateMessage checks every Message field and throws for any other shape.
+  const message = value as Message
+  validateMessage(message)
+  return message
+}
+
 export function deserializeMessages(input: string | SerializedMessages): Message[] {
   const parsed: unknown = typeof input === "string" ? JSON.parse(input) : input
   if (!isRuntimeRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.messages)) {
@@ -737,10 +733,7 @@ export function deserializeMessages(input: string | SerializedMessages): Message
   }
   return parsed.messages.map((value) => {
     if (!isRuntimeRecord(value)) throw messageDiagnostics.AGENT_R0668({ message: "[vitehub:messages] Serialized messages must contain message records." })
-    // SAFETY: The record guard permits property inspection, and validateMessage verifies the complete Message contract before return.
-    const message = asUnknownBoundary(value) as Message
-    validateMessage(message)
-    return message
+    return messageFromRecord(value)
   })
 }
 
@@ -761,7 +754,6 @@ export function createAgentChatData(
       const value = values.get(type)
       if (key === undefined) return value
       return value && typeof value === "object"
-        // SAFETY: Message parsing establishes the asserted serialized message contract.
         ? (value as Record<string, unknown>)[key]
         : undefined
     },

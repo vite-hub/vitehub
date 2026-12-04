@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { Status } from "@vite-hub/ui";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 
@@ -9,6 +10,7 @@ import { isConsoleSectionReadOnly } from "../client/read-only";
 import { consoleBytes, consoleDuration } from "../client/format";
 import { rememberConsoleSection } from "../sections";
 import ConsoleConfirm from "./console-confirm.vue";
+import Icon from "./console-icon.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
@@ -42,8 +44,6 @@ const props = defineProps<{
 }>();
 
 const toast = useConsoleToast();
-// The prefix and the open key live in the URL, so a reload or a shared link opens the same view.
-// Back and Forward change the URL without the controls, so the entries load again.
 const { key: selectedKey, prefix } = useConsoleQuery({ key: queryText({ history: "replace" }), prefix: queryText({ history: "replace" }) }, {
   onRestore: () => {
     prefixDraft.value = prefix.value;
@@ -57,7 +57,6 @@ const listLoading = ref(true);
 const valueLoading = ref(false);
 const listError = ref<unknown>();
 const valueError = ref<unknown>();
-/** A `cache:read` grant reads the cache, so the page offers no invalidation. */
 const readOnly = ref(false);
 const removeTarget = ref<{ key: string } | { prefix: string }>();
 const removing = ref(false);
@@ -93,7 +92,6 @@ function invalid(what: string): ConsoleRequestError {
   return new ConsoleRequestError(502, `The Console returned an invalid cache ${what}.`);
 }
 
-/** A complete JSON value shows indented. A cut value stays as it came. */
 const readableValue = computed(() => {
   const value = selected.value?.value;
   if (value === undefined || selected.value?.truncated) return value;
@@ -104,7 +102,6 @@ const readableValue = computed(() => {
   }
 });
 
-/** `in 4m 10s` for a future expiry. An expired entry shows a status instead. */
 function expiresIn(iso: string): string | undefined {
   const left = consoleDuration(Date.parse(iso) - Date.now(), { wholeSeconds: true });
   return left ? `in ${left}` : undefined;
@@ -229,7 +226,7 @@ onBeforeUnmount(() => {
       <ConsolePageHeader title="Cache" :toggle="false">
         <template #right>
           <UTooltip text="Refresh entries">
-            <UButton aria-label="Refresh entries" icon="i-lucide-refresh-cw" variant="ghost" :loading="listLoading || valueLoading" @click="loadEntries()" />
+            <Button aria-label="Refresh entries" data-variant="ghost" data-size="sm" data-square :disabled="listLoading || valueLoading" :aria-busy="(listLoading || valueLoading) || undefined" @click="loadEntries()"><Icon v-if="listLoading || valueLoading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
           </UTooltip>
         </template>
       </ConsolePageHeader>
@@ -237,14 +234,16 @@ onBeforeUnmount(() => {
         <form class="flex w-full items-center gap-2 sm:w-auto" @submit.prevent="applyPrefix">
           <UInput v-model="prefixDraft" class="w-full font-mono sm:w-72" icon="i-lucide-search" placeholder="Key prefix, such as nitrofunctions" aria-label="Key prefix" />
         </form>
-        <UButton
+        <Button
           v-if="prefix && entries.length && !readOnly"
-          color="error"
-          icon="i-lucide-trash-2"
-          label="Invalidate prefix"
-          variant="ghost"
+          data-variant="ghost"
+          data-color="error"
+          data-size="sm"
           @click="removeTarget = { prefix }"
-        />
+        >
+          <Icon name="i-lucide-trash-2" data-slot="leadingIcon" />
+          <span data-slot="label">Invalidate prefix</span>
+        </Button>
         <span class="ms-auto text-xs text-muted tabular-nums" aria-live="polite">{{ entryCount }}</span>
       </ConsolePageToolbar>
 
@@ -274,7 +273,7 @@ onBeforeUnmount(() => {
               </span>
               <span class="shrink-0 self-start pt-px text-xs font-normal text-dimmed tabular-nums">{{ consoleBytes(entry.size) }}</span>
             </button>
-            <UButton v-if="nextCursor" class="mt-1 self-start" label="Load more" variant="ghost" :loading="listLoading" @click="loadEntries({ append: true })" />
+            <Button v-if="nextCursor" class="mt-1 self-start" data-variant="ghost" data-size="sm" :disabled="listLoading" :aria-busy="listLoading || undefined" @click="loadEntries({ append: true })"><Icon v-if="listLoading" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Load more</span></Button>
           </template>
           <UEmpty
             v-else
@@ -307,7 +306,7 @@ onBeforeUnmount(() => {
               <Status v-if="selected.entry.expired" tone="warning" label="Expired" />
               <Status v-if="selected.truncated" tone="warning" label="Truncated at 256 KB" />
               <UTooltip :text="readOnly ? 'This access can only read the cache' : 'Invalidate entry'">
-                <UButton aria-label="Invalidate entry" color="error" icon="i-lucide-trash-2" variant="ghost" :disabled="readOnly" @click="removeTarget = { key: selected.key }" />
+                <Button aria-label="Invalidate entry" data-variant="ghost" data-color="error" data-size="sm" data-square :disabled="readOnly" @click="removeTarget = { key: selected.key }"><Icon name="i-lucide-trash-2" data-slot="leadingIcon" /></Button>
               </UTooltip>
             </header>
             <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 px-4 py-3 text-xs">

@@ -25,7 +25,6 @@ export interface CachedHandlerOptions extends NitroCachedHandlerOptions {
   tags?: CacheTags<[H3Event]>
 }
 
-// The cached handler stores this header with each response. Its value is the start time and the URI-encoded tags.
 const tagHeader = "x-vitehub-cache-tags"
 
 /** Like Nitro's `defineCachedFunction()`, with `tags` and `staleIfError`. */
@@ -37,26 +36,18 @@ export function defineCachedFunction<T, ArgsT extends unknown[] = unknown[]>(
   if (staleIfError !== undefined && !(typeof staleIfError === "number" && staleIfError >= 0 && Number.isFinite(staleIfError))) {
     throw viteHubErrorDiagnostics.VITE_HUB_CACHE_STALE_IF_ERROR_INVALID({ value: String(staleIfError) })
   }
-  // ocache would run `serialize` again on the stored value, which is already serialized.
   if (staleIfError && options.serialize) throw viteHubErrorDiagnostics.VITE_HUB_CACHE_STALE_IF_ERROR_WITH_SERIALIZE()
   return staleIfError ? defineStaleIfErrorFunction(fn, options, staleIfError) : defineTaggedFunction(fn, options)
 }
 
-// ocache deletes an entry when the function throws, and its storage TTL ends at `maxAge`. So the function is wrapped:
-// when it throws, the wrapper returns the stored value, and the storage skips writing that same value back, so the
-// entry keeps its time and the next call runs the function again. The storage adds `staleIfError` to each TTL. It wraps
-// the `storage` option when there is one, and else reads and writes Nitro's KV the same way as Nitro's `kv` cache driver.
 function defineStaleIfErrorFunction<T, ArgsT extends unknown[]>(
   fn: (...args: ArgsT) => T | Promise<T>,
   options: Omit<CachedFunctionOptions<T, ArgsT>, "staleIfError">,
   staleIfError: number,
 ): CachedFunction<T, ArgsT> {
-  // The wrapper hides `fn` from ocache, so name and hash `fn` here the way ocache does by default.
   const name = options.name ?? (fn.name || `anon_${hashText(String(fn))}`)
   const integrity = options.integrity ?? hashText(`${fn}${JSON.stringify(options, (_key, value: unknown) => typeof value === "function" ? String(value) : value)}`)
-  // Storage key to the stored value that a call returned after an error.
   const served = new Map<string, unknown>()
-  // Private resolver results distinguish fallback data from a fresh function result.
   const fallbacks = new Map<T, { entry: CacheEntry<T>, value: T }>()
   let inner: StorageInterface | undefined
   const store = (): StorageInterface => inner ??= typeof options.storage === "function" ? options.storage() : options.storage ?? nitroKVStorage()
@@ -84,7 +75,6 @@ function defineStaleIfErrorFunction<T, ArgsT extends unknown[]>(
         if (value === undefined) break
         if (options.onError) options.onError(error)
         else console.warn("[vitehub] The cached function threw, so it returns the stored value.", error)
-        // ocache writes the result to the base where it found the entry and to each base before it.
         for (const written of keys.slice(0, index + 1)) served.set(written, entry.value)
         // SAFETY: this private token is unwrapped by serialize before ocache returns it.
         const token = {} as T
@@ -96,7 +86,6 @@ function defineStaleIfErrorFunction<T, ArgsT extends unknown[]>(
   }
   const staleValue = async (entry: CacheEntry<T>, args: ArgsT): Promise<T | undefined> => {
     if (entry.integrity !== integrity || entry.value === undefined || typeof entry.mtime !== "number") return undefined
-    // ocache stores `maxAge` in the entry only with `getMaxAge`. Its default is one second.
     if (Date.now() > entry.mtime + ((entry.maxAge ?? options.maxAge ?? 1) + staleIfError) * 1000) return undefined
     const decoded: CacheEntry<T> = entry.encoding === "base64" && typeof entry.value === "string"
       // SAFETY: ocache stores a cached Uint8Array as base64 text. The function returned that Uint8Array.
@@ -134,8 +123,6 @@ function defineTaggedFunction<T, ArgsT extends unknown[]>(
 ): CachedFunction<T, ArgsT> {
   const { tags, validate, ...options } = opts
   if (!tags) return defineNitroCachedFunction(fn, opts)
-  // ocache gives the check before the function runs and the check before the write the same context object.
-  // The first check marks the start, so a tag invalidated while the function runs keeps its result out of the cache.
   const startedAt = new WeakMap<object, number>()
   const create = () => defineNitroCachedFunction(fn, {
     ...options,
@@ -159,7 +146,6 @@ function defineTaggedFunction<T, ArgsT extends unknown[]>(
 export function defineCachedHandler(handler: EventHandler, opts: CachedHandlerOptions = {}): EventHandler {
   const { tags, shouldBypassCache, shouldCache, ...options } = opts
   if (!tags) return defineNitroCachedHandler(handler, opts)
-  // ocache asks whether to bypass the cache before it looks up the entry, so that is the start time.
   const startedAt = new WeakMap<object, number>()
   const tagged: NitroCachedHandlerOptions & { toResponse: (value: unknown, event: H3Event) => Promise<Response> } = {
     ...options,
@@ -208,21 +194,16 @@ function checkTags(tags: unknown): readonly string[] {
   return tags
 }
 
-// `nitro/kv` imports unstorage, which only an app with a KV store installs. The tag records load it on first use, so
-// `vite-hub/cache` imports without it. Later calls read the loaded module without a wait, so concurrent calls keep the
-// order in which they started.
 let kv: typeof import("nitro/kv") | undefined
 async function tagStorage() {
   kv ??= await import("nitro/kv")
   return kv.useKV("cache")
 }
 
-// One record per tag, with no TTL. The key encodes the tag, so `post` and `post:1` never share a path in fs-lite.
 function tagKey(tag: string): string {
   return `tags:${encodeURIComponent(tag)}`
 }
 
-/** False when a tag was invalidated at or after `since`. Reads one record per tag, so it needs no key scan. */
 async function isNewerThanTags(tags: readonly string[], since: number): Promise<boolean> {
   if (tags.length === 0) return true
   const storage = await tagStorage()
@@ -230,7 +211,6 @@ async function isNewerThanTags(tags: readonly string[], since: number): Promise<
   return times.every(time => typeof time !== "number" || time < since)
 }
 
-// Nitro's `kv` cache driver: the cache keys start with the `cache` mount.
 function nitroKVStorage(): StorageInterface {
   const storage = async () => {
     kv ??= await import("nitro/kv")
@@ -240,13 +220,11 @@ function nitroKVStorage(): StorageInterface {
     // SAFETY: Nitro's own KV cache adapter returns what unstorage parsed, too. ocache checks the entry shape.
     get: async <V>(key: string) => (await storage()).getItem(key) as Promise<V | null>,
     set: async (key, value, opts) => {
-      // ocache writes an entry object, or null to delete one.
       if (typeof value === "object") await (await storage()).setItem(key, value, opts?.ttl ? { ttl: opts.ttl } : undefined)
     },
   }
 }
 
-// A short, stable hash, like the one ocache uses to name an anonymous function.
 function hashText(text: string): string {
   let h1 = 0xDEADBEEF
   let h2 = 0x41C6CE57
@@ -266,9 +244,6 @@ function readTagHeader(value: string | undefined): { start: number, tags: string
   return { start: Number(start), tags: tags ? tags.split(",").map(decodeURIComponent) : [] }
 }
 
-// Pending work belongs to an ocache instance. Rotate that instance when the persisted tag
-// generation changes, keeping storage keys stable while separating pre-invalidation work.
-// Keep only the latest instance; active calls retain their own instance until they finish.
 function tagGeneration<T>(create: () => T): (tags: readonly string[]) => Promise<T> {
   let generation: string | undefined
   let current: T

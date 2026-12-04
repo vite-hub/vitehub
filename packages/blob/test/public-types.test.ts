@@ -4,7 +4,6 @@ import ts from "typescript"
 import { expect, it } from "vitest"
 
 it("accepts Fetch Requests, H3 and host Standard Context events from the public Blob entry", () => {
-  // Compile only this consumer: the package's other tests import the H3 augmentation themselves.
   const filename = resolve(import.meta.dirname, "blob-consumer.mts")
   const source = `
     import { blob } from "@vite-hub/blob"

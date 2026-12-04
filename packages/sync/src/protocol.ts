@@ -1,17 +1,3 @@
-/**
- * The wire contract between the Sync client and the Sync server. Both sides import these types, and nothing else
- * crosses the network. Each Sync definition `server/sync/<name>.ts` has one route: `/_vitehub/sync/<name>`.
- *
- * - `GET ?cursor&scope&version&where` pulls changes (`SyncPullQuery`). Leave out `cursor` for a full snapshot.
- * - `POST` with a `SyncPushRequest` body applies writes in order and answers with the results and a pull.
- *
- * One more route, `/_vitehub/sync`, streams the pulls of several stores in one connection: `POST` a
- * `SyncLiveRequest`, and the answer is Server-Sent Events (`SyncLiveEvent`) while the connection is open. The server
- * ends the stream after a while, and the client opens a new one.
- *
- * Every response has `Cache-Control: private, no-store`. Errors use the ViteHub error body with a `SYNC_*` code.
- */
-
 /** The value of a primary key on the wire. Sync tables use one text primary key column. */
 export type SyncKey = string
 

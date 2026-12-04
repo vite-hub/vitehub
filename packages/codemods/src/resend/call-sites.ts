@@ -13,7 +13,6 @@ import type { FileEdit, FollowUp } from "../types.ts"
 
 const emailImport = "vite-hub/email"
 
-/** Message fields that the ViteHub Resend driver sends. Resend's `reply_to` becomes `replyTo`. */
 const portableFields = new Set(["from", "to", "cc", "bcc", "replyTo", "subject", "html", "text", "headers", "attachments"])
 
 export interface ResendCallSites {
@@ -41,7 +40,6 @@ function processEnvName(node: Node | undefined, resolveBinding: ReturnType<typeo
   return keyName(node.property, node.computed)
 }
 
-/** True when the file declares or reads a binding named `name`, so a new import must use another name. */
 function nameTaken(program: File, name: string): boolean {
   let taken = false
   walk(program, (node) => {
@@ -59,12 +57,10 @@ class FileRewrite {
   keepsUseResend = false
   readonly apiKeyVariables: string[] = []
   readonly apiKeySources: string[] = []
-  /** Top-level `runtimeConfig` keys that `new Resend()` reads, such as `resendApiKey`. */
   readonly runtimeConfigKeys: string[] = []
   private readonly program: File
   private readonly mailer: string
   private readonly removedStatements = new Set<Node>()
-  /** Source ranges that the rewrite replaced. */
   private readonly replaced: Array<[number, number]> = []
   private readonly useResendBindings = new Set<Identifier>()
   private readonly resendClassBindings = new Set<Identifier>()
@@ -88,7 +84,6 @@ class FileRewrite {
       }
     }
     walk(this.program, (node, ancestors) => {
-      // Mutable aliases cannot prove where a later credential comes from.
       const statement = ancestors.at(-1)
       if (node.type === "VariableDeclarator" && node.id.type === "Identifier" && statement?.type === "VariableDeclaration"
         && statement.kind === "const" && this.isRuntimeConfigCall(node.init)) this.runtimeConfigObjects.add(node.id)
@@ -103,7 +98,6 @@ class FileRewrite {
     if ((node.type !== "CallExpression" && node.type !== "NewExpression") || node.callee.type !== "Identifier") return false
     const binding = this.resolveBinding(node.callee)
     if (node.type === "NewExpression") return binding !== undefined && this.resendClassBindings.has(binding)
-    // nuxt-resend also auto-imports useResend() when no lexical binding shadows it.
     return binding ? this.useResendBindings.has(binding) : node.callee.name === "useResend"
   }
 
@@ -128,7 +122,6 @@ class FileRewrite {
     this.updateImports()
   }
 
-  /** The key of `useRuntimeConfig().key`, or of `config.key` where `const config = useRuntimeConfig()`. */
   private runtimeConfigKey(node: Node): string | undefined {
     if (node.type !== "MemberExpression") return undefined
     const key = keyName(node.property, node.computed)
@@ -157,7 +150,6 @@ class FileRewrite {
     }
     else this.apiKeySources.push("nuxt-resend")
     const parent = ancestors.at(-1)
-    // useResend().emails.send(message)
     if (parent?.type === "MemberExpression" && parent.object === client && keyName(parent.property, parent.computed) === "emails") {
       this.planEmails(parent, ancestors.slice(0, -1))
       return
@@ -194,7 +186,6 @@ class FileRewrite {
     this.keepsResend = true
   }
 
-  /** `X.emails` where `.send(message)` follows. `ancestors` end with the parent of `emails`. */
   private planEmails(emails: Node, ancestors: Node[]): void {
     const parent = ancestors.at(-1)
     if (parent?.type === "MemberExpression" && parent.object === emails && keyName(parent.property, parent.computed) === "send") {
@@ -205,7 +196,6 @@ class FileRewrite {
     this.keepsResend = true
   }
 
-  /** `<object>.send`, whose parent is the call. `ancestors` end with the call. Rewrites the callee, the message, and the result. */
   private planSend(member: Node, ancestors: Node[]): void {
     const call = ancestors.at(-1)
     if (call?.type !== "CallExpression" || call.callee !== member) {
@@ -213,7 +203,6 @@ class FileRewrite {
       this.keepsResend = true
       return
     }
-    // For `useResend().emails.send`, the callee range covers the client call too.
     this.output.overwrite(start(member), end(member), `${this.mailer}.send`)
     this.replaced.push([start(member), end(member)])
     this.changed = true
@@ -249,7 +238,6 @@ class FileRewrite {
     }
   }
 
-  /** Resend returns `{ data, error }`. ViteHub returns `[error, sent]`. */
   private planResult(call: CallExpression, ancestors: Node[]): void {
     let index = ancestors.length - 1
     let node: Node = call
@@ -294,7 +282,6 @@ class FileRewrite {
       if (this.code[to] === "\n") to++
       const lineStart = this.code.lastIndexOf("\n", start(statement) - 1) + 1
       const from = /^[ \t]*$/.test(this.code.slice(lineStart, start(statement))) ? lineStart : start(statement)
-      // After a blank line or an opening brace, also drop the blank line that follows.
       const previousBlank = /(?:\n[ \t]*\n|\{[ \t]*\n)$/.test(this.code.slice(0, from))
       const next = /^[ \t]*\n/.exec(this.code.slice(to))
       if (previousBlank && next) to += next[0].length
@@ -328,7 +315,6 @@ class FileRewrite {
         return ours && !this.keepsResend && !stillUsed(specifier.local)
       })
       if (removable.length && removable.length === statement.specifiers.length) {
-        // Put the new import where the removed one was.
         if (!placed) this.output.overwrite(start(statement), end(statement), text)
         else this.output.remove(start(statement), this.code[end(statement)] === "\n" ? end(statement) + 1 : end(statement))
         placed = true

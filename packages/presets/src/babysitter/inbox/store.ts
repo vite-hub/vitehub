@@ -30,6 +30,7 @@ export type Snapshot = {
   dailyPassBudget?: DailyPassBudget
   /** Generation of the last human comment or review. A wait rejected before it stays free. */
   humanFeedbackGeneration?: number
+  metadataEdits?: Partial<Record<'title' | 'body', { generation: number; externalGeneration: number }>>
   recoveryHead?: string
   sourcePushHead?: string
   sourcePushHeads?: string[]
@@ -97,13 +98,17 @@ function parseSnapshot(value: unknown): Snapshot {
   }
   if (input.prospectivePush !== undefined) v.parse(v.object({ token: v.string(), heads: v.array(v.pipe(v.string(), v.regex(/^[a-f\d]{40}$/i))) }), input.prospectivePush)
   if (input.hostUpdates !== undefined) v.parse(v.array(v.pipe(v.string(), v.regex(/^[a-f\d]{40}$/i))), input.hostUpdates)
-  if (input.hostHeads !== undefined) v.parse(v.array(v.object({ head: v.pipe(v.string(), v.regex(/^[a-f\d]{40}$/i)), parent: v.pipe(v.string(), v.regex(/^[a-f\d]{40}$/i)) })), input.hostHeads)
+  if (input.hostHeads !== undefined) v.parse(v.array(v.object({ head: v.pipe(v.string(), v.regex(/^[a-f\d]{40}$/i)), parent: v.pipe(v.string(), v.regex(/^[a-f\d]{40}$/i)), repair: v.optional(v.literal(true)) })), input.hostHeads)
   if (input.threadReopens !== undefined) v.parse(v.record(v.string(), v.pipe(v.number(), v.integer(), v.minValue(0))), input.threadReopens)
   if (input.sourcePushHeads !== undefined) v.parse(v.array(v.string()), input.sourcePushHeads)
   if (input.sourcePushOverflow !== undefined) v.parse(v.boolean(), input.sourcePushOverflow)
   if (input.sourcePushHead !== undefined) v.parse(v.string(), input.sourcePushHead)
   if (input.recoveryHead !== undefined) v.parse(v.string(), input.recoveryHead)
   if (input.humanFeedbackGeneration !== undefined) v.parse(v.pipe(v.number(), v.integer(), v.minValue(0)), input.humanFeedbackGeneration)
+  if (input.metadataEdits !== undefined) {
+    const edit = v.optional(v.object({ generation: v.number(), externalGeneration: v.number() }))
+    v.parse(v.object({ title: edit, body: edit }), input.metadataEdits)
+  }
   if (input.ciEvidence !== undefined) v.parse(v.array(v.record(v.string(), v.unknown())), input.ciEvidence)
   if (input.ownedReviewCommentIds !== undefined) v.parse(v.array(v.string()), input.ownedReviewCommentIds)
   if (input.wait !== undefined) parseWait(input.wait)
@@ -192,10 +197,6 @@ function parseSummary(value: unknown): GitHubInboxSummary {
   return parsed
 }
 
-/**
- * Converts a snapshot from an older inbox file. Older hosts used an `attention` status and a
- * `waitForChecks` record; both map to the current states. Invalid records are skipped.
- */
 function legacySnapshot(raw: unknown): Snapshot | undefined {
   const record = v.safeParse(legacyRecordSchema, raw)
   if (!record.success) return undefined
@@ -323,8 +324,6 @@ export class PullRequestInbox {
       const [row] = await tx.execute(`SELECT COALESCE(MAX(version), 0) AS version FROM ${t.schemaVersion}`)
       const version = Number(row?.version ?? 0)
       if (version >= 2) return
-      // The JSON columns come last: SQLite walks a row's overflow chain to reach any column stored
-      // after a large value, so filters on status, lease or head would read the whole snapshot.
       const columns = `scope TEXT NOT NULL, repository TEXT NOT NULL, number INTEGER NOT NULL, status TEXT NOT NULL,
         generation INTEGER NOT NULL, handled INTEGER NOT NULL, dirty_at INTEGER NOT NULL, next_at INTEGER NOT NULL, lease TEXT,
         lease_until INTEGER NOT NULL, waiting INTEGER NOT NULL, progress_blocked INTEGER NOT NULL, state TEXT, head_sha TEXT,
@@ -464,9 +463,6 @@ export class PullRequestInbox {
   }
   private compactTerminal(s: Snapshot): void {
     if (s.status !== 'terminal') return
-    // Closed or filtered PRs can be reopened from a webhook or the open-PR
-    // sweep. Keep their identity and durable result, but discard historical
-    // feedback and CI payloads so terminal history cannot starve the scheduler.
     s.comments = {}
     s.reviews = {}
     s.reviewComments = {}
@@ -521,12 +517,10 @@ export class PullRequestInbox {
   }
   private async metaIn(tx: PullRequestInboxExecutor, key: string): Promise<unknown> {
     const [row] = await tx.execute(`SELECT value FROM ${this.tables.meta} WHERE scope=? AND key=?`, [this.scope, key])
-    // Metadata remains intentionally untyped JSON; callers validate their own keys.
     return row ? JSON.parse(stringValue(row.value)) : undefined
   }
   private async setMetaIn(tx: PullRequestInboxExecutor, key: string, value: unknown): Promise<void> {
     await tx.execute(`INSERT OR REPLACE INTO ${this.tables.meta} (scope, key, value) VALUES (?,?,?)`, [this.scope, key, JSON.stringify(value)])
-    // CI evidence holds full job logs. A small row keeps its fetch time so pruning never reads the logs.
     if (key.startsWith(ciEvidencePrefix) && isRuntimeRecord(value) && isRuntimeNumber(value.fetchedAt))
       await tx.execute(`INSERT OR REPLACE INTO ${this.tables.meta} (scope, key, value) VALUES (?,?,?)`, [this.scope, ciEvidenceAtPrefix + key.slice(ciEvidencePrefix.length), JSON.stringify(value.fetchedAt)])
   }
@@ -586,8 +580,6 @@ export class PullRequestInbox {
     if (!parsed.success) return []
     const writers = parsed.output.map(value => v.is(v.string(), value) ? { lease: value, expiresAt: now + 900_000 } : value)
       .filter(value => Number.isFinite(value.expiresAt) && value.expiresAt > now)
-    // A crashed process cannot settle its marker. Bound correction replay,
-    // and persist a legacy marker's first deadline instead of extending it on reads.
     if (writers.length !== parsed.output.length || parsed.output.some(value => v.is(v.string(), value))) {
       if (writers.length) await this.setMetaIn(tx, `${statusWriterPrefix}${target}`, writers)
       else await tx.execute(`DELETE FROM ${this.tables.meta} WHERE scope=? AND key=?`, [this.scope, `${statusWriterPrefix}${target}`])
@@ -653,12 +645,9 @@ export class PullRequestInbox {
           continue
         }
         if (snapshot?.generation === pending.generation && pending.precedingHead && snapshot.pr?.head?.sha === pending.precedingHead && snapshot.wait?.headSha === pending.head && snapshot.pr.state === 'open') continue
-        // Upgrade saved entries from releases that reused the invocation run ID.
         const statusRunId = `saved:${statusTargetKey(pending)}:${pending.contentKey}`
         const runId = pending.activity.runId.startsWith(`${statusRunId}:`) ? pending.activity.runId : statusRunId
         const delivery = { ...pending, activity: { ...pending.activity, runId }, lease: randomUUID(), leaseUntil: now + leaseMs }
-        // Expiry releases delivery ownership. A bounded writer horizon keeps
-        // corrections durable without a crashed publisher forcing endless writes.
         const target = statusTargetKey(pending)
         const writers = await this.statusWritersIn(tx, target)
         if (pending.lease && !writers.some(writer => writer.lease === pending.lease)
@@ -713,8 +702,6 @@ export class PullRequestInbox {
       if (writers.length) {
         if (outcome === 'discarded') await this.reconcileStatusWriterIn(tx, observed)
         else {
-          // An older accepted request can still land after this acknowledgement.
-          // Replay with a fresh activity identity through each writer's correction window.
           const version = randomUUID()
           await this.setMetaIn(tx, key, { ...released, version, nextAt: this.clock() + 60_000,
             activity: { ...released.activity, runId: `saved:${statusTargetKey(observed)}:${released.contentKey}:${version}` } })
@@ -766,14 +753,10 @@ export class PullRequestInbox {
         || current.status === 'terminal' && isStatusDeliveryCurrent(observed, current)
         || current.status === 'ready' && sent.success && sent.output.contentKey === contentKey)
     if (!resultCurrent) {
-      // The old HTTP write may have replaced a newer comment. Persist an
-      // honest queue/closure projection without relabelling the saved result.
       await this.enqueueStatusProjectionIn(tx, current)
       return true
     }
     if (survivingCurrent) {
-      // Its side effect may already have happened while its response is still
-      // pending. Preserve ownership, but fence that acknowledgement and replay.
       const version = randomUUID()
       await this.setMetaIn(tx, key, { ...surviving.output, version, nextAt: this.clock(), activity: {
         ...surviving.output.activity, runId: `saved:${target}:${surviving.output.contentKey}:${version}`,
@@ -784,8 +767,6 @@ export class PullRequestInbox {
     await this.enqueueStatusResult(tx, current, undefined, current.wait?.headSha)
     const pending = v.safeParse(statusDeliverySchema, await this.metaIn(tx, key))
     if (!pending.success) return false
-    // The activity channel remembers prior runs. A correction must have a fresh
-    // identity so an already-published run is not rejected as a stale replay.
     await this.setMetaIn(tx, key, { ...pending.output, activity: {
       ...pending.output.activity, runId: `${pending.output.activity.runId}:${pending.output.version}`,
     } })
@@ -827,8 +808,6 @@ export class PullRequestInbox {
       this.dirty(s, 'wait:worker-release-changed')
       await this.put(tx, s)
       await this.setMetaIn(tx, key, { revision, head: s.pr?.head?.sha })
-      // The corrected host can repair unchanged CI even when Actions reruns
-      // are forbidden. Its old model fallback must not suppress that retry.
       await tx.execute(`DELETE FROM ${this.tables.meta} WHERE scope=? AND key=?`,
         [this.scope, `ci-permission-fallback:v1:${s.repository}:${s.pr?.head?.sha ?? ''}`])
       if (this.activityAuthors.size) await this.enqueueStatusProjectionIn(tx, s)
@@ -873,7 +852,6 @@ export class PullRequestInbox {
         (s.revision ?? 0) !== (claim.snapshot.revision ?? 0) || s.leaseUntil <= this.clock()) return false
       if (await this.metaIn(tx, this.directMergeKey(s.repository, s.number)) !== undefined) return false
       if (await this.foldingChildIn(tx, s.repository, s.number) !== undefined) return false
-      // One fold at a time per parent: the parent's marker names one child, and a sibling must not replace it.
       if (foldInto !== undefined && (await this.metaIn(tx, this.directMergeKey(s.repository, foldInto)) !== undefined
         || await this.foldingChildIn(tx, s.repository, foldInto) !== undefined)) return false
       await this.setMetaIn(tx, this.directMergeKey(s.repository, s.number), {
@@ -933,7 +911,6 @@ export class PullRequestInbox {
       const maxRetries = this.budgets.providerRetries
       invariant(maxRetries !== undefined, 'the runtime reserves and resets provider attempts and progress only for budgets that it configured, with a named provider')
       const budget = await this.providerBudgetIn(tx, provider) ?? { generation: randomUUID(), maxRetries, nextAttempt: 0, succeededThrough: 0, pending: [], failures: [] }
-      // Pending attempts also consume capacity. A crashed dispatch fails closed.
       if (budget.pending.length + budget.failures.length >= budget.maxRetries + 1) return undefined
       const attempt = ++budget.nextAttempt
       budget.pending.push(attempt)
@@ -947,7 +924,6 @@ export class PullRequestInbox {
       if (!budget || budget.generation !== token.generation || !budget.pending.includes(token.attempt)) return false
       budget.pending = budget.pending.filter(attempt => attempt !== token.attempt)
       if (outcome === 'retryable-failure' && token.attempt > budget.succeededThrough) budget.failures.push(token.attempt)
-      // A late success must not clear failures from newer admissions.
       else if (outcome === 'success') {
         budget.succeededThrough = Math.max(budget.succeededThrough, token.attempt)
         budget.failures = budget.failures.filter(attempt => attempt > budget.succeededThrough)
@@ -985,15 +961,13 @@ export class PullRequestInbox {
     if (!s.lease) s.status = s.wait ? 'waiting' : 'ready'
     s.reasons = [...new Set([...s.reasons, reason])]
   }
-  private updatePr(s: Snapshot, pr: GitHubPullRequestRecord) {
+  private updatePr(s: Snapshot, pr: GitHubPullRequestRecord, ownChanges?: GitHubDelivery['changes']) {
     pr = normalizePullRequest(pr)
     if (s.pr && stamp(pr) < stamp(s.pr)) return false
     const previous = s.pr
     const changed = !previous || (['state','draft','title','body','mergeable','mergeable_state'] as const).some(k => pr[k] !== undefined && pr[k] !== previous[k])
       || digest(pullRequestFilterContext(s.repository, pr)) !== digest(pullRequestFilterContext(s.repository, previous))
       || pr.head?.sha !== previous.head?.sha || pr.base?.sha !== previous.base?.sha || pr.base?.ref !== previous.base?.ref
-    // Retain freshness even when only timestamps changed, so a delayed
-    // delivery cannot subsequently regress the current head or closed state.
     if (!changed) {
       const next = { ...previous, ...pr }
       if (digest(previous) !== digest(next)) s.revision = (s.revision ?? 0) + 1
@@ -1007,8 +981,13 @@ export class PullRequestInbox {
       else s.prospectivePush.heads = s.prospectivePush.heads.slice(position)
     }
     if (pr.state === 'closed') delete s.prospectivePush
-    // A wait on a pushed head survives that head's synchronize event.
     if (newHead && pr.head?.sha !== s.wait?.headSha || pr.state === 'closed') delete s.wait
+    for (const field of ['title', 'body'] as const) {
+      if (pr[field] === undefined || pr[field] === previous?.[field]) continue
+      const edits = s.metadataEdits ??= {}
+      const generation = s.generation + 1
+      edits[field] = { generation, externalGeneration: ownChanges?.[field] ? edits[field]?.externalGeneration ?? 0 : generation }
+    }
     s.pr = { ...previous, ...pr }
     if (previous && !newHead && conflicted(s.pr) && !conflicted(previous)) this.grantProgress(s, 'conflict')
     if (newHead) {
@@ -1021,8 +1000,6 @@ export class PullRequestInbox {
     if (pr.state === 'closed') s.status = 'terminal'
     else if (s.status === 'terminal') {
       delete s.wait
-      // A reopened PR starts new work. A claim from its closed lifetime
-      // cannot retain publication authority or defer the new status.
       s.lease = null; s.leaseUntil = 0
       s.status = 'ready'
     }
@@ -1047,7 +1024,6 @@ export class PullRequestInbox {
     const context = pullRequestFilterContext(repository, pr)
     if (matchesBabysitterPullRequestFilter(context, this.filter, 'pull-request')) return true
     if (!this.admitApproved || !snapshot || !pr.head?.sha) return false
-    // An approval stands in for the author allow lists. Deny lists and every other rule still apply.
     const { author, authorAssociation } = this.filter ?? {}
     const denyOnly = { ...this.filter, author: author?.deny ? { deny: author.deny } : undefined, authorAssociation: authorAssociation?.deny ? { deny: authorAssociation.deny } : undefined }
     if (!matchesBabysitterPullRequestFilter(context, denyOnly, 'pull-request')) return false
@@ -1085,42 +1061,29 @@ export class PullRequestInbox {
         return result
       }
       if (!this.repositories.includes(repository)) return await finish('repository not configured')
-      // Actual reviews remain evidence. Only authenticated activity and outcome
-      // markers identify transport records from the host.
       const commentBody = String(payload.comment?.body ?? '')
       const marked = commentBody.startsWith('<!-- vitehub-agent-activity:')
       const repairMarked = commentBody.startsWith('<!-- vitehub-babysitter-repair:')
       const activity = marked && this.ownsComment(payload.comment)
-      // Only authenticated activity markers are transport records. A public
-      // marker on an external comment must remain actionable feedback.
       if (event === 'issue_comment' && !payload.issue?.pull_request) return await finish('issue is not a PR')
-      // Ordinary issue comments do not wake repair agents. Marker-prefixed
-      // comments from untrusted authors remain actionable feedback.
       if (event === 'issue_comment' && !activity && !isFeedback(payload.comment)) return await finish('irrelevant comment')
       const supported = ['pull_request','issue_comment','pull_request_review','pull_request_review_comment','pull_request_review_thread','check_run','check_suite','workflow_run','status','push']
       if (!supported.includes(event)) return await finish('irrelevant event')
       if (event === 'pull_request' && !['opened','synchronize','reopened','closed','edited','ready_for_review','converted_to_draft','labeled','unlabeled','enqueued','dequeued'].includes(payload.action ?? '')) return await finish('irrelevant PR action')
       if (event === 'pull_request_review_thread' && (!['resolved', 'unresolved'].includes(payload.action ?? '') || !payload.thread?.node_id)) return await finish('irrelevant review thread action')
-      // The host's own check run and its suite report this inbox's state. As evidence they
-      // would wake the PR on every status update and gate its merge on itself.
       if (event === 'check_run' && isBabysitterCheckRun(payload.check_run)) return await finish('own check run')
       if (event === 'check_suite' && this.activityAppId !== undefined && payload.check_suite?.app?.id === this.activityAppId) return await finish('own check suite')
       const check = payload.check_run ?? payload.check_suite ?? payload.workflow_run
-      // Match commit-scoped evidence to the current head. Pull request
-      // synchronize payloads also have `after`, but must advance that head.
       const sha = check?.head_sha ?? (event === 'status' ? payload.sha : event === 'push' ? payload.after : undefined)
       const numbers = new Set<number>()
       const direct = payload.pull_request?.number ?? (payload.issue?.pull_request ? payload.issue.number : undefined)
       if (direct) numbers.add(direct)
       for (const pr of check?.pull_requests ?? []) if (pr.number) numbers.add(pr.number)
-      // Open PRs whose head matches the commit, or whose base or head branch received the push.
       const pushedRef = event === 'push' && isRuntimeString(payload.ref) && payload.ref.startsWith('refs/heads/') ? payload.ref.slice('refs/heads/'.length) : null
       const matches = await tx.execute(`SELECT number FROM ${t.pullRequests} WHERE scope=? AND repository=? AND state='open'
         AND ((? IS NOT NULL AND head_sha=?) OR (? IS NOT NULL AND (base_ref=? OR head_ref=?)))`, [this.scope, repository, sha ?? null, sha ?? null, pushedRef, pushedRef, pushedRef])
       for (const row of matches) numbers.add(Number(row.number))
       if (sha && (check || event === 'status')) {
-        // Source-push and check deliveries can precede synchronize. Retain CI
-        // for an active publication or its durable pushed-head wait.
         const pending = await tx.execute(`SELECT number FROM ${t.pullRequests} WHERE scope=? AND repository=? AND state='open' AND (lease IS NOT NULL OR waiting=1)
           AND (wait_head=? OR (lease IS NOT NULL AND lease_until>? AND EXISTS (SELECT 1 FROM json_each(lease_heads) WHERE value=?)))`, [this.scope, repository, sha, this.clock(), sha])
         for (const row of pending) numbers.add(Number(row.number))
@@ -1129,26 +1092,26 @@ export class PullRequestInbox {
         let existing: Snapshot | undefined
         try { existing = await this.getIn(tx, repository, number) }
         catch (error) {
-          // Replacing an unreadable row would lose its evidence. Skip it and keep the delivery.
           this.reportInvalidRow(repository, number, error)
           continue
         }
         const s = existing ?? this.empty(repository, number)
-        // Event filters govern admission only. Lifecycle evidence must still
-        // invalidate active work when the author, labels, head, or state changes.
         if (!existing && !matchesBabysitterPullRequestFilter({ ...pullRequestFilterContext(repository, payload.pull_request ?? null), actor: payload.sender?.login ?? payload.comment?.user?.login, action: payload.action }, { actor: this.filter?.actor, action: this.filter?.action }, 'event')) continue
         const pushRefMatch = event === 'push' && (payload.ref === `refs/heads/${s.pr?.base?.ref}` || payload.ref === `refs/heads/${s.pr?.head?.ref}`)
         const pendingHead = sha && (check || event === 'status') && (s.wait?.headSha === sha || s.lease && s.leaseUntil > this.clock() && (s.sourcePushHeads?.includes(sha) || s.prospectivePush?.token === s.lease && s.prospectivePush.heads.includes(sha)))
-        if (sha && s.pr?.head?.sha && s.pr.head.sha !== sha && !pushRefMatch && !pendingHead) continue // unrelated old-head CI cannot wake current head
+        if (sha && s.pr?.head?.sha && s.pr.head.sha !== sha && !pushRefMatch && !pendingHead) continue
         let changed = false
-        if (payload.pull_request) changed = this.updatePr(s, payload.pull_request)
+        if (payload.pull_request) {
+          const ownEdit = event === 'pull_request' && payload.action === 'edited'
+            && payload.sender?.type?.toLowerCase() === 'bot' && this.activityAuthors.has(payload.sender.login?.toLowerCase() ?? '')
+          changed = this.updatePr(s, payload.pull_request, ownEdit ? payload.changes : undefined)
+        }
         if (event === 'pull_request' && payload.action === 'synchronize' && s.hostUpdates?.length) this.settleHostUpdate(s, payload)
         const upsert = (map: Record<string, GitHubEvidence>, value: GitHubEvidence | undefined, itemKey?: string) => {
           if (!value) return
           const key = itemKey ?? String(value.id)
           const old = map[key]
           if (old && stamp(value) < stamp(old)) return
-          // Timestamp-only activity does not become another repair task.
           const semantic = (v: GitHubEvidence) => Object.fromEntries(Object.entries(v).filter(([k]) => !['updated_at','url','html_url'].includes(k)))
           const next = payload.action === 'deleted' ? { id: value.id, deleted: true, updated_at: value.updated_at } : value
           if (old && digest(semantic(old)) === digest(semantic(next))) {
@@ -1162,13 +1125,10 @@ export class PullRequestInbox {
         if (event === 'issue_comment') {
           const feedback = !activity
           if (feedback) upsert(s.comments, payload.comment)
-          // Agent activity comments are self-generated transport records; they
-          // must not advance the repair generation or revoke the active claim.
           if (activity || repairMarked && this.ownsComment(payload.comment)) changed = false
         }
         if (event === 'pull_request_review_comment') {
           if (this.isOutcomeComment(payload.comment)) {
-            // Retain ownership for later thread reads that contain only IDs.
             if (payload.comment) s.reviewComments[String(payload.comment.id)] = payload.comment
             this.cleanReviewComments(s)
           } else { upsert(s.reviewComments, payload.comment); if (changed) s.feedbackRefresh = true }
@@ -1203,20 +1163,12 @@ export class PullRequestInbox {
             if (position < 0) s.threads.push(thread)
             else s.threads[position] = thread
             changed = true
-            // GitHub's thread payload has no ordering timestamp. A delayed
-            // opposite transition can arrive last, so verify resolution with
-            // one targeted thread read when this generation is claimed.
             s.feedbackRefresh = true
           }
-          // REST review comments do not carry thread resolution. Only this
-          // explicit event (or a targeted thread query) supplies that evidence.
-          // Comments with no matching thread stay resolution-unknown.
         }
         if (check) upsert(s.checks, check, `${event}:${check.id}`)
         if (event === 'status') upsert(s.statuses, payload, payload.context)
         if (event === 'push') {
-          // Preserve source-branch evidence before synchronize updates the PR head.
-          // A same-named branch in the base repository is not a fork's source.
           if (payload.ref === `refs/heads/${s.pr?.head?.ref}` && (s.pr?.head?.repo?.full_name ?? repository).toLowerCase() === repository.toLowerCase()) {
             s.sourcePushHead = sha ?? 'unknown'
             if (s.lease) {
@@ -1229,17 +1181,10 @@ export class PullRequestInbox {
           }
           s.refresh = true; s.feedbackRefresh = true; changed = true
         }
-        // Pending CI is evidence to retain, not another repair task. Terminal
-        // results still wake the PR; revision invalidates in-flight hydration
-        // even when this update does not need a new agent generation.
         const pendingCi = check && check.status !== 'completed' && !check.conclusion
           && ['queued', 'in_progress', 'pending', 'waiting', 'requested', 'rerequested', 'created'].includes(check.status ?? payload.action ?? '')
           || event === 'status' && payload.state === 'pending'
         const wake = (changed || !s.pr) && !pendingCi
-        // New human feedback is new evidence on the same head. It resets an exhausted no-progress budget.
-        // Use the feedback author's identity for feedback events. The webhook
-        // sender is the actor that delivered the event and can differ from the
-        // comment/review author (for example, imported or relayed activity).
         const actor = event === 'issue_comment' || event === 'pull_request_review' || event === 'pull_request_review_comment'
           ? (payload.comment?.user ?? payload.comment?.author ?? payload.review?.user ?? payload.review?.author ?? payload.sender)
           : payload.sender
@@ -1256,8 +1201,6 @@ export class PullRequestInbox {
         const exhausted = s.progressBudget?.exhausted && s.progressBudget.head === s.pr?.head?.sha
         const eligible = this.eligible(repository, s.pr, s)
         if (s.pr && !eligible) {
-          // Filter ineligibility is terminal for this snapshot. Do not retain
-          // an explicit wait across it: recovery must be admitted normally.
           delete s.wait
           s.status = 'terminal'; s.handled = s.generation
         } else if (s.status === 'terminal') {
@@ -1278,11 +1221,6 @@ export class PullRequestInbox {
       options.signal?.throwIfAborted()
       const now = this.clock(), claims: Claim[] = [], t = this.tables
       const repositories = this.repositoryFilter('p.repository')
-      // Columns select candidates; only these snapshots are parsed. A main repair comes first: a red base
-      // fails every PR that tests against it. Then PRs with a priority label. A head with a stored review
-      // needs only a host merge check, and a head whose checks all passed is close to it, so both come
-      // before PRs that need a model pass. Then stack parents, weighted by their open children:
-      // merging one unblocks every child based on its branch. The review lookup uses the meta key.
       const mainRepair = this.mainRepairBranchPrefix
       const priority = this.priorityLabels.map(() => '?').join(', ')
       const candidates = await tx.execute(`SELECT p.repository AS repository, p.number AS number, p.base_ref AS base_ref, COALESCE(CASE WHEN json_valid(p.value) THEN json_extract(p.value, '$.pr.base.repo.full_name') END, p.repository) AS base_repository FROM ${t.pullRequests} p
@@ -1300,7 +1238,6 @@ export class PullRequestInbox {
         options.signal?.throwIfAborted()
         if (claims.length >= limit) break
         const repository = stringValue(candidate.repository), number = Number(candidate.number)
-        // Stack children remain local unless they repair alongside their parent; a parent merge's base push wakes them.
         if (!this.claimStackChildren && candidate.base_ref !== null && candidate.base_ref !== undefined && (await tx.execute(`SELECT 1 FROM ${t.pullRequests}
           WHERE scope=? AND repository=? AND number<>? AND state='open' AND head_ref=?
             AND CASE WHEN json_valid(value) THEN json_extract(value, '$.pr.head.repo.full_name') END = ? COLLATE NOCASE LIMIT 1`, [this.scope, repository, number, candidate.base_ref, candidate.base_repository])).length) continue
@@ -1345,7 +1282,8 @@ export class PullRequestInbox {
       s.ownedReviewCommentIds = incoming.ownedReviewCommentIds
       const semantic = (items: GitHubReviewThread[]) => items.map(thread => ({
         id: thread.node_id ?? thread.id, isResolved: thread.isResolved, isOutdated: thread.isOutdated,
-        comments: (Array.isArray(thread.comments) ? thread.comments : thread.comments?.nodes ?? []).map((comment: GitHubEvidence) => String(comment.node_id ?? comment.id)).sort(),
+        comments: (Array.isArray(thread.comments) ? thread.comments : thread.comments?.nodes ?? []).map((comment: GitHubEvidence) =>
+          `${String(comment.node_id ?? comment.id)}:${String((comment.user ?? comment.author)?.login ?? '')}`).sort(),
       })).sort((a, b) => String(a.id).localeCompare(String(b.id)))
       const changed = digest(semantic(s.threads)) !== digest(semantic(threads))
       s.threads = threads; s.threadsHydrated = true; s.feedbackRefresh = false
@@ -1370,7 +1308,6 @@ export class PullRequestInbox {
       s.threads[index] = { ...thread, isResolved: true, resolutionSource: 'worker', resolutionObservedAt: new Date(this.clock()).toISOString() }
       s.revision = (s.revision ?? 0) + 1
       await this.put(tx, s)
-      // Own writes keep an unchanged claim usable. Concurrent evidence stays unacknowledged.
       if (unchanged) Object.assign(claim.snapshot, { threads: structuredClone(s.threads), revision: s.revision })
       return true
     })
@@ -1392,7 +1329,7 @@ export class PullRequestInbox {
         heads.push(head)
       }
       s.prospectivePush = { token: claim.token, heads }
-      if (lineage?.hostOnly && /^[a-f\d]{40}$/i.test(lineage.parent)) this.addHostHead(s, head, lineage.parent)
+      if (lineage?.hostOnly && /^[a-f\d]{40}$/i.test(lineage.parent)) this.addHostHead(s, head, lineage.parent, true)
       s.revision = (s.revision ?? 0) + 1
       await this.put(tx, s)
       return true
@@ -1415,10 +1352,9 @@ export class PullRequestInbox {
       await this.put(tx, s)
     })
   }
-  private addHostHead(s: Snapshot, head: string, parent: string): void {
+  private addHostHead(s: Snapshot, head: string, parent: string, repair = false): void {
     if (s.hostHeads?.some(entry => entry.head === head)) return
-    // The newest 64 are enough: each approval needs only the chain since it, and push budgets keep that short.
-    s.hostHeads = [...s.hostHeads ?? [], { head, parent }].slice(-64)
+    s.hostHeads = [...s.hostHeads ?? [], { head, parent, ...repair && { repair: true as const } }].slice(-64)
   }
   /**
    * A webhook head move ends every pending update. Only the host's own move from a registered head carries an
@@ -1454,12 +1390,15 @@ export class PullRequestInbox {
    * Records that a claimed pass started the model, with the exemption that let it run past
    * `budgets.dailyPasses`. It changes no evidence, so the claim stays current.
    */
-  async recordModelPass(claim: Claim, exemption?: string): Promise<number | false> {
+  async recordModelPass(claim: Claim, exemption?: string): Promise<number | false>
+  async recordModelPass(claim: Claim, exemption?: string, observed?: Pick<Snapshot, 'generation' | 'revision'>): Promise<number | false | 'changed'>
+  async recordModelPass(claim: Claim, exemption?: string, observed?: Pick<Snapshot, 'generation' | 'revision'>): Promise<number | false | 'changed'> {
     if (this.budgets.dailyPasses === undefined) return false
     return await this.transaction(async tx => {
       const s = await this.getIn(tx, claim.snapshot.repository, claim.snapshot.number)
       const at = this.clock()
       if (!s || s.lease !== claim.token || s.leaseUntil <= at) return false
+      if (observed && (s.generation !== observed.generation || (s.revision ?? 0) !== (observed.revision ?? 0))) return 'changed'
       s.dailyPassBudget = nextDailyPassBudget(s.dailyPassBudget, at, s.humanFeedbackGeneration, exemption)
       s.revision = (s.revision ?? 0) + 1
       await this.put(tx, s)
@@ -1512,7 +1451,6 @@ export class PullRequestInbox {
     return await this.transaction(async tx => {
       const s = await this.getIn(tx, claim.snapshot.repository, claim.snapshot.number)
       if (!s || s.lease !== claim.token || s.leaseUntil <= this.clock()) return false
-      // A push reached GitHub even when the evidence below rejects its wait, so it always counts.
       this.recordReviewPush(s, claim, result.progress)
       const pinnedHead = result.wait?.headSha
       if (result.wait && pinnedHead) {
@@ -1520,12 +1458,6 @@ export class PullRequestInbox {
         invariant(!result.verifiedPushHeads || result.progress?.kind === 'verified' && result.progress.evidence === `push:${pinnedHead}`, 'the runtime builds each pass result, so it sets verified push heads only with their push receipt')
         const pushed = new Set([pinnedHead, ...result.verifiedPushHeads ?? []])
         const published = new Set([claim.snapshot.pr?.head?.sha, ...pushed])
-        // Generation changes must not discard a pinned wait: feedback and terminal
-        // CI stay dirty via handled below, and the host evaluates them against the
-        // pass's saved evidence. Only the publication/head fence rejects the wait.
-        // Synchronize can lag several successful pushes. Accept only this pass's
-        // verified publication chain, and fence a different source push even
-        // while the PR snapshot still exposes its original head.
         if (s.status === 'terminal' || s.sourcePushOverflow || !published.has(s.pr?.head?.sha)
           || s.sourcePushHead !== claim.snapshot.sourcePushHead && !pushed.has(s.sourcePushHead ?? "")
           || s.sourcePushHeads?.some(head => !pushed.has(head))) {
@@ -1569,8 +1501,6 @@ export class PullRequestInbox {
       else if (s.generation !== claim.generation) { s.status = 'ready'; s.handled = Math.max(s.handled, claim.generation); s.nextAt = 0 }
       else if (result.retry) {
         s.attempts++
-        // Escalate the delay, not a permanent dead end. A new event resets
-        // this retry delay and still preempts the unchanged generation.
         s.status = 'ready'; s.nextAt = this.clock() + Math.min(30 * 60_000, 60_000 * 2 ** Math.min(s.attempts, 5))
       }
       else { s.status = 'waiting'; s.handled = s.generation; s.reasons = [] }
@@ -1618,7 +1548,6 @@ export class PullRequestInbox {
       const creditedEvidence = previous?.creditedEvidence ?? []
       const verified = progress.kind === 'verified' && !creditedEvidence.includes(progress.evidence)
       const count = verified ? 0 : (previous?.count ?? 0) + 1
-      // A main repair gates every PR that inherits the base's failures, so only the daily pass budget caps it.
       s.progressBudget = { head, limit, count, exhausted: count >= limit && !this.isMainRepair(s.pr),
         ...count >= limit ? { exhaustedAt: previous?.exhausted ? previous.exhaustedAt : this.clock() } : {},
         evidence: verified ? progress.evidence : previous?.evidence,
@@ -1686,7 +1615,6 @@ export class PullRequestInbox {
     })
   }
   async recoverLeases(signal?: AbortSignal): Promise<void> {
-    // Only expired leases are recoverable, including when other processes share the database.
     await this.transaction(async tx => {
       signal?.throwIfAborted()
       const now = this.clock()
@@ -1705,7 +1633,6 @@ export class PullRequestInbox {
   async summary(): Promise<GitHubInboxSummary[]> {
     if (!this.repositories.length) return []
     const repositories = this.repositoryFilter()
-    // `+parent.number` keeps SQLite on the refs index; ordering by the primary key scanned every PR value.
     const rows = await this.read(`SELECT p.repository, p.number, p.summary, p.state, p.dirty_at, (SELECT parent.number FROM ${this.tables.pullRequests} parent
       WHERE parent.scope=p.scope AND parent.repository=p.repository AND parent.number<>p.number
         AND parent.state='open' AND parent.head_ref=p.base_ref
@@ -1759,8 +1686,6 @@ export class PullRequestInbox {
         for (const row of meta) {
           const key = stringValue(row.key)
           if (key.startsWith('snapshot-probe:') || key === 'snapshot-reconcile-next') continue
-          // Destination metadata is authoritative when both files contain a key.
-          // Preserve newer durable evidence during the one-shot migration.
           await tx.execute(`INSERT OR IGNORE INTO ${this.tables.meta} (scope, key, value) VALUES (?,?,?)`, [this.scope, key, stringValue(row.value)])
         }
         for (const row of deliveries) {
@@ -1779,12 +1704,9 @@ export class PullRequestInbox {
   /** Drops delivery payloads after `payloadMs` and delivery IDs after `idMs`. Recent IDs still deduplicate redeliveries. */
   async pruneDeliveries({ payloadMs = 864e5, idMs = 6048e5, signal }: { payloadMs?: number; idMs?: number; signal?: AbortSignal } = {}): Promise<void> {
     const now = this.clock()
-    // CI metadata and full logs share the delivery payload retention window.
-    // Entries written before timestamps were introduced are expired too.
     await this.transaction(async tx => {
       signal?.throwIfAborted()
       const meta = this.tables.meta, evidenceKeys = `key>='${ciEvidencePrefix}' AND key<'ci-evidence:v1;'`
-      // Entries written before fetch-time rows existed are read once here to add their row; the rest have no fetch time.
       const unindexed = `scope=? AND ${evidenceKeys} AND NOT EXISTS (SELECT 1 FROM ${meta} WHERE scope=evidence.scope
         AND key='${ciEvidenceAtPrefix}' || substr(evidence.key, ${ciEvidencePrefix.length + 1}))`
       await tx.execute(`INSERT INTO ${meta} (scope, key, value) SELECT scope, '${ciEvidenceAtPrefix}' || substr(key, ${ciEvidencePrefix.length + 1}),
@@ -1798,8 +1720,6 @@ export class PullRequestInbox {
       signal?.throwIfAborted()
       await tx.execute(`DELETE FROM ${this.tables.deliveries} WHERE scope=? AND received<?`, [this.scope, now - idMs])
       signal?.throwIfAborted()
-      // Only an insert writes a payload, stamped with the clock, so rows below the last cutoff
-      // hold none. Scanning them all again visited every week-old delivery each hour.
       const cutoff = now - payloadMs
       const prunedBefore = await this.metaIn(tx, 'deliveries-payload-pruned-before')
       const from = isRuntimeNumber(prunedBefore) && prunedBefore <= cutoff ? prunedBefore : 0

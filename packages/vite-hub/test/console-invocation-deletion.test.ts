@@ -11,7 +11,6 @@ it.each([false, true])("clears the deleted route before refreshing and retains e
     clearSelection() { selected = undefined; actions.push("clear") },
     async navigate() {
       actions.push("navigate")
-      // Route/list synchronization must not revive a confirmed deletion.
       selected = route && !deletion.has(route) ? route : undefined
       expect(selected).toBeUndefined()
       expect(invocations[0]?.id).toBe("deleted")

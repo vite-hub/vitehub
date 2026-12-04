@@ -9,14 +9,12 @@ import { ConsoleRequestError } from "../src/console/runtime/client/request"
 import ConsoleDocumentEditor from "../src/console/runtime/components/console-document-editor.vue"
 
 import type { ConsoleDocument, ConsoleDocumentCollection } from "../src/console/runtime/client/documents"
+import { ButtonStub } from "./console-button"
 
-/** The body the live room editor holds now: the person keeps typing after the room took its save. */
 const roomBody = vi.hoisted(() => ({ value: "" }))
 const roomSave = vi.hoisted(() => vi.fn(async (): Promise<string | null> => "room-1"))
-/** The room fields, which another person or this tab can change while a room save is pending. */
 const room = vi.hoisted(() => ({ fields: undefined as { value: Record<string, unknown> | undefined } | undefined }))
 
-/** The route query, which opens and closes the side browser with `?preview`. */
 const route = vi.hoisted(() => ({ current: { query: {} as Record<string, string | null> } }))
 vi.mock("vue-router", async () => {
   const { reactive } = await import("vue")
@@ -80,10 +78,6 @@ const collection: ConsoleDocumentCollection = {
 }
 const shared: ConsoleDocument = { body: "Saved by the room", collection: "posts", data: { title: "Shared" }, digest: "room-1", id: "hello", path: "posts/hello.md", revision: "r1", state: "changed", updatedAt: null }
 
-const UButton = defineComponent({
-  props: { label: String, disabled: Boolean, loading: Boolean },
-  setup: props => () => h("button", { "data-label": props.label, disabled: props.disabled || props.loading }, props.label),
-})
 const UDropdownMenu = defineComponent({
   name: "UDropdownMenu",
   props: { items: { type: Array, default: () => [] } },
@@ -95,7 +89,7 @@ const stubs = {
   Status: { props: ["label"], template: "<span><slot>{{ label }}</slot></span>" },
   StatusIndicator: { template: "<span />" },
   StatusLabel: { template: "<span><slot /></span>" },
-  UButton,
+  Button: ButtonStub,
   UDropdownMenu,
   UModal: true,
   UTooltip: { template: "<slot />" },
@@ -126,7 +120,6 @@ describe("Local only from a live room", () => {
     })
     wrappers.push(wrapper)
     await flushPromises()
-    // The room syncs its fields after it joins.
     room.fields!.value = { title: "Shared" }
     await flushPromises()
     roomBody.value = "Saved by the room, and typed after the save"
@@ -135,7 +128,6 @@ describe("Local only from a live room", () => {
 
     expect(roomSave).toHaveBeenCalledOnce()
     expect(wrapper.getComponent({ name: "ConsoleMarkdownEditor" }).props("modelValue")).toBe(roomBody.value)
-    // The local edits start from the body the room saved, so Apply compares against that version.
     const stored = readConsoleLocalDraft(sessionStorage, "posts", "hello")
     expect(stored?.base).toBe("room-1")
     expect(stored?.start.body).toBe(shared.body)
@@ -144,7 +136,6 @@ describe("Local only from a live room", () => {
   })
 
   it("keeps fields and body typed while the room save is pending as local edits", async () => {
-    // The server accepted the version the room saved: title Shared and the saved body.
     const client = { ...createConsoleDocumentsClient("", "content"), get: vi.fn(async () => structuredClone(shared)), save: vi.fn() }
     const wrapper = shallowMount(ConsoleDocumentEditor, {
       props: { changes: 0, client, collection, documentId: "hello", setup: { live: { definition: "content" } } },
@@ -152,7 +143,6 @@ describe("Local only from a live room", () => {
     })
     wrappers.push(wrapper)
     await flushPromises()
-    // The room syncs its fields after it joins.
     room.fields!.value = { title: "Shared" }
     await flushPromises()
     let finishSave!: (digest: string) => void
@@ -160,7 +150,6 @@ describe("Local only from a live room", () => {
     roomBody.value = shared.body
     chooseLocal(wrapper)
     await flushPromises()
-    // The room save is pending. The title changes in the room, and the body changes in the editor.
     room.fields!.value = { title: "Typed during the save" }
     roomBody.value = "Saved by the room, then typed during the save"
     await flushPromises()
@@ -174,7 +163,6 @@ describe("Local only from a live room", () => {
     expect(wrapper.text()).toContain("Local edits · not saved")
     const apply = wrapper.findAll("button").find(button => button.attributes("data-label") === "Apply to shared draft")!
     expect(apply.attributes("disabled")).toBeUndefined()
-    // Nothing was published or saved from this tab.
     expect(client.save).not.toHaveBeenCalled()
   })
 
@@ -193,7 +181,6 @@ describe("Local only from a live room", () => {
     })
     wrappers.push(wrapper)
     await flushPromises()
-    // The room save stores room-1. Ben saves before this tab reads the draft again.
     client.get.mockImplementation(async () => structuredClone(moved))
     roomBody.value = "Typed in the room"
     chooseLocal(wrapper)
@@ -205,7 +192,6 @@ describe("Local only from a live room", () => {
     await flushPromises()
     expect(client.save).toHaveBeenCalledOnce()
     expect(client.save.mock.calls[0]![2]).toMatchObject({ ifDigest: "room-1" })
-    // Nothing overwrote Ben's draft: the store refused the old digest, and the edits stay local.
     expect(readConsoleLocalDraft(sessionStorage, "posts", "hello")?.version.body).toBe("Typed in the room")
   })
 
@@ -217,10 +203,8 @@ describe("Local only from a live room", () => {
     })
     wrappers.push(wrapper)
     await flushPromises()
-    // The room syncs its fields after it joins.
     room.fields!.value = { title: "Shared" }
     await flushPromises()
-    // The room editor writes the body without the trailing newline of the stored file.
     roomBody.value = shared.body
     chooseLocal(wrapper)
     await flushPromises()
@@ -236,7 +220,6 @@ describe("Local only from a live room", () => {
     })
     wrappers.push(wrapper)
     await flushPromises()
-    // The room syncs its fields after it joins.
     room.fields!.value = { title: "Shared" }
     await flushPromises()
     const editor = wrapper.getComponent({ name: "ConsoleMarkdownEditor" })
@@ -258,13 +241,11 @@ describe("Local only from a live room", () => {
     route.current.query = {}
     await flushPromises()
     expect(wrapper.findComponent({ name: "ConsoleDocumentPreview" }).exists()).toBe(false)
-    // Typing here and another person's edit in the room both change the body while the preview is closed.
     await typed("Typed while the preview was closed")
     roomBody.value = "Typed while the preview was closed, then edited by Ben"
     route.current.query = { preview: null }
     await flushPromises()
     expect(previewBody()).toBe("Typed while the preview was closed, then edited by Ben")
-    // Nothing was saved or published to show it.
     expect(roomSave).not.toHaveBeenCalled()
   })
 })

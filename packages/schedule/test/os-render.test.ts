@@ -136,7 +136,6 @@ describe("Task Scheduler task", () => {
     await expect(renderTaskXml(job, result, { scope: "user", userId: "DESKTOP-1\\me", wrapper: userWrapper, wrapperText })).toMatchFileSnapshot(join(fixtures, "pulse-user.xml"))
   })
 
-  // Task Scheduler expands %NAME% in the arguments, so a wrapper under such a folder was never found.
   it("keeps % out of the task arguments and runs the wrapper by its exact path", () => {
     const job = spec("0 * * * *")
     const wrapper = "C:\\Users\\pct %PATH% O'Brien\\AppData\\Local\\ViteHub\\schedules\\skync.ps1"

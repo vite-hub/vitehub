@@ -11,7 +11,6 @@ import { commentsTables } from "../src/tables.ts"
 import type { CommentsDatabase } from "../src/operations-core/store.ts"
 import type { DefineCommentsOptions, ElementAnchor } from "../src/types.ts"
 
-/** The SQL of the live-site model, as `vitehub database generate` wrote it before one model, for migration fixtures. */
 export const liveCommentsMigration = `
 CREATE TABLE \`vitehub_comment_scope_counters\` (\`scope\` text PRIMARY KEY NOT NULL, \`last_number\` integer NOT NULL);
 CREATE TABLE \`vitehub_comment_threads\` (\`id\` text PRIMARY KEY NOT NULL, \`scope\` text DEFAULT 'pages' NOT NULL, \`number\` integer DEFAULT 0 NOT NULL, \`page\` text NOT NULL, \`anchor\` text NOT NULL, \`context\` text, \`metadata\` text, \`status\` text NOT NULL, \`created_by\` text NOT NULL, \`resolved_by\` text, \`resolved_at\` integer, \`created_at\` integer NOT NULL, \`updated_at\` integer NOT NULL);
@@ -25,13 +24,11 @@ CREATE INDEX \`vitehub_comment_forge_thread\` ON \`vitehub_comment_forge\` (\`th
 CREATE INDEX \`vitehub_comment_forge_pull_request\` ON \`vitehub_comment_forge\` (\`repository\`,\`pull_request\`);
 `
 
-/** The SQL that creates the tables of `commentsSchema`. */
 export const commentsMigration: string = commentsTables.map(statement => `${statement};`).join("\n")
 
 export async function createDatabase(): Promise<CommentsDatabase> {
   const client = createClient({ url: ":memory:" })
   await client.executeMultiple(commentsMigration)
-  // SAFETY: The libSQL Drizzle database implements the batch contract that ViteHub Databases expose.
   return drizzle({ client }) as unknown as CommentsDatabase
 }
 
@@ -41,14 +38,12 @@ export function createD1LimitedDatabase(): CommentsDatabase {
   return drizzleNodeSqlite({ client }) as unknown as CommentsDatabase
 }
 
-/** Comments on an in-memory Database. Tests name their own policy; `{ authorize: undefined }` tests the default one. */
 export async function createComments(options: DefineCommentsOptions = {}, database?: CommentsDatabase) {
   const comments = defineComments({ authorize: () => true, ...options })
   installComments(comments, { database: database ?? await createDatabase() })
   return comments
 }
 
-// The anchor that the overlay writes: an element anchor with every placement hint.
 export const anchor = {
   kind: "element",
   selector: "main > h1",

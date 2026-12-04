@@ -29,7 +29,7 @@ Writes keep the metadata you give. `detectContentType()` checks the first bytes 
 Use `blob` in server code.
 
 ```ts [server/api/files.post.ts]
-import { defineEventHandler, readValidatedBody } from 'h3'
+import { defineEventHandler, readValidatedBody } from 'nitro/h3'
 import * as v from 'valibot'
 import { blob } from 'vite-hub/blob'
 
@@ -47,7 +47,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/files/[...path].get.ts]
-import { defineEventHandler, getRouterParam, HTTPError } from 'h3'
+import { defineEventHandler, getRouterParam, HTTPError } from 'nitro/h3'
 import { blob } from 'vite-hub/blob'
 
 export default defineEventHandler(async (event) => {
@@ -78,7 +78,7 @@ ViteHub writes the keys of `blob.stores` to `.vitehub/types/blob.d.ts`. Then a s
 Pass `{ mode: 'read' }` to `blob.store()` when code only reads. The handle has `get()`, `head()`, `list()`, `serve()`, `sign()` for `GET`, and `media.get()`, `media.list()`, and `media.variants()`. It has no `put()`, `delete()`, upload, or multipart methods, in types or at runtime. For the default store, use `blob.store('default', { mode: 'read' })`.
 
 ```ts [server/api/reports/[...path].get.ts]
-import { defineEventHandler, getRouterParam, HTTPError } from 'h3'
+import { defineEventHandler, getRouterParam, HTTPError } from 'nitro/h3'
 import { blob } from 'vite-hub/blob'
 
 const reports = blob.store('reports', { mode: 'read' })
@@ -175,7 +175,7 @@ In a Nitro 3 or H3 2 handler:
 
 ```ts [server/routes/files/[...pathname].get.ts]
 import { blob } from 'vite-hub/blob'
-import { defineEventHandler, getRouterParam } from 'h3'
+import { defineEventHandler, getRouterParam } from 'nitro/h3'
 
 export default defineEventHandler((event) => {
   const pathname = getRouterParam(event, 'pathname')
@@ -194,7 +194,7 @@ Set `download` to send `Content-Disposition: attachment`, so the browser saves t
 
 ```ts [server/routes/exports/[...pathname].get.ts]
 import { blob } from 'vite-hub/blob'
-import { defineEventHandler, getRouterParam } from 'h3'
+import { defineEventHandler, getRouterParam } from 'nitro/h3'
 
 export default defineEventHandler((event) => {
   const pathname = getRouterParam(event, 'pathname')
@@ -258,7 +258,7 @@ On Cloudflare, each `serve()` reads the object from R2. When the bucket is far f
 
 ```ts [server/routes/builds/[...pathname].get.ts]
 import { blob } from 'vite-hub/blob'
-import { defineEventHandler, getRouterParam } from 'h3'
+import { defineEventHandler, getRouterParam } from 'nitro/h3'
 
 export default defineEventHandler((event) => {
   const pathname = getRouterParam(event, 'pathname')
@@ -294,7 +294,7 @@ export default defineEventHandler((event) => {
 Two requests that read a file, change it, and write it back can lose a change. Pass the `httpEtag` that you read as `ifMatch`, and the write happens only when nobody wrote the file in between:
 
 ```ts [server/api/settings.put.ts]
-import { defineEventHandler, readBody } from 'h3'
+import { defineEventHandler, readBody } from 'nitro/h3'
 import { blob } from 'vite-hub/blob'
 
 export default defineEventHandler(async (event) => {
@@ -340,7 +340,7 @@ so the body is read before `ensure` runs. Limit the request body on your host to
 the event.
 
 ```ts [server/api/files.post.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { blob } from 'vite-hub/blob'
 
 export default defineEventHandler(async (event) => {
@@ -398,7 +398,7 @@ upload and checks the result.
 Add `direct: true` to the upload route. The route still accepts a form.
 
 ```ts [server/api/files.post.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { blob } from 'vite-hub/blob'
 
 export default defineEventHandler(async (event) => {
@@ -508,7 +508,7 @@ support it. Other drivers throw `BLOB_R0030`.
 Create one route with `action` and `pathname` params:
 
 ```ts [server/api/files/multipart/[action]/[...pathname].ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { blob } from 'vite-hub/blob'
 
 export default defineEventHandler(async (event) => {
@@ -536,7 +536,7 @@ Pass `ensure` to limit the upload, with the same options as
 the content type, so set it when users who are not fully trusted can upload:
 
 ```ts [server/api/files/multipart/[action]/[...pathname].ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { blob } from 'vite-hub/blob'
 
 export default defineEventHandler(async (event) => {
@@ -651,7 +651,7 @@ Cloudflare R2 signs with its S3-compatible HTTP credentials, even when reads and
 
 A file on disk has no URL of its own, so an `fs` store signs a link to the app: `/_vitehub/blob-signed/<store>/<pathname>`. ViteHub adds this route only when a store uses the `fs` driver, also for the local store of `vite dev`. The route checks the link. Then a `GET` reads the file through `blob.serve()`, with the same headers as the serve route, and a `PUT` writes it with `blob.put()`. Set `urlBaseUrl` on the store, such as `https://app.example`, to get an absolute URL. Without it, the URL starts with `/_vitehub/blob-signed/` on the current origin. When the app has a base URL, such as Nitro `baseURL: '/app'`, the route is under it, so add it to `urlBaseUrl`: `https://app.example/app`.
 
-The link is signed with HMAC-SHA256. The key comes from `VITEHUB_SECRET`, or `NUXT_APP_SECRET`, through `deriveSecret('vitehub:blob:sign')`. The signature covers the method, the store, the pathname, the expiry, the `download` name of a `GET`, and the `contentType`, `maxSize`, and `contentLength` of a `PUT`. The route rejects a request that does not match its link:
+The link is signed with HMAC-SHA256. The key comes from `VITEHUB_SECRET` through `deriveSecret('vitehub:blob:sign')`. ViteHub does not read `NUXT_APP_SECRET`, so a Nuxt application sets `VITEHUB_SECRET` too. See [App secret](/docs/env/app-secret). The signature covers the method, the store, the pathname, the expiry, the `download` name of a `GET`, and the `contentType`, `maxSize`, and `contentLength` of a `PUT`. The route rejects a request that does not match its link:
 
 | Request | Status | Code |
 | --- | --- | --- |

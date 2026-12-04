@@ -52,7 +52,6 @@ function server() {
   return content
 }
 
-/** Requests that list commits. */
 const commitLists = () => fake.requests.filter(request => request.path === "/repos/acme/docs/commits")
 
 describe("content.history() for github() Sources", () => {
@@ -77,7 +76,6 @@ describe("content.history() for github() Sources", () => {
     const first = fake.commit("main", { "content/guide.md": page("Guide") })
     const content = server()
     expect((await content.get("/guide"))?.data.title).toBe("Guide")
-    // A push that the head has not reached yet stays out of the public history.
     fake.commit("main", { "content/guide.md": page("Guide v2") })
 
     expect((await content.history("/guide"))!.entries.map(entry => entry.id)).toEqual([first])
@@ -93,11 +91,9 @@ describe("content.history() for github() Sources", () => {
     expect(await content.history("/guide")).toEqual(first)
     expect(commitLists()).toHaveLength(before)
     expect(before).toBe(1)
-    // Another server instance reads the page from KV.
     expect(await server().history("/guide")).toEqual(first)
     expect(commitLists()).toHaveLength(before)
 
-    // A new head reads GitHub again.
     fake.commit("main", { "content/guide.md": page("Guide v2") })
     await content.sources.advance("docs")
     expect((await content.history("/guide"))!.entries).toHaveLength(2)
@@ -125,7 +121,6 @@ describe("content.history() for github() Sources", () => {
     expect(second!.entries.map(entry => entry.id)).toEqual([shas[2], shas[1]])
     const last = await content.history("/guide", { limit: 2, cursor: second!.cursor })
     expect(last).toEqual({ entries: [expect.objectContaining({ id: shas[0] })] })
-    // All three calls read one cached page of 100 commits.
     expect(commitLists()).toHaveLength(1)
 
     await expect(content.history("/guide", { cursor: "nope" })).rejects.toMatchObject({ code: "CONTENT_HISTORY_CURSOR_INVALID" })

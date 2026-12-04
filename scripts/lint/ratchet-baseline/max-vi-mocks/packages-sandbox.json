@@ -1,0 +1,14 @@
+{
+  "packages/sandbox/test/task/check.test.ts": 2,
+  "packages/sandbox/test/task/cloudflare-runtime-provider.test.ts": 1,
+  "packages/sandbox/test/task/cloudflare-shared-sandbox.test.ts": 1,
+  "packages/sandbox/test/task/runtime-errors.test.ts": 1,
+  "packages/sandbox/test/task/runtime-lifecycle.test.ts": 3,
+  "packages/sandbox/test/task/task-size.test.ts": 1,
+  "packages/sandbox/test/task/typescript.test.ts": 1,
+  "packages/sandbox/test/task/vercel-credentials.test.ts": 3,
+  "packages/sandbox/test/task/vercel-provider.test.ts": 2,
+  "packages/sandbox/test/task/vercel-task-timeout.test.ts": 2,
+  "packages/sandbox/test/task/vite.test.ts": 2,
+  "packages/sandbox/test/trusted-host.test.ts": 1
+}

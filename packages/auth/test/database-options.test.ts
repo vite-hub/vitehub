@@ -8,7 +8,6 @@ import { authSqliteSchema, createAuthSqliteSchema } from "../src/schema.ts"
 const state = vi.hoisted(() => ({ databases: {} as Record<string, { db: unknown, schema: Record<string, unknown> }> }))
 vi.mock("@vite-hub/database/runtime/registry", () => ({ databases: state.databases }))
 
-// The adapter opens no connection until Better Auth queries it.
 const db = {}
 
 describe("owned Database adapter validation", () => {

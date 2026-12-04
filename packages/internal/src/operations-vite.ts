@@ -12,7 +12,6 @@ import type { CollectedOperationContribution } from "./operations.ts"
 import type { AnyOperation, OperationContributionEntry } from "./operation-definition.ts"
 import type { AliasOptions } from "vite"
 
-// The first of these plugins hosts the shared RPC. Its operations module also exports the handler factory.
 const owners = new Set(["@vite-hub/kv/vite", "@vite-hub/blob/vite", "@vite-hub/email/vite", "@vite-hub/rate-limit/vite", "@vite-hub/forms/vite", "@vite-hub/sync/vite"])
 const discoveryInstalled = Symbol.for("vitehub.operations.dev.discovery")
 
@@ -29,7 +28,6 @@ interface OperationDevServer {
 /** Publish only the elected standalone transport; other Console policies retain their own discovery hook. */
 export function publishStandaloneOperationServer(server: OperationDevServer): void {
   const http = server.httpServer
-  // In middleware mode another server owns the listener and publishes it.
   if (!http || server.config.server.middlewareMode || Reflect.get(server, discoveryInstalled)) return
   const root = resolve(server.config.root)
   const handlers: unknown = Reflect.get(Object(Reflect.get(server.config, "nitro")), "handlers")
@@ -65,7 +63,6 @@ export async function installStandaloneOperationRpc(config: { root?: string, plu
   const contributions = (await collectOperationContributions(plugins)).filter(source => source.runtime !== false)
   const owner = contributions.find(source => owners.has(source.plugin))
   if (!owner || !contributions.some(source => source.module === module && owners.has(source.plugin))) return
-  // Refresh after each owner reads its config: a later plugin may discover more operations, such as Forms.
   const root = resolve(config.root ?? process.cwd())
   const handler = resolve(root, ".vitehub/nitro/operations/rpc.mjs")
   const source = [
@@ -76,9 +73,7 @@ export async function installStandaloneOperationRpc(config: { root?: string, plu
   ].join("\n")
   await writeFileIfChanged(handler, source)
   const kit = createNitroServerKit(Reflect.get(config, "nitro"))
-  // The route answers only calls that the Vite process signed.
   kit.addHandler({ handler, meta: { ...ownAccessRouteMeta }, route: operationRpcPath })
-  // Nitro's dev worker never sees the client's address. The Vite process signs loopback requests for the route.
   const devHandlers: unknown = kit.config.devHandlers
   const signed: Array<{ handler?: unknown, route?: string }> = Array.isArray(devHandlers) ? [...devHandlers] : []
   addViteHubDevPeerDevHandler(signed)
@@ -105,6 +100,7 @@ export function discoverOperationModules(serverDirs: readonly string[]): Operati
 /** How Vite resolves the imports of an operation module: from `root`, with the aliases and tsconfig paths of the app. */
 export interface OperationModuleResolution {
   alias?: AliasOptions
+  onViteDependencies?: (files: readonly string[]) => void
   root: string
   tsconfigPaths?: boolean
 }
@@ -142,7 +138,7 @@ async function importWithVite(modules: readonly string[], resolution: OperationM
   const code = `export default await Promise.allSettled([${modules.map(module => `import(${JSON.stringify(module)})`).join(", ")}])`
   const { runnerImport } = await import("vite")
   try {
-    const { module } = await runnerImport<{ default: PromiseSettledResult<unknown>[] }>(entry, {
+    const { dependencies, module } = await runnerImport<{ default: PromiseSettledResult<unknown>[] }>(entry, {
       configFile: false,
       logLevel: "silent",
       plugins: [{
@@ -153,6 +149,7 @@ async function importWithVite(modules: readonly string[], resolution: OperationM
       resolve: { alias: resolution.alias, tsconfigPaths: resolution.tsconfigPaths },
       root: resolution.root,
     })
+    resolution.onViteDependencies?.(dependencies)
     return new Map(modules.map((name, index) => [name, module.default[index]!]))
   }
   catch (reason) {

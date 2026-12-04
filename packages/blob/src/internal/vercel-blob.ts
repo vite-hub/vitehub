@@ -2,7 +2,6 @@ import { BlobNotFoundError, del, get, head, list, put } from "@vercel/blob"
 
 /** The part of the Vercel Blob SDK that Workspace calls. The narrow type keeps the SDK declarations out of this entry. */
 export interface VercelBlobSdk {
-  // The SDK maps the Vercel Blob API code `not_found` to this class. Its `name` stays "Error".
   BlobNotFoundError: abstract new (...args: never[]) => Error
   del(key: string, options?: { token?: string }): Promise<void>
   get(key: string, options: { access: "private" | "public", token?: string, useCache?: boolean, headers?: Record<string, string> }): Promise<{

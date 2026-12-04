@@ -47,7 +47,6 @@ it("keeps Agent State in a local file with SQLite WASM in a WebContainer", async
   }
   expect(createClient).not.toHaveBeenCalled()
 
-  // A new adapter, as after a dev server restart, reads the state from the file.
   const reopened = createLibsqlAgentState({ url: `file:${path}` })
   await reopened.connect()
   try {

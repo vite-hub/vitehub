@@ -6,31 +6,19 @@ import { parentPort, workerData } from "node:worker_threads"
 
 import type { ViteDevServer } from "vite"
 
-/**
- * The Vite server of `vite-hub/test/register`. It runs one Vite server of the app, as Vitest does, and answers the
- * module hooks of the test processes over a local port. It runs outside the test's main thread because Node blocks
- * that thread while it loads modules, and the hooks thread passes its own imports through the hooks.
- *
- * - In a worker thread of a test process, it posts its address to the process.
- * - As its own process for the test processes of `node --test` (`<root> <address file> <runner pid>`), it writes its
- *   address to the file, and stops when the runner process ends.
- */
-
 const [root, addressFile, runner] = parentPort
   ? [(workerData as { root: string }).root]
   : [process.argv[2]!, process.argv[3]!, Number(process.argv[4])]
 
 async function startVite(): Promise<ViteDevServer> {
-  // The ViteHub plugins write and add the same test setup files as for Vitest. This changes only this thread.
   process.env.VITEST ??= "true"
   const [{ createServer }, { loadViteHubCliConfig }] = await Promise.all([import("vite"), import("./cli-config.ts")])
   let created: ViteDevServer | undefined
-  // The `vite.config.ts` of the app, or the Vite options of its `nuxt.config.ts`, in the `test` mode of Vitest.
   await loadViteHubCliConfig(root, "serve", "test", {
+    nodeTest: true,
     async resolveViteConfig(inlineConfig, _command, mode) {
-      const runtimeConfig = { ...inlineConfig, vitehubNodeTest: true }
       created = await createServer({
-        ...runtimeConfig,
+        ...inlineConfig,
         appType: "custom",
         mode,
         logLevel: inlineConfig.logLevel ?? "warn",
@@ -44,7 +32,6 @@ async function startVite(): Promise<ViteDevServer> {
 }
 
 const vite = startVite()
-// The hooks report a failed start when they ask for a module.
 vite.catch(() => {})
 
 async function answer(url: URL): Promise<unknown> {
@@ -62,7 +49,6 @@ async function answer(url: URL): Promise<unknown> {
   return typeof loaded === "string" ? loaded : loaded?.code ?? null
 }
 
-// Only a process that knows the token can read the app's generated modules.
 const token = randomBytes(16).toString("hex")
 const http = createHttpServer((request, response) => {
   const url = new URL(request.url ?? "/", "http://localhost")
@@ -83,7 +69,6 @@ http.listen(0, "127.0.0.1", () => {
     parentPort.postMessage(url)
     return
   }
-  // The test processes read the file as soon as it exists, so it appears with its whole content.
   writeFileSync(`${addressFile}.tmp`, url)
   renameSync(`${addressFile}.tmp`, addressFile!)
   setInterval(() => {

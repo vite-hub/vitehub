@@ -13,12 +13,10 @@ export const supportHosts = [
 
 export type SupportHost = (typeof supportHosts)[number];
 
-/** How a host supports a contract. */
 export type SupportLevel = "available" | "package" | "local" | "none";
 
 export type SupportMatrixCell = {
   detail: string;
-  /** The provider or adapter that the host uses, such as `R2`. */
   display?: string;
   status: SupportLevel;
 };
@@ -89,7 +87,6 @@ const cell = (status: SupportLevel, detail: string, display?: string): SupportMa
   status,
 });
 
-/** The catalog host of each column. Nitro is not a ViteHub host, so its cells are written by hand. */
 export const supportMatrixCatalogHosts: Record<Exclude<SupportHost, "nitro">, FeatureHost> = {
   local: "dev",
   cloudflare: "cloudflare",
@@ -99,7 +96,6 @@ export const supportMatrixCatalogHosts: Record<Exclude<SupportHost, "nitro">, Fe
   node: "node",
 };
 
-/** The docs level of a catalog cell. An `explicit` provider choice is package-specific support. */
 export function supportLevel(support: HostSupport): SupportLevel {
   if (support.level === "native") return support.guarantee === "process-local" ? "local" : "available";
   return support.level === "explicit" ? "package" : "none";
@@ -125,7 +121,6 @@ function catalogCell(feature: FeatureId, host: FeatureHost): SupportMatrixCell {
   );
 }
 
-/** A row whose cells come from the feature catalog, except the hand-written `nitro` cell. */
 function featureRow(
   feature: FeatureId,
   description: string,
@@ -382,7 +377,6 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
   },
 ];
 
-/** Host names in the Markdown tables of the support page. */
 const markdownHostLabels: Record<SupportHost, string> = {
   local: "Local Vite",
   cloudflare: "Cloudflare",
@@ -398,7 +392,6 @@ const markdownTables = {
   "application-features": { group: applicationFeatures, heading: "Feature" },
 };
 
-/** The Markdown table of a catalog group. The support page keeps it between generated markers. */
 export function renderSupportMatrixMarkdownTable(anchor: keyof typeof markdownTables): string {
   const { group, heading } = markdownTables[anchor];
   const lines = [

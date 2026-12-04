@@ -15,7 +15,6 @@ import {
   type ChoicesInputState,
 } from "../src/headless/choices-input.ts";
 
-// The shape of `useChoices()`, with spies, so a test sets the status by hand.
 function source(initial: ChoicesInputState = "idle") {
   const status = ref<ChoicesInputState>(initial);
   const error = ref<Error>();
@@ -123,7 +122,6 @@ describe("ChoicesInput parts", () => {
       expect(requests).toHaveLength(1);
 
       await input.setValue("new filters");
-      // Even a transport that ignores cancellation must not apply the old selection.
       requests[0]!.resolve("old selection");
       await flushPromises();
       expect(onSelect).not.toHaveBeenCalled();

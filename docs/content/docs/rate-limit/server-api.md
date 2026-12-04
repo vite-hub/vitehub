@@ -54,7 +54,7 @@ export async function publishBurst(event: H3Event, ownerId: string) {
 The default `429` says `Rate limit exceeded.`. Pass `message` to tell the user what to do, and `code` when the client translates errors by code:
 
 ```ts [server/api/demo/session.post.ts]
-import { defineHandler } from 'h3'
+import { defineHandler } from 'nitro/h3'
 import { requireRateLimit } from 'vite-hub/rate-limit'
 
 export default defineHandler(async (event) => {
@@ -77,7 +77,7 @@ An app error handler that builds its own response must copy `error.headers`, or 
 `checkRateLimit(event, id, options)` takes the same arguments, without `message` and `code`, and consumes the same counters as `requireRateLimit()`, but it returns an `[error, decision]` Result instead of throwing. Use it when a limited request still gets an answer, such as a cached or cheaper result.
 
 ```ts [server/api/og.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import { checkRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
@@ -96,7 +96,7 @@ export default defineEventHandler(async (event) => {
 `refundRateLimit(event, id, options)` gives back one request, for example when the work that the request paid for failed. Pass the same ID, policy, and `key` as the `requireRateLimit()` call:
 
 ```ts [server/api/tutor.post.ts]
-import { defineHandler, HTTPError } from 'h3'
+import { defineHandler, HTTPError } from 'nitro/h3'
 import { refundRateLimit, requireRateLimit } from 'vite-hub/rate-limit'
 
 export default defineHandler(async (event) => {

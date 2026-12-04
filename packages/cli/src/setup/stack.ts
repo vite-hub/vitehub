@@ -4,7 +4,8 @@ import { features, impliedFeatures } from "@vite-hub/internal/features"
 import { basename } from "pathe"
 import { subset } from "semver"
 
-import { isRecord, readAddArgs, shellQuote } from "./add.ts"
+import { readAddArgs, shellQuote } from "./add.ts"
+import { isRecord } from "@vite-hub/internal/object"
 import { isSetupFailure } from "./envelope.ts"
 import { declaresNuxt5, nuxtReleases } from "./project.ts"
 

@@ -9,7 +9,6 @@ import { viteHubServerImports as serverImportTable } from "@vite-hub/internal/nu
  */
 export const viteHubServerImports = serverImportTable satisfies Record<string, { [From in keyof ServerImportEntries]?: readonly (keyof ServerImportEntries[From] & string)[] }>
 
-/** The public entries that the table imports from, mapped to their facade source. */
 interface ServerImportEntries {
   "vite-hub/agent": typeof import("./agent.ts")
   "vite-hub/auth/server": typeof import("./auth/server.ts")
@@ -65,7 +64,6 @@ export function resolveViteHubServerImports(enabled: Partial<Record<ViteHubServe
     // SAFETY: `Object.entries` widens the keys of the const table above to string.
     if (!enabled[feature as ViteHubServerImportFeature]) continue
     for (const [from, names] of Object.entries(sources)) {
-      // A negative priority lets the app's `server/utils` exports and other modules win a name without a warning.
       for (const name of names) imports.push({ from, name, priority: -1 })
     }
   }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { consoleTimeOfDay } from "../client/format";
+import { Button } from "@ui-sdk/vue/button";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import { peekConsoleRateLimit, resetConsoleRateLimit } from "../client/rate-limit";
@@ -7,26 +8,19 @@ import type { ConsoleRateLimitPeek } from "../client/rate-limit";
 import { querySelection, useConsoleQuery } from "../client/route-query";
 import { useConsoleToast } from "../client/toast";
 import ConsoleConfirm from "./console-confirm.vue";
+import Icon from "./console-icon.vue";
 import ConsoleSection from "./console-section.vue";
 
-/**
- * Live counters of one Rate Limit. The counter belongs to a key, such as a client IP or a user ID, so the page asks for
- * the key, reads it without consuming a token, and resets it on request.
- */
 const props = defineProps<{
   base: string;
-  /** The stable ID of `requireRateLimit()`. */
   name: string;
-  /** The access may only read Rate Limits (`"rate-limits:read"`), so the page offers no reset. */
   readOnly?: boolean;
 }>();
 
 const toast = useConsoleToast();
-// The key that was read lives in the URL, so a reload or a shared link reads the same counter again.
 const { key: readKey } = useConsoleQuery({ key: querySelection({ history: "replace" }) });
 const key = ref(readKey.value ?? "");
 const peeked = ref<ConsoleRateLimitPeek>();
-// Inspection may redact the echoed key. Keep the successful request's identity for mutations.
 const peekedKey = ref<string>();
 const error = ref<string>();
 const loading = ref(false);
@@ -34,7 +28,6 @@ const resetOpen = ref(false);
 const resetting = ref(false);
 let request: AbortController | undefined;
 
-// A readable result must contain an active counter; an unavailable counter may still exist.
 const canReset = computed(() => {
   if (props.readOnly) return false;
   const result = peeked.value;
@@ -105,9 +98,7 @@ function clearResult(): void {
   error.value = undefined;
 }
 
-// Wait for both the catalog's selection and the restored key before reading the destination counter.
 watch([() => props.name, readKey], ([name, current], [previousName]) => {
-  // A successful peek writes its key to the URL; it already has the result.
   if (name === previousName && current !== undefined && current === peekedKey.value) return;
   clearResult();
   key.value = current ?? "";
@@ -130,15 +121,17 @@ onBeforeUnmount(() => request?.abort());
         autocomplete="off"
         spellcheck="false"
       />
-      <UButton type="submit" icon="i-lucide-gauge" label="Peek" variant="outline" :disabled="key === ''" :loading="loading" />
-      <UButton
+      <Button data-variant="outline" data-size="sm" type="submit" :disabled="(key === '') || loading" :aria-busy="loading || undefined"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-gauge" data-slot="leadingIcon" /><span data-slot="label">Peek</span></Button>
+      <Button
         v-if="canReset"
-        icon="i-lucide-rotate-ccw"
-        label="Reset"
-        color="error"
-        variant="ghost"
+        data-variant="ghost"
+        data-color="error"
+        data-size="sm"
         @click="resetOpen = true"
-      />
+      >
+        <Icon name="i-lucide-rotate-ccw" data-slot="leadingIcon" />
+        <span data-slot="label">Reset</span>
+      </Button>
     </form>
     <p v-if="error" class="text-[13px] text-error" role="alert">{{ error }}</p>
     <div v-else-if="peeked" aria-live="polite" class="grid gap-2">

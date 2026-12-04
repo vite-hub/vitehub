@@ -24,7 +24,6 @@ export async function resolveAgentInstructions<TRuntimeConfig extends AgentRunti
   context: AgentAdapterMetadataContext<TRuntimeConfig, Name>,
 ): Promise<string> {
   if (input && typeof input === "object" && !Array.isArray(input) && "extend" in input) {
-    // Without a parent layer, an extension receives an empty document.
     return await resolveContent(input.extend(""), context)
   }
   if (input && typeof input === "object" && !Array.isArray(input) && ("mode" in input || "template" in input)) {

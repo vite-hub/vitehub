@@ -51,7 +51,6 @@ describe("Babysitter repositories", () => {
     await expect(repositories.current()).resolves.toEqual(["acme/app", "acme/docs"]);
     expect(read).toHaveBeenCalledTimes(2);
 
-    // A delivery applies its own lists at once and makes the next read list the installations again.
     expect(repositories.observe("installation_repositories", { action: "removed", repositories_removed: [{ full_name: "acme/docs" }] })).toBe(true);
     expect(repositories.known()).toEqual(["acme/app"]);
     expect(repositories.observe("installation_repositories", { action: "added", repositories_added: [{ full_name: "acme/new" }] })).toBe(true);

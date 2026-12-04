@@ -56,7 +56,6 @@ describe("context.sleep() arguments", () => {
       env: {},
       event: { instanceId: "run-1" },
       name: "nap",
-      // SAFETY: The test passes invalid input on purpose, as untyped JavaScript would.
       registry: { nap: async () => ({ default: folderWorkflow(async (context) => { await context.sleep(value as never); return "rested" }) }) },
       step: { do: async (_name, _options, run) => await run(), sleep },
     })

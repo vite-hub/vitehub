@@ -4,16 +4,12 @@ import { verifyJwsAccessToken } from "better-auth/oauth2"
 import { findAccessPolicyPlugin } from "./access-policy.ts"
 import { authForRequest } from "./auth-instance.ts"
 import { clientRequestOrigin } from "./client-request.ts"
-import { mcpOAuthResources } from "./mcp-config.ts"
+import { mcpConsentClaim, mcpOAuthResources, mcpRegistrationPluginId } from "./mcp-config.ts"
 import { trustsProxyHeaders } from "./runtime-options.ts"
 import { isRecord } from "@vite-hub/internal/object"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
 
-// The token check and cleanup of `vite-hub/auth/mcp`, apart from `mcpOAuth()`, so `requireCaller()` loads them without
-// `@better-auth/oauth-provider`, an optional peer dependency.
-
-// Keep published codes stable. Each code has a heading on the docs page.
 const mcpErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/auth/diagnostics",
   codes: {
@@ -41,7 +37,7 @@ const mcpErrors = /*#__PURE__*/ defineErrors({
 })
 
 /** Why `verifyMcpRequest()` refused a token, in `error.data.reason` of `AUTH_MCP_TOKEN_INVALID`. */
-export const mcpTokenInvalidReasons = ["expired", "malformed", "wrong_resource", "no_keys", "sender_constrained", "user_gone", "not_allowed", "client_disabled", "session_ended"] as const
+export const mcpTokenInvalidReasons = ["expired", "malformed", "wrong_resource", "no_keys", "sender_constrained", "user_gone", "not_allowed", "client_disabled", "grant_revoked", "session_ended"] as const
 
 export type McpTokenInvalidReason = typeof mcpTokenInvalidReasons[number]
 
@@ -158,7 +154,9 @@ function banned(user: Record<string, unknown>): boolean {
 /**
  * Check the OAuth access token of an MCP request. The signing keys come from the Auth in-process, with no request to the
  * authorization server. The signature algorithm is pinned to the keys, and the issuer, the audience (the resource), and
- * the expiry are checked with 30 seconds of tolerance. The client must still be enabled and, when the token names a
+ * the expiry are checked with 30 seconds of tolerance. The client must still be enabled. Unless the client skips consent,
+ * the consent named by a `mcpOAuth()` token must still exist. Older tokens must be issued after the current consent.
+ * When the token names a
  * session, that session must still exist and be unexpired, unless the person granted `offline_access`: that grant is for
  * use while they are signed out, and Better Auth's refresh grant copies the session of the first sign-in into every
  * access token it mints. Sender-constrained tokens, including DPoP-bound tokens, are rejected even when presented as
@@ -177,7 +175,6 @@ export async function verifyMcpRequest(request: Pick<Request, "headers" | "url">
   return await verifyToken(token, auth, state, resource, url.pathname)
 }
 
-/** The token of an `Authorization: Bearer` header. */
 const bearerToken = (headers: Pick<Headers, "get">): string | undefined => /^Bearer\s+(\S+)$/i.exec(headers.get("authorization") ?? "")?.[1]
 
 /**
@@ -234,6 +231,17 @@ async function verifyToken(token: string, auth: McpOAuthAuth, state: McpOAuthSta
   if (policy && !await policy.allows(user as Parameters<typeof policy.allows>[0], `mcp:${user.id}`)) return refuse("not_allowed", "`access.policy` or `VITEHUB_MEMBERS` does not allow the user.", clientId)
   const client = clientId ? await context.adapter.findOne({ model: "oauthClient", where: [{ field: "clientId", value: clientId }] }) : undefined
   if (!clientId || !isRecord(client) || client.disabled) return refuse("client_disabled", "the OAuth client does not exist or is disabled.", clientId)
+  if (client.skipConsent !== true) {
+    const consentId = payload[mcpConsentClaim]
+    const where = [{ field: "clientId", value: clientId }, { field: "userId", value: user.id }]
+    if (typeof consentId === "string") where.push({ field: "id", value: consentId })
+    const consent = consentId === null ? undefined : await context.adapter.findOne({ model: "oauthConsent", where })
+    const grantedAt = isRecord(consent) && consent.createdAt instanceof Date ? Math.floor(consent.createdAt.getTime() / 1000) : undefined
+    const usesMcpOAuth = context.options.plugins?.some(plugin => plugin.id === mcpRegistrationPluginId)
+    const coversToken = typeof consentId === "string" ? isRecord(consent) : consentId === undefined && grantedAt !== undefined
+      && typeof payload.iat === "number" && (usesMcpOAuth ? payload.iat > grantedAt : payload.iat >= grantedAt)
+    if (!coversToken) return refuse("grant_revoked", "the person disconnected the client after it got the token, or has not granted it access.", clientId)
+  }
   const scope = payload.scope
   const scopes = typeof scope === "string" ? scope.split(/\s+/).filter(Boolean) : Array.isArray(scope) ? scope.filter((entry): entry is string => typeof entry === "string") : []
   if (typeof payload.sid === "string" && !scopes.includes("offline_access")) {

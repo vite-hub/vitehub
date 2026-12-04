@@ -41,7 +41,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/preview.delete.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler } from 'nitro/h3'
 import content from '../content'
 
 export default defineEventHandler(event => content.preview.disable(event))
@@ -104,6 +104,7 @@ A frame token reads the draft of its one document only:
 - An explicit `{ ref: 'draft' }` or `{ revision }` in server code is trusted and reads what it names. Do not pass it from request input.
 - A form that posts another document, or a token changed in any part, gets `403`. Frame tokens and preview cookie tokens are not interchangeable. Use `enable()` to preview the whole site.
 - Nested requests, such as `/api/content/**` during SSR, keep the frame scope. A preview cookie does not widen it.
+- A form without `document` gets an `ETag` of the stored draft, such as `W/"sha256-…"`. With `If-None-Match`, it gets `304` if the draft did not change, or `204` with the new tag if it did. Neither check runs the page. A token that is not valid gets `403` and no tag. In a collection with `locales`, the tag covers the draft of each locale, so a saved translation changes it. `contentDraftTag()` from `vite-hub/content/client` makes the tag from a draft digest.
 - Nothing is stored. The response is `private, no-store` and `noindex`, and skips Nitro's cache. In Nuxt, the page keeps its payload in the HTML, even with a `cache`, `swr`, or `isr` rule. A later `_payload.json` request cannot carry the form, so it would read `published`.
 - A form without a valid token, or with a cross-site `Sec-Fetch-Site` or `Origin`, gets `403`. `Origin` must match the page URL and protocol, which comes from `x-forwarded-proto` behind a proxy or from the Web request URL. The parameter on a `GET` grants nothing. The token is in the form body, never the URL. A cross-site form is refused before its body is read. The body is at most 1 MiB. The plugin counts bytes as they arrive, ignores `Content-Length`, and answers `403` at the first byte over.
 
@@ -132,6 +133,31 @@ A browser with a preview cookie reads drafts on every page. A request with `?vit
 - An explicit `{ ref: 'draft' }` or `{ revision }` in server code is trusted and reads what it names.
 
 `contentPreviewPublishedParameter` from `vite-hub/content` and `vite-hub/content/client` holds the parameter name.
+
+## Draft and Published on the page
+
+In an app with Comments and a [ViteHub Console](/docs/console), the page tools pill has a **Content** tool. On a page that shows one document with `contentField()`, the tool shows a tab with **Draft** and **Published**:
+
+- **Published** loads the page with `?vitehub-content-published`, as a guest sees it.
+- **Draft** opens the document in the Console. The Console signs the person in, checks that they may read the draft, and sends the browser back to the page with the stored draft. The page shows the saved draft, not edits that are not saved yet.
+
+The Draft view is live. When the stored draft changes, from a save in the Console, from an Agent through the CLI or the MCP, or from a Realtime room, the page loads the new draft and keeps its scroll position. Your app does not change:
+
+- The Console keeps the frame token of the document in `sessionStorage` of the tab. The Content tool sends it with the tag of the draft on screen every 3 seconds, as a frame form with `If-None-Match`. The check does not run the page. An unchanged draft gets `304`. A new tag in a `204` response makes the tool post the form again to load the page.
+- The tool does not check while the tab is hidden. It checks again when the tab shows.
+- The token works for 15 minutes. After that, the tool opens the draft through the Console again, which checks the access of the person again.
+- A person who may not read the draft gets no token, so there is no check and no signal that the draft changed. The Published view never checks.
+- Page scripts can read `sessionStorage`. They can read the draft of the one document until the token expires, as they can read the page that shows it.
+
+The tool shows to a Site access person with the `console` role, and to every visitor on a development server.
+
+To share the draft of a published page, open the document in the Console and select **Copy share link** in the menu. The link is the page URL with `?vitehub=content`, such as `https://example.com/blog/hello?vitehub=content`. You can also get a link with `vitehub content share <collection> [id]`, or with the `content.share` operation on the [ViteHub MCP](/docs/console/mcp). For a draft that is unpublished or has moved to a different URL, the operation links directly to the Console preview instead of the public page. Neither link holds a token. The recipient signs in to the Console and can see the latest saved draft if they have access to the project and `authorize` allows them `read-draft`.
+
+Limits:
+
+- Only the Console team can open the draft. The link gives no access to guests.
+- A prerendered page never reaches Nitro, so it always shows the published version.
+- A `github()` Source is read-only. Its documents have no draft to show. Use [pull request previews](#branch-commit-and-pull-request-previews) for them.
 
 ## Signing key
 

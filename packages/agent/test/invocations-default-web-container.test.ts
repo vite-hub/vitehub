@@ -21,7 +21,6 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
-// The WASM build of @libsql/client that a WebContainer installs fails to open a file with SQLITE_CANTOPEN.
 it.each([undefined, "1MB"] as const)("keeps the default journal in a local file with SQLite WASM (maxSize: %s)", async (maxSize) => {
   vi.spyOn(console, "warn").mockImplementation(() => {})
   vi.mocked(createClient).mockClear()

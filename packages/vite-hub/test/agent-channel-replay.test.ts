@@ -12,7 +12,6 @@ import { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInv
 import { agentRuntimeModule } from "../../agent/src/vite.ts"
 
 it("journals authenticated Vite SSR dry-run replays in the configured Agent journal", async () => {
-  // Load the built host integration, as an application does, without typechecking unrelated primitives here.
   const hostEntry = fileURLToPath(new URL("../dist/index.js", import.meta.url))
   const nitroEntry = createRequire(import.meta.url).resolve("nitro/vite")
   const { nitro } = await import(nitroEntry) as { nitro: () => PluginOption }
@@ -49,7 +48,6 @@ export default defineAgent({ runtime: false, workspace: { mode: 'read' },
       plugins: [vitehub({ host: "node", agent: { invocations: { databaseUrl } }, database: true, workflow: false, env: false, blob: { stores: { default: { driver: "fs", base: join(root, "blob") } } },
         console: false,
       }), nitro()],
-      // Initial published SSR-cycle behavior is covered by the separate CLI-discovery PR.
       resolve: { alias: {
         "@vite-hub/agent/server/internal": join(packageRoot, "src/server/internal.ts"),
         [agentRuntimeModule("server/internal")]: join(packageRoot, "src/server/internal.ts"),
@@ -72,7 +70,6 @@ export default defineAgent({ runtime: false, workspace: { mode: 'read' },
     const record = JSON.parse(String(rows.rows[0].record))
     expect(rows.rows[0].status).toBe("completed")
     expect(record.annotations).toMatchObject({ triggeredBy: "native-round", authored: "kept", "vitehub.channel.key": "m1", "vitehub.channel.thread": "t1" })
-    // Terminal SQLite records compact their observations into the record column.
     const effects = record.observations.filter((observation: { name: string }) => observation.name === "agent.channel.delivery.effect")
     expect(effects).toHaveLength(1)
     expect(effects[0].attributes).toMatchObject({ "channel.effect.channel": "teams", "channel.effect.skipped": "dry-run", "channel.effect.content": "Synthetic raw draft" })

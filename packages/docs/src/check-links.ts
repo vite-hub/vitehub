@@ -26,11 +26,6 @@ export function docsLinkError(problems: readonly string[]): Diagnostic & { probl
   return Object.assign(docsErrorDiagnostics.DOCS_LINKS_BROKEN({ problems }), { problems });
 }
 
-/**
- * Tests a value against paths, globs, and regular expressions. A site passes one path per page, and a large site checks
- * thousands of links against them, so a plain path is a set lookup and only a pattern with glob characters, extglobs
- * such as `@(a|b)` included, is a glob.
- */
 function matcher(patterns: Array<string | RegExp> | undefined): (value: string) => boolean {
   const paths = new Set<string>();
   const tests: Array<(value: string) => boolean> = [];

@@ -1,10 +1,7 @@
 <script setup lang="ts">
-// A linked feature in the product landing list.
 defineProps<{
   title: string
-  /** Icon shown above the title. */
   icon?: string
-  /** Docs page that explains the feature in full. */
   to: string
 }>()
 </script>

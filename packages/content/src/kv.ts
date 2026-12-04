@@ -5,10 +5,6 @@ export interface ContentKV {
 }
 
 let installedKV: ContentKV | undefined
-/**
- * The build that registered KV. Plugin options can live in closures that the parser hash cannot read, so each build
- * gets its own commit cache keys.
- */
 let installedBuild: string | undefined
 
 /**

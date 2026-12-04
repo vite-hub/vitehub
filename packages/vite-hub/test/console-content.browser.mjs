@@ -1,4 +1,3 @@
-// Run against the Console playground: CONSOLE_TEST_URL=http://127.0.0.1:3087 node --test test/console-content.browser.mjs
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -247,7 +246,6 @@ test(
       await page.waitForFunction(() =>
         document.querySelector(".vitehub-console__pills")?.textContent.includes("changed"),
       );
-      // Another tab restores the published version. Presence tells this tab to read that version.
       Object.assign(controls.documents[0], {
         data: { ...controls.documents[0].data, title: "A local draft title" },
         state: "published",

@@ -71,8 +71,6 @@ describe("built-in Channel discovery", () => {
 
   it.each(["-", "+", "*", "/", "%", "**", "<", "<=", ">", ">=", "==", "===", "!=", "!==", "<<", ">>", ">>>", "^", "in", "instanceof", "&&", "||", "??"])("rejects runtime %s after Channel option assertions", (operator) => {
     for (const assertion of ["as", "satisfies"]) {
-      // The parser reads `<` after a plain type name as the start of type arguments, so `{} as Type < value` does
-      // not parse. TypeScript also rejects `<` and `<<` there.
       for (const type of operator.startsWith("<") ? ["Options<Runtime>"] : ["TelegramChannelOptions", "Options<Runtime>"]) {
         expect(uses(`
           import { telegram } from "vite-hub/channels/adapters"
@@ -1038,7 +1036,6 @@ describe("built-in Channel discovery", () => {
       }
       expect(declared.telegram?.botToken).toEqual({ names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true, description: expect.any(String) })
       expect(declared.teams?.appPassword).toEqual({ names: ["TEAMS_APP_PASSWORD"], required: true, secret: true, description: expect.any(String) })
-      // The Teams SDK sends to the service URL of each conversation, so TEAMS_API_URL only pins a gateway or emulator.
       expect(declared.teams?.apiUrl).toEqual({ names: ["TEAMS_API_URL"], required: false, secret: false, description: expect.any(String) })
     }
     finally {
@@ -1280,7 +1277,6 @@ describe("JavaScript Channel Env discovery", () => {
   })
 })
 
-// Each test imports the Channels module again after resetting mocks.
 describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
   afterEach(() => {
     vi.doUnmock("#vitehub/env/server")
@@ -1291,9 +1287,7 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
 
   it("reads the canonical VITEHUB_ name before host names without Server Env", async () => {
     const context = { cloudflare: { env: { TELEGRAM_BOT_TOKEN: "vendor-token", VITEHUB_TELEGRAM_BOT_TOKEN: "canonical-token", VITEHUB_GITHUB_TOKEN: "", GH_TOKEN: "gh-token", FORGES_GITHUB_TOKEN: "forges-token" } } }
-    // SAFETY: channelEnvValue reads only `cloudflare.env` from the callback context.
     expect(await channelEnvValue("telegram", "botToken", context as never)).toBe("canonical-token")
-    // SAFETY: channelEnvValue reads only `cloudflare.env` from the callback context.
     expect(await channelEnvValue("github", "token", context as never)).toBe("forges-token")
   })
 
@@ -1305,7 +1299,6 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     { code: "ERR_LOAD_URL", message: "Failed to load url #vitehub/env/server (resolved id: #vitehub/env/server) in /app/agent.mjs. Does the file exist?", missing: true },
     { code: "ERR_LOAD_URL", message: "Failed to load url missing-provider (resolved id: missing-provider) in /app/#vitehub/env/server/generated.mjs. Does the file exist?", missing: false },
   ])("falls back only for the missing generated Env specifier: $message", ({ code, message, missing }) => {
-    // Native imports preserve loader errors. Vitest wraps errors thrown by mock factories.
     const stdout = execFileSync(process.execPath, ["--input-type=module", "--eval", `
       import { registerHooks } from "node:module"
       registerHooks({ resolve(specifier, context, next) {
@@ -1336,7 +1329,6 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     vi.doMock("@chat-adapter/telegram", () => ({ createTelegramAdapter }))
     const { telegram } = await import("../src/channels.ts")
     const channel = telegram()
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const context = { cloudflare: { env: { TELEGRAM_BOT_TOKEN: "host-token" } } } as never
 
     if (typeof channel.adapter !== "function") throw new Error("Expected Telegram adapter resolver.")
@@ -1359,7 +1351,6 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     })
     const { channelEnvValue: readChannelEnv } = await import("../src/channel-env.ts")
 
-    // Vitest wraps the error that a mock factory throws.
     await expect(readChannelEnv("telegram", "botToken", {})).rejects.toThrow("error when mocking a module")
     await expect(readChannelEnv("telegram", "botToken", {})).resolves.toBe("server-token")
   })
@@ -1373,7 +1364,6 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     const channel = telegram({ botToken: "option-token", webhookSecret: false })
 
     if (typeof channel.adapter !== "function") throw new Error("Expected Telegram adapter resolver.")
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     await channel.adapter({} as never)
     expect(createTelegramAdapter).toHaveBeenCalledWith({ allowUnverifiedWebhooks: true, botToken: "option-token" })
   })
@@ -1387,7 +1377,6 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     const channel = telegram()
 
     if (typeof channel.adapter !== "function") throw new Error("Expected Telegram adapter resolver.")
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     await channel.adapter({ cloudflare: { env: { TELEGRAM_BOT_TOKEN: "host-token", TELEGRAM_WEBHOOK_SECRET_TOKEN: "stale-secret" } } } as never)
     expect(createTelegramAdapter).toHaveBeenCalledWith({ botToken: "host-token" })
   })
@@ -1400,7 +1389,6 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     const channel = telegram()
 
     if (typeof channel.adapter !== "function") throw new Error("Expected Telegram adapter resolver.")
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     await expect(channel.adapter({ cloudflare: { env: { TELEGRAM_BOT_TOKEN: "host-token" } } } as never)).rejects.toThrow()
   })
 
@@ -1413,7 +1401,6 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     const channel = telegram()
 
     if (typeof channel.adapter !== "function") throw new Error("Expected Telegram adapter resolver.")
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     await expect(channel.adapter({ cloudflare: { env: { TELEGRAM_BOT_TOKEN: "host-token" } } } as never)).rejects.toBe(missing)
   })
 
@@ -1431,7 +1418,6 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     const channel = telegram({ webhookSecret: false })
 
     if (typeof channel.adapter !== "function") throw new Error("Expected Telegram adapter resolver.")
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     await channel.adapter({} as never)
     expect(createTelegramAdapter).toHaveBeenCalledWith({ allowUnverifiedWebhooks: true, botToken: "provider-token" })
     expect(loadServerEnv).toHaveBeenCalledOnce()
@@ -1449,7 +1435,6 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     } else {
       const channel = discord({ adapter })
       if (typeof channel.adapter !== "function") throw new Error("Expected Discord adapter resolver.")
-      // SAFETY: The resolver only reads the host bindings from this context.
       await channel.adapter({} as never)
     }
     expect(createDiscordAdapter).toHaveBeenCalledWith(adapter)
@@ -1472,7 +1457,6 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     } else {
       const channel = discord({ adapter })
       if (typeof channel.adapter !== "function") throw new Error("Expected Discord adapter resolver.")
-      // SAFETY: The resolver only reads the host bindings from this context.
       await channel.adapter({} as never)
     }
     expect(createDiscordAdapter).toHaveBeenCalledWith({ ...adapter, botToken: "env-token" })
@@ -1500,7 +1484,6 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     const channel = discord({ adapter: true })
 
     if (typeof channel.adapter !== "function") throw new Error("Expected Discord adapter resolver.")
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     await expect(channel.adapter({} as never)).resolves.toMatchObject({ name: "discord" })
     expect(createDiscordAdapter).toHaveBeenCalledWith({ applicationId: "app-id", botToken: "bot-token", publicKey: "public-key" })
   })
@@ -1516,7 +1499,6 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     const channel = teams({ adapter: { userName: "support" } })
 
     if (typeof channel.adapter !== "function") throw new Error("Expected Teams adapter resolver.")
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     await expect(channel.adapter({} as never)).resolves.toMatchObject({ name: "teams" })
     expect(createTeamsAdapter).toHaveBeenCalledWith({ appId: "app-id", appPassword: "app-password", appTenantId: "tenant-id", userName: "support" })
   })
@@ -1542,7 +1524,6 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     const channel = teams()
 
     if (typeof channel.adapter !== "function") throw new Error("Expected Teams adapter resolver.")
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     await channel.adapter({ cloudflare: { env: { TEAMS_APP_ID: "app-id", TEAMS_APP_PASSWORD: "app-password", TEAMS_APP_TENANT_ID: "tenant-id", TEAMS_API_URL: "https://smba.example" } } } as never)
     expect(createTeamsAdapter).toHaveBeenCalledWith({ apiUrl: "https://smba.example", appId: "app-id", appPassword: "app-password", appTenantId: "tenant-id" })
   })

@@ -3,16 +3,12 @@ import { findRenumbered, hubMigrationIdentitiesTable, hubMigrationsTable, matchH
 
 import type { LedgerMigration, NamedMigration } from "./migration-ledger.ts"
 
-// Wrangler's ledger on D1, without the file system: `vitehub database migrate` reads the migrations folder, and a server
-// that migrates on start reads the migrations that its build shipped.
-
 /** Wrangler's default ledger. `wrangler d1 migrations apply` and `vitehub database migrate` share it. */
 export const defaultD1MigrationsTable = "d1_migrations"
 
 /** The file that keeps the Wrangler name of each migration folder. See `listD1Migrations()`. */
 export const d1MigrationNamesFile = "d1-migrations.json"
 
-// Drizzle Kit's ledger. ViteHub used it for D1 HTTP before it used Wrangler's ledger.
 const drizzleMigrationsTable = "__drizzle_migrations"
 
 export type D1Query = (sql: string, params?: unknown[], mode?: "write") => Promise<unknown[]>
@@ -71,7 +67,6 @@ export async function readD1LedgerOf(query: D1Query, database: string, migration
     .map(row => readRowValue(row, "name", 0)))
   const applied = new Map<string, string>()
   let listed = new Set<string>()
-  // Ledger names that match no migration, and the table of each.
   const unmatched = new Map<string, string>()
   let hubNames: string[] = []
   for (const table of nameTables) {
@@ -87,7 +82,6 @@ export async function readD1LedgerOf(query: D1Query, database: string, migration
     for (const name of match.unmatched) unmatched.set(name, table)
   }
   if (tables.has(drizzleMigrationsTable)) {
-    // ViteHub wrote this ledger as Drizzle Kit 0.x did, without `name`, so rows match by time and hash.
     const rows = await query(`SELECT id, hash, created_at FROM ${drizzleMigrationsTable}`)
     const match = matchLedger(rows.map(row => toLedgerRow({
       created_at: readRowValue(row, "created_at", 2),
@@ -144,7 +138,6 @@ export async function applyD1MigrationFiles(
   }
   if (!ledger.exists || ledger.adopted.length || writeIdentities) {
     await query([
-      // Wrangler creates the same table.
       ...ledger.exists ? [] : [`CREATE TABLE IF NOT EXISTS ${table} (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL);`],
       ...writeIdentities ? [`CREATE TABLE IF NOT EXISTS ${hubMigrationIdentitiesTable} (name TEXT PRIMARY KEY, tag TEXT NOT NULL);`] : [],
       ...ledger.adopted.map(migration => insert(migration, true)),
@@ -167,7 +160,6 @@ export async function applyD1MigrationFiles(
   }
 }
 
-/** D1's statement splitter needs LF in compound SQL; quoted values and identifiers must retain their bytes. */
 function normalizeSqlLineEndings(sql: string): string {
   let normalized = ""
   let quote: "'" | '"' | "`" | "]" | undefined
@@ -219,33 +211,34 @@ function quoteIdentifier(name: string): string {
 }
 
 function readD1Rows(payload: unknown, write: boolean): unknown[] | undefined {
-  if (!isRecord(payload) || payload.success !== true || !Array.isArray(payload.result)) return
-  if (payload.result.some(result => !isRecord(result) || result.success === false)) return
+  if (!hasObjectTag(payload) || payload.success !== true || !Array.isArray(payload.result)) return
+  if (payload.result.some(result => !hasObjectTag(result) || result.success === false)) return
   const last: unknown = payload.result.at(-1)
-  if (!isRecord(last)) return
-  if (write && payload.result.every(result => isRecord(result) && result.success === true)
-    && (last.results === undefined || (isRecord(last.results) && last.results.rows === undefined))) return []
+  if (!hasObjectTag(last)) return
+  if (write && payload.result.every(result => hasObjectTag(result) && result.success === true)
+    && (last.results === undefined || (hasObjectTag(last.results) && last.results.rows === undefined))) return []
   const rows = Array.isArray(last.results)
     ? last.results
-    : isRecord(last.results) && Array.isArray(last.results.rows) ? last.results.rows : undefined
+    : hasObjectTag(last.results) && Array.isArray(last.results.rows) ? last.results.rows : undefined
   if (!rows) return
-  return rows.every(row => Array.isArray(row) || isRecord(row)) ? rows : undefined
+  return rows.every(row => Array.isArray(row) || hasObjectTag(row)) ? rows : undefined
 }
 
 function readRowValue(row: unknown, key: string, index: number): unknown {
   if (Array.isArray(row)) return row[index]
-  return isRecord(row) ? row[key] : undefined
+  return hasObjectTag(row) ? row[key] : undefined
 }
 
 function describeD1Errors(payload: unknown): string {
-  if (!isRecord(payload)) return ""
+  if (!hasObjectTag(payload)) return ""
   const results = Array.isArray(payload.result) ? payload.result : []
   const messages = [...Array.isArray(payload.errors) ? payload.errors : [], ...results]
-    .map(error => isRecord(error) ? (typeof error.message === "string" ? error.message : typeof error.error === "string" ? error.error : "") : "")
+    .map(error => hasObjectTag(error) ? (typeof error.message === "string" ? error.message : typeof error.error === "string" ? error.error : "") : "")
     .filter(Boolean)
   return messages.length ? `: ${messages.join("; ")}` : ""
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+/** A value whose `Object.prototype.toString` tag is `[object Object]`. Arrays and class instances with a custom tag do not pass. */
+export function hasObjectTag(value: unknown): value is Record<string, unknown> {
   return Object.prototype.toString.call(value) === "[object Object]"
 }

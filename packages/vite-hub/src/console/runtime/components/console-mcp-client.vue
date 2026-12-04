@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { consoleInitials } from "../client/format";
+import { Button } from "@ui-sdk/vue/button";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
@@ -15,10 +16,6 @@ import Icon from "./console-icon.vue";
 
 import type { ConsoleMcpConnection, ConsoleMcpOverview } from "../mcp-client";
 
-/**
- * The MCP section: an MCP client in the Console. The sidebar groups connections by server, so the same server can be
- * open as several accounts at once. The URL keeps the selected connection, tab, and item.
- */
 const props = defineProps<{
   agentsBase: string;
   definitionsBase: string;
@@ -52,7 +49,6 @@ function setQuery(next: Record<string, string | undefined>): void {
   void router.replace({ query });
 }
 
-// A connection that the URL names but that no longer exists, such as after a disconnect, falls back to the first one.
 const selected = computed(() => connections.value.find(connection => connection.id === queryValue("connection")) ?? connections.value[0]);
 const peers = computed(() => selected.value ? connections.value.filter(connection => connection.url === selected.value!.url) : []);
 const tab = computed({ get: () => queryValue("tab") ?? "tools", set: (value: string) => setQuery({ item: undefined, tab: value }) });
@@ -87,7 +83,6 @@ function connect(preset?: { another?: boolean, server: string }): void {
   connectOpen.value = true;
 }
 
-/** Keep the list current with the state that a request returned, without loading the whole list again. */
 function update(connection: ConsoleMcpConnection): void {
   if (!overview.value) return;
   const index = overview.value.connections.findIndex(candidate => candidate.id === connection.id);
@@ -108,7 +103,6 @@ function disconnected(id: string): void {
   void load();
 }
 
-/** Status marks differ in shape as well as color: a dot when connected, an icon otherwise. */
 const statusIcons = { "authorizing": "i-lucide-clock-3", "connected": undefined, "failed": "i-lucide-circle-alert", "signed-out": "i-lucide-log-out" } as const;
 const statusText = { error: "text-error", info: "text-info", success: "text-success", warning: "text-warning" } as const;
 
@@ -136,7 +130,7 @@ onBeforeUnmount(() => request?.abort());
       <div v-if="!collapsed" class="vitehub-console__panel-title">
         <span class="min-w-0 flex-1 truncate">MCP client</span>
         <UTooltip text="Connect to a server">
-          <UButton aria-label="Connect to a server" icon="i-lucide-plus" size="xs" variant="ghost" @click="connect()" />
+          <Button aria-label="Connect to a server" data-variant="ghost" data-size="xs" data-square @click="connect()"><Icon name="i-lucide-plus" data-slot="leadingIcon" /></Button>
         </UTooltip>
       </div>
     </template>
@@ -213,7 +207,7 @@ onBeforeUnmount(() => request?.abort());
     <template v-else>
       <ConsolePageHeader title="MCP client">
         <template #right>
-          <UButton icon="i-lucide-plus" label="Connect" variant="soft" @click="connect()" />
+          <Button data-variant="soft" data-size="sm" @click="connect()"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Connect</span></Button>
         </template>
       </ConsolePageHeader>
       <main class="min-h-0 flex-1 overflow-auto">
@@ -237,7 +231,7 @@ onBeforeUnmount(() => request?.abort());
                 <span class="truncate text-[13px] font-medium text-highlighted">{{ candidate.label }}</span>
                 <span class="truncate font-mono text-xs text-dimmed">{{ consoleMcpEndpoint(candidate.url) }}</span>
               </span>
-              <UButton size="xs" label="Connect" :aria-label="`Connect to ${candidate.label}`" @click="connect({ server: candidate.url })" />
+              <Button :aria-label="`Connect to ${candidate.label}`" data-variant="solid" data-size="xs" @click="connect({ server: candidate.url })"><span data-slot="label">Connect</span></Button>
             </li>
           </ul>
         </ConsoleState>

@@ -15,8 +15,6 @@ function fixture() {
   const operation = defineOperation({ name: "test.echo", description: "Echo.", input: v.object({ text: v.string() }), kind: "write", section: "test", run })
   const large = defineOperation({ ...operation, name: "test.large", maxRequestBytes: 128 * 1024 })
   const handler = createStandaloneOperationHandler([{ operations: [operation, large], plugin: "test" }], "/server/project")
-  // `ip` is the peer address that the host reports, as plain `vite dev` does. `null` is a peer with no address.
-  // Each request carries one birpc call, `{ m, a, t, i }`.
   const request = (call: { operation: string, input: unknown }, headers: Record<string, string> = {}, url = "http://localhost/_vitehub/rpc", ip: string | null = "127.0.0.1") => Object.assign(new Request(url, {
     method: "POST", headers: { "content-type": "application/json", "x-vitehub-console": "1", ...headers }, body: operationRpcBody(call.operation, call.input),
   }), ip ? { ip } : {})
@@ -80,12 +78,10 @@ describe("local operation RPC", () => {
       return Object.fromEntries(Object.entries(req.headers).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
     }
     const body = { operation: "test.echo", input: { text: "local" } }
-    // A dev worker behind the front process's proxy sees no address, or the proxy on 127.0.0.1.
     expect((await handler.fetch(request(body, await signed("127.0.0.1"), undefined, null))).status).toBe(200)
     expect((await handler.fetch(request(body, await signed("127.0.0.1")))).status).toBe(200)
     expect(run).toHaveBeenCalledTimes(2)
     expect((await handler.fetch(request(body, await signed("192.168.0.38", { [viteHubDevPeerHeader]: "v1.forged" })))).status).toBe(403)
-    // A tunnel on this machine connects from 127.0.0.1 and adds the address of the client it forwards.
     expect((await handler.fetch(request(body, await signed("127.0.0.1", { "x-forwarded-for": "203.0.113.9" }), undefined, null))).status).toBe(403)
     expect((await handler.fetch(request(body, {}, undefined, "127.0.0.1"))).status).toBe(403)
     expect(run).toHaveBeenCalledTimes(2)
@@ -151,7 +147,6 @@ describe("standalone operation installation", () => {
       await installStandaloneOperationRpc(config, "serve", "/kv/dist/operations.js")
       const nitro = Reflect.get(config, "nitro") as { devHandlers: Array<{ handler?: unknown }> }
       expect(nitro.devHandlers.map(entry => entry.handler)).toEqual([viteHubDevPeerDevHandler])
-      // The worker that the dev server starts inherits the key of this process.
       expect(process.env[viteHubDevPeerKeyEnv]).toBe(useViteHubDevPeerKey())
     }
     finally { await rm(root, { force: true, recursive: true }) }

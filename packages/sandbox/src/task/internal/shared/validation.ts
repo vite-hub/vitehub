@@ -1,4 +1,5 @@
 import { sandboxTaskError } from '../../sandbox-task/errors'
+import { isObject } from '@vite-hub/internal/object'
 
 const VALIDATION_FAILED = 'Validation failed'
 
@@ -49,10 +50,6 @@ interface ValidationErrorContext<TValue = unknown> {
 
 export interface ValidationOptions<TValue = unknown> {
   onError?: (context: ValidationErrorContext<TValue>) => unknown
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object'
 }
 
 function hasStandardValidator<TInput, TOutput>(

@@ -35,7 +35,6 @@ it.each([
       rootDir,
       serverDir,
       srcDir: join(rootDir, "app"),
-      // Nuxt sets the Vite root to its srcDir. A Vite root at the project root must give the same result.
       vite: { define: {}, root: join(rootDir, viteRoot) },
       vitehub: { host: "cloudflare" as const, queue },
     },
@@ -46,7 +45,6 @@ it.each([
   const nitroConfig: Record<string, unknown> = { cloudflare: { wrangler: { name: "nuxt-queue-app" } } }
   await nitroConfigHook(nitroConfig)
 
-  // The Worker sends to and consumes the same prefixed queue that the generated runtime resolves.
   const name = "nuxt-queue-app-queue--73796e63"
   expect(nitroConfig).toMatchObject({
     cloudflare: {

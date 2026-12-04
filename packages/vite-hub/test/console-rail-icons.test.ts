@@ -39,10 +39,8 @@ describe("Console rail icons", () => {
     app.component("UTooltip", defineComponent({
       setup(_props, { slots }) { return () => h("div", slots.default?.()) },
     }))
-    // The test supplies only the Nuxt UI components that contain or render section icons.
     app.config.warnHandler = () => {}
     app.mount(root)
-    // A sidebar row is named by its label, which stays in the row while the sidebar is collapsed.
     const item = (label: string) => [...root.querySelectorAll("button")].find(button => button.querySelector(".vitehub-sidebar__label")?.textContent === label)
     try {
       await vi.waitFor(() => expect(item("KV")).toBeDefined())

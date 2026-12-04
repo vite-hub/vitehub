@@ -196,7 +196,6 @@ describe("vitehub agent invocations delete and prune", () => {
   it.each([
     ["relative", (_rootDir: string) => "file:.vitehub/agent-state.db"],
     ["absolute", (rootDir: string) => `file:${join(rootDir, ".vitehub/agent-state.db")}`],
-    // `%23` is a `#` in the folder name, not a fragment.
     ["encoded", (_rootDir: string) => "file:state%23prod/agent-state.db"],
   ])("opens the journal next to a file: Agent State with a %s path", async (label, stateUrl) => {
     const rootDir = await temporaryDirectory()
@@ -211,7 +210,6 @@ describe("vitehub agent invocations delete and prune", () => {
     expect(io.chunks.stdout).toBe("Deleted old-completed.\n")
     await expect(read.get("old-completed")).resolves.toBeUndefined()
 
-    // VITEHUB_AGENT_INVOCATIONS_DATABASE_URL still wins, as it does on the server.
     const configured = output()
     await expect(runAgentInvocationsCli(["delete", "old-failed"], { env: { VITEHUB_AGENT_INVOCATIONS_DATABASE_URL: "file:elsewhere.sqlite" }, rootDir, stateUrl: stateUrl(rootDir), ...configured })).resolves.toBe(1)
     expect(configured.chunks.stderr).toContain(join(rootDir, "elsewhere.sqlite"))
@@ -422,7 +420,6 @@ describe("vitehub agent invocations delete and prune", () => {
     const code = await runAgentInvocationsCli(["prune", ...(source === "explicit" ? ["--database", explicitUrl] : [])], {
       env: {
         ...(source === "explicit" || source === "agent" ? { VITEHUB_AGENT_INVOCATIONS_DATABASE_URL: agentUrl } : {}),
-        // The old Console journal variables select nothing.
         VITEHUB_CONSOLE_DATABASE_URL: "https://console.example.com",
         VITEHUB_CONSOLE_DATABASE_AUTH_TOKEN: "console-secret",
         ...(token ? { VITEHUB_AGENT_INVOCATIONS_DATABASE_AUTH_TOKEN: token } : {}),

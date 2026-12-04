@@ -646,6 +646,11 @@ export default {
             return { value: value ?? null }
           })
         `),
+        writeFile(join(appDir, "server/api/env.get.ts"), `
+          import { defineEventHandler } from "nuxt/server"
+
+          export default defineEventHandler(event => ({ env: typeof useServerEnv(event) }))
+        `),
         writeFile(join(appDir, "package.json"), JSON.stringify({
           dependencies: {
             "@vite-hub/kv": specs["@vite-hub/kv"],
@@ -679,6 +684,7 @@ export default {
         const queued = await fetch(`${origin}/api/welcome?id=first`, { method: "POST" })
         expect(queued.status).toBe(200)
         expect(await queued.json()).toEqual({ env: "object", queued: true })
+        expect(await (await fetch(`${origin}/api/env`)).json()).toEqual({ env: "object" })
         await expect.poll(async () => (await (await fetch(`${origin}/api/welcome?id=first`)).json()) as unknown, { timeout: 10_000 })
           .toEqual({ value: "done" })
       })

@@ -50,9 +50,6 @@ export interface ViteHubPageToolsDock {
   beside?: number
 }
 
-// The window docks to the pill like Drop's review dock: 8px from the pill, on the screen side of it. It opens and closes
-// at once, because a person reads it, as a dialog does (docs/design/motion.md). Along the edge it takes the pill's place, so a pill at the left end opens its window at the
-// left end. The pill is 38px thick, or 54px with 44px touch buttons, until the loader reports its real thickness. Except on the top dock and the phone sheet, the window stays 8px below the whole-page comments island, 32px high at max(12px, safe top).
 const styles = `
 :host{all:initial;--surface:light-dark(#fff,#0a0a0a);--text:light-dark(#18181b,#fafafa);--muted:light-dark(#71717a,#a1a1aa);--line:light-dark(rgb(0 0 0/8%),rgb(255 255 255/9%));--hover:light-dark(rgb(0 0 0/5%),rgb(255 255 255/7%));--focus:light-dark(#18181b,#fafafa);--safe-top:env(safe-area-inset-top,0px);--safe-right:env(safe-area-inset-right,0px);--safe-bottom:env(safe-area-inset-bottom,0px);--safe-left:env(safe-area-inset-left,0px);--at:50;--margin:16px;--start:calc(max(var(--margin),var(--safe-left)) + var(--beside-start,0px));--end:calc(max(var(--margin),var(--safe-right)) + var(--beside-end,0px));--far:calc(max(12px,var(--safe-top)) + 40px);--along:calc(var(--start) + (100% - var(--start) - var(--end)) * var(--at) / 100);--shift:calc(var(--at) * -1%);--dock:calc(max(max(var(--margin),var(--safe-bottom)) + var(--thickness,38px),var(--vitehub-page-bar,0px)) + 8px);--width:calc(100vw - var(--start) - var(--end));--height:calc(100dvh - var(--dock) - var(--far));position:fixed;inset:0;z-index:2147483000;pointer-events:none;color:var(--text);font:400 .875rem/1.5 system-ui,sans-serif;color-scheme:light dark}
 :host([collapsed]){--margin:2px}
@@ -183,7 +180,6 @@ export function createViteHubPageWindow(options: ViteHubPageWindowOptions): Vite
   }
   const expand = control("expand", "Expand window", "M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5")
   const hideButton = control("hide", "Minimize window", "M5 12h14")
-  // A link, not a button, so the browser's own link actions work on it: middle-click, Cmd/Ctrl-click, and copy link.
   const tab = document.createElement("a")
   tab.className = "tab"
   tab.target = "_blank"
@@ -197,15 +193,12 @@ export function createViteHubPageWindow(options: ViteHubPageWindowOptions): Vite
     if (href) tab.href = href
     else tab.removeAttribute("href")
   }
-  // Before a hover shows the URL, a click opens it, or a context menu copies it.
   for (const type of ["pointerenter", "pointerdown", "focus", "click", "contextmenu"]) tab.addEventListener(type, updateTab)
   updateTab()
   header.append(title, ...options.href ? [tab] : [], ...options.expand === false ? [] : [expand], hideButton)
   const frame = document.createElement("div")
   frame.className = "frame"
   frame.append(header, body)
-  // Grips on every side but the pill's: the window stays docked on the pill. The far grip moves only its own side. A
-  // side grip grows the window around its place along the edge, so the grabbed side follows the pointer.
   const grips = (["top", "right", "bottom", "left"] as const).map((side) => {
     const grip = document.createElement("div")
     grip.className = `grip ${side}`
@@ -241,7 +234,6 @@ export function createViteHubPageWindow(options: ViteHubPageWindowOptions): Vite
   catch { /* Storage may be disabled. The default size still works. */ }
   const resize = new ResizeObserver(() => {
     if (host.hidden || panel.classList.contains("expanded") || innerWidth <= 640) return
-    // The opening scale changes visual bounds, but restored sizes must keep the untransformed layout dimensions.
     const width = panel.offsetWidth
     const height = panel.offsetHeight
     try { localStorage.setItem(key, JSON.stringify({ width, height })) } catch {}
@@ -261,7 +253,6 @@ export function createViteHubPageWindow(options: ViteHubPageWindowOptions): Vite
     expand.setAttribute("aria-pressed", String(expanded))
   })
   hideButton.addEventListener("click", hide)
-  // The content may change its appearance while the window is open; same-origin pages report it as a storage change.
   const syncColorScheme = () => { host.style.colorScheme = options.colorScheme?.() ?? "" }
   if (options.colorScheme) addEventListener("storage", syncColorScheme, { signal: options.signal })
   shadow.addEventListener("keydown", event => {
@@ -271,10 +262,8 @@ export function createViteHubPageWindow(options: ViteHubPageWindowOptions): Vite
       hide()
     }
   })
-  // Each window has its own name, so a page's View Transition leaves it in place instead of fading it with the page.
   host.style.viewTransitionName = `vitehub-window-${++names}`
   placeHost(host)
-  // The motion layer watches the states inside the window, such as its pressed buttons.
   const stopMotion = installMotion(shadow, viteHubPillMotion)
   const destroy = () => {
     if (hosts.delete(host) && !host.hidden) changed()
@@ -286,8 +275,6 @@ export function createViteHubPageWindow(options: ViteHubPageWindowOptions): Vite
   else {
     options.signal.addEventListener("abort", destroy, { once: true })
     hosts.set(host, hide)
-    // Stay outside the router's replaceable body from the first mount. Reattaching a detached iframe would reload
-    // its editor and lose unsaved drafts, even if its DOM host were restored immediately after the swap.
     document.documentElement.append(host)
   }
   return {
@@ -299,7 +286,6 @@ export function createViteHubPageWindow(options: ViteHubPageWindowOptions): Vite
       host.hidden = false
       changed()
       options.trigger.setAttribute("aria-expanded", "true")
-      // Focus moves into the window, not onto a control: a restored window would otherwise ring its first button.
       panel.focus({ preventScroll: true })
     },
     hide,

@@ -15,7 +15,6 @@ import { agentConsole as consoleRuntime } from "../src/console/server.ts"
 
 import type { AgentRuntimeContext } from "@vite-hub/agent"
 
-// The libSQL driver that the generated plugin passes outside a Cloudflare production build.
 const libsql = async () => await import("../src/internal/agent-invocations-libsql.ts")
 
 const channelDeliveryHandlers = Symbol.for("vitehub.agent.channelDeliveryHandlers")
@@ -36,14 +35,12 @@ describe("inputCommands({ debug })", () => {
     })
     expect(inputCommands({ commands: { docs: {} }, debug: false }).metadata).toEqual({ commands: { docs: {} }, trigger: "/" })
     expect(() => inputCommands({ debug: false })).toThrow("inputCommands({ commands }) requires a command map")
-    // SAFETY: The test sends an invalid value through the public runtime boundary.
     expect(() => inputCommands({ debug: "yes" as never })).toThrow("inputCommands({ debug }) must be true or false")
   })
 
   it("replies with the previous invocation of the same Agent and thread", async () => {
     const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-debug-command-"))
     try {
-      // The default Agent journal records the runs. The Console reads it.
       installAgentInvocations({ journal: { libsql, projectRoot } })
       installConsoleInvocations(projectRoot)
       const replies: unknown[] = []

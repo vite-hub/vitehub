@@ -7,6 +7,7 @@ import {
   agentInvocationProject,
   agentInvocationTitle,
 } from "./invocation";
+import { Button } from "@ui-sdk/vue/button";
 import { useAgentInvocation, useAgentInvocations } from "vite-hub/agent/vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -75,9 +76,6 @@ const selectedInvocationId = ref<string>();
 const selectedAgentName = ref(initialAgentParam?.trim() ? initialAgentParam : undefined);
 const newChatAgentName = ref<string>();
 const inspectorViewNames = ["details", "trace", "workspace", "capabilities", "diff"] as const;
-// The session filters, the details panel, and its tab or file live in the URL, so a reload, a shared link, or a new
-// tab opens the same view. The session itself is in the path. The sessions drawer of narrow screens stays out: the
-// dashboard sidebar closes it on every navigation, so a URL write would close it at once.
 const sessionQuery = {
   capability: querySelection({ history: "replace" }),
   details: queryChoice(["closed", "open", "max"], "closed", { history: "push" }),
@@ -101,7 +99,6 @@ const {
     if (names.includes("tab") || names.includes("file") || (names.includes("details") && detailsOpen.value)) showInspectorSurface();
   },
 });
-/** The URL query of the page as it shows now, for a route that only fills in the Agent or the first session. */
 function currentSessionQuery() {
   return writeConsoleQuery(sessionQuery, {
     capability: selectedCapabilityId.value,
@@ -112,7 +109,6 @@ function currentSessionQuery() {
     triggeredBy: selectedTriggeredBy.value,
   }, route.query);
 }
-/** The query to keep when another session or Agent opens: the filters, and the details panel unless `closeDetails`. */
 function keptSessionQuery(options: { closeDetails?: boolean } = {}) {
   return writeConsoleQuery(sessionQuery, {
     capability: selectedCapabilityId.value,
@@ -128,7 +124,6 @@ const capabilitiesLoading = ref(false);
 const capabilitiesError = ref<unknown>();
 const initialBootstrapPending = ref(!selectedAgentName.value);
 const agentNames = ref<string[]>([]);
-// Names that appear only in invocation history. Their sessions stay browsable, but they are not listed as Agents.
 const historicalAgentNames = ref<string[]>([]);
 const sessionAgentNames = computed(() => [...agentNames.value, ...historicalAgentNames.value]);
 const agentsLoading = ref(true);
@@ -139,7 +134,6 @@ interface ConsoleAgentProfile {
 }
 const agentInvocationOptions = ref<Record<string, { profiles: ConsoleAgentProfile[] }>>({});
 const nowMs = ref(Date.now());
-// Usage links to the sessions with `?sessions=open`.
 const sessionsOpen = ref(route.query.sessions === "open");
 const detailsOpen = computed({
   get: () => detailsView.value !== "closed",
@@ -156,7 +150,6 @@ const detailsMaximized = computed({
 const inspectorActiveSurface = ref("");
 const inspectorOpenViews = ref<Array<(typeof inspectorViewNames)[number]>>([]);
 const inspectorOpenPaths = ref<string[]>([]);
-/** Opens the tab or file of the URL in the inspector, for a link, Back, and Forward. */
 function showInspectorSurface(): void {
   const path = inspectorSelectedPath.value;
   if (path) {
@@ -274,11 +267,9 @@ const connectionUnavailable = useConsoleConnectionUnavailable(() => ({
   pending: refreshing.value || agentsLoading.value || list.isLoading.value || detail.isLoading.value,
 }));
 
-// Sign-in covers the whole panel: neither request can succeed until the user signs in again.
 const sessionsSignInError = computed(() =>
   [agentsError.value, list.error.value].find((error) => isConsoleSignInRequired(error)),
 );
-// When the Agents and their sessions both fail for another reason, one state explains both.
 const sessionsPanelError = computed(() =>
   sessionsSignInError.value ?? (!connectionUnavailable.value && agentsError.value && list.error.value ? agentsError.value : undefined),
 );
@@ -292,7 +283,6 @@ const invocationItems = computed<AgentInvocationListItem[]>(() =>
         .filter((value): value is string => Boolean(value))
         .join(" · ") || undefined,
     id: invocation.id,
-    // The list is already filtered by Agent, so the project line only names a different origin.
     project: agentInvocationProject(invocation) === invocation.agentName ? undefined : agentInvocationProject(invocation),
     provider:
       stringValue(invocation.annotations?.["agent.model.provider"]) ||
@@ -306,7 +296,6 @@ const invocationItems = computed<AgentInvocationListItem[]>(() =>
     updatedAt: invocation.updatedAt || invocation.startedAt || invocation.createdAt,
   })).filter(item => matchesSessionSearch(item)),
 );
-/** The search matches the title or the ID of a loaded session. An empty result keeps reading older pages. */
 function matchesSessionSearch(item: Pick<AgentInvocationListItem, "id" | "title">): boolean {
   const query = sessionSearch.value.trim().toLowerCase();
   return !query || `${item.title ?? ""} ${item.id}`.toLowerCase().includes(query);
@@ -320,11 +309,9 @@ const newChatTargetName = computed(() =>
 );
 const agentListOpen = ref(readConsoleAgentListOpen());
 const showAllAgents = ref(false);
-// The list shows a few Agents first. The selected Agent stays in it, so the panel always names the active filter.
 const agentRows = computed(() =>
   resolveConsoleAgentRows(agentNames.value, selectedAgentName.value, showAllAgents.value),
 );
-// Search shows the same New chat action as the sidebar button.
 const searchActions = computed<CommandPaletteItem[]>(() =>
   newChatTargetName.value
     ? [{
@@ -445,7 +432,6 @@ const selectedExternalUrl = computed(() =>
   selectedDisplay.value ? agentInvocationExternalUrl(selectedDisplay.value) : undefined,
 );
 
-/** Opens or closes the details panel. It opens on the tab of the URL, Invocation by default. */
 function toggleDetails(): void {
   detailsOpen.value = !detailsOpen.value;
   if (detailsOpen.value && !inspectorActiveSurface.value) showInspectorSurface();
@@ -464,19 +450,16 @@ function closeDetails(): void {
   detailsMaximized.value = false;
 }
 
-// On desktop, the session navbar and the inspector move to another layout when the details panel is maximized or
-// restored. Vue mounts new elements there, so keyboard focus would fall to the page body. Put it back on the same
-// control, on the active inspector tab, or on the details toggle.
 watch([detailsOpen, detailsMaximized], () => {
   const focused = document.activeElement;
   const panel = focused instanceof HTMLElement ? focused.closest(".vitehub-console__session-panel") : null;
   if (!isDesktop.value || !(focused instanceof HTMLElement) || !panel) return;
-  const slot = focused.dataset.slot;
+  const part = focused.dataset.part;
   void nextTick(() => {
     if (document.activeElement && document.activeElement !== document.body) return;
-    const same = detailsOpen.value && slot ? panel.querySelector(`[data-slot="${CSS.escape(slot)}"]`) : null;
-    const tab = detailsOpen.value && slot !== "session-details-toggle" ? panel.querySelector(".session-inspector [aria-selected='true']") : null;
-    const target = same ?? tab ?? panel.querySelector("[data-slot='session-details-toggle']");
+    const same = detailsOpen.value && part ? panel.querySelector(`[data-part="${CSS.escape(part)}"]`) : null;
+    const tab = detailsOpen.value && part !== "session-details-toggle" ? panel.querySelector(".session-inspector [aria-selected='true']") : null;
+    const target = same ?? tab ?? panel.querySelector("[data-part='session-details-toggle']");
     if (target instanceof HTMLElement) target.focus();
   });
 });
@@ -551,7 +534,6 @@ function invocationUsage(value: unknown): Record<string, unknown> | undefined {
   return record(record(value)?.usage);
 }
 
-// A channel thread ID such as `teams:19:…` repeats what the channel icon shows, so the row leaves it out.
 function invocationListContext(invocation: Parameters<typeof agentInvocationContext>[0]): string | undefined {
   const context = agentInvocationContext(invocation);
   return invocation.channelId && context === invocation.threadId ? undefined : context;
@@ -700,7 +682,6 @@ function selectTriggeredBy(triggeredBy?: string): void {
   void applySessionFilters();
 }
 
-/** Each group holds one value: a checked item replaces the other item of its group, and unchecking clears it. */
 function updateSessionFilters(value: SessionFilterItem | SessionFilterItem[]): void {
   const items = Array.isArray(value) ? value : [value];
   const previous = new Set(selectedSessionFilters.value.map((item) => item.id));
@@ -733,7 +714,6 @@ function loadMoreSessions(): void {
   void list.loadMore();
 }
 
-// A filtered page can come back empty with a cursor. The list keeps reading, so "No sessions yet" means the end.
 watch(
   () => [invocationItems.value.length, list.cursor.value, list.isLoading.value, list.isLoadingMore.value] as const,
   ([count, cursor, loading, loadingMore]) => {
@@ -993,7 +973,6 @@ watch(selectedInvocationId, () => {
     ? `${props.apiBase}/${selectedInvocationId.value}`
     : undefined;
   if (identity !== inspectorWorkspaceIdentity.value) {
-    // A new session's URL omits the file. Back and Forward can restore one from the destination session.
     inspectorOpenPaths.value = inspectorSelectedPath.value ? [inspectorSelectedPath.value] : [];
     inspectorWorkspaceIdentity.value = identity;
   }
@@ -1023,7 +1002,6 @@ watch(
 watch(
   selectedAgentName,
   () => {
-    // Filter values scan every Invocation of the Agent. Load them for the open menu or to validate an active filter.
     if (filterOpen.value || selectedCapabilityId.value || selectedTriggeredBy.value) void loadCapabilityIds();
   },
   { immediate: true },
@@ -1076,14 +1054,15 @@ onBeforeUnmount(() => {
         <div class="vitehub-console__panel-title mx-2 min-w-0 flex-1">
           <span class="min-w-0 flex-1 truncate">Agents</span>
           <UTooltip v-if="newChatTargetName" text="New chat">
-            <UButton
+            <Button
               aria-label="New chat"
-              icon="i-lucide-square-pen"
-              size="xs"
-              square
-              variant="ghost"
+              data-variant="ghost"
+              data-size="xs"
+              data-square
               @click="startNewChat"
-            />
+            >
+              <Icon name="i-lucide-square-pen" data-slot="leadingIcon" />
+            </Button>
           </UTooltip>
           <UPopover
             v-if="!sessionsPanelError"
@@ -1092,27 +1071,28 @@ onBeforeUnmount(() => {
             :ui="{ content: 'w-72 max-w-[calc(100vw-1.5rem)] overflow-hidden p-0' }"
           >
             <!-- A dot on the funnel marks active filters; the Sessions label says how many. -->
-            <UButton
+            <Button
               :aria-label="activeFilterCount ? `Filter sessions, ${activeFilterCount} active` : 'Filter sessions'"
-              size="xs"
-              square
-              variant="ghost"
+              data-variant="ghost"
+              data-size="xs"
+              data-square
             >
               <UChip as="span" :show="activeFilterCount > 0" color="neutral" size="sm">
                 <Icon name="i-lucide-funnel" class="size-4" />
               </UChip>
-            </UButton>
+            </Button>
             <template #content>
               <!-- A select panel like GitHub's filters: search, then one checked value per group. -->
               <div class="flex h-10 items-center gap-2 border-b border-default ps-3 pe-1.5">
                 <p class="min-w-0 flex-1 truncate text-sm font-medium text-highlighted">Filter sessions</p>
-                <UButton
+                <Button
                   v-if="activeFilterCount"
-                  label="Clear"
-                  size="xs"
-                  variant="ghost"
+                  data-variant="ghost"
+                  data-size="xs"
                   @click="resetSessionFilters"
-                />
+                >
+                  <span data-slot="label">Clear</span>
+                </Button>
               </div>
               <div
                 v-if="capabilitiesLoading"
@@ -1159,20 +1139,19 @@ onBeforeUnmount(() => {
         </div>
         <section v-if="hasMultipleAgents" class="vitehub-console__agents shrink-0 px-1.5 pb-2">
           <h2 class="m-0">
-            <UButton
-              class="vitehub-console__section-toggle"
+            <Button
+              class="vitehub-console__section-toggle w-full justify-center"
               data-focus-inset
               aria-controls="vitehub-console-agent-list"
               :aria-expanded="agentListOpen"
-              block
-              size="xs"
-              trailing-icon="i-lucide-chevron-right"
-              variant="ghost"
+              data-variant="ghost"
+              data-size="xs"
               @click="toggleAgentList"
             >
               <span>Agents</span>
               <span class="vitehub-console__section-count">{{ agentNames.length }}</span>
-            </UButton>
+              <Icon name="i-lucide-chevron-right" data-slot="trailingIcon" class="ms-auto" />
+            </Button>
           </h2>
           <ul
             v-show="agentListOpen"
@@ -1234,14 +1213,18 @@ onBeforeUnmount(() => {
             title="Could not load sessions"
             :retry="!connectionUnavailable && list.error.value ? list.refresh : undefined"
           />
-          <UButton
+          <Button
             v-if="list.cursor.value && list.loadMoreError.value"
             class="mt-2"
-            label="Retry loading older sessions"
-            variant="outline"
-            :loading="list.isLoadingMore.value"
+            data-variant="outline"
+            data-size="sm"
+            :disabled="list.isLoadingMore.value"
+            :aria-busy="list.isLoadingMore.value || undefined"
             @click="list.loadMore"
-          />
+          >
+            <Icon v-if="list.isLoadingMore.value" name="i-lucide-loader-circle" data-slot="spinner" />
+            <span data-slot="label">Retry loading older sessions</span>
+          </Button>
         </div>
         <div
           v-if="!connectionUnavailable && (agentsLoading || list.isLoading.value || (list.cursor.value && !list.loadMoreError.value)) && !invocationItems.length"
@@ -1283,13 +1266,16 @@ onBeforeUnmount(() => {
           <template #loading />
           <template #footer>
             <div v-if="list.cursor.value && invocationItems.length" class="flex justify-center px-2 py-3">
-              <UButton
-                label="Load older sessions"
-                size="xs"
-                variant="ghost"
-                :loading="list.isLoadingMore.value"
+              <Button
+                data-variant="ghost"
+                data-size="xs"
+                :disabled="list.isLoadingMore.value"
+                :aria-busy="list.isLoadingMore.value || undefined"
                 @click="loadMoreSessions"
-              />
+              >
+                <Icon v-if="list.isLoadingMore.value" name="i-lucide-loader-circle" data-slot="spinner" />
+                <span data-slot="label">Load older sessions</span>
+              </Button>
             </div>
           </template>
           <template #empty
@@ -1393,7 +1379,7 @@ onBeforeUnmount(() => {
           >
             <template #actions>
               <UTooltip v-if="selectedExternalUrl" text="Open related page">
-                <UButton :to="selectedExternalUrl" target="_blank" icon="i-lucide-external-link" color="neutral" variant="ghost" size="xs" aria-label="Open related page" />
+                <a data-slot="button" aria-label="Open related page" data-variant="ghost" data-size="xs" data-square :href="selectedExternalUrl" target="_blank" rel="noopener noreferrer"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /></a>
               </UTooltip>
               <ConsoleSessionActions
                 v-if="selectedActions"
@@ -1410,7 +1396,7 @@ onBeforeUnmount(() => {
                 @cancelled="refresh"
               />
               <UTooltip v-if="selectedRefreshable" text="Refresh session">
-                <UButton icon="i-lucide-refresh-cw" color="neutral" variant="ghost" size="xs" :loading="refreshing" aria-label="Refresh session" @click="refresh" />
+                <Button aria-label="Refresh session" data-variant="ghost" data-size="xs" data-square :disabled="refreshing" :aria-busy="refreshing || undefined" @click="refresh"><Icon v-if="refreshing" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
               </UTooltip>
             </template>
           </ConsoleAgentSession>

@@ -69,7 +69,6 @@ it.each(["default-expression", "default-binding", "default-reexport", "named-cha
         ssr: join(root, "server", "schedules", "daily.ts"),
         outDir: join(root, "dist"),
         rolldownOptions: {
-          // Keep generated Agent file imports external, like the bare package imports in this fixture.
           external: id => id.startsWith("@vite-hub/") || id.startsWith(agentPackageDir),
           output: { entryFileNames: "daily.mjs" },
         },
@@ -79,7 +78,6 @@ it.each(["default-expression", "default-binding", "default-reexport", "named-cha
     await expect(schedule.default.handler()).resolves.toMatchObject({ text: "Review the report." })
     const retained = await retainProviderOutputSources({ artifactDir: join(root, "snapshot"), roots: [root], paths: [join(root, "server", "schedules", "daily.ts")] })
     await prepareViteHubProviderSources([plugin], retained)
-    // Provider Output must bundle and run after the live sources are unavailable.
     await rm(join(root, "server"), { recursive: true, force: true })
     await rm(join(root, "channel-options.ts"), { force: true })
     const cronEntry = join(root, "deno-cron-input.mjs")
@@ -98,7 +96,6 @@ it.each(["default-expression", "default-binding", "default-reexport", "named-cha
     })
     const crons: Array<() => Promise<void>> = []
     vi.stubGlobal("Deno", { cron: (_name: string, _cron: string, handler: () => Promise<void>) => { crons.push(handler) } })
-    // A fresh runtime has none of the Channel registrations from the Vite build.
     vi.stubGlobal(Symbol.for("vitehub.agent.channelDefinitions"), new Map())
     await import(/* @vite-ignore */ pathToFileURL(cronOutput).href)
     expect(crons).toHaveLength(1)

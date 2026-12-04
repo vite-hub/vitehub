@@ -1,5 +1,4 @@
 <script setup lang="ts">
-// One card of `::illustrated-cards`: an illustration, a title that links, and the slot as its description.
 defineProps<{ title: string, to: string, illustration: string, alt: string }>()
 </script>
 

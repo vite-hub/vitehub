@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import type { ConsoleContributedSection, ConsoleOperationAction, ConsoleOperationView } from "../definitions";
@@ -11,32 +12,24 @@ import { useConsoleToast } from "../client/toast";
 import { querySelection, queryText, useConsoleQuery } from "../client/route-query";
 import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleConfirm from "./console-confirm.vue";
+import Icon from "./console-icon.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 
-// The thread panel brings the comment parts of `@vite-hub/ui`, so it loads when a section asks for it.
 const ConsoleCommentThread = defineAsyncComponent(() => import("./console-comment-thread.vue"));
 const ConsoleCommentOnSite = defineAsyncComponent(() => import("./console-comment-on-site.vue"));
 
-/**
- * A section that lists the result of an operation. The call runs over the Console RPC as the signed-in Console user, so
- * the operation checks access for each item and the list holds only what that user may read.
- */
 const props = defineProps<{
   definitionsBase: string;
   details: ConsoleContributedSection;
   sectionsBase: string;
 }>();
 
-// The rail's Search button and Cmd+K open the search of the page. Its API routes sit next to the sections route.
 const apiBase = props.sectionsBase.replace(/\/sections$/, "");
 const view = computed(() => props.details.view as ConsoleOperationView);
-// The filter and the search live in the URL, so a reload or a shared link opens the same list. The first filter is the
-// default.
-// `thread` is the item open in the side panel, so Back closes it and a link opens it.
 const { filter: filterId, q: search, thread: selectedId } = useConsoleQuery({ filter: querySelection({ history: "replace" }), q: queryText(), thread: querySelection() });
 const items = ref<Array<Record<string, unknown>>>([]);
 const loading = ref(true);
@@ -46,7 +39,6 @@ let controller: AbortController | undefined;
 const filters = computed(() => view.value.filters ?? []);
 const filterItems = computed(() => filters.value.map((filter) => ({ label: filter.label, value: filter.id })));
 const activeFilter = computed(() => filters.value.find((filter) => filter.id === filterId.value) ?? filters.value[0]);
-/** Match full column values and their displayed text, such as the page, the author, or the comment. */
 const visibleItems = computed(() => {
   const query = search.value.trim().toLowerCase();
   if (!query) return items.value;
@@ -77,7 +69,6 @@ async function load(): Promise<void> {
   }
 }
 
-// A `switch` column flips a value with its operation. The row stays disabled until the list loads again.
 const toast = useConsoleToast();
 const readOnly = ref(false);
 const switching = ref(new Set<string>());
@@ -98,7 +89,6 @@ async function flip(item: Record<string, unknown>, column: ConsoleOperationView[
   }
 }
 
-// A row action calls its operation, then loads the list again. The row stays disabled until then.
 const acting = ref(new Set<string>());
 const asking = ref<{ action: ConsoleOperationAction, item: Record<string, unknown> }>();
 const askOpen = computed({ get: () => Boolean(asking.value), set: (open) => { if (!open) asking.value = undefined; } });
@@ -114,7 +104,6 @@ async function act(item: Record<string, unknown>, action: ConsoleOperationAction
   const call = operationActionCall(item, action);
   const id = itemId(item);
   if (!call || acting.value.has(id)) return;
-  // The tab opens during the click, so the browser does not block it while the operation runs.
   const tab = action.tab ? window.open("about:blank", "_blank") : undefined;
   if (tab) tab.opener = null;
   if (action.tab && !tab) {
@@ -127,7 +116,6 @@ async function act(item: Record<string, unknown>, action: ConsoleOperationAction
     const url = tab ? operationActionUrl(result) : undefined;
     if (tab && url) {
       tab.location.href = url;
-      // The person finishes in the other tab. The list loads again when they come back.
       window.addEventListener("focus", () => void load(), { once: true });
     }
     else tab?.close();
@@ -143,13 +131,11 @@ async function act(item: Record<string, unknown>, action: ConsoleOperationAction
 }
 
 const detail = computed(() => view.value.detail);
-// The row button holds the text of the item, such as the comment, so a screen reader names what it opens.
 const openColumn = computed(() => view.value.columns.find(column => column.format === "excerpt") ?? view.value.columns[0]);
 const itemId = (item: Record<string, unknown>) => String(operationValue(item, "id"));
 const threadPanel = ref<{ canClose: () => boolean } | null>(null);
 const selectedItem = computed(() => items.value.find(item => itemId(item) === selectedId.value));
 
-// Query refs update before router guards run, so check drafts before changing the panel's id.
 function selectThread(id: string): void {
   if (id === selectedId.value || threadPanel.value?.canClose() === false) return;
   selectedId.value = id;
@@ -159,7 +145,6 @@ const threadPages = computed(() => detail.value?.kind === "comment-thread"
   ? items.value.flatMap(item => operationValue(item, "subject.kind") === "page" ? [String(operationValue(item, "subject.id"))] : [])
   : []);
 
-/** Reload through the operation so its filters, ordering, and pagination still apply after a mutation. */
 function refreshItems(): void {
   void load();
 }
@@ -183,7 +168,7 @@ onBeforeUnmount(() => controller?.abort());
         <ConsolePageHeader :title="details.label" :toggle="false">
           <template #right>
             <UTooltip text="Refresh">
-              <UButton aria-label="Refresh" icon="i-lucide-refresh-cw" size="xs" variant="ghost" :loading="loading" @click="load" />
+              <Button aria-label="Refresh" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
             </UTooltip>
             <ConsoleCommentOnSite v-if="detail?.kind === 'comment-thread'" :pages="threadPages" size="xs" />
           </template>
@@ -273,34 +258,35 @@ onBeforeUnmount(() => controller?.abort());
                   </td>
                   <td v-if="hasActions && !readOnly" class="px-2 py-1 text-right align-top whitespace-nowrap">
                     <!-- Above the row button, so an action does not open the item. -->
-                    <UButton
+                    <Button
                       v-for="action in operationActions(item, view)"
                       :key="action.label"
                       class="relative"
-                      color="neutral"
-                      variant="ghost"
-                      size="xs"
-                      :label="action.label"
-                      :disabled="acting.has(itemId(item))"
                       :aria-label="`${action.label} ${operationCell(item, view.columns[0]!)}`"
+                      data-variant="ghost"
+                      data-size="xs"
+                      :disabled="acting.has(itemId(item))"
                       @click="ask(item, action)"
-                    />
+                    >
+                      <span data-slot="label">{{ action.label }}</span>
+                    </Button>
                   </td>
                   <td v-if="view.link" class="px-2 py-1 text-right align-top">
                     <!-- Above the row button, so the link still opens the page. One icon keeps the row on one line. -->
                     <UTooltip v-if="operationLink(item, view)" :text="view.link.label ?? 'Open'">
-                      <UButton
+                      <a
+                        data-slot="button"
                         class="relative"
-                        icon="i-lucide-external-link"
-                        color="neutral"
-                        variant="ghost"
-                        size="sm"
                         :aria-label="view.link.label ?? 'Open'"
+                        data-variant="ghost"
+                        data-size="sm"
+                        data-square
                         :href="operationLink(item, view)"
-                        external
                         target="_blank"
                         rel="noreferrer"
-                      />
+                      >
+                        <Icon name="i-lucide-external-link" data-slot="leadingIcon" />
+                      </a>
                     </UTooltip>
                   </td>
                 </tr>

@@ -14,6 +14,10 @@ export const forgeErrors = /*#__PURE__*/ defineErrors({
         : `${operation} failed with HTTP ${status}.`,
       fix: "Read `error.cause` for the Forge error. A 401 means that the App ID, the private key, or the token is wrong. Retry after a 5xx or a network error.",
     },
+    FORGE_USER_AUTH_FAILED: {
+      why: ({ reason }: { reason: string }) => `GitHub refused the user authorization: ${reason}`,
+      fix: "Send the person through the GitHub authorization again. Check that the client ID and secret belong to the GitHub App, and that the redirect URI is one of its callback URLs.",
+    },
 
     // Config errors.
     FORGE_MISSING_ENV: {

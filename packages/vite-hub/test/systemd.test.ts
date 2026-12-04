@@ -55,7 +55,6 @@ describe("renderSystemdUnit()", () => {
     expect(text).toContain("EnvironmentFile=-/srv/app/config/app.env\n")
     expect(text).toContain("Environment=\"GREETING=50%% \\\"off\\\"\"\n")
     expect(text).toContain("Environment=\"PORT=3000\"\n")
-    // The variable wins over the configured default at runtime, so the timeout follows it.
     expect(text).toContain("TimeoutStopSec=90\n")
   })
 
@@ -83,7 +82,6 @@ describe("vitehub({ systemd })", () => {
     options: { commands: Record<string, unknown>, output: { dir: string, serverDir: string }, preset: string, rootDir: string }
   }
 
-  /** Resolves the config and runs the Nitro `compiled` hooks of its deployment module against a fake Node build. */
   async function build(options: ViteHubOptions, command: "build" | "serve" = "build") {
     const root = await mkdtemp(join(tmpdir(), "vitehub-systemd-"))
     onTestFinished(() => rm(root, { force: true, recursive: true }))
@@ -102,7 +100,6 @@ describe("vitehub({ systemd })", () => {
       hooks: { hook: (name, callback) => { if (name === "compiled") compiled.push(callback as () => unknown) } },
       options: { commands: {}, output: { dir: outputDir, serverDir: join(outputDir, "server") }, preset: "node-server", rootDir: root },
     }
-    // The deployment module reads only the hooks and options above.
     for (const module of modules) if (typeof module === "function") await (module as (nitro: NitroModuleHost) => unknown)(nitro)
     for (const callback of compiled) await callback()
     const services = (await readdir(outputDir)).filter(file => file.endsWith(".service"))

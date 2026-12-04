@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { travelOffset } from "../src/motion/helpers/travel.ts";
 
-/** Where `offset` draws the box `rest`, scaled around `origin`, then moved. */
 function drawn(rest: { left: number; top: number; width: number; height: number }, origin: { x: number; y: number }, offset: ReturnType<typeof travelOffset>) {
   return {
     left: origin.x + offset.scaleX * (rest.left - origin.x) + offset.x,

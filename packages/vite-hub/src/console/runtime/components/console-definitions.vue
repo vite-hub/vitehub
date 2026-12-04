@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { Status } from "@vite-hub/ui";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -32,17 +33,13 @@ import Icon from "./console-icon.vue";
 const props = defineProps<{
   agentsBase: string;
   definitionsBase: string;
-  /** Descriptor of the contributed section. The owner package defines it. */
   details: ConsoleContributedSection;
   kvBase: string;
-  /** Route of the Rate Limits operations. Only the Rate Limits section reads and resets counters. */
   rateLimitBase?: string;
   scheduleRunBase?: string;
   searchBase: string;
   sectionsBase: string;
-  /** Console route of the `workflow.*` operations. Set on the Workflows section. */
   workflowBase?: string;
-  /** Console route of `workspaces.files`. Set on a section with the `workspace-browser` view. */
   workspaceFilesBase?: string;
 }>();
 
@@ -64,7 +61,6 @@ const runningSchedule = ref<string>();
 let request: AbortController | undefined;
 
 const section = computed(() => props.details.id);
-// The name search lives in the URL with the selection, so a reload or a shared link opens the same list.
 const { q: search } = useConsoleQuery({ q: queryText() }, {
   active: current => current.meta.consoleSection === props.details.id,
 });
@@ -75,7 +71,6 @@ const sectionReadOnly = ref(false);
 const sectionDetails = computed(() => props.details);
 const emptyPrompt = computed(() => consoleDefinitionsPrompt(props.details.id));
 const emptyDocs = computed(() => consoleDefinitionsDocs(props.details.id));
-// A Workspace browser lists its Definitions like a catalog. The main view browses the selected Workspace.
 const workspaceBrowser = computed(() => props.details.view.kind === "workspace-browser" && Boolean(props.workspaceFilesBase));
 const catalogView = computed(() => props.details.view.kind === "definition-catalog" || props.details.view.kind === "workspace-browser");
 const recordColumns = computed(() => props.details.view.kind === "record-table" ? props.details.view.columns : []);
@@ -96,10 +91,7 @@ const selectedDefinition = computed(() =>
   definitions.value.find((definition) => definition.name === selectedName.value),
 );
 const selectedRecord = computed(() => records.value.find((row) => row.id === selectedName.value));
-// Records with a link get a last column that opens it, such as a comment thread on its page.
 const recordLinks = computed(() => records.value.some((row) => row.link));
-// The Console lists the operations that run app code and that this request may run. `console.invoke` off or a read-only
-// grant leaves them out, so the page offers no action that the server would refuse.
 const registeredOperations = ref<readonly string[]>([]);
 const canRunSelected = computed(() =>
   Boolean(props.scheduleRunBase && registeredOperations.value.includes("schedule.run") && (selectedDefinition.value?.runnable || selectedRecord.value?.runnable)),
@@ -109,11 +101,9 @@ const selectedRun = computed(() =>
 );
 const selectedEntry = computed(() => entries.value.find((entry) => entry.id === selectedName.value));
 const filterPrefix = "filter.";
-/** Columns that the owner marked as filters, such as the status of a comment, with the values that the records have. */
 const filterColumns = computed(() => recordColumns.value
   .filter(column => column.filter)
   .map(column => ({ ...column, values: [...new Set(records.value.map(row => row.cells[column.key]).filter(Boolean))].sort() })));
-// A column filter is a link like the search: `?filter.status=open`. Filters for other columns are ignored.
 const columnFilters = computed(() => Object.fromEntries(filterColumns.value.flatMap((column) => {
   const value = consoleQueryText(route.query[`${filterPrefix}${column.key}`]);
   return value ? [[column.key, value]] : [];
@@ -129,12 +119,10 @@ function filterItems(column: { label: string, values: string[] }) {
 function matches(text: string, query: string): boolean {
   return text.toLowerCase().includes(query);
 }
-/** Entries whose name or detail contains the search. */
 const visibleEntries = computed(() => {
   const query = search.value.trim().toLowerCase();
   return query ? entries.value.filter(entry => matches(`${entry.id} ${entry.detail}`, query)) : entries.value;
 });
-/** Records with the column filter values whose id or cells contain the search, such as a recipient or a page. */
 const visibleRecords = computed(() => {
   const query = search.value.trim().toLowerCase();
   return records.value.filter(row =>
@@ -147,9 +135,7 @@ function clearRecordFilters(): void {
   const query = Object.fromEntries(Object.entries(route.query).filter(([key]) => key !== "q" && !key.startsWith(filterPrefix)));
   void router.replace({ query });
 }
-// A detail line that every entry shares, such as "Queue" under each Queue, tells nothing, so the sidebar hides it.
 const showEntryDetail = computed(() => new Set(entries.value.map((entry) => entry.detail)).size > 1);
-/** Records open in a slideover over the full table. Closing it clears the selection. */
 const recordOpen = computed({
   get: () => Boolean(selectedRecord.value),
   set: (open: boolean) => {
@@ -157,7 +143,6 @@ const recordOpen = computed({
   },
 });
 
-/** A manual run result as a status: `Run succeeded` with a green dot, or why it did not run. */
 function runStatus(run: ConsoleScheduleRunView): { label: string, pending?: boolean, tone: "error" | "neutral" | "success" | "warning" } {
   const status = consoleStatusValue(run.status);
   return {
@@ -189,7 +174,6 @@ function sourceLabel(value: string): string {
     .join(" ");
 }
 
-/** The first column names a record, such as an Email subject. The id is the fallback. */
 function recordTitle(row: ConsoleRecord): string {
   return recordSummary(row) || row.id;
 }
@@ -213,7 +197,6 @@ async function loadDefinitions(): Promise<void> {
   request = controller;
   loading.value = true;
   const current = section.value;
-  // A Workspace browser lists catalog content. Its main view reads the files itself.
   const kind = props.details.view.kind === "workspace-browser" ? "definition-catalog" : props.details.view.kind;
   try {
     const installed = parseConsoleSectionContent(
@@ -249,7 +232,6 @@ async function loadDefinitions(): Promise<void> {
   }
 }
 
-/** A selection adds a history entry, so Back returns to the previous one. A selection that the page corrects replaces it. */
 function selectRecord(name: string | undefined, history: "push" | "replace" = "push"): void {
   if (name) return selectDefinition(name);
   selectedName.value = undefined;
@@ -261,7 +243,6 @@ function selectDefinition(name: string): void {
   sidebarOpen.value = false;
   if (route.query[selectionQuery.value] !== name) {
     const query = { ...route.query, [selectionQuery.value]: name };
-    // A new Rate Limit starts without a counter; history entries keep their own keys.
     if (section.value === "rate-limits") delete query.key;
     if (section.value === "workspaces") {
       delete query.ref;
@@ -270,7 +251,6 @@ function selectDefinition(name: string): void {
     }
     void router.push({ query });
   } else {
-    // Commit the selection with its URL so the counter reads the destination's key.
     selectedName.value = name;
   }
 }
@@ -334,11 +314,11 @@ onBeforeUnmount(() => request?.abort());
         <div v-if="!collapsed" class="vitehub-console__panel-title">
           <span class="min-w-0 flex-1 truncate">{{ sectionDetails.label }}</span>
           <UTooltip text="Refresh">
-            <UButton aria-label="Refresh definitions" icon="i-lucide-refresh-cw" size="xs" variant="ghost" :loading="loading" @click="loadDefinitions" />
+            <Button aria-label="Refresh definitions" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="loadDefinitions"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
           </UTooltip>
         </div>
         <UTooltip v-else text="Refresh" :content="{ side: 'right' }">
-          <UButton class="mx-auto" aria-label="Refresh definitions" icon="i-lucide-refresh-cw" size="xs" variant="ghost" :loading="loading" @click="loadDefinitions" />
+          <Button class="mx-auto" aria-label="Refresh definitions" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="loadDefinitions"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
         </UTooltip>
       </template>
 
@@ -407,18 +387,21 @@ onBeforeUnmount(() => request?.abort());
     >
       <ConsolePageHeader :title="(catalogView && selectedEntry?.id) || sectionDetails.label" :toggle="catalogView">
         <template #right>
-          <UButton
+          <Button
             v-if="canRunSelected && catalogView"
-            icon="i-lucide-play"
-            label="Run now"
-            variant="outline"
+            data-variant="outline"
+            data-size="sm"
             data-compact
-            :disabled="Boolean(runningSchedule)"
-            :loading="runningSchedule === selectedName"
+            :disabled="(Boolean(runningSchedule)) || (runningSchedule === selectedName)"
+            :aria-busy="(runningSchedule === selectedName) || undefined"
             @click="runSelectedSchedule"
-          />
+          >
+            <Icon v-if="runningSchedule === selectedName" name="i-lucide-loader-circle" data-slot="spinner" />
+            <Icon v-else name="i-lucide-play" data-slot="leadingIcon" />
+            <span data-slot="label">Run now</span>
+          </Button>
           <UTooltip v-if="!catalogView" text="Refresh">
-            <UButton aria-label="Refresh records" icon="i-lucide-refresh-cw" variant="ghost" :loading="loading" @click="loadDefinitions" />
+            <Button aria-label="Refresh records" data-variant="ghost" data-size="sm" data-square :disabled="loading" :aria-busy="loading || undefined" @click="loadDefinitions"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
           </UTooltip>
         </template>
       </ConsolePageHeader>
@@ -443,7 +426,7 @@ onBeforeUnmount(() => request?.abort());
           @update:model-value="setColumnFilter(column.key, $event)"
         />
         <span v-if="recordsFiltered" class="ms-auto text-xs text-muted tabular-nums" aria-live="polite">{{ visibleRecords.length }} of {{ records.length }}</span>
-        <UButton v-if="recordsFiltered" label="Clear filters" variant="ghost" @click="clearRecordFilters" />
+        <Button v-if="recordsFiltered" data-variant="ghost" data-size="sm" @click="clearRecordFilters"><span data-slot="label">Clear filters</span></Button>
       </ConsolePageToolbar>
 
       <!-- Only the load state is announced. A live region around the whole list would read every refreshed row. -->
@@ -515,17 +498,19 @@ onBeforeUnmount(() => request?.abort());
                     </td>
                     <td v-if="recordLinks" class="px-2 text-end">
                       <UTooltip v-if="row.link" :text="row.link.label">
-                        <UButton
+                        <a
+                          data-slot="button"
                           class="relative"
                           :aria-label="`${row.link.label}: ${recordTitle(row)}`"
-                          :to="row.link.href"
-                          external
+                          data-variant="ghost"
+                          data-size="xs"
+                          data-square
+                          :href="row.link.href"
                           target="_blank"
                           rel="noopener"
-                          icon="i-lucide-arrow-up-right"
-                          size="xs"
-                          variant="ghost"
-                        />
+                        >
+                          <Icon name="i-lucide-arrow-up-right" data-slot="leadingIcon" />
+                        </a>
                       </UTooltip>
                     </td>
                   </tr>
@@ -604,28 +589,33 @@ onBeforeUnmount(() => request?.abort());
               <Status :label="runStatus(selectedRun).label" :tone="runStatus(selectedRun).tone" :pulse="runStatus(selectedRun).pending" />
               <p v-if="consoleScheduleRunDescription(selectedRun)" class="ps-3.5 text-xs text-muted tabular-nums">{{ consoleScheduleRunDescription(selectedRun) }}</p>
             </div>
-            <UButton
+            <Button
               v-if="canRunSelected"
               class="ms-auto"
-              icon="i-lucide-play"
-              label="Run now"
-              variant="outline"
-              :disabled="Boolean(runningSchedule)"
-              :loading="runningSchedule === selectedName"
+              data-variant="outline"
+              data-size="sm"
+              :disabled="(Boolean(runningSchedule)) || (runningSchedule === selectedName)"
+              :aria-busy="(runningSchedule === selectedName) || undefined"
               @click="runSelectedSchedule"
-            />
+            >
+              <Icon v-if="runningSchedule === selectedName" name="i-lucide-loader-circle" data-slot="spinner" />
+              <Icon v-else name="i-lucide-play" data-slot="leadingIcon" />
+              <span data-slot="label">Run now</span>
+            </Button>
           </div>
-          <UButton
+          <a
             v-if="selectedRecord.link"
+            data-slot="button"
             class="justify-self-start"
-            :to="selectedRecord.link.href"
-            external
+            data-variant="outline"
+            data-size="sm"
+            :href="selectedRecord.link.href"
             target="_blank"
             rel="noopener"
-            :label="selectedRecord.link.label"
-            trailing-icon="i-lucide-arrow-up-right"
-            variant="outline"
-          />
+          >
+            <span data-slot="label">{{ selectedRecord.link.label }}</span>
+            <Icon name="i-lucide-arrow-up-right" data-slot="trailingIcon" />
+          </a>
           <ConsoleSection v-if="selectedRecord.activity?.length" :level="3" title="Activity" :count="selectedRecord.activity.length">
             <ol class="grid gap-4">
               <li v-for="(entry, index) in selectedRecord.activity" :key="index" class="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-3 gap-y-0.5">

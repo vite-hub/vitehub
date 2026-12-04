@@ -5,13 +5,9 @@ import { startRelativeClock } from "../internal/relative-now.ts";
 
 const viteHubUIPlugin: unknown = defineNuxtPlugin((nuxtApp) => {
   const options = useRuntimeConfig().public.viteHubUI as ViteHubUIOptions | undefined;
-  // The parts take their icons from Nuxt UI's `appConfig.ui.icons`, as Nuxt UI's own components do, and the names that
-  // Nuxt UI does not have from `appConfig.viteHubUI.icons`. The getter keeps them reactive.
   const appConfig = useAppConfig();
   const icons = () => ({ ...iconsIn(appConfig, "ui"), ...iconsIn(appConfig, "viteHubUI") });
   nuxtApp.vueApp.use(createViteHubUI({ ...options, icons }));
-  // The clock of `RelativeTime`: the request time, sent in the payload so the browser hydrates the same words, then
-  // the browser clock once the page has hydrated.
   const now = useState("vite-hub-ui:now", () => Date.now());
   provideRelativeNow(now, nuxtApp.vueApp);
   if (import.meta.client) nuxtApp.hooks.hookOnce("app:suspense:resolve", () => void startRelativeClock(now));

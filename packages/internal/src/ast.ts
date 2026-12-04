@@ -106,7 +106,6 @@ export function listItemRemoval(code: string, node: Node): [number, number] {
     return [lineStart, Math.min(lineEnd + Math.max(lineBreak, 1), code.length)]
   }
   if (!trailingComma) {
-    // The last inline item: remove the comma before it instead.
     let before = from
     while (before > 0 && /\s/.test(code[before - 1] ?? "")) before--
     if (code[before - 1] === ",") from = before - 1

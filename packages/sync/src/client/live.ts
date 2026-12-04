@@ -1,6 +1,3 @@
-// The live stream of a tab: one connection for every store of the tab. It reads the Server-Sent Events body by hand, so
-// the client needs no `EventSource`: that one cannot POST, cannot use the `fetch` option of the store, and reconnects
-// on its own schedule. Only the `event` and `data` fields matter to Sync.
 import { backoffDelay } from "@vite-hub/internal/browser-environment"
 
 import { isPull, readError, whereKey } from "./view.ts"
@@ -98,21 +95,17 @@ interface SyncLive {
   reopen: (failed?: boolean) => void
 }
 
-/** Milliseconds that the stream waits after a store joins or leaves, so stores that open together reopen it once. */
 const reopenDelay = 100
 
-/** A stream that ends sooner than this counts as a failure, so a proxy that closes it at once gets backoff. */
 const shortestStream = 1000
 
 type StreamEnd = "ended" | "failed" | "refused" | "aborted"
 
-/** A store in an open stream, with the cursor of its next pull. */
 interface Streamed {
   entry: SyncLiveEntry
   base: number
 }
 
-/** The name and subset of a store, as one text. */
 function storeKey(name: string, where: unknown): string {
   return `${name}?${whereKey(where && typeof where === "object" ? where : undefined)}`
 }
@@ -126,14 +119,11 @@ function storeKey(name: string, where: unknown): string {
 function createSyncLive(options: { url: string, fetch: typeof fetch, environment: Pick<SyncEnvironment, "listen" | "schedule" | "random"> }): SyncLive {
   const { environment } = options
   const entries = new Set<SyncLiveEntry>()
-  // Streams that failed or ended at once in a row. The next stream waits for the backoff of this count.
   let failures = 0
-  // The open stream, and its stores.
   let current: { controller: AbortController, streamed: Map<string, Streamed> } | undefined
   let soon = false
   let cancelLater: (() => void) | undefined
 
-  // The network or the page is back, so a stream may work again at once.
   environment.listen((event) => {
     if (event === "online" || event === "visible") failures = 0
   })
@@ -184,7 +174,6 @@ function createSyncLive(options: { url: string, fetch: typeof fetch, environment
     current = { controller: own, streamed }
     const started = Date.now()
     const end = await read(own.signal, pulls, streamed)
-    // A newer stream replaced this one, or every store left.
     if (end === "aborted" || own.signal.aborted) return
     current = undefined
     if (end === "ended") {
@@ -212,7 +201,6 @@ function createSyncLive(options: { url: string, fetch: typeof fetch, environment
     }
     if (!response.ok) {
       const reason = readError(response.status, await response.json().catch(() => undefined))
-      // A server without live streams.
       return reason.code === "SYNC_BAD_REQUEST" ? "refused" : "failed"
     }
     if (!response.body || !response.headers.get("content-type")?.includes("text/event-stream")) {
@@ -222,7 +210,6 @@ function createSyncLive(options: { url: string, fetch: typeof fetch, environment
     try {
       for await (const event of readEvents(response.body, signal)) {
         if (signal.aborted) return "aborted"
-        // The server refused the stores that it would, so the others are live.
         if (event.type === "open") {
           for (const { entry } of streamed.values()) {
             if (entries.has(entry)) entry.live(true)
@@ -235,10 +222,8 @@ function createSyncLive(options: { url: string, fetch: typeof fetch, environment
         const name: unknown = Reflect.get(data, "name")
         const key = storeKey(String(name), Reflect.get(data, "where"))
         const found = streamed.get(key)
-        // A store that left gets nothing more from this stream.
         if (!found || !entries.has(found.entry)) continue
         if (event.type === "error") {
-          // The server refused this store alone, such as after a sign-out. The other stores stream on.
           const code: unknown = Reflect.get(Object(Reflect.get(data, "error")), "code")
           streamed.delete(key)
           entries.delete(found.entry)

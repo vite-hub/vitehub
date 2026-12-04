@@ -35,7 +35,6 @@ interface NormalizedWorkspacePolicy {
 
 type CascadingRuleKey = typeof cascadingRuleKeys[number]
 
-/** The matched rule, and the pattern of the rule that set each field, for error messages. */
 interface MatchedWorkspaceRule {
   origins: Partial<Record<CascadingRuleKey, string>>
   rule: ResolvedWorkspaceRule
@@ -64,7 +63,6 @@ function mergeHooks(left: WorkspaceHooks = {}, right: WorkspaceHooks = {}): Work
   }
 }
 
-/** Merges rules on the same pattern field by field. A later rule replaces only the fields it sets, and validators add up. */
 function mergeRules(left: WorkspaceRules, right: WorkspaceRules = {}): WorkspaceRules {
   assertWorkspaceRules(right)
   const merged: WorkspaceRules = { ...left }
@@ -116,11 +114,6 @@ function normalizePolicy(definition: WorkspaceDefinition): NormalizedWorkspacePo
   }
 }
 
-/**
- * Resolves every rule that matches the path, from the least to the most specific. A more specific rule replaces a
- * field only when it sets that field, so `"docs/**": { maxBytes }` keeps a broader `write: false`. Validators of every
- * matching rule run, the least specific first.
- */
 function matchRule(policy: NormalizedWorkspacePolicy, path: string): MatchedWorkspaceRule | undefined {
   const normalized = normalizeWorkspacePath(path)
   let matched: MatchedWorkspaceRule | undefined
@@ -152,7 +145,6 @@ function sizeOf(content: WorkspaceWriteInput["content"]) {
   return content === undefined ? 0 : contentToBytes(content).byteLength
 }
 
-/** The media type that a file write stores: the one the caller passed, else the one its path implies. */
 function writeMediaType(input: Pick<WorkspaceWriteInput, "mediaType" | "path">): string {
   return input.mediaType || lookup(input.path) || "application/octet-stream"
 }
@@ -179,7 +171,6 @@ function assertRuleAllows(input: WorkspaceWriteInput, matched: MatchedWorkspaceR
   }
 }
 
-/** Stores the media type that the rule checked, so the stored file cannot get another type from the Store. */
 function withCheckedMediaType(input: WorkspaceWriteInput, matched: MatchedWorkspaceRule | undefined): WorkspaceWriteInput {
   if (!matched?.rule.mediaType || input.operation !== "writeFile" || input.mediaType) return input
   return { ...input, mediaType: writeMediaType(input) }
@@ -204,7 +195,6 @@ async function runValidators(validators: WorkspaceWriteValidator[], input: Works
 }
 
 export function createWorkspaceWritePolicy(definition: WorkspaceDefinition): WorkspaceWritePolicy {
-  // Contributed plugins can arrive after a Workspace facade exists. Rebuild the policy when they change.
   let cached = { version: workspacePluginsVersion(), policy: normalizePolicy(definition) }
   const currentPolicy = () => {
     const version = workspacePluginsVersion()

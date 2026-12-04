@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { consoleInitials, consoleTimeOfDay } from "../client/format";
+import { Button } from "@ui-sdk/vue/button";
 import { Status } from "@vite-hub/ui";
 import { computed, ref } from "vue";
 
@@ -17,13 +18,8 @@ import ConsoleSection from "./console-section.vue";
 import ConsoleStatGrid from "./console-stat-grid.vue";
 import Icon from "./console-icon.vue";
 
-/**
- * One MCP connection: who it is signed in as, its server and grant, and its tools, resources, prompts, and server
- * details. The tokens stay on the server; this view shows only when they expire and what they allow.
- */
 const props = defineProps<{
   connection: ConsoleMcpConnection;
-  /** Connections to the same server, including this one. */
   peers: readonly ConsoleMcpConnection[];
 }>();
 
@@ -43,12 +39,10 @@ const confirmOpen = ref(false);
 const actionError = ref<unknown>();
 
 const account = computed(() => consoleMcpAccount(props.connection));
-// The page names the server. The summary under it names the account, so the two never repeat.
 const serverTitle = computed(() => props.connection.server?.title ?? props.connection.server?.name ?? consoleMcpEndpoint(props.connection.url));
 const status = computed(() => consoleMcpStatus[props.connection.status]);
 const capabilities = computed(() => props.connection.server?.capabilities);
 const tabs = computed(() => [
-  // A server that has not said what it offers yet gets every tab, so a failed handshake does not hide them.
   ...(!capabilities.value || capabilities.value.tools ? [{ icon: "i-lucide-wrench", label: "Tools", value: "tools" }] : []),
   ...(!capabilities.value || capabilities.value.resources ? [{ icon: "i-lucide-file-text", label: "Resources", value: "resources" }] : []),
   ...(!capabilities.value || capabilities.value.prompts ? [{ icon: "i-lucide-message-square-text", label: "Prompts", value: "prompts" }] : []),
@@ -139,18 +133,23 @@ async function disconnect(): Promise<void> {
   <div class="flex min-h-0 flex-1 flex-col">
     <ConsolePageHeader :title="serverTitle" :description="consoleMcpEndpoint(connection.url)">
       <template #right>
-        <UButton
+        <Button
           v-if="needsSignIn"
-          icon="i-lucide-log-in"
-          label="Sign in again"
-          :loading="busy === 'reconnect'"
+          data-variant="solid"
+          data-size="sm"
+          :disabled="busy === 'reconnect'"
+          :aria-busy="(busy === 'reconnect') || undefined"
           @click="reconnect()"
-        />
+        >
+          <Icon v-if="busy === 'reconnect'" name="i-lucide-loader-circle" data-slot="spinner" />
+          <Icon v-else name="i-lucide-log-in" data-slot="leadingIcon" />
+          <span data-slot="label">Sign in again</span>
+        </Button>
         <UTooltip v-else text="Start a new MCP session">
-          <UButton aria-label="Start a new MCP session" icon="i-lucide-refresh-cw" variant="ghost" :loading="busy === 'reconnect'" @click="reconnect()" />
+          <Button aria-label="Start a new MCP session" data-variant="ghost" data-size="sm" data-square :disabled="busy === 'reconnect'" :aria-busy="(busy === 'reconnect') || undefined" @click="reconnect()"><Icon v-if="busy === 'reconnect'" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
         </UTooltip>
         <UTooltip text="Disconnect">
-          <UButton aria-label="Disconnect" icon="i-lucide-unplug" variant="ghost" :disabled="Boolean(busy)" @click="confirmOpen = true" />
+          <Button aria-label="Disconnect" data-variant="ghost" data-size="sm" data-square :disabled="Boolean(busy)" @click="confirmOpen = true"><Icon name="i-lucide-unplug" data-slot="leadingIcon" /></Button>
         </UTooltip>
       </template>
     </ConsolePageHeader>

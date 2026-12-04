@@ -216,7 +216,6 @@ describe("API key Connections", () => {
     const error = await throwing.runtime.setKey({ actor: "user:owner", key: KEY, name: "executor" }).catch((cause: unknown) => cause)
     expect(error).toMatchObject({ code: "CONNECTIONS_PROVIDER_FAILED" })
     expect(String(error)).not.toContain(KEY)
-    // SAFETY: The test checks that a verify result outside the declared type is rejected at runtime.
     const invalid = harness(apiKey({ origins: ["https://api.example.com"], verify: (async () => "yes") as unknown as () => Promise<boolean> }))
     await expect(invalid.runtime.setKey({ actor: "user:owner", key: KEY, name: "executor" })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_DEFINITION" })
   })

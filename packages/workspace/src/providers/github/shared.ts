@@ -121,7 +121,6 @@ async function sendGitHub(input: string | URL | Request, init: RequestInit): Pro
 
 /** `@vite-hub/forge`, an optional peer. A GitHub Workspace loads it on its first request. */
 export async function loadForge(): Promise<typeof import("@vite-hub/forge")> {
-  // The import stays in the try, so esbuild leaves it for run time when the app did not install Forge.
   try {
     return await import("@vite-hub/forge");
   }
@@ -140,7 +139,6 @@ export type GitHubCredential = { token: string } | { app: () => Promise<Forge<"g
 export function connectGitHubRepository(repository: string, credential: string | GitHubCredential): GitHubRepository {
   const signIn = typeof credential === "string" ? { token: credential } : credential;
   let provider: { token: string; provider: Promise<GitHubProvider> } | undefined;
-  // The answers of this connection. A new Store starts with none; the shared KV store outlives it.
   const memory = createGitHubReadMemory();
   const fetch = async (input: string | URL | Request, init?: RequestInit) => await requestGitHub(input, init, memory);
   const token = async (): Promise<string> => {
@@ -156,9 +154,7 @@ export function connectGitHubRepository(repository: string, credential: string |
       splitGitHubRepository(repository);
       const current = await token();
       if (provider?.token !== current) {
-        // Workspace owns conditional reads and immutable KV entries; do not add a second validator layer.
         const next = { token: current, provider: loadForge().then(async ({ forgeProvider }) => await forgeProvider({ fetch, forge: "github", token: current, userAgent: "vitehub-workspace", conditionalRequests: false })) };
-        // A failed load lets the next request try again.
         next.provider.catch(() => {
           if (provider === next) provider = undefined;
         });
@@ -229,7 +225,6 @@ function isMaskedGitHubTokenOption(value: string): boolean {
   return value === "********" || value === "<redacted>" || value === "[redacted]";
 }
 
-/** The first location value that is set, from the active Cloudflare bindings and then from `env`. */
 function readLocationEnv(name: string, env: Record<string, string | undefined>): string | undefined {
   const binding = getActiveCloudflareBinding<unknown>(name);
   if (typeof binding === "string" && binding.trim()) return binding.trim();
@@ -248,7 +243,6 @@ export function readGitHubEnvApp(
   const lookup = (name: string): unknown => getActiveCloudflareBinding<unknown>(name) ?? env[name];
   if (!readForgeEnv(forgeEnv.github.appId, lookup)) return undefined;
   let forge: Promise<Forge<"github">> | undefined;
-  // One Forge per Store, so its installation tokens stay cached between requests.
   return () => forge ??= loadForge().then(({ useForge }) => useForge({ env: lookup, baseUrl: "https://api.github.com", fetch: requestGitHub, userAgent: "vitehub-workspace" }));
 }
 
@@ -358,7 +352,6 @@ export function resolveGitHubRootOption(
   workspaceName: string,
   env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {},
 ): string {
-  // An empty string is the repository root, so it is a value and not a missing option. A blank callback is missing.
   const root = options.root === ""
     ? ""
     : resolveGitHubOption(options.root) ||
@@ -409,7 +402,6 @@ const githubBlobByteLimit = 32 * 1024 * 1024;
 const githubBlobFileLimit = 4 * 1024 * 1024;
 let githubBlobBytes = 0;
 
-/** Keep the bytes of a blob, the oldest out first. Different request scopes can finish the same blob; it counts once. */
 function rememberGitHubBlob(sha: string, bytes: Uint8Array): void {
   if (bytes.byteLength > githubBlobFileLimit || githubBlobs.has(sha)) return;
   for (const [oldestSha, oldest] of githubBlobs) {
@@ -436,7 +428,6 @@ export async function readGitHubFile(
   let read = githubBlobReads.get(readKey);
   if (!read) {
     read = githubRequest(repository, async (provider, repo) => {
-      // GitHub's Contents API truncates large files. Blob shas identify immutable bytes across repositories.
       const { forgeBlob } = await loadForge();
       return await forgeBlob(provider, repo, entry.sha);
     }).then(async bytes => {
@@ -450,11 +441,9 @@ export async function readGitHubFile(
     });
     githubBlobReads.set(readKey, read);
   }
-  // Cancellation stops this caller's wait, not a download shared with other readers.
   return (await abortable(signal, "The GitHub read was aborted.", () => read)).slice();
 }
 
-/** The last archive that each repository connection read, by commit. */
 const lastArchives = new WeakMap<GitHubRepository, { ref: string; bytes: Promise<Uint8Array> }>();
 
 /**
@@ -487,10 +476,8 @@ export async function readGitHubArchive(repository: GitHubRepository, ref: strin
   return (await abortable(signal, "The GitHub read was aborted.", () => read)).slice();
 }
 
-/** The largest archive that goes to KV, before base64. */
 const maxArchiveKVBytes = 8 * 1024 * 1024;
 
-/** Above this many blobs that are not in memory, one archive costs less than a request per blob. */
 const archiveReadThreshold = 8;
 
 /**
@@ -611,8 +598,6 @@ export async function commitGitHubChanges(input: {
   /** The Git author. Without it, the account of the token is the author. */
   author?: WorkspaceAuthor;
 }): Promise<string> {
-  // A change without a mode goes through `commitFiles()`, which cannot set a mode.
-  // Send modes only when one write needs a mode other than `100644`.
   const needsModes = input.files.some(file => file.mode !== "100644" || (input.remoteModes?.get(file.fullPath) ?? "100644") !== "100644");
   const changes: ForgeFileChange[] = [
     ...input.files.map(file => ({ content: file.bytes, path: file.fullPath, ...(needsModes ? { mode: file.mode } : {}) })),

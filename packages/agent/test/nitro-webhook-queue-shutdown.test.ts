@@ -261,7 +261,6 @@ finally {
     ])
 
     expect(listeners).toMatchObject({ sigterm: expect.any(Array) })
-    // ViteHub keeps its single stop listener while the server listener is held until drains settle.
     expect(listeners.sigterm).toContain("stop")
     expect(listeners.sigterm).not.toContain("shutdownWebhookQueues")
     expect(exit).toEqual([0, null])
@@ -270,7 +269,6 @@ finally {
     expect(stdout).toContain('"event":"shutdown.exited"')
     await expect(readFile(proofPath, "utf8")).resolves.toContain("aborted:true")
 
-    // The restarted server resumes the re-queued delivery without an inbound request.
     child = spawn(process.execPath, [join(root, ".output", "server", "index.mjs")], {
       cwd: root,
       env: {

@@ -117,7 +117,7 @@ Sign in with GitHub or a passkey. Each account has a personal team. You can crea
 
 ## Self-host the Console
 
-The Console is the [`@vite-hub/console`](https://github.com/vite-hub/vitehub/tree/main/packages/console) package. It runs on Node.js with SQLite, on Cloudflare Workers with D1, or on Vercel with hosted libSQL, and its README covers how to build, configure, and deploy it.
+The Console is the [`@vite-hub/console`](https://github.com/vite-hub/vitehub/tree/main/packages/console) package. It runs on Node.js with SQLite, on Cloudflare Workers with D1, or on Vercel with hosted libSQL, and its README covers how to build, configure, and deploy it. To run it from the published Docker image, follow [Self-host the Console](/docs/console/self-host).
 
 Set `console.url` in the app to the origin of your Console. `/_vitehub`, the Console links of the app, Site access visits that start on the app, the Console segment of the Comments pill, and `vitehub` CLI commands that run in the app folder then go to your Console and not to `https://console.vitehub.dev`. Guest invites and phone links return to the Console that issued them:
 
@@ -162,5 +162,9 @@ export default defineConfig({
 ::
 
 The value must be an `https://` origin without a path. `http://localhost` is allowed for a Console on your computer. The build fails with [`VITE_HUB_B0004`](/docs/development/diagnostics/vite_hub_b0004) for other values.
+
+If the app was built with `console: true` or a `console` options object without `url`, set `VITEHUB_CONSOLE_URL` on the app's server to use a self-hosted Console without rebuilding the app. This variable selects the Console origin; it does not enable `/_vitehub/rpc`. It takes the same values as `console.url`. An invalid value fails with `RUNTIME_CONSOLE_URL_INVALID`. A `console.url` in the build wins.
+
+If the build injects the Hosted Comments loader into prerendered pages, set `console.url` at build time. Those pages already contain the Console origin, so a deployment-time variable cannot change it.
 
 If the app uses an origin list in its Content Security Policy, [allow the new Console origin in `script-src`](/docs/console/site-access#content-security-policy).

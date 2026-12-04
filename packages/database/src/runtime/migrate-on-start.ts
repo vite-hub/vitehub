@@ -72,9 +72,7 @@ interface LibsqlMigrationClient {
 interface StartMigrationPlan {
   client: LibsqlMigrationClient
   databases: StartMigrationDatabase[]
-  /** The path of the main database file. Empty for an in-memory database. */
   file: string
-  /** Statements that upgrade a ledger of Drizzle Kit 0.x before the migrations run. */
   upgrade: LibsqlStatement[]
   pending: Array<{ migration: StartMigration, name: string }>
 }
@@ -92,10 +90,6 @@ function isLibsqlClient(value: unknown): value is LibsqlMigrationClient {
     && typeof Reflect.get(value, "protocol") === "string"
 }
 
-/**
- * Reads the ledger and matches it to the migrations of every database on the file. A ledger of Drizzle Kit 0.x has no
- * `name` column; `upgrade` adds it and writes the name of each row, as Drizzle 1.0 does before it migrates.
- */
 async function readLedger(client: LibsqlMigrationClient, databases: readonly StartMigrationDatabase[]) {
   const entries = databases.map(database => database.migrations.map(migration => ({ hash: migration.hash, tag: migration.name, when: migration.when })))
   const migrations = entries.flat()
@@ -147,12 +141,6 @@ async function readLedger(client: LibsqlMigrationClient, databases: readonly Sta
 
 type PendingEntry = { migration: StartMigration, name: string }
 
-/**
- * Lists the pending migrations of one database in the order they run, with the Definition of each. Drizzle 1.0 applies
- * each migration folder whose name the ledger does not list. Drizzle's ledger keys a migration by folder name only, so
- * Definitions on one database must not use one name for different SQL, or the ledger row of one would hide the other
- * forever. Unless `allowDataLoss` is set, it refuses migrations that lose data.
- */
 function planByName(
   databases: ReadonlyArray<Pick<StartMigrationDatabase, "migrations" | "name">>,
   { applied, hashes }: { applied: Set<string>, hashes: Map<string, Set<string>> },
@@ -184,7 +172,6 @@ function planByName(
   }
   const ordered = [...pending.values()].sort((a, b) => a.migration.when - b.migration.when || a.migration.name.localeCompare(b.migration.name))
   if (allowDataLoss) return ordered
-  // Check the migrations in the order they run, so a table that this run creates can lose its rows.
   const checked = withoutNewTableDataLoss(ordered.map(({ migration }) => migration), dialect)
   for (const database of databases) {
     const losses = checked.flatMap((migration, index) => ordered[index]!.name === database.name
@@ -195,7 +182,6 @@ function planByName(
   return ordered
 }
 
-/** The hashes that the ledger stores for each applied folder name, including the names that an upgrade writes. */
 function ledgerHashes(rows: readonly LedgerRow[], backfill: LedgerMatch["backfill"]): Map<string, Set<string>> {
   const hashes = new Map<string, Set<string>>()
   const backfilled = new Map(backfill.map(({ row, name }) => [row, name]))
@@ -255,7 +241,6 @@ export async function migrateOnStart(databases: StartMigrationDatabase[], option
     if (isPgliteClient(value)) return { client: toPgliteMigrationClient(value), createSchema: true, database, key: pgliteKey(value) }
     throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: "Its client is not postgres.js, a node-postgres Pool, a Drizzle Postgres Pool, or PGlite." })
   })
-  // The SQLite files change only after every Postgres database passed its check under the lock.
   await migratePostgres(postgres, {
     ...options,
     beforeApply: async () => {
@@ -276,12 +261,6 @@ interface D1StartPlan {
   ledger: D1Ledger
 }
 
-/**
- * Reads Wrangler's table of a D1 HTTP database and refuses pending migrations that lose data, unless `allowDataLoss` is
- * set. A table that an earlier pending file creates has no older rows, so a later file may drop it. That later file goes
- * in one request with the earlier one: when another server applies only the earlier file first, D1 rejects the whole
- * request, and the table that now has rows keeps them.
- */
 async function planD1(client: D1HttpClient, database: StartMigrationDatabase, options: MigrateOnStartOptions): Promise<D1StartPlan> {
   if (!database.d1) {
     throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: "It uses Cloudflare D1 over HTTP, and the build shipped no D1 migrations for it." })
@@ -345,11 +324,8 @@ export interface EnsureMigrationsContext {
   load: () => Promise<ShippedMigrations>
 }
 
-// One run for each Database in this process. The server start and `ensureMigrations()` share it.
 const runs = new Map<string, Promise<void>>()
 const d1OwnersByRegistry = new WeakMap<EnsureMigrationsContext["databases"], Map<string, string>>()
-// Runs start one after the other. Definitions on one SQLite file share its ledger, so a run must read it after the
-// previous run committed, or both apply the same migration.
 let lastRun: Promise<unknown> = Promise.resolve()
 
 /**
@@ -371,7 +347,6 @@ export function ensureDatabaseMigrations(context: EnsureMigrationsContext, names
       const test = getViteHubTestMode()
       const d1Owners = d1OwnersByRegistry.get(context.databases) ?? new Map<string, string>()
       d1OwnersByRegistry.set(context.databases, d1Owners)
-      // A container image is built once, so its operator accepts data loss for one start with this variable.
       const allowDataLoss = shipped.allowDataLoss || process.env.VITEHUB_DATABASE_ALLOW_DATA_LOSS === "1"
       await migrateOnStart(missing.flatMap((name) => {
         const database = Object.hasOwn(shipped.databases, name) ? shipped.databases[name] : undefined
@@ -461,12 +436,10 @@ async function planSqlite(databases: StartMigrationDatabase[], options: MigrateO
       const target = isLibsqlClient(client) ? `libSQL over ${client.protocol}` : "a connection that is not libSQL"
       throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: `It uses ${target}.` })
     }
-    // Separate clients and URL spellings can open the same file. SQLite reports the actual main database path.
     const file = await readMainSqliteFile(client)
     if (options.backup && !file) {
       throw databaseErrorDiagnostics.DATABASE_MIGRATION_BACKUP_UNSUPPORTED({ database: database.name, problem: "It is in memory." })
     }
-    // In-memory databases have no file path and belong only to their client.
     const target = file || client
     const plan = plans.get(target) ?? { client, databases: [], file, pending: [], upgrade: [] }
     plan.databases.push(database)
@@ -485,7 +458,6 @@ function sqliteLedgerInsert(hash: string, when: number, name: string): LibsqlSta
 }
 
 async function applySqlite(plans: StartMigrationPlan[], backup: MigrationBackup | undefined, log: (message: string) => void) {
-  // Copy every file before the first one changes, so a failed copy leaves all of them as they were.
   if (backup) for (const plan of plans) if (plan.pending.length) await backupSqlite(plan, backup, log)
   for (const { client, pending, upgrade } of plans) {
     if (!pending.length && !upgrade.length) continue
@@ -501,20 +473,13 @@ async function applySqlite(plans: StartMigrationPlan[], backup: MigrationBackup 
   }
 }
 
-/**
- * Copies a SQLite file with `VACUUM INTO`, which writes a consistent copy while other connections can read, then
- * deletes the oldest copies of that file beyond `keep`. An empty database has nothing to keep, so it gets no copy.
- * Copies are `<file name>-<UTC time>-before-<last pending migration><extension>`, so they sort by time.
- */
 async function backupSqlite({ client, databases, file, pending }: StartMigrationPlan, backup: MigrationBackup, log: (message: string) => void) {
   const objects = await client.execute("SELECT count(*) AS count FROM sqlite_master")
   if (!Number(objects.rows[0]?.[0])) return
-  // Hosted builds bundle this module without Node's file system, so it reads the built-ins only when a copy is due.
   const { mkdir, readdir, rm } = process.getBuiltinModule("fs/promises")
   const { basename, dirname, extname, join, resolve } = process.getBuiltinModule("path")
   const dir = backup.dir ? resolve(backup.dir) : join(dirname(file), "backups")
   const extension = extname(file) || ".db"
-  // A shared directory must keep retention independent for files with the same basename.
   const identity = backup.dir ? `-${process.getBuiltinModule("crypto").createHash("sha256").update(file).digest("hex")}` : ""
   const stem = `${basename(file, extname(file))}${identity}`
   const time = new Date().toISOString().replaceAll(":", "-").replace(".", "-")
@@ -565,7 +530,6 @@ function isPostgresClient(value: unknown): value is PostgresMigrationClient {
     && typeof Reflect.get(value, "unsafe") === "function"
 }
 
-/** The part of a node-postgres Pool, or of one of its clients, that migrations use. */
 interface NodePostgresQueryable {
   query: (query: string, parameters?: Array<number | string>) => Promise<{ rows: Array<Record<string, unknown>> }>
 }
@@ -599,7 +563,6 @@ export function toPostgresMigrationClient(pool: NodePostgresPool): PostgresMigra
       }
       catch (error) {
         await client.query("rollback").catch((rollbackError: unknown) => {
-          // A client that cannot roll back must not go back to the pool.
           failure = rollbackError instanceof Error ? rollbackError : new Error(String(rollbackError))
         })
         throw error
@@ -633,11 +596,6 @@ function isDrizzlePostgresPool(value: unknown): value is DrizzlePostgresPool {
     && typeof Reflect.get(value, "query") === "function"
 }
 
-/**
- * Drizzle's driver sends each query as a prepared statement, which holds one SQL statement. A migration part without
- * `--> statement-breakpoint` can hold several, like with postgres.js, so a query without parameters runs its
- * statements one by one, on the same connection and in the same transaction. It returns the rows of the last one.
- */
 function drizzlePostgresSql(queryable: DrizzlePostgresQueryable): PostgresMigrationSql {
   const run = async (query: string, parameters: Array<number | string>) => (await queryable.query(query, parameters, { mode: "object" })).rows
   return {
@@ -877,15 +835,6 @@ interface PostgresPlan {
   queued?: { rows: PostgresLedgerEntry[], schema: string }
 }
 
-/**
- * Creates or upgrades Drizzle's ledger and lists the pending migrations of a group. Call it in the transaction that
- * holds the lock. A ledger of Drizzle Kit 0.x has no `name` column: like Drizzle 1.0, it adds `name` and `applied_at`
- * and writes the name of each row, and it refuses a row that matches no migration folder.
- *
- * A migration that NuxtHub's `_hub_migrations` lists is applied: it gets its row in the ledger in this transaction, and
- * does not run again. When `createSchema` and the schema does not exist, the ledger rows wait in `queued`, so a pending
- * migration can create the schema itself.
- */
 async function planPostgres(sql: PostgresMigrationSql, group: PostgresTarget[], options: MigrateOnStartOptions): Promise<PostgresPlan> {
   const databases = group.map(target => target.database)
   const schema = databases[0]!.migrationsSchema
@@ -957,7 +906,6 @@ async function pollPostgresLock(group: PostgresTarget[], log: (message: string) 
   }
 }
 
-/** Runs `run` in a transaction that holds the migration lock. Each try is a short transaction, so a waiter never blocks a `CREATE INDEX CONCURRENTLY`. */
 async function withPostgresLock(group: PostgresTarget[], log: (message: string) => void, run: (sql: PostgresMigrationSql) => Promise<void>) {
   await pollPostgresLock(group, log, async () => {
     let locked = false
@@ -965,9 +913,7 @@ async function withPostgresLock(group: PostgresTarget[], log: (message: string) 
       const [lock] = Array.from(await sql.unsafe("select pg_try_advisory_xact_lock(hashtext($1)) as locked", [postgresMigrationLock]))
       locked = lock?.locked === true
       if (!locked) return
-      // Bound DDL lock waits so a queued ALTER cannot stall old instances' reads indefinitely. Advisory waits stay unbounded.
       await sql.unsafe("set local lock_timeout = '5s'")
-      // postgres.js prints notices, such as "schema already exists, skipping", on stdout by default.
       await sql.unsafe("set local client_min_messages = warning")
       await run(sql)
     })
@@ -975,10 +921,6 @@ async function withPostgresLock(group: PostgresTarget[], log: (message: string) 
   })
 }
 
-/**
- * Holds the lock of every group, in key order, for all of `run`. Each group is a separate database, because the key is
- * the same for every session of one database, so this process never waits for a lock that it holds itself.
- */
 async function withPostgresLocks(groups: PostgresTarget[][], log: (message: string) => void, run: (sqls: PostgresMigrationSql[]) => Promise<void>, held: PostgresMigrationSql[] = []): Promise<void> {
   if (held.length === groups.length) return await run(held)
   await withPostgresLock(groups[held.length]!, log, sql => withPostgresLocks(groups, log, run, [...held, sql]))
@@ -1112,11 +1054,6 @@ async function runOutsideTransaction(session: PostgresMigrationSession, ledger: 
   }
 }
 
-/**
- * With `queued`, the schema of the ledger does not exist yet. The rows wait until the first commit: the transaction of
- * the first stretch writes them after its SQL, so a migration can create the schema, and a marked file first writes
- * them on their own, because it records itself in the ledger.
- */
 async function applyPostgresSession(session: PostgresMigrationSession, { ledger, pending, queued }: Pick<PostgresPlan, "ledger" | "pending" | "queued">, progress: { running?: PendingEntry }, applied: (entry: PendingEntry) => void) {
   let waiting = queued
   const flushQueued = async () => {
@@ -1178,7 +1115,6 @@ export interface MigratePostgresOptions extends MigrateOnStartOptions {
 export async function migratePostgres(targets: PostgresTarget[], options: MigratePostgresOptions = {}): Promise<string[]> {
   const log = options.log ?? (message => console.info(message))
   const groups = await groupPostgresTargets(targets)
-  // The transaction callback sets these, so the catch can name the migration that failed.
   const progress: { adopted: AdoptedEntry[], applied: PendingEntry[], running?: PendingEntry, session?: boolean } = { adopted: [], applied: [] }
   const logRecorded = () => {
     for (const { name, tag } of progress.adopted) log(`[vitehub] Database "${name}": recorded ${tag} as applied, as ${hubMigrationsTable} lists it.`)
@@ -1192,7 +1128,6 @@ export async function migratePostgres(targets: PostgresTarget[], options: Migrat
         progress.adopted.push(...plan.adopted)
         plans.push(plan)
       }
-      // A marked file needs a session. This transaction still commits the ledger and the rows of `_hub_migrations`.
       if (plans.some(plan => plan.pending.some(entry => entry.migration.noTransaction))) {
         progress.session = true
         return
@@ -1245,7 +1180,6 @@ export async function migratePostgres(targets: PostgresTarget[], options: Migrat
       problem: error instanceof Error ? error.message : String(error),
     })
   }
-  // A run with a session logs each migration when it commits.
   if (!progress.session) {
     logRecorded()
     for (const { migration, name } of progress.applied) log(`[vitehub] Database "${name}": applied ${migration.name}.`)

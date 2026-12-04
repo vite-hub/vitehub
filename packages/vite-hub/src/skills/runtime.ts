@@ -15,7 +15,6 @@ export interface ServedSkillSummary {
   files: number
 }
 
-// Keep published codes stable. Each code has a row in the Errors table of https://vitehub.dev/docs/console/skills.
 const servedSkillsErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/development/diagnostics",
   codes: {
@@ -34,7 +33,6 @@ const servedSkillsErrors = /*#__PURE__*/ defineErrors({
   },
 })
 
-/** A catalog error with the HTTP status that the Console RPC and the CLI report. */
 function withStatus<TError extends object>(error: TError, status: number): TError & { status: number } {
   return Object.assign(error, { status })
 }
@@ -42,7 +40,6 @@ function withStatus<TError extends object>(error: TError, status: number): TErro
 const registryKey: unique symbol = Symbol.for(servedSkillsRegistryKey)
 const scope = globalThis as typeof globalThis & { [registryKey]?: () => Promise<Record<string, unknown>> }
 
-/** The default export of `server/skills.ts`, or its `skills` export: switches, or a plain list that is always on. */
 async function served(): Promise<SkillSettings | SkillList> {
   const load = scope[registryKey]
   if (!load) throw withStatus(servedSkillsErrors.SERVED_SKILLS_UNAVAILABLE(), 503)

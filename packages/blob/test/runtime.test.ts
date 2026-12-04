@@ -50,7 +50,6 @@ it("reads store credentials from the Worker env before process.env", () => {
   })
 })
 
-/** Runs one request the way the Nitro Cloudflare middleware does: the request env is active for the whole handler. */
 async function cloudflareRequest<T>(blobConfig: ResolvedBlobModuleOptions, env: Record<string, unknown>, handler: () => Promise<T>): Promise<T> {
   return await runWithActiveCloudflareEnv(env, async () => {
     try {
@@ -1075,7 +1074,6 @@ describe("blob runtime", () => {
     filesSdkMock.list
       .mockImplementationOnce(async (options) => {
         const { prefix: providerPrefix } = options as { prefix?: string }
-        // S3 directory buckets reject a nonempty prefix unless it ends in a slash.
         if (providerPrefix && !providerPrefix.endsWith("/")) throw new Error("Prefix must end in '/'.")
         return {
           cursor: "page-2",
@@ -1290,8 +1288,6 @@ describe("blob runtime", () => {
     })
     setActiveCloudflareEnv({ BLOB: bucket })
 
-    // Users pass URL-encoded pathnames; storage decodes exactly once.
-    // Before the fix, the Cloudflare driver decoded again and "%25" → "%" → URIError on the next op.
     expectBlobSuccess(await blob.put("notes/100%25.txt", "value"))
     expectBlobSuccess(await blob.put("notes/h%C3%A9llo.txt", "unicode"))
     expectBlobSuccess(await blob.put("notes/space%20file.txt", "raw"))
@@ -1360,7 +1356,6 @@ describe("blob runtime", () => {
   })
 
   it("uses the R2 binding without the HTTP credential env variables that the config names", async () => {
-    // Test values only. The binding does not use the HTTP credentials, so the server can leave them out.
     const config = normalizeBlobOptions({ accessKeyId: "test-key", binding: "MEDIA", bucketName: "media", driver: "cloudflare", secretAccessKey: "test-secret" }, {
       env: { TEST_MEDIA_KEY: "test-key", TEST_MEDIA_SECRET: "test-secret" },
     })
@@ -1528,7 +1523,6 @@ describe("blob runtime in vite dev", () => {
   })
 
   it("uses the local fs store for an explicit cloudflare store when the dev runner has no R2 binding", async () => {
-    // quiver-airtable: `nuxt dev` on the Cloudflare host has no `TASK_ASSETS` binding, which only the build writes.
     const base = await localBase()
     setBlobRuntimeConfig(normalizeBlobOptions({ binding: "TASK_ASSETS", bucketName: "task-assets", driver: "cloudflare" }, { dev: true, env: { BLOB_FS_BASE: base }, hosting: "cloudflare" }))
 

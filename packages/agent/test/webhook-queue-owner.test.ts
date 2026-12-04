@@ -22,7 +22,6 @@ function delivery(id: string, attempts = 0): AgentWebhookQueueLease {
 
 function queueState(claims: AgentWebhookQueueLease[] = []) {
   const queued = [...claims]
-  // SAFETY: The queue owner only exercises the webhook queue methods supplied by this focused fixture.
   const state = {
     claimWebhookDelivery: vi.fn(async () => queued.shift() ?? null),
     claimWebhookSteering: vi.fn(async () => true),
@@ -168,7 +167,6 @@ describe("Agent webhook queue owner", () => {
     const ownerExecute = vi.fn(async () => undefined)
     const ownerQueue = createAgentWebhookQueue({ execute: ownerExecute, resolveWaitUntil: async () => undefined, retryMs: 100 })
 
-    // The Agent queue resumes first and finds the scope only through its prefix.
     const stopPrefix = prefixQueue.resume(async registrar => registrar.track(state, {}, "webhook:bot:"))
     await vi.waitFor(() => expect(state.webhookDeliveryScopes).toHaveBeenCalled(), { interval: 1 })
     await new Promise(resolve => setTimeout(resolve, 0))

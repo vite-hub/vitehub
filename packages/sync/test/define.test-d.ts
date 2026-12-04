@@ -86,7 +86,6 @@ it("types the rows of another definition in an action from the Sync map", () => 
       log: async ({ sync }, { id }: { id: string }) => {
         const others = sync("events")
         const event = await others.get(id)
-        // Server code gets the Drizzle row, so a timestamp is a Date.
         expectTypeOf(event).toEqualTypeOf<typeof events.$inferSelect | undefined>()
         expectTypeOf(others.insert({ at: new Date(), count: 1n, tags: [], done: false })).toEqualTypeOf<string>()
         // @ts-expect-error The rows of events have no `title`.
@@ -101,7 +100,6 @@ it("types the rows of another definition in an action from the Sync map", () => 
 const issues = sqliteTable("issues", { id: text("id").primaryKey(), title: text("title").notNull() })
 const comments = sqliteTable("comments", { id: text("id").primaryKey(), issueId: text("issue_id").notNull(), body: text("body").notNull() })
 
-// Two definitions whose actions write each other, as two files of `server/sync/` in the generated map.
 const issuesSync = defineSync({
   table: issues,
   where: () => ({}),

@@ -24,13 +24,11 @@ export interface AccessPolicyPlugin extends BetterAuthPlugin {
   members?: MembersGate
 }
 
-// Keys are SHA-256 digests, so the cache never holds a session token.
 async function digest(value: string): Promise<string> {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))
   return [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, "0")).join("")
 }
 
-/** The request headers without the session cookies, so the endpoint and Better Auth's cookie cache see no session. */
 function withoutSessionCookies(headers: Headers, names: string[]): Headers {
   const kept = [...parseCookies(headers.get("cookie") ?? "")].filter(([name]) =>
     !names.some(prefix => name === prefix || name.startsWith(`${prefix}.`)))
@@ -48,14 +46,11 @@ function withoutSessionCookies(headers: Headers, names: string[]): Headers {
 export function createAccessPolicyPlugin({ policy, members }: { policy?: AuthAccessPolicy, members?: MembersGate }): AccessPolicyPlugin {
   const recheck = parseDuration(policy?.recheck ?? defaultRecheck, "recheck")
   const allowedUntil = new Map<string, number>()
-  // Better Auth passes its context to `init`, and replaces `internalAdapter` on it later, so read it when a check runs
-  // (https://github.com/better-auth/better-auth/issues/12711).
   let auth: AuthContext | undefined
 
   const remember = (key: string) => {
     if (recheck <= 0) return
     const now = Date.now()
-    // A long-lived server would otherwise keep a key for every session it checked.
     for (const [entry, until] of allowedUntil) if (until <= now) allowedUntil.delete(entry)
     allowedUntil.set(key, now + recheck)
   }
@@ -82,7 +77,6 @@ export function createAccessPolicyPlugin({ policy, members }: { policy?: AuthAcc
     return allowed
   }
 
-  // A fresh middleware context parses the effective headers instead of the original cookie header.
   const readToken = createAuthMiddleware(async ctx =>
     ctx.getSignedCookie(ctx.context.authCookies.sessionToken.name, ctx.context.secret))
 
@@ -95,8 +89,6 @@ export function createAccessPolicyPlugin({ policy, members }: { policy?: AuthAcc
       before: [{
         matcher: context => Boolean(context.headers?.get("cookie") || context.headers?.get("authorization") || context.request?.headers.get("authorization")),
         handler: createAuthMiddleware(async (ctx) => {
-          // Before-hook header replacements are deferred by Better Auth. Ask the installed bearer
-          // plugin to normalize the credential with its own signature rules, then check that session.
           let headers = ctx.headers
           const bearer = ctx.context.options.plugins?.find(plugin => plugin.id === "bearer")
           for (const hook of bearer?.hooks?.before ?? []) {
@@ -109,18 +101,13 @@ export function createAccessPolicyPlugin({ policy, members }: { policy?: AuthAcc
             }
           }
           const { sessionData, sessionToken } = ctx.context.authCookies
-          // Do not forward the dispatcher's response flags or cookie helpers: the latter
-          // close over the original headers, and returnHeaders wraps the token in a response.
-          // Better Call forwards the runtime context, although its middleware input type omits it.
           const tokenContext = { headers, context: ctx.context }
           const token = await readToken(tokenContext)
           if (!token) return
           const stored = await ctx.context.internalAdapter.findSession(token)
           const live = stored && new Date(stored.session.expiresAt).getTime() > Date.now()
-          // The stored user can be a copy in secondary storage, so the policy reads the current record.
           const user = live ? await ctx.context.internalAdapter.findUserById(stored.session.userId) : null
           if (user && await allows(user, `session:${token}`, ctx.context)) return
-          // A session that is gone also loses its cookies: Better Auth's cookie cache would still accept a copy of them.
           if (stored) await ctx.context.internalAdapter.deleteSession(token)
           deleteSessionCookie(ctx)
           ctx.context.session = null
@@ -135,11 +122,9 @@ export function createAccessPolicyPlugin({ policy, members }: { policy?: AuthAcc
           ...members?.databaseHooks(context),
           session: {
             create: {
-              // Refusing here refuses every way in: social and email sign-in, sign-up, and impersonation.
               before: async (session, endpoint) => {
                 const user = await context.internalAdapter.findUserById(session.userId)
                 if (!user) return false
-                // A refused member gets a code that says why. An app policy refusal stays a plain failure.
                 if (members) {
                   try {
                     if (!await members.allows(context, user)) throw members.refusal()

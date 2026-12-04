@@ -98,7 +98,6 @@ async function reconcileAgentWorkflowInvocation<TRuntimeConfig extends AgentRunt
   )
   if (!journal) return
   const { getWorkflowRun } = await loadAgentWorkflowModule()
-  // Recovery is bounded to one day; add provider events or re-enqueueing if runs routinely exceed it.
   for (let attempt = 0; attempt < 166; attempt++) {
     try {
       const [error, run] = await getWorkflowRun(recovery.workflowName, recovery.runId)
@@ -192,7 +191,6 @@ function nonRetryableAgentWorkflowError(error: unknown): unknown {
     return value
   } catch {
     return Object.assign(agentDiagnostics.AGENT_R0746({ message: value.message, cause: value }), {
-      // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
       isRetryable: false as const,
     })
   }
@@ -281,12 +279,9 @@ async function portableWorkflowResult(result: unknown): Promise<unknown> {
       unsupportedWorkflowResult()
     const normalizedResult = toAgentRunResult(result)
     if (Object.hasOwn(result, "initialResponseMessages")) {
-      // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
       const { initialResponseMessages: _initialResponseMessages, ...raw } = result as Record<string, unknown>
-      // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
       normalizedResult.finishReason = (result as Record<string, unknown>).finishReason
       normalizedResult.raw = raw
-      // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
       normalizedResult.warnings = (result as Record<string, unknown>).warnings
     }
     const projected = Object.hasOwn(result, "raw") ? portableWorkflowValue(result) : portableWorkflowValue(normalizedResult)
@@ -297,7 +292,6 @@ async function portableWorkflowResult(result: unknown): Promise<unknown> {
     if (jsonWorkflowValue(portable) === unportableWorkflowValue) unsupportedWorkflowResult()
     return portable
   } catch (error) {
-    // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
     if (error && typeof error === "object" && (error as { isRetryable?: unknown }).isRetryable === false) throw error
     unsupportedWorkflowResult()
   }
@@ -367,8 +361,7 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
   }
 
   const channelDelivery = isAgentChannelDeliveryWorkflowBinding(channelDeliveryBinding)
-    ? // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
-      await resumeWorkflowAgentChannelDelivery(agent as never, runtimeContext as never, channelDeliveryBinding)
+    ? await resumeWorkflowAgentChannelDelivery(agent as never, runtimeContext as never, channelDeliveryBinding)
     : undefined
   if (isAgentChannelDeliveryWorkflowBinding(channelDeliveryBinding) && !channelDelivery) {
     throw agentDiagnostics.AGENT_R0747({ message: `[vitehub] Durable Agent Channel delivery "${channelDeliveryBinding.deliveryId}" could not be resumed.` })
@@ -421,7 +414,6 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
     const inlineResult = await runAgentInline(
       agent,
       runtimeContext,
-      // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
       restoredWorkflowInput,
     )
     channelOwnership?.abortSignal?.throwIfAborted()
@@ -460,8 +452,6 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
     while (backgroundTasks.length || agentInvocationRecoveryTasks(runtimeContext).length) {
       await Promise.allSettled([...backgroundTasks.splice(0), ...agentInvocationRecoveryTasks(runtimeContext)])
     }
-    // Recovery must establish replacement custody before terminal settlement
-    // can acknowledge the owner-fenced pending claim.
     if (workflowRetryTasks.length) await Promise.all(workflowRetryTasks)
     if (channelDeliveryJournaled) {
       await channelOwnership?.settle(channelDeliveryStatus).catch((error) => {
@@ -470,8 +460,6 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
     } else {
       await channelOwnership?.releaseExecutionCustody?.()
     }
-    // Settlement can register a successor start after the first retry drain.
-    // Keep that retry inside the durable Workflow completion boundary too.
     if (workflowRetryTasks.length) await Promise.all(workflowRetryTasks)
   }
 }

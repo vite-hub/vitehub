@@ -11,7 +11,6 @@ export const UIcon = defineComponent({
     return () => {
       const parts = icons[props.name];
       if (!parts) return h("span", { ...attrs, "aria-hidden": "true", "data-slot": "standalone-icon" });
-      // Elements, not markup: nothing here parses a string, so a Trusted Types policy has nothing to refuse.
       return h("svg", { ...attrs, "aria-hidden": "true", "data-slot": "standalone-icon", fill: "none", viewBox: "0 0 24 24" }, parts.map(([tag, shape]) => h(tag, shape)));
     };
   },
@@ -45,7 +44,6 @@ export const UButton = defineComponent({
         "data-standalone-button": "",
       };
       const content = [props.icon ? h(UIcon, { name: props.icon }) : null, props.label ? h("span", props.label) : null, slots.default?.()];
-      // Nuxt UI renders a link for `to`. The parts pass `target` and `rel` with it.
       if (props.to) return h("a", { ...shared, href: props.to }, content);
       return h("button", { ...shared, disabled: props.disabled || props.loading, type: props.type }, content);
     };
@@ -94,7 +92,6 @@ export const UModal = defineComponent({
       return [
         h("span", { "data-slot": "standalone-modal-trigger", onClick: () => (open.value = true), ref: trigger }, slots.default?.()),
         open.value && trigger.value
-          // A shadow root keeps the dialog next to its styles. Vue inserts into it as into an element.
           ? h(Teleport, { to: modalRoot(trigger.value) },
               h("div", { class: ui.overlay, "data-slot": "standalone-modal", onClick: (event: MouseEvent) => event.target === event.currentTarget && close() },
                 h("div", { "aria-label": props.title, "aria-modal": "true", class: ui.content, onKeydown, ref: dialog, role: "dialog", tabindex: -1 }, slots.content?.({ close }))))

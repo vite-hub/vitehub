@@ -25,12 +25,10 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-/** Actors as `authenticated()` resolves them: the Auth user id is in `meta.authUserId`. */
 const editor: AgentInvoker = { id: "user_1", kind: "authUser", label: "editor@example.com", meta: { authUserId: "user_1" } }
 const viewer: AgentInvoker = { id: "user_2", kind: "authUser", label: "viewer@example.com", meta: { authUserId: "user_2" } }
 const anonymous: AgentInvoker = { id: "anonymous:http", kind: "anonymous" }
 
-/** Auth users by id, as the `auth` primitive from `@vite-hub/auth/agent` reads them. */
 const authUsers: Record<string, Record<string, unknown>> = {
   user_1: { email: "editor@example.com", id: "user_1", role: "editor" },
   user_2: { email: "viewer@example.com", id: "user_2", role: "viewer" },
@@ -42,7 +40,6 @@ const auth = {
   },
 }
 
-/** Editors may do anything. Other signed-in users may read. */
 const editorsOnly: ContentAuthorize = ({ user, action }) => user?.role === "editor" || (action === "read-draft" && Boolean(user))
 
 const fields = {
@@ -66,7 +63,6 @@ async function setup({ authorize = editorsOnly, sessions = false, workspace }: {
   return runtime
 }
 
-/** A Markdown collection, a YAML collection, and a JSON singleton. */
 async function setupMixed() {
   const runtime = defineContent({
     workspace: await historyWorkspace(cleanup),
@@ -89,7 +85,6 @@ async function tools(
   primitives: Record<string, unknown> = { auth },
 ): Promise<Record<string, AgentToolDefinition>> {
   if (!(capability.tools instanceof Function)) throw new Error("content() must resolve tools from the Invocation context")
-  // SAFETY: The Content tools read only the fields that this context sets.
   return await capability.tools({
     invoker: actor,
     agentIdentity: { name: "editor" },
@@ -294,7 +289,6 @@ describe("content capability", () => {
     expect(fixed.issues).toBeUndefined()
     expect(await run(editorTools.content_publish, { documents: [{ collection: "posts", digest: fixed.document.digest, id: "hello" }] })).toMatchObject({ ok: true })
 
-    // Data that cannot be stored at all is still an input error.
     expect(await run(editorTools.content_save_draft, { collection: "posts", id: "broken", data: "title", body: "", ifDigest: null })).toMatchObject({
       ok: false, error: { code: "CONTENT_INVALID" },
     })
@@ -317,7 +311,6 @@ describe("content capability", () => {
       ok: false, error: { code: "CONTENT_INVALID", issues: [{ path: ["body"] }] },
     })
 
-    // The publish call names the reviewed digest. A save after the call publishes nothing and names the changed draft.
     const [reviewed] = (await run(editorTools.content_status, { collection: "posts", id: "hello" })).documents
     await runtime.collection("posts").save("hello", { data: hello, body: "Saved after review\n" })
     const changed = await run(editorTools.content_publish, { documents: [{ collection: "posts", digest: reviewed.draft, id: "hello" }] })
@@ -352,7 +345,6 @@ describe("content capability", () => {
     const runtime = await setup({ workspace })
     await runtime.collection("posts").save("untagged", { data: { title: "Untagged", date: "2026-01-01" }, body: "Body\n" })
     await runtime.publish()
-    // The field schema became stricter after the document was published.
     const stricter = defineContent({
       workspace,
       collections: { posts: documents({ path: "posts/**/*.md", fields: { ...fields, tags: z.array(z.string()).min(1) } }) },
@@ -389,7 +381,6 @@ describe("content capability", () => {
     expect((editorTools.content_get_document!.inputSchema as any).required).toEqual(["collection", "id"])
     expect((editorTools.content_publish!.inputSchema as any).properties.documents.items.required).toEqual(["collection", "digest", "id"])
 
-    // A singleton takes no id. Its own id works too; any other id is an input error.
     expect(await run(editorTools.content_save_draft, { collection: "settings", data: { title: "Site" }, body: "Text", ifDigest: null })).toMatchObject({
       ok: false, error: { code: "CONTENT_INVALID", issues: [{ path: ["body"] }] },
     })
@@ -453,13 +444,11 @@ describe("content capability", () => {
       documents: [{ schedule: { digest: saved.document.digest, id: scheduled.schedule.id, status: "pending" } }],
     })
 
-    // A viewer may see the schedule but not cancel it, and is denied before any approval.
     const viewerTools = applyAgentToolPolicies(await tools(content(), runtime, viewer))!
     expect(await run(viewerTools.content_list_schedules, {})).toEqual({ schedules: [scheduled.schedule] })
     expect(await rejection(run(viewerTools.content_unschedule, { schedule: scheduled.schedule.id }))).toMatchObject({ code: "CAPABILITY_DENIED" })
     expect(await rejection(run(viewerTools.content_schedule, { at, documents }))).toMatchObject({ code: "CAPABILITY_DENIED" })
 
-    // A Capability scoped to other collections may not cancel a schedule that publishes posts.
     const pagesOnly = await tools(content({ collections: ["pages"], policy: "allow" }), runtime)
     expect(await run(pagesOnly.content_list_schedules, {})).toEqual({ schedules: [] })
     expect(await rejection(run(pagesOnly.content_unschedule, { schedule: scheduled.schedule.id }))).toMatchObject({ code: "CAPABILITY_DENIED" })
@@ -487,7 +476,6 @@ describe("content capability", () => {
       },
     })
     expect((await runtime.collection("posts").get("hello", { ref: "draft" }))!.body).toBe("Hello\n")
-    // The model cannot pass the override itself.
     expect(await run(honouring.content_save_draft, { collection: "posts", id: "hello", data: hello, body: "Agent\n", ifDigest: saved.digest, lease: "override" })).toMatchObject({
       ok: false, error: { code: "CONTENT_LEASE_HELD" },
     })
@@ -498,7 +486,6 @@ describe("content capability", () => {
   })
 
   it("never shows a document that authorize hides from the user", async () => {
-    // Everyone signed in may read, except the `secret` post, which only editors may read.
     const runtime = await setup({
       authorize: ({ user, action, id }) => user?.role === "editor" || (action === "read-draft" && Boolean(user) && id !== "secret"),
     })
@@ -546,7 +533,6 @@ describe("content capability", () => {
       code: "CAPABILITY_DENIED", details: { action: "write", collection: "posts", id: "hello" },
     })
     expect(await rejection(run(viewerTools.content_publish, reviewed))).toMatchObject({ code: "CAPABILITY_DENIED", details: { action: "publish", id: "hello" } })
-    // Access is checked before approval, so a denied publish never waits for an approver.
     const guardedViewer = applyAgentToolPolicies(await tools(content(), runtime, viewer))!
     expect(await rejection(run(guardedViewer.content_publish, reviewed))).toMatchObject({ code: "CAPABILITY_DENIED" })
     expect(await rejection(run(guardedViewer.content_save_draft, { collection: "posts", id: "hello", data: hello, body: "", ifDigest: null }))).toMatchObject({ code: "CAPABILITY_DENIED" })
@@ -554,7 +540,6 @@ describe("content capability", () => {
       collections: [{ access: { publish: false, read: true, write: false }, name: "posts" }, { name: "pages" }],
     })
 
-    // Anonymous Actors reach authorize as user: null. This policy lets them read nothing, published documents included.
     const anonymousTools = await tools(content(), runtime, anonymous)
     expect(await rejection(run(anonymousTools.content_get_document, { collection: "posts", id: "hello" }))).toMatchObject({ code: "CAPABILITY_DENIED" })
     expect(await rejection(run(anonymousTools.content_get_document, { collection: "posts", id: "hello", ref: "draft" }))).toMatchObject({ code: "CAPABILITY_DENIED" })
@@ -562,11 +547,9 @@ describe("content capability", () => {
     expect(await rejection(run(anonymousTools.content_status, { collection: "posts" }))).toMatchObject({ code: "CAPABILITY_DENIED" })
     expect(await run(anonymousTools.content_list_schedules, {})).toEqual({ schedules: [] })
 
-    // Without Auth, there is no user behind the Actor.
     const withoutAuth = await tools(content({ policy: "allow" }), runtime, editor, {})
     expect(await rejection(run(withoutAuth.content_status, { collection: "posts" }))).toMatchObject({ code: "CAPABILITY_DENIED" })
 
-    // `user` replaces the Auth lookup with the application's own mapping.
     const mapped = await tools(content({ policy: "allow", user: actor => ({ id: actor.id, role: actor.id === "user_2" ? "editor" : "none" }) }), runtime, viewer)
     expect(await run(mapped.content_save_draft, { collection: "pages", id: "about", data: { title: "About" }, body: "", ifDigest: null })).toMatchObject({ ok: true })
   })
@@ -700,7 +683,6 @@ describe("content capability", () => {
     await docs.save("guide", { data: { title: "Guide" }, body: "Hello again.\n" })
     expect((await run(all.content_list_translations, { collection: "docs", locale: "es" })).translations)
       .toEqual([{ id: "guide", state: "stale" }, { id: "intro", state: "missing" }])
-    // A translation of the source it read stays stale when the source changed before the save.
     const intro = await run(all.content_get_document, { collection: "docs", id: "intro", ref: "draft", locale: "es" })
     await docs.save("intro", { data: { title: "Intro 2" } })
     expect(await run(all.content_save_draft, { collection: "docs", id: "intro", data: { title: "Introducción" }, body: "", ifDigest: null, locale: "es", sourceDigest: intro.document.source.digest }))
@@ -727,7 +709,6 @@ describe("content capability", () => {
       logger: false,
     })
     cleanup.push(() => runtime.dispose())
-    // The hook of playground/content/server/workspaces/site.ts, with a list in place of sendQueue("translate", { id }).
     const queued: string[] = []
     cleanup.push(registerWorkspacePlugin(workspace, {
       id: "translate",
@@ -738,15 +719,12 @@ describe("content capability", () => {
         },
       },
     }))
-    // The translator Agent without a model: it follows the steps of its instructions with the same tools.
     const all = await tools(content({ collections: ["docs"], operations: ["read", "write"] }), runtime)
     const docs = runtime.collection("docs")
-    /** The job of playground/content/server/queues/translate.ts: it binds to the English version on the draft when it starts. */
     async function job(id: string) {
       const sourceDigest = (await docs.get(id, { ref: "draft" }))!.source!.digest
       return { id, sourceDigest }
     }
-    /** One pass of the instructions. */
     async function translate({ id, sourceDigest }: { id: string, sourceDigest: string }) {
       const spanish = await run(all.content_get_document, { collection: "docs", id, ref: "draft", locale: "es" })
       if (!spanish.document.fallback && spanish.document.derivedFrom?.digest === sourceDigest) return "translated"
@@ -762,7 +740,6 @@ describe("content capability", () => {
     expect(queued).toEqual(["guides/install"])
     expect((await docs.status("guides/install"))?.translations).toEqual({ es: "current" })
 
-    // `vitehub push` commits to the draft through `workspace.commit`, a history commit like this one.
     const history = useWorkspaceFiles(workspace as never, { mode: "write" }).history
     const head = await history.head({ ref: "draft" })
     await history.commit({ ref: "draft", ifHead: head!.id, changes: { put: { "docs/en/guides/install.md": { content: "---\ntitle: Install\n---\nRun it twice.\n" } } } })
@@ -803,18 +780,15 @@ describe("content capability", () => {
 
     await docs.save("guide", { data: { title: "A" }, body: "Version A.\n" })
     const a = await job("guide")
-    // Job A reads English A. Before it saves, English B is saved, and job B translates B and saves first.
     const result = await translate(a, async () => {
       const english = await docs.get("guide", { ref: "draft" })
       await docs.save("guide", { data: { title: "B" }, body: "Version B.\n" }, { ifDigest: english!.digest })
       expect(await translate(await job("guide"))).toMatchObject({ ok: true, document: { data: { title: "ES B" } } })
     })
-    // Job A conflicts, reads again, sees that English moved, and stops. Job B's translation stays, and it is current.
     expect(result).toBe("moved")
     expect(await docs.get("guide", { ref: "draft", locale: "es" })).toMatchObject({ data: { title: "ES B" } })
     expect((await docs.status("guide"))?.translations).toEqual({ es: "current" })
 
-    // Without the bound digest, job A would save its old text over B and mark it current. With it, a late save stays stale.
     const late = await run(all.content_save_draft, {
       collection: "docs", id: "guide", locale: "es", data: { title: "ES A" }, body: "ES Version A.\n",
       ifDigest: (await docs.get("guide", { ref: "draft", locale: "es" }))!.digest, sourceDigest: a.sourceDigest,
@@ -825,7 +799,6 @@ describe("content capability", () => {
 })
 
 describe("content capability with the Actor of a chat", () => {
-  /** Resolves the Actor as `authenticated()` from `vite-hub/auth/agent` does: the session of the request names the Auth user. */
   const signedIn = defineAgentInvoker({
     resolve: ({ request }) => {
       const userId = request?.headers.get("cookie")?.match(/session=(\w+)/)?.[1]
@@ -833,7 +806,6 @@ describe("content capability with the Actor of a chat", () => {
     },
   })
 
-  /** The Actor that the generated HTTP chat route of a Web Chat Channel gives the Agent for one request. */
   async function httpChatActor(headers: Record<string, string> = {}): Promise<AgentInvoker> {
     let actor: AgentInvoker | undefined
     const agent = defineAgent({
@@ -841,7 +813,6 @@ describe("content capability with the Actor of a chat", () => {
       driver: { run: (context) => { actor = context.invoker; return "ok" } },
       invoker: signedIn,
     })
-    // SAFETY: The generated route accepts every Agent Definition that defineAgent() returns.
     const response = await createChannelChatRouteHandler(agent as never)(new Request("https://example.com/_vitehub/agents/editor/chat", {
       body: JSON.stringify({ messages: [{ id: "message-1", parts: [{ text: "Draft a post.", type: "text" }], role: "user" }] }),
       headers,
@@ -853,7 +824,6 @@ describe("content capability with the Actor of a chat", () => {
     return actor
   }
 
-  /** The Actor of a Channel message, such as Discord, after the Agent's own `invoker` ran. */
   async function channelActor(invoker?: Parameters<typeof defineAgent>[0]["invoker"]): Promise<AgentInvoker> {
     let actor: AgentInvoker | undefined
     const agent = defineAgent({
@@ -915,7 +885,6 @@ describe("content capability with the Actor of a chat", () => {
     await run((await tools(content(), runtime, unmapped)).content_status, { collection: "posts" })
     expect(decisions).toEqual([{ actor: unmapped, user: null }])
 
-    // The application links the platform user to its Auth user, for example through an account it signed in with.
     const links: Record<string, string> = { "discord:123": "user_1" }
     const mapped = await channelActor(defineAgentInvoker({
       resolve: ({ defaultInvoker }) => {

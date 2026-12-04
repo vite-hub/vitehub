@@ -84,7 +84,7 @@ Create `server/api/settings.post.ts`. Nitro and Nuxt serve it at `POST /api/sett
 KV calls return `[error, value]`. Check the error before you use the value. `kv.set()` returns no value, so the route only checks `writeError`.
 
 ```ts [server/api/settings.post.ts]
-import { defineEventHandler, readBody } from "h3"
+import { defineEventHandler, readBody } from "nitro/h3"
 import { kv } from "vite-hub/kv"
 
 export default defineEventHandler(async (event) => {

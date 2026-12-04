@@ -1,17 +1,3 @@
-// The kit's CSS-only parts (`vh-skeleton`, `vh-empty`, `vh-badge`, `vh-chip`, `vh-alert`, `vh-card`, and
-// `vh-avatar-group` in `@vite-hub/kit/styles/default.css`) must look like the Nuxt UI components that the Console uses
-// today. The check renders every combination that the Console passes twice: with the Nuxt UI component, the ViteHub app
-// config, and theme.css, as the Console does, and as kit markup on the kit tokens, the default family, and the Tailwind
-// bridge, with no Nuxt UI. It compares a screenshot of each case pixel by pixel, in light and dark, at 1280px and 390px.
-//
-// Action buttons are masked: they are UButton on one page and a stand-in of the same size on the other, and the Button
-// move is its own unit. The mask still catches a button in another place or of another size. The alert's close button
-// is part of the alert, so the check compares it.
-//
-// A case may differ only by the pixels in `allowed`, each with its cause.
-//
-// Run: pnpm --filter @vite-hub/ui test:kit-parts
-// Set KIT_PARTS_SHOTS=<dir> to save both screenshots and a diff image of each case that differs.
 import assert from "node:assert/strict"
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
@@ -30,8 +16,6 @@ const root = fileURLToPath(new URL("./kit-parts/", import.meta.url))
 const shots = process.env.KIT_PARTS_SHOTS
 if (shots) mkdirSync(shots, { recursive: true })
 
-// The page renders icons with the `@iconify/vue` copy that Nuxt UI uses, so both pages draw the same SVG. The fonts come
-// from the kit, which has them as dev dependencies.
 const nuxtUIRequire = createRequire(fileURLToPath(import.meta.resolve("@nuxt/ui/vite")))
 const fontDir = name => realpathSync(fileURLToPath(new URL(`../../../kit/node_modules/${name}`, import.meta.url)))
 
@@ -60,9 +44,6 @@ after(async () => {
 })
 const base = server.resolvedUrls.local[0]
 
-// UBadge draws its text in a `truncate` span, which clips the color fringe (subpixel antialiasing) of the first and the
-// last glyph at the span's edge. The kit badge draws its text in the badge, so the fringe shows: up to 10 pixels, each
-// in the column next to the text. The boxes, the fill, the ring, and the glyphs are the same.
 const glyphFringe = "UBadge clips the subpixel fringe of the first and last glyph"
 const allowed = {
   "badge-count": { pixels: 5, why: glyphFringe },
@@ -86,7 +67,6 @@ async function open(side, theme, width) {
   return { context, errors, page }
 }
 
-// The skeleton pulse: the timing of each animated element and the frames of its keyframes rule, without the name.
 async function animations(page) {
   return page.$$eval("[data-case]", boxes => boxes.flatMap((box) => {
     const element = box.firstElementChild
@@ -106,8 +86,6 @@ async function animations(page) {
   }))
 }
 
-// Animations stop before the capture. A running animation puts its element on its own layer, which can move the
-// antialiased edge of a neighbor by one shade, and the timing differs between the two pages.
 async function capture(page) {
   await page.addStyleTag({ content: "*, ::before, ::after { animation: none !important; transition: none !important }" })
   const ids = await page.$$eval("[data-case]", nodes => nodes.map(node => node.dataset.case))
@@ -119,7 +97,6 @@ async function capture(page) {
   return images
 }
 
-// Counts the pixels that differ, in the browser, and draws them red over a faded copy of the first image.
 async function diff(page, a, b) {
   return page.evaluate(async ([a, b]) => {
     const decode = async (base64) => {

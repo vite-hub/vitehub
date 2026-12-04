@@ -28,17 +28,7 @@ export interface DatabaseContributionFields {
 }
 
 interface DatabaseTableContributionFields extends DatabaseContributionFields {
-  /**
-   * Every table of `definition.export`: its schema key and its SQL name. With it, the Database lists the tables
-   * without loading the module, so resolving the Vite config loads neither the schema nor drizzle-orm. The generated
-   * schema still imports the module. A key that is missing here is missing from the generated schema.
-   */
   tables?: Readonly<Record<string, string>>
-  /**
-   * Named export of `definition.module` that holds the relations of the contributed tables, from Drizzle's
-   * `defineRelationsPart(schema, r => ({ ... }))`. The target Database merges them with the relations of its
-   * Definition, so `db.query.<table>.findMany({ with })` follows them.
-   */
   relations?: string
 }
 
@@ -222,8 +212,6 @@ function readDefinitionContribution(entry: Record<string, unknown>, plugin: stri
 
 const useKeys: ReadonlySet<string> = new Set(["database", "dialect", "migrations", "name", "reason"])
 
-// An entry with only these keys is a use. Any other key, such as a misplaced `module`, makes it a table entry, so the
-// table reader reports the missing `definition`.
 function isUseEntry(entry: unknown): entry is Record<string, unknown> {
   return isPlainObject(entry) && Object.keys(entry).every(key => useKeys.has(key))
 }
@@ -254,7 +242,6 @@ export async function collectDatabaseContributions(
   context: DatabaseContributionContext,
 ): Promise<CollectedDatabaseContributions> {
   const candidates = await flattenPluginOptions(plugins)
-  // Factories see the flat plugin list, so they can read sibling plugins without unwrapping Vite plugin options.
   const factoryContext: DatabaseContributionContext = { ...context, plugins: candidates }
   const definitions = new Map<string, CollectedDatabaseDefinitionContribution>()
   const uses = new Map<string, CollectedDatabaseUse>()
@@ -266,7 +253,6 @@ export async function collectDatabaseContributions(
     const source = metadata.databases
     const pluginName: unknown = Reflect.get(candidate, "name")
     const plugin = String(pluginName) === pluginName && pluginName ? pluginName : "unnamed plugin"
-    // Run each factory once, then route Definition entries here and table entries to the shared collector.
     const callable = typeof source === "function"
     const entries: unknown = callable ? await Reflect.apply(source, undefined, [factoryContext]) : source
     if (entries === undefined && callable) continue
@@ -323,7 +309,6 @@ function byName(left: { name: string }, right: { name: string }): number {
   return left.name < right.name ? -1 : left.name > right.name ? 1 : 0
 }
 
-/** Whether a contribution goes to the default Database when the app has no Database Definition. */
 function targetsDefaultDatabase(contribution: DatabaseContributionFields): boolean {
   return contribution.database === undefined || contribution.database === "default"
 }

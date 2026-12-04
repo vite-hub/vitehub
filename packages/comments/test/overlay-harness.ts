@@ -4,10 +4,10 @@ import { expect, vi } from "vitest"
 import { createCommentsHandler } from "../src/runtime/handler.ts"
 import { createComments } from "./harness.ts"
 
+import type { ViteHubPageMenuItem } from "@vite-hub/internal/runtime/page-tools-loader"
 import type { CommentsHandlerOptions } from "../src/runtime/handler.ts"
 import type { DefineCommentsOptions } from "../src/types.ts"
 
-/** One request that the overlay sent, with the headers that the server read. */
 export interface SentRequest {
   method: string
   path: string
@@ -15,10 +15,6 @@ export interface SentRequest {
   body: unknown
 }
 
-/**
- * The real Comments API, in memory, behind the page's `fetch`. The overlay talks to it as it does on a site, so a test
- * sees what the server stored.
- */
 export async function serveComments(options: DefineCommentsOptions = {}, handler: Partial<Omit<CommentsHandlerOptions, "comments">> = {}) {
   const comments = await createComments(options)
   const app = new H3().all("/_vitehub/comments/**", createCommentsHandler({ comments, realtime: false, ...handler }))
@@ -34,13 +30,15 @@ export async function serveComments(options: DefineCommentsOptions = {}, handler
   return { comments, requests, fetch }
 }
 
-/** A pill segment and the page tools context that the loader gives the Comments tool. */
 export function pageTools(options: { open?: boolean, linked?: boolean } = {}) {
   const pill = document.createElement("vitehub-pill")
   const bar = document.createElement("vitehub-tool")
   bar.slot = "comments"
   pill.append(bar)
   document.documentElement.append(pill)
+  const menu = document.createElement("vitehub-account")
+  const items = menu.attachShadow({ mode: "open" })
+  pill.append(menu)
   let windowBody: HTMLElement | undefined
   const controller = new AbortController()
   const context = {
@@ -53,6 +51,14 @@ export function pageTools(options: { open?: boolean, linked?: boolean } = {}) {
     onOpen: vi.fn(),
     beforeExit: vi.fn(),
     openTool: vi.fn(async () => false),
+    menu: vi.fn((entries: readonly ViteHubPageMenuItem[]) => items.replaceChildren(...entries.map((entry) => {
+      const item = Object.assign(document.createElement("button"), { type: "button", textContent: entry.label })
+      item.setAttribute("role", "menuitem")
+      item.dataset.item = entry.id
+      if (entry.keys) item.append(Object.assign(document.createElement("kbd"), { textContent: entry.keys }))
+      item.addEventListener("click", entry.press)
+      return item
+    }))),
     createTab: vi.fn(() => document.createElement("vitehub-tab")),
     createWindow: vi.fn(() => {
       windowBody = document.createElement("div")
@@ -65,7 +71,6 @@ export function pageTools(options: { open?: boolean, linked?: boolean } = {}) {
     bar,
     context,
     controller,
-    /** The shadow root of the list in the pill's window. */
     panel: () => windowBody?.firstElementChild?.shadowRoot ?? undefined,
   }
 }
@@ -77,26 +82,24 @@ export async function startOverlay(tools: ReturnType<typeof pageTools>) {
   return { overlay, shadow: overlay.shadowRoot!, cleanup }
 }
 
-/** The toolbar button of the pill segment with this title. */
-export function tool(bar: HTMLElement, title: string): HTMLButtonElement | null {
-  return bar.shadowRoot?.querySelector<HTMLButtonElement>(`button[title^="${title}"]`) ?? null
+export function menuItem(bar: HTMLElement, label: string): HTMLButtonElement | null {
+  const items = bar.parentElement?.querySelector("vitehub-account")?.shadowRoot?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? []
+  return [...items].find(item => item.textContent.startsWith(label)) ?? null
 }
 
-/** The **Comments** button of the segment, which says the open count. */
+export function tool(bar: HTMLElement, title: string): HTMLButtonElement | null {
+  return bar.shadowRoot?.querySelector<HTMLButtonElement>(`button[title^="${title}"]`) ?? menuItem(bar, title)
+}
+
 export function commentsButton(bar: HTMLElement): HTMLButtonElement | null {
   return bar.shadowRoot?.querySelector<HTMLButtonElement>('button[aria-label^="Comments"]') ?? null
 }
 
-/**
- * Opens the list of the page's threads as a person does: **Comments**, then **All comments**. A person who may only read
- * has one button for it.
- */
 export async function openList(bar: HTMLElement) {
-  const show = tool(bar, "Show comments")
+  const show = bar.shadowRoot?.querySelector<HTMLButtonElement>('button[title="Show comments"]')
   if (show) return show.click()
-  if (!tool(bar, "All comments on this page")) tool(bar, "Comment on the page (C)")!.click()
-  await vi.waitFor(() => expect(tool(bar, "All comments on this page")).not.toBeNull())
-  tool(bar, "All comments on this page")!.click()
+  await vi.waitFor(() => expect(menuItem(bar, "All comments")).not.toBeNull())
+  menuItem(bar, "All comments")!.click()
 }
 
 export async function wholePage(bar: HTMLElement, root: ParentNode = document.querySelector("vitehub-comments")!.shadowRoot!) {
@@ -106,7 +109,6 @@ export async function wholePage(bar: HTMLElement, root: ParentNode = document.qu
   trigger()!.click()
 }
 
-/** Types into a composer textarea the way a person does: the value, the caret, then `input`. Vue renders before the next key. */
 export async function type(input: HTMLTextAreaElement | HTMLInputElement, text: string) {
   input.value = text
   input.setSelectionRange(text.length, text.length)
@@ -118,7 +120,6 @@ export function press(target: Element, key: string, init: KeyboardEventInit = {}
   target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, composed: true, ...init }))
 }
 
-/** A click of the comment layer at a point of the page, as pointer down and up. */
 export async function clickPage(shadow: ShadowRoot, x: number, y: number) {
   await vi.waitFor(() => expect(shadow.querySelector("[data-slot='comment-layer-overlay']"), "comment mode is on").not.toBeNull())
   const layer = shadow.querySelector<HTMLElement>("[data-slot='comment-layer-overlay']")

@@ -68,7 +68,6 @@ describe("Source mount grants", () => {
     const store = createMemoryWorkspaceStore()
     const issued = authority.grant({ key: "docs", mountPath: "docs" })
     const GrantClass = issued.constructor as new (source: string, mountPath: string) => WorkspaceSourceMountGrant
-    // SAFETY: These values simulate JavaScript callers that bypass the TypeScript contract.
     const forged = [
       { mountPath: "", source: "docs" },
       Object.freeze({ mountPath: "docs", source: "docs" }),
@@ -95,7 +94,6 @@ describe("Source Sync owner grants", () => {
     const b = await useRegisteredWorkspace("sync-owner-b")
 
     await expect(a.sync({ sources: ["docs"] })).resolves.toMatchObject({ status: "ready" })
-    // Both Workspaces share the sync state key of the Source.
     await expect(b.sync({ details: "paths", sources: ["docs"] })).resolves.toMatchObject({
       sources: [expect.objectContaining({ counts: expect.objectContaining({ removed: 0 }), status: "ready" })],
     })
@@ -157,7 +155,6 @@ describe("Source materialization owner grants", () => {
 describe("history.rebase owner grants", () => {
   function rebasingStore() {
     const store = createMemoryWorkspaceStore()
-    // Simulates remote history that takes the remote version of each takeRemote path.
     const rebase = vi.fn(async (options?: WorkspaceRebaseOptions) => {
       for (const path of options?.takeRemote ?? []) await store.writeFile(path, { path, content: "remote" })
     })
@@ -196,7 +193,6 @@ describe("history.rebase owner grants", () => {
     const guarded = view.requireRebaseGrants(rebase)
     const grant = await view.assertWritable("notes/a.md")
     const takeRemote = { takeRemote: ["notes/a.md"] }
-    // SAFETY: These values simulate JavaScript callers that bypass the TypeScript contract.
     const forged = [
       [],
       [{ path: "notes/a.md" }],

@@ -100,7 +100,6 @@ for (const scenario of ['equal timestamps', 'late duplicate', 'late duplicate wi
     return Response.json(existing)
   })
   const publish = async (run: string, status: 'waiting' | 'completed') => {
-    // A fresh host must recover ordering from persisted comments after restart.
     const host = createGitHubHost({ credentials: () => ({ token: 'fixture', rateLimitKey: 'fixture' }), identity: { login: oldLogin, appId } })
     vi.spyOn(host, 'access').mockImplementation(async () => ({ token: 'fixture', env: {} }))
     await publishAgentActivity({ name: 'babysitter-worker', channels: { github: host.channel({ activity: true }) } }, {

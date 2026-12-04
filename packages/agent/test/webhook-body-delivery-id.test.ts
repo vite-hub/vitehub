@@ -94,7 +94,6 @@ describe("webhook route without deliveryId", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const stop = handler.resume({ agentName: "review", webhookState: state })
     cleanups.push(async () => {

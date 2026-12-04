@@ -9,7 +9,7 @@ import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { drizzlePostgresPoolOptions } from "../runtime/drizzle-postgres-options.ts"
 import { localPgliteDir, resolveLocalSqlitePath } from "../runtime/local-path.ts"
 import { findMisplacedMigrations, findPostgresLedger, groupPostgresTargets, migratePostgres, misplacedLedgerError, reconcilePostgresHistory, toDrizzlePostgresMigrationClient, toPgliteMigrationClient, toPostgresMigrationClient } from "../runtime/migrate-on-start.ts"
-import { runsOnPglite } from "../runtime/postgres-env.ts"
+import { readPostgresEnvKey, runsOnPglite } from "../runtime/postgres-env.ts"
 import { invariantError } from "@vite-hub/internal/invariant"
 
 import { applyD1Migrations, createD1Query, listD1Migrations, readD1Ledger } from "./d1-migrations.ts"
@@ -54,7 +54,7 @@ export interface AdoptedMigration {
   name: string
 }
 
-export type MigrationPlanErrorCode = "DATABASE_MIGRATION_CHECK_FAILED" | "DATABASE_MIGRATION_LEDGER_MISPLACED" | "DATABASE_MIGRATION_SCHEMA_CONFLICT" | "DATABASE_MIGRATION_SCHEMA_DENIED" | "DATABASE_MIGRATION_SCHEMA_MISSING"
+export type MigrationPlanErrorCode = "DATABASE_MIGRATION_CHECK_FAILED" | "DATABASE_MIGRATION_LEDGER_MISPLACED" | "DATABASE_MIGRATION_SCHEMA_CONFLICT" | "DATABASE_MIGRATION_SCHEMA_DENIED" | "DATABASE_MIGRATION_SCHEMA_MISSING" | "DATABASE_MISSING_CONNECTION"
 
 type CheckFailure = (problem: string, cause?: unknown) => Error
 
@@ -79,8 +79,8 @@ interface PostgresLedgerScope {
   schema?: string
 }
 
-function resolveTarget(database: ResolvedDrizzleDatabaseConfig, { env, projectRoot }: MigrationPlanOptions): MigrationTarget | undefined {
-  if (database.dialect === "postgresql") return resolvePostgresTarget(database, { env, projectRoot })
+function resolveSqliteTarget(database: ResolvedDrizzleDatabaseConfig, { env, projectRoot }: MigrationPlanOptions): Exclude<MigrationTarget, { kind: "postgres" | "pglite" }> | undefined {
+  if (database.dialect === "postgresql") return
   if (database.cloudflare?.http && database.cloudflare.databaseId !== undefined) {
     const http = database.cloudflare.http
     return {
@@ -101,10 +101,17 @@ function resolveTarget(database: ResolvedDrizzleDatabaseConfig, { env, projectRo
   return { kind: "local", path: resolve(projectRoot, resolveLocalSqlitePath(url)) }
 }
 
-function resolvePostgresTarget(database: ResolvedDrizzleDatabaseConfig, { env, projectRoot }: MigrationPlanOptions): Extract<MigrationTarget, { kind: "postgres" | "pglite" }> {
+/**
+ * Resolves where the CLI reaches a Postgres Database: the PGlite folder, `connection.url`, or the PG* variables. Throws
+ * `DATABASE_MISSING_CONNECTION` when the Definition sets a server `driver` and has none of them.
+ */
+export function resolvePostgresTarget(database: ResolvedDrizzleDatabaseConfig, { env, projectRoot }: Pick<MigrationPlanOptions, "env" | "projectRoot">): Extract<MigrationTarget, { kind: "postgres" | "pglite" }> {
   if (database.dialect !== "postgresql") throw invariantError("Expected a Postgres database for migration.")
   const url = resolveConfigValue(database.connection?.url, env)?.trim() || undefined
   if (runsOnPglite(database.driver, url, env)) return { kind: "pglite", path: resolve(projectRoot, localPgliteDir(database.name)) }
+  if (!url && !readPostgresEnvKey(env)) {
+    throw databaseErrorDiagnostics.DATABASE_MISSING_CONNECTION({ database: database.name, needs: `\`connection.url\` or PG* environment variables such as \`PGHOST\`, because \`driver: "${database.driver}"\` turns the PGlite fallback off` })
+  }
   return { kind: "postgres", url }
 }
 
@@ -236,7 +243,8 @@ function readPostgresServerOptions(env: NodeJS.ProcessEnv) {
 
 /** Opens a postgres.js client for the CLI with `connection.url` or the PG* variables, like the generated Kit config. */
 export function connectPostgres(target: { url?: string }, projectRoot: string, env: NodeJS.ProcessEnv): postgres.Sql {
-  const connect = requireProjectDriver("postgres", projectRoot) as typeof postgres
+  const commonJsOrEsmNamespace = requireProjectDriver("postgres", projectRoot) as typeof postgres | { default: typeof postgres }
+  const connect = typeof commonJsOrEsmNamespace === "function" ? commonJsOrEsmNamespace : commonJsOrEsmNamespace.default
   const options = { ...readPostgresServerOptions(env), connect_timeout: 10, max: 1, onnotice: () => {} }
   return target.url ? connect(target.url, options) : connect(options)
 }
@@ -282,6 +290,7 @@ export type MigrationPlanResult = Result<MigrationPlan, MigrationPlanErrorCode>
 
 function migrationCheckError(database: ResolvedDrizzleDatabaseConfig, error: unknown): MigrationPlanResult {
   if (databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED.is(error)
+    || databaseErrorDiagnostics.DATABASE_MISSING_CONNECTION.is(error)
     || databaseErrorDiagnostics.DATABASE_MIGRATION_LEDGER_MISPLACED.is(error)
     || databaseErrorDiagnostics.DATABASE_MIGRATION_SCHEMA_CONFLICT.is(error)
     || databaseErrorDiagnostics.DATABASE_MIGRATION_SCHEMA_DENIED.is(error)
@@ -326,7 +335,8 @@ export async function readPostgresMigrationPlans(databases: ResolvedDrizzleDatab
           PGlite = requireProjectPglite(options.projectRoot)
         }
         catch (error) {
-          throw databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ cause: error, database: database.name, problem: "It runs on PGlite, because the Definition sets `driver: \"pglite\"` or has no `connection.url` and no PG* variables, but the project cannot load `@electric-sql/pglite`. Set `connection.url` to migrate a Postgres server, or install PGlite with `pnpm add -D @electric-sql/pglite`." })
+          const serverFix = database.driver === "pglite" ? 'Remove `driver: "pglite"` and set `connection.url`' : "Set `connection.url`"
+          throw databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ cause: error, database: database.name, problem: `It runs on PGlite, but the project cannot load \`@electric-sql/pglite\`. ${serverFix} to migrate a Postgres server, or install PGlite with \`pnpm add -D @electric-sql/pglite\`.` })
         }
         if (!existsSync(target.path)) {
           planEmpty()
@@ -388,17 +398,17 @@ export async function readMigrationPlan(
   database: ResolvedDrizzleDatabaseConfig,
   options: MigrationPlanOptions,
 ): Promise<MigrationPlanResult> {
-  const target = resolveTarget(database, options)
-  if (!target) {
-    const url = resolveConfigValue(database.connection?.url, options.env)?.trim()
-    const problem = url
-      ? "It uses an in-memory SQLite URL, which a separate migration process cannot inspect. Use a file-backed SQLite URL."
-      : "It has no `connection.url`."
-    return [databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: database.name, problem }), undefined]
-  }
   const fail: CheckFailure = (problem, cause) => databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ cause, database: database.name, problem })
   try {
-    if (target.kind === "postgres" || target.kind === "pglite") return (await readPostgresMigrationPlans([database], options)).get(database.name)!
+    if (database.dialect === "postgresql") return (await readPostgresMigrationPlans([database], options)).get(database.name)!
+    const target = resolveSqliteTarget(database, options)
+    if (!target) {
+      const url = resolveConfigValue(database.connection?.url, options.env)?.trim()
+      const problem = url
+        ? "It uses an in-memory SQLite URL, which a separate migration process cannot inspect. Use a file-backed SQLite URL."
+        : "It has no `connection.url`."
+      return [databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: database.name, problem }), undefined]
+    }
     const entries = readMigrations(database.migrationsDir, database.name, { flat: target.kind === "d1-http" })
     if (target.kind === "d1-http") {
       const ledger = await readD1Ledger(createD1Query(target, fail, options.fetch), database, entries)
@@ -431,7 +441,7 @@ export async function adoptSqliteMigrations(
   options: MigrationPlanOptions,
   onAdopted: (migration: AdoptedMigration) => void,
 ): Promise<unknown> {
-  const target = resolveTarget(database, options)
+  const target = resolveSqliteTarget(database, options)
   if (target?.kind !== "local" && target?.kind !== "libsql") return
   if (target.kind === "local" && !existsSync(target.path)) return
   try {
@@ -466,7 +476,7 @@ export async function migrateSplitSqlite(
   check: () => Promise<boolean>,
   onApplied: (name: string) => void,
 ): Promise<number | undefined> {
-  const target = resolveTarget(database, options)
+  const target = resolveSqliteTarget(database, options)
   if (target?.kind !== "local" && target?.kind !== "libsql") return
   const scripts = readMigrations(database.migrationsDir, database.name).map(entry => {
     const sql = readFileSync(migrationSqlFile(database.migrationsDir, entry.tag), "utf8")
@@ -505,7 +515,7 @@ export async function migrateD1Http(
   onApplied: (name: string) => void,
   onAdopted: (migration: AdoptedMigration) => void,
 ): Promise<unknown> {
-  const target = resolveTarget(database, options)
+  const target = resolveSqliteTarget(database, options)
   if (target?.kind !== "d1-http") return `The database "${database.name}" does not use D1 HTTP.`
   try {
     const query = createD1Query(target, problem => databaseErrorDiagnostics.DATABASE_D1_MIGRATION_FAILED({ database: database.name, problem }), options.fetch)

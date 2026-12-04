@@ -17,7 +17,6 @@ import type { ConsoleSectionContent } from "./runtime/definitions.ts"
 import type { ConsoleSectionId } from "./runtime/sections.ts"
 
 export type ConsoleAgentEntry = { handler: string; name: string }
-/** A Schedule whose source does not rule out a manual run. */
 type ConsoleScheduleEntry = { handler: string; name: string }
 
 export interface ConsoleBuildCatalog {
@@ -96,7 +95,6 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
     const contributed = consoleContributedSections.get(section)
     if (contributed && !contributed.documents) content[section] = await contributed.read(options)
   }
-  // The Schedule Definitions that run, or none when the project does not enable Schedule.
   const scheduleVite = sections.includes("schedules") ? requireOptionalOwner(ownerModules.scheduleVite, "schedule") : undefined
   const schedules = scheduleVite
     ? scheduleVite.discoverScheduleDefinitions({
@@ -124,13 +122,10 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
   for (const section of entries) content[section] = await consoleContributedSections.get(section)!.read(options)
   const commentsVite = ownerModules.commentsVite
   const sectionOverrides: NonNullable<ConsoleBuildCatalog["sectionOverrides"]> = {}
-  // `server/comments.ts`, or `vitehub({ comments })`, runs the comment operations, so the Console section lists threads
-  // through them.
   if (commentsVite && (sections.includes("comments") || commentsVite.findCommentsEntry({ projectRoot, serverDirs }))) {
     content.comments = await readViteHubConsoleSection(commentsVite.commentsOperationsConsoleSection, undefined)
     sectionOverrides.comments = describeViteHubConsoleSection(commentsVite.commentsOperationsConsoleSection)
   }
-  // The Workspaces section browses the files of each Workspace through `workspaces.files`, not only its Definition.
   const workspaceVite = ownerModules.workspaceVite
   if (workspaceVite && sections.includes("workspaces")) {
     const workspaces = describeViteHubConsoleSection(workspaceVite.workspaceConsoleSection)
@@ -139,31 +134,24 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
       view: { kind: "workspace-browser", notice: "Files, refs, and revisions come from the Workspace Store when you open them. Without retained history, the browser shows the mounted files." },
     }
   }
-  // `connections` runs the Connections operations, so the Console section lists and connects them through them.
   const connectionsVite = ownerModules.connectionsVite
   if (connectionsVite && sections.includes("connections")) {
     content.connections = await readViteHubConsoleSection(connectionsVite.connectionsConsoleSection, undefined)
     sectionOverrides.connections = describeViteHubConsoleSection(connectionsVite.connectionsConsoleSection)
   }
-  // `server/forms/` runs the forms operations, so the Console section lists submissions through them.
   const formsVite = ownerModules.formsVite
   if (formsVite?.usesForms({ projectRoot, ...(serverDirs ? { serverDirs } : {}) })) {
     content.forms = await readViteHubConsoleSection(formsVite.formsConsoleSection, undefined)
     sectionOverrides.forms = describeViteHubConsoleSection(formsVite.formsConsoleSection)
-    // No section registers Forms, so the folder turns it on here.
     if (!entries.includes("forms")) entries.push("forms")
   }
-  // `server/webhooks/` and member endpoints run the webhooks operations, so the Console section lists webhooks, member
-  // endpoints, and deliveries through them. A plugin such as Comments with `send: true` turns on member endpoints.
   const webhooksVite = ownerModules.webhooksVite
   const webhooksContext = { projectRoot, ...(serverDirs ? { serverDirs } : {}) }
   if (webhooksVite && (webhooksVite.usesWebhooks(webhooksContext) || (await webhooksVite.collectWebhooksUses(options.plugins, { ...webhooksContext, root: projectRoot })).length > 0)) {
     content.webhooks = await readViteHubConsoleSection(webhooksVite.webhooksConsoleSection, undefined)
     sectionOverrides.webhooks = describeViteHubConsoleSection(webhooksVite.webhooksConsoleSection)
-    // No section registers Webhooks, so the folder turns it on here.
     if (!entries.includes("webhooks")) entries.push("webhooks")
   }
-  // `server/skills.ts` runs the served skill operations, so the Console section lists the skills with a switch each.
   if (findServedSkillsEntry({ projectRoot, ...(serverDirs ? { serverDirs } : {}) })) {
     content["served-skills"] = await readViteHubConsoleSection(servedSkillsConsoleSection, undefined)
     sectionOverrides["served-skills"] = describeViteHubConsoleSection(servedSkillsConsoleSection)

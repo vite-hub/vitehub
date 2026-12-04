@@ -32,7 +32,6 @@ export const cronPresets: Record<string, string> = {
   everyFifteenMinutes: "*/15 * * * *",
   everyThirtyMinutes: "*/30 * * * *",
   hourly: "0 * * * *",
-  // nuxt-cron 1.8.0 uses even hours for this name; preserve its runtime behavior.
   everyOddHour: "0 */2 * * *",
   everyTwoHours: "0 */2 * * *",
   everyThreeHours: "0 */3 * * *",
@@ -50,7 +49,6 @@ interface ModuleOptions {
   runOnInit?: boolean
 }
 
-/** The cron string of `defineCronHandler()`'s first argument: a preset name or a function that returns a literal. */
 function cronOf(node: Node): string | undefined {
   const literal = literalValue(node)
   if (typeof literal === "string") return cronPresets[literal]
@@ -72,7 +70,6 @@ interface JobResult {
   migrated: boolean
 }
 
-/** Moves one `server/<jobsDir>/<file>` to `server/schedules/<name>.ts` as a Schedule Definition. */
 function migrateJob(file: string, target: string, code: string, defaults: ModuleOptions, processDriver: boolean): JobResult {
   const follow = (node: Node | undefined, message: string): FollowUp => ({ file, line: node ? line(node) : undefined, message })
   let program: File
@@ -121,7 +118,6 @@ function migrateJob(file: string, target: string, code: string, defaults: Module
     return { edits: [], followUps: [follow(handlerCall, "The timeZone is not a string literal, so this job stayed with nuxt-cron. Set its timeZone in defineSchedule() by hand.")], migrated: false }
   }
   let timeZone = typeof zone === "string" ? zone : undefined
-  // The cron package read zones such as "UTC+0" through Luxon. They mean UTC.
   if (timeZone && /^(?:utc|gmt|etc\/utc|z)(?:[+-]0{1,2}(?::?00)?)?$/i.test(timeZone)) timeZone = undefined
   if (timeZone && !processDriver) {
     followUps.push(follow(handlerCall, `This job ran in ${timeZone}. Hosts other than Node run Schedules in UTC, so the codemod dropped timeZone and the cron now runs in UTC. Convert the cron to UTC.`))
@@ -131,7 +127,6 @@ function migrateJob(file: string, target: string, code: string, defaults: Module
 
   const output = new MagicString(code)
   const style = detectStyle(code, program)
-  // Re-indent the callback from the column of its first line to the new property.
   const callbackIndent = indentAt(code, start(callback))
   const callbackCode = code.slice(start(callback), end(callback)).split("\n").map((text, index) => index && text.startsWith(callbackIndent) ? text.slice(callbackIndent.length) : text).join("\n")
   const fields = [`cron: ${quoteString(cron, style)}`]
@@ -233,7 +228,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
 
   const editor = new ConfigEditor(config)
   const removedRootProperties = new Set<Node>()
-  // The module stays while jobs are left in its folder.
   const rootEntries = useViteHubModule(editor, config, kept ? undefined : moduleName)
   if (optionsProperty && !kept) {
     editor.removeItem(optionsProperty)
@@ -241,7 +235,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
   }
   const style = editor.style
   const scheduleValue = processDriver ? `{ runtime: { driver: ${quoteString("process", style)} } }` : "true"
-  // The Process Runtime records Schedule Runs in the default KV store, so it needs KV.
   const addKv = processDriver && !kv
   const { host: added, hostNote } = addViteHubOptions(editor, config, {
     options: [

@@ -1,3 +1,4 @@
+import { isRuntimeRecord } from "./runtime-type.ts"
 import type {
   AgentAdapterMetadataContext,
   AgentGatewayModel,
@@ -8,10 +9,6 @@ import type { LanguageModel } from "ai"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { emulatedLanguageModel, emulatedModelApi, emulatedModelObject, missingKeyEmulatorUrl, resolveModelEmulation } from "./agent-emulation.ts"
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
-
 function isLanguageModel(value: Record<string, unknown>): boolean {
   return typeof value.doGenerate === "function"
     && typeof value.doStream === "function"
@@ -21,7 +18,7 @@ function isLanguageModel(value: Record<string, unknown>): boolean {
 
 export function gatewayModelDescriptor(model: AgentModelInput): AgentGatewayModel | undefined {
   if (typeof model === "string") return { id: model }
-  if (!isRecord(model)) return
+  if (!isRuntimeRecord(model)) return
   const record = model as Record<string, unknown>
   if (isLanguageModel(record)) return
   if (typeof record.id !== "string") return
@@ -71,7 +68,6 @@ export async function materializeAgentModel<TRuntimeConfig extends AgentRuntimeC
     return id ? await emulatedLanguageModel(id, emulatedModelApi(id), context) : await emulatedModelObject(model, context)
   }
   if (!descriptor || !id) return model as LanguageModel
-  // `ai` re-exports the gateway it depends on. A separate @ai-sdk/gateway import can resolve a second copy.
   const { createGateway } = await import("ai")
   const apiKey = gatewayApiKey(descriptor.apiKey, context)
   const fallbackUrl = !apiKey && missingKeyEmulatorUrl(context)

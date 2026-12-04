@@ -1,6 +1,5 @@
 import { defineDiagnostics } from "nostics"
 
-// The one code for a state that only a ViteHub bug can reach. Its own catalog keeps browser bundles small.
 const invariantDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/development/diagnostics",
   codes: {

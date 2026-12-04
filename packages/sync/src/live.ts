@@ -2,10 +2,6 @@ import { jsonReplacer } from "./canonical.ts"
 
 import type { SyncLiveEvent } from "./protocol.ts"
 
-/**
- * The listeners of open live streams in this process, by Database and synced table. The key is the `db` of the
- * `SyncServices`, the Database or the function that returns it, because it stays the same for every request.
- */
 const listeners = new WeakMap<object, Map<string, Set<() => void>>>()
 
 /** Wakes the live streams of a table on this Database in this process, after a write committed. */
@@ -74,16 +70,12 @@ export function liveResponse(stream: LiveStream): Response {
           controller.enqueue(encoder.encode(text))
         }
         catch {
-          // The client went away. The loop ends at its next step.
           finish()
         }
       }
       const unlisten = stream.tables.map(table => listen(stream.key, table, wake))
-      // Node sends the status and the headers with the first chunk of the body. Without this comment, a stream with
-      // nothing to send has no answer until the first ping, and the client waits 15 seconds to know that it is live.
       send(": open\n\n")
       const ping = setInterval(() => send(": ping\n\n"), pingInterval)
-      // A timer of its own ends the stream on time, also while a check is slow or a backlog has many pages.
       const deadline = setTimeout(finish, stream.seconds * 1000)
       function finish() {
         if (closed) return
@@ -129,7 +121,6 @@ export function liveResponse(stream: LiveStream): Response {
           }
         }
         catch (error) {
-          // The client opens a new stream after a pause, so a failed check ends this one.
           console.error(`[vitehub] The live Sync stream of the tables ${stream.tables.map(table => `"${table}"`).join(", ")} failed.`, error)
         }
         finish()

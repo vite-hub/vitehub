@@ -3,7 +3,6 @@ import { expect, it } from "vitest"
 import { commentsMigrationSql } from "../src/database.ts"
 import { commentsErrorDiagnostics } from "../src/operations-core/errors.ts"
 
-/** The codes that replaced plain errors in the migration helpers and the GitHub login. */
 const codes = [
   "COMMENTS_GITHUB_REQUEST_FAILED",
   "COMMENTS_MIGRATION_DATABASE_UNSUPPORTED",
@@ -12,7 +11,6 @@ const codes = [
 ] as const
 
 it.each(codes)("gives %s a fix and its own docs page", (code) => {
-  // Each code takes its own params. One object that has all of them fits every code.
   const create = commentsErrorDiagnostics[code] as (params: { dialect: "sqlite", minimum: number, path: string, status: number }) => Error & { docs?: string, fix?: string }
   const error = create({ dialect: "sqlite", minimum: 32, path: "/user", status: 401 })
   expect(error.fix).toMatch(/\S/)

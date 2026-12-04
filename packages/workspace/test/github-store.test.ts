@@ -113,7 +113,6 @@ beforeEach(() => {
     if (url.pathname === "/repos/onmax/repo/git/refs/heads/main" && (init.method || "GET").toUpperCase() === "PATCH" && mainRefUpdateStatus) {
       return new Response(mainRefUpdateMessage || "branch moved", { status: mainRefUpdateStatus, statusText: mainRefUpdateStatus === 422 ? "Unprocessable Entity" : "Conflict" })
     }
-    // The fake records the request before its first await, so the index belongs to this call when requests run in parallel.
     const index = fake.requests.length
     const pending = fake.fetch(input, init)
     const request = fake.requests[index]
@@ -570,7 +569,6 @@ describe("GitHub workspace store", () => {
       content: textBytes('{"ok":true}\n'),
       path: "data/existing.json",
     });
-    // The Contents API truncates large files, so file reads go by blob sha.
     expect(requests.find(request => request.path === `/repos/onmax/repo/git/blobs/${textSha('{"ok":true}\n')}`))
       .toMatchObject({ headers: expect.any(Headers), method: "GET" });
     await expect(store.list("", { recursive: true })).resolves.toEqual([
@@ -640,8 +638,6 @@ describe("GitHub workspace store", () => {
     });
   });
 
-  // Source materialization clears its recovery record with setMeta(key, undefined). The Store committed that as an empty
-  // file, and the next getMeta() of the key failed with "Unexpected end of JSON input".
   it("removes metadata set to undefined and reads an empty metadata file as absent", async () => {
     seedRemote(".vitehub/workspaces/docs/.vitehub/meta/legacy.json", "");
     const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
@@ -969,7 +965,6 @@ describe("GitHub workspace store", () => {
   });
 
   it("preserves binary sizes for cross-realm writes", async () => {
-    // SAFETY: The isolated expression constructs a Uint8Array in a separate VM realm.
     const content = runInNewContext("new Uint8Array([0, 1, 2, 255])") as Uint8Array;
     const bytes = new Uint8Array(content);
     const sha = gitBlobSha(bytes);
@@ -1325,7 +1320,6 @@ describe("GitHub workspace store", () => {
       root: ".vitehub/workspaces/<workspace>",
       token: "token",
     };
-    // Two isolates, each with its own cached Store for one Workspace Definition.
     const first = createGitHubWorkspaceStore(options, "docs");
     const second = createGitHubWorkspaceStore(options, "docs");
     await first.list();
@@ -1356,7 +1350,6 @@ describe("GitHub workspace store", () => {
       store: { driver: "github", repo: "onmax/repo", root: ".vitehub/workspaces/<workspace>", token: "token" },
     };
 
-    // The first request writes, then fails before its snapshot.
     await expect(runWorkspaceRequest(async () => {
       await createWorkspace(definition).writeFile("draft.md", "half done\n");
       throw new Error("The form is not valid.");
@@ -1383,7 +1376,6 @@ describe("GitHub workspace store", () => {
       store: { driver: "github", repo: "onmax/repo", root: ".vitehub/workspaces/<workspace>", token: "token" },
     };
 
-    // Schedule and Queue run each handler this way. This run mirrors a record, then fails before its snapshot.
     await expect(runInRunScopes(async () => {
       await createWorkspace(definition).writeFile("mirror/record.md", "half synced\n");
       throw new Error("Airtable answered 429.");
@@ -1496,9 +1488,7 @@ describe("GitHub workspace store", () => {
       name: "docs",
       store: { driver: "github", repo: "onmax/repo", root: ".vitehub/workspaces/<workspace>", token: "token" },
     };
-    // A module-level Workspace serves every request.
     const workspace = createWorkspace(definition);
-    // Source materialization and sync write to the Store without the Workspace methods.
     const store = getCachedWorkspaceStore(definition, () => { throw new Error("The Workspace created the Store.") });
 
     await expect(runWorkspaceRequest(async () => {
@@ -1528,7 +1518,6 @@ describe("GitHub workspace store", () => {
     };
     let release!: () => void;
     const written = new Promise<void>(resolve => { release = resolve; });
-    // Two requests that overlap share the Store, so the failed one cannot drop writes that the other one still needs.
     const other = runWorkspaceRequest(async () => {
       await createWorkspace(definition).writeFile("other.md", "other\n");
       release();
@@ -1617,7 +1606,6 @@ describe("GitHub workspace store", () => {
     mainRefUpdateStatus = 409;
     mainRefUpdateMessage = undefined;
 
-    // The branch moves once while the commit is sent; the Store replays its change on the new head.
     expect((await store.snapshot({ name: "raced conflict" })).id).toBe(fake.head("main"));
     expect(fake.commits.get(fake.head("main")!)?.parents).toEqual([fakeSha("remote-move")]);
     expect(fake.tree("main")).toEqual([
@@ -1697,7 +1685,6 @@ describe("GitHub workspace store", () => {
     await expect(store.readFile("draft.md")).resolves.toMatchObject({
       content: textBytes("unrelated draft\n"),
     });
-    // A changed tree is a new commit.
     refSha = fakeSha("remote-sha-2");
     remoteTree = remoteTree.filter(
       (entry) => entry.path !== ".vitehub/workspaces/docs/draft.md",
@@ -1810,7 +1797,6 @@ describe("GitHub workspace store", () => {
   it("requires repository and token configuration", async () => {
     const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
 
-    // The Store is created without them, and the first request fails with a coded error.
     const withoutToken = createGitHubWorkspaceStore({ driver: "github", repo: "onmax/repo", token: "" }, "docs");
     await expect(withoutToken.list()).rejects.toMatchObject({ code: "WORKSPACE_R0072", message: expect.stringContaining("requires a token") });
     const withoutRepository = createGitHubWorkspaceStore({ driver: "github", token: "token" }, "docs");

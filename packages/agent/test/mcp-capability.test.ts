@@ -20,7 +20,6 @@ type MockMcpClient = MCPClient & {
 }
 
 function createClient(tools: Record<string, unknown>): MockMcpClient {
-  // SAFETY: This deliberately partial external SDK fixture implements every member exercised by the MCP Capability.
   return {
     close: vi.fn(async () => undefined),
     serverInfo: { name: "test", version: "1.0.0" },
@@ -65,7 +64,6 @@ describe("mcp capability", () => {
       new Error("Invalid network configuration"),
       Object.assign(new Error("MCP client initialization was aborted", { cause: new TypeError("fetch failed") }), { name: "MCPClientError" }),
       Object.assign(new Error("Request timed out after 5ms"), { name: "MCPClientError", code: -32602 }),
-      // Configuration errors are the app's to fix, so they still stop the run.
       Object.assign(new Error("Access denied"), { code: "CONNECTIONS_DENIED" }),
       Object.assign(new Error("Unknown connection"), { code: "AGENT_R0082" }),
     ])("preserves hard rejection %#", async (error) => {
@@ -847,7 +845,6 @@ describe("mcp capability", () => {
         "> ⚠️ analytics, search tools were temporarily unavailable. I answered with the remaining context.",
       ])
       const inspection = getAgentTelemetryConfiguration(context)?.value.capabilities?.find(item => item.id === "mcp")?.inspection
-      // SAFETY: mcp() publishes its inspection state as a list of server records.
       const servers = (inspection?.state as { servers: Array<{ name: string, status: string }> } | undefined)?.servers ?? []
       expect(Object.fromEntries(servers.map(server => [server.name, server.status]))).toEqual({
         oauth: "Needs reconnecting",
@@ -981,7 +978,6 @@ describe("mcp capability", () => {
     await expect(resolveAgentCapabilities({
       capabilities: [mcp({
         servers: {
-          // SAFETY: This deliberately bypasses the public type to prove runtime validation.
           broken: (() => ({ url: "https://example.com/mcp" })) as never,
           optional: null,
         },
@@ -996,7 +992,6 @@ describe("mcp capability", () => {
     await expect(resolveAgentCapabilities({
       capabilities: [mcp({
         servers: {
-          // SAFETY: This deliberately bypasses the public type to prove runtime validation.
           broken: (() => ({ connection: "executor", transport: null })) as never,
         },
       })],

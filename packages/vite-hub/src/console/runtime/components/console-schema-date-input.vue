@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { CalendarDate, parseDate, Time } from "@internationalized/date";
+import { Button } from "@ui-sdk/vue/button";
 import { computed, ref } from "vue";
 
-/** The control of a schema form date field: a date, or a UTC date and time with `kind: "date-time"`. */
+import Icon from "./console-icon.vue";
+
 const props = defineProps<{
   disabled?: boolean;
   id: string;
@@ -13,10 +15,8 @@ const props = defineProps<{
 
 const model = defineModel<unknown>();
 
-// Date and time segments size to their digits instead of fixed cells, so `9/1/2026 00:00` reads as one value.
 const segment = "px-0.5 tabular-nums data-[segment=day]:w-auto data-[segment=month]:w-auto data-[segment=year]:w-auto data-[segment=hour]:w-auto data-[segment=minute]:w-auto data-[segment=literal]:px-0";
 
-// Dates are stored as ISO strings. A date field keeps `YYYY-MM-DD`; a date-time field edits the UTC date and time.
 function stored(): string {
   return String(model.value) === model.value ? model.value : "";
 }
@@ -66,7 +66,7 @@ const calendarOpen = ref(false);
     >
       <template #trailing>
         <UPopover v-model:open="calendarOpen" :content="{ align: 'start' }">
-          <UButton variant="ghost" size="xs" icon="i-lucide-calendar" :aria-label="`Pick ${label.toLowerCase()} from a calendar`" :disabled="disabled" />
+          <Button :aria-label="`Pick ${label.toLowerCase()} from a calendar`" data-variant="ghost" data-size="xs" data-square :disabled="disabled"><Icon name="i-lucide-calendar" data-slot="leadingIcon" /></Button>
           <template #content>
             <UCalendar v-model="date" class="p-2 tabular-nums" @update:model-value="calendarOpen = false" />
           </template>

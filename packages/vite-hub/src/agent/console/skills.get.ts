@@ -13,7 +13,6 @@ function skillFiles(agent: string) {
 /** The bundled Skill files of an Agent, or one bundled text file, for the `skills.inspect` operation. */
 export async function inspectConsoleSkills(input: { agent?: string, path?: string }): Promise<ConsoleSkills | ConsoleSkillFile> {
   const agents = getConsoleAgents()
-  // Without a chosen Agent, open the first one that bundles Skills.
   const agent = input.agent ?? agents.find(name => skillFiles(name).length) ?? agents[0]
   const path = input.path
   if (agent === undefined && path === undefined) return { agents: [...agents], files: [] }

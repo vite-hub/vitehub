@@ -1,11 +1,9 @@
-import { mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, utimes } from "node:fs/promises";
 import { resolve } from "node:path";
-import { runInNewContext } from "node:vm";
 import { mergeConfig, resolveConfig } from "vite";
 import type { ConfigEnv, InlineConfig } from "vite";
 import { describe, expect, it, vi } from "vitest";
 import evlog from "evlog/nitro/v3";
-import { runCodemod } from "@vite-hub/codemods";
 import { VITEHUB_PROJECT_ROOT } from "@vite-hub/internal/build/vite";
 import { vitehub } from "../src/index.ts";
 import { logsVitePlugin } from "../src/logs-vite.ts";
@@ -30,41 +28,14 @@ async function configure(
   const hook = logsVitePlugin(input).config;
   if (typeof hook !== "function") throw new Error("Expected config hook");
   const config = { root, nitro, [VITEHUB_PROJECT_ROOT]: root };
-  // SAFETY: This hook does not read the Vite hook context. Reflect.apply avoids a fictitious host implementation.
   const result = await Reflect.apply(hook, undefined, [
     config,
     { command, mode: command === "build" ? "production" : "development" } satisfies ConfigEnv,
   ]);
-  // SAFETY: The hook installs these Nitro keys; Vite merges any returned config into the mutated input.
   return mergeConfig(config, result ?? {}) as LogsConfig;
 }
 
 describe("Logs host integration", () => {
-  it.each([
-    ["false", true, false],
-    ["command === 'serve' ? true : false", true, false],
-    ["{ source: './logs.ts' }", false, true],
-  ])("preserves Evlog and Logs registration after migrating %s for builds", async (logs, evlogEnabled, logsEnabled) => {
-    const root = await mkdtemp(resolve(".logs-vite-test-"));
-    try {
-      const importLine = 'import { vitehub } from "vite-hub"\n';
-      await writeFile(resolve(root, "vite.config.ts"), `${importLine}export default ({ command }) => ({ plugins: vitehub({ host: 'node', observability: { logs: ${logs} } }) })`);
-      const { result } = await runCodemod("vitehub-options", { cwd: root, dryRun: true });
-      expect(result.followUps).toEqual([]);
-      const code = result.edits[0]?.after;
-      if (!code) throw new Error("Expected the Logs migration to edit vite.config.ts");
-      const evaluate = runInNewContext(`(${code.slice(importLine.length + "export default ".length)})`, { vitehub }) as (env: { command: string }) => { plugins: ReturnType<typeof vitehub> };
-      const names = evaluate({ command: "build" }).plugins.flatMap((plugin) =>
-        plugin && typeof plugin === "object" && "name" in plugin ? [plugin.name] : [],
-      );
-      expect(names.includes("vite-hub/observability")).toBe(evlogEnabled);
-      expect(names.includes("vite-hub/logs")).toBe(logsEnabled);
-    }
-    finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
   it("has one owner for request error logging", () => {
     type Options = NonNullable<Parameters<typeof vitehub>[0]>;
     const names = (options: Pick<Options, "logs" | "observability">) =>
@@ -106,7 +77,6 @@ describe("Logs host integration", () => {
   it("keeps the plugin file untouched when a CLI command loads the same config", async () => {
     const root = await mkdtemp(resolve(".logs-vite-test-"));
     try {
-      // The dev server writes the plugin first. A `vitehub` command then loads the same project while the server watches it.
       const config = await configure(root, {}, "serve");
       const plugin = config.nitro.plugins[0]!;
       const written = new Date("2020-01-01T00:00:00Z");
@@ -155,7 +125,6 @@ describe("Logs host integration", () => {
       const config = await resolveConfig(input, "serve");
       expect(Reflect.get(config, "nitro")).toMatchObject({
         modules: [expect.objectContaining({ name: "evlog" })],
-        // No service: only the Logs plugin, and no `useObservability()` plugin.
         plugins: [resolve(root, ".vitehub/nitro/logs/plugin.mjs")],
       });
       expect(evlog).toHaveBeenLastCalledWith({ redact: true });

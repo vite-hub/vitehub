@@ -7,13 +7,8 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const packageRoot = fileURLToPath(new URL("..", import.meta.url))
-// The version that `.github/scripts/preview-packages.mjs` writes for a commit.
 const version = "0.0.0-preview-4f9c2e1"
 
-/**
- * The pkg.pr.new workflow builds the packages, then gives them the version `0.0.0-preview-<sha>`. This copies the built
- * package next to its dependencies with that version, as an app installs it.
- */
 async function installPreview(): Promise<string> {
   const root = join(packageRoot, "node_modules/.vitehub-preview-version", randomUUID(), "vite-hub")
   await mkdir(root, { recursive: true })

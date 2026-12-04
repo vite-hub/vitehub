@@ -44,7 +44,6 @@ export const cachedMethods: readonly string[] = ["GET", "HEAD"]
 /** On one pattern, h3 merges the rules for every method first, then GET rules, then HEAD rules. */
 export const methodOrder: readonly string[] = ["", "GET", "HEAD"]
 
-/** h3 applies the GET rules of a pattern to HEAD requests too. */
 function appliesTo(entry: RouteRuleEntry, method: string): boolean {
   return !entry.method || entry.method === method || (method === "HEAD" && entry.method === "GET")
 }
@@ -62,8 +61,6 @@ function appliesTo(entry: RouteRuleEntry, method: string): boolean {
  */
 export async function createCachingRouteRuleFinder(routeRules: RouteRules, toPattern: (path: string) => string = path => path): Promise<(guarded: string, query?: CachingRouteRuleQuery) => CachingRouteRule | undefined> {
   const [{ normalizeRouteRules }, { compareRoutes, routesOverlap }] = await Promise.all([import("h3/rules"), import("rou3")])
-  // Modules can add rules after Nitro normalizes its options, for example `swr`. Nitro normalizes them again when it
-  // compiles them, so this reads the rules that Nitro serves.
   const entries: RouteRuleEntry[] = Object.entries(normalizeRouteRules(routeRules)).map(([key, rules]) => {
     const [, method = "", path = key] = /^([A-Z]+) (\/.*)$/.exec(key) ?? []
     return { key, method, pattern: toPattern(path), rules }
@@ -77,7 +74,6 @@ export async function createCachingRouteRuleFinder(routeRules: RouteRules, toPat
           if (off.rules[name] !== false) return false
           const relation = compareRoutes(off.pattern, entry.pattern)
           if (relation === "equal") return methodOrder.indexOf(off.method) > methodOrder.indexOf(entry.method)
-          // A narrower pattern merges later. It must then match every guarded path.
           return relation === "subset" && ["equal", "superset"].includes(compareRoutes(off.pattern, guarded))
         }
         for (const entry of applied) {

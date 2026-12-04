@@ -3,7 +3,6 @@ import { fileURLToPath } from "node:url"
 import { mediaRoute, publicUrl } from "./site.ts"
 
 export default defineNuxtConfig({
-  // This app always runs on Workers. Use its model-backed assistant during Node prerendering too.
   alias: { "@vite-hub/docs/assistant": fileURLToPath(new URL("../dist/assistant-worker.js", import.meta.url)) },
   modules: [
     ["vite-hub/nuxt", {
@@ -12,15 +11,11 @@ export default defineNuxtConfig({
       publicUrl,
       auth: true,
       kv: false,
-      // The docs assistant: an Agent on the ChatGPT plan, and the Connection that holds the grant.
-      // This Worker has no default Database, so its Invocation journal stays in memory, including during prerender.
       agent: { invocations: "memory" },
       connections: {
         management: { actor: fileURLToPath(new URL("./server/connections-auth.ts", import.meta.url)) },
         database: "users",
       },
-      // Two R2 buckets. `default` holds the CMS history, which only the Worker reads. `media` is the media library of
-      // the Console, served at /media for the illustrations and covers on the pages.
       blob: {
         stores: {
           default: { driver: "cloudflare", binding: "BLOB", bucketName: "vitehub-docs-demo" },
@@ -33,12 +28,10 @@ export default defineNuxtConfig({
           headers: {
             "Cache-Control": "public, max-age=300, stale-while-revalidate=86400",
             "X-Content-Type-Options": "nosniff",
-            // Editors upload SVG files. Opened on their own, they run no script.
             "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
           },
         },
       },
-      // `authorize` is an absolute path: with an `app/` folder, ViteHub resolves a relative one from `app/`.
       console: {
         authorize: fileURLToPath(new URL("./server/console-authorize.ts", import.meta.url)),
       },
@@ -66,21 +59,11 @@ export default defineNuxtConfig({
     mcp: { name: "lumen", guide: "/docs/this-site/connect-your-agent" },
     assistant: true,
   },
-  // Static assets answer before the Worker on Cloudflare. The Console preview of a draft and the Markdown answer to
-  // `Accept: text/markdown` need the Worker, so it runs first for the pages and the page JSON. vitehub.dev gets the same
-  // rules from a local patch of nuxt-agent-discovery that installed apps do not get.
-  // Remove when nuxt-agent-discovery releases https://github.com/benjamincanac/nuxt-agent-discovery/pull/65.
   nitro: {
     cloudflare: { wrangler: { assets: { run_worker_first: ["/", "/about", "/docs", "/docs/*", "/api/_docs/*"] } } },
-    // The crawler follows the links of the prerendered pages. These routes read the CMS or the media library, which the
-    // build cannot reach.
     prerender: { ignore: ["/blog", "/changelog", mediaRoute, /^\/_vitehub(?:\/|$)/] },
   },
-  // The Worker renders the blog, the changelog, their feeds, the media library, and the Console at request time, so the
-  // build output has no file for them. Nuxt Link Checker and the docs link check both read this list.
   linkChecker: { excludeLinks: [/^\/(?:blog|changelog|_vitehub)(?:\/|$)/, new RegExp(`^${mediaRoute}/`)] },
-  // The blog and the changelog read the CMS when a page is requested, so the build does not prerender them. Each Worker
-  // keeps a copy for a minute; Console previews skip it.
   routeRules: {
     "/blog": { prerender: false, swr: 60 },
     "/blog/**": { prerender: false, swr: 60 },

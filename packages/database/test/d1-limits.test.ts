@@ -156,7 +156,6 @@ describe("the Vite databases module", () => {
   })
 
   async function databasesModule(config: Record<string, unknown>): Promise<string | undefined> {
-    // Inside the repository, so the Definition can import `@vite-hub/database` and Drizzle when it loads.
     await mkdir(join(import.meta.dirname, "../../../.vitest-tmp"), { recursive: true })
     const root = await mkdtemp(join(import.meta.dirname, "../../../.vitest-tmp/d1-limits-"))
     roots.push(root)
@@ -168,11 +167,8 @@ describe("the Vite databases module", () => {
       "",
     ].join("\n"))
     const plugin = hubDatabase({ driver: "cloudflare" })
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ root, ...config })
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const resolveId = (plugin.resolveId as { handler: (id: string) => string | undefined }).handler
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const load = (plugin.load as { handler: (id: string) => string | undefined }).handler
     return load(resolveId("#vitehub/database/databases")!)
   }

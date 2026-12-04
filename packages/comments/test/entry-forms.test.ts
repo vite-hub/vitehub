@@ -32,7 +32,6 @@ it.each([
   const contributions = plugin.vitehub.operations
   const operations = typeof contributions === "function" ? await contributions() : contributions
   expect(operations).toEqual([expect.objectContaining({ export: "commentsOperations" })])
-  // The overlay API, presence, the page tool, and MCP share the runtime that the operations use.
   const pluginSource = await readFile(join(root, ".vitehub/nitro/comments/plugin.mjs"), "utf8")
   expect(pluginSource).toContain("commentsDefinitionOf(definitionModule,")
   expect(await readFile(join(root, ".vitehub/nitro/comments/handler.mjs"), "utf8")).toContain("commentsDefinitionOf(definitionModule,")
@@ -68,7 +67,6 @@ it("generates the live handler after Realtime contributes its presence room", as
   await writeFile(join(root, "server/comments.ts"), `import { defineComments } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, "../src/index.ts")).href)}\nexport const comments = defineComments()`)
   const comments = hubComments()
   await resolveConfig({ configFile: false, root, logLevel: "silent", plugins: [
-    // Comments needs a Database.
     { name: "@vite-hub/database/vite" },
     {
       name: "realtime-contribution",

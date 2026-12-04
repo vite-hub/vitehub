@@ -16,7 +16,6 @@ import type { AgentInvocationD1Database, AgentInvocationD1Statement } from "@vit
 import type { DefaultAgentInvocationsD1 } from "@vite-hub/agent/internal/default-invocations"
 import type { AgentRetentionPolicy } from "@vite-hub/agent/server"
 
-/** Installs the default Agent journal in D1, as a Cloudflare production build does, and lets the Console read it. */
 function installD1Journal(projectRoot: string, d1: DefaultAgentInvocationsD1, retention?: AgentRetentionPolicy) {
   installAgentInvocations({ ...(retention ? { default: { retention } } : {}), journal: { d1, projectRoot } })
   return installConsoleInvocations(projectRoot)
@@ -44,7 +43,6 @@ describe("Default Agent D1 journal read by the Console", () => {
   it("journals Agents without their own journal into the Worker D1 binding and creates the table", { timeout: 30_000 }, async () => {
     const env = vi.fn(async () => ({ DB: database }))
     const agent = defineAgent({ driver: { run: () => "done" }, name: "labeller", runtime: false })
-    // The default journal does not depend on the Console. The Console reads it.
     installAgentInvocations({ journal: { d1: { binding: "DB", env }, projectRoot: "/console-d1-journal-test" } })
     installConsoleAgentDefinitions([{ definition: agent, fallbackName: "labeller" }], { projectRoot: "/console-d1-journal-test" })
     const invocations = agent.invocations
@@ -57,13 +55,11 @@ describe("Default Agent D1 journal read by the Console", () => {
     expectTypeOf<typeof schema.invocations.$inferInsert["summary"]>().toEqualTypeOf<NonNullable<typeof schema.invocations.$inferInsert["summary"]>>()
     expect(schema.invocations.search.notNull).toBe(true)
     expect(schema.invocations.summary.notNull).toBe(true)
-    // The database is usable before the first invocation write and initializes its schema.
     await expect(db.select().from(schema.invocations)).resolves.toEqual([])
     await expect(db.select().from(schema.invocations).get()).resolves.toBeUndefined()
 
     await expect(runAgentWithContext(agent, { memo: vi.fn(), run: { runId: "d1-default" }, runtime: "unknown", waitUntil: vi.fn() }, {})).resolves.toBe("done")
 
-    // Each journal write is bounded to one second and retried in the background, so wait for the terminal state.
     await vi.waitFor(async () => {
       await expect(invocations.getByRunId("d1-default", "labeller")).resolves.toMatchObject({ agentName: "labeller", status: "completed" })
     }, { timeout: 20_000 })

@@ -1,5 +1,3 @@
-// A command can leave its process group with `setsid` or a double fork, so killing the group
-// misses it. It still keeps the environment it started with, which Linux shows in /proc/<pid>/environ.
 import { readdir, readFile } from "node:fs/promises"
 import { setTimeout as delay } from "node:timers/promises"
 
@@ -26,7 +24,6 @@ export async function stopMarkedProcesses(name: string, value: string, options: 
 async function markedProcesses(marker: string): Promise<number[]> {
   const entries = await readdir("/proc")
   const pids = entries.filter(entry => /^\d+$/.test(entry)).map(Number).filter(pid => pid !== process.pid)
-  // Processes of other users answer EACCES and exited ones ENOENT or ESRCH. A zombie has an empty environment.
   const environments = await Promise.all(pids.map(pid => readFile(`/proc/${pid}/environ`, "latin1").catch(() => "")))
   return pids.filter((_, index) => `\0${environments[index]}`.includes(marker))
 }

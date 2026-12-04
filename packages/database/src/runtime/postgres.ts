@@ -10,9 +10,7 @@ import type { LocalPostgresDatabase, PostgresDatabaseDefaults, PostgresDriverCon
 
 export type { LocalPostgresDatabase, PostgresDatabaseDefaults, PostgresDrizzle } from "./postgres-database.ts"
 
-/** Opens a postgres.js client. `db.$client` is the postgres.js `sql` function. */
 const connectPostgresJs: PostgresDriverConnect = ({ max, relations, url }) => {
-  // Type discovery stays on, because array columns need the type metadata that postgres.js reads.
   const options = { onnotice: printPostgresWarning, ...max === undefined ? {} : { max } }
   const client = url ? postgres(url, options) : postgres(options)
   return { db: keepOwnClient(drizzle({ client: trackPostgresClient(client), relations }), client), end: () => client.end() }

@@ -1,13 +1,11 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, nextTick, ref } from "vue";
 
 import type { ConsoleMediaItem, ConsoleMediaRequest } from "../client/media";
 
-/**
- * The editor's own image picker, used when no media picker is provided. It inserts an image by Blob path or URL, since
- * uploading from the Console needs a media library. Pasted or dropped files are named so the person knows which path to
- * enter after uploading them elsewhere.
- */
+import Icon from "./console-icon.vue";
+
 const open = ref(false);
 const request = ref<ConsoleMediaRequest>();
 const src = ref("");
@@ -29,7 +27,6 @@ function insert(): void {
   finish([alt.value.trim() ? { alt: alt.value.trim(), src: value } : { src: value }]);
 }
 
-/** Asks for one image. Resolves to an empty list when the person cancels. */
 function pick(next: ConsoleMediaRequest): Promise<ConsoleMediaItem[]> {
   settle?.([]);
   request.value = next;
@@ -66,8 +63,8 @@ defineExpose({ pick });
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton variant="ghost" label="Cancel" @click="finish([])" />
-        <UButton type="submit" form="vitehub-media-dialog" label="Insert" :disabled="!src.trim()" />
+        <Button data-variant="ghost" data-size="sm" @click="finish([])"><span data-slot="label">Cancel</span></Button>
+        <Button form="vitehub-media-dialog" data-variant="solid" data-size="sm" type="submit" :disabled="!src.trim()"><span data-slot="label">Insert</span></Button>
       </div>
     </template>
   </UModal>

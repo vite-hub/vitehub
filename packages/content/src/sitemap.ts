@@ -207,7 +207,6 @@ export function normalizeSeoOptions(options: unknown): DefineContentSeoOptions |
   }
   const normalized = options as DefineContentSeoOptions
   if (llms === undefined || llms === false) return normalized
-  // The llms files link to the `.md` copies of each page.
   if (markdown === false) throw invalid("llms links to the .md copy of each page. Remove markdown: false, or set llms: false.")
   return { ...normalized, markdown: normalized.markdown ?? true }
 }
@@ -230,7 +229,6 @@ function isLlmsSection(value: unknown): boolean {
 export function siteOrigin(site: unknown, invalid: (message: string) => Error = () => contentErrorDiagnostics.CONTENT_SITE_INVALID({ site })): string {
   if (String(site) !== site || !/^https?:\/\//i.test(site)) throw invalid(`site must be an absolute http(s) URL such as https://example.com, received ${JSON.stringify(site)}.`)
   try {
-    // A site mounted below a path keeps it, such as `https://example.com/docs`, so every URL carries it.
     const url = new URL(site)
     return `${url.origin}${url.pathname.replace(/\/+$/, "")}`
   }
@@ -287,7 +285,6 @@ export async function contentRoutedPages(collections: readonly AnyContentCollect
       do {
         const page = await collection.list({ ref: "published", limit: 1_000, ...(cursor ? { cursor } : {}), ...(locale === undefined ? {} : { locale }) })
         for (const document of page.items) {
-          // A locale without a translation shows the source locale page, whose own URL is the one to index.
           if (document.fallback || String(document.url) !== document.url) continue
           const seo: unknown = collection.seo ? document.data[collection.seo] : undefined
           const noindex = seo !== null && Object(seo) === seo && Reflect.get(Object(seo), "noindex") === true
@@ -313,7 +310,6 @@ export async function contentRoutedPages(collections: readonly AnyContentCollect
   for (const source of sources) {
     for (const document of await source.list()) {
       const id = document.path.replace(/^\/+/, "")
-      // Comark keys a file as `<source>/<Source key>`.
       const fileKey = document.meta?.key
       const key = fileKey?.startsWith(`${source.name}/`) ? fileKey.slice(source.name.length + 1) : fileKey
       const url = contentDocumentUrl(source.url, { id, data: document.data, ...key === undefined ? {} : { key } })
@@ -393,10 +389,8 @@ function stringField(data: unknown, field: string | undefined): string | undefin
   return String(value) === value && value.trim() ? value : undefined
 }
 
-/** Root-relative links and images, such as `](/guide)`, become absolute outside fenced code. */
 async function absoluteLinks(markdown: string, site: string | undefined): Promise<string> {
   if (!site) return markdown
-  // Use the parser's source ranges so fences inside lists and blockquotes obey the same rules as the page.
   const codeLines = new Set<number>()
   await parseMarkdown<ComarkPlugin[]>(markdown, {
     autoClose: false,
@@ -422,10 +416,6 @@ async function absoluteLinks(markdown: string, site: string | undefined): Promis
 
 const trimRoute = (route: string) => route.replace(/\/+$/, "") || "/"
 
-/**
- * Find a public Markdown URL when `resolve()` misses a singleton or selects an ineligible collection. `singletons` reads
- * only singletons, which `resolve()` does not index, so a miss does not list every document.
- */
 async function routedMarkdown(collections: Iterable<AnyContentCollection>, page: string, singletons = false): Promise<{ collection: string, id: string, locale?: string } | null> {
   for (const collection of collections) {
     if (!collection.routable || collection.format !== "markdown" || (singletons && collection.kind !== "singleton")) continue

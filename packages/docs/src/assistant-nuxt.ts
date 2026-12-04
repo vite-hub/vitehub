@@ -5,7 +5,6 @@ import { viteHubModuleOptions } from "./module-options.ts"
 
 import type { ModuleOptionsNuxt } from "./module-options.ts"
 
-/** Only the host fields used here: Nuxt and @nuxt/kit can load different compatible schema versions. */
 interface DocsAssistantNuxt extends ModuleOptionsNuxt {
   hook: (name: "modules:done", callback: () => Promise<void>) => unknown
 }

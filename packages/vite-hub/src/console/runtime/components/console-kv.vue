@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { Status } from "@vite-hub/ui";
 import type { LocationQueryValue } from "vue-router";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -16,6 +17,7 @@ import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
 import ConsoleConfirm from "./console-confirm.vue";
+import Icon from "./console-icon.vue";
 
 interface KVListResponse {
   cursor?: string;
@@ -29,7 +31,6 @@ interface KVListResponse {
 interface KVValueResponse {
   editable?: boolean;
   found: boolean;
-  /** `unknown`: the key may expire, and the store cannot say when. */
   expiry?: "unknown";
   format?: "json" | "text";
   key: string;
@@ -61,11 +62,9 @@ const listError = ref<unknown>();
 const valueError = ref<unknown>();
 const loadedStore = ref<string>();
 const toast = useConsoleToast();
-/** The access may only read KV (`"kv:read"`), so the page offers no edit or delete. */
 const readOnly = ref(false);
 const editing = ref(false);
 const editText = ref("");
-/** Seconds until the edited key expires. Empty: no expiry. */
 const editTtl = ref("");
 const editError = ref<string>();
 const saving = ref(false);
@@ -76,20 +75,16 @@ let valueRequest: AbortController | undefined;
 let applyingRouteSelection = false;
 
 const storeItems = computed(() => stores.value.map((store) => ({ label: store, value: store })));
-/** The KV route truncates large values at this size. */
 const valueLimit = 256 * 1024;
-// The filter lives in the URL with the store and key, so a reload or a shared link opens the same view.
 const { q: keyFilter } = useConsoleQuery({ q: queryText() });
 function clearKeyFilter(): void {
   keyFilter.value = "";
 }
-// The filter narrows the loaded keys. Load more to search further in a large store.
 const visibleKeys = computed(() => {
   const filter = keyFilter.value.trim().toLowerCase();
   return filter ? keys.value.filter(key => key.toLowerCase().includes(filter)) : keys.value;
 });
 const keyCount = computed(() => `${keys.value.length}${nextCursor.value ? "+" : ""} ${keys.value.length === 1 && !nextCursor.value ? "key" : "keys"}`);
-// The namespace before the last `:`, such as `cache:nitro:`, shows dimmed so the last segment reads first.
 function keyPrefix(key: string): string {
   const index = key.lastIndexOf(":");
   return index > 0 && index < key.length - 1 ? key.slice(0, index + 1) : "";
@@ -140,10 +135,8 @@ function parseValue(value: unknown): KVValueResponse {
   return parsed;
 }
 
-/** ViteHub keeps its own state under `vitehub:`. The keys can be read here, not changed. */
 const reserved = computed(() => (selectedValue.value?.key ?? "").replaceAll(/[/\\]/g, ":").replace(/^:+/, "").toLowerCase().startsWith("vitehub:"));
 
-/** Only complete previews that round-trip through text/JSON can be edited. */
 const editable = computed(() => {
   const value = selectedValue.value;
   return Boolean(value?.found && value.editable) && !value?.truncated && !reserved.value && !readOnly.value;
@@ -156,7 +149,6 @@ function startEdit(): void {
   editing.value = true;
 }
 
-/** A string stays text. Any other type is written as the JSON that the editor shows. */
 function editedValue(): unknown {
   if (selectedValue.value?.type === "string") return editText.value;
   try {
@@ -418,7 +410,7 @@ onBeforeUnmount(() => {
       <ConsolePageHeader title="KV" :description="stores.length > 1 ? undefined : selectedStore" :toggle="false">
         <template #right>
                     <UTooltip text="Refresh keys">
-            <UButton aria-label="Refresh keys" icon="i-lucide-refresh-cw" variant="ghost" :loading="listLoading || valueLoading" @click="refresh" />
+            <Button aria-label="Refresh keys" data-variant="ghost" data-size="sm" data-square :disabled="listLoading || valueLoading" :aria-busy="(listLoading || valueLoading) || undefined" @click="refresh"><Icon v-if="listLoading || valueLoading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
           </UTooltip>
         </template>
       </ConsolePageHeader>
@@ -449,7 +441,7 @@ onBeforeUnmount(() => {
                 <span class="max-w-[80%] shrink-0 truncate">{{ key.slice(keyPrefix(key).length) || "(empty key)" }}</span>
               </span>
             </button>
-            <UButton v-if="nextCursor" class="mt-1 self-start" label="Load more" variant="ghost" :loading="listLoading" @click="loadMore" />
+            <Button v-if="nextCursor" class="mt-1 self-start" data-variant="ghost" data-size="sm" :disabled="listLoading" :aria-busy="listLoading || undefined" @click="loadMore"><Icon v-if="listLoading" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Load more</span></Button>
           </template>
           <UEmpty
             v-else-if="keys.length"
@@ -487,10 +479,10 @@ onBeforeUnmount(() => {
               <span v-if="valueFormat" class="text-xs text-muted">{{ valueFormat }}</span>
               <template v-if="!editing">
                 <UTooltip :text="editable ? 'Edit value' : readOnly ? 'This access can only read KV' : reserved ? 'ViteHub keeps this key for itself' : 'Bytes and cut values are read only'">
-                  <UButton aria-label="Edit value" icon="i-lucide-pencil" variant="ghost" :disabled="!editable" @click="startEdit" />
+                  <Button aria-label="Edit value" data-variant="ghost" data-size="sm" data-square :disabled="!editable" @click="startEdit"><Icon name="i-lucide-pencil" data-slot="leadingIcon" /></Button>
                 </UTooltip>
                 <UTooltip text="Delete key">
-                  <UButton aria-label="Delete key" color="error" icon="i-lucide-trash-2" variant="ghost" :disabled="reserved || readOnly" @click="removeOpen = true" />
+                  <Button aria-label="Delete key" data-variant="ghost" data-color="error" data-size="sm" data-square :disabled="reserved || readOnly" @click="removeOpen = true"><Icon name="i-lucide-trash-2" data-slot="leadingIcon" /></Button>
                 </UTooltip>
               </template>
             </header>
@@ -505,8 +497,8 @@ onBeforeUnmount(() => {
               </p>
               <p v-if="editError" class="text-xs text-error" role="alert">{{ editError }}</p>
               <div class="flex justify-end gap-2">
-                <UButton label="Cancel" variant="ghost" :disabled="saving" @click="editing = false" />
-                <UButton label="Save" :loading="saving" @click="saveEdit" />
+                <Button data-variant="ghost" data-size="sm" :disabled="saving" @click="editing = false"><span data-slot="label">Cancel</span></Button>
+                <Button data-variant="solid" data-size="sm" :disabled="saving" :aria-busy="saving || undefined" @click="saveEdit"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Save</span></Button>
               </div>
             </div>
             <pre v-else class="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs leading-5 text-toned"><code>{{ selectedValue.value }}</code></pre>

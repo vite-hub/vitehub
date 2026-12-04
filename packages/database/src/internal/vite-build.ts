@@ -112,7 +112,6 @@ export async function writeHostedDatabaseRuntimeModules(
   generatedDir: string,
   runtimeConfig: ResolvedDBViteConfig,
   providers: readonly DBProvider[] = ["cloudflare", "vercel"],
-  /** The shipped migrations module of a Node build whose Databases use D1 over HTTP. Hosted builds ship none. */
   shippedMigrations?: string,
 ) {
   const definitionDefaults = normalizeDefinitionDefaults(runtimeConfig.definitionDefaults)
@@ -129,7 +128,6 @@ export async function writeHostedDatabaseRuntimeModules(
   return definitionDefaultsFile
 }
 
-// Explicit env-resolved id wins; otherwise fall back to a provisioned id from Provision State.
 function resolveDatabaseId(runtimeConfig: ResolvedDBViteConfig, name: string, provisionState: ProvisionState): string | undefined {
   return resolveConfigValue(runtimeConfig.databases[name]?.cloudflare?.databaseId)
     ?? readProvisionedId(provisionState, "cloudflare", "d1", name)
@@ -149,7 +147,6 @@ function hasConfigValue(value: DatabaseConfigValue | undefined) {
     : typeof value !== "undefined"
 }
 
-// A Postgres Definition runs on Cloudflare through a generated Hyperdrive binding or a direct connection URL.
 function hasCloudflarePostgresConnection(database: ResolvedDBViteConfig["databases"][string]) {
   return hasConfigValue(database.hyperdrive?.hyperdriveId) || hasConfigValue(database.connection?.url)
 }
@@ -180,7 +177,6 @@ function getCloudflareDatabasesMissingNames(runtimeConfig: ResolvedDBViteConfig,
 function getVercelUnsupportedDatabases(runtimeConfig: ResolvedDBViteConfig) {
   return runtimeConfig.databaseNames.filter((name) => {
     const database = runtimeConfig.databases[name]
-    // A Vercel Function runs on Node, so postgres.js reads the PG* variables when the Definition has no `connection.url`.
     if (database?.dialect === "postgresql") return false
     const projection = runtimeConfig.definitionDefaults.cloudflareProjections[name]
     const provisionedId = projection?.resource === "opaque" ? undefined : projection?.provisionedId
@@ -205,7 +201,6 @@ export function assertDefinitionD1Resources(runtimeConfig: ResolvedDBViteConfig,
     return (implicitDefaultUsed || !isImplicitDefaultDatabase(definition)) && database.dialect === "sqlite" && (!database.cloudflare || unresolvedDatabases.includes(definition.name)) && !hasRemoteDefinitionRuntime(database)
   }).map(definition => definition.name)
   if (!databases.length) return
-  // The implicit default Database has no Definition file, so it takes its D1 resource from the module options.
   const options = runtimeConfig.definitions.some(isImplicitDefaultDatabase) ? "database" : "cloudflare"
   throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases, options, unsetUrlEnv: unsetConnectionUrlEnv(runtimeConfig, databases) })
 }

@@ -30,7 +30,6 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_R0910",
   "AGENT_R0907",
   "AGENT_R0906",
-  // Instruction composition retains the input-error status of Markdown Template failures.
   "MARKDOWN_TEMPLATE_R0014",
   "MARKDOWN_TEMPLATE_R0018",
   "MARKDOWN_TEMPLATE_R0020",
@@ -403,7 +402,6 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_R0929",
   "AGENT_R0938",
   "AGENT_R1039",
-  // Named codes that replace TypeErrors keep their input-error status.
   "AGENT_BUDGET_CAPACITY_UNSUPPORTED",
   "AGENT_BUDGET_LIMIT_INVALID",
   "AGENT_BUDGET_LIMIT_MISSING",
@@ -417,6 +415,8 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_CHANNEL_DELIVERY_REMINDER_INSTRUCTION_INVALID",
   "AGENT_CHANNEL_DELIVERY_REMINDER_NOT_REQUIRED",
   "AGENT_CHANNEL_DELIVERY_REMINDER_TURNS_INVALID",
+  "AGENT_CHANNEL_DRIVER_EXTERNAL",
+  "AGENT_CHANNEL_DRIVER_OUTPUT",
   "AGENT_CHANNEL_PULL_OPTIONS_INVALID",
   "AGENT_CHANNEL_PULL_PAGE_INVALID",
   "AGENT_CHANNEL_SKIP_REPLY_REASON_MISSING",
@@ -492,7 +492,6 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_TRIGGER_TASK_UNKNOWN",
   "AGENT_UI_STREAM_MISSING",
   "AGENT_WEBHOOK_STATE_SCOPE_INVALID",
-  // The named codes that replace AGENT_R0930 and AGENT_R0940 keep their input-error status.
   "AGENT_CHANNEL_HISTORY_INVALID",
   "AGENT_CHANNEL_HISTORY_TRIGGER_UNKNOWN",
   "AGENT_CHANNEL_MESSAGE_INVALID",
@@ -511,13 +510,9 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_INVOCATIONS_SIZE_INVALID",
 ])
 
-// Throw-only diagnostics. The CLI and model adapters choose how to report them.
 const agentDiagnosticHandles = defineDiagnostics({
   ...agentDiagnosticOptions,
   codes: {
-    // AGENT_R0081, AGENT_R0085, AGENT_R0086, AGENT_R0088, AGENT_R0094, AGENT_R0109, and AGENT_R0153 through AGENT_R0155 are retired. Nothing raised them. AGENT_R0105, AGENT_R0106, and AGENT_R0151 are retired: only a ViteHub bug reached them. Do not reuse them.
-    // AGENT_R0038 through AGENT_R0048, AGENT_R0889, and AGENT_R0922 are retired. Nothing raised them. Do not reuse them.
-    // AGENT_R1053 is retired with the old `--url` forms of `vitehub agent invocations`. Do not reuse it.
     AGENT_R0907: {
       ...dynamicError,
       fix: "Set the observations option of the Agent Invocation journal to whole numbers inside the range that the message names, or remove the option to use its default.",
@@ -626,7 +621,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Read the HTTP status and the message: send the request body, headers, signature, and route that the Agent HTTP API expects, or for a 5xx status fix the server setting that the message names.",
     },
-    // AGENT_R0892 is retired with Runtime Schedule targets. Do not reuse it.
     AGENT_R0893: {
       ...dynamicError,
       fix: "Set VITEHUB_AGENT_STATE_URL to a durable libSQL URL, or set agent.providers.state in vitehub().",
@@ -987,8 +981,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Enable the primitive that the message names in vitehub(). For the i18n() Capability, give the Agent agentI18n from vite-hub/i18n/server.",
     },
-    // AGENT_R0107 and AGENT_R0108 are retired with llmGate() and llmRoute(). Do not reuse them.
-    // AGENT_R0110 through AGENT_R0113 are retired with llmGate() and llmRoute(). Do not reuse them.
     AGENT_R0114: {
       ...dynamicError,
       fix: "Pass mcp({ integrity }) an object that maps each server name of mcp({ servers }) to its tool fingerprints.",
@@ -1193,7 +1185,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Use a Sandbox driver that supports exec(), set in vitehub({ sandbox }).",
     },
-    // AGENT_R0169 through AGENT_R0197 are retired with the schedule() Capability. Do not reuse them.
     AGENT_R0198: {
       ...dynamicError,
       fix: "Set skills({ shellExecution }) to \"read\" or \"write\", or remove it.",
@@ -1306,7 +1297,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Use the kv_edit operation put or delete.",
     },
-    // AGENT_R0226, AGENT_R0227, and AGENT_R0228 are retired. They duplicated AGENT_R0105, AGENT_R0106, and AGENT_R0104. Do not reuse them.
     AGENT_R0229: {
       ...dynamicError,
       fix: "Give the tool field that the message names a non-empty string.",
@@ -1379,7 +1369,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Set elevenLabsScribe({ webhookId }) to the ID of the webhook in your ElevenLabs account.",
     },
-    // AGENT_R0247 through AGENT_R0255 are retired with openRouterTranscriptionModel(). Do not reuse them.
     AGENT_R0256: {
       ...dynamicError,
       fix: "Pass transcriptionError() one of the TRANSCRIPTION_ codes that ViteHub defines, such as \"TRANSCRIPTION_PROVIDER_FAILED\".",
@@ -1636,7 +1625,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Pass sandbox({ commands }) executable names only, such as \"pnpm\", without arguments, paths, or shell syntax.",
     },
-    // AGENT_R0320 and AGENT_R0405 are retired. Nothing raised AGENT_R0320, and AGENT_R0405 only read a call stack. Do not reuse them.
     AGENT_R0321: {
       ...dynamicError,
       fix: "Give the Agent a Workspace in defineAgent({ workspace }), or remove the Capability that the message names.",
@@ -1997,7 +1985,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Make vitehub agent eval find at least one eval file and finish a full run, or remove --output.",
     },
-    // AGENT_R0413 through AGENT_R0420 are retired with the Eve extension adapter. Do not reuse them.
     AGENT_R0421: {
       ...dynamicError,
       fix: "Pass a name to agentWorkflow(), such as agentWorkflow(\"support\"), when you call it outside a discovered Agent.",
@@ -2042,7 +2029,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Rename the Workspace source that the message names in the Agent workspace options, because the registered Workspace already defines that key.",
     },
-    // AGENT_R0432, AGENT_R0433, AGENT_R0436, AGENT_R0437, AGENT_R0445, AGENT_R0448, AGENT_R0449, and AGENT_R0515 are retired. Nothing raised AGENT_R0445, AGENT_R0448, or AGENT_R0449, and only a ViteHub bug reached the others. Do not reuse them.
     AGENT_R0434: {
       ...dynamicError,
       fix: "Make the finish delivery effect resolver of the Channel return an object with a non-empty kind string.",
@@ -2555,7 +2541,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Reinstall the dependencies on the deployment host, such as pnpm install, so that the optional package that the message names is present.",
     },
-    // AGENT_R0568, AGENT_R0572, AGENT_R0592, AGENT_R0600, AGENT_R0602, and AGENT_R0603 are retired. Nothing raised AGENT_R0572 or AGENT_R0592, and the developer could not reach the others. Do not reuse them.
     AGENT_R0569: {
       ...dynamicError,
       fix: "Set route.resumable.owner to a function that returns the owner of the chat.",
@@ -2568,7 +2553,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Make route.resumable.owner() return a non-empty string, such as the user ID.",
     },
-    // AGENT_R0573 through AGENT_R0581 are retired with scheduled Agent turns. Do not reuse them.
     AGENT_R0582: {
       ...dynamicError,
       fix: "Clear the Agent State queue of the thread, because it has an entry that a different ViteHub version or another process wrote.",
@@ -2765,7 +2749,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Select an Agent Invoker Profile id that defineAgent({ invoker: { profiles } }) defines, or add a profile with the id that the message names.",
     },
-    // AGENT_R0644 and AGENT_R0645 are retired with scheduled Agent turn reauthorization. Do not reuse them.
     AGENT_R0669: {
       ...dynamicError,
       fix: "Replace the symbolic link that the message names with a real directory in the provider working directory, or remove it.",
@@ -2886,7 +2869,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Change the tool call input so it matches the inputSchema of the Agent tool that the message names. The message lists the schema errors.",
     },
-    // AGENT_R0720, AGENT_R0742, AGENT_R0743, AGENT_R0749, AGENT_R0750, AGENT_R0752 through AGENT_R0754, and AGENT_R0759 through AGENT_R0765 are retired. Nothing raised them. AGENT_R0699, AGENT_R0712, AGENT_R0717, and AGENT_R0724 are retired: only a ViteHub bug reached them. Do not reuse them.
     AGENT_R0700: {
       ...dynamicError,
       fix: "Give the Agent a Workspace whose driver supports Workspace Sessions (startSession), or use a model-backed Driver.",
@@ -3356,7 +3338,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Make the history iterator of the Channel adapter return { done, value } results.",
     },
-    // AGENT_R0838 is retired. Nothing raised it. AGENT_R0842 is retired: only a ViteHub bug reached it. Do not reuse them.
     AGENT_R0839: {
       ...dynamicError,
       fix: "Use a Chat adapter that handles webhooks for this Channel, or use its polling or gateway route.",
@@ -3489,7 +3470,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Rename one of the two Agent files that the message names. ViteHub takes the Agent name from the file path under server/agents/ or from the name of a `*.agent.ts` file.",
     },
-    // AGENT_B0003 and AGENT_B0004 are retired with Runtime Schedule targets. Do not reuse them.
     AGENT_B0005: {
       ...dynamicError,
       fix: "Set `vitehub({ agent: { providers: { state: { url } } } })` to a remote libSQL URL, such as a `libsql://` URL, with `authToken` when the database needs one.",
@@ -3498,13 +3478,11 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Give each of the two routes that the message names its own path. Change `inspection` or the alias path in `vitehub({ agent: { routes } })`, or move the app route to another path.",
     },
-    // AGENT_B0007 through AGENT_B0015 are retired with the Eve extension adapter. Do not reuse them.
     AGENT_B0016: {
       ...dynamicError,
       fix: "Put `[agent]` in the inspection route, such as `vitehub({ agent: { routes: { inspection: \"/_vitehub/agents/[agent]/inspection\" } } })`, or set `inspection: true` to use that default route.",
     },
     AGENT_B0017: dynamicError,
-    // AGENT_B0018 is retired with the Eve extension adapter. Do not reuse it.
     AGENT_B0022: {
       ...dynamicError,
       fix: "Build the app for the Node host with `vitehub({ host: \"node\" })`, or remove the process host preset from the Agents that the message names.",
@@ -3573,7 +3551,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Give the Workspace Source that a Capability contributes a key that the Workspace Definition does not use, or remove one of the two Sources.",
     },
-    // AGENT_R0884 is retired. Do not reuse it.
     AGENT_R0885: {
       ...dynamicError,
       fix: "Rename the Workspace binding \"sources\". To show Sources to the model, use ::source blocks in the Driver instructions.",
@@ -3730,7 +3707,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Rename the Channel message method that the message names, because channel, data, and kind are reserved, or pass prune({ olderThanMs }) a non-negative safe integer.",
     },
-    // AGENT_R0930, AGENT_R0931, AGENT_R0940, AGENT_R0946, and AGENT_R1025 are retired. Each of their causes has its own named code. Do not reuse them.
     AGENT_R0938: {
       ...dynamicError,
       fix: "Set defineAgent({ driver: { cwd } }) to the path or resolver of an existing directory. For a Gmail response, check the Gmail API scopes of the OAuth client and run again.",
@@ -3775,7 +3751,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: "[vitehub] defineAgent({ capabilities }) must be an ordered array.",
       fix: "Pass an array of Capabilities in execution order.",
     },
-    // AGENT_B0001 is retired with the Eve extension adapter. Do not reuse it.
     AGENT_B0020: {
       why: ({ root }: { root: string }) => `[vitehub] Cannot identify the owning Agent build for ${JSON.stringify(root)} because its environment does not uniquely match a resolved configuration.`,
       fix: "Use a separate Agent plugin instance per build or preserve the resolved build options in each environment config.",
@@ -4197,8 +4172,8 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "Read `error.cause` for the provider error. Check the credentials of the Chat adapter of the Channel, then try again.",
     },
     AGENT_CHANNELS_REFUSE_ALL_AUTHORS: {
-      why: ({ agent, capabilities }: { agent: string, capabilities: string }) => `The Agent ${agent} has chat Channels with ${capabilities}, which act with the owner's authority, but no access({ chat }) on those Channels. The affected Channels refuse every author.`,
-      fix: "Add `access({ chat: { resolve } })` as the first Agent Capability. Return `false` for authors that may not use the Agent, for example `resolve: ({ invoker }) => invoker?.id === 'slack:U0123456789'` for a Slack owner.",
+      why: ({ agent, capabilities }: { agent: string, capabilities: string, admissionChannel?: string }) => `The Agent ${agent} has chat Channels with ${capabilities}, which act with the owner's authority, but no access({ chat }) on those Channels. The affected Channels refuse every author.`,
+      fix: ({ admissionChannel }: { admissionChannel?: string }) => `Add \`access({ chat: { resolve } })\` ${admissionChannel === undefined ? "as the first Agent Capability" : `first in Channel "${admissionChannel}"'s \`capabilities\` list`}. Return \`false\` for authors that may not use the Agent, for example \`resolve: ({ invoker }) => invoker?.id === 'slack:U0123456789'\` for a Slack owner.`,
     },
     AGENT_CHANNELS_THREAD_UNKNOWN: {
       why: ({ thread }: { thread: string }) => `The Channel has no Invocation and no transcript for the thread ${thread}.`,
@@ -4239,6 +4214,14 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_CHANNEL_DELIVERY_REMINDER_TURNS_INVALID: {
       why: "[vitehub] channelDelivery({ reminder: { turns } }) must be a positive integer.",
       fix: "Set `channelDelivery({ reminder: { turns } })` to an integer of 1 or more.",
+    },
+    AGENT_CHANNEL_DRIVER_EXTERNAL: {
+      why: ({ channel }: { channel: string }) => `[vitehub] The Channel "${channel}" sets driver: "external". An external Driver runs outside the app, so a Channel cannot start Invocations with it.`,
+      fix: "Set `driver` of the Channel to a Driver that ViteHub runs, such as `codexDriver()` or `claudeCodeDriver()`, or remove it.",
+    },
+    AGENT_CHANNEL_DRIVER_OUTPUT: {
+      why: ({ channel }: { channel: string }) => `[vitehub] The Channel "${channel}" cannot replace the Agent Driver's output contract.`,
+      fix: "Reuse the Agent Driver's output schema or remove the Channel output override. If the Agent uses `driver.ask`, remove the Channel Driver override or use a separate Agent.",
     },
     AGENT_CHANNEL_HOST_NAME_TAKEN: {
       why: ({ agent, channel }: { agent: string, channel: string }) => `[vitehub] Channel ${channel} serves its webhooks as "${agent}", which is also the name of an Agent Definition. Rename the Channel folder or the Agent.`,
@@ -4957,7 +4940,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_WEBHOOK_OPTION_RENAMED: {
       why: ({ registration, from, to }: { registration: string, from: string, to: string }) => `[vitehub] Webhook registration "${registration}" sets ${from}, which is now ${to}.`,
-      fix: "Use the names of Webhooks and Channels: `secret` names the server variable that holds the secret, and `signature` is `\"bearer\"`, `\"github\"`, `\"stripe\"`, `{ type: \"hmac-sha256\" }`, `{ type: \"stripe\", tolerance: \"5m\" }`, or `{ verify }`. `vitehub migrate` renames them.",
+      fix: "Use the names of Webhooks and Channels: `secret` names the server variable that holds the secret, and `signature` is `\"bearer\"`, `\"github\"`, `\"stripe\"`, `{ type: \"hmac-sha256\" }`, `{ type: \"stripe\", tolerance: \"5m\" }`, or `{ verify }`.",
     },
     AGENT_WEBHOOK_REHYDRATION_CHANGED: {
       why: ({ kind, resolved, expected }: { kind: "Agent" | "task", resolved: string, expected: string }) => `[vitehub] Persisted webhook delivery resolved ${kind} "${resolved}" instead of "${expected}".`,

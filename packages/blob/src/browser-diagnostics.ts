@@ -1,7 +1,5 @@
 import { defineDiagnostics } from "nostics"
 
-// Errors of the browser-safe modules: `@vite-hub/blob/client`, reference schemas, and the media helpers.
-// Their own catalog keeps the server catalog out of browser bundles.
 export const blobBrowserDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/blob/diagnostics",
   codes: {

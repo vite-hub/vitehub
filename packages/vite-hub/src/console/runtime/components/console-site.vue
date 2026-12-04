@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import { consoleDateTime, consoleInitials, consoleRelativeTime } from "../client/format";
@@ -14,11 +15,6 @@ import Icon from "./console-icon.vue";
 import type { ConsoleRequestError } from "../client/request";
 import type { SiteGrant, SiteInvite, SiteSession } from "../client/site-access";
 
-/**
- * Site access: who the Console signs in to the app for the page tools. Members of the team open the site from here, or
- * scan a QR code with a phone. Guests get a one-time link with a name and the roles a member picked; they never see the
- * Console. Each browser with a Console pass is one row. Revoking it stops new sign-ins of that browser.
- */
 defineProps<{
   agentsBase: string;
   definitionsBase: string;
@@ -64,7 +60,6 @@ const guestGrants = computed(() => grants.value.filter(grant => !grant.membersOn
 const members = computed(() => sessions.value.filter(pass => pass.kind === "member"));
 const guests = computed(() => sessions.value.filter(pass => pass.kind === "guest"));
 
-/** `now`, `5 minutes ago`, `3 hours ago`, then `3 days ago`: an app session lasts days after its last use, so days matter. `compact` gives `5m ago` and `3d ago`. */
 function lastUsed(pass: SiteSession, compact = false): string {
   const days = Math.floor((now.value - Date.parse(pass.lastSeenAt)) / 86_400_000);
   if (days >= 1) return compact ? `${days}d ago` : new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(-days, "day");
@@ -80,7 +75,6 @@ function expiresIn(value: string): string {
   return hours >= 24 ? "Expires tomorrow" : `Expires in ${hours} ${hours === 1 ? "hour" : "hours"}`;
 }
 
-// Open site: the new tab is signed in as you, then opens the app's home page.
 const opening = ref(false);
 function showLinkError(cause: unknown, title: string): void {
   if (isSiteAccessProblem(cause)) linkError.value = { title, cause };
@@ -102,7 +96,6 @@ async function open(): Promise<void> {
   }
 }
 
-// Link a phone: a QR code of a link that lasts 10 minutes.
 const phoneOpen = ref(false);
 const phone = ref<{ url: string, expiresAt: string }>();
 const phoneLoading = ref(false);
@@ -129,11 +122,9 @@ async function linkPhone(): Promise<void> {
 watch(phoneOpen, (value) => {
   if (value) return;
   phone.value = undefined;
-  // The phone may have opened the link while the dialog was open.
   void load();
 });
 
-// Invite someone: a name, the grants, and how long the link stays open, then the link itself, once.
 const inviteOpen = ref(false);
 const inviteName = ref("");
 const inviteGrants = ref<string[]>([]);
@@ -148,7 +139,6 @@ const canInvite = computed(() => inviteName.value.trim().length > 0 && inviteGra
 function startInvite(): void {
   inviteError.value = undefined;
   inviteName.value = "";
-  // Most guests come to comment: they read and write.
   inviteGrants.value = guestGrants.value.filter(grant => grant.id === "comments-read" || grant.id === "comments-write").map(grant => grant.id);
   inviteDays.value = "7";
   invited.value = undefined;
@@ -184,7 +174,6 @@ async function copyInvite(): Promise<void> {
   if (!copied.value) toast.error("Couldn't copy the link. Select it and copy it yourself.");
 }
 
-// Revoke a browser or an open invite.
 const revoking = ref<{ kind: "session", session: SiteSession } | { kind: "invite", invite: SiteInvite }>();
 const revokeOpen = ref(false);
 const revokeBusy = ref(false);
@@ -247,9 +236,9 @@ onBeforeUnmount(() => {
   <UDashboardPanel id="site">
     <ConsolePageHeader title="Site access" :toggle="false">
       <template #right>
-        <UButton icon="i-lucide-smartphone" label="Link phone" variant="ghost" data-compact @click="linkPhone" />
-        <UButton icon="i-lucide-external-link" label="Open site" variant="ghost" data-compact :loading="opening" @click="open" />
-        <UButton icon="i-lucide-user-plus" label="Invite" :disabled="!guestGrants.length" @click="startInvite" />
+        <Button data-compact data-variant="ghost" data-size="sm" @click="linkPhone"><Icon name="i-lucide-smartphone" data-slot="leadingIcon" /><span data-slot="label">Link phone</span></Button>
+        <Button data-compact data-variant="ghost" data-size="sm" :disabled="opening" :aria-busy="opening || undefined" @click="open"><Icon v-if="opening" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Open site</span></Button>
+        <Button data-variant="solid" data-size="sm" :disabled="!guestGrants.length" @click="startInvite"><Icon name="i-lucide-user-plus" data-slot="leadingIcon" /><span data-slot="label">Invite</span></Button>
       </template>
     </ConsolePageHeader>
 
@@ -282,7 +271,7 @@ onBeforeUnmount(() => {
               <UTooltip :text="`Signed in ${consoleDateTime(pass.createdAt)}`">
                 <span class="shrink-0 text-xs tabular-nums text-dimmed max-sm:hidden">Used {{ lastUsed(pass) }}</span>
               </UTooltip>
-              <UButton size="xs" variant="ghost" color="neutral" label="Revoke" :aria-label="`Revoke ${pass.person.name} on ${pass.device}`" @click="askRevoke({ kind: 'session', session: pass })" />
+              <Button :aria-label="`Revoke ${pass.person.name} on ${pass.device}`" data-variant="ghost" data-size="xs" @click="askRevoke({ kind: 'session', session: pass })"><span data-slot="label">Revoke</span></Button>
             </li>
           </ul>
           <p v-else class="px-3 py-4 text-center text-sm text-pretty text-muted">
@@ -308,7 +297,7 @@ onBeforeUnmount(() => {
                 <span class="text-pretty text-xs text-dimmed">{{ grantSummary("guest", item.grants, grants) }}<span class="whitespace-nowrap sm:hidden"> · {{ expiresIn(item.expiresAt) }}</span></span>
               </span>
               <span class="shrink-0 text-xs tabular-nums text-dimmed max-sm:hidden">{{ expiresIn(item.expiresAt) }}</span>
-              <UButton size="xs" variant="ghost" color="neutral" label="Revoke" :aria-label="`Revoke the invite for ${item.name}`" @click="askRevoke({ kind: 'invite', invite: item })" />
+              <Button :aria-label="`Revoke the invite for ${item.name}`" data-variant="ghost" data-size="xs" @click="askRevoke({ kind: 'invite', invite: item })"><span data-slot="label">Revoke</span></Button>
             </li>
           </ul>
         </section>
@@ -346,7 +335,7 @@ onBeforeUnmount(() => {
         <div class="size-48 rounded-lg bg-white p-2 text-black [&>svg]:size-full" role="img" :aria-label="`QR code of the invite link for ${invited.name}`" v-html="qrCode(invited.url)" />
         <div class="flex w-full gap-2">
           <UInput :model-value="invited.url" readonly class="min-w-0 flex-1 font-mono" aria-label="Invite link" @focus="($event.target as HTMLInputElement).select()" />
-          <UButton :icon="copied ? 'i-lucide-check' : 'i-lucide-copy'" :label="copied ? 'Copied' : 'Copy'" @click="copyInvite" />
+          <Button data-variant="solid" data-size="sm" @click="copyInvite"><Icon :name="copied ? 'i-lucide-check' : 'i-lucide-copy'" data-slot="leadingIcon" /><span data-slot="label">{{ copied ? 'Copied' : 'Copy' }}</span></Button>
         </div>
         <p class="text-pretty text-center text-xs text-muted">
           Works once, in one browser, until {{ consoleDateTime(invited.expiresAt) }}. The Console can't show this link again.
@@ -356,12 +345,12 @@ onBeforeUnmount(() => {
     <template #footer>
       <div class="flex w-full justify-end gap-2">
         <template v-if="!invited">
-          <UButton color="neutral" variant="outline" label="Cancel" @click="inviteOpen = false" />
-          <UButton type="submit" form="site-invite" label="Create link" :loading="inviting" :disabled="!canInvite" />
+          <Button data-variant="outline" data-size="sm" @click="inviteOpen = false"><span data-slot="label">Cancel</span></Button>
+          <Button form="site-invite" data-variant="solid" data-size="sm" type="submit" :disabled="!canInvite || inviting" :aria-busy="inviting || undefined"><Icon v-if="inviting" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Create link</span></Button>
         </template>
         <template v-else>
-          <UButton color="neutral" variant="outline" label="Invite another" @click="startInvite" />
-          <UButton label="Done" @click="inviteOpen = false" />
+          <Button data-variant="outline" data-size="sm" @click="startInvite"><span data-slot="label">Invite another</span></Button>
+          <Button data-variant="solid" data-size="sm" @click="inviteOpen = false"><span data-slot="label">Done</span></Button>
         </template>
       </div>
     </template>
@@ -379,7 +368,7 @@ onBeforeUnmount(() => {
         <div v-else class="grid size-52 place-items-center rounded-lg border border-dashed border-default p-4 text-center">
           <div class="grid justify-items-center gap-3">
             <p class="text-xs text-muted">This code expired.</p>
-            <UButton size="sm" label="Make a new code" @click="linkPhone" />
+            <Button data-variant="solid" data-size="sm" @click="linkPhone"><span data-slot="label">Make a new code</span></Button>
           </div>
         </div>
       </div>

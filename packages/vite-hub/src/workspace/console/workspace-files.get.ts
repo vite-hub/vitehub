@@ -13,13 +13,8 @@ import {
 } from "../../console/runtime/server/workspace-history.ts"
 import type { ConsoleRequestEvent } from "../../console/runtime/server/request.ts"
 
-/** The ref that other refs are compared with. */
 const baseRef = "main"
 
-/**
- * Reads one Workspace for the Workspaces section: the head of a ref, or a given revision, with `main` as the base of
- * its changes. A Workspace without retained history shows its mounted files.
- */
 async function consoleWorkspaceFilesHandler(event: ConsoleRequestEvent): Promise<WorkspaceDescriptor | WorkspaceFileResponse> {
   assertConsoleRequest(event)
   const url = consoleRequestURL(event)

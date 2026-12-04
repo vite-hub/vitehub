@@ -40,7 +40,6 @@ const maximumCallerLength = 4_096
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 const ed25519 = { name: "Ed25519" } as const
-// The fixed DER prefix of an Ed25519 private key in PKCS #8 (RFC 8410). The 32-byte seed follows it.
 const pkcs8Prefix = Uint8Array.of(0x30, 0x2E, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20)
 
 /** The person that the Console signs for. The app gives it to `console.authorize` and to operations as the user. */
@@ -106,11 +105,9 @@ function base64url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
 }
 
-/** The bytes of a base64url value, or `undefined` when it is not canonical base64url without padding. */
 function fromBase64url(value: string): Uint8Array<ArrayBuffer> | undefined {
   if (!/^[\w-]*$/.test(value) || value.length % 4 === 1) return undefined
   const bytes = Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), character => character.charCodeAt(0))
-  // A value with unused bits set decodes too. Only the canonical form counts, so one key has one spelling.
   return base64url(bytes) === value ? bytes : undefined
 }
 
@@ -129,7 +126,6 @@ export function consoleSignedText(fields: { method: string, target: string, orig
   return [consoleSignatureVersion, fields.method.toUpperCase(), fields.target, fields.origin, fields.timestamp, fields.key, fields.bodySha256, fields.caller].join("\n")
 }
 
-/** The path and query of a URL, the part of the request target that the signature covers. */
 function requestTarget(url: URL): string {
   return `${url.pathname}${url.search}`
 }

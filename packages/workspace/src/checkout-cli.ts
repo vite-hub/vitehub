@@ -21,7 +21,6 @@ interface Parsed {
 
 const valueFlags = new Set(["dir", "message", "ref", "theirs", "timeout", "url"])
 
-/** The flags of each command. Any other flag fails before a call, so `push --dry-run` cannot commit. */
 const commandFlags = {
   pull: new Set(["dir", "dry-run", "help", "json", "ref", "theirs", "timeout", "url"]),
   push: new Set(["help", "json", "message", "override-lease", "timeout", "url"]),
@@ -44,7 +43,6 @@ function parse(args: readonly string[], allowed: ReadonlySet<string>): Parsed {
     if (!allowed.has(name)) throw workspaceErrorDiagnostics.WORKSPACE_CHECKOUT_USAGE({ flag: name, problem: "flag" })
     const values = parsed.flags.get(name) ?? []
     if (valueFlags.has(name)) {
-      // The next flag is not a value: `push --message --dry-run` must not push. Write `--message=--text` for such a value.
       const value = inline ?? args[++index]
       if (value === undefined || (inline === undefined && value.startsWith("--"))) throw workspaceErrorDiagnostics.WORKSPACE_CHECKOUT_USAGE({ flag: name, problem: "value" })
       values.push(value)

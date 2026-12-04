@@ -14,7 +14,6 @@ function traceRun(attributes: Record<string, unknown>): TraceRunView {
 }
 
 async function attributesText(attributes: Record<string, unknown>): Promise<string> {
-  // A parent passes the run, because test utils walk the props of the mounted component and would throw first.
   const run = traceRun(attributes);
   const wrapper = mount(defineComponent({ setup: () => () => h(TraceRun, { defaultOpen: true, run }) }), { attachTo: document.body, global: { components: { UIcon } } });
   await wrapper.get("[data-trace-step] [data-slot=trace-collapsible-trigger]").trigger("click");

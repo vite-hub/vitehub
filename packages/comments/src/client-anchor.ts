@@ -72,7 +72,6 @@ function attr(value: string): string {
 }
 
 function lookup(root: ParentNode, selector: string): Element[] {
-  // Element.querySelectorAll() only searches descendants, including for :scope.
   if (selector === ":scope" && root.nodeType === 1) return [root as Element]
   try {
     return [...root.querySelectorAll(selector)]
@@ -86,18 +85,17 @@ function isOnly(root: ParentNode, selector: string, element: Element): boolean {
   return found.length === 1 && found[0] === element
 }
 
-// Ids that a framework or a build makes up change between renders and releases, so they name nothing.
 const autoIds = [
-  /^:[\w-]+:$/, // React useId: `:r1:`
-  /^«[^»]*»$/, // React 19.1 useId: `«r1»`
-  /^_r_[\w-]+_$/, // React 19.2 useId
+  /^:[\w-]+:$/,
+  /^«[^»]*»$/,
+  /^_r_[\w-]+_$/,
   /^radix-/,
   /^headlessui-/,
   /^reka-/,
-  /^v-\d/, // Vue useId
+  /^v-\d/,
   /^data-v-/,
   /^ember\d/,
-  /^[\da-f-]{8,}$/i, // UUIDs and hashes
+  /^[\da-f-]{8,}$/i,
 ]
 
 function isAutoId(id: string): boolean {
@@ -106,7 +104,6 @@ function isAutoId(id: string): boolean {
   return id.length >= 6 && digits / id.length > 0.5
 }
 
-// Order: `data-comment-id`, `id`, `data-testid`. A value that is not unique in the root does not name the element.
 function stableSelector(element: Element, root: ParentNode): string | undefined {
   const candidates: string[] = []
   const commentId = element.getAttribute("data-comment-id")
@@ -170,10 +167,8 @@ function textNodes(node: Node, into: Text[] = []): Text[] {
 
 const FOLLOWING = 4
 
-// The offset of a (node, offset) boundary in the concatenated text of `element`.
 function textOffset(element: Element, container: Node, offset: number): number {
   let total = 0
-  // A boundary in an element sits before the child at `offset`, or at the end of the element.
   const next = container.nodeType === 3 ? undefined : container.childNodes[offset]
   for (const node of textNodes(element)) {
     if (container.nodeType === 3) {
@@ -255,7 +250,6 @@ function boxAnchor(element: Element, options: CreateAnchorOptions, point: Anchor
  */
 export function createAnchor(target: AnchorTarget, options: CreateAnchorOptions = {}): CommentAnchor {
   if (target === "page") return { kind: "page" }
-  // An SVG element has `x` and `y` too, so test for a node first.
   if ("nodeType" in target) return boxAnchor(target, options, options.point)
   if ("rangeCount" in target || "startContainer" in target) return textAnchor(target, options)
   const element = pointTarget(target, options)
@@ -266,14 +260,11 @@ export function createAnchor(target: AnchorTarget, options: CreateAnchorOptions 
 interface QuoteMatch {
   ambiguous: boolean
   start: number
-  /** How many characters around the quote match the stored prefix and suffix. */
   score: number
 }
 
 const minimumContext = 4
 
-// Chooses among equal quotes by how well the text around them matches the stored prefix and suffix. A quote that
-// occurs once is the quote. When it occurs more than once, a match with no context to tell them apart does not count.
 function findQuote(text: string, anchor: TextAnchor): QuoteMatch | undefined {
   const matches: QuoteMatch[] = []
   for (let at = text.indexOf(anchor.exact); at !== -1; at = text.indexOf(anchor.exact, at + 1)) {
@@ -313,7 +304,6 @@ interface TextResolution {
   score: number
 }
 
-/** The nearest block around an element, such as the paragraph around a `<strong>`: its right edge is the pin's gutter. */
 function blockOf(element: Element): Element {
   const view = ownerDocument(element)?.defaultView
   for (let node: Element | null = element; node; node = node.parentElement) {
@@ -323,9 +313,7 @@ function blockOf(element: Element): Element {
   return element
 }
 
-/** The space between a text block and its 28px pin, as in Drop. */
 const PIN_GUTTER = 8
-/** The room that a pin takes right of its spot at the screen's edge: the pin and 2px. */
 const PIN_ROOM = 28 + 2
 
 function resolveText(anchor: TextAnchor, element: Element): TextResolution | undefined {
@@ -353,14 +341,11 @@ function resolveText(anchor: TextAnchor, element: Element): TextResolution | und
     last = line ? { left: line.left, top: line.top, width: line.width, height: line.height } : rect
   }
   if (!visible(rect)) return undefined
-  // As in Drop, the pin sits in the gutter right of the quote's block, level with the quote's last line, so it covers
-  // no text. It stays on screen when the block reaches the right edge.
   const view = ownerDocument(element)?.defaultView
   const block = boxOf(blockOf(element))
   const x = Math.min(Math.max(block.left + block.width, last.left + last.width) + PIN_GUTTER, (view?.innerWidth ?? Infinity) - PIN_ROOM)
   const y = last.top + last.height / 2
   return {
-    // Clipping follows the quote, not the pin: the gutter can be outside a scroll container that shows the quote.
     position: { clipped: isClipped(element, last.left + Math.max(0, last.width - 1), y), detached: false, kind: "text", x, y, width: rect.width, height: rect.height, element },
     score: match.score,
     ambiguous: match.ambiguous,
@@ -373,7 +358,6 @@ function composedParent(element: Element): Element | null {
   return root instanceof ShadowRoot ? root.host : null
 }
 
-// A scroll container or a box with `overflow: hidden` cuts off what lies outside of it. A pin there would float over the page.
 function isClipped(element: Element, x: number, y: number): boolean {
   const view = element.ownerDocument.defaultView
   if (!view) return false

@@ -44,7 +44,6 @@ describe("version and defaults", () => {
     const app = await setup()
     const { body } = await app.pull(alice)
     expect(body.version).toMatch(/^[0-9a-f]{32}$/)
-    // `$defaultFn()` and SQL defaults are not static, so the client gets them with the confirmed row.
     expect(body.defaults).toEqual({ note: null, done: false })
     expect(body.account).toMatch(/^[0-9a-f]{32}$/)
     expect(body.account).toBe((await app.pull({ user: "alice", teams: ["a", "b"] })).body.account)
@@ -63,7 +62,6 @@ describe("version and defaults", () => {
     const changed = defineSync({ table: sqliteTable("issues", { id: text("id").primaryKey(), teamId: text("team_id").notNull(), title: text("title").notNull(), note: text("note"), done: integer("done", { mode: "boolean" }).notNull().default(false), createdAt: integer("created_at", { mode: "timestamp_ms" }), rank: real("rank") }), where: () => ({}) })
     const other = await createHarness({ name: "issues", definition: changed, ddl: [ddl] })
     expect((await other.pull(alice)).body.version).not.toBe(held.version)
-    // The same table gives the same version.
     expect((await (await setup({ where: () => ({}) })).pull(alice)).body.version).toBe(held.version)
 
     await app.push(alice, { ...as(held), mutations: [insert("m1", { id: "i1", teamId: "a", title: "One" })] })
@@ -81,9 +79,7 @@ describe("team scopes", () => {
     const { body } = await app.pull(dave)
     expect(body.scope.values).toEqual({ teamId: ["a", "b"] })
     expect(body.rows.map(row => row.id).sort()).toEqual(["i1", "i2"])
-    // The order of the teams does not change the scope.
     expect((await app.pull({ user: "dave", teams: ["b", "a", "b"] })).body.scope.id).toBe(body.scope.id)
-    // No team matches nothing.
     expect((await app.pull({ user: "erin", teams: [] })).body.rows).toEqual([])
   })
 
@@ -128,7 +124,6 @@ describe("team scopes", () => {
     expect(body.pull).toMatchObject({ reset: true, rows: [{ id: "i1", teamId: "b" }] })
     expect(body.pull.scope.id).not.toBe(before.scope)
 
-    // Another person on the same device: the writes stay out.
     const other = await app.push({ user: "bob", teams: ["a"] }, { ...as(before), mutations: [insert("m2", { id: "i2", teamId: "a", title: "x" })] })
     expect(other).toMatchObject({ status: 409, body: { code: "SYNC_ACCOUNT_CHANGED" } })
     expect((await app.rows()).map(row => row.id)).toEqual(["i1"])
@@ -136,7 +131,6 @@ describe("team scopes", () => {
 })
 
 describe("users of apps with their own sign-in", () => {
-  /** An app that reads the teams from its own session: here, from headers. */
   async function ownSignIn(name: string, options: Partial<DefineSyncOptions<typeof issues>> = {}) {
     const definition = defineSync({
       table: issues,
@@ -163,7 +157,6 @@ describe("users of apps with their own sign-in", () => {
       where: ({ user }) => user ? { teamId: teamsOf(user) } : false,
       write: ({ user }) => (writers.push(user?.id), true),
     })
-    // The ViteHub Auth user of the harness (`x-user`) is replaced.
     const held = await app.start("auth-user", undefined, session("u1", "a"))
     expect(held.account).toBe(await fingerprint("account\nu1"))
     const joined = await app.push("auth-user", { ...as(held), cursor: held.cursor, mutations: [insert("m1", { id: "i1", teamId: "b", title: "In b" })] }, session("u1", "a,b"))
@@ -171,9 +164,7 @@ describe("users of apps with their own sign-in", () => {
     expect(joined.body.results).toEqual([{ id: "m1", status: "applied" }])
     expect(joined.body.pull).toMatchObject({ reset: true, account: held.account })
     expect(writers).toEqual(["u1"])
-    // Another user on the same device: the writes stay out.
     expect(await app.push(null, { ...as(held), mutations: [insert("m2", { id: "i2", teamId: "a", title: "x" })] }, session("u2", "a"))).toMatchObject({ status: 409, body: { code: "SYNC_ACCOUNT_CHANGED" } })
-    // `null` is a visitor, and the scope is its account.
     expect((await app.pull(null)).status).toBe(401)
     const anonymous = await ownSignIn("own-anonymous", { identify: () => null })
     const { body } = await anonymous.pull(null, {}, session("", "a"))
@@ -214,7 +205,6 @@ describe("rows that leave a scope", () => {
     expect((await app.pull(carol, { ...as(c), cursor: c.cursor })).body).toMatchObject({ reset: false, rows: [], deleted: [] })
     expect((await app.pull(dave, { ...as(both), cursor: both.cursor })).body).toMatchObject({ reset: false, rows: [{ id: "i1", teamId: "b" }], deleted: [] })
 
-    // Back to `a`: `a` gets the row, and not a stale delete.
     await app.push(dave, { ...as(writer), mutations: [update("m3", "i1", { teamId: "a" })] })
     expect((await app.pull(alice, { ...as(a), cursor: a.cursor })).body).toMatchObject({ rows: [{ id: "i1", teamId: "a" }], deleted: [] })
     expect((await app.pull(bob, { ...as(b), cursor: b.cursor })).body).toMatchObject({ rows: [], deleted: ["i1"] })
@@ -241,8 +231,6 @@ describe("rows that leave a scope", () => {
   it("keeps the scope columns of a wide table in an exit, also past SQLite's limit of function arguments", async () => {
     const extra = Array.from({ length: 130 }, (_, index) => `c${index}`)
     const wide = sqliteTable("wide", { id: text("id").primaryKey(), teamId: text("team_id").notNull(), flag: integer("flag", { mode: "boolean" }), ...Object.fromEntries(extra.map(name => [name, text(name)])) })
-    // Every extra column is a subset column, so an exit holds 132 columns: more than 127 arguments of `json_object()`.
-    // SAFETY: `extra` names text columns of `wide`. Its row type does not list them, because `Object.fromEntries()` makes them.
     const definition = defineSync({ table: wide, where: ({ user }) => user ? { teamId: teamsOf(user) } : false, subsets: extra as never[] })
     const app = await createHarness({ name: "wide", definition, ddl: [`CREATE TABLE \`wide\` (\`id\` text PRIMARY KEY NOT NULL, \`team_id\` text NOT NULL, \`flag\` integer, ${extra.map(name => `\`${name}\` text`).join(", ")})`] })
     const held = await app.start(dave)
@@ -254,12 +242,10 @@ describe("rows that leave a scope", () => {
     const [exit] = await app.db.select({ row: syncChanges.row }).from(syncChanges).where(eq(syncChanges.op, "move"))
     const row = JSON.parse(exit?.row ?? "null")
     expect(row).toMatchObject({ id: "w1", team_id: "a", c0: "first", c129: "last" })
-    // `flag` is not a scope column.
     expect(row).not.toHaveProperty("flag")
     expect((await app.pull(alice, { ...as(before), cursor: before.cursor })).body).toMatchObject({ deleted: ["w1"] })
     expect((await app.pull(alice, { ...as(a), cursor: a.cursor })).body).toMatchObject({ rows: [], deleted: ["w1"] })
 
-    // A change of the last column by server code leaves the subset of that column.
     await app.client.execute("UPDATE `wide` SET `c129` = 'other' WHERE `id` = 'w1'")
     expect((await app.pull(dave, { ...as(last), cursor: last.cursor, where: { c129: "last" } })).body).toMatchObject({ rows: [], deleted: ["w1"] })
   })
@@ -281,7 +267,6 @@ describe("rows that leave a scope", () => {
 })
 
 describe("writes that race", () => {
-  /** A `write` check that runs `race` once, after the handler read the row and before it applies the write. */
   async function racing() {
     let race: (() => Promise<void>) | undefined
     const app = await setup({
@@ -303,7 +288,6 @@ describe("writes that race", () => {
     await app.db.insert(issues).values({ id: "i1", teamId: "a", title: "Race" })
     let b = await app.start(bob)
 
-    // Erin read the row in `a`. Before her move to `c` applies, Dave moves it to `b`, and Bob loads it.
     app.race(async () => {
       await app.push(dave, { ...as(first), mutations: [update("m1", "i1", { teamId: "b" })] })
       const loaded = await app.pull(bob, { ...as(b), cursor: b.cursor })
@@ -312,7 +296,6 @@ describe("writes that race", () => {
     })
     expect((await app.push(erin, { ...as(second), mutations: [update("m2", "i1", { teamId: "c" })] })).body.results[0]?.status).toBe("applied")
     expect(await app.rows()).toEqual([{ id: "i1", teamId: "c", title: "Race" }])
-    // The second exit holds `b`, so Bob drops the row.
     expect((await app.pull(bob, { ...as(b), cursor: b.cursor })).body).toMatchObject({ rows: [], deleted: ["i1"] })
     const exits = await app.db.select({ op: syncChanges.op, row: syncChanges.row }).from(syncChanges).where(eq(syncChanges.op, "move")).orderBy(syncChanges.seq)
     expect(exits.map(exit => JSON.parse(exit.row ?? "null").team_id)).toEqual(["a", "b"])
@@ -325,7 +308,6 @@ describe("writes that race", () => {
     await app.push(dave, { ...as(writer), mutations: [insert("m1", { id: "i1", teamId: "a", title: "Stay" })] })
     const b = await app.start(bob)
 
-    // Alice read the row in `a`. Before her delete applies, Dave moves it to `b`.
     app.race(async () => {
       await app.push(dave, { ...as(writer), mutations: [update("m2", "i1", { teamId: "b" })] })
     })
@@ -346,7 +328,6 @@ describe("subsets", () => {
     expect(body.scope.values).toEqual({ teamId: "b" })
     expect(body.scope.id).not.toBe(full.body.scope.id)
     expect(body.rows.map(row => row.id)).toEqual(["i2"])
-    // The account does not depend on the subset.
     expect(body.account).toBe(full.body.account)
 
     const subset = await app.start(dave, { teamId: "b" })
@@ -354,7 +335,6 @@ describe("subsets", () => {
     expect(pushed.body.results).toEqual([{ id: "m1", status: "applied" }])
     expect(pushed.body.pull).toMatchObject({ reset: false, rows: [{ id: "i3", teamId: "b" }] })
 
-    // A column of `subsets` narrows further.
     const titled = await setup({ subsets: ["title"] })
     await titled.db.insert(issues).values([{ id: "i1", teamId: "a", title: "A" }, { id: "i2", teamId: "b", title: "B" }])
     const narrow = await titled.pull(dave, { where: { title: "B" } })
@@ -370,7 +350,6 @@ describe("subsets", () => {
     expect(body.message).toContain("Add \"title\" to `subsets` in `server/sync/issues.ts`")
     const held = await app.start(dave)
     expect(await app.push(dave, { ...as(held), where: { title: "B" }, mutations: [] })).toMatchObject({ status: 400, body: { code: "SYNC_BAD_REQUEST" } })
-    // A column that `where` sets needs no entry in `subsets`.
     expect((await app.pull(dave, { where: { teamId: "a" } })).status).toBe(200)
   })
 
@@ -393,18 +372,14 @@ describe("subsets", () => {
     const at = await app.start(dave, { createdAt: new Date(5).toISOString() })
     expect((await app.pull(dave, { where: { createdAt: new Date(5).toISOString() } })).body.rows.map(row => row.id)).toEqual(["i1"])
 
-    // From the full store: a new note and `done`.
     await app.push(dave, { ...as(full), mutations: [update("m4", "i1", { note: "y", done: true, createdAt: new Date(6).toISOString() })] })
-    // From an action.
     await app.push(dave, { ...as(full), mutations: [{ id: "m5", op: "action", name: "annotate", args: { id: "i2", note: "y" } }] })
-    // From server code.
     await app.db.update(issues).set({ note: "y" }).where(eq(issues.id, "i3"))
 
     const deleted = async (held: typeof x, where: Record<string, unknown>) => (await app.pull(dave, { ...as(held), cursor: held.cursor, where })).body.deleted.sort()
     expect(await deleted(x, { note: "x" })).toEqual(["i1", "i2", "i3"])
     expect(await deleted(open, { done: false })).toEqual(["i1"])
     expect(await deleted(at, { createdAt: new Date(5).toISOString() })).toEqual(["i1"])
-    // A change of another column records no exit.
     await app.push(dave, { ...as(full), mutations: [update("m6", "i2", { title: "Renamed" })] })
     expect((await app.db.select({ op: syncChanges.op }).from(syncChanges).where(eq(syncChanges.op, "move"))).length).toBe(3)
   })

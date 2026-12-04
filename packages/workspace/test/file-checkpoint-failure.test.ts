@@ -337,7 +337,6 @@ it.each((["build", "startup"] as const).flatMap(mode =>
       if (key.startsWith("workspace-file-checkpoint:")) throw new Error("checkpoint unavailable")
     }
   }
-  // A retry must carry forward the last successful token, not the failed token.
   for (let attempt = 0; attempt < 2; attempt++) {
     const replacement: WorkspaceDefinition = { name: "failed-owner", sources: {
       docs: custom({ materialize: mode, mount: "", files: [{ path: "file.md", content: "replacement" }] }),
@@ -376,7 +375,6 @@ it("clears a failed write checkpoint before another owner records the same path"
 
   const owner = { workspace: "independent", source: "docs", digest: await sha256("original") }
   await recordWorkspaceFileOwner(store, "file.md", owner)
-  // Reopening reads persisted ownership without the first Store's active checkpoints.
   const reopened: WorkspaceStore = {
     readFile: store.readFile.bind(store), writeFile: store.writeFile.bind(store),
     stat: store.stat.bind(store), list: store.list.bind(store), glob: store.glob.bind(store),

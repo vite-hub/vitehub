@@ -11,7 +11,6 @@ export interface BuildRevision {
 /** Runs `git` with `args` and answers its trimmed output, or `undefined` when Git fails or prints nothing. */
 export type BuildGit = (args: string[]) => Promise<string | undefined>
 
-/** CI and host variables that name the commit and branch of a build, in the order they are read. */
 const buildVariables: ReadonlyArray<readonly [commit: string, branch: string]> = [
   ["VERCEL_GIT_COMMIT_SHA", "VERCEL_GIT_COMMIT_REF"],
   ["WORKERS_CI_COMMIT_SHA", "WORKERS_CI_BRANCH"],
@@ -33,10 +32,6 @@ export async function readGit(root: string, args: string[]): Promise<string | un
   }
 }
 
-/**
- * On a GitHub Actions `pull_request` event, `GITHUB_SHA` is the test merge commit, which matches no deployment of the
- * pull request. The event payload names the head commit.
- */
 async function pullRequestHead(env: Record<string, string | undefined>): Promise<string | undefined> {
   if (!env.GITHUB_EVENT_NAME?.startsWith("pull_request") || !env.GITHUB_EVENT_PATH) return undefined
   try {
@@ -49,7 +44,6 @@ async function pullRequestHead(env: Record<string, string | undefined>): Promise
   }
 }
 
-/** The commit and branch that the CI or host names, else Git's. Empty outside a Git checkout. */
 async function discoveredRevision(env: Record<string, string | undefined>, git: BuildGit): Promise<BuildRevision> {
   for (const [commitName, branchName] of buildVariables) {
     const commit = commitName === "GITHUB_SHA" ? await pullRequestHead(env) ?? env.GITHUB_SHA : env[commitName]
@@ -58,7 +52,6 @@ async function discoveredRevision(env: Record<string, string | undefined>, git: 
     return { commit, ...(branch ? { branch } : {}) }
   }
   const [commit, branch] = await Promise.all([git(["rev-parse", "HEAD"]), git(["rev-parse", "--abbrev-ref", "HEAD"])])
-  // A detached checkout, as many CI hosts make, answers `HEAD` for the branch.
   return { ...(commit ? { commit } : {}), ...(branch && branch !== "HEAD" ? { branch } : {}) }
 }
 
@@ -72,7 +65,6 @@ export async function readBuildRevision(root: string, env: Record<string, string
   return { ...found, ...(commit ? { commit } : {}), ...(branch ? { branch } : {}) }
 }
 
-/** `owner/name` of a remote on github.com. Credentials in the remote are never part of the answer. */
 function githubComRepository(remote: string | undefined): string | undefined {
   return remote ? /^(?:(?:https?|ssh|git):\/\/(?:[^@/]+@)?github\.com(?::\d+)?\/|(?:[^@/:]+@)?github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(remote.trim())?.[1] : undefined
 }

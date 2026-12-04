@@ -22,7 +22,6 @@ import { useWorkspace } from "../src/index.ts"
 import { workspaceOperations } from "../src/operations.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 
-/** The paths that `readdir` and `readFile` opened, to check what the hooks read. */
 const opened = vi.hoisted((): string[] => [])
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -47,7 +46,6 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-/** A Git repository with the ViteHub project in `docs/`, or in another folder. */
 async function repository(project = "docs") {
   const top = await mkdtemp(join(tmpdir(), "vitehub-hooks-"))
   cleanup.push(() => rm(top, { force: true, recursive: true }))
@@ -57,7 +55,6 @@ async function repository(project = "docs") {
   return { rootDir, top }
 }
 
-/** A deployed app with the `content` Workspace, reached through the operation RPC, as in checkout.test.ts. */
 async function app() {
   const root = await mkdtemp(join(tmpdir(), "vitehub-hooks-app-"))
   cleanup.push(() => rm(root, { force: true, recursive: true }))
@@ -176,7 +173,6 @@ describe("vitehub hooks", () => {
   it("quotes a project folder with a space and a quote in the hook and in the printed commands", async () => {
     const project = "docs site/it's"
     const { rootDir, top } = await repository(project)
-    // A stand-in for the vitehub binary that prints the folder it runs in and its arguments.
     const bin = join(top, "bin")
     await mkdir(bin)
     for (const dir of [bin, join(rootDir, "node_modules/.bin")]) {
@@ -230,7 +226,6 @@ describe("vitehub hooks", () => {
 
     await exec("git", ["add", "--", path], { cwd: rootDir })
     expect(await run("pre-commit", rootDir)).toMatchObject({ code: 0, stderr: "" })
-    // A staged deletion has no blob left to check.
     await exec("git", ["rm", "--cached", "--", path], { cwd: rootDir })
     expect(await run("pre-commit", rootDir)).toMatchObject({ code: 0, stderr: "" })
   })
@@ -245,7 +240,6 @@ describe("vitehub hooks", () => {
       await writeFile(join(rootDir, dir, "guide.md"), conflict)
       await exec("git", ["add", "-f", "--", `${dir}/guide.md`], { cwd: rootDir })
     }
-    // Marker-like text in documentation is not a complete conflict.
     await writeFile(join(rootDir, "content/guide.md"), "<<<<<<< local\nExample\n")
     await exec("git", ["add", "--", "content/guide.md"], { cwd: rootDir })
     expect(await run("pre-commit", rootDir)).toMatchObject({ code: 0, stderr: "" })
@@ -258,13 +252,15 @@ describe("vitehub hooks", () => {
   it("pushes the checkout folders only when Git pushes the default branch", async () => {
     const { rootDir } = await repository()
     await writeFile(join(rootDir, "vitehub.lock"), JSON.stringify({ version: 1, workspaces: { site: { dir: "content", files: {}, head: "r1", ref: "draft", remote: "https://docs.example.test" } } }))
+    const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new TypeError("Remote unavailable"))
 
-    expect(await run("pre-push", rootDir, "refs/heads/feature 1 refs/heads/feature 0\n")).toMatchObject({ code: 0, stdout: expect.stringContaining("does not update main") })
-    // Deleting the default branch on the remote pushes no commit.
+    expect(await run("pre-push", rootDir, "refs/heads/feature 1 refs/heads/feature 0\n", fetch)).toMatchObject({ code: 0, stdout: expect.stringContaining("does not update main") })
     const zero = "0".repeat(40)
-    expect(await run("pre-push", rootDir, `(delete) ${zero} refs/heads/main ${"a".repeat(40)}\n`)).toMatchObject({ code: 0, stdout: expect.stringContaining("does not update main") })
-    // The push reaches the remote, which is not there, so the hook fails and Git stops.
-    const failed = await run("pre-push", rootDir, "refs/heads/main 1 refs/heads/main 0\n")
+    expect(await run("pre-push", rootDir, `(delete) ${zero} refs/heads/main ${"a".repeat(40)}\n`, fetch)).toMatchObject({ code: 0, stdout: expect.stringContaining("does not update main") })
+    expect(fetch).not.toHaveBeenCalled()
+
+    const failed = await run("pre-push", rootDir, pushMain, fetch)
+    expect(fetch).toHaveBeenCalledOnce()
     expect(failed.code).toBe(1)
     expect(failed.stderr).toContain("the Workspace push failed, so Git stops this push")
   })
@@ -295,7 +291,6 @@ describe("vitehub hooks", () => {
     await remoteApp.edit({ "posts/hello.md": "Hello\n" })
     const { rootDir } = await repository()
     await run("pull", rootDir, "", remoteApp.fetch, ["content", "--dir", "content", "--ref", "draft", "--url", "https://docs.example.test"])
-    // A folder that the hook cannot read stands in for a large dependency folder.
     const skipped = join(rootDir, "content/Node_Modules")
     await mkdir(join(skipped, "pkg"), { recursive: true })
     await writeFile(join(skipped, "pkg/index.js"), "export {}\n")

@@ -65,7 +65,6 @@ export async function projectFetch(path: string, init: Omit<RequestInit, "creden
  * WebSockets of the app do not work then, so features that need them show a note instead.
  */
 export function isRemoteProject(): boolean {
-  // Read the page origin without depending on DOM types in the package's server build.
   const location: unknown = Reflect.get(globalThis, "location")
   const pageOrigin: unknown = location instanceof Object ? Reflect.get(location, "origin") : undefined
   return active.remote === true || (active.origin !== "" && active.origin !== pageOrigin)
