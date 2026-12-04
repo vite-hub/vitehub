@@ -1,6 +1,5 @@
 import { createHash, createHmac, randomBytes } from "node:crypto"
-import { existsSync } from "node:fs"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { readFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { join } from "node:path"
 import { expect } from "vitest"
@@ -48,11 +47,6 @@ if (selectedTemplates.some(template => template.name === "agent") && selectedMod
       process.env.BLOB_READ_WRITE_TOKEN = "vercel_blob_rw_template_secret"
       globalThis.fetch = sendPrivateVercelBlobsToEmulator(globalThis.fetch, vercel.url)
     }
-  }
-  const provision = join(selectedTemplates.find(template => template.name === "agent")!.dir, "app/.vitehub/provision.json")
-  if (selectedMode === "cloudflare" && !existsSync(provision)) {
-    await mkdir(join(provision, ".."), { recursive: true })
-    await writeFile(provision, `${JSON.stringify({ cloudflare: { d1Nuxt: { "vitehub-template-agent": "00000000-0000-0000-0000-000000000000" } } }, null, 2)}\n`)
   }
 }
 

@@ -46,7 +46,7 @@ The Setup page lists each key that has a description, from `env.server` in `nuxt
 | `VITEHUB_ADMIN_CLAIM` | The one-time code that makes the first account the owner. | To claim the owner |
 | `VITEHUB_MEMBERS` | Only the accounts that it lists, and the owner, can sign up and sign in. | No |
 | `VITEHUB_PUBLIC_URL` | The public URL of the app, such as `https://agent.example.com`. Auth uses it as its base URL. Without it, Auth uses the request URL. | Behind a proxy |
-| `TURSO_DATABASE_URL` | Stores users and Connections in Turso. Without it, the app uses a SQLite file. | Vercel |
+| `TURSO_DATABASE_URL` | Stores users and Connections in Turso. Without it, the app uses a SQLite file. Cloudflare uses D1 and ignores it. | Vercel |
 | `TURSO_AUTH_TOKEN` | The token of the Turso database. | With Turso |
 | `VITEHUB_AGENT_STATE_URL` | Where the Agent keeps its State. The Dockerfile sets a file on the volume. | Vercel |
 | `AI_GATEWAY_API_KEY` | Real answers from every model in the picker, through one AI gateway. | No |
