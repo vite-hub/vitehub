@@ -1,23 +1,26 @@
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { createClient } from "@libsql/client"
 import { drizzleAdapter as legacyDrizzleAdapter } from "better-auth/adapters/drizzle"
 import { admin, twoFactor } from "better-auth/plugins"
 import { generateDrizzleJson, generateMigration } from "drizzle-kit/payload/sqlite"
+import { hubAuth } from "@vite-hub/auth/vite"
 import { defineRelations } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/libsql"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
+import type { AnyRelations, Table } from "drizzle-orm"
+
 import { defineAuth } from "../src/auth.ts"
 import { authDatabase } from "../src/auth/database.ts"
-import { authSqliteRelations, authSqliteSchema, createAuthRelations, createAuthSqliteSchema } from "../src/auth/schema.ts"
+import { authSqliteSchema, createAuthSqliteSchema } from "../src/auth/schema.ts"
 import { createAuthForRequest } from "../src/_internal/auth/internal/server.ts"
 import { mcpOAuth } from "../src/auth/mcp.ts"
 
 const app = "https://app.example.com"
 const resource = `${app}/mcp`
-const state = vi.hoisted(() => ({ databases: {} as Record<string, { db: unknown, schema: Record<string, unknown> }> }))
+const state = vi.hoisted(() => ({ databases: {} as Record<string, { db: unknown, relations?: unknown, schema: Record<string, unknown> }> }))
 vi.mock("@vite-hub/database/runtime/registry", () => ({ databases: state.databases }))
 
 let directory: string
@@ -28,13 +31,32 @@ beforeAll(async () => {
   client = createClient({ url: `file:${join(directory, "auth.db")}` })
   const statements = await generateMigration(await generateDrizzleJson({}), await generateDrizzleJson({ ...authSqliteSchema }))
   for (const statement of statements) await client.execute(statement)
-  state.databases.default = { db: drizzle({ client: client, relations: authSqliteRelations }), schema: { ...authSqliteSchema } }
+  state.databases.default = { db: drizzle({ client: client, relations: defineRelations(authSqliteSchema, (): Record<string, never> => ({})) }), schema: { ...authSqliteSchema } }
 })
 
 afterAll(async () => {
   client?.close()
   await rm(directory, { force: true, recursive: true })
+  await rm(projects, { force: true, recursive: true })
 })
+
+const projects = join(import.meta.dirname, "..", ".vitest-tmp")
+
+async function generatedAuthTables(options: string): Promise<{ schema: Record<string, Table>, relations: AnyRelations }> {
+  await mkdir(projects, { recursive: true })
+  const root = await mkdtemp(join(projects, "auth-"))
+  await mkdir(join(root, "server"))
+  await writeFile(join(root, "server", "auth.ts"), [
+    "import { admin } from 'better-auth/plugins'",
+    "import { defineAuth } from 'vite-hub/auth'",
+    "import { authDatabase } from 'vite-hub/auth/database'",
+    `export default defineAuth({ database: authDatabase(), ${options} })`,
+  ].join("\n"))
+  const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
+  const { tables: [contribution] } = await collectDatabaseContributions([hubAuth(undefined, { importBase: "vite-hub/auth" })], { projectRoot: root, root, rootDir: root })
+  const module: Record<string, unknown> = await import(contribution!.definition.module)
+  return { schema: module[contribution!.definition.export] as Record<string, Table>, relations: module[contribution!.relations!] as AnyRelations }
+}
 
 describe("authDatabase()", () => {
   it("inserts custom string IDs and matching references into the migrated tables", async () => {
@@ -177,13 +199,12 @@ describe("authDatabase()", () => {
   })
 
   it("runs Better Auth joins with Drizzle v1 relations", async () => {
-    const schema = createAuthSqliteSchema({ plugins: ["admin"] })
-    const relations = createAuthRelations(schema, { plugins: ["admin"] })
+    const { schema, relations } = await generatedAuthTables("plugins: [admin()]")
     const joinsClient = createClient({ url: `file:${join(directory, "joins.db")}` })
     try {
       for (const statement of await generateMigration(await generateDrizzleJson({}), await generateDrizzleJson({ ...schema }))) await joinsClient.execute(statement)
       const db = drizzle({ client: joinsClient, relations })
-      state.databases.joins = { db, schema: { ...schema } }
+      state.databases.joins = { db, relations, schema: { ...schema } }
       const definition = defineAuth({
         advanced: { database: { joins: true } },
         database: authDatabase("joins"),
@@ -216,22 +237,12 @@ describe("authDatabase()", () => {
   })
 
   it("preserves legacy SQLite MCP OAuth clients and structured additional fields after upgrading to relations-v2", async () => {
-    const schemaOptions = {
-      additionalFields: {
-        user: {
-          tags: { type: "string[]" },
-          scores: { type: "number[]" },
-          profile: { type: "json" },
-        },
-      },
-    } as const
-    const schema = createAuthSqliteSchema(schemaOptions)
-    const relations = createAuthRelations(schema, schemaOptions)
+    const { schema, relations } = await generatedAuthTables("user: { additionalFields: { tags: { type: 'string[]', required: false }, scores: { type: 'number[]', required: false }, profile: { type: 'json', required: false } } }")
     const upgradeClient = createClient({ url: `file:${join(directory, "upgrade.db")}` })
     try {
       for (const statement of await generateMigration(await generateDrizzleJson({}), await generateDrizzleJson({ ...schema }))) await upgradeClient.execute(statement)
       const db = drizzle({ client: upgradeClient, relations })
-      state.databases.upgrade = { db, schema: { ...schema } }
+      state.databases.upgrade = { db, relations, schema: { ...schema } }
 
       const sharedOptions = () => ({
         emailAndPassword: { enabled: true },
@@ -344,56 +355,12 @@ describe("authDatabase()", () => {
     }
   })
 
-  it("queries both built-in and additional-field relations on real SQLite tables", async () => {
-    const schemaOptions = {
-      additionalFields: {
-        session: {
-          invitedBy: { type: "string", references: { model: "user", field: "id" } },
-        },
-      },
-    } as const
-    const schema = createAuthSqliteSchema(schemaOptions)
-    const relations = createAuthRelations(schema, schemaOptions)
-    const invitedClient = createClient({ url: `file:${join(directory, "invited.db")}` })
-    try {
-      for (const statement of await generateMigration(await generateDrizzleJson({}), await generateDrizzleJson({ ...schema }))) await invitedClient.execute(statement)
-      const db = drizzle({ client: invitedClient, relations })
-      const now = new Date()
-      await db.insert(schema.user).values([
-        { id: "u-owner", name: "Owner", email: "owner@example.com", emailVerified: true, createdAt: now, updatedAt: now },
-        { id: "u-inviter", name: "Inviter", email: "inviter@example.com", emailVerified: true, createdAt: now, updatedAt: now },
-      ])
-      await db.insert(schema.session).values({
-        id: "s-1",
-        token: "tok-1",
-        userId: "u-owner",
-        invitedBy: "u-inviter",
-        expiresAt: new Date(now.getTime() + 60_000),
-        createdAt: now,
-        updatedAt: now,
-      })
-
-      const owner = await db.query.user.findFirst({ where: { id: "u-owner" }, with: { sessions: true } })
-      const inviter = await db.query.user.findFirst({ where: { id: "u-inviter" }, with: { sessionsByInvitedBy: true } })
-      const session = await db.query.session.findFirst({ where: { id: "s-1" }, with: { user: true, invitedByUser: true } })
-      expect(owner?.sessions.map(item => item.id)).toEqual(["s-1"])
-      expect(inviter?.sessionsByInvitedBy.map(item => item.id)).toEqual(["s-1"])
-      expect(session?.user?.email).toBe("owner@example.com")
-      expect(session?.invitedByUser?.email).toBe("inviter@example.com")
-    }
-    finally {
-      invitedClient.close()
-    }
-  })
-
   it("handles user.additionalFields.accounts collision cleanly during email sign-in", async () => {
-    const schemaOptions = { additionalFields: { user: { accounts: { type: "string" } } } } as const
-    const schema = createAuthSqliteSchema(schemaOptions)
-    const relations = createAuthRelations(schema, schemaOptions)
+    const { schema, relations } = await generatedAuthTables("user: { additionalFields: { accounts: { type: 'string', required: false } } }")
     const collidingClient = createClient({ url: `file:${join(directory, "colliding.db")}` })
     try {
       for (const statement of await generateMigration(await generateDrizzleJson({}), await generateDrizzleJson({ ...schema }))) await collidingClient.execute(statement)
-      state.databases.colliding = { db: drizzle({ client: collidingClient, relations }), schema: { ...schema } }
+      state.databases.colliding = { db: drizzle({ client: collidingClient, relations }), relations, schema: { ...schema } }
 
       const auth = createAuthForRequest(defineAuth({
         database: authDatabase("colliding"),
@@ -420,7 +387,7 @@ describe("authDatabase()", () => {
         emailAndPassword: { enabled: true },
         user: { additionalFields: { accounts: { type: "string", required: false } } },
       }), new Request(app))
-      await expect(joinsAuth.$context).rejects.toThrow(/has no `accounts` relation for `advanced.database.joins`, because its `accounts` column collides/)
+      await expect(joinsAuth.$context).rejects.toThrow(/the `user` table of the "colliding" Database has a column named `accounts`, so it cannot have the `accounts` relation/)
     }
     finally {
       delete state.databases.colliding

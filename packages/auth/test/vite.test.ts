@@ -848,6 +848,7 @@ describe("Auth tables in the app Database", () => {
       dialect: "sqlite",
       name: "auth",
       plugin: "@vite-hub/auth/vite",
+      relations: "authSqliteRelations",
     }])
     const { discoverDatabaseDefinitions } = await import("@vite-hub/database/config")
     expect(discoverDatabaseDefinitions(root, { contributions: { tables } }).map(definition => definition.name)).toEqual(["default"])
@@ -858,7 +859,7 @@ describe("Auth tables in the app Database", () => {
     await writeAuthDatabase(root, "authDatabase('accounts')")
     await mkdir(join(root, "server", "databases", "accounts"), { recursive: true })
     await writeFile(join(root, "server", "databases", "accounts", "index.ts"), "import { defineDatabase } from '@vite-hub/database'\nexport default defineDatabase({ name: 'accounts', dialect: 'postgresql', schema: {} })\n")
-    expect((await contributions(root)).tables).toMatchObject([{ database: "accounts", definition: { export: "authPostgresSchema" }, dialect: "postgresql" }])
+    expect((await contributions(root)).tables).toMatchObject([{ database: "accounts", definition: { export: "authPostgresSchema" }, dialect: "postgresql", relations: "authPostgresRelations" }])
   })
 
   it("uses the dialect of a sibling plugin's Database Definition", async () => {
@@ -917,6 +918,9 @@ describe("Auth tables in the app Database", () => {
     expect(source).toMatch(/^export \* from ".+\/schema\.[jt]s"$/m)
     expect(source).toContain("\"plugins\":[\"apiKey\",\"stripe\",\"twoFactor\"]")
     expect(source).toContain("\"login\":{\"type\":\"string\"}")
+    expect(source).toContain("export const authSqliteRelations = defineRelationsPart(authSqliteSchema, r => ({")
+    expect(source).toContain("    sessions: r.many.session({ from: r.user.id, to: r.session.userId }),")
+    expect(source).toContain("    user: r.one.user({ from: r.twoFactor.userId, to: r.user.id }),")
 
     await writeAuthDatabase(root, "authDatabase()")
     expect((await contributions(root)).tables).toMatchObject([{ definition: { module } }])

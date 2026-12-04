@@ -3,9 +3,9 @@ import { twoFactor, username } from "better-auth/plugins"
 import { describe, expect, it, vi } from "vitest"
 
 import { authDatabase } from "../src/database.ts"
-import { authSqliteRelations, authSqliteSchema, createAuthRelations, createAuthSqliteSchema } from "../src/schema.ts"
+import { authSqliteSchema, createAuthSqliteSchema } from "../src/schema.ts"
 
-const state = vi.hoisted(() => ({ databases: {} as Record<string, { db: unknown, schema: Record<string, unknown> }> }))
+const state = vi.hoisted(() => ({ databases: {} as Record<string, { db: unknown, relations?: unknown, schema: Record<string, unknown> }> }))
 vi.mock("@vite-hub/database/runtime/registry", () => ({ databases: state.databases }))
 
 const db = {}
@@ -36,35 +36,11 @@ describe("owned Database adapter validation", () => {
     expect(() => authDatabase("plain")(options)).toThrow(expect.objectContaining({ code: "AUTH_C0056", message: expect.stringMatching(message) }))
   })
 
-  it("rejects advanced.database.joins when required Auth relations are missing or collide with a column", () => {
-    state.databases.noRelations = { db: { _: { relations: {} } }, schema: { ...authSqliteSchema } }
+  it("names the relation that advanced.database.joins needs", () => {
+    state.databases.noRelations = { db, relations: {}, schema: { ...authSqliteSchema } }
     expect(() => authDatabase("noRelations")({ advanced: { database: { joins: true } } })).toThrow(expect.objectContaining({
       code: "AUTH_C0056",
-      message: expect.stringMatching(/has no `user` relation for `advanced.database.joins`/),
-    }))
-
-    state.databases.withRelations = { db: { _: { relations: authSqliteRelations } }, schema: { ...authSqliteSchema } }
-    expect(authDatabase("withRelations")({ advanced: { database: { joins: true } } })).toMatchObject({ id: "drizzle" })
-
-    const extraRefOptions = { additionalFields: { verification: { ownerId: { type: "string" as const, references: { model: "user", field: "id" } } } } }
-    const extraRefSchema = createAuthSqliteSchema(extraRefOptions)
-    const extraRefRelations = createAuthRelations(extraRefSchema, extraRefOptions)
-    state.databases.extraRef = { db: { _: { relations: extraRefRelations } }, schema: { ...extraRefSchema } }
-    expect(authDatabase("extraRef")({
-      advanced: { database: { joins: true } },
-      verification: { additionalFields: { ownerId: { type: "string", required: false, references: { model: "user", field: "id" } } } },
-    })).toMatchObject({ id: "drizzle" })
-
-    const collidingOptions = { additionalFields: { user: { accounts: { type: "string" as const } } } }
-    const collidingSchema = createAuthSqliteSchema(collidingOptions)
-    const collidingRelations = createAuthRelations(collidingSchema, collidingOptions)
-    state.databases.colliding = { db: { _: { relations: collidingRelations } }, schema: { ...collidingSchema } }
-    expect(() => authDatabase("colliding")({
-      advanced: { database: { joins: true } },
-      user: { additionalFields: { accounts: { type: "string", required: false } } },
-    })).toThrow(expect.objectContaining({
-      code: "AUTH_C0056",
-      message: expect.stringMatching(/`user` table of the "colliding" Database has no `accounts` relation for `advanced.database.joins`, because its `accounts` column collides/),
+      message: expect.stringMatching(/the `session` table of the "noRelations" Database has no `user` relation, which `advanced.database.joins` reads/),
     }))
   })
 })

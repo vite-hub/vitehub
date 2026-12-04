@@ -445,3 +445,30 @@ function authSchemaError(detail: string): Error {
 export function authSqlName(name: string): string {
   return name.replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2").replace(/([a-z\d])([A-Z])/g, "$1_$2").toLowerCase()
 }
+
+/** A Drizzle relation that Better Auth's relations-v2 adapter reads for `advanced.database.joins`. */
+export interface AuthJoinRelation {
+  model: string
+  key: string
+  target: string
+  many: boolean
+  from: string
+  to: string
+}
+
+/**
+ * The relations of the foreign keys of `tables`, with the names that Better Auth's relations-v2 adapter reads for
+ * `advanced.database.joins`. A table has a `one` relation named after each table that it references. The referenced
+ * table has the reverse relation, named after the table in the plural, or in the singular when the column is unique.
+ */
+export function authJoinRelations(tables: Readonly<Record<string, { fields: Readonly<Record<string, { references?: { model: string, field: string }, unique?: boolean }>> }>>): AuthJoinRelation[] {
+  return Object.entries(tables).flatMap(([model, table]) => Object.entries(table.fields).flatMap(([field, spec]) => {
+    const reference = spec.references
+    if (!reference || !Object.hasOwn(tables, reference.model)) return []
+    const reverseKey = spec.unique || model.endsWith("s") ? model : `${model}s`
+    return [
+      { model, key: reference.model, target: reference.model, many: false, from: field, to: reference.field },
+      { model: reference.model, key: reverseKey, target: model, many: !spec.unique, from: reference.field, to: field },
+    ]
+  }))
+}
