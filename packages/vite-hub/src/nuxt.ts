@@ -165,7 +165,7 @@ type NuxtLike = {
     }) => Promise<void> | void): void
     (name: "close" | "nitro:config", callback: ((config: Record<string, unknown>) => Promise<void>) | (() => Promise<void>)): void
     (name: "listen", callback: (server: unknown, listener: { url: string }) => void): void
-    (name: "build:before" | "modules:done" | "nitro:build:before", callback: () => void): void
+    (name: "build:before" | "modules:done" | "nitro:build:before" | "ready", callback: () => void): void
     (name: "prepare:types", callback: (context: NuxtPrepareTypesContext) => void): void
     (name: "imports:context", callback: (context: NuxtVueImportContext) => Promise<void>): void
   }
@@ -205,6 +205,7 @@ type NuxtLike = {
     server?: { builder?: unknown }
     serverDir?: string
     srcDir?: string
+    typesDir?: string
     vite?: UserConfig & { vue?: Record<string, unknown> }
     vitehub?: ViteHubNuxtOptions
     vitehubCliDiscovery?: true
@@ -1204,8 +1205,20 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const generatedData = secondaryProjectRoots
     .map(root => relative(nuxt.options.buildDir, join(root, ".vitehub/data/**/*.d.ts")))
   addTypeScriptDefaults(nuxt.options, generatedTypes, generatedData)
-  // Code under shared/ can type-import server files, such as server/auth.ts, which use the generated declarations.
+  // The generated declarations load server files, such as server/auth.ts, into the shared project, which Nuxt gives no Nitro auto-imports.
   addTypeScriptDefaults(nuxt.options, generatedTypes, generatedData, "sharedTsConfig")
+  nuxt.hook?.("ready", () => {
+    nuxt.hook?.("prepare:types", ({ sharedReferences, tsConfig, sharedTsConfig }) => {
+      const typesDir = nuxt.options.typesDir || nuxt.options.buildDir
+      sharedReferences?.push({ path: join(typesDir, "types/server-imports.d.ts") })
+      for (const [alias, targets] of Object.entries(tsConfig.compilerOptions?.paths ?? {})) {
+        if (alias === "#imports/server" || alias.startsWith("#internal/server-imports/")) {
+          const paths = ((sharedTsConfig.compilerOptions ??= {}).paths ??= {})
+          paths[alias] ??= targets
+        }
+      }
+    })
+  })
   addTypeScriptDefaults((nuxt.options.nitro ??= {}), generatedTypes, generatedData)
   // Nuxt excludes `node_modules`, so it drops these declarations from `include` in an installed app.
   // A `/// <reference>` in the declaration files that Nuxt writes loads them anyway.

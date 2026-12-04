@@ -1852,6 +1852,9 @@ importers:
       diff:
         specifier: catalog:runtime
         version: 9.0.0
+      exsolve:
+        specifier: catalog:unjs
+        version: 1.2.0
       jiti:
         specifier: catalog:unjs
         version: 2.7.0
@@ -3488,6 +3491,9 @@ importers:
       '@vite-hub/internal':
         specifier: workspace:*
         version: link:../internal
+      fast-check:
+        specifier: catalog:tooling
+        version: 4.11.0
       postgres:
         specifier: catalog:database
         version: 3.4.9

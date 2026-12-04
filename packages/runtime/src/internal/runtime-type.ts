@@ -1,6 +1,6 @@
 import { invariantError } from "@vite-hub/internal/invariant"
-import { runtimeErrorDiagnostics } from "../error-diagnostics.ts"
 import { isPlainRecord } from "@vite-hub/internal/object"
+import { runtimeErrorDiagnostics } from "../error-diagnostics.ts"
 
 export { runtimeErrorDiagnostics }
 type RuntimeTypeMap = {
@@ -42,6 +42,21 @@ export function asUnknownBoundary(value: unknown): unknown {
 
 export function isRuntimeObject(value: unknown): value is object {
   return value !== null && Object(value) === value
+}
+
+/** Recognizes an `Error` from any realm, without reading its properties. */
+export function isNativeError(value: unknown): value is Error {
+  if (!isRuntimeObject(value)) return false
+  try {
+    const nativeIsError: unknown = Reflect.get(Error, "isError")
+    if (typeof nativeIsError === "function") return nativeIsError(value) === true
+    const nodeIsNativeError = globalThis.process?.getBuiltinModule?.("node:util")?.types?.isNativeError
+    if (nodeIsNativeError) return nodeIsNativeError(value)
+    return value instanceof Error || (!(Symbol.toStringTag in value) && Object.prototype.toString.call(value) === "[object Error]")
+  }
+  catch {
+    return false
+  }
 }
 
 function captureResponseChecks() {
