@@ -10,8 +10,6 @@ import ConsoleDialog from "./console-dialog.vue";
 
 import Icon from "./console-icon.vue";
 
-import Icon from "./console-icon.vue";
-
 const open = ref(false);
 const request = ref<ConsoleMediaRequest>();
 const src = ref("");
