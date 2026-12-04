@@ -56,7 +56,9 @@ import { resolveInputAgentInvoker } from "../src/invoker.ts"
 import { getMessageText } from "../src/messages.ts"
 import { runAgentWorkflowDefinition } from "../src/runtime/workflow.ts"
 import { createDiscordGatewayRouteHandler, createTelegramPollingRouteHandler } from "../src/server.ts"
-import { deliverDurableSteerErrorFallbacks, postChatErrorFallback, recordTranscriptsOfThread } from "../src/server/routes.ts"
+import { postChatErrorFallback } from "../src/server/chat-delivery.ts"
+import { recordTranscriptsOfThread } from "../src/server/chat-transcripts.ts"
+import { deliverDurableSteerErrorFallbacks } from "../src/server/routes.ts"
 import { registerWorkspaceAgent } from "../src/server/workspace.ts"
 import { createAgentUIMessageStreamResponse } from "../src/stream-output.ts"
 import { createDiscordAdapter } from "@chat-adapter/discord"
@@ -20170,9 +20172,11 @@ describe("server helpers", () => {
     vi.useFakeTimers()
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
     const adapter = createTestChatAdapter()
+    const cleanupEdit = deferred<void>()
     adapter.deleteMessage.mockRejectedValueOnce(new Error("delete failed"))
-    adapter.editMessage.mockImplementationOnce(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 29_000))
+    adapter.editMessage.mockImplementationOnce(async (threadId, id, message) => {
+      await cleanupEdit.promise
+      return { id, raw: { message }, threadId }
     })
     const agent = defineAgent({
       channels: {
@@ -20198,9 +20202,13 @@ describe("server helpers", () => {
         waitUntil: () => undefined,
       }).catch((error) => error)
       await vi.waitFor(() => expect(adapter.editMessage).toHaveBeenCalledOnce(), { interval: 0 })
-      await vi.advanceTimersByTimeAsync(29_000)
+      await vi.advanceTimersByTimeAsync(28_001)
+      cleanupEdit.resolve()
 
       await expect(responseError).resolves.toMatchObject({
+        message: "Chat invocation timed out after 28000ms.",
+      })
+      await expect(adapter.handleWebhook.mock.results[0]?.value).rejects.toMatchObject({
         message: "Chat invocation timed out after 28000ms.",
       })
       expect(adapter.postMessage).toHaveBeenCalledOnce()
@@ -20210,6 +20218,7 @@ describe("server helpers", () => {
       })
       expect(adapter.editMessage).toHaveBeenNthCalledWith(2, "telegram:456", "sent-1", timeoutFallbackText)
     } finally {
+      cleanupEdit.resolve()
       consoleError.mockRestore()
       vi.useRealTimers()
     }
