@@ -36,12 +36,12 @@ const ben: CommentUser = { id: "ben", name: "Ben Soto" };
 const pricing = { id: "/pricing", kind: "page" };
 const about = { id: "/about", kind: "page" };
 
-const UButton = defineComponent({
+const ButtonStub = defineComponent({
   setup(_props, { attrs, slots }) {
     return () => h("button", { ...attrs, type: "button" }, slots.default?.() ?? (typeof attrs.label === "string" ? attrs.label : undefined));
   },
 });
-const global = { components: { UButton, UIcon: defineComponent({ setup: () => () => h("span") }) } };
+const global = { stubs: { ViteHubButton: ButtonStub, ViteHubIcon: defineComponent({ setup: () => () => h("span") }) } };
 
 const rect = { height: 40, left: 100, top: 100, width: 200 };
 let target: HTMLElement;
@@ -86,9 +86,9 @@ function setup(threads: CommentThreadModel[] = [], user: CommentUser = ana) {
   return { client, transport };
 }
 
-async function layer(threads: CommentThreadModel[] = [], props: Record<string, unknown> = {}) {
+async function layer(threads: CommentThreadModel[] = [], props: Record<string, unknown> = {}, useRealButton = false) {
   const { client, transport } = setup(threads);
-  const wrapper = mount(CommentLayer, { attachTo: document.body, global, props: { client, subject: pricing, ...props } });
+  const wrapper = mount(CommentLayer, { attachTo: document.body, global: useRealButton ? undefined : global, props: { client, subject: pricing, ...props } });
   mounted.push(wrapper);
   await vi.waitFor(() => expect(client.status).toBe("ready"));
   await flushPromises();
@@ -1798,9 +1798,7 @@ describe("margin placement", () => {
   it("renders the server layout first, then moves into the margin on a wide screen", async () => {
     setWidth(1280);
     const { client } = setup();
-    const app = () => createSSRApp({ render: () => h(CommentLayer, { client, subject: pricing, placement: "margin" }) })
-      .component("UButton", global.components.UButton)
-      .component("UIcon", global.components.UIcon);
+    const app = () => createSSRApp({ render: () => h(CommentLayer, { client, subject: pricing, placement: "margin" }) });
     vi.stubGlobal("window", undefined);
     let html: string;
     try {

@@ -47,7 +47,7 @@ it.each([false, true])("sets up a path-mounted Nuxt consumer (Nuxt UI first: %s)
       expect.objectContaining({ route: "/mcp" }),
     ]))
     const styles = nuxt.options.build.templates.find(template => template.filename === "docs/docs.css")
-    const theme = /@import "([^"]+\/theme\.css)"/.exec(String(await styles?.getContents?.({} as never)))?.[1]
+    const theme = /@import "([^"]+\/(?:theme|vitehub)\.css)"/.exec(String(await styles?.getContents?.({} as never)))?.[1]
     expect(theme && await readFile(theme, "utf8")).toContain(":focus-visible {\n  outline: 2px solid var(--vh-focus);")
     expect(nuxt.options).toMatchObject({
       fonts: {

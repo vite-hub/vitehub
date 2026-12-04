@@ -14,7 +14,7 @@ import {
 } from "../src/workspace.ts";
 
 type Item = { label: string, type?: string, onSelect?: () => void };
-const UButton = defineComponent({
+const ButtonStub = defineComponent({
   props: { label: { default: undefined, type: String }, disabled: Boolean },
   setup: (props, { attrs, slots }) => () => h("button", {
     "aria-label": attrs["aria-label"],
@@ -24,14 +24,14 @@ const UButton = defineComponent({
     onClick: attrs.onClick,
   }, slots.default?.() ?? props.label),
 });
-const UDropdownMenu = defineComponent({
+const DropdownMenuStub = defineComponent({
   props: { items: { required: true, type: Array as PropType<Item[][]> } },
   setup: (props, { slots }) => () => h("div", { class: "menu" }, [
     slots.default?.(),
     ...props.items.flat().filter(item => item.type !== "label").map(item => h("button", { "data-item": item.label, onClick: item.onSelect }, item.label)),
   ]),
 });
-const global = { components: { UButton, UDropdownMenu } };
+const global = { stubs: { ViteHubButton: ButtonStub, ViteHubDropdownMenu: DropdownMenuStub } };
 
 const steps = [
   { title: "Write a component" },

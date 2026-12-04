@@ -1,5 +1,5 @@
 import { computed, defineComponent, h, nextTick, type PropType, ref, type Ref } from "vue";
-import { useUIComponent } from "../internal/nuxt-ui.ts";
+import { ViteHubButton, ViteHubDropdownMenu } from "../ui-sdk/components.ts";
 
 /** One step of a lesson. The guide shows its title over the step's text, and the steps menu lists it. */
 export interface WorkspaceStep {
@@ -64,8 +64,6 @@ export const WorkspaceSteps = defineComponent({
   },
   setup(props, { emit }) {
     const { current, go } = useStepModel(props, emit);
-    const UButton = useUIComponent("UButton");
-    const UDropdownMenu = useUIComponent("UDropdownMenu");
     const nav = ref<HTMLElement | null>(null);
 
     function move(index: number, other: string) {
@@ -84,11 +82,11 @@ export const WorkspaceSteps = defineComponent({
         onSelect: () => go(position),
       }));
       return h("nav", { "aria-label": "Steps", class: "vh-ws-step-nav", ref: nav }, [
-        h(UDropdownMenu, {
+        h(ViteHubDropdownMenu, {
           content: { align: "start" },
           items: props.label ? [[{ label: props.label, type: "label" }], items] : [items],
           ui: { content: "w-72" },
-        }, () => h(UButton, {
+        }, () => h(ViteHubButton, {
           "aria-label": `Step: ${name}`,
           class: "vh-ws-step-nav-menu",
           color: "neutral",
@@ -97,7 +95,7 @@ export const WorkspaceSteps = defineComponent({
           variant: "ghost",
         }, () => h("span", { class: "vh-ws-step-nav-name" }, name))),
         h("span", { class: "vh-ws-step-nav-count" }, total ? `Step ${index + 1} of ${total}` : ""),
-        h(UButton, {
+        h(ViteHubButton, {
           "aria-label": "Previous step",
           class: "vh-ws-step-nav-back",
           color: "neutral",
@@ -108,7 +106,7 @@ export const WorkspaceSteps = defineComponent({
           variant: "ghost",
           onClick: () => move(index - 1, ".vh-ws-step-nav-next"),
         }),
-        h(UButton, {
+        h(ViteHubButton, {
           "aria-label": "Next step",
           class: "vh-ws-step-nav-next",
           color: "neutral",

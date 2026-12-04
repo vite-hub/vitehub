@@ -1,6 +1,6 @@
 # Tokens
 
-All values are in `packages/ui/theme.css`. Use the semantic utility or variable. Never use the value behind it, and never use a Tailwind palette color.
+All values are in `packages/kit/src/styles/tokens.css`. The docs theme, `packages/docs/runtime/theme/vitehub.css`, has the same values for Nuxt UI. Use the semantic utility or variable. Never use the value behind it, and never use a Tailwind palette color.
 
 The colors and the radius that shadcn/ui has a name for, such as `--background`, `--foreground`, `--muted`, `--border`, `--ring`, and `--radius`, are set under that name, and the `--ui-*` and `--vh-*` tokens read them. An app overrides those names. Components still use the Nuxt UI utilities and the `--ui-*` and `--vh-*` variables, not the shadcn/ui names.
 

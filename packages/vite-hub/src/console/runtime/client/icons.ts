@@ -1,5 +1,6 @@
 import { addCollection, setCustomIconsLoader } from "@iconify/vue";
 import { icons } from "@vite-hub/icons";
+import lucideIcons from "virtual:vitehub-console-icons";
 
 /**
  * Agent tools can declare any Lucide icon, and the Console CSP blocks the Iconify API.
@@ -9,7 +10,7 @@ export function deferLucideIcons(): void {
   setCustomIconsLoader(async () => (await import("@iconify-json/lucide/icons.json")).default, "lucide");
 }
 
-/** Bundles the ViteHub set, so `i-vitehub-*` section icons of the Console and of owner packages resolve offline. */
-export function addViteHubIcons(): void {
+export function addConsoleIcons(): void {
   addCollection(icons);
+  addCollection(lucideIcons);
 }

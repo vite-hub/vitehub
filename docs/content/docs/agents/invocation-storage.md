@@ -227,6 +227,7 @@ An observation is one trace event, such as a tool call. During a run, each one g
 
 - **Claims.** Enforce `claim(id, claimId, leaseMs, { expectedClaimIds })` atomically. Unless `replaceExisting` is `true`, it claims an unclaimed record or replaces a listed claim ID, and rejects any other owner, even an expired one.
 - **Release.** `release(id, claimId)` releases only that claim ID. Journals rotate claim IDs on handoff and after an uncertain renewal, so a timed-out attempt's cleanup cannot release a newer claim.
+- **Fencing.** When a claim replaces another claim ID, expired or not, the store keeps the replaced ID and rejects every later `claim()` with it, also after the new owner releases. So a paused run whose claim was taken over cannot claim again or write its outcome. A release does not replace a claim: an owner that released its own claim can claim again.
 
 The memory, libSQL, D1, and Postgres stores follow these rules.
 
@@ -350,7 +351,7 @@ On a Postgres Database, the adapter uses two tables, and shared resumable web ch
 
 | Table | Content |
 | --- | --- |
-| `vitehub_agent_invocations` | One row for each Invocation: the record and its summary as JSON text, the status, Agent name, and other columns that lists filter on, a revision, and the claim of the run that owns it (`claim_id`, `claim_token`, `claim_expires_at`). |
+| `vitehub_agent_invocations` | One row for each Invocation: the record and its summary as JSON text, the status, Agent name, and other columns that lists filter on, a revision, the claim of the run that owns it (`claim_id`, `claim_token`, `claim_expires_at`), and the claim IDs that another claim replaced (`superseded_claim_ids`). |
 | `vitehub_agent_invocations_observations` | The observations that a running Invocation appends, one row each. When the Invocation ends, the store moves them into its record and deletes the rows. Deleting an Invocation deletes its rows. |
 | `vitehub_agent_chat_streams` and `vitehub_agent_chat_stream_chunks` | The streams of web chat routes with [`resumable.scope: 'shared'`](/docs/agents/web-chat#resume-a-web-chat): one row for each stream, and its bytes as chunk rows. |
 
@@ -385,6 +386,8 @@ export default defineDatabase({
 #### AGENT_INVOCATION_POSTGRES_TABLES_MISSING: Postgres journal tables are missing
 
 The first journal operation fails with `AGENT_INVOCATION_POSTGRES_TABLES_MISSING` when a table does not exist. The error names the tables. Run `vitehub database generate` and `vitehub database migrate`, or add `postgresAgentInvocationTables()` to the schema of the Database that the store uses.
+
+The Postgres journal records each claim that another owner replaced in a `superseded_claim_ids` column, so a replaced owner cannot claim the Invocation again. When you upgrade from a release without this column, run `vitehub database generate` and `vitehub database migrate` before you start the server, or the journal fails with this error.
 
 #### AGENT_INVOCATIONS_POSTGRES_DRIVER_UNSUPPORTED: the Postgres client is not supported
 
@@ -715,6 +718,8 @@ import { d1AgentInvocationSchema } from 'vite-hub/agent/invocations'
 
 console.log(d1AgentInvocationSchema().join(';\n') + ';')
 ```
+
+When you upgrade with `migrate: false`, apply the statements again. They add the `vitehub_agent_invocations_superseded_claims` table and its triggers, which fence replaced claims, and leave existing rows as they are.
 
 When using a stable D1 binding without request sessions, you can omit `migrate: false` to create the table and indexes on first use of each binding in a Worker isolate. The statements use `CREATE ... IF NOT EXISTS`, so concurrent isolates and existing tables are safe. A failed creation is retried on the next operation.
 
