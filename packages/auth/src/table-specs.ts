@@ -445,3 +445,34 @@ function authSchemaError(detail: string): Error {
 export function authSqlName(name: string): string {
   return name.replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2").replace(/([a-z\d])([A-Z])/g, "$1_$2").toLowerCase()
 }
+
+/** A Drizzle relation that Better Auth's relations-v2 adapter reads for `advanced.database.joins`. */
+export interface AuthJoinRelation {
+  model: string
+  key: string
+  target: string
+  many: boolean
+  from: string
+  to: string
+}
+
+const plural = (model: string): string => model.endsWith("s") ? model : `${model}s`
+
+/**
+ * The relations that Better Auth's relations-v2 adapter reads for `advanced.database.joins`, one for each pair of tables.
+ * Like the adapter, a join from `model` to `target` uses the foreign key of `target` to `model`, or the foreign key of
+ * `model` to `target` when `target` has none, and has no relation when there is more than one. The relation is `one` and
+ * named after `target` in the singular when it joins on an `id` or a unique column, and otherwise `many` and plural.
+ */
+export function authJoinRelations(tables: Readonly<Record<string, { fields: Readonly<Record<string, { references?: { model: string, field: string }, unique?: boolean }>> }>>): AuthJoinRelation[] {
+  const foreignKeys = (model: string, target: string) => Object.entries(tables[model]?.fields ?? {}).filter(([, spec]) => spec.references?.model === target)
+  return Object.keys(tables).flatMap(model => Object.keys(tables).flatMap((target) => {
+    const reverse = foreignKeys(target, model)
+    const [foreignKey, ...others] = reverse.length ? reverse : foreignKeys(model, target)
+    const reference = foreignKey?.[1].references
+    if (!foreignKey || !reference || others.length) return []
+    const [from, to] = reverse.length ? [reference.field, foreignKey[0]] : [foreignKey[0], reference.field]
+    const one = to === "id" || foreignKey[1].unique === true
+    return [{ model, key: one ? target : plural(target), target, many: !one, from, to }]
+  }))
+}
