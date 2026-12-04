@@ -2823,7 +2823,7 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
-  function headCheckRuns(f: Awaited<ReturnType<typeof fixture>>, runs: { id: number; name: string; status: string; conclusion?: string }[], routes: Record<string, unknown> = {}) {
+  function headCheckRuns(f: Awaited<ReturnType<typeof fixture>>, runs: { id: number; name: string; status: string; conclusion?: string; app?: { id: number; slug: string } }[], routes: Record<string, unknown> = {}) {
     const command = f.command.getMockImplementation()!;
     const startedAt = new Date().toISOString();
     f.command.mockImplementation(async (args, request) => {
@@ -2832,15 +2832,17 @@ describe("Babysitter preset runtime", () => {
       if (route) return { stdout: JSON.stringify(route[1]), stderr: "" };
       if (path.includes(`/commits/${f.pr().head.sha}/check-runs`)) {
         return { stdout: runs.map(run => JSON.stringify({ head_sha: f.pr().head.sha, conclusion: null, started_at: startedAt,
-          ...run.status === "completed" && { completed_at: startedAt }, ...run,
-          app: { slug: "github-actions", id: 15368 }, html_url: `https://github.com/acme/app/actions/runs/7/job/${run.id}` })).join("\n"), stderr: "" };
+          ...run.status === "completed" && { completed_at: startedAt }, app: { slug: "github-actions", id: 15368 }, ...run,
+          html_url: `https://github.com/acme/app/actions/runs/7/job/${run.id}` })).join("\n"), stderr: "" };
       }
       return await command(args, request);
     });
   }
 
   it("updates a branch whose only required check was cancelled, once per head, instead of a pass", async () => {
-    const f = await fixture(false, false, { merge: "direct", options: { ciRecovery: false } });
+    let accepting = true;
+    const f = await fixture(false, false, { merge: "direct", options: { ciRecovery: false },
+      admission: async () => ({ accepting, hostOnly: true, reason: "token-budget-hourly" }) });
     headCheckRuns(f, [{ id: 1, name: "test", status: "completed", conclusion: "cancelled" }]);
     const updates = () => f.command.mock.calls.filter(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"));
     try {
@@ -2848,6 +2850,7 @@ describe("Babysitter preset runtime", () => {
       expect(updates()).toHaveLength(1);
       expect(createProviderRuntime).not.toHaveBeenCalled();
       expect(f.events).toHaveBeenCalledWith("babysitter.wait.kept", expect.objectContaining({ reason: "cancelled-check-retest" }));
+      accepting = false;
       await f.runtime.inbox.ingest("same-head-feedback", "issue_comment", {
         repository: { full_name: "acme/app" }, action: "created", issue: { number: 12, pull_request: {} },
         comment: { id: 701, body: "Any news?", user: { login: "developer" } },
@@ -2857,20 +2860,49 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   }, 30_000);
 
-  it("retests a failure on an old base without waiting for the head's queued checks", async () => {
+  it("does not retest a cancelled check from an App that branch protection does not require", async () => {
+    const f = await fixture(false, false, { merge: "direct", options: { ciRecovery: false },
+      admission: async () => ({ accepting: false, hostOnly: true, reason: "token-budget-hourly" }) });
+    headCheckRuns(f, [
+      { id: 1, name: "test", status: "completed", conclusion: "failure" },
+      { id: 2, name: "test", status: "completed", conclusion: "cancelled", app: { slug: "other-app", id: 42 } },
+    ], {
+      "repos/acme/app/rules/branches/main": { type: "required_status_checks", parameters: { required_status_checks: [{ context: "test", integration_id: 15368 }] } },
+    });
+    try {
+      await f.reconcile();
+      expect(f.command.mock.calls.some(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"))).toBe(false);
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it.each([false, true])("retests a failure on an old base alongside queued checks (already deferred: %s)", async alreadyDeferred => {
     const f = await fixture(false, false, { merge: "direct", options: { ciRecovery: false } });
     const testedBase = "d".repeat(40);
+    const comparison = { ahead_by: alreadyDeferred ? 0 : 1, behind_by: 0 };
     headCheckRuns(f, [
       { id: 1, name: "test", status: "queued" },
       { id: 2, name: "fast checks", status: "completed", conclusion: "failure" },
       { id: 3, name: "package tests", status: "queued" },
     ], {
       "repos/acme/app/actions/runs/7": { id: 7, event: "pull_request", head_sha: "a".repeat(40), created_at: new Date().toISOString(), pull_requests: [{ number: 12, base: { ref: "main", sha: testedBase } }] },
-      [`repos/acme/app/compare/${testedBase}...main`]: { ahead_by: 1, behind_by: 0 },
+      [`repos/acme/app/compare/${testedBase}...main`]: comparison,
     });
+    const updates = () => f.command.mock.calls.filter(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"));
     try {
+      if (alreadyDeferred) {
+        await f.reconcile();
+        expect(updates()).toHaveLength(0);
+        expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.defer).toBe("checks");
+        await f.runtime.inbox.setMeta("idle-wait-sweep-next", Date.now() + 10 * 60_000);
+        comparison.ahead_by = 1;
+        await f.runtime.inbox.ingest("base-fixed", "push", {
+          repository: { full_name: "acme/app" }, ref: "refs/heads/main", after: "c".repeat(40),
+        });
+        f.events.mockClear();
+      }
       await f.reconcile();
-      expect(f.command.mock.calls.filter(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"))).toHaveLength(1);
+      expect(updates()).toHaveLength(1);
+      expect(createProviderRuntime).not.toHaveBeenCalled();
       expect(f.events).toHaveBeenCalledWith("babysitter.wait.kept", expect.objectContaining({ reason: "retest-on-current-base" }));
       expect(f.events).not.toHaveBeenCalledWith("babysitter.wait.kept", expect.objectContaining({ reason: "deferred:running checks" }));
     } finally { await f.runtime.inbox.close(); }
@@ -2933,7 +2965,7 @@ describe("Babysitter preset runtime", () => {
       const job = { id: 2, name: "fast checks", status: "queued", conclusion: "" };
       const f = await ownRepairFixture([
         { id: 1, name: "test", status: "queued" }, job, { id: 3, name: "package tests", status: "queued" },
-      ], 0);
+      ]);
       try {
         await f.reconcile();
         expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.defer).toBe("checks");
@@ -2943,6 +2975,7 @@ describe("Babysitter preset runtime", () => {
           check_run: { ...job, completed_at: new Date().toISOString(), head_sha: f.pr().head.sha, pull_requests: [{ number: 12 }], app: { slug: "github-actions", id: 15368 }, html_url: "https://github.com/acme/app/actions/runs/7/job/2" },
         });
         await f.reconcile();
+        expect(updates(f)).toHaveLength(0);
         expect(f.startCheckout).toHaveBeenCalledOnce();
       } finally { await f.runtime.inbox.close(); }
     });
