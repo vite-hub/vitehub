@@ -120,14 +120,15 @@ describe("runMcpEval", () => {
 
   it("annotates dry-run diagnostics without inventing file locations", async () => {
     vi.stubEnv("GITHUB_ACTIONS", "true")
+    vi.stubEnv("AI_AGENT", "")
     const missingTool = { ...cases[0]!, expect: { calls: [{ tool: "missing-tool" }] } }
     const check = () => [{ message: "Tool list warning: 50%\r\nCheck the schema." }]
 
     const report = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases: [missingTool], models: {}, check, argv: ["--dry-run", "--format", "text"] })
 
     expect(report.exitCode).toBe(1)
-    expect(stdout()).toMatch(/^::error::.*missing-tool/m)
-    expect(stdout()).toContain("\n::warning::Tool list warning: 50%25%0D%0ACheck the schema.\n")
+    expect(stderr()).toMatch(/^::error::.*missing-tool/m)
+    expect(stderr()).toContain("::warning title=tool-list::Tool list warning: 50%25%0D%0ACheck the schema.\n")
   })
 
   it.each(["json", "jsonl"])("finalizes %s output when eval work throws", async (format) => {
@@ -469,6 +470,10 @@ describe("runMcpEval", () => {
     expect(report.exitCode).toBe(1)
   })
 })
+
+function stderr(): string {
+  return vi.mocked(process.stderr.write).mock.calls.map(([chunk]) => String(chunk)).join("")
+}
 
 function stdout(): string {
   return vi.mocked(process.stdout.write).mock.calls.map(([chunk]) => String(chunk)).join("")
