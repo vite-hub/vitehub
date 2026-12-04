@@ -101,6 +101,7 @@ Replace `vite-hub` with a manifest package name, such as `@vite-hub/agent`, and 
 | Console styles that must not move pixels | `node packages/vite-hub/test/console-pixels.browser.mjs capture <dir>` on the base and on the branch, then `compare <base> <head>` (see the [Console playground](playground/console/README.md)). CI runs it on a pull request that changes the Console, its playground, the kit styles, or `packages/ui/theme.css`. Add the `console-pixels:expected` label when pixels change on purpose |
 | Headless UI parts, such as Tabs, Collapsible, Toast, or Dialog | `corepack pnpm --filter @vite-hub/ui test:parity` (needs Chromium as above, not in CI) |
 | What the Console adds to an app | `corepack pnpm exec vp run console:weight` after `vp run build` (not in CI, see below) |
+| Dev server start, and rediscovery after one change, at 10, 100 and 1000 Definitions | `heavy corepack pnpm exec vp run bench dev-start --runs 5`. Apps go in `.bench/dev-start`. It also counts the Definition files read and parsed in each phase |
 | Test time or speed of a command | `corepack pnpm exec vp run bench test-time --packages <name> --runs 2` or `vp run bench --runs 10 -- <command>` (not in CI, see below) |
 | Repository-wide impact | `corepack pnpm exec vp run verify` |
 

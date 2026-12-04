@@ -6,6 +6,7 @@ import { searchableAgentInvocationText } from "./invocations/search.ts"
 import { createTraceEventLog, normalizeRuntimeDiagnosticError, resolvePublicUrl } from "@vite-hub/runtime"
 import { consoleInvocationUrl } from "@vite-hub/runtime/internal/console"
 import { isTraceContentAttributeKey } from "@vite-hub/runtime/internal/trace"
+import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import { emitRunFailed, toRunFailedError } from "@vite-hub/runtime/internal/run-failed"
 import { registerAgentInvocationRecovery } from "./internal/invocation-recovery.ts"
 import { parentInvocationTrace } from "./internal/invocation-scope.ts"
@@ -717,11 +718,6 @@ function isArrayBufferView(value: unknown): value is ArrayBufferView {
   }
 }
 
-// The `[object Error]` tag comes from the Error internal slot, so an Error from another realm also matches.
-function isErrorValue(value: unknown): value is Error {
-  return isInstance(value, Error) || Object.prototype.toString.call(value) === "[object Error]"
-}
-
 // An AggregateError from another realm, or a subclass with its own name, still has its `errors` array.
 function isAggregateErrorValue(value: Error): value is AggregateError {
   return isInstance(value, AggregateError) || isArray((value as Partial<AggregateError>).errors)
@@ -881,7 +877,7 @@ async function collectBoundedObservationBuiltIns(
       }
       return
     }
-    if (isErrorValue(value)) {
+    if (isNativeError(value)) {
       if (isAggregateErrorValue(value)) {
         await collectBoundedObservationBuiltIns(value.errors, builtIns, budget, seen, depth + 1)
       }
@@ -1048,7 +1044,7 @@ function boundedObservationValue(
       source: boundedObservationValue(source, budget, depth + 1, maxStringLength, builtIns),
     }
   }
-  if (isErrorValue(value)) {
+  if (isNativeError(value)) {
     budget.truncated = true
     const read = (key: string): unknown => {
       try { return (value as unknown as Record<string, unknown>)[key] }
