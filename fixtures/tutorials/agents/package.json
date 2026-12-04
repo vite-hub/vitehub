@@ -10,6 +10,7 @@
     "@vite-hub/agent": "workspace:*",
     "@vite-hub/workflow": "workspace:*",
     "h3": "catalog:unjs",
+    "nitro": "catalog:unjs",
     "vite-hub": "workspace:*",
     "vite": "catalog:vite"
   },

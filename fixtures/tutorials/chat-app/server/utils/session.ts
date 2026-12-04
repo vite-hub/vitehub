@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { getHeader, HTTPError, type H3Event, useSession } from "h3";
+import { getHeader, HTTPError, type H3Event, useSession } from "nitro/h3";
 
 export function appOrigin() {
   return process.env.CHAT_ORIGIN || "http://127.0.0.1:4318";

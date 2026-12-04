@@ -1,4 +1,4 @@
-import { defineEventHandler, HTTPError } from "h3";
+import { defineEventHandler, HTTPError } from "nitro/h3";
 import { requireOwner } from "../../utils/session";
 import { chatStore } from "../../utils/store";
 

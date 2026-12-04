@@ -1036,6 +1036,9 @@ importers:
       h3:
         specifier: 2.0.8
         version: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
+      nitro:
+        specifier: 3.0.261103-rc
+        version: 3.0.261103-rc(patch_hash=d4b68e995415b9e1f6cd2417efc51521b82bc47e4e28b9ec1387c18c11cbf11a)
       nuxt:
         specifier: npm:nuxt-nightly@5.0.0-2611222336-0ed8910
         version: nuxt-nightly@5.0.0-2611222336-0ed8910(6915582f610a6ab4c6b7bdc49adfbf9b)

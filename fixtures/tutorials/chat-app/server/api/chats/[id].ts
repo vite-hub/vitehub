@@ -1,4 +1,4 @@
-import { defineEventHandler, getRouterParam, HTTPError } from "h3";
+import { defineEventHandler, getRouterParam, HTTPError } from "nitro/h3";
 import { requireOwner } from "../../utils/session";
 import { activeChats, chatStore } from "../../utils/store";
 

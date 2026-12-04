@@ -1,4 +1,4 @@
-import { defineEventHandler, HTTPError, setHeader } from "h3";
+import { defineEventHandler, HTTPError, setHeader } from "nitro/h3";
 import { checkOrigin, requireOwner } from "../utils/session";
 
 export default defineEventHandler(async (event) => {

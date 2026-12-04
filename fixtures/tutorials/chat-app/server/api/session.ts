@@ -1,4 +1,4 @@
-import { defineEventHandler, HTTPError, readValidatedBody } from "h3";
+import { defineEventHandler, HTTPError, readValidatedBody } from "nitro/h3";
 import { z } from "zod";
 import { ownerSession, validPassword } from "../utils/session";
 
